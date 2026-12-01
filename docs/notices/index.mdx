@@ -129,15 +129,20 @@ const { total, forYou, alerts, critical } = await nextly.notices.counts({
 });
 await nextly.notices.markRead({ userId, all: true, tab: "for-you" });
 await nextly.notices.markUnread({ userId, ids: [items[0].id] });
-await nextly.notices.markDone({ userId, ids: [items[0].id] });
-await nextly.notices.markUndone({ userId, ids: [items[0].id] });
+// Done takes a For you item or a fixed alert: an open alert stays until it is fixed.
+const { items: forYouItems } = await nextly.notices.find({
+  userId,
+  tab: "for-you",
+});
+await nextly.notices.markDone({ userId, ids: [forYouItems[0].id] });
+await nextly.notices.markUndone({ userId, ids: [forYouItems[0].id] });
 ```
 
 ## Before `nextly migrate`
 
-The notices table is created by `nextly migrate`. Until it has run, lists are empty and
-notices are not recorded, and the server logs one warning naming the table and the command.
-Nothing else stops working.
+The notices table is created, and brought up to date for the Inbox, by `nextly migrate`. Until it
+has run, lists are empty and notices are not recorded, and the server logs one warning naming the
+table and the command. Nothing else stops working: a release still stops or moves on as it would.
 
 On a site that already had notices, `nextly migrate` adds the Inbox's columns and carries them
 over: release notices become alerts (each is fixed the first time it is read if its release has been

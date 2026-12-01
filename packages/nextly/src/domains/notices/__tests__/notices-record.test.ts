@@ -120,6 +120,9 @@ describe("recording a notice inside the caller's transaction", () => {
   });
 });
 
+/** When the standing row was last written. */
+const WRITTEN = new Date("2026-01-01T00:00:00.000Z");
+
 describe("a repeat of a notice already recorded", () => {
   /** A database whose row for this identity stands with `stored` as its snapshot. */
   function standing(stored: unknown) {
@@ -131,7 +134,7 @@ describe("a repeat of a notice already recorded", () => {
         dialect: "sqlite",
         tableExists: async () => true,
         upsert,
-        select: async () => [{ data: stored }],
+        select: async () => [{ data: stored, updatedAt: WRITTEN }],
         count: async () => 0,
         delete: async () => 0,
         updateCount,
@@ -171,9 +174,13 @@ describe("a repeat of a notice already recorded", () => {
       resolvedAt: null,
     });
     expect(written.updatedAt).toBeInstanceOf(Date);
-    // Only the row that stands for this identity.
+    // Only the row that stands for this identity, and only while it is still
+    // the report this repeat compared itself with.
     expect(where).toEqual({
-      and: [{ column: "id", op: "=", value: "earlier" }],
+      and: [
+        { column: "id", op: "=", value: "earlier" },
+        { column: "updatedAt", op: "=", value: WRITTEN },
+      ],
     });
   });
 
@@ -217,5 +224,79 @@ describe("who a notice is written for", () => {
       resolvedAt: null,
       doneAt: null,
     });
+  });
+});
+
+describe("a notices table from before the Inbox's columns", () => {
+  // Before `nextly migrate` the table stands but lacks the columns a write
+  // names; a notice written in the caller's transaction would fail it.
+  function unmigrated() {
+    registerNoticeKind(kind);
+    const upsert = vi.fn(async () => ({ id: "x" }));
+    const svc = new NoticesService({
+      db: {
+        dialect: "postgresql",
+        tableExists: async () => true,
+        upsert,
+        select: async (_table: string, options?: { columns?: string[] }) => {
+          if (options?.columns?.includes("intent")) {
+            throw new Error('column "intent" does not exist');
+          }
+          return [];
+        },
+        count: async () => 0,
+        delete: async () => 0,
+        updateCount: async () => 0,
+      } as never,
+    });
+    const txUpsert = vi.fn(async () => ({ id: "y" }));
+    const tx: NoticesWriter = {
+      upsert: txUpsert as unknown as NoticesWriter["upsert"],
+      select: async () => [],
+      updateCount: async () => 0,
+    };
+    return { svc, upsert, tx, txUpsert };
+  }
+
+  it("is not ready, so a transaction that reports a change writes no notice", async () => {
+    const { svc, tx, txUpsert } = unmigrated();
+    expect(await svc.ready()).toBe(false);
+    expect(await svc.record(notice, tx)).toEqual({ created: false, id: null });
+    expect(txUpsert).not.toHaveBeenCalled();
+  });
+
+  it("records nothing through the pool either", async () => {
+    const { svc, upsert } = unmigrated();
+    expect(await svc.record(notice)).toEqual({ created: false, id: null });
+    expect(upsert).not.toHaveBeenCalled();
+  });
+});
+
+describe("a repeat of a snapshot that is itself a string", () => {
+  const word = defineNoticeKind({
+    key: "test.word",
+    intent: "activity",
+    label: "Word",
+    subjectType: "thing",
+    data: z.string(),
+    render: data => ({ title: data }),
+  });
+
+  it("changes nothing when the same string comes back decoded, even one that reads as a number", async () => {
+    registerNoticeKind(word);
+    const updateCount = vi.fn(async () => 1);
+    const svc = new NoticesService({
+      db: {
+        dialect: "sqlite",
+        tableExists: async () => true,
+        upsert: async () => ({ id: "earlier" }),
+        select: async () => [{ data: "42" }],
+        count: async () => 0,
+        delete: async () => 0,
+        updateCount,
+      } as never,
+    });
+    await svc.record({ ...notice, kind: word, data: "42" });
+    expect(updateCount).not.toHaveBeenCalled();
   });
 });

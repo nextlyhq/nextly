@@ -157,6 +157,10 @@ vi.mock("@admin/hooks/useCurrentUserPermissions", () => ({
 
 import { toast } from "@admin/components/ui";
 import { protectedApi } from "@admin/lib/api/protectedApi";
+import {
+  getGlobalDateTimeConfig,
+  setGlobalDateTimeConfig,
+} from "@admin/lib/dates/format";
 import { navigateTo } from "@admin/lib/navigation";
 
 import { InboxButton } from "../InboxButton";
@@ -832,6 +836,30 @@ describe("Inbox alerts", () => {
     // A critical one is drawn as needing attention; the other is not.
     expect(rows[0]!.className).toContain("bg-danger-surface");
     expect(rows[1]!.className).not.toContain("bg-danger-surface");
+  });
+
+  it("says since when in the admin's time zone, not the browser's", async () => {
+    // Noon on 1 March in UTC is still 1 March from UTC-12 to UTC+11, and
+    // already 2 March in the admin's zone, UTC+14.
+    const began = "2026-03-01T12:00:00.000Z";
+    const before = getGlobalDateTimeConfig();
+    setGlobalDateTimeConfig({
+      ...before,
+      timezone: "Pacific/Kiritimati",
+      locale: "en-US",
+    });
+    try {
+      fill("alerts", [
+        { ...item("a1", "Email isn't sending."), createdAt: began },
+      ]);
+      renderInbox();
+      const tabs = await openInbox();
+      fireEvent.mouseDown(within(tabs).getByRole("tab", { name: /Alerts/ }));
+      const row = await screen.findByTestId("inbox-open-alert");
+      expect(row.textContent).toContain("since Mar 2");
+    } finally {
+      setGlobalDateTimeConfig(before);
+    }
   });
 
   it("takes a fixed alert out of the popover, and out of the Alerts count", async () => {

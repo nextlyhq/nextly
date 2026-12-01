@@ -97,9 +97,19 @@ describe("a kind's declared intent", () => {
     ["no intent at all", { intent: undefined }],
     ["no label", { label: "" }],
     ["critical on an activity kind", { critical: true }],
+    ["critical that is not true or false", { critical: 1 }],
+    [
+      "critical that is not true or false, on an alert",
+      { intent: "operational", critical: "yes" },
+    ],
     ["resolve on an activity kind", { resolve: async () => new Set() }],
   ])("refuses %s, even cast past the types", (_what, fields) => {
     expect(() => defineNoticeKind(cast(fields))).toThrow();
+  });
+
+  it("accepts an activity kind that says it is not critical", () => {
+    const plain = cast({ critical: false });
+    expect(defineNoticeKind(plain)).toBe(plain);
   });
 
   it("accepts an alert that is critical and knows when it is fixed", () => {

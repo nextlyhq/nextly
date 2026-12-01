@@ -503,9 +503,12 @@ export class NoticesService {
 
   /**
    * Mark a subject's open alerts of one kind fixed, for everyone: those of
-   * `occurrence` when given, every occurrence otherwise.
+   * `occurrence` when given, every occurrence otherwise. The subject and the
+   * occurrence are matched exactly, as a notice's identity tells them apart,
+   * though MySQL's usual collation would compare two that differ in case as
+   * equal.
    */
-  private closeAlerts<TData>(
+  private async closeAlerts<TData>(
     kind: OperationalNoticeKind<TData>,
     scope: { subjectId: string; occurrence?: string },
     writer: NoticesWriter
@@ -523,10 +526,27 @@ export class NoticesService {
         value: scope.occurrence,
       });
     }
-    return writer.updateCount(
-      NOTICES_TABLE,
+    const open = await writer.select<{
+      id: string;
+      subjectId: string;
+      occurrence: string;
+    }>(NOTICES_TABLE, {
+      columns: ["id", "subjectId", "occurrence"],
+      where: { and: conditions },
+    });
+    const ids = open
+      .filter(
+        row =>
+          row.subjectId === scope.subjectId &&
+          (scope.occurrence === undefined ||
+            row.occurrence === scope.occurrence)
+      )
+      .map(row => row.id);
+    return this.updateByIds(
+      ids,
       { resolvedAt: new Date() },
-      { and: conditions }
+      [{ column: "resolvedAt", op: "IS NULL" }],
+      writer
     );
   }
 
@@ -591,7 +611,7 @@ export class NoticesService {
     assertPaging(page, limit);
     const reads = await this.queryFor(query.userId, query);
     if (reads === null) return { rows: [], total: 0, page, limit };
-    await this.settleIfAlertsShown(query, reads.kinds);
+    await this.settleIfAlertsShown(query);
     const [rows, total] = await Promise.all([
       reads.query.page((page - 1) * limit, limit),
       reads.query.count(),
@@ -618,7 +638,7 @@ export class NoticesService {
   async count(query: { userId: string } & NoticeFilter): Promise<number> {
     const reads = await this.queryFor(query.userId, query);
     if (reads === null) return 0;
-    await this.settleIfAlertsShown(query, reads.kinds);
+    await this.settleIfAlertsShown(query);
     return reads.query.count();
   }
 
@@ -637,7 +657,7 @@ export class NoticesService {
   async counts(userId: string): Promise<InboxCounts> {
     const kinds = await this.kindsFor(userId);
     if (kinds === null) return { total: 0, forYou: 0, alerts: 0, critical: 0 };
-    await this.settleOpenAlerts(userId, kinds);
+    await this.settleOpenAlerts(userId);
     const db = this.deps.db;
     const of = (filter: NoticeFilter) =>
       new NoticeQuery(db, userId, kinds, filter);
@@ -697,6 +717,9 @@ export class NoticesService {
     const ids = await this.idsCovered(input.userId, open, input.ids);
     return this.updateByIds(ids, { readAt: new Date() }, [
       { column: "readAt", op: "IS NULL" },
+      // Still in the open view as it is written: an alert fixed since it was
+      // looked up keeps its read state, as fixing it leaves it.
+      ...(input.open === true ? OPEN_ALERT : []),
     ]);
   }
 
@@ -735,7 +758,7 @@ export class NoticesService {
     const kinds = await this.kindsFor(input.userId);
     if (kinds === null) return 0;
     // An alert fixed by a path that did not say so is not refused for it.
-    await this.settleOpenAlerts(input.userId, kinds);
+    await this.settleOpenAlerts(input.userId);
     // Everything the named rows stand for, groups included, so a request
     // that would reach an open alert through its group is refused whole too.
     const ids = await this.idsCovered(input.userId, {}, input.ids);
@@ -796,32 +819,50 @@ export class NoticesService {
    * since its problem has just been reported. An identical repeat changes
    * nothing. Read and written through `writer`, the caller's transaction
    * where it gave one.
+   *
+   * The write asks that the row is still as it was read, by its last write
+   * time: when another repeat replaced it in between, the row is read again
+   * and compared with what now stands, so a repeat identical to that one
+   * leaves its read state alone.
    */
   private async replaceIfChanged(
     writer: NoticesWriter,
     id: string,
     next: { data: unknown; groupKey: string | null; updatedAt: Date }
   ): Promise<boolean> {
-    const [current] = await writer.select<{ data: unknown }>(NOTICES_TABLE, {
-      columns: ["data"],
-      where: { and: [{ column: "id", op: "=", value: id }] },
-      limit: 1,
-    });
-    if (current === undefined) return false;
-    if (sameSnapshot(current.data, next.data)) return false;
-    const changed = await writer.updateCount(
-      NOTICES_TABLE,
-      {
-        data: next.data,
-        groupKey: next.groupKey,
-        updatedAt: next.updatedAt,
-        readAt: null,
-        doneAt: null,
-        resolvedAt: null,
-      },
-      { and: [{ column: "id", op: "=", value: id }] }
-    );
-    return changed > 0;
+    for (let attempt = 0; attempt < REPLACE_ATTEMPTS; attempt += 1) {
+      const [current] = await writer.select<{
+        data: unknown;
+        updatedAt: Date | null;
+      }>(NOTICES_TABLE, {
+        columns: ["data", "updatedAt"],
+        where: { and: [{ column: "id", op: "=", value: id }] },
+        limit: 1,
+      });
+      if (current === undefined) return false;
+      if (sameSnapshot(current.data, next.data)) return false;
+      const changed = await writer.updateCount(
+        NOTICES_TABLE,
+        {
+          data: next.data,
+          groupKey: next.groupKey,
+          updatedAt: next.updatedAt,
+          readAt: null,
+          doneAt: null,
+          resolvedAt: null,
+        },
+        {
+          and: [
+            { column: "id", op: "=", value: id },
+            current.updatedAt === null
+              ? { column: "updatedAt", op: "IS NULL" }
+              : { column: "updatedAt", op: "=", value: current.updatedAt },
+          ],
+        }
+      );
+      if (changed > 0) return true;
+    }
+    return false;
   }
 
   /**
@@ -829,11 +870,10 @@ export class NoticesService {
    * read of For you alone cannot, so it is not held up by the alert checks.
    */
   private async settleIfAlertsShown(
-    query: { userId: string } & NoticeFilter,
-    kinds: readonly string[]
+    query: { userId: string } & NoticeFilter
   ): Promise<void> {
     if (query.tab === "for-you") return;
-    await this.settleOpenAlerts(query.userId, kinds);
+    await this.settleOpenAlerts(query.userId);
   }
 
   /**
@@ -842,51 +882,110 @@ export class NoticesService {
    * a subject its kind finds fixed, or one that is gone. So an alert closes
    * even when the path that fixed its problem did not say so, and the list,
    * the counts and the red mark agree as soon as anyone reads them.
+   *
+   * Every such kind is asked, whether or not the person may still see it: an
+   * alert of a kind they have lost stays out of their view, but still closes
+   * once its problem is fixed, so retention can remove it in time.
    */
-  private async settleOpenAlerts(
-    userId: string,
-    kinds: readonly string[]
-  ): Promise<void> {
-    const asked = kinds.filter(key => {
-      const kind = registeredNoticeKind(key);
-      return (
-        kind?.intent === "operational" &&
+  private async settleOpenAlerts(userId: string): Promise<void> {
+    const asked: OperationalNoticeKind<unknown>[] = [];
+    for (const kind of registeredNoticeKinds()) {
+      if (
+        kind.intent === "operational" &&
         (kind.resolve !== undefined || kind.link !== undefined)
-      );
-    });
-    if (asked.length === 0) return;
-    // Only what was open when the kinds were asked is closed by their answer:
-    // an alert written since (the problem back again) is not. The read waits
-    // for the next millisecond, so every write before it is stamped no later
-    // than `checkedAt` and every write after it later, the precision every
-    // dialect keeps `updated_at` in.
-    const checkedAt = new Date();
-    await nextMillisecondAfter(checkedAt);
-    // Every open alert, so none waits behind newer ones that stay open; a
-    // kind is asked of its subjects, and their alerts closed, a batch at a
-    // time.
-    const open = await new NoticeQuery(this.deps.db, userId, asked, {
-      tab: "alerts",
-      open: true,
-    }).openSubjects();
-    for (const [key, subjects] of open) {
-      const kind = registeredNoticeKind(key);
-      if (kind?.intent !== "operational") continue;
-      const ids = [...subjects.keys()];
-      for (let at = 0; at < ids.length; at += ID_CHUNK) {
-        const fixed = await this.subjectsFixedOrNone(
-          kind,
-          ids.slice(at, at + ID_CHUNK)
-        );
-        await this.closeFixed(
-          kind,
-          [...fixed].map(subjectId => ({
-            subjectId,
-            occurrences: subjects.get(subjectId) ?? [],
-          })),
-          checkedAt
-        );
+      ) {
+        asked.push(kind);
       }
+    }
+    if (asked.length === 0) return;
+    // Every open alert, so none waits behind newer ones that stay open. One
+    // row per occurrence, which a person has few of.
+    const mine = await this.deps.db.select<{ kind: string; subjectId: string }>(
+      NOTICES_TABLE,
+      {
+        columns: ["kind", "subjectId"],
+        where: {
+          and: [
+            { column: "userId", op: "=", value: userId },
+            { column: "kind", op: "IN", value: asked.map(kind => kind.key) },
+            { column: "intent", op: "=", value: "operational" },
+            { column: "resolvedAt", op: "IS NULL" },
+          ],
+        },
+      }
+    );
+    for (const kind of asked) {
+      const subjects = [
+        ...new Set(
+          mine.filter(row => row.kind === kind.key).map(row => row.subjectId)
+        ),
+      ];
+      for (let at = 0; at < subjects.length; at += ID_CHUNK) {
+        await this.settleSubjects(kind, subjects.slice(at, at + ID_CHUNK));
+      }
+    }
+  }
+
+  /**
+   * Close everyone's open alerts of `kind` about these subjects that its
+   * check finds fixed. Each is closed only while it is still the report the
+   * check was asked about: its last write time is read before the check, and
+   * the close asks for that time again. A report written again in between
+   * (its problem back) stays open, even one whose write took its time before
+   * the check and committed after it.
+   *
+   * Subjects are matched exactly, so two that differ only in case, which
+   * MySQL's usual collation compares as equal, are never taken for each other.
+   */
+  private async settleSubjects(
+    kind: OperationalNoticeKind<unknown>,
+    subjects: readonly string[]
+  ): Promise<void> {
+    const wanted = new Set(subjects);
+    const open = (
+      await this.deps.db.select<{
+        id: string;
+        subjectId: string;
+        updatedAt: Date | null;
+      }>(NOTICES_TABLE, {
+        columns: ["id", "subjectId", "updatedAt"],
+        where: {
+          and: [
+            { column: "kind", op: "=", value: kind.key },
+            { column: "subjectType", op: "=", value: kind.subjectType },
+            { column: "resolvedAt", op: "IS NULL" },
+            { column: "subjectId", op: "IN", value: [...wanted] },
+          ],
+        },
+      })
+    ).filter(row => wanted.has(row.subjectId));
+    if (open.length === 0) return;
+    const fixed = await this.subjectsFixedOrNone(kind, [
+      ...new Set(open.map(row => row.subjectId)),
+    ]);
+    const closing = open.filter(row => fixed.has(row.subjectId));
+    // Two parameters a row, so each statement stays inside SQLite's limit.
+    const perStatement = ID_CHUNK / 2;
+    for (let at = 0; at < closing.length; at += perStatement) {
+      await this.deps.db.updateCount(
+        NOTICES_TABLE,
+        { resolvedAt: new Date() },
+        {
+          and: [
+            { column: "resolvedAt", op: "IS NULL" },
+            {
+              or: closing.slice(at, at + perStatement).map(row => ({
+                and: [
+                  { column: "id", op: "=", value: row.id },
+                  row.updatedAt === null
+                    ? { column: "updatedAt", op: "IS NULL" }
+                    : { column: "updatedAt", op: "=", value: row.updatedAt },
+                ],
+              })),
+            },
+          ],
+        }
+      );
     }
   }
 
@@ -912,50 +1011,6 @@ export class NoticesService {
       );
       return new Set();
     }
-  }
-
-  /**
-   * Close these subjects' open alerts of one kind, of the occurrences found
-   * open, written by `checkedAt`: one statement for many subjects, sized so
-   * its parameters stay inside SQLite's per-statement limit.
-   */
-  private async closeFixed<TData>(
-    kind: OperationalNoticeKind<TData>,
-    fixed: readonly { subjectId: string; occurrences: readonly string[] }[],
-    checkedAt: Date
-  ): Promise<void> {
-    let batch: VersionsWhere[] = [];
-    let params = 0;
-    const flush = async () => {
-      if (batch.length === 0) return;
-      await this.deps.db.updateCount(
-        NOTICES_TABLE,
-        { resolvedAt: new Date() },
-        {
-          and: [
-            { column: "kind", op: "=", value: kind.key },
-            { column: "subjectType", op: "=", value: kind.subjectType },
-            { column: "resolvedAt", op: "IS NULL" },
-            { column: "updatedAt", op: "<=", value: checkedAt },
-            { or: batch },
-          ],
-        }
-      );
-      batch = [];
-      params = 0;
-    };
-    for (const { subjectId, occurrences } of fixed) {
-      if (occurrences.length === 0) continue;
-      if (params + 1 + occurrences.length > ID_CHUNK) await flush();
-      batch.push({
-        and: [
-          { column: "subjectId", op: "=", value: subjectId },
-          { column: "occurrence", op: "IN", value: [...occurrences] },
-        ],
-      });
-      params += 1 + occurrences.length;
-    }
-    await flush();
   }
 
   /** The kinds this person may see, and the query for a filter over them. */
@@ -1074,6 +1129,9 @@ export class NoticesService {
               : {}),
             ...state,
             subject: { ...state.subject, link: null },
+            // Its group key is a digest of the snapshot the person may not
+            // read: kept back, so denied rows cannot be matched by it.
+            group: null,
           },
         ];
       }
@@ -1100,7 +1158,12 @@ export class NoticesService {
     });
   }
 
-  /** Whether the table exists yet, warning once when it does not. */
+  /**
+   * Whether the table exists yet with the columns this version writes,
+   * warning once when it does not. A table from before `nextly migrate` added
+   * the Inbox's columns counts as absent: a notice written to it inside a
+   * caller's transaction would fail, and take the change it reports with it.
+   */
   private async tablePresent(): Promise<boolean> {
     if (this.tableKnownPresent) return true;
     let present: boolean;
@@ -1111,20 +1174,51 @@ export class NoticesService {
       // follows then reports the real problem rather than this hiding it.
       present = true;
     }
+    if (present && !(await this.inboxColumnsReadable())) {
+      this.warnOnce(
+        `Notices are not being recorded or shown: the "${NOTICES_TABLE}" table predates this version. Run \`nextly migrate\` to bring it up to date.`
+      );
+      return false;
+    }
     if (present) {
       this.tableKnownPresent = true;
       return true;
     }
-    if (!this.warnedMissing) {
-      this.warnedMissing = true;
-      this.deps.logger?.warn(
-        `Notices are not being recorded or shown: the "${NOTICES_TABLE}" table does not exist yet. Run \`nextly migrate\` to create it.`,
-        { table: NOTICES_TABLE }
-      );
-    }
+    this.warnOnce(
+      `Notices are not being recorded or shown: the "${NOTICES_TABLE}" table does not exist yet. Run \`nextly migrate\` to create it.`
+    );
     return false;
   }
+
+  /** Whether the columns `nextly migrate` adds for the Inbox can be read. */
+  private async inboxColumnsReadable(): Promise<boolean> {
+    try {
+      await this.deps.db.select(NOTICES_TABLE, {
+        columns: [...INBOX_COLUMNS],
+        limit: 1,
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private warnOnce(message: string): void {
+    if (this.warnedMissing) return;
+    this.warnedMissing = true;
+    this.deps.logger?.warn(message, { table: NOTICES_TABLE });
+  }
 }
+
+/** The notices columns `nextly migrate` adds for the Inbox. */
+const INBOX_COLUMNS = [
+  "intent",
+  "critical",
+  "groupKey",
+  "updatedAt",
+  "resolvedAt",
+  "doneAt",
+] as const;
 
 /**
  * An item that still asks for its person: unread, or an alert still open, and
@@ -1153,11 +1247,6 @@ function groupKeyOf<TData>(
   return createHash("sha256").update(key).digest("hex");
 }
 
-/**
- * Whether two snapshots say the same: compared as JSON with each object's
- * keys in one order, since a database may hand a stored object back with its
- * keys reordered (MySQL and PostgreSQL's `jsonb` both do), or as text.
- */
 /**
  * A write's snapshot, once its kind and references are found sound: a kind
  * must be registered to be written, so nothing is stored that the reader
@@ -1235,14 +1324,25 @@ function stateOf(
   };
 }
 
+/**
+ * Whether two snapshots say the same: compared as JSON with each object's
+ * keys in one order, since a database may hand a stored object back with its
+ * keys reordered (MySQL and PostgreSQL's `jsonb` both do), or as text.
+ */
 function sameSnapshot(stored: unknown, next: unknown): boolean {
-  const read = typeof stored === "string" ? parsedOrSelf(stored) : stored;
+  const read = typeof stored === "string" ? storedObject(stored) : stored;
   return canonicalJson(read) === canonicalJson(next);
 }
 
-function parsedOrSelf(text: string): unknown {
+/**
+ * A snapshot a driver handed back as JSON text, decoded, when that text is an
+ * object or a list. A snapshot that is itself a string comes back decoded
+ * already, and parsing it again would turn "42" into 42.
+ */
+function storedObject(text: string): unknown {
   try {
-    return JSON.parse(text);
+    const parsed: unknown = JSON.parse(text);
+    return typeof parsed === "object" && parsed !== null ? parsed : text;
   } catch {
     return text;
   }
@@ -1280,12 +1380,18 @@ async function refuseOpenAlerts(
   }
 }
 
-/** Resolve once the clock has moved past `instant`'s millisecond. */
-async function nextMillisecondAfter(instant: Date): Promise<void> {
-  while (Date.now() <= instant.getTime()) {
-    await new Promise(resolve => setTimeout(resolve, 1));
-  }
-}
+/**
+ * How many times a changed repeat reads and writes again when other repeats
+ * keep replacing the same notice under it; past that, the latest one stands.
+ */
+const REPLACE_ATTEMPTS = 3;
+
+/** An alert still open and not Done: the open view's rows. */
+const OPEN_ALERT: VersionsWhereCondition[] = [
+  { column: "intent", op: "=", value: "operational" },
+  { column: "resolvedAt", op: "IS NULL" },
+  { column: "doneAt", op: "IS NULL" },
+];
 
 /** The notices a mark names, each once. */
 function idIn(ids: string[]): VersionsWhereCondition {

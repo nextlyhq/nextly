@@ -120,6 +120,30 @@ const postsDown = defineNoticeKind({
   audience: { action: "read", resource: "posts" },
 });
 
+/** An alert for those who may read posts, found fixed when it is read. */
+const postsStuck = defineNoticeKind({
+  key: "test.posts-stuck",
+  intent: "operational",
+  label: "Posts are stuck",
+  subjectType: "site",
+  data: z.object({ waiting: z.number() }),
+  render: data => ({ title: `${data.waiting} posts are stuck` }),
+  audience: { action: "read", resource: "posts" },
+  resolve: async ids => new Set(ids.filter(id => fixedNow.has(id))),
+});
+
+/** What a person did, grouped by its title, which no reader may see. */
+const secret = defineNoticeKind({
+  key: "test.secret",
+  intent: "activity",
+  label: "Secret",
+  subjectType: "thing",
+  data: z.object({ title: z.string() }),
+  render: data => ({ title: data.title }),
+  group: data => data.title,
+  readable: async () => new Map(),
+});
+
 beforeEach(() => {
   fixedNow = new Set();
   duringCheck = undefined;
@@ -128,7 +152,51 @@ beforeEach(() => {
   registerNoticeKind(assigned);
   registerNoticeKind(postsDown);
   registerNoticeKind(unreachable);
+  registerNoticeKind(postsStuck);
+  registerNoticeKind(secret);
 });
+
+/** A notice's row as stored, read past every filter. */
+async function stored(id: string): Promise<{
+  resolvedAt: unknown;
+  readAt: unknown;
+  data: unknown;
+}> {
+  const [row] = await current!.adapter.select<{
+    resolvedAt: unknown;
+    readAt: unknown;
+    data: unknown;
+  }>(NOTICES_TABLE, {
+    columns: ["resolvedAt", "readAt", "data"],
+    where: { and: [{ column: "id", op: "=", value: id }] },
+  });
+  expect(row, `notice ${id} must stand`).toBeDefined();
+  return row!;
+}
+
+/** The service over the adapter, with `before` run ahead of each write. */
+function writingAfter(
+  before: (data: Record<string, unknown>) => Promise<void>
+): NoticesService {
+  const base = current!.adapter as unknown as NoticesDb;
+  const db = new Proxy(base, {
+    get(target, prop) {
+      if (prop === "updateCount") {
+        return async (
+          table: string,
+          data: Record<string, unknown>,
+          where: Parameters<NoticesDb["updateCount"]>[2]
+        ) => {
+          await before(data);
+          return target.updateCount(table, data, where);
+        };
+      }
+      const value: unknown = Reflect.get(target, prop, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  return new NoticesService({ db });
+}
 
 const POSTS = defineCollection({
   slug: "posts",
@@ -771,6 +839,156 @@ describe.each(getConfiguredTestDialects())("Inbox alerts (%s)", dialect => {
       }
     );
     expect(left).toEqual([{ id: alert.id, resolvedAt: null }]);
+  });
+
+  it("closes a fixed alert of a kind its person can no longer see", async () => {
+    const { notices, people } = await boot(dialect);
+    const alice = people.alice!;
+    const role = await mayReadPosts(alice);
+    const alert = await notices.record({
+      kind: postsStuck,
+      userId: alice,
+      subjectId: "site",
+      occurrence: "1",
+      data: { waiting: 3 },
+    });
+    await takeRole(alice, role);
+    fixedNow = new Set(["site"]);
+
+    await notices.counts(alice);
+    // Out of her view, and fixed all the same, so retention can remove it.
+    expect((await stored(alert.id!)).resolvedAt).not.toBeNull();
+  });
+
+  it("keeps open an alert written again while its check was asking, though its write took its time before", async () => {
+    const { notices, people } = await boot(dialect);
+    const alice = people.alice!;
+    const alert = await notices.record({
+      kind: broken,
+      userId: alice,
+      subjectId: "s1",
+      occurrence: "1",
+      data: { title: "Email" },
+    });
+    fixedNow = new Set(["s1"]);
+    // A repeat whose problem is back: stamped a minute ago, committed only
+    // now, while the check that finds the old report fixed is asking.
+    duringCheck = async () => {
+      await current!.adapter.updateCount(
+        NOTICES_TABLE,
+        {
+          data: { title: "Email again" },
+          updatedAt: new Date(Date.now() - 60_000),
+          resolvedAt: null,
+        },
+        { and: [{ column: "id", op: "=", value: alert.id! }] }
+      );
+    };
+
+    await notices.counts(alice);
+    expect(await stored(alert.id!)).toMatchObject({ resolvedAt: null });
+  });
+
+  it("tells apart subjects that differ only in case, when checked and when fixed", async () => {
+    const { notices, people } = await boot(dialect);
+    const alice = people.alice!;
+    const record = (subjectId: string) =>
+      notices.record({
+        kind: broken,
+        userId: alice,
+        subjectId,
+        occurrence: "1",
+        data: { title: subjectId },
+      });
+    const [upper, lower] = [await record("Run-A"), await record("run-a")];
+    fixedNow = new Set(["Run-A"]);
+    await notices.counts(alice);
+    expect((await stored(upper.id!)).resolvedAt).not.toBeNull();
+    expect((await stored(lower.id!)).resolvedAt).toBeNull();
+
+    fixedNow = new Set();
+    const [job, other] = [await record("Job-B"), await record("job-b")];
+    expect(await notices.resolve({ kind: broken, subjectId: "Job-B" })).toBe(1);
+    expect((await stored(job.id!)).resolvedAt).not.toBeNull();
+    expect((await stored(other.id!)).resolvedAt).toBeNull();
+  });
+
+  it("leaves unread an alert fixed between the open view's look-up and its mark", async () => {
+    const { notices, people } = await boot(dialect);
+    const alice = people.alice!;
+    const alert = await notices.record({
+      kind: broken,
+      userId: alice,
+      subjectId: "s1",
+      occurrence: "1",
+      data: { title: "Email" },
+    });
+    const racing = writingAfter(async data => {
+      if ("readAt" in data) {
+        await notices.resolve({ kind: broken, subjectId: "s1" });
+      }
+    });
+
+    expect(
+      await racing.markRead({ userId: alice, ids: [alert.id!], open: true })
+    ).toBe(0);
+    expect(await stored(alert.id!)).toMatchObject({ readAt: null });
+  });
+
+  it("leaves a repeat that another identical one replaced first as its person read it", async () => {
+    const { notices, people } = await boot(dialect);
+    const alice = people.alice!;
+    const input = {
+      kind: broken,
+      userId: alice,
+      subjectId: "s1",
+      occurrence: "1",
+      data: { title: "Email" },
+    };
+    const first = await notices.record(input);
+    // Both repeats read the first report; the other one writes and is read
+    // before this one's write lands.
+    let raced = false;
+    const racing = writingAfter(async data => {
+      if (raced || !("data" in data)) return;
+      raced = true;
+      await current!.adapter.updateCount(
+        NOTICES_TABLE,
+        {
+          data: { title: "Email down" },
+          updatedAt: new Date(Date.now() + 1_000),
+          readAt: new Date(),
+        },
+        { and: [{ column: "id", op: "=", value: first.id! }] }
+      );
+    });
+
+    const again = await racing.record({
+      ...input,
+      data: { title: "Email down" },
+    });
+    expect(again).toEqual({ created: false, id: first.id });
+    expect((await stored(first.id!)).readAt).not.toBeNull();
+  });
+
+  it("gives no group for a row its person may not read", async () => {
+    const { notices, people } = await boot(dialect);
+    const alice = people.alice!;
+    for (const subjectId of ["t1", "t2"]) {
+      await notices.record({
+        kind: secret,
+        userId: alice,
+        subjectId,
+        occurrence: "1",
+        data: { title: "Salary review" },
+      });
+    }
+    const { rows } = await notices.find({ userId: alice, tab: "for-you" });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      title: "This notice can no longer be shown.",
+      group: null,
+    });
   });
 
   it("does not run the alert checks for a read of For you alone", async () => {

@@ -200,6 +200,11 @@ test("each owner of an overdue release is told in their own bell, and sees no on
       expect(items.some(item => item.subject.id === theirs.id)).toBe(false);
 
       const { page: ownerPage, alerts } = await alertsOf(mine.owner);
+      // The list has loaded, and holds nothing: the owner's only alert is
+      // fixed. Only then does its absence below say anything.
+      await expect(alerts).toContainText(
+        "No alerts. Everything on the site is working."
+      );
       await expect(alerts).not.toContainText(mine.title);
       await expect(alerts).not.toContainText(theirs.title);
       await ownerPage.close();

@@ -333,8 +333,12 @@ function declarationProblem<TData>(kind: NoticeKind<TData>): string | null {
   if (typeof kind.label !== "string" || kind.label.trim() === "") {
     return "it must have a label, the name people choose it by.";
   }
+  const critical: unknown = kind.critical;
+  if (critical !== undefined && typeof critical !== "boolean") {
+    return "critical must be true or false.";
+  }
   if (intent !== "operational") {
-    if (kind.critical === true) return "only an alert can be critical.";
+    if (critical === true) return "only an alert can be critical.";
     if ((kind as { resolve?: unknown }).resolve !== undefined) {
       return "only an alert is fixed, so only an operational kind has resolve.";
     }

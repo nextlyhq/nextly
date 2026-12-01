@@ -27,6 +27,7 @@ import type { JSX, ReactNode } from "react";
 import { useRef } from "react";
 
 import { Link } from "@admin/components/ui/link";
+import { formatDateWithAdminTimezone } from "@admin/hooks/useAdminDateFormatter";
 import { formatRelativeTime } from "@admin/lib/dashboard";
 import { cn } from "@admin/lib/utils";
 
@@ -220,16 +221,16 @@ function whenLine(notice: Notice): string[] {
 
 /**
  * When an open problem began, as a person reads it at a glance: the time of
- * day when it began today ("09:12"), the date otherwise ("28 Nov").
+ * day when it began today ("09:12"), the date otherwise ("28 Nov"). In the
+ * admin's time zone, as every other date in the admin is, so the day and the
+ * time agree with them.
  */
 function sinceTime(iso: string): string {
-  const at = new Date(iso);
-  const now = new Date();
+  const day = { year: "numeric", month: "2-digit", day: "2-digit" } as const;
   const today =
-    at.getFullYear() === now.getFullYear() &&
-    at.getMonth() === now.getMonth() &&
-    at.getDate() === now.getDate();
+    formatDateWithAdminTimezone(iso, day) ===
+    formatDateWithAdminTimezone(new Date(), day);
   return today
-    ? at.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })
-    : at.toLocaleDateString(undefined, { day: "numeric", month: "short" });
+    ? formatDateWithAdminTimezone(iso, { hour: "2-digit", minute: "2-digit" })
+    : formatDateWithAdminTimezone(iso, { day: "numeric", month: "short" });
 }

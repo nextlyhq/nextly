@@ -364,44 +364,6 @@ export class NoticeQuery {
     return [...ids];
   }
 
-  /**
-   * The person's open alerts among the filter, by kind, then subject, with
-   * each subject's open occurrences: what a read asks each kind whether it is
-   * fixed, and closes by occurrence. All of them, so an older alert is never
-   * left unasked behind newer ones that stay open; one row per occurrence,
-   * which a person has few of.
-   */
-  async openSubjects(): Promise<Map<string, Map<string, string[]>>> {
-    const t = this.table;
-    const rows = await this.drizzle()
-      .select({
-        kind: t.kind,
-        subjectId: t.subjectId,
-        occurrence: t.occurrence,
-      })
-      .from(t)
-      .where(and(this.matches(t), openAlert(t)))
-      .groupBy(t.kind, t.subjectId, t.occurrence)
-      .orderBy(t.kind, t.subjectId, t.occurrence);
-    const byKind = new Map<string, Map<string, string[]>>();
-    for (const row of rows) {
-      if (
-        typeof row.kind !== "string" ||
-        typeof row.subjectId !== "string" ||
-        typeof row.occurrence !== "string"
-      ) {
-        continue;
-      }
-      const subjects = byKind.get(row.kind) ?? new Map<string, string[]>();
-      subjects.set(row.subjectId, [
-        ...(subjects.get(row.subjectId) ?? []),
-        row.occurrence,
-      ]);
-      byKind.set(row.kind, subjects);
-    }
-    return byKind;
-  }
-
   /** The rows shown: those the filter covers, each live group once. */
   private shown(): SQL | undefined {
     const t = this.table;
