@@ -211,8 +211,10 @@ const SOURCE_MODULES: ReadonlyArray<{
     name: "blocks/stretched-link",
     module: stretchedLinkModule,
     // The link's name is public, so the editor shows and checks the name the
-    // page gives; the markers and the stylesheet are the renderer's own.
+    // page gives; the markers, the stylesheet and the reading of a
+    // container's first heading are the renderer's own.
     internal: [
+      "headingReadingOf",
       "LINKED_ATTRIBUTE",
       "STRETCHED_LINK_ATTRIBUTE",
       "STRETCHED_LINK_CSS",

@@ -39,9 +39,8 @@ import {
   type PlanRefusal,
 } from "@nextlyhq/blocks-engine";
 
-import type { RefusedEdit } from "../refused-edit";
-
 import { MESSAGE_WORDS } from "../glossary/words";
+import type { RefusedEdit } from "../refused-edit";
 
 import { asPermittedList, permittedLabel } from "./permitted-prose";
 
