@@ -19,6 +19,7 @@
  */
 
 import type { BlockDocument } from "@nextlyhq/blocks-engine";
+import { TooltipProvider } from "@nextlyhq/ui";
 import { act, cleanup, render } from "@testing-library/react";
 import * as React from "react";
 import { useForm, type FieldValues } from "react-hook-form";
@@ -197,30 +198,35 @@ vi.mock("@nextlyhq/builder/shell", async importOriginal => {
       };
       renderPanel?: (panel: string) => React.ReactNode;
     }): React.JSX.Element => (
-      <div>
-        {/*
-         * The top bar is rendered for the same reason the children are: the
-         * breakpoint manager lives there, and a stub that dropped the slot
-         * would leave its assertions passing on absence.
-         */}
-        {topBar}
-        {topBarCenter}
-        {topBarEnd}
-        {inspector}
-        {/*
-         * The real shell draws one panel at a time and this mock draws none,
-         * so the insert panel is asked for explicitly. Without it the recorder
-         * never mounts and "the panel was given a starter" would be an
-         * assertion about a component that was never rendered.
-         */}
-        {renderPanel?.(shownPanel)}
-        {children}
-        {/* The host's queue, drawn as the real shell draws it: a raise from
+      // Inside a tooltip provider, as the real shell renders everything: the
+      // top bar's device buttons carry tooltips, and a site stating no screen
+      // sizes has the built-in ones, so there are device buttons to draw.
+      <TooltipProvider>
+        <div>
+          {/*
+           * The top bar is rendered for the same reason the children are: the
+           * breakpoint manager lives there, and a stub that dropped the slot
+           * would leave its assertions passing on absence.
+           */}
+          {topBar}
+          {topBarCenter}
+          {topBarEnd}
+          {inspector}
+          {/*
+           * The real shell draws one panel at a time and this mock draws none,
+           * so the insert panel is asked for explicitly. Without it the recorder
+           * never mounts and "the panel was given a starter" would be an
+           * assertion about a component that was never rendered.
+           */}
+          {renderPanel?.(shownPanel)}
+          {children}
+          {/* The host's queue, drawn as the real shell draws it: a raise from
             above the shell has nowhere else to become visible. */}
-        <div data-recorder="notices">
-          {notices?.notices.map(notice => notice.message).join(" | ")}
+          <div data-recorder="notices">
+            {notices?.notices.map(notice => notice.message).join(" | ")}
+          </div>
         </div>
-      </div>
+      </TooltipProvider>
     ),
     BreakpointManager: record("breakpoints"),
     InspectorPanel: record("inspector"),

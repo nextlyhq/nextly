@@ -35,6 +35,7 @@
  */
 import {
   DEFAULT_FLUID_RANGE,
+  breakpointsOrBuiltIn,
   classesAcrossFluidRange,
   isLook,
   resolveTokenPrefix,
@@ -586,14 +587,16 @@ function mergedSiteText(
  *
  * Read from the merged style rather than declared here, so the storage has
  * exactly one function every consumer goes through — and the validator, the
- * canvas and the published route move together by construction. Called with
- * nothing it answers the empty set, which is what a consumer with no access
- * to the merged style validates against; the engine treats an unknown
- * breakpoint id as a warning in forgiving mode, so that consumer stays
- * permissive rather than wrong.
+ * canvas and the published route move together by construction.
+ *
+ * A style stating none (no config set, nothing stored) answers the engine's
+ * built-in screen sizes through `breakpointsOrBuiltIn`, the same fallback the
+ * published renderer takes, so the canvas and the live page draw a site with
+ * none at the same sizes. Read-time only: nothing here writes them into the
+ * stored record, so a site that later states its own replaces them whole.
  */
 export function siteBreakpoints(style?: SiteStyleData): BreakpointSet {
-  return style?.breakpoints ?? { viewport: [], container: [] };
+  return breakpointsOrBuiltIn(style?.breakpoints);
 }
 
 /**
@@ -635,7 +638,7 @@ function sheetOf(style?: SiteStyleData): SiteSheetInput {
   };
 }
 
-/** The sheet for no style: breakpoints alone, the empty set. */
+/** The sheet for no style: breakpoints alone, the built-in screen sizes. */
 const NO_STYLE_SHEET: SiteSheetInput = sheetOf();
 
 /**

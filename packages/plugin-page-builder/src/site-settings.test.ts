@@ -6,6 +6,8 @@
  */
 import { describe, expect, it, vi } from "vitest";
 
+import { BUILT_IN_BREAKPOINTS } from "@nextlyhq/blocks-engine";
+
 import type { BreakpointRun, HoldingRun } from "./breakpoint-removal/run-store";
 import type { BreakpointRemovalService } from "./breakpoint-removal/service";
 import { LAYOUTS_SLUG } from "./collections/layouts";
@@ -303,6 +305,20 @@ function siteData(
 }
 
 describe("what the Site tab reads", () => {
+  it("shows the built-in screen sizes to a site that states none", async () => {
+    const { caller } = holding("manage-page-builder-site");
+    const data = siteData("main");
+    const nextly = {
+      ...data.nextly,
+      findSingle: async (args: { slug: string }) =>
+        args.slug === "site_style" ? {} : { defaultLayout: "main" },
+    } as unknown as Parameters<typeof readSiteSettings>[1];
+    const read = await readSiteSettings(route({ caller }), nextly);
+    // The set the canvas and the published page draw with, so the list of
+    // screen sizes names the ones the pages use.
+    expect(read.breakpoints).toBe(BUILT_IN_BREAKPOINTS);
+  });
+
   it("tells a caller without the site permission nothing, whatever else it holds", async () => {
     const { caller } = holding("update-site_layouts", "publish-site_layouts");
     const data = siteData("main");

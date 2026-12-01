@@ -507,7 +507,12 @@ export { BREAKPOINT_AXES } from "../style/breakpoint-axes";
  * two would agree about what a breakpoint IS and disagree about which rows an
  * author defined and in what order they apply.
  */
-export { authoredBreakpoints, inCascadeOrder } from "../style/breakpoint-set";
+export {
+  authoredBreakpoints,
+  breakpointsOrBuiltIn,
+  BUILT_IN_BREAKPOINTS,
+  inCascadeOrder,
+} from "../style/breakpoint-set";
 
 /**
  * The value a size made with Fluid… takes, for a site's fluid range. Public

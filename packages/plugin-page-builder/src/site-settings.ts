@@ -1417,11 +1417,13 @@ export async function readSiteSettings(
     slug: ctx.self.singles[SITE_STYLE_SLUG] ?? SITE_STYLE_SLUG,
   });
   const record = readSiteStyleRecord(stored);
-  const { breakpoints } = resolveSiteStyle(defaults, record);
+  // Through `siteBreakpoints`, so a site stating none lists the built-in
+  // sizes its pages are drawn at rather than an empty list.
+  const breakpoints = siteBreakpoints(resolveSiteStyle(defaults, record));
   const read = await removalStatuses(removal);
   return {
     mayManageSite: true,
-    breakpoints: breakpoints ?? null,
+    breakpoints,
     prefix: siteCssPrefix(defaults, record),
     mayChooseDefaultLayout,
     defaultLayout,
