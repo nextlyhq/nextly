@@ -226,6 +226,42 @@ export const DESIGN_ORDER_WORDS = {
   noSpacingSteps: "No spacing steps yet.",
 } as const;
 
+/** Several colours chosen on the Colors tab, and the bar that acts on them. */
+export const COLOUR_SELECTION_WORDS = {
+  region: "Selected colors",
+  clear: "Clear",
+  moveToGroup: "Move to group ▸",
+  remove: "Remove…",
+  newGroup: "New group…",
+  groupName: "Group name",
+  move: "Move",
+  cancel: "Cancel",
+  close: "Close",
+  hintMac: "Shift-click for a range · Cmd-click for one more",
+  hint: "Shift-click for a range · Ctrl-click for one more",
+  selected: (count: number): string => `${String(count)} selected`,
+  moveHeading: (count: number): string => `Move ${String(count)} colors to`,
+  moveNewHeading: (count: number): string =>
+    `Move ${String(count)} colors to a new group`,
+  allIn: (group: string): string => `They're all in ${group} already`,
+  moved: (count: number, group: string): string =>
+    `Moved ${String(count)} ${count === 1 ? "color" : "colors"} to ${group}.`,
+  undo: "Undo",
+  removeHeading: (count: number): string => `Remove ${String(count)} colors?`,
+  removeGo: (count: number): string =>
+    `Remove ${String(count)} ${count === 1 ? "color" : "colors"}`,
+  builtInStays: (name: string): string => `${name} is built in, so it stays.`,
+  pageStays: (name: string): string =>
+    `${name} is used on this page, so it stays.`,
+  usedStays: (name: string, used: string): string =>
+    `${name} is ${used}, so it stays.`,
+  removed: (count: number): string =>
+    `Removed ${String(count)} ${count === 1 ? "color" : "colors"}.`,
+  removeFailed: "The colors could not be removed. Try again.",
+  /** Said after a chosen row's name, as a screen reader reads it. */
+  chosenSuffix: ", selected",
+} as const;
+
 /**
  * The WCAG detail behind a block's contrast readout, in its tooltip: the
  * readout itself says the Design panel's words and the ratio ("Readable as
@@ -545,15 +581,15 @@ export const UNIT_MENU_WORDS = {
 
 /**
  * A size field's saved-values button and its list: the button shows a ◇ and
- * how many saved values fit the field ("◇ 4"), and is named for a screen
- * reader by what they are ("Saved spacing (4)"); the list ends with the way
+ * how many saved values fit the field ("◇ 4", the ◇ drawn by its style), and
+ * is named for a screen reader by what they are ("Saved spacing: 4"), a
+ * name that holds the count it shows; the list ends with the way
  * to where those values are kept ("Manage in Design › Spacing"), and puts the
  * values made for the field first, the rest of their family under "More".
  */
 export const SAVED_VALUES_WORDS = {
-  button: (count: number): string => `◇ ${String(count)}`,
   name: (kind: string, count: number): string =>
-    `Saved ${kind} (${String(count)})`,
+    `Saved ${kind}: ${String(count)}`,
   manage: (tab: string): string => `Manage in Design › ${tab}`,
   suggested: "Suggested",
   more: "More",

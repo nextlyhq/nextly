@@ -400,7 +400,7 @@ describe("a Fixed width and the site's size variables", () => {
     // A width offers the site's content widths, from its ◇.
     fireEvent.click(
       within(widthField()!).getByRole("button", {
-        name: /^Saved widths \(\d+\)$/,
+        name: /^Saved widths: \d+$/,
       })
     );
     fireEvent.click(screen.getByRole("option", { name: /^Content card/ }));

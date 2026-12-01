@@ -30,4 +30,4 @@
 "@nextlyhq/mcp": patch
 ---
 
-A size field shows a small "◇ 4" beside it where saved values fit it, named "Saved spacing (4)" for screen readers, and opens their list below the field, ending with "Manage in Design › Spacing". The unit menu holds units only: px, %, Auto (and Fit content on widths) first, the rest under "More", and a value in rem or em reads out in px ("2.25 rem · 36 px"). A field offers only the values made for it: spacing on padding, margin, gap and offsets, content widths on widths, corner sizes on corners, type sizes on font size; a Spacer's height keeps the spacing.
+A size field shows a small "◇ 4" beside it where saved values fit it, named "Saved spacing: 4" for screen readers, and opens their list below the field, ending with "Manage in Design › Spacing". The unit menu holds units only: px, %, Auto (and Fit content on widths) first, the rest under "More", and a value in rem or em reads out in px ("2.25 rem · 36 px"). A field offers only the values made for it: spacing on padding, margin, gap and offsets, content widths on widths, corner sizes on corners, type sizes on font size; a Spacer's height keeps the spacing.
