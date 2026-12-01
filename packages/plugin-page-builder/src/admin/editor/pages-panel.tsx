@@ -166,69 +166,78 @@ export function usePagesPanel(
         current={currentPage}
         unsavedWork={unsavedWork}
         onOpenSettings={openSettings}
-        reveal={{ count: revealRequest, met: revealsMet }}
-        revealTemplates={{ count: templatesRequest, met: templatesMet }}
+        reveals={{
+          sets: { count: revealRequest, met: revealsMet },
+          templates: { count: templatesRequest, met: templatesMet },
+        }}
         {...(currentSetId === undefined ? {} : { currentSetId })}
       />
     ),
   };
 }
 
+/** A request to show one group, counted, and the last count met. */
+type RevealRequest =
+  | { readonly count: number; readonly met: { current: number } }
+  | undefined;
+
 /**
- * Meets a request to show the Header & footer sets once: the group unfolded
- * (an author's own fold gives way to their asking for it) and scrolled into
- * view, after the unfold has drawn it.
+ * Meets a request to show one group once: the group unfolded (an author's
+ * own fold gives way to their asking for it), then `show` brings it into
+ * view. A panel opened again later replays no request it has met.
  */
-function useRevealSets(
-  reveal: PagesPanelProps["reveal"],
+function useRevealGroup(
+  reveal: RevealRequest,
   folds: ReturnType<typeof useGroupFolds>,
-  sets: React.RefObject<HTMLDivElement | null>
+  group: string,
+  show: () => void
 ): void {
   const count = reveal?.count ?? 0;
+  // The latest `show`, so a new function each render asks nothing again.
+  const latest = React.useRef(show);
+  latest.current = show;
   React.useEffect(() => {
     if (reveal === undefined || count === 0 || reveal.met.current === count) {
       return;
     }
     reveal.met.current = count;
-    if (folds.folded.has(SETS_GROUP)) folds.onFold(SETS_GROUP, false);
-    // After the unfold is drawn, so the whole group comes into view.
-    requestAnimationFrame(() =>
-      sets.current?.scrollIntoView({ block: "start" })
-    );
-  }, [count, reveal, folds, sets]);
+    if (folds.folded.has(group)) folds.onFold(group, false);
+    latest.current();
+  }, [count, reveal, folds, group]);
 }
 
 /**
- * Meets a request to show Collection templates once: the group unfolded,
- * then, once drawn (it is drawn when its read lands), scrolled to the top
- * and its heading focused, so a keyboard author lands on it.
+ * The panel's two reveals: the Header & footer sets ("Manage headers &
+ * footers"), scrolled into view after the unfold is drawn; and Collection
+ * templates (the command search's "Go to"), scrolled to and its heading
+ * focused once drawn, which is once its read lands, so a keyboard author
+ * lands on it. Answers the sets' element, which the sets are drawn in.
  */
-function useRevealTemplates(
-  reveal: PagesPanelProps["revealTemplates"],
-  folds: ReturnType<typeof useGroupFolds>,
-  root: React.RefObject<HTMLDivElement | null>
-): void {
-  const count = reveal?.count ?? 0;
-  React.useEffect(() => {
-    if (reveal === undefined || count === 0 || reveal.met.current === count) {
-      return;
-    }
-    reveal.met.current = count;
-    if (folds.folded.has(TEMPLATES_GROUP)) folds.onFold(TEMPLATES_GROUP, false);
-    // Not stopped when the folds change: the unfold above changes them, and
-    // the look is what follows it. A panel gone has no root, so it finds
-    // nothing and stops by itself.
+function usePanelReveals(
+  reveals: PagesPanelProps["reveals"],
+  folds: ReturnType<typeof useGroupFolds>
+): React.RefObject<HTMLDivElement | null> {
+  const setsRef = React.useRef<HTMLDivElement>(null);
+  useRevealGroup(reveals?.sets, folds, SETS_GROUP, () => {
+    requestAnimationFrame(() =>
+      setsRef.current?.scrollIntoView({ block: "start" })
+    );
+  });
+  useRevealGroup(reveals?.templates, folds, TEMPLATES_GROUP, () => {
+    // Not stopped when the folds change, since the unfold changes them; a
+    // panel gone has no group, so the look finds nothing and stops.
     whenDrawn(
       () =>
-        root.current?.querySelector<HTMLElement>(
+        document.querySelector<HTMLElement>(
           `[data-pages-group="${TEMPLATES_GROUP}"]`
-        ) ?? null,
+        ),
       group => {
         group.scrollIntoView({ block: "start" });
         group.querySelector<HTMLElement>("button")?.focus();
       }
     );
-  }, [count, reveal, folds, root]);
+  });
+  return setsRef;
 }
 
 /** The Header & footer group's key in the panel's fold memory. */
@@ -248,11 +257,10 @@ interface PagesPanelProps {
   /** Opens this page's Settings dialog. */
   onOpenSettings: () => void;
   /** Requests to show the Header & footer sets, and the last one met. */
-  reveal?: { readonly count: number; readonly met: { current: number } };
-  /** Requests to show Collection templates, and the last one met. */
-  revealTemplates?: {
-    readonly count: number;
-    readonly met: { current: number };
+  reveals?: {
+    readonly sets?: RevealRequest;
+    /** Requests to show Collection templates, and the last one met. */
+    readonly templates?: RevealRequest;
   };
   /** The header & footer set whose own screen this is, by id, if any. */
   currentSetId?: string;
@@ -262,8 +270,7 @@ function PagesPanel({
   current,
   unsavedWork,
   onOpenSettings,
-  reveal,
-  revealTemplates,
+  reveals,
   currentSetId,
 }: PagesPanelProps): React.JSX.Element {
   const [query, setQuery] = React.useState("");
@@ -285,10 +292,7 @@ function PagesPanel({
   const foldStore = React.useMemo(() => pagesFoldsStoreFor(userId), [userId]);
   const folds = useGroupFolds(foldStore);
   const pagesOpen = !folds.folded.has(PAGES_GROUP);
-  const setsRef = React.useRef<HTMLDivElement>(null);
-  useRevealSets(reveal, folds, setsRef);
-  const root = React.useRef<HTMLDivElement>(null);
-  useRevealTemplates(revealTemplates, folds, root);
+  const setsRef = usePanelReveals(reveals, folds);
   // What the document open here is called: said by the New page dialog, and
   // by Back on a set's own screen opened from here.
   const onScreenTitle = useOnScreenTitle(list, current);
@@ -298,10 +302,7 @@ function PagesPanel({
     // In the builder's panel text; the surface is the panel region's own.
     // The panel scrolls as one, so every group stays reachable however long
     // the one above it is.
-    <div
-      ref={root}
-      className="text-[color:var(--nx-builder-text)] flex h-full flex-col gap-4 overflow-auto p-3"
-    >
+    <div className="text-[color:var(--nx-builder-text)] flex h-full flex-col gap-4 overflow-auto p-3">
       <HeaderFooterInCodeLine />
       <section aria-label="Pages" className="grid gap-3">
         <div className="flex items-center justify-between">

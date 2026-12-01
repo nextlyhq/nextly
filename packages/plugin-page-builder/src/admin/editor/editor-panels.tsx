@@ -464,6 +464,55 @@ const VARIABLES_VIEWS: readonly [DesignView, ...DesignView[]] = [
 ];
 
 /**
+ * Design on the variables tab the author last used, or Colors, as the
+ * request after `current`.
+ */
+function variablesRequest(
+  current: OpenPanelRequest | undefined
+): OpenPanelRequest {
+  return {
+    panel: "design",
+    view: VARIABLES_VIEWS[0],
+    keepViews: VARIABLES_VIEWS,
+    count: (current?.count ?? 0) + 1,
+  };
+}
+
+/** The editor's one request to open a panel, and the ways to make it. */
+function useOpenPanelRequest(): Pick<
+  PanelRequests,
+  "openPanelRequest" | "requestPanel" | "openVariables" | "openAddUnlessHidden"
+> {
+  /*
+   * A request to open one panel, carrying its own count so the shell can tell a
+   * second press from the first. One piece of state for every panel that asks:
+   * the appender opens Add, and the fonts tab sends an author to Design's
+   * variables to fix a typeface the site does not provide.
+   */
+  const [openPanelRequest, setOpenPanelRequest] = useState<
+    OpenPanelRequest | undefined
+  >(undefined);
+  const requestPanel = useCallback((panel: LeftPanel, view?: string): void => {
+    setOpenPanelRequest(current => ({
+      panel,
+      ...(view === undefined ? {} : { view }),
+      count: (current?.count ?? 0) + 1,
+    }));
+  }, []);
+  const openVariables = useCallback((): void => {
+    setOpenPanelRequest(variablesRequest);
+  }, []);
+  const openAddUnlessHidden = useCallback((): void => {
+    setOpenPanelRequest(current => ({
+      panel: "add",
+      count: (current?.count ?? 0) + 1,
+      unlessHidden: true,
+    }));
+  }, []);
+  return { openPanelRequest, requestPanel, openVariables, openAddUnlessHidden };
+}
+
+/**
  * Asks the shell for a panel, and for Design names one of its own tabs, so
  * a request naming a tab Design does not have is refused when compiled
  * rather than opening the first tab.
@@ -526,22 +575,8 @@ function usePanelRequests(selectedId: string | null): PanelRequests {
    * nothing the second time. Starts `undefined` rather than `0` so mounting
    * the editor is not itself a press.
    */
-  /*
-   * A request to open one panel, carrying its own count so the shell can tell a
-   * second press from the first. One piece of state for every panel that asks:
-   * the appender opens Add, and the fonts tab sends an author to Design's
-   * variables to fix a typeface the site does not provide.
-   */
-  const [openPanelRequest, setOpenPanelRequest] = useState<
-    OpenPanelRequest | undefined
-  >(undefined);
-  const requestPanel = useCallback((panel: LeftPanel, view?: string): void => {
-    setOpenPanelRequest(current => ({
-      panel,
-      ...(view === undefined ? {} : { view }),
-      count: (current?.count ?? 0) + 1,
-    }));
-  }, []);
+  const { openPanelRequest, requestPanel, openVariables, openAddUnlessHidden } =
+    useOpenPanelRequest();
   const [placeRequest, setPlaceRequest] = useState<
     InsertPlaceRequest | undefined
   >(undefined);
@@ -564,21 +599,6 @@ function usePanelRequests(selectedId: string | null): PanelRequests {
     },
     [requestPanel]
   );
-  const openVariables = useCallback((): void => {
-    setOpenPanelRequest(current => ({
-      panel: "design",
-      view: VARIABLES_VIEWS[0],
-      keepViews: VARIABLES_VIEWS,
-      count: (current?.count ?? 0) + 1,
-    }));
-  }, []);
-  const openAddUnlessHidden = useCallback((): void => {
-    setOpenPanelRequest(current => ({
-      panel: "add",
-      count: (current?.count ?? 0) + 1,
-      unlessHidden: true,
-    }));
-  }, []);
   /*
    * A "+"'s choice lasts while its block stays selected. Selecting anything
    * else, the block just added included, ends it, so selecting the block

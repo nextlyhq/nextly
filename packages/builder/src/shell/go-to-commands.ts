@@ -36,7 +36,7 @@ export type EditorPlace =
 export type GoToPlaces = Readonly<Partial<Record<EditorPlace, () => void>>>;
 
 /** The group the places are listed under. */
-export const GO_TO_GROUP = "Go to";
+const GO_TO_GROUP = "Go to";
 
 /**
  * Each place's row: its name, read from the glossary, and where it opens,
