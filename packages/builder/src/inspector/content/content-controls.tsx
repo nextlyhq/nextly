@@ -33,6 +33,7 @@ import {
   isOneParagraphProp,
   ITEM_SCHEMA_MAX_DEPTH,
   optionLabel,
+  NO_ICON,
   type PropSchema,
   takesLineBreaks,
 } from "@nextlyhq/blocks-engine";
@@ -52,6 +53,7 @@ import {
 import { ArrowDown, ArrowUp, Trash2 } from "lucide-react";
 import * as React from "react";
 
+import { NO_ICON_WORDS } from "../../editor-words";
 import { typedNumber, useLiveDraft } from "../../live-draft";
 import { radioGroupStep } from "../../roving-radios";
 import {
@@ -71,6 +73,7 @@ import {
 } from "./content-control-types";
 import type { ContentControl, ContentControlProps } from "./content-services";
 import { EntryFieldControl } from "./entry-field-control";
+import { BlockStyleIconContext } from "./block-style-icon";
 import { loadLucideIcons } from "./lucide-icon-source";
 import { MediaControl } from "./media-controls";
 import { MenuLinksControl } from "./menu-links-control";
@@ -835,6 +838,10 @@ function IconControl({
   // One list per store, which every Icon control on screen draws: a choice
   // made in another is here too, at once.
   const [recent, remember] = useRecentIcons(store);
+  // A Button wearing a style with an icon draws it until it sets its own;
+  // "No icon" removes it from this block alone.
+  const styleIcon = React.useContext(BlockStyleIconContext);
+  const none = prop.value === NO_ICON;
   return (
     <div className="nx-inspector__field" data-content-control="icon">
       <Label htmlFor={id}>{name}</Label>
@@ -842,7 +849,7 @@ function IconControl({
         id={id}
         label={name}
         value={
-          typeof prop.value === "string" && prop.value !== ""
+          typeof prop.value === "string" && prop.value !== "" && !none
             ? prop.value
             : null
         }
@@ -854,9 +861,50 @@ function IconControl({
           onCommit(prop.name, next ?? undefined);
         }}
       />
+      {prop.name !== "icon" || (styleIcon === undefined && !none) ? null : (
+        <NoIconSwitch
+          id={`${id}-none`}
+          on={none}
+          disabled={disabled}
+          onChange={on => onCommit(prop.name, on ? NO_ICON : undefined)}
+        />
+      )}
     </div>
   );
 }
+
+/**
+ * "No icon": on, the block draws no icon, not even its style's; off, its
+ * style's icon shows again. Under the Icon field, as a switch row.
+ */
+function NoIconSwitch({
+  id,
+  on,
+  disabled,
+  onChange,
+}: {
+  readonly id: string;
+  readonly on: boolean;
+  readonly disabled: boolean;
+  readonly onChange: (on: boolean) => void;
+}): React.JSX.Element {
+  return (
+    <div className="nx-inspector__field" data-content-control="no-icon">
+      <Label htmlFor={id}>{NO_ICON_WORDS.label}</Label>
+      <Switch
+        id={id}
+        disabled={disabled}
+        checked={on}
+        onCheckedChange={onChange}
+        aria-describedby={`${id}-hint`}
+      />
+      <p className="nx-inspector__note" id={`${id}-hint`}>
+        {on ? NO_ICON_WORDS.on : NO_ICON_WORDS.off}
+      </p>
+    </div>
+  );
+}
+
 
 /**
  * A `textarea` prop: typed words, or, for a value restricted to one paragraph

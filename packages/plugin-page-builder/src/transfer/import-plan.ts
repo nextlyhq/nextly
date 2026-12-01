@@ -31,6 +31,7 @@
 import { createHash } from "node:crypto";
 
 import {
+  classIconOf,
   COMPONENT_INSTANCE_TYPE,
   MAX_BREAKPOINTS_PER_AXIS,
   remapTokenReferences,
@@ -410,7 +411,9 @@ function planClasses(
     if (
       named !== undefined &&
       named.blockType === written.blockType &&
-      sameJsonValue(named.styles, written.styles)
+      sameJsonValue(named.styles, written.styles) &&
+      // And the same icon: a style drawing another icon is another style.
+      sameJsonValue(classIconOf(named), classIconOf(written))
     ) {
       map.set(entry.id, named.id);
       ledger.reused.push({
