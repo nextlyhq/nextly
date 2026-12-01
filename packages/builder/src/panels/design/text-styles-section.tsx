@@ -42,6 +42,7 @@ import {
 import { Lock } from "lucide-react";
 import * as React from "react";
 
+import { useCanvasInputs } from "../../canvas/canvas-inputs";
 import { EDITOR_WORDS } from "../../editor-words";
 import {
   useQueuedStyles,
@@ -594,6 +595,19 @@ function RowEditor({
   panel: TextStylesSectionProps;
 }): React.JSX.Element {
   const queued = useQueuedStyles(row, panel.host);
+  // The sample is drawn with what the canvas draws the page with, while a
+  // canvas is drawn; the inputs kept as one value per change of either.
+  const canvas = useCanvasInputs();
+  const siteStyles = canvas?.siteStyles;
+  const render = canvas?.render;
+  const canvasRoot = canvas?.canvasRoot;
+  const sample = React.useMemo(
+    () =>
+      siteStyles === undefined
+        ? undefined
+        : { inputs: { siteStyles, render }, canvasRoot },
+    [siteStyles, render, canvasRoot]
+  );
   const heldBy =
     panel.readOnly || panel.host === undefined || !panel.host.mayChange
       ? "You can't change this site's design."
@@ -617,6 +631,7 @@ function RowEditor({
       write={change =>
         queued === undefined ? Promise.resolve(NO_WRITE) : queued.write(change)
       }
+      sample={sample}
       onTokens={panel.onTokens}
       fluidSizes={panel.library?.find(entry => entry.id === row.id)?.fluidSizes}
       onFluid={(device, sizes, value) =>

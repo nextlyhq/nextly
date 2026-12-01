@@ -27,6 +27,12 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
+import * as React from "react";
+
+import {
+  CanvasInputsHost,
+  usePublishCanvasInputs,
+} from "../../canvas/canvas-inputs";
 import type { ClassListEdit } from "../../styles/block-style-actions";
 import type { SharedStyleChange } from "../../styles/shared-style-target";
 import type {
@@ -105,6 +111,8 @@ function mount(
     /** The site's variables not read yet. */
     unread?: boolean;
     searching?: boolean;
+    /** A canvas drawn beside the panel, handing over what it draws with. */
+    canvas?: boolean;
   } = {}
 ) {
   let library: readonly NamedClass[] = options.library ?? [card, eyebrow];
@@ -132,7 +140,7 @@ function mount(
     remove: vi.fn(async () => undefined),
     ...options.access,
   } as unknown as SharedStylesAccess;
-  const view = render(
+  const section = (
     <FontChoicesContext.Provider
       value={{ faces: options.faces ?? [], fromCode: [] }}
     >
@@ -157,6 +165,16 @@ function mount(
       />
     </FontChoicesContext.Provider>
   );
+  const view = render(
+    options.canvas === true ? (
+      <CanvasInputsHost>
+        <CanvasStandIn library={library} />
+        {section}
+      </CanvasInputsHost>
+    ) : (
+      section
+    )
+  );
   return {
     edit,
     writeStyles,
@@ -166,6 +184,30 @@ function mount(
     stored: () => library,
     view,
   };
+}
+
+/** A canvas handing over what it draws the page with, as the canvas does. */
+function CanvasStandIn({
+  library,
+}: {
+  library: readonly NamedClass[];
+}): React.JSX.Element {
+  const root = React.useRef<HTMLDivElement>(null);
+  const siteStyles = React.useMemo(
+    () => ({ breakpoints, classes: [...library] }),
+    [library]
+  );
+  const renderInputs = React.useMemo(
+    () => ({ styleContext: { breakpoints, namedClasses: [...library] } }),
+    [library]
+  );
+  usePublishCanvasInputs(
+    root,
+    { formatVersion: 1, kind: "page", nodes: [] },
+    siteStyles,
+    renderInputs
+  );
+  return <div ref={root} />;
 }
 
 /** What a part's change writes over the styles given. */
@@ -412,6 +454,27 @@ describe("a text style's parts", () => {
     expect(written(writeStyles)?.base?.mobile).toMatchObject({
       fontSize: "10px",
     });
+  });
+});
+
+describe("a text style's sample", () => {
+  it("draws the style at Desktop, Tablet and Mobile with what the canvas draws with", () => {
+    mount({ canvas: true });
+    fireEvent.click(row(/^Text styles: Eyebrow/));
+    const sample = screen.getByRole("region", {
+      name: "Sample of Eyebrow on each device",
+    });
+    expect(
+      Array.from(sample.querySelectorAll("iframe"), frame => frame.title)
+    ).toEqual(["Eyebrow on Desktop", "Eyebrow on Tablet", "Eyebrow on Mobile"]);
+  });
+
+  it("is left out where no canvas is drawn", () => {
+    mount();
+    fireEvent.click(row(/^Text styles: Eyebrow/));
+    expect(
+      screen.queryByRole("region", { name: "Sample of Eyebrow on each device" })
+    ).toBeNull();
   });
 });
 
