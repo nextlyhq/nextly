@@ -605,7 +605,7 @@ test("the edited header's ring holds 3:1 over a light header with the admin in d
   expect(contrastOf(onLight, ground)).toBeGreaterThanOrEqual(3);
 });
 
-test("Done's answers stay inside its dialog at 1280 px and at 360 px", async ({
+test("Done's answers stay inside its dialog at 1280 px, the narrowest the editor is drawn at", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -645,18 +645,10 @@ test("Done's answers stay inside its dialog at 1280 px and at 360 px", async ({
   await expect(ask.getByRole("button")).toHaveCount(4);
   expect(await inside()).toEqual([]);
 
-  await page.setViewportSize({ width: 360, height: 740 });
-  await expect(ask).toBeVisible();
-  expect(await inside()).toEqual([]);
-  // Stacked where the three don't fit in one row: each on a row of its own.
-  const tops = await Promise.all(
-    (await ask.locator("button[data-answer]").all()).map(
-      async button => (await button.boundingBox())?.y ?? 0
-    )
-  );
-  expect(new Set(tops).size).toBe(tops.length);
-
-  await page.setViewportSize({ width: 1280, height: 800 });
+  // 1280 px is the narrowest the editor is drawn at: below it the editor
+  // gives way to its "needs more width" notice, so no narrower Done dialog
+  // can be shown. The dialog's footer still stacks its answers below `sm`,
+  // which only a narrower host than the editor would reach.
   await ask.getByRole("button", { name: "Discard" }).click();
   await expect(bar(page)).toHaveCount(0);
 });
