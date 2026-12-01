@@ -383,15 +383,31 @@ test.describe("the style guide", () => {
     test.setTimeout(180_000);
     const baseURL = test.info().project.use.baseURL ?? "";
     const reader = await signInAsLimitedUser(browser, page.request, baseURL, [
-      "read-singles",
-      "update-singles",
+      "read-pages",
+      "update-pages",
       "read-components",
       "read-site-style",
     ]);
     try {
+      const created = await page.request.post(
+        "/admin/api/collections/pages/entries",
+        {
+          data: {
+            title: "Style guide read-only",
+            slug: `style-guide-read-only-${Date.now()}`,
+            content: { formatVersion: 1, kind: "page", nodes: NODES },
+          },
+        }
+      );
+      expect(created.ok(), await created.text()).toBe(true);
+      const pageId = ((await created.json()) as { item: { id: string } }).item
+        .id;
       const view = await reader.context.newPage();
       await view.setViewportSize({ width: 1440, height: 900 });
-      await gotoAdmin(view, "/singles/homepage/builder?field=layout");
+      await gotoAdmin(
+        view,
+        `/collections/pages/${pageId}/builder?field=content`
+      );
       await expect(view.getByRole("region", { name: "Canvas" })).toBeVisible({
         timeout: 30_000,
       });
