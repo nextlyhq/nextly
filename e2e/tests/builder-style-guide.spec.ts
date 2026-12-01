@@ -467,7 +467,10 @@ test.describe("the style guide", () => {
       await item(view, "Sky ").click();
       const editor = view.getByRole("dialog", { name: /^(Edit )?Sky$/ });
       await expect(editor).toBeVisible();
-      for (const field of await editor.getByRole("textbox").all()) {
+      // Its name and its light value at least, each read-only.
+      const fields = editor.getByRole("textbox");
+      await expect(fields.nth(1)).toBeVisible();
+      for (const field of await fields.all()) {
         await expect(field).not.toBeEditable();
       }
     } finally {

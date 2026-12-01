@@ -81,6 +81,13 @@ html, body { margin: 0; background: ${ground}; }
   outline: 2px solid var(--nx-sample-accent, Highlight); outline-offset: 1px;
 }
 .nx-guide__stretch iframe, .nx-guide__block, .nx-guide__stretch .nx-sample-tile { pointer-events: none; }
+/* A sample's frame, as the editor's own sheet sets it: laid out at the
+   canvas's width and height, and clipped to the tiles it draws. */
+.nx-style-sample__view { overflow: hidden; }
+.nx-style-sample__frame {
+  display: block; max-width: none; min-height: 5.25rem; border: 0;
+  background: transparent;
+}
 .nx-guide__section > h2:focus { outline: none; }
 .nx-guide__card .nx-sample-tile__block { max-height: 140px; }
 .nx-guide__devices {

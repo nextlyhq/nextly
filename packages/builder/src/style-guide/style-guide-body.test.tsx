@@ -12,7 +12,11 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import type { CanvasInputs } from "../canvas/canvas-inputs";
 
-import { lookTileInputs, StyleGuideBody } from "./style-guide-body";
+import {
+  guideBreakpoints,
+  lookTileInputs,
+  StyleGuideBody,
+} from "./style-guide-body";
 import { guideKit } from "./style-guide-kit";
 
 beforeAll(() => {
@@ -87,6 +91,17 @@ describe("the style guide's sections", () => {
       .closest(".nx-guide__devices");
     const counted = row?.closest<HTMLElement>("[data-devices]");
     expect(counted?.style.getPropertyValue("--nx-guide-devices")).toBe("4");
+  });
+
+  it("reads the site's devices from its sheet where the render inputs carry none", () => {
+    const inputs = inputsWith([]);
+    expect(guideBreakpoints(inputs)).toBe(FOUR_DEVICES);
+    expect(guideBreakpoints({ ...inputs, render: undefined })).toBe(
+      FOUR_DEVICES
+    );
+    expect(
+      guideBreakpoints({ ...inputs, render: undefined, siteStyles: false })
+    ).toBe(undefined);
   });
 
   it("draws a block type's own look without the ★ look another style carries", () => {

@@ -277,10 +277,7 @@ function Text({
   kit,
   inputs,
 }: Omit<BodyProps, "tokenPrefix">): React.JSX.Element {
-  const breakpoints =
-    inputs.render?.styleContext?.breakpoints ??
-    (inputs.siteStyles === false ? undefined : inputs.siteStyles.breakpoints);
-  const devices = devicesOf(breakpoints);
+  const devices = devicesOf(guideBreakpoints(inputs));
   const library =
     inputs.siteStyles === false ? [] : (inputs.siteStyles.classes ?? []);
   // A text style's values, as the site's library holds them.
@@ -542,11 +539,24 @@ function Spacing({
   );
 }
 
+/**
+ * The site's devices, as the canvas draws the page at them, else as the
+ * site's sheet states them, as the style editor's sample reads them.
+ */
+export function guideBreakpoints(
+  inputs: Pick<CanvasInputs, "render" | "siteStyles">
+): BreakpointSet | undefined {
+  return (
+    inputs.render?.styleContext?.breakpoints ??
+    (inputs.siteStyles === false ? undefined : inputs.siteStyles.breakpoints)
+  );
+}
+
 function Styles({
   kit,
   inputs,
 }: Omit<BodyProps, "tokenPrefix">): React.JSX.Element {
-  const breakpoints = inputs.render?.styleContext?.breakpoints;
+  const breakpoints = guideBreakpoints(inputs);
   const library =
     inputs.siteStyles === false ? [] : (inputs.siteStyles.classes ?? []);
   return (
