@@ -32,6 +32,7 @@ import {
   createStandaloneContext,
   NODE_ID_ATTRIBUTE,
   PageRenderer,
+  type PageContext,
 } from "@nextlyhq/blocks-react";
 import { useIsomorphicLayoutEffect } from "@nextlyhq/ui";
 import * as React from "react";
@@ -160,6 +161,22 @@ function useForcedState(tile: HTMLElement | null, state: StyleState): void {
  */
 const SAMPLE_CONTEXT = createStandaloneContext({ diagnostics: true });
 
+/**
+ * The canvas's page context with the diagnostics on, one value per context
+ * the host hands over, so a block's output the renderer keeps per context
+ * is kept between renders of the sample, as on the canvas.
+ */
+const SAMPLE_CONTEXTS = new WeakMap<PageContext, PageContext>();
+
+export function sampleContext(context: PageContext | undefined): PageContext {
+  if (context === undefined) return SAMPLE_CONTEXT;
+  const kept = SAMPLE_CONTEXTS.get(context);
+  if (kept !== undefined) return kept;
+  const made = { ...context, diagnostics: true };
+  SAMPLE_CONTEXTS.set(context, made);
+  return made;
+}
+
 /** One state's tile: the block in that state, and the state's name. */
 function SampleTile({
   name,
@@ -197,11 +214,7 @@ function SampleTile({
           {...inputs.render}
           document={document}
           siteStyles={inputs.siteStyles}
-          context={
-            context === undefined
-              ? SAMPLE_CONTEXT
-              : { ...context, diagnostics: true }
-          }
+          context={sampleContext(context)}
           nodeAttribute
         />
       </div>

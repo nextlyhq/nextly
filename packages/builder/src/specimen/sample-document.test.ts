@@ -34,6 +34,46 @@ beforeAll(() => {
         render: () => null,
       },
       {
+        name: "acme/box",
+        version: 1,
+        description: "A box taking any block.",
+        example: { props: {} },
+        slots: { children: {} },
+        props: {},
+        render: () => null,
+      },
+      {
+        name: "acme/row",
+        version: 1,
+        description: "A row taking only columns, starting with two.",
+        example: { props: {} },
+        slots: {
+          children: {
+            allow: ["acme/column"],
+            defaultBlock: [{ type: "acme/column", props: { span: 6 } }],
+          },
+        },
+        props: {},
+        render: () => null,
+      },
+      {
+        name: "acme/strip",
+        version: 1,
+        description: "A strip taking only columns, starting with none.",
+        example: { props: {} },
+        slots: { children: { allow: ["acme/column"] } },
+        props: {},
+        render: () => null,
+      },
+      {
+        name: "acme/column",
+        version: 1,
+        description: "A column.",
+        example: { props: {} },
+        props: {},
+        render: () => null,
+      },
+      {
         name: "acme/card",
         version: 3,
         description: "A card whose props are on their third version.",
@@ -121,6 +161,38 @@ describe("a style's sample document", () => {
       ["base"]
     );
     expect(document.nodes[0]?.classes).toBeUndefined();
+  });
+
+  it("fills a container taking any block with a heading and text, so its style has an area to paint", () => {
+    const [box] = sampleDocument(
+      { id: "box-look", blockType: "acme/box", own: false },
+      ["base"]
+    ).nodes;
+    expect(box?.slots?.children?.map(child => child.type)).toEqual([
+      "core/heading",
+      "core/text",
+    ]);
+  });
+
+  it("fills a container with the blocks its type starts with, and leaves one taking only named blocks empty", () => {
+    const [row] = sampleDocument(
+      { id: "row-look", blockType: "acme/row", own: false },
+      ["base"]
+    ).nodes;
+    expect(
+      row?.slots?.children?.map(child => [child.type, child.props])
+    ).toEqual([["acme/column", { span: 6 }]]);
+    const [strip] = sampleDocument(
+      { id: "strip-look", blockType: "acme/strip", own: false },
+      ["base"]
+    ).nodes;
+    expect(strip?.slots).toBeUndefined();
+    // A block with no children holds nothing.
+    const [button] = sampleDocument(
+      { id: outline.id, blockType: "acme/button", own: false },
+      ["base"]
+    ).nodes;
+    expect(button?.slots).toBeUndefined();
   });
 
   it("draws a stand-in at its type's current version, from the type's example", () => {
