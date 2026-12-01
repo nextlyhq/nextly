@@ -21,6 +21,10 @@ import { PageRenderer } from "@nextlyhq/blocks-react";
 import * as React from "react";
 
 import type { CanvasInputs } from "../canvas/canvas-inputs";
+import {
+  typeScaleProperty,
+  type VariableEntry,
+} from "../panels/design/tokens-studio";
 import { standInBlock } from "../specimen/sample-document";
 import { sampleContext } from "../specimen/style-sample";
 
@@ -105,25 +109,28 @@ export function siteTextNode(
   return guideNode("core/text", id, { props: { text: paragraph(words) } });
 }
 
-/** A line of text at a type size: the size variable, as a block sets it. */
+/**
+ * A line of text at a type size: the size variable, and its paired line
+ * height, as a block sets them. A line height with no size of its name is
+ * listed among the type sizes too, and sets only the line height.
+ */
 export function typeSizeNode(
-  identity: string,
-  lineHeight: string | undefined,
+  entry: VariableEntry,
   id: string,
   words: string
 ): BlockNode {
+  const own = { $token: entry.row.identity };
+  const paired = entry.lineHeight?.identity;
+  const values =
+    typeScaleProperty(entry.row) === "line-height"
+      ? { lineHeight: own }
+      : {
+          fontSize: own,
+          ...(paired === undefined ? {} : { lineHeight: { $token: paired } }),
+        };
   return guideNode("core/text", id, {
     props: { text: paragraph(words) },
-    styles: {
-      base: {
-        [BASE_BREAKPOINT]: {
-          fontSize: { $token: identity },
-          ...(lineHeight === undefined
-            ? {}
-            : { lineHeight: { $token: lineHeight } }),
-        },
-      },
-    },
+    styles: { base: { [BASE_BREAKPOINT]: values } },
   });
 }
 

@@ -196,6 +196,44 @@ describe("the style guide in the editor", () => {
     expect(deleted).toHaveBeenCalledTimes(1);
   });
 
+  it("holds Enter, which would open the hidden block's text, and leaves a button's Enter to the button", () => {
+    const edited = vi.fn();
+    function EditKey() {
+      useShortcuts(
+        [
+          {
+            keys: "Enter",
+            description: "Edit the selected block's text",
+            whenTyping: false,
+            run: edited,
+          },
+        ],
+        { name: "test-edit-key" }
+      );
+      return null;
+    }
+    render(
+      <BuilderShell
+        store={memoryStore()}
+        inspector={
+          <>
+            <EditKey />
+            <StyleGuideButton />
+          </>
+        }
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Style guide" }));
+    const heading = screen.getByRole("heading", { name: "Style guide" });
+    const notPrevented = fireEvent.keyDown(heading, { key: "Enter" });
+    expect(edited).not.toHaveBeenCalled();
+    // Not prevented: a focused button still acts on its own Enter.
+    expect(notPrevented).toBe(true);
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    fireEvent.keyDown(document.body, { key: "Enter" });
+    expect(edited).toHaveBeenCalledTimes(1);
+  });
+
   it("leaves Escape to an editor open over it, and not to one that is closed", () => {
     render(shell());
     fireEvent.click(screen.getByRole("button", { name: "Style guide" }));

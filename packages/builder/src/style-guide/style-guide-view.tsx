@@ -63,6 +63,8 @@ function layerOpen(): boolean {
 
 /** The editor's keys that act on the selected block, held while it's hidden. */
 const HELD_KEYS = [
+  // Opens the selected block's text for typing.
+  "Enter",
   "Delete",
   "Backspace",
   "mod+d",

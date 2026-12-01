@@ -434,12 +434,10 @@ function TypeSizeSample({
   readonly entry: VariableEntry;
   readonly inputs: CanvasInputs;
 }): React.JSX.Element {
-  const { identity } = entry.row;
-  const line = entry.lineHeight?.identity;
   const node = React.useMemo(
     () =>
-      typeSizeNode(identity, line, `nx-guide-size-${identity}`, entry.label),
-    [identity, line, entry.label]
+      typeSizeNode(entry, `nx-guide-size-${entry.row.identity}`, entry.label),
+    [entry]
   );
   return <GuideBlock node={node} inputs={inputs} />;
 }
