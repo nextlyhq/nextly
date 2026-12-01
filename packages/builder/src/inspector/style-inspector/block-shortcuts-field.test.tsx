@@ -232,7 +232,7 @@ describe("a Section's Min height, with Full screen", () => {
       breakpoint: BASE_BREAKPOINT,
     };
 
-    it("shows the Hero's 60 vh in Min height, from Hero", () => {
+    it("shows the Hero's 60 vh in Min height, from Hero style", () => {
       mountWorn(undefined, [fromHero]);
       open("Size");
       const field = document.querySelector('[data-property="minHeight"]')!;
@@ -241,9 +241,10 @@ describe("a Section's Min height, with Full screen", () => {
       expect(input.value).toBe("");
       expect(input.placeholder).toBe("60");
       expect(field.textContent).toContain("vh");
-      // "60 vh · Hero": the tag names the block style the value comes from.
+      // "60 vh · Hero style": the tag names the block style the value
+      // comes from.
       const tag = field.querySelector("[data-source-tag]");
-      expect(tag?.textContent).toBe("Hero");
+      expect(tag?.textContent).toBe("Hero style");
       expect(tag?.getAttribute("aria-label")).toBe(
         "Comes from Hero block style"
       );
