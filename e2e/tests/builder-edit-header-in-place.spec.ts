@@ -493,10 +493,12 @@ test("the header's outline is the component purple while selected, amber while e
   page,
 }) => {
   await openBuilder(page, await pageFor(page, "outline"));
+  // The page's ground is light here, so the edited ring takes the amber made
+  // for a light ground.
   const [purple, blue, amber] = await editorColours(page, [
     "--nx-builder-component-on-light",
     "--nx-builder-select-on-light",
-    "--nx-builder-warning",
+    "--nx-builder-warning-on-light",
   ]);
   expect(new Set([purple, blue, amber]).size).toBe(3);
 
