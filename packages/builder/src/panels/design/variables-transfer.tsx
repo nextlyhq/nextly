@@ -528,7 +528,12 @@ export function useVariablesTransfer({
             {/* The whole kit on the canvas, as Design's header opens it. */}
             <DropdownMenuItem
               data-style-guide-toggle=""
-              onSelect={() => guide.setOpen(!guide.open)}
+              // After the menu has given focus back to ⋯, so the guide
+              // takes it, and gives it back there when it closes.
+              onSelect={() => {
+                const open = !guide.open;
+                window.setTimeout(() => guide.setOpen(open), 0);
+              }}
             >
               {STYLE_GUIDE_WORDS.title}
             </DropdownMenuItem>

@@ -6,6 +6,7 @@ import {
   render,
   screen,
 } from "@testing-library/react";
+import { useShortcuts } from "@nextlyhq/ui";
 import * as React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -164,5 +165,80 @@ describe("the style guide in the editor", () => {
     rerender(<Host shown={false} />);
     rerender(<Host shown />);
     expect(answers).toBe(1);
+  });
+
+  it("holds the keys that act on the selected block while the page is hidden, and gives them back on close", () => {
+    const deleted = vi.fn();
+    function BlockKeys() {
+      useShortcuts(
+        [{ keys: "Delete", description: "Delete block", run: deleted }],
+        { name: "test-block-keys" }
+      );
+      return null;
+    }
+    render(
+      <BuilderShell
+        store={memoryStore()}
+        inspector={
+          <>
+            <BlockKeys />
+            <StyleGuideButton />
+          </>
+        }
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Style guide" }));
+    fireEvent.keyDown(document.body, { key: "Delete" });
+    expect(deleted).not.toHaveBeenCalled();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(screen.queryByRole("region", { name: "Style guide" })).toBeNull();
+    fireEvent.keyDown(document.body, { key: "Delete" });
+    expect(deleted).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves Escape to an editor open over it", () => {
+    render(shell());
+    fireEvent.click(screen.getByRole("button", { name: "Style guide" }));
+    const editor = document.createElement("div");
+    editor.setAttribute("role", "dialog");
+    document.body.append(editor);
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(screen.getByRole("region", { name: "Style guide" })).toBeTruthy();
+    editor.remove();
+  });
+
+  it("lets go of an item asked for and never opened when it closes", async () => {
+    let answers = 0;
+    function Late() {
+      useStyleGuideAnswer(
+        () => true,
+        () => {
+          answers += 1;
+        }
+      );
+      return null;
+    }
+    function Host({ late }: { readonly late: boolean }) {
+      return (
+        <BuilderShell
+          store={memoryStore()}
+          inspector={
+            <>
+              <StyleGuideButton />
+              <AskFor item={COLOUR} />
+              {late ? <Late /> : null}
+            </>
+          }
+        />
+      );
+    }
+    const { rerender } = render(<Host late={false} />);
+    fireEvent.click(screen.getByRole("button", { name: "Style guide" }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "ask" }));
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Style guide" }));
+    rerender(<Host late />);
+    expect(answers).toBe(0);
   });
 });

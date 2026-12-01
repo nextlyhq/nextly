@@ -92,6 +92,49 @@ function Item({
   );
 }
 
+/**
+ * An item whose samples are drawn blocks or frames, which a button may not
+ * hold: the button is the item's name, stretched over the whole item, and
+ * the samples beside it take no pointer, so a click anywhere on the item is
+ * a click on its name.
+ */
+function Stretched({
+  item,
+  label,
+  className,
+  name,
+  nameClassName,
+  nameLast = false,
+  children,
+}: {
+  readonly item: StyleGuideItem;
+  readonly label: string;
+  readonly className: string;
+  readonly name: React.ReactNode;
+  readonly nameClassName?: string;
+  readonly nameLast?: boolean;
+  readonly children: React.ReactNode;
+}): React.JSX.Element {
+  const button = (
+    <Item
+      item={item}
+      label={label}
+      className={["nx-guide__stretch-item", nameClassName]
+        .filter(Boolean)
+        .join(" ")}
+    >
+      {name}
+    </Item>
+  );
+  return (
+    <div className={`${className} nx-guide__stretch`}>
+      {nameLast ? null : button}
+      {children}
+      {nameLast ? button : null}
+    </div>
+  );
+}
+
 function Section({
   at,
   children,
@@ -107,7 +150,9 @@ function Section({
       id={section.id}
       aria-labelledby={`${section.id}-head`}
     >
-      <h2 id={`${section.id}-head`}>{section.label}</h2>
+      <h2 id={`${section.id}-head`} tabIndex={-1}>
+        {section.label}
+      </h2>
       {children}
     </section>
   );
@@ -220,13 +265,14 @@ function Text({
     <Section at={1}>
       <Group heading={EDITOR_WORDS.siteText} count={kit.siteText.length}>
         {kit.siteText.map(row => (
-          <Item
+          <Stretched
             key={row.role}
             item={{ kind: "site-text", role: row.role, fold: SITE_TEXT_FOLD }}
             label={`${row.label}: ${row.pair}`}
             className="nx-guide__row"
+            name={row.label}
+            nameClassName="nx-guide__muted"
           >
-            <span className="nx-guide__muted">{row.label}</span>
             <span className="nx-guide__sample">
               <SiteTextSample
                 role={row.role}
@@ -234,26 +280,29 @@ function Text({
                 inputs={inputs}
               />
             </span>
-            <span className="nx-guide__value">{row.pair}</span>
-          </Item>
+            <span className="nx-guide__value" aria-hidden="true">
+              {row.pair}
+            </span>
+          </Stretched>
         ))}
       </Group>
       <Group heading={STYLE_GUIDE_WORDS.typeSizes} count={kit.typeSizes.length}>
         {kit.typeSizes.map(entry => (
-          <Item
+          <Stretched
             key={entry.row.identity}
             item={variableItem(entry, "type", "type")}
             label={`${entry.label}: ${tailWords(entry, entry.row.value)}`}
             className="nx-guide__row"
+            name={entry.label}
+            nameClassName="nx-guide__muted"
           >
-            <span className="nx-guide__muted">{entry.label}</span>
             <span className="nx-guide__sample">
               <TypeSizeSample entry={entry} inputs={inputs} />
             </span>
-            <span className="nx-guide__value">
+            <span className="nx-guide__value" aria-hidden="true">
               {tailWords(entry, entry.row.value)}
             </span>
-          </Item>
+          </Stretched>
         ))}
       </Group>
       <Group heading={EDITOR_WORDS.textStyles} count={kit.textStyles.length}>
@@ -271,20 +320,14 @@ function Text({
           ))}
         </div>
         {kit.textStyles.map(style => (
-          // The devices' samples are frames, which a button may not hold:
-          // the button is the style's name, stretched over its row.
-          <div className="nx-guide__devices nx-guide__stretch" key={style.id}>
-            <Item
-              item={{
-                kind: "text-style",
-                id: style.id,
-                fold: TEXT_STYLES_FOLD,
-              }}
-              label={`${style.name}: ${style.pair}`}
-              className="nx-guide__muted nx-guide__stretch-item"
-            >
-              {style.name}
-            </Item>
+          <Stretched
+            key={style.id}
+            item={{ kind: "text-style", id: style.id, fold: TEXT_STYLES_FOLD }}
+            label={`${style.name}: ${style.pair}`}
+            className="nx-guide__devices"
+            name={style.name}
+            nameClassName="nx-guide__muted"
+          >
             {devices.map(device => (
               <span className="nx-guide__sample" key={device.id}>
                 <TextStyleSample
@@ -297,7 +340,7 @@ function Text({
                 />
               </span>
             ))}
-          </div>
+          </Stretched>
         ))}
       </Group>
     </Section>
@@ -460,7 +503,7 @@ function Styles({
             count={group.rows.length}
           >
             {group.rows.map(row => (
-              <Item
+              <Stretched
                 key={row.id}
                 item={{
                   kind: "look",
@@ -469,13 +512,16 @@ function Styles({
                 }}
                 label={`${title} style ${row.name}${row.starred ? `, ${STYLE_GUIDE_WORDS.default}` : ""}`}
                 className="nx-guide__style"
+                nameClassName="nx-guide__style-name"
+                name={
+                  <>
+                    {row.name}
+                    {row.starred ? (
+                      <small>★ {STYLE_GUIDE_WORDS.default}</small>
+                    ) : null}
+                  </>
+                }
               >
-                <span className="nx-guide__style-name" aria-hidden="true">
-                  {row.name}
-                  {row.starred ? (
-                    <small>★ {STYLE_GUIDE_WORDS.default}</small>
-                  ) : null}
-                </span>
                 <span className="nx-sample-tiles">
                   {sampleStates({
                     blockType: group.blockType,
@@ -498,7 +544,7 @@ function Styles({
                     />
                   ))}
                 </span>
-              </Item>
+              </Stretched>
             ))}
           </Group>
         );
@@ -513,7 +559,7 @@ function Styles({
               styleWearers(inputs.document, library, row.id).types[0] ??
               SHARED_SAMPLE_TYPE;
             return (
-              <Item
+              <Stretched
                 key={row.id}
                 item={{
                   kind: "look",
@@ -521,6 +567,9 @@ function Styles({
                 }}
                 label={`${STYLE_GUIDE_WORDS.sharedStyles}: ${row.name}`}
                 className="nx-guide__card"
+                nameClassName="nx-guide__card-name"
+                name={row.name}
+                nameLast
               >
                 <SampleTile
                   name={row.name}
@@ -534,10 +583,7 @@ function Styles({
                   current={false}
                   inputs={inputs}
                 />
-                <span className="nx-guide__card-name" aria-hidden="true">
-                  {row.name}
-                </span>
-              </Item>
+              </Stretched>
             );
           })}
         </div>

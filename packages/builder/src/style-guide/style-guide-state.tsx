@@ -102,8 +102,14 @@ export function StyleGuideHost({
   readonly showTab: (tab: DesignTab) => void;
   readonly children: React.ReactNode;
 }): React.JSX.Element {
-  const [open, setOpen] = React.useState(false);
+  const [open, setShown] = React.useState(false);
   const [request, setRequest] = React.useState<StyleGuideRequest>();
+  // An item asked for and never opened (its row hidden by a search, say)
+  // is let go with the guide, so no editor opens later on its own.
+  const setOpen = React.useCallback((next: boolean) => {
+    setShown(next);
+    if (!next) setRequest(undefined);
+  }, []);
   const count = React.useRef(0);
   const show = React.useRef(showTab);
   show.current = showTab;
@@ -117,7 +123,7 @@ export function StyleGuideHost({
   }, []);
   const state = React.useMemo(
     () => ({ open, setOpen, request, openItem, answered }),
-    [open, request, openItem, answered]
+    [open, setOpen, request, openItem, answered]
   );
   return (
     <StyleGuideContext.Provider value={state}>

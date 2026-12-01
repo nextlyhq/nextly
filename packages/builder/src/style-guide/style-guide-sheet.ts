@@ -74,7 +74,8 @@ html, body { margin: 0; background: ${ground}; }
 .nx-guide__stretch-item:hover::after, .nx-guide__stretch-item:focus-visible::after {
   outline: 2px solid var(--nx-sample-accent, Highlight); outline-offset: 1px;
 }
-.nx-guide__stretch iframe { pointer-events: none; }
+.nx-guide__stretch iframe, .nx-guide__block, .nx-guide__stretch .nx-sample-tile { pointer-events: none; }
+.nx-guide__section > h2:focus { outline: none; }
 .nx-guide__card .nx-sample-tile__block { max-height: 140px; }
 .nx-guide__devices {
   display: grid; grid-template-columns: 120px repeat(var(--nx-guide-devices, 3), minmax(0, 1fr));

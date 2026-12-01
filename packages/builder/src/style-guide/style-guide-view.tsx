@@ -13,6 +13,7 @@
  * @module style-guide/style-guide-view
  */
 
+import { useShortcuts } from "@nextlyhq/ui";
 import { X } from "lucide-react";
 import * as React from "react";
 
@@ -33,57 +34,83 @@ import { useStyleGuide } from "./style-guide-state";
 /** The frame's accessible name: what it holds. */
 const FRAME_TITLE = STYLE_GUIDE_WORDS.title;
 
-/**
- * Where focus was when the guide opened (the button that opened it), given
- * back as it closes, while it is still there.
- */
-function useFocusReturned(): void {
-  React.useEffect(() => {
-    const opener = document.activeElement;
-    return () => {
-      if (isHTMLElement(opener) && opener.isConnected) opener.focus();
-    };
-  }, []);
-}
-
 /** Scrolls the guide to a section drawn inside its frame. */
 function jumpTo(scroller: HTMLElement | null, id: string): void {
   const frame = scroller?.querySelector("iframe");
   // Scrolled into view across the frame, as far as the guide's own scroller.
-  frame?.contentDocument
-    ?.getElementById(id)
-    ?.scrollIntoView({ block: "start" });
+  const section = frame?.contentDocument?.getElementById(id);
+  section?.scrollIntoView({ block: "start" });
+  // Focus moves with the view, so the next Tab starts at that section.
+  section?.querySelector<HTMLElement>("h2")?.focus({ preventScroll: true });
 }
 
 /** A popup, menu or dialog open over the editor, which Escape closes first. */
 const LAYER =
   '[role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper]';
 
+/** The editor's keys that act on the selected block, held while it's hidden. */
+const HELD_KEYS = [
+  "Delete",
+  "Backspace",
+  "mod+d",
+  "mod+a",
+  "alt+F10",
+  "/",
+  "alt+ArrowUp",
+  "alt+ArrowDown",
+  "alt+ArrowLeft",
+  "alt+ArrowRight",
+] as const;
+
 /**
- * Escape closes the guide wherever focus is in the editor, as its Close
- * button says, once nothing over it is open: an editor or a menu opened
- * from the guide takes the first Escape, as it always does.
+ * The guide's keys, above the editor's own: Escape closes it wherever focus
+ * is in the editor, as its Close button says, once nothing over it is open
+ * (an editor or a menu opened from the guide takes the first Escape); and
+ * the keys that act on the selected block do nothing while the canvas has
+ * given way, so the hidden page is never changed from the guide.
  */
-function useEscapeCloses(close: () => void): void {
+function useGuideKeys(close: () => void): void {
   const latest = React.useRef(close);
   latest.current = close;
+  const bindings = React.useMemo(
+    () => [
+      {
+        keys: "Escape",
+        description: STYLE_GUIDE_WORDS.closeHint,
+        run: () => latest.current(),
+        when: () => document.querySelector(LAYER) === null,
+      },
+      ...HELD_KEYS.map(keys => ({
+        keys,
+        description: STYLE_GUIDE_WORDS.title,
+        run: () => undefined,
+        // The key still does what it does where focus is: a button's Enter,
+        // a field's Backspace.
+        preventDefault: false,
+      })),
+    ],
+    []
+  );
+  useShortcuts(bindings, { name: "builder-style-guide", priority: 1 });
+}
+
+/**
+ * Where focus goes when the guide closes: back to what opened it, else to
+ * Design's "Style guide", so it never falls to the page's body.
+ */
+function useFocusReturned(): void {
   React.useEffect(() => {
-    let layered = false;
-    // Read before anything answers the key, since a layer closes on it.
-    const before = (event: KeyboardEvent): void => {
-      if (event.key === "Escape")
-        layered = document.querySelector(LAYER) !== null;
-    };
-    const after = (event: KeyboardEvent): void => {
-      if (event.key !== "Escape" || layered || event.defaultPrevented) return;
-      event.preventDefault();
-      latest.current();
-    };
-    document.addEventListener("keydown", before, true);
-    document.addEventListener("keydown", after);
+    const opener = document.activeElement;
     return () => {
-      document.removeEventListener("keydown", before, true);
-      document.removeEventListener("keydown", after);
+      if (
+        isHTMLElement(opener) &&
+        opener.isConnected &&
+        opener !== document.body
+      ) {
+        opener.focus();
+        return;
+      }
+      document.querySelector<HTMLElement>("[data-style-guide-toggle]")?.focus();
     };
   }, []);
 }
@@ -97,9 +124,6 @@ export function StyleGuideView(): React.JSX.Element {
   const accent = useAccent(head);
   const scroller = React.useRef<HTMLDivElement>(null);
   const heading = React.useRef<HTMLHeadingElement>(null);
-  useFocusReturned();
-  // Focus lands on the guide's name, so a keyboard author starts at its top.
-  React.useEffect(() => heading.current?.focus(), []);
   const siteStyles = inputs?.siteStyles;
   const sheet = siteStyles === false ? undefined : siteStyles;
   // The built-in colors Design leaves out, left out here too.
@@ -116,7 +140,11 @@ export function StyleGuideView(): React.JSX.Element {
   );
   const tokenPrefix = sheet?.tokens?.prefix ?? sheet?.tokenPrefix;
   const close = React.useCallback(() => setOpen(false), [setOpen]);
-  useEscapeCloses(close);
+  useGuideKeys(close);
+  // What had focus is noted first; then focus lands on the guide's name, so
+  // a keyboard author starts at its top.
+  useFocusReturned();
+  React.useEffect(() => heading.current?.focus(), []);
   return (
     <section
       className="nx-style-guide absolute inset-0 z-[1] flex flex-col bg-[color:var(--nx-builder-well)]"
