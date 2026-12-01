@@ -727,6 +727,9 @@ describe("the root entry", () => {
       // The box an Embed with no link draws on the editor's canvas, public so
       // the canvas draws its link field over the box the block writes.
       "EMBED_EMPTY_ATTRIBUTE",
+      // The action an Entry content block's note offers on the editor's
+      // canvas, public so the canvas acts on the name the renderer writes.
+      "ENTRY_CONTENT_ACTION_ATTRIBUTE",
       // The Entry content block's marks on the editor's canvas, public so the
       // canvas's sheet draws by the names the renderer writes.
       "ENTRY_CONTENT_DRAWN_ATTRIBUTE",

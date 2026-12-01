@@ -1748,6 +1748,12 @@ while a template is open, and a template holds one: with one placed, its tile sa
   another field." when the field was removed from the collection. A template saved
   before its field was removed keeps saving, and Field shows the old choice as
   "Body (removed)" until you choose another.
+- **When the collection has no Page Builder field**, its posts' bodies are rich text,
+  and the canvas says so in red: "Posts have no Page Builder field. To show a rich-text
+  body, add a Rich text block and connect it to Content.", naming the collection's first
+  rich-text field. **Replace with Rich text connected to Content** puts a Rich text block,
+  connected to that field, in Entry content's place, and selects it; Undo brings Entry
+  content back. A collection with no rich-text field either gets the first sentence only.
 - **On the published page** it shows the field as visitors may read it. When they may
   not read it, or it is empty or gone, nothing is drawn: no markup, and none of the
   field's content in the page.

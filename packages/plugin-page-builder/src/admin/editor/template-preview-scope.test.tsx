@@ -138,6 +138,7 @@ const LISTED: PreviewEntriesResponse = {
     mayCreate: true,
     labels: { singular: "Article", plural: "Articles" },
     blocksFields: [{ name: "body", label: "Body" }],
+    richTextFields: [{ name: "summary", label: "Summary" }],
   },
 };
 
@@ -276,6 +277,11 @@ describe("a template holding Entry content, previewed with an entry", () => {
     expect(seen.collection?.singular).toBe("article");
     expect(seen.collection?.plural).toBe("Articles");
     expect(seen.collection?.fieldLabel("body")).toBe("Body");
+    // Its rich-text fields, for Entry content's note on a collection with
+    // no Page Builder field.
+    expect(seen.collection?.richTextFields).toEqual([
+      { name: "summary", label: "Summary" },
+    ]);
   });
 
   it("carries how far an edit reaches: this template's use, found by its id", async () => {

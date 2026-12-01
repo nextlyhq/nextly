@@ -205,6 +205,38 @@ describe("Entry content on the editor's canvas", () => {
     expect(html).not.toContain("data-nx-entry-content-note");
   });
 
+  it("draws the note's action as a button the canvas acts on, by its kind", async () => {
+    const offering: PageContext = {
+      ...createStandaloneContext(),
+      entryContentCanvas: {
+        noteFor: () => ({
+          tone: "failed",
+          words:
+            "Posts have no Page Builder field. To show a rich-text body, add a Rich text block and connect it to Content.",
+          action: {
+            kind: "use-rich-text",
+            label: "Replace with Rich text connected to Content",
+          },
+        }),
+      },
+    };
+    const html = await drawn({}, offering);
+    expect(html).toContain(
+      '<button type="button" data-nx-entry-content-action="use-rich-text">Replace with Rich text connected to Content</button>'
+    );
+    // Inside the note, after its words.
+    expect(html.indexOf("connect it to Content.")).toBeLessThan(
+      html.indexOf("data-nx-entry-content-action")
+    );
+  });
+
+  it("draws no button for a note offering no action (the control)", async () => {
+    const html = await drawn({}, canvas);
+    expect(html).toContain("has no Body content yet.");
+    expect(html).not.toContain("<button");
+    expect(html).not.toContain("data-nx-entry-content-action");
+  });
+
   it("marks nothing for the canvas on a published page", async () => {
     const html = await drawn({ body });
     expect(html).not.toContain("data-nx-entry-content-drawn");
