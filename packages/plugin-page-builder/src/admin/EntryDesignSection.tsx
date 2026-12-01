@@ -451,7 +451,8 @@ function NoAddressSays({
 /**
  * "View page" pressed, its tab already open: sent to the entry's page as the
  * site answers it now, so a slug saved since the card was read is followed.
- * Where the entry has no page now, the tab closes and the card says so.
+ * Where the entry has no page now, the tab closes and the card says so;
+ * where the site could not be asked, it closes and says only that.
  */
 function followEntryPage(
   tab: Window,
@@ -461,14 +462,18 @@ function followEntryPage(
 ): void {
   // The page must not reach back into the admin, as `rel="noreferrer"` says.
   tab.opener = null;
-  const gone = (): void => {
+  const fail = (message: string): void => {
     tab.close();
-    toast.error(WORDS.pageGone(singular));
+    toast.error(message);
   };
-  currentEntryPage(collection, entryId).then(page => {
-    if (page === null) return gone();
-    tab.location.href = page;
-  }, gone);
+  currentEntryPage(collection, entryId).then(
+    page => {
+      if (page === null) return fail(WORDS.pageGone(singular));
+      tab.location.href = page;
+    },
+    // A failed read (offline, a server error) says nothing about the page.
+    () => fail(WORDS.pageUnchecked(singular))
+  );
 }
 
 /**

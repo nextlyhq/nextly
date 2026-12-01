@@ -355,6 +355,26 @@ describe("the entry's Design section", () => {
     open.mockRestore();
   });
 
+  it("says, when the fresh read fails, that the address couldn't be checked, never that the page is gone", async () => {
+    read = { data: answer({ entryPage: "/blog/hello" }), error: null };
+    freshRead = () => Promise.reject(new Error("Failed to fetch"));
+    const tab = { opener: {}, location: { href: "" }, close: vi.fn() };
+    const open = vi.spyOn(window, "open").mockReturnValue(tab as never);
+    section();
+    fireEvent.click(screen.getByRole("link", { name: "View page" }));
+    await waitFor(() =>
+      expect(toasts.error).toHaveBeenCalledWith(
+        "The address of this post's page couldn't be checked. Try again."
+      )
+    );
+    expect(toasts.error).not.toHaveBeenCalledWith(
+      "This post has no page on the site now."
+    );
+    expect(tab.close).toHaveBeenCalled();
+    expect(tab.location.href).toBe("");
+    open.mockRestore();
+  });
+
   it("reads the card again when the document's saved state changes, and not before", () => {
     read = { data: answer({ entryPage: "/blog/hello" }), error: null };
     const view = section();

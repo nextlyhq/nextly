@@ -365,6 +365,12 @@ export const OWN_DESIGN_WORDS = {
   /** Said where "View page" is pressed and the entry has no page now. */
   pageGone: (singular: string): string =>
     `This ${inSentence(singular)} has no page on the site now.`,
+  /**
+   * Said where "View page" is pressed and the site could not be asked: the
+   * page may well be there, so nothing is said about whether it is.
+   */
+  pageUnchecked: (singular: string): string =>
+    `The address of this ${inSentence(singular)}'s page couldn't be checked. Try again.`,
   /** The one-line card's ⋯ menu, named for a screen reader. */
   moreActions: "More design actions",
   openTemplate: (template: string): string => `Open ${theTemplate(template)}`,
