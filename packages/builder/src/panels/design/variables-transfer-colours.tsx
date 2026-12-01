@@ -75,13 +75,15 @@ function groupedColours(plan: ReadyPlan): Map<string, SiteToken[]> {
 }
 
 /**
- * The question's state. It starts on the site's last group, which is where
- * a color with no group always landed, so leaving it changes nothing; with
- * no group on the site, on the file's first, else on "New group…".
+ * The question's state. It starts on `last`, the group the author last
+ * opened, while the site has it; else on the site's last group, which is
+ * where a color with no group always landed, so leaving it changes nothing;
+ * with no group on the site, on the file's first, else on "New group…".
  */
 export function useImportColours(
   plan: ReadyPlan,
-  groups: readonly string[]
+  groups: readonly string[],
+  last?: string
 ): ColourChoice {
   const asked = React.useMemo(() => colorsWithoutAGroup(plan), [plan]);
   const options = React.useMemo(
@@ -96,10 +98,8 @@ export function useImportColours(
   // With no group anywhere to offer, the colors land as they always have,
   // in the panel's one list, and nothing is asked.
   const ungrouped = options.length === 0 ? [] : asked;
-  const start =
-    groups.length > 0 ? groups.length - 1 : options.length > 0 ? 0 : undefined;
-  const [picked, pick] = React.useState(
-    start === undefined ? NEW_GROUP : String(start)
+  const [picked, pick] = React.useState(() =>
+    startingOption(groups, options, last)
   );
   const [typed, type] = React.useState("");
   const named = typed.trim();
@@ -123,6 +123,22 @@ export function useImportColours(
     into,
     ready: ungrouped.length === 0 || into !== undefined,
   };
+}
+
+/**
+ * Where the question starts, by the option's place: the group last opened
+ * while the site has it, else the site's last group, else the file's first,
+ * else "New group…".
+ */
+function startingOption(
+  groups: readonly string[],
+  options: readonly string[],
+  last: string | undefined
+): string {
+  const opened = last === undefined ? -1 : groups.indexOf(last);
+  if (opened !== -1) return String(opened);
+  if (groups.length > 0) return String(groups.length - 1);
+  return options.length > 0 ? "0" : NEW_GROUP;
 }
 
 /** The new variables, then the question about colors without a group. */
