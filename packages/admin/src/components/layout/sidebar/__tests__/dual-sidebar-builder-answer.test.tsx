@@ -118,6 +118,11 @@ vi.mock("@admin/hooks/queries/useContentMenu", () => ({
     isLoading: answers.contentLoading,
     isError: false,
   }),
+  useContentMenuSingles: () => ({
+    data: answers.contentLoading ? undefined : [],
+    isLoading: answers.contentLoading,
+    isError: false,
+  }),
 }));
 vi.mock("@admin/hooks/queries/useSingles", () => ({
   NAV_SINGLES_PARAMS: {},

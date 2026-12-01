@@ -49,6 +49,7 @@ const EVERYTHING: Partial<AdminCapabilities> = {
 const CONTENT_ANSWER = {
   posts: { canRead: true },
   "form-uploads": { canRead: true },
+  "plugin-state": { canRead: true },
 };
 
 vi.mock("@nextlyhq/ui", () => ({
@@ -130,6 +131,8 @@ const lists = vi.hoisted(() => ({
     name: string;
     admin: object;
   }[],
+  generalSingles: [] as { slug: string; admin: object }[],
+  contentMenuSingles: [] as { slug: string; admin: object }[],
 }));
 vi.mock("@admin/hooks/queries/useCollections", () => ({
   NAV_COLLECTIONS_PARAMS: {},
@@ -145,11 +148,16 @@ vi.mock("@admin/hooks/queries/useContentMenu", () => ({
     isLoading: answers.contentLoading,
     isError: false,
   }),
+  useContentMenuSingles: () => ({
+    data: answers.contentLoading ? undefined : lists.contentMenuSingles,
+    isLoading: answers.contentLoading,
+    isError: false,
+  }),
 }));
 vi.mock("@admin/hooks/queries/useSingles", () => ({
   NAV_SINGLES_PARAMS: {},
   useSingles: () => ({
-    data: answers.contentLoading ? undefined : { items: [] },
+    data: answers.contentLoading ? undefined : { items: lists.generalSingles },
     isLoading: answers.contentLoading,
     isError: false,
   }),
@@ -172,6 +180,8 @@ afterEach(() => {
   vi.clearAllMocks();
   lists.general = [{ name: "posts", admin: {} }];
   lists.contentMenu = [{ name: "posts", admin: {} }];
+  lists.generalSingles = [];
+  lists.contentMenuSingles = [];
   siteLocales = localesOf("en", "fr");
   routedPath = "/admin";
 });
@@ -295,6 +305,37 @@ describe("the rail's Content entry and internal collections", () => {
     render(<DualSidebar />);
     expect(railLabels()).toContain("Media Library");
     expect(railLabels()).not.toContain("Content");
+  });
+
+  it("offers no Content entry to a reader whose only readable Single is internal", () => {
+    answers = {
+      workspacePending: false,
+      permissionsLoading: false,
+      contentLoading: false,
+    };
+    lists.general = [];
+    lists.contentMenu = [];
+    // The general Singles list still answers the plugin's internal Single; the Content menu's
+    // read leaves it out.
+    lists.generalSingles = [{ slug: "plugin-state", admin: {} }];
+    lists.contentMenuSingles = [];
+    render(<DualSidebar />);
+    expect(railLabels()).toContain("Media Library");
+    expect(railLabels()).not.toContain("Content");
+  });
+
+  it("offers the Content entry to a reader with a Single the Content menu lists", () => {
+    answers = {
+      workspacePending: false,
+      permissionsLoading: false,
+      contentLoading: false,
+    };
+    lists.general = [];
+    lists.contentMenu = [];
+    lists.generalSingles = [{ slug: "plugin-state", admin: {} }];
+    lists.contentMenuSingles = [{ slug: "plugin-state", admin: {} }];
+    render(<DualSidebar />);
+    expect(railLabels()).toContain("Content");
   });
 });
 

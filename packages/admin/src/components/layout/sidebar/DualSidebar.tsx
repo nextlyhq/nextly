@@ -16,7 +16,10 @@ import {
   NAV_COLLECTIONS_PARAMS,
   useCollections,
 } from "@admin/hooks/queries/useCollections";
-import { useContentMenuCollections } from "@admin/hooks/queries/useContentMenu";
+import {
+  useContentMenuCollections,
+  useContentMenuSingles,
+} from "@admin/hooks/queries/useContentMenu";
 import {
   NAV_SINGLES_PARAMS,
   useSingles,
@@ -146,31 +149,49 @@ function railEntryNavigates(entry: {
 }
 
 /**
- * Whether the rail offers the Collections section, decided by the Content menu's own read, the
- * one its panel draws: whole, and without the types declared internal. The general list still
- * answers a plugin's internal collection, so a reader who may read only that one would otherwise
- * get an entry that opens an empty panel. `loading` is what the rail waits on for the entry:
- * the general list (which the rest of the rail reads) and this read.
+ * Whether the rail offers the Collections and Singles sections, decided by the Content menu's own
+ * read, the one its panel draws: whole, and without the types declared internal. The general
+ * lists still answer a plugin's internal collection or Single, so a reader who may read only that
+ * one would otherwise get an entry that opens an empty panel. Each `…Loading` is what the rail
+ * waits on for its entry: the general list (which the rest of the rail reads) and this read.
  */
-function useCollectionsSection(inputs: {
+function useContentSections(inputs: {
   capabilities: AdminCapabilities;
   contentAnswerPending: boolean;
   collectionsLoading: boolean;
+  singlesLoading: boolean;
   placementOf: (collection: ApiCollection) => string | undefined;
-}): { shown: boolean; loading: boolean } {
-  const query = useContentMenuCollections();
-  const listed = useMemo(
-    () => filterCollectionItems(query.data ?? [], inputs.capabilities),
-    [query.data, inputs.capabilities]
+}): {
+  collections: boolean;
+  singles: boolean;
+  collectionsLoading: boolean;
+  singlesLoading: boolean;
+} {
+  const collections = useContentMenuCollections();
+  const singles = useContentMenuSingles();
+  const listedCollections = useMemo(
+    () => filterCollectionItems(collections.data ?? [], inputs.capabilities),
+    [collections.data, inputs.capabilities]
+  );
+  const listedSingles = useMemo(
+    () => filterSingleItems(singles.data ?? [], inputs.capabilities),
+    [singles.data, inputs.capabilities]
   );
   return {
-    shown: hasCollectionsSectionHelper(inputs.capabilities, {
-      isPending: inputs.contentAnswerPending || query.isLoading,
-      isError: query.isError,
-      permittedCollections: listed,
+    collections: hasCollectionsSectionHelper(inputs.capabilities, {
+      isPending: inputs.contentAnswerPending || collections.isLoading,
+      isError: collections.isError,
+      permittedCollections: listedCollections,
       placementOf: inputs.placementOf,
     }),
-    loading: inputs.collectionsLoading || query.isLoading,
+    singles:
+      inputs.capabilities.canViewCollections &&
+      (inputs.contentAnswerPending ||
+        singles.isLoading ||
+        singles.isError ||
+        listedSingles.some(single => !single.admin?.hidden)),
+    collectionsLoading: inputs.collectionsLoading || collections.isLoading,
+    singlesLoading: inputs.singlesLoading || singles.isLoading,
   };
 }
 
@@ -250,11 +271,7 @@ export function DualSidebar({
   const { data: collectionsData, isLoading: isCollectionsLoading } =
     useCollections(NAV_COLLECTIONS_PARAMS);
 
-  const {
-    data: singlesData,
-    isLoading: isSinglesLoading,
-    isError: isSinglesError,
-  } = useSingles(NAV_SINGLES_PARAMS);
+  const { isLoading: isSinglesLoading } = useSingles(NAV_SINGLES_PARAMS);
 
   const pluginMetadata = branding?.plugins;
 
@@ -262,11 +279,6 @@ export function DualSidebar({
     const allCollections = collectionsData?.items ?? [];
     return filterCollectionItems(allCollections, capabilities);
   }, [collectionsData?.items, capabilities]);
-
-  const permittedSingles = useMemo(() => {
-    const allSingles = singlesData?.items ?? [];
-    return filterSingleItems(allSingles, capabilities);
-  }, [singlesData?.items, capabilities]);
 
   // Bound to this render's metadata rather than reimplemented: the rail's
   // visibility and the panel's contents must agree about where a collection
@@ -286,20 +298,15 @@ export function DualSidebar({
   // list: a list that failed would otherwise keep them pending for good.
   const contentAnswerPending = !isHydrated || content.isLoading;
 
-  const collectionsSection = useCollectionsSection({
+  const contentSections = useContentSections({
     capabilities,
     contentAnswerPending,
     collectionsLoading: isCollectionsLoading,
+    singlesLoading: isSinglesLoading,
     placementOf: getCollectionPlacement,
   });
-  const hasCollectionsSection = collectionsSection.shown;
-
-  const hasSinglesSection =
-    capabilities.canViewCollections &&
-    (contentAnswerPending ||
-      isSinglesLoading ||
-      isSinglesError ||
-      permittedSingles.some(single => !single.admin?.hidden));
+  const hasCollectionsSection = contentSections.collections;
+  const hasSinglesSection = contentSections.singles;
 
   // Shown while the grants are still resolving, like the rest of the rail. The
   // alternative flashes: an entry appearing a moment after the page settles
@@ -427,8 +434,8 @@ export function DualSidebar({
       hydrated: isHydrated,
       permissionsLoading: isPermissionsLoading,
       contentAnswerPending,
-      collectionsLoading: collectionsSection.loading,
-      singlesLoading: isSinglesLoading,
+      collectionsLoading: contentSections.collectionsLoading,
+      singlesLoading: contentSections.singlesLoading,
     });
     return {
       items: settledRailItems(filteredMenuItems, isMenuItemShown, pending),
@@ -441,8 +448,8 @@ export function DualSidebar({
     isHydrated,
     isPermissionsLoading,
     contentAnswerPending,
-    collectionsSection.loading,
-    isSinglesLoading,
+    contentSections.collectionsLoading,
+    contentSections.singlesLoading,
   ]);
 
   const activeCategory = useMemo(
