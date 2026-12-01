@@ -73,11 +73,6 @@ import {
 } from "./list-collections";
 import { outlineForPart, pageOutline, withOutline } from "./outline";
 import { layoutPartSheets, type PagePart } from "./page-parts";
-import {
-  holdsStickyBlock,
-  STICKY_REGION_ATTRIBUTE,
-  StickyRegionRule,
-} from "./region-sticky";
 import { outlinePartOf, PageRenderer } from "./page-renderer";
 import {
   heldConditionsOf,
@@ -87,6 +82,11 @@ import {
   regateDocument,
   type PreparedDocument,
 } from "./prepare-document";
+import {
+  holdsStickyBlock,
+  STICKY_REGION_ATTRIBUTE,
+  StickyRegionRule,
+} from "./region-sticky";
 import type { BlockResolver } from "./resolver";
 import { entrySubjectOf, type ConditionGate } from "./visibility";
 
