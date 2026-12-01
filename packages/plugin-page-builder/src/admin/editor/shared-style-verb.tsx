@@ -57,16 +57,19 @@ export function useSharedStyleVerb({
   // dialog saves the block it was opened for.
   const [saving, setSaving] = useState<string | null>(null);
   const selectedId = editor.selectedId;
-  const { library, add, writeStyles } = classes;
+  const { library, add, writeStyles, edit } = classes;
 
   const host = useMemo<SharedStylesHost>(
     () => ({
       mayChange,
       writeStyles,
+      // The whole-list write, for what a style holds beside its values: a
+      // block style's icon.
+      editClasses: edit,
       usage: access.usage,
       pageBlocks: pageClassBlocks,
     }),
-    [mayChange, writeStyles, access.usage, pageClassBlocks]
+    [mayChange, writeStyles, edit, access.usage, pageClassBlocks]
   );
   const verb = useMemo<SharedStyleVerbHost>(
     () => ({
