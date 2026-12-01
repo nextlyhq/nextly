@@ -18,7 +18,7 @@ import { expect, type APIRequestContext, type Page } from "@playwright/test";
 import { gotoAdmin } from "./support/admin";
 import { mainMenuRow } from "./support/document-bar";
 import { LOCK } from "./support/locks";
-import { test } from "./support/test";
+import { freeDocumentAt, test } from "./support/test";
 
 // Posts have one template, which other files create, design, preview and
 // delete: hold it while this file publishes and reads it.
@@ -55,7 +55,7 @@ async function useThisSite(page: Page, baseURL: string): Promise<void> {
  */
 async function publishedPostsTemplate(
   api: APIRequestContext
-): Promise<{ title: string; restore: () => Promise<void> }> {
+): Promise<{ id: string; title: string; restore: () => Promise<void> }> {
   const made = await api.post(ACTIONS, {
     data: { action: { kind: "create-template", collection: "posts" } },
     headers: await pluginWriteHeaders(api),
@@ -86,6 +86,7 @@ async function publishedPostsTemplate(
   };
   if (!wasPublished) await setStatus("published");
   return {
+    id,
     title,
     restore: async () => {
       if (!wasPublished) await setStatus("draft");
@@ -182,8 +183,15 @@ test("opening the template from a post's Design card previews that post, under t
   test.setTimeout(180_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   await useThisSite(page, testInfo.project.use.baseURL!);
-  const { restore } = await publishedPostsTemplate(page.request);
+  const { id, restore } = await publishedPostsTemplate(page.request);
   try {
+    // Another file may have held the template open as another author, and a
+    // document someone else holds opens read-only, with no bar.
+    await freeDocumentAt(
+      page.request,
+      { scopeKind: "collection", slug: "templates", entryId: id },
+      "template"
+    );
     const stamp = Date.now().toString(36);
     const title = `Opened from ${stamp}`;
     const postId = await postTitled(page.request, title);
