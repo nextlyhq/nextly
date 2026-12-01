@@ -1,0 +1,127 @@
+/**
+ * A size field's menus open downwards from the field, and upwards only where
+ * there is no room below, in a 1280×720 window: its unit menu and its saved
+ * values' list, opened with the field near the top of the panel and again
+ * near its bottom.
+ *
+ * @module builder-saved-values-menus.spec
+ */
+import { expect, type Locator, type Page } from "@playwright/test";
+
+import { clickBlock, openEditorWith } from "./canvas/editor-driver";
+import { LOCK } from "./support/locks";
+import { test } from "./support/test";
+
+// The homepage is reseeded, as the other builder files do.
+test.describe.configure({ lock: [LOCK.homepage] });
+
+const BOX = "saved-values-menus-box";
+const NODES = [
+  {
+    id: BOX,
+    type: "core/box",
+    version: 1,
+    props: {},
+    // Laid out in a row, so the box has a Gap to set.
+    styles: { base: { base: { display: "flex" } } },
+  },
+];
+
+const WINDOW = { width: 1280, height: 720 };
+
+/** The Gap field's row in the Style tab. */
+function gapRow(page: Page): Locator {
+  return page.getByTestId("inspector").locator('[data-property="gap"]');
+}
+
+/**
+ * Scroll the panel holding `row` so the row sits near one of its edges, as
+ * far as the panel can scroll.
+ */
+async function placeNear(row: Locator, edge: "top" | "bottom"): Promise<void> {
+  await row.evaluate((element, at) => {
+    let scroller = element.parentElement;
+    while (
+      scroller !== null &&
+      !(
+        scroller.scrollHeight > scroller.clientHeight &&
+        /(auto|scroll)/.test(getComputedStyle(scroller).overflowY)
+      )
+    ) {
+      scroller = scroller.parentElement;
+    }
+    if (scroller === null) return;
+    const box = element.getBoundingClientRect();
+    const frame = scroller.getBoundingClientRect();
+    scroller.scrollTop +=
+      at === "top" ? box.top - frame.top - 8 : box.bottom - frame.bottom + 8;
+  }, edge);
+}
+
+/**
+ * The popup opened below its trigger, or, where it opened above, it would not
+ * have fit below inside the window.
+ */
+async function expectDownUnlessNoRoom(
+  trigger: Locator,
+  popup: Locator
+): Promise<"below" | "above"> {
+  const from = await trigger.boundingBox();
+  const opened = await popup.boundingBox();
+  if (from === null || opened === null) throw new Error("nothing to measure");
+  if (opened.y >= from.y + from.height - 1) return "below";
+  expect(from.y + from.height + opened.height).toBeGreaterThan(WINDOW.height);
+  return "above";
+}
+
+/** Open a field's unit menu and its saved values in turn, judging each. */
+async function openBoth(page: Page): Promise<Array<"below" | "above">> {
+  const row = gapRow(page);
+  const unit = row.getByRole("combobox", { name: /^Unit for Gap/ });
+  await unit.click();
+  const menu = page.locator('[data-slot="select-content"]');
+  await expect(menu).toBeVisible();
+  const unitSide = await expectDownUnlessNoRoom(unit, menu);
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+
+  const saved = row.getByRole("button", { name: /^Saved spacing \(\d+\)$/ });
+  await saved.click();
+  const list = page.locator(".nx-style-inspector__picker");
+  await expect(list).toBeVisible();
+  const listSide = await expectDownUnlessNoRoom(saved, list);
+  // The list ends with the way to where the values are kept.
+  await expect(
+    list.getByRole("button", { name: "Manage in Design › Spacing" })
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(list).toHaveCount(0);
+  return [unitSide, listSide];
+}
+
+test("a size field's menus open downwards unless there is no room below", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize(WINDOW);
+  await openEditorWith(page, NODES, BOX);
+  await clickBlock(page, BOX);
+  const inspector = page.getByTestId("inspector");
+  await inspector.getByRole("tab", { name: "Style" }).click();
+  const row = gapRow(page);
+  if (!(await row.isVisible())) {
+    await inspector
+      .getByRole("button", { name: /^Layout(\s?has changes)?$/ })
+      .click();
+  }
+  await expect(row).toBeVisible();
+
+  // Near the top of the panel, both open below the field.
+  await placeNear(row, "top");
+  expect(await openBoth(page)).toEqual(["below", "below"]);
+
+  // Near its bottom, each opens below where it fits, and above only where
+  // it would not.
+  await placeNear(row, "bottom");
+  await openBoth(page);
+});

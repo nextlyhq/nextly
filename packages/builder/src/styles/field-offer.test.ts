@@ -16,7 +16,7 @@ import { describe, expect, it } from "vitest";
 
 import { variableGroupOf } from "../panels/design/tokens-studio";
 
-import { variablesFor } from "./style-colour";
+import { spacingFieldLeaf, variablesFor } from "./style-colour";
 
 /** One value of every kind of saved length, beside the site's defaults. */
 const TOKENS: SiteTokenSet = {
@@ -56,7 +56,9 @@ function madeFor(cssProperty: string): string | undefined {
   }
   if (/^(min-|max-)?width$/.test(cssProperty)) return "content";
   if (/radius$/.test(cssProperty)) return "radius";
-  if (cssProperty === "font-size") return "type";
+  if (cssProperty === "font-size" || cssProperty === "line-height") {
+    return "type";
+  }
   return undefined;
 }
 
@@ -87,6 +89,18 @@ describe("the saved values a size field offers", () => {
       expect([...groups]).toEqual(wanted === undefined ? [] : [wanted]);
     }
   );
+
+  it("keeps the spacing on a Spacer's height, which offers nothing as a plain height", () => {
+    const height = leaves.find(leaf => leaf.cssProperty === "height");
+    if (height === undefined) throw new Error("the catalog has no height");
+    const groupsOf = (leaf: StyleLeaf) => [
+      ...new Set(
+        variablesFor(leaf, TOKENS).map(variable => variableGroupOf(variable))
+      ),
+    ];
+    expect(groupsOf(height)).toEqual([]);
+    expect(groupsOf(spacingFieldLeaf(height))).toEqual(["spacing"]);
+  });
 
   it("never offers a heading size outside a font size", () => {
     for (const leaf of leaves) {

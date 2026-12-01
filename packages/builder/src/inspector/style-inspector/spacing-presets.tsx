@@ -16,6 +16,7 @@ import * as React from "react";
 import type { useCanvasTokenMode } from "../../canvas/prefers-dark";
 import { variableGroupOf } from "../../panels/design/tokens-studio";
 import {
+  spacingFieldLeaf,
   variableLabel,
   variablesFor,
   type SiteVariable,
@@ -63,8 +64,14 @@ export function spacingPresets(
 ): readonly SiteVariable[] {
   const size = (variable: SiteVariable): number =>
     lengthInPx(variable.value) ?? Number.POSITIVE_INFINITY;
-  // As Design lists them: `variablesFor` keeps the site's stored order.
-  const listed = variablesFor(control.leaf, tokens, mode).filter(
+  // As Design lists them: `variablesFor` keeps the site's stored order. Read
+  // as a spacing field, so a Spacer's height, which writes a height, keeps
+  // the spacing values.
+  const listed = variablesFor(
+    spacingFieldLeaf(control.leaf),
+    tokens,
+    mode
+  ).filter(
     variable =>
       variable.kind === "dimension" && variableGroupOf(variable) === "spacing"
   );

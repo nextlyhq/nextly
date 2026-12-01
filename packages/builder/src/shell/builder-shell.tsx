@@ -19,6 +19,7 @@ import {
   PanelFoldsContext,
   type PanelFolds,
 } from "../inspector/panel-folds-context";
+import { OpenDesignTabContext } from "../panels/design/variable-choice";
 import {
   browserStore,
   BUILDER_CHROME_CLASS,
@@ -405,6 +406,19 @@ export function BuilderShell({
     [sectionFolds, update]
   );
 
+  // "Manage in Design › Spacing" under a field's saved values: Design opens,
+  // shown if hidden, at the tab those values are kept on.
+  const openDesignTab = React.useCallback(
+    (tab: string) =>
+      update(current => ({
+        ...current,
+        leftPanel: "design",
+        leftPanelHidden: false,
+        leftPanelView: tab,
+      })),
+    [update]
+  );
+
   return (
     <ShellProviders>
       {/* The same manager, listening in the canvas's frame as well, so a key
@@ -613,24 +627,26 @@ export function BuilderShell({
                     value={props.openSettingsRequest}
                   >
                     <PanelFoldsContext.Provider value={panelFolds}>
-                      <CssNamesContext.Provider value={cssNames}>
-                        <ShellRegions
-                          appliedScale={appliedScale}
-                          onZoomPick={onZoomPick}
-                          {...props}
-                          preferences={preferences}
-                          update={update}
-                          active={shellFits}
-                          loadCount={loadCount}
-                          /*
-                           * The caller's `className` stops here: the measuring wrapper
-                           * above carries it. Passing it on would apply the host's grid
-                           * area, height or border a second time, on a box nested inside
-                           * the one already carrying it.
-                           */
-                          className={undefined}
-                        />
-                      </CssNamesContext.Provider>
+                      <OpenDesignTabContext.Provider value={openDesignTab}>
+                        <CssNamesContext.Provider value={cssNames}>
+                          <ShellRegions
+                            appliedScale={appliedScale}
+                            onZoomPick={onZoomPick}
+                            {...props}
+                            preferences={preferences}
+                            update={update}
+                            active={shellFits}
+                            loadCount={loadCount}
+                            /*
+                             * The caller's `className` stops here: the measuring wrapper
+                             * above carries it. Passing it on would apply the host's grid
+                             * area, height or border a second time, on a box nested inside
+                             * the one already carrying it.
+                             */
+                            className={undefined}
+                          />
+                        </CssNamesContext.Provider>
+                      </OpenDesignTabContext.Provider>
                     </PanelFoldsContext.Provider>
                   </SettingsRequestContext.Provider>
                 </NoticeSinkProvider>

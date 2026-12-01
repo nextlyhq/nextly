@@ -117,48 +117,38 @@ test("a type size picked for a heading is stored as a reference, and follows the
     }
     await expect(fontSize).toBeVisible();
 
-    // The variables are in the field's own unit menu, first, and no ◇ is
-    // drawn beside it; Tab reaches the menu from the field.
-    await expect(
-      inspector.getByRole("button", { name: "Variables for Font size" })
-    ).toHaveCount(0);
-    const choose = inspector.getByRole("combobox", {
-      name: "Unit for Font size",
+    // The saved type sizes have their own button beside the field, "◇ N",
+    // and the unit menu holds units only; Tab reaches the button from the
+    // field.
+    const saved = inspector.getByRole("button", {
+      name: /^Saved type sizes \(\d+\)$/,
     });
+    await expect(saved).toHaveText(/^◇ \d+$/);
+    await expect(
+      inspector.getByRole("combobox", { name: "Unit for Font size" })
+    ).toBeVisible();
     await fontSize.focus();
-    for (let step = 0; step < 3; step += 1) {
-      if (await choose.evaluate(element => element === document.activeElement))
+    for (let step = 0; step < 4; step += 1) {
+      if (await saved.evaluate(element => element === document.activeElement))
         break;
       await page.keyboard.press("Tab");
     }
-    await expect(choose).toBeFocused();
+    await expect(saved).toBeFocused();
 
-    // Enter opens the menu on "Your sizes", the type size named as Design
-    // names it, and only once: its line height is not offered for a font
-    // size. The units follow.
+    // Enter opens the list below the field: the type size named as Design
+    // names it, and only once, since its line height is not offered for a
+    // font size.
     await page.keyboard.press("Enter");
-    const list = page.getByRole("listbox");
+    const list = page.getByRole("listbox", { name: "Variables" });
     await expect(list).toBeVisible();
-    const sizes = list.getByRole("group", { name: "Your sizes" });
-    await expect(sizes.getByRole("option", { name: /^Display/ })).toHaveCount(
-      1
-    );
-    const display = sizes.getByRole("option", { name: "Display 48px" });
+    await expect(list.getByRole("option", { name: /^Display/ })).toHaveCount(1);
+    const display = list.getByRole("option", { name: /^Display/ });
     await expect(display).toBeVisible();
-    const options = await list.getByRole("option").allTextContents();
-    expect(options.indexOf("Display 48px")).toBeLessThan(options.indexOf("px"));
-    // Judged once the menu has finished opening: mid zoom its text is
-    // drawn translucent, which reads as low contrast.
-    await page.waitForFunction(
-      () =>
-        document
-          .querySelector('[data-slot="select-content"]')
-          ?.getAnimations({ subtree: true }).length === 0
-    );
-    // The variables this menu now lists first. The units below are the
-    // shared select's own rows, judged where that select is.
+    const button = await saved.boundingBox();
+    const opened = await list.boundingBox();
+    expect(opened?.y ?? 0).toBeGreaterThan(button?.y ?? Infinity);
     await expectNoAxeViolations(page, {
-      include: '[data-slot="select-content"] [role="group"]',
+      include: ".nx-style-inspector__picker",
     });
     await display.click();
     await expect(list).toHaveCount(0);
