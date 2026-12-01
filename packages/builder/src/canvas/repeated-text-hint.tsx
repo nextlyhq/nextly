@@ -36,6 +36,7 @@ import { CONNECT_WORDS } from "../glossary/words";
 import type { ContentServices } from "../inspector/content/content-controls";
 import { inspectSelection, type EditableProp } from "../inspector/inspector";
 import { blockNameOf } from "../panels/layers/layers";
+import { useModalKeyboardHold } from "../shell/modal-keyboard-hold";
 import { CANVAS_ROOT_CLASS, type PreferenceStore } from "../shell-state";
 
 import { shownRectOf } from "./block-shown-rect";
@@ -103,6 +104,13 @@ const HINT_WIDTH_PX = 300;
  * (`bindings.css`), with its heading, Back and the hint's padding.
  */
 const ROOM_PX = { question: 140, picker: 480 } as const;
+
+/**
+ * The least room beside the block the hint is drawn in, in the overlay's
+ * pixels: its words and its buttons. With less on both sides, it is drawn
+ * over the block instead.
+ */
+const MIN_ROOM_PX = 120;
 
 /** What the hint shows: the question, or the field picker in its place. */
 type HintShows = keyof typeof ROOM_PX;
@@ -176,7 +184,6 @@ function useFirstTyping(
       if (typed === null || elementWords(typed).trim() === "") return;
       const next = { nodeId, prop };
       if (connectableProp(latest.current, next) === undefined) return;
-      remember(seen);
       setOffered(next);
     };
     // In the capture phase, so the inline editor's own listeners cannot
@@ -266,6 +273,18 @@ export function hintBox(
   const below = block.y + block.height + GAP_PX;
   const roomBelow = screen.y + screen.height - below;
   const roomAbove = block.y - GAP_PX - screen.y;
+  // A block filling the canvas leaves no usable room on either side: the
+  // hint is drawn over the block's foot, inside the canvas, scrolling.
+  if (Math.max(roomBelow, roomAbove) < MIN_ROOM_PX) {
+    const height = Math.min(ROOM_PX[shows], screen.height - 2 * GAP_PX);
+    return {
+      left,
+      top: screen.y + screen.height - GAP_PX,
+      width,
+      maxHeight: Math.max(0, height),
+      transform: "translateY(-100%)",
+    };
+  }
   // Below while what it shows fits there; else on the side with more room.
   if (roomBelow < ROOM_PX[shows] && roomAbove > roomBelow) {
     return {
@@ -319,6 +338,176 @@ function focusCanvas(layer: HTMLElement | null): void {
 }
 
 /** The hint, beside the block first typed into. */
+/** The hint's question, with its two answers. */
+function HintQuestion({
+  entry,
+  onKeep,
+  onConnect,
+}: {
+  readonly entry: string;
+  readonly onKeep: () => void;
+  readonly onConnect: () => void;
+}): React.JSX.Element {
+  return (
+    <>
+      <p className="flex items-start gap-2 font-medium text-info-text">
+        <Info aria-hidden="true" className="mt-px size-3.5 shrink-0" />
+        <span>{REPEATED_TEXT_WORDS.hint(entry)}</span>
+      </p>
+      <div className="flex justify-end gap-1.5">
+        <Button type="button" variant="ghost" size="sm" onClick={onKeep}>
+          {REPEATED_TEXT_WORDS.keep}
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          data-hint-connect=""
+          onClick={onConnect}
+        >
+          <Link2 aria-hidden="true" className="size-3.5" />
+          {REPEATED_TEXT_WORDS.connect}
+        </Button>
+      </div>
+    </>
+  );
+}
+
+/** The field picker in the hint's place, for the text it is about. */
+function HintPicker({
+  editor,
+  offered,
+  prop,
+  services,
+  onPick,
+  onBack,
+}: {
+  readonly editor: EditorState;
+  readonly offered: Offered;
+  readonly prop: EditableProp;
+  readonly services: ContentServices | undefined;
+  readonly onPick: React.ComponentProps<typeof BindingPicker>["onPick"];
+  readonly onBack: () => void;
+}): React.JSX.Element {
+  return (
+    <>
+      <p className="font-semibold text-muted-foreground">
+        {REPEATED_TEXT_WORDS.pickerHeading}
+      </p>
+      <div className="rounded-md border border-border bg-popover">
+        <BindingPicker
+          prop={prop}
+          blockLabel={
+            blockNameOf(editor.document, offered.nodeId) ??
+            prop.schema.label ??
+            prop.name
+          }
+          document={editor.document}
+          nodeId={offered.nodeId}
+          services={services}
+          current={undefined}
+          entryLink={undefined}
+          onPick={onPick}
+        />
+      </div>
+      <div className="flex justify-end">
+        <Button type="button" variant="ghost" size="sm" onClick={onBack}>
+          {REPEATED_TEXT_WORDS.back}
+        </Button>
+      </div>
+    </>
+  );
+}
+
+/**
+ * Connect the text the hint is about to the field picked, as one edit, and
+ * say so; a refused edit is said too.
+ */
+function connectPicked(
+  editor: EditorState,
+  offered: Offered,
+  picked: Parameters<React.ComponentProps<typeof BindingPicker>["onPick"]>[0]
+): void {
+  const { op } = pickOp(
+    {
+      document: editor.document,
+      nodeId: offered.nodeId,
+      prop: offered.prop,
+      clearsOnBind: undefined,
+      entryLink: undefined,
+    },
+    picked,
+    undefined
+  );
+  if (op === null || editor.apply(op) === null) {
+    toast.error(REPEATED_TEXT_WORDS.refused);
+    return;
+  }
+  toast.success(REPEATED_TEXT_WORDS.connected(picked.label));
+}
+
+/** The hint's box, beside its block: the question, or the field picker. */
+function HintBox({
+  editor,
+  entry,
+  services,
+  offered,
+  prop,
+  place,
+  picking,
+  setPicking,
+  close,
+}: {
+  readonly editor: EditorState;
+  readonly entry: string;
+  readonly services: ContentServices | undefined;
+  readonly offered: Offered;
+  readonly prop: EditableProp;
+  readonly place: { readonly block: Rect; readonly screen: Rect };
+  readonly picking: boolean;
+  readonly setPicking: (next: boolean) => void;
+  readonly close: () => void;
+}): React.JSX.Element {
+  return (
+    <div
+      data-repeated-text-hint={offered.nodeId}
+      // The hint alone takes presses, as chrome over the canvas does.
+      {...{ [CHROME_ATTRIBUTE]: "" }}
+      {...(picking ? PICKER_DIALOG : {})}
+      // Scrolls inside where the side it is on has too little room.
+      className="pointer-events-auto absolute flex flex-col gap-2.5 overflow-y-auto rounded-lg border border-info-border bg-info-surface p-3 text-xs text-foreground shadow-md"
+      style={hintBox(
+        place.block,
+        place.screen,
+        picking ? "picker" : "question"
+      )}
+      // Kept off the canvas, which would select what lies under it.
+      onClick={event => event.stopPropagation()}
+      onPointerDown={event => event.stopPropagation()}
+    >
+      {picking ? (
+        <HintPicker
+          editor={editor}
+          offered={offered}
+          prop={prop}
+          services={services}
+          onPick={picked => {
+            close();
+            connectPicked(editor, offered, picked);
+          }}
+          onBack={() => setPicking(false)}
+        />
+      ) : (
+        <HintQuestion
+          entry={entry}
+          onKeep={close}
+          onConnect={() => setPicking(true)}
+        />
+      )}
+    </div>
+  );
+}
+
+/** The hint, beside the block first typed into. */
 export function RepeatedTextHint({
   editor,
   editing,
@@ -337,30 +526,16 @@ export function RepeatedTextHint({
     setOffered(null);
     focusCanvas(layer.current);
   };
-  const connect: React.ComponentProps<
-    typeof BindingPicker
-  >["onPick"] = picked => {
-    if (offered === null) return;
-    const { op } = pickOp(
-      {
-        document: editor.document,
-        nodeId: offered.nodeId,
-        prop: offered.prop,
-        clearsOnBind: undefined,
-        entryLink: undefined,
-      },
-      picked,
-      undefined
-    );
-    close();
-    if (op === null || editor.apply(op) === null) {
-      toast.error(REPEATED_TEXT_WORDS.refused);
-      return;
-    }
-    toast.success(REPEATED_TEXT_WORDS.connected(picked.label));
-  };
   const shown =
     offered !== null && prop !== undefined && place !== null && !hidden;
+  // Remembered once it is drawn, not when it was offered: offered beside a
+  // block scrolled off the canvas, it has not been seen yet.
+  React.useEffect(() => {
+    if (shown) remember(seen);
+  }, [shown, seen]);
+  // The picker is a dialog over the canvas: the editor's keys (Alt+Arrow
+  // moving the block under it) are held while it is open.
+  useModalKeyboardHold("repeated-text-hint-picker", shown && picking);
   return (
     <div
       ref={layer}
@@ -370,85 +545,25 @@ export function RepeatedTextHint({
       aria-live="polite"
     >
       {!shown ? null : (
-        <div
-          data-repeated-text-hint={offered.nodeId}
-          // The hint alone takes presses, as chrome over the canvas does.
-          {...{ [CHROME_ATTRIBUTE]: "" }}
-          {...(picking
-            ? {
-                role: "dialog",
-                "aria-label": REPEATED_TEXT_WORDS.pickerHeading,
-                // Focused as it opens, so the keyboard is in the picker.
-                tabIndex: -1,
-              }
-            : {})}
-          // Scrolls inside where the side it is on has too little room.
-          className="pointer-events-auto absolute flex flex-col gap-2.5 overflow-y-auto rounded-lg border border-info-border bg-info-surface p-3 text-xs text-foreground shadow-md"
-          style={hintBox(
-            place.block,
-            place.screen,
-            picking ? "picker" : "question"
-          )}
-          // Kept off the canvas, which would select what lies under it.
-          onClick={event => event.stopPropagation()}
-          onPointerDown={event => event.stopPropagation()}
-        >
-          {picking ? (
-            <>
-              <p className="font-semibold text-muted-foreground">
-                {REPEATED_TEXT_WORDS.pickerHeading}
-              </p>
-              <div className="rounded-md border border-border bg-popover">
-                <BindingPicker
-                  prop={prop}
-                  blockLabel={
-                    blockNameOf(editor.document, offered.nodeId) ??
-                    prop.schema.label ??
-                    prop.name
-                  }
-                  document={editor.document}
-                  nodeId={offered.nodeId}
-                  services={services}
-                  current={undefined}
-                  entryLink={undefined}
-                  onPick={connect}
-                />
-              </div>
-              <div className="flex justify-end">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setPicking(false)}
-                >
-                  {REPEATED_TEXT_WORDS.back}
-                </Button>
-              </div>
-            </>
-          ) : (
-            <>
-              <p className="flex items-start gap-2 font-medium text-info-text">
-                <Info aria-hidden="true" className="mt-px size-3.5 shrink-0" />
-                <span>{REPEATED_TEXT_WORDS.hint(entry)}</span>
-              </p>
-              <div className="flex justify-end gap-1.5">
-                <Button type="button" variant="ghost" size="sm" onClick={close}>
-                  {REPEATED_TEXT_WORDS.keep}
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  data-hint-connect=""
-                  onClick={() => setPicking(true)}
-                >
-                  <Link2 aria-hidden="true" className="size-3.5" />
-                  {REPEATED_TEXT_WORDS.connect}
-                </Button>
-              </div>
-            </>
-          )}
-        </div>
+        <HintBox
+          editor={editor}
+          entry={entry}
+          services={services}
+          offered={offered}
+          prop={prop}
+          place={place}
+          picking={picking}
+          setPicking={setPicking}
+          close={close}
+        />
       )}
     </div>
   );
 }
+
+/** The hint's box while it holds the field picker: a dialog, focused as it opens. */
+const PICKER_DIALOG = {
+  role: "dialog",
+  "aria-label": REPEATED_TEXT_WORDS.pickerHeading,
+  tabIndex: -1,
+} as const;

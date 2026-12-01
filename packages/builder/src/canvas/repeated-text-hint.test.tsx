@@ -20,10 +20,11 @@ import {
   act,
   cleanup,
   fireEvent,
-  render,
+  render as renderIn,
   screen,
   within,
 } from "@testing-library/react";
+import { ShortcutProvider, useShortcuts } from "@nextlyhq/ui";
 import * as React from "react";
 import {
   afterEach,
@@ -47,6 +48,10 @@ import {
   RepeatedTextHint,
 } from "./repeated-text-hint";
 import type { InlineTextEditing } from "./use-inline-text";
+
+/** Rendered inside the shortcut manager, as the editor always is. */
+const render = (ui: React.ReactElement) =>
+  renderIn(ui, { wrapper: ShortcutProvider });
 
 const toastSuccess = vi.hoisted(() => vi.fn());
 const toastError = vi.hoisted(() => vi.fn());
@@ -334,6 +339,44 @@ describe("the repeated-text hint", () => {
 });
 
 describe("shown once for a person", () => {
+  it("is remembered only once it can be seen, not while its block is off the canvas", () => {
+    const seen = storeOf();
+    // The text open for typing, but its block not laid out on the canvas
+    // (scrolled away): nothing can be placed beside it.
+    const view = render(
+      <div className={CANVAS_ROOT_CLASS}>
+        <div
+          dangerouslySetInnerHTML={{
+            __html:
+              '<p data-testid="typed" data-nx-editing="text" contenteditable="plaintext-only"></p>',
+          }}
+        />
+        <RepeatedTextHint
+          editor={editorAt(DOCUMENT, "t")}
+          editing={typingIn()}
+          entry="post"
+          seen={seen}
+          services={SERVICES}
+        />
+      </div>
+    );
+    type("Hello");
+    expect(hint()).toBeNull();
+    expect(seen.value).toBeNull();
+    view.unmount();
+    // Back on the canvas: shown, and remembered then.
+    render(
+      <Canvas
+        editor={editorAt(DOCUMENT, "t")}
+        editing={typingIn()}
+        seen={seen}
+      />
+    );
+    type("Hello again");
+    expect(hint()).not.toBeNull();
+    expect(seen.value).not.toBeNull();
+  });
+
   it("is remembered from the moment it shows", () => {
     const seen = storeOf();
     render(
@@ -474,6 +517,39 @@ describe("its two answers", () => {
     );
   });
 
+  it("holds the editor's keys while the field picker is open", async () => {
+    const moved = vi.fn();
+    /** An editor key the canvas registers, as Alt+Down moves a block. */
+    function MoveKey(): null {
+      useShortcuts(
+        [{ keys: "alt+ArrowDown", description: "Move down", run: moved }],
+        { name: "canvas moves" }
+      );
+      return null;
+    }
+    render(
+      <>
+        <MoveKey />
+        <Canvas
+          editor={editorAt(DOCUMENT, "t")}
+          editing={typingIn()}
+          seen={storeOf()}
+        />
+      </>
+    );
+    type("Hello");
+    // The control: with the question shown, the key reaches the editor.
+    fireEvent.keyDown(document.body, { key: "ArrowDown", altKey: true });
+    expect(moved).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Connect to a field" }));
+    fireEvent.keyDown(document.body, { key: "ArrowDown", altKey: true });
+    expect(moved).toHaveBeenCalledTimes(1);
+    // Released once the picker closes.
+    fireEvent.click(await screen.findByRole("button", { name: "Back" }));
+    fireEvent.keyDown(document.body, { key: "ArrowDown", altKey: true });
+    expect(moved).toHaveBeenCalledTimes(2);
+  });
+
   it("goes once another block is selected", () => {
     const view = render(
       <Canvas
@@ -537,6 +613,18 @@ describe("where the hint is drawn", () => {
     const picker = hintBox(block, SCREEN, "picker");
     expect(picker.transform).toBe("translateY(-100%)");
     expect(span(picker).from).toBeGreaterThanOrEqual(SCREEN.y);
+  });
+
+  it("over the block, inside the canvas, where the block fills the canvas", () => {
+    const tall = { x: 40, y: 0, width: 500, height: 800 };
+    for (const shown of ["question", "picker"] as const) {
+      const box = hintBox(tall, SCREEN, shown);
+      const { from, to } = span(box);
+      expect(from).toBeGreaterThanOrEqual(SCREEN.y);
+      expect(to).toBeLessThanOrEqual(SCREEN.y + SCREEN.height);
+      // Room enough for its words and buttons, scrolling the rest.
+      expect(box.maxHeight).toBeGreaterThanOrEqual(120);
+    }
   });
 
   it("never reaches past the canvas: where neither side has room, it scrolls", () => {
