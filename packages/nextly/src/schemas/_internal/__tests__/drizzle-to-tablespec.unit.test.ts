@@ -6,7 +6,7 @@
  */
 
 import { describe, it, expect } from "vitest";
-import { pgTable, text, integer } from "drizzle-orm/pg-core";
+import { index, pgTable, text, integer } from "drizzle-orm/pg-core";
 
 import { drizzleTableToTableSpec } from "../drizzle-to-tablespec";
 
@@ -45,5 +45,34 @@ describe("drizzleTableToTableSpec", () => {
 
     expect(spec.columns.find(c => c.name === "flag")?.default).toBe("0");
     expect(spec.columns.find(c => c.name === "name")?.default).toBe("anon");
+  });
+
+  it("carries a PostgreSQL hash index's method, and none for a B-tree", () => {
+    const tbl = pgTable(
+      "hash_test",
+      {
+        id: text("id").primaryKey(),
+        image: text("image"),
+        age: integer("age"),
+      },
+      t => [
+        index("hash_test_image_idx").using("hash", t.image),
+        index("hash_test_age_idx").on(t.age),
+      ]
+    );
+
+    const indexes = drizzleTableToTableSpec(tbl, "postgresql").indexes ?? [];
+
+    expect(indexes.find(i => i.name === "hash_test_image_idx")).toEqual({
+      name: "hash_test_image_idx",
+      columns: ["image"],
+      unique: false,
+      method: "hash",
+    });
+    expect(indexes.find(i => i.name === "hash_test_age_idx")).toEqual({
+      name: "hash_test_age_idx",
+      columns: ["age"],
+      unique: false,
+    });
   });
 });
