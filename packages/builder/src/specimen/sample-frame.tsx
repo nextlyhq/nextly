@@ -12,8 +12,8 @@
  *   their order; the tiles' renderer compiles the page's own sheet from the
  *   canvas's inputs, after them, as a page's sheet follows its layout's.
  * - **The device's width.** The frame is laid out at the canvas frame's
- *   width, so the site's `@media` tiers and `vw` answer for the device being
- *   edited, and clipped to the panel: the sample sits in the frame's first
+ *   width, or at the one device's width a sample asks for, so the site's
+ *   `@media` tiers and `vw` answer for that device, and clipped to the panel: the sample sits in the frame's first
  *   panel-wide strip, on its physical left edge whichever way the site runs,
  *   since the clip keeps the frame's left.
  * - **The page's mode.** The canvas's nearest mode marker is stated on the
@@ -245,8 +245,28 @@ export interface SampleFrameProps {
   readonly accent: string | undefined;
   /** The prefix the site's variables are written under. */
   readonly tokenPrefix: string | undefined;
+  /**
+   * The width to lay the frame out at, in px, in place of the canvas
+   * frame's: one device's, so the site's `@media` tiers answer for that
+   * device whichever one the canvas shows (a text style drawn at Desktop,
+   * Tablet and Mobile at once). Absent, the canvas frame's.
+   */
+  readonly viewportWidth?: number | undefined;
   /** What the frame draws: the tiles. */
   readonly children: React.ReactNode;
+}
+
+/**
+ * The viewport the frame is laid out in: the canvas's, or a device's width
+ * asked for, at the canvas window's height (none without a canvas, so the
+ * frame is then the tiles' height).
+ */
+function viewportOf(
+  canvas: CanvasViewport | undefined,
+  width: number | undefined
+): CanvasViewport | undefined {
+  if (width === undefined) return canvas;
+  return { width, height: canvas?.height ?? 0 };
 }
 
 /**
@@ -304,6 +324,7 @@ export function SampleFrame({
   mode,
   accent,
   tokenPrefix,
+  viewportWidth,
   children,
 }: SampleFrameProps): React.JSX.Element {
   const [frame, setFrame] = React.useState<HTMLIFrameElement | null>(null);
@@ -315,7 +336,7 @@ export function SampleFrame({
     [body]
   );
   const sheets = useCanvasSheets(canvasRoot);
-  const viewport = useCanvasViewport(canvasRoot);
+  const viewport = viewportOf(useCanvasViewport(canvasRoot), viewportWidth);
   const deviceWidth = viewport?.width;
   const panelWidth = usePanelWidth(view);
   const height = useContentHeight(content);

@@ -1,6 +1,7 @@
 /**
  * The link text check: a link or button with no words, or with only vague
- * ones ("click here", "read more"), and a linked icon with no label.
+ * ones ("click here", "read more"), a linked icon with no label, and a
+ * linked Box, Card or Column that only its address would name.
  *
  * Screen reader users often list a page's links and buttons on their own, so
  * each one's words must say where it goes or what it does without the text
@@ -11,11 +12,14 @@
  * @module page-checks/link-text-check
  */
 import {
+  isLinkableUrl,
   walkNodes,
   type BlockNode,
   type NamedClass,
 } from "@nextlyhq/blocks-engine";
+import { writtenLinkName } from "@nextlyhq/blocks-react";
 
+import { LINK_NAME_WORDS } from "../editor-words";
 import { iconChosen } from "../inspector/style-inspector/icon-chosen";
 
 import type { PageCheck, PageCheckResult } from "./page-checks";
@@ -263,6 +267,48 @@ function linkFindings(node: BlockNode): PageCheckResult[] {
   return found;
 }
 
+/** The containers drawn as one stretched link while linked, by their label. */
+const LINKABLE_CONTAINERS: Readonly<Record<string, string>> = {
+  "core/box": "box",
+  "core/card": "card",
+  "core/column": "column",
+};
+
+/**
+ * Whether a linkable container draws its link: an address the page follows,
+ * or an entry. Read as the Link section reads it, from what is stored, so
+ * the block listed is one whose Link asks for link text too.
+ */
+function containerLinks(node: BlockNode): boolean {
+  const { link, entryCollection, entryId } = node.props;
+  return (
+    isLinkableUrl(link) ||
+    (textOf(entryCollection) !== "" && textOf(entryId) !== "")
+  );
+}
+
+/**
+ * A linked Box, Card or Column that neither a "Screen reader label" nor a
+ * heading inside names: a screen reader would read its entry's title or its
+ * address. Judged by the order the page names it by (`writtenLinkName`), so
+ * the block listed is the one the page names by its address.
+ */
+function containerFindings(node: BlockNode): PageCheckResult[] {
+  const block = LINKABLE_CONTAINERS[node.type];
+  if (block === undefined || !containerLinks(node)) return [];
+  if (bound(node, "linkLabel")) return [];
+  if (writtenLinkName(node, node.props.linkLabel) !== undefined) return [];
+  return [
+    {
+      nodeId: node.id,
+      what: `Linked ${block} has no link text`,
+      why: "Screen readers can only name it by its address or the linked page’s title, so people may not tell what it is.",
+      todo: LINK_NAME_WORDS.addLinkText,
+      fix: { tab: "content", id: "linkLabel" },
+    },
+  ];
+}
+
 /** Every link and button on the page with no words, or only vague ones. */
 export const LINK_TEXT_CHECK: PageCheck = {
   id: "link-text",
@@ -273,7 +319,9 @@ export const LINK_TEXT_CHECK: PageCheck = {
       if (node.type === "core/button") {
         found.push(...buttonFindings(node, page.classes));
       } else if (node.type === "core/icon") found.push(...iconFindings(node));
-      else found.push(...linkFindings(node));
+      else if (Object.hasOwn(LINKABLE_CONTAINERS, node.type)) {
+        found.push(...containerFindings(node));
+      } else found.push(...linkFindings(node));
     });
     return found;
   },

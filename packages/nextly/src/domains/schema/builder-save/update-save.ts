@@ -51,7 +51,8 @@ export function entityAfterUpdate(
   ] as const) {
     if (update[key] !== undefined) admin[key] = update[key];
   }
-  if (update.group !== undefined) admin.group = update.group.toLowerCase();
+  // The Content menu group is shown as written: only surrounding spaces go.
+  if (update.group !== undefined) admin.group = update.group.trim();
   const named: Record<string, unknown> = {};
   for (const key of [
     "description",

@@ -375,11 +375,11 @@ Configure how the collection appears in the admin panel via the `admin` property
 
 | Property | Type | Default | Description |
 |---|---|---|---|
-| `group` | `string` | None | Sidebar group name; collections sharing a group appear together. |
+| `group` | `string` | None | The Content menu group: the heading the collection is listed under in the admin's Content panel, written as shown (`group: "Blog"`). Collections naming the same group are listed together. See [Content menu groups](#content-menu-groups). |
 | `icon` | `string` | None | Lucide icon name (e.g. `"FileText"`, `"Users"`). |
 | `hidden` | `boolean` | `false` | Hide from sidebar navigation (still reachable via direct URL and API). |
 | `order` | `number` | `100` | Sort order within sidebar group (lower = higher). |
-| `sidebarGroup` | `string` | None | Custom sidebar group slug; moves the entry from its default section to a custom group. |
+| `sidebarGroup` | `string` | None | **Deprecated:** use `group`. A custom group's slug, still read as the Content menu group when `group` is not set. |
 | `isPlugin` | `boolean` | `false` | Render under the "Plugins" sidebar section instead of "Collections". |
 | `useAsTitle` | `string` | Document ID | Field name used as the entry title in lists and breadcrumbs. |
 | `opensIn` | `string` | By its main field | Experimental. Where the admin opens this collection's entries: `"form"`, or the path of a document view the collection has. See [Where an entry opens](/docs/plugins/admin-ui#where-an-entry-opens). |
@@ -388,6 +388,20 @@ Configure how the collection appears in the admin panel via the `admin` property
 | `description` | `string` | None | Help text below the collection title. |
 | `preview` | `CollectionPreviewConfig` | None | Adds a "Preview" button to the entry form. See below. |
 | `components` | `CollectionAdminComponents` | None | Override default views and inject custom React components. See below. |
+
+### Content menu groups
+
+`admin.group` is the one setting that places a collection in the Content panel. Write the group's name as people should see it:
+
+```typescript
+admin: {
+  group: "Blog",
+},
+```
+
+Collections that name the same group are listed together under it, inside Collections. Names are matched with case ignored, so `"blog"` and `"Blog"` are one group, shown by the first spelling with a capital letter. A collection with no group is listed under Collections directly. A plugin's collection uses `group` for the headings inside the plugin's own panel. A Single takes the same setting; the panel still lists Singles together under Singles.
+
+`admin.sidebarGroup` is deprecated. It still works: when `group` is not set, the slug is read as the group and shown by the name your site's custom groups give it. A development start notes, once, each collection and Single in your code that still sets it. Where both are set and name different groups, `group` wins, and the start names the item. Replace `sidebarGroup: "blog"` with `group: "Blog"` (the name you want shown) to clear the note.
 
 ### Preview URLs
 

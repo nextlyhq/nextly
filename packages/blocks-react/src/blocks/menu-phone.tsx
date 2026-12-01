@@ -140,8 +140,14 @@ const BELOW = `[${OPENS}="below"]`;
 /** The block a menu that opens below the header sits in. */
 const MENU_HOLDER = `[data-nextly-region="header"] :has(>${BELOW})`;
 
-/** The header's top block holding such a menu. */
-const HEADER_BAR = `[data-nextly-region="header"]>.${PAGE_ROOT_CLASS}>:is(${BELOW},:has(${BELOW}))`;
+/**
+ * The header's top block holding such a menu, at no weight: where the menu
+ * sits right in it, the block wears the holder's name, the panel's own
+ * anchor. Firefox reads a Sticky element named in `anchor()` where it sits
+ * on the page rather than on the screen, so the common header's bar must
+ * never be read by name.
+ */
+const HEADER_BAR = `:where([data-nextly-region="header"]>.${PAGE_ROOT_CLASS}>:is(${BELOW},:has(${BELOW})))`;
 
 /**
  * The rules every menu shares, hoisted once per page:

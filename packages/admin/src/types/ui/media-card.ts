@@ -111,6 +111,12 @@ export type MediaCardProps = {
   onDownload?: (media: Media) => void;
 
   /**
+   * Whether the tile is on the first screen, so its picture loads at once
+   * rather than lazily. Defaults to `false`.
+   */
+  eager?: boolean;
+
+  /**
    * Optional CSS class name for additional styling
    */
   className?: string;

@@ -152,6 +152,7 @@ import {
   dialogConfirmations,
   readConfirmedDeletions,
 } from "../helpers/confirmed-deletions";
+import { withContentMenuGroups } from "../helpers/content-menu-groups";
 import { refuseChangeDefinedInCode } from "../helpers/defined-in-code";
 import { buildFullDesiredSchema } from "../helpers/desired-schema";
 import {
@@ -888,7 +889,12 @@ const COLLECTIONS_METHODS: Record<
         "../helpers/removed-from-code-marks"
       );
       return respondList(
-        await withRemovedFromCodeMarks("collection", items),
+        await withRemovedFromCodeMarks(
+          "collection",
+          // Each collection's `admin.group` answered as the one Content menu
+          // group it is listed under, so the admin never reads `sidebarGroup`.
+          await withContentMenuGroups(items)
+        ),
         toPaginationMeta(baseMeta)
       );
     },

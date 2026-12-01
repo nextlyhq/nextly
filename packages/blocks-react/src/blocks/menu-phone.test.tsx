@@ -398,6 +398,78 @@ describe("core/menu's phone menu on the published page", () => {
     );
   });
 
+  it("names the bar the panel's own anchor when the menu sits right in it, so no browser reads it by name", async () => {
+    // Firefox reads a Sticky element named in `anchor()` where it sits on
+    // the page, not on the screen, so the bar that holds the menu (the
+    // common header) must be the panel's own anchor, not a named one.
+    const header = JSON.parse(
+      JSON.stringify({
+        formatVersion: DOCUMENT_FORMAT_VERSION,
+        kind: "page",
+        nodes: [
+          {
+            id: "bar",
+            type: "core/box",
+            version: 1,
+            props: { as: "div", contained: false },
+            styles: {
+              base: {
+                base: {
+                  position: { type: "sticky", inset: { blockStart: "0" } },
+                },
+              },
+            },
+            slots: { children: documentOf().nodes },
+          },
+        ],
+      })
+    ) as BlockDocument;
+    const shared = {
+      context: createStandaloneContext({}),
+      blocks,
+      styleContext: { breakpoints: SIZES },
+    };
+    window.document.body.innerHTML = await renderToHtml(
+      <>
+        {drawWithRegions({
+          regions: [
+            {
+              region: { area: "header", componentId: "header-component" },
+              document: header,
+              prepared: null,
+            },
+          ],
+          page: { ...shared, document: documentOf({ links: [] }) },
+          shared,
+          siteStyles: undefined,
+          definitions: new Map(),
+        })}
+      </>
+    );
+    for (const held of window.document.querySelectorAll(
+      "div[hidden][id^='S:']"
+    )) {
+      window.document
+        .getElementById(`B:${held.id.slice(2)}`)
+        ?.replaceWith(...held.childNodes);
+      held.remove();
+    }
+    const css = phoneRules(window.document.body);
+    const bar = window.document.querySelector("header nav")!.parentElement!;
+    // The rule a browser applies last to the bar, of those naming anchors.
+    const naming = [...css.matchAll(/([^{}]+)\{anchor-name:([^}]+)\}/g)].filter(
+      match => bar.matches(match[1]!)
+    );
+    expect(naming.length).toBeGreaterThan(0);
+    // The holder's rule outweighs the top block's, so the bar wears the
+    // panel's own anchor whatever the order: compare their weights.
+    const holder = naming.find(match => match[2] === "--nx-site-header");
+    const top = naming.find(match => match[2] === "--nx-site-header-bar");
+    expect(holder, "the holder's rule matches the bar").toBeDefined();
+    expect(top, "the top block's rule matches the bar").toBeDefined();
+    expect(top![1]).toMatch(/^:where\(/);
+  });
+
   it("keeps the page still, every link and fold 44px tall, and no movement for reduced motion while the panel is open", async () => {
     const css = phoneRules(await drawn(documentOf()));
     expect(css).toMatch(/html:has\([^)]*:popover-open\)\{overflow:hidden\}/);

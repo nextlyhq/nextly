@@ -249,6 +249,15 @@ export const DARK_MODE_NOTE_WORDS = {
 } as const;
 
 /**
+ * Under a linked Box, Card or Column's Link, where neither a "Screen reader
+ * label" nor a heading inside names the link, so a screen reader would read
+ * its address; Page checks list the same block.
+ */
+export const LINK_NAME_WORDS = {
+  addLinkText: "Add link text so screen readers can name this link.",
+} as const;
+
+/**
  * The link toggle of a value set on four sides as one, a border's width:
  * pressed, one value sets all four; not pressed, each side is set on its
  * own, and the row says when they differ.
@@ -340,6 +349,36 @@ export const STYLE_SAMPLE_WORDS = {
   dark: "Dark",
   placeHint: "The device being edited and the page preview",
 } as const;
+
+/**
+ * A text style's editor in Design: its parts' names, the four cases as
+ * their buttons are named on hover and to assistive technology, and what a
+ * device with no size of its own says it draws.
+ */
+export const TEXT_STYLE_EDITOR_WORDS = {
+  name: "Name",
+  size: "Size",
+  lineHeight: "Line height",
+  letterSpacing: "Letter spacing",
+  weight: "Weight",
+  font: "Font",
+  case: "Case",
+  asTyped: "As typed",
+  uppercase: "Uppercase",
+  lowercase: "Lowercase",
+  capitalize: "Capitalize",
+  sample: "Sample",
+} as const;
+
+/**
+ * What a device's empty size field says it draws: "Same as Desktop (13)",
+ * or "Same as Desktop" where that device sets no size either.
+ */
+export function sameAsDevice(device: string, size: string | undefined): string {
+  return size === undefined || size === ""
+    ? `Same as ${device}`
+    : `Same as ${device} (${size})`;
+}
 
 /**
  * A shared style opened in the style editor from Design: what it is, and

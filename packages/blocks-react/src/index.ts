@@ -242,6 +242,13 @@ export { type WhenClicked, whenClickedOf } from "./blocks/props";
 // The element a container preset (Section, Box) renders its root as, which an
 // editor reads to say what the page will hold.
 export { containerRootTag } from "./blocks/container-root";
+// What a linked Box, Card or Column's link is named for screen readers, in
+// the order the page names it, which the editor shows and checks too.
+export {
+  stretchedLinkName,
+  writtenLinkName,
+  type StretchedLinkNaming,
+} from "./blocks/stretched-link";
 
 export { BlockBoundary, BlockList } from "./block-boundary";
 // `NODE_ID_ATTRIBUTE` is published deliberately: an editor hit-testing on the
