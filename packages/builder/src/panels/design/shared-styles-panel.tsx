@@ -50,7 +50,7 @@ import { Input } from "@nextlyhq/ui";
 import { Search } from "lucide-react";
 import * as React from "react";
 
-import { useStyleGuideAnswer } from "../../style-guide/style-guide-state";
+import { useStyleGuideLooks } from "../../style-guide/style-guide-state";
 import {
   BLOCK_STYLE_WORDS,
   blockStyleActionsOf,
@@ -411,12 +411,7 @@ export function SharedStylesPanel({
   const blockStyles = useBlockStyleActions(section.onEditClasses, access);
   // The style guide's click on a block style or a shared style opens it in
   // the style editor, as its card's or its row's Edit does.
-  useStyleGuideAnswer(
-    item => item.kind === "look" && looks !== undefined,
-    item => {
-      if (item.kind === "look") looks?.onEdit(item.look);
-    }
-  );
+  useStyleGuideLooks(looks?.onEdit);
   if (library === undefined) return <Unread absence={absence} />;
 
   const blocksOf = (id: string): BlocksOnThisPage =>

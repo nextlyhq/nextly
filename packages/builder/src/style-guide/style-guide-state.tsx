@@ -151,3 +151,48 @@ export function useStyleGuideAnswer(
     answered(request.count);
   }, [request, answered]);
 }
+
+/**
+ * Opens a Default text row's or a text style's editor when the guide asks
+ * for that row: by the row's role, or the style's id.
+ */
+export function useStyleGuideRow(
+  kind: "site-text" | "text-style",
+  key: string,
+  open: () => void
+): void {
+  useStyleGuideAnswer(
+    item =>
+      (item.kind === "site-text" && kind === item.kind && item.role === key) ||
+      (item.kind === "text-style" && kind === item.kind && item.id === key),
+    open
+  );
+}
+
+/** Opens a block style or a shared style in the style editor when asked. */
+export function useStyleGuideLooks(
+  onEdit: ((look: LookKey) => void) | undefined
+): void {
+  useStyleGuideAnswer(
+    item => item.kind === "look" && onEdit !== undefined,
+    item => {
+      if (item.kind === "look") onEdit?.(item.look);
+    }
+  );
+}
+
+/**
+ * Opens a variable's editor when asked, for a variable the asking part
+ * lists (`has`).
+ */
+export function useStyleGuideVariables(
+  has: (identity: string) => boolean,
+  open: (identity: string) => void
+): void {
+  useStyleGuideAnswer(
+    item => item.kind === "variable" && has(item.identity),
+    item => {
+      if (item.kind === "variable") open(item.identity);
+    }
+  );
+}

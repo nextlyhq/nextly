@@ -25,7 +25,7 @@ import { standInBlock } from "../specimen/sample-document";
 import { sampleContext } from "../specimen/style-sample";
 
 /** A stand-in block of a type, with props and classes of its own. */
-export function guideNode(
+function guideNode(
   blockType: string,
   id: string,
   parts: {

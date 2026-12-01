@@ -239,9 +239,9 @@ test.describe("the style guide", () => {
     await item(page, "Sky:").click();
     const editor = page.getByRole("dialog", { name: "Edit Sky" });
     await expect(editor).toBeVisible();
-    const light = editor.getByRole("textbox").nth(1);
-    await light.fill("#FF8800");
-    await light.press("Tab");
+    const lightValue = editor.getByRole("textbox").nth(1);
+    await lightValue.fill("#FF8800");
+    await lightValue.press("Tab");
     await expect(item(page, "Sky: light #FF8800")).toHaveCount(1);
     await page.keyboard.press("Escape");
 

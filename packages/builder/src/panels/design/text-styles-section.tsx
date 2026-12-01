@@ -48,7 +48,7 @@ import {
   useQueuedStyles,
   type SharedStylesHost,
 } from "../../inspector/style-inspector/style-target";
-import { useStyleGuideAnswer } from "../../style-guide/style-guide-state";
+import { useStyleGuideRow } from "../../style-guide/style-guide-state";
 import type { EditClasses } from "../../styles/block-style-actions";
 import {
   heldByThisPage,
@@ -404,10 +404,7 @@ function TextStyleRow({
 }): React.JSX.Element {
   const [open, setOpen] = React.useState(false);
   // The style guide's click on this style opens its editor, as the row's does.
-  useStyleGuideAnswer(
-    item => item.kind === "text-style" && item.id === row.id,
-    () => setOpen(true)
-  );
+  useStyleGuideRow("text-style", row.id, () => setOpen(true));
   const [menu, setMenu] = React.useState(false);
   const [renaming, setRenaming] = React.useState(false);
   const [refusal, setRefusal] = React.useState<string | null>(null);
