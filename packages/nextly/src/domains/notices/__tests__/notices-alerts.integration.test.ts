@@ -33,6 +33,7 @@ import {
   registerNoticeKind,
 } from "../notice-kinds";
 import {
+  deleteNoticesOlderThan,
   NoticesService,
   type NoticesDb,
   type NoticesWriter,
@@ -721,6 +722,55 @@ describe.each(getConfiguredTestDialects())("Inbox alerts (%s)", dialect => {
     expect(left.map(row => row.id).sort()).toEqual(
       [open.id!, repeated.id!].sort()
     );
+  });
+
+  it("keeps an alert that reopens between retention's read and its delete", async () => {
+    const { notices, people } = await boot(dialect);
+    const alice = people.alice!;
+    const record = (kind: typeof broken | typeof assigned, title: string) =>
+      notices.record({
+        kind,
+        userId: alice,
+        subjectId: kind === broken ? "store" : "item",
+        occurrence: "1",
+        data: { title },
+      });
+    const alert = await record(broken, "Store");
+    await notices.resolve({ kind: broken, subjectId: "store" });
+    const item = await record(assigned, "Item");
+    const longAgo = new Date("2020-01-01T00:00:00.000Z");
+    for (const id of [alert.id, item.id]) {
+      await current!.adapter.updateCount(
+        NOTICES_TABLE,
+        { createdAt: longAgo, updatedAt: longAgo },
+        { and: [{ column: "id", op: "=", value: id! }] }
+      );
+    }
+
+    // Both are prunable when read; the alert is reported again, and so open,
+    // before the delete runs.
+    const adapter = current!.adapter;
+    const removed = await deleteNoticesOlderThan(
+      {
+        select: (table, options) => adapter.select(table, options),
+        delete: async (table, where) => {
+          await record(broken, "Store again");
+          return adapter.delete(table, where);
+        },
+      },
+      new Date("2024-01-01"),
+      100
+    );
+
+    expect(removed).toBe(1);
+    const left = await adapter.select<{ id: string; resolvedAt: unknown }>(
+      NOTICES_TABLE,
+      {
+        columns: ["id", "resolvedAt"],
+        where: { and: [{ column: "userId", op: "=", value: alice }] },
+      }
+    );
+    expect(left).toEqual([{ id: alert.id, resolvedAt: null }]);
   });
 
   it("does not run the alert checks for a read of For you alone", async () => {

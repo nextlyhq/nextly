@@ -185,6 +185,8 @@ export class NoticeQuery {
   }
 
   /** How many rows the filter shows: a collapsed group counts once. */
+  // Called through the service's `queryFor`, which the dead-code gate cannot trace.
+  // fallow-ignore-next-line unused-class-member
   async count(): Promise<number> {
     const [row] = await this.countStatement();
     // A driver may answer an aggregate as a string; the number is the same.
@@ -282,6 +284,8 @@ export class NoticeQuery {
    * when given: what a mark changes. A collapsed row stands for its whole
    * group, so marking reaches every member, not only the one shown.
    */
+  // Called through the service's `queryFor`, which the dead-code gate cannot trace.
+  // fallow-ignore-next-line unused-class-member
   async ids(among?: readonly string[]): Promise<string[]> {
     const t = this.table;
     const rows = await this.drizzle()

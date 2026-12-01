@@ -76,12 +76,14 @@ export function InboxButton({
           )}
           {/* The red mark of an open critical alert: a shape in the solid
               danger color at the opposite corner, so it reads apart from the
-              count and needs no text contrast. The button's name says it. */}
+              count and needs no text contrast. The button's name says it. It
+              sits in the button's padding, clear of the icon, so it needs no
+              ring of the page color to stand apart from it. */}
           {critical > 0 && (
             <span
               aria-hidden="true"
               data-testid="inbox-critical-mark"
-              className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-danger-solid ring-2 ring-background"
+              className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-danger-solid"
             />
           )}
         </button>

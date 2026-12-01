@@ -1383,10 +1383,8 @@ export interface NoticesPruneDb {
       limit: number;
     }
   ): Promise<T[]>;
-  delete(
-    table: string,
-    where: { and: VersionsWhereCondition[] }
-  ): Promise<number>;
+  // Nested too: the delete asks the read's conditions again.
+  delete(table: string, where: VersionsWhere): Promise<number>;
   tableExists?(table: string): Promise<boolean>;
 }
 
@@ -1396,37 +1394,48 @@ export async function deleteNoticesOlderThan(
   before: Date,
   limit: number
 ): Promise<number> {
+  const prunable = prunableBefore(before);
   const old = await db.select<{ id: string }>(NOTICES_TABLE, {
     // The ids alone: every row also carries its snapshot, which a delete
     // by id never needs to read.
     columns: ["id"],
-    where: {
-      and: [
-        { column: "createdAt", op: "<", value: before },
-        // Old by its latest report too: a changed repeat keeps its first
-        // `createdAt` but is as new as its `updatedAt`.
-        {
-          or: [
-            { column: "updatedAt", op: "IS NULL" },
-            { column: "updatedAt", op: "<", value: before },
-          ],
-        },
-        // An alert still open stays until it is fixed, however old.
-        {
-          or: [
-            { column: "intent", op: "=", value: "activity" },
-            { column: "resolvedAt", op: "IS NOT NULL" },
-          ],
-        },
-      ],
-    },
+    where: { and: prunable },
     orderBy: [{ column: "createdAt", direction: "asc" }],
     limit,
   });
   if (old.length === 0) return 0;
+  // Asked again as the rows are deleted: an alert reopened, or an item
+  // reported again, between the read and the delete is no longer prunable.
   return db.delete(NOTICES_TABLE, {
-    and: [{ column: "id", op: "IN", value: old.map(row => row.id) }],
+    and: [
+      { column: "id", op: "IN", value: old.map(row => row.id) },
+      ...prunable,
+    ],
   });
+}
+
+/** What makes a notice prunable: old by both its times, and not an open alert. */
+function prunableBefore(
+  before: Date
+): (VersionsWhereCondition | VersionsWhere)[] {
+  return [
+    { column: "createdAt", op: "<", value: before },
+    // Old by its latest report too: a changed repeat keeps its first
+    // `createdAt` but is as new as its `updatedAt`.
+    {
+      or: [
+        { column: "updatedAt", op: "IS NULL" },
+        { column: "updatedAt", op: "<", value: before },
+      ],
+    },
+    // An alert still open stays until it is fixed, however old.
+    {
+      or: [
+        { column: "intent", op: "=", value: "activity" },
+        { column: "resolvedAt", op: "IS NOT NULL" },
+      ],
+    },
+  ];
 }
 
 /** Refuse a page or size that is not a safe whole number in range. */

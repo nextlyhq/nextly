@@ -890,8 +890,8 @@ describe("Inbox alerts", () => {
       const row = await screen.findByTestId("inbox-open-alert");
       expect(screen.getAllByTestId("inbox-open-alert")).toHaveLength(1);
       expect(row.textContent).toContain(title);
-      // The newest one's time, then "grouped", then that it stays until fixed,
-      // as agreed for a group of alerts.
+      // The newest one's time, then "grouped", then that it stays until fixed:
+      // a group of alerts stays until fixed as each of its alerts does.
       if (grouped) {
         expect(row.textContent).toMatch(/ago · grouped · stays until fixed/);
       } else {
