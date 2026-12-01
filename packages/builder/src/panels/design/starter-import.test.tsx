@@ -222,6 +222,27 @@ describe("the offer to remove the starter values on import", () => {
     expect(screen.queryByRole("checkbox", { name: OFFER })).toBeNull();
   });
 
+  it("is not made while a block type's own defaults read a starter value", async () => {
+    const withDefaults: VariablesAccess = {
+      ...counts(),
+      usage: async ids => ({
+        whole: true,
+        variables: new Map(
+          ids.map(id => [
+            id,
+            id === "space.m"
+              ? { ...UNUSED, blockDefaults: ["acme/card"] }
+              : UNUSED,
+          ])
+        ),
+      }),
+    };
+    await importing(GUTTER, {
+      starter: { values: STARTER, usage: withDefaults },
+    });
+    expect(screen.queryByRole("checkbox", { name: OFFER })).toBeNull();
+  });
+
   it("is not made once a starter value is changed", async () => {
     await importing(GUTTER, {
       tokens: {

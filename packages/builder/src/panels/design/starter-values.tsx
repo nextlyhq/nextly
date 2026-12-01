@@ -12,6 +12,7 @@
  * @module starter-values
  */
 import {
+  customPropertiesReferenced,
   resolveTokenPrefix,
   tokenCustomProperty,
   tokenDisplayLabel,
@@ -260,7 +261,14 @@ export async function offersStarterRemoval(
         );
       }),
     ]);
-    return ids.every(id => usageState(read.variables.get(id)) === "unused");
+    // A block type's own defaults count here, as the site's removal check
+    // counts them, though the listing leaves them out.
+    return ids.every(id => {
+      const reach = read.variables.get(id);
+      return (
+        usageState(reach) === "unused" && reach?.blockDefaults.length === 0
+      );
+    });
   } catch {
     return false;
   } finally {
@@ -368,8 +376,9 @@ export function withoutStartersIf<T extends { readonly tokens: SiteTokenSet }>(
 
 /**
  * Whether anything an import leaves, beside the starter values it would
- * remove, names a variable: another variable through `var()`, or a text
- * style or a Default text row by its `$token`.
+ * remove, names a variable: a text style or a Default text row by its
+ * `$token`, or any value through `var()`, read by the engine's own parser
+ * so an escaped spelling counts as the server counts it.
  */
 function namedByTheRest(
   applied: { readonly tokens: SiteTokenSet },
@@ -378,23 +387,47 @@ function namedByTheRest(
   const { prefix } = resolveTokenPrefix(applied.tokens.prefix);
   // The stored order lists identities, and names nothing a page reads.
   const { order: _order, ...set } = applied.tokens;
-  const rest = JSON.stringify({
-    ...applied,
-    tokens: {
-      ...set,
-      tokens: set.tokens.filter(token => !removable.has(tokenIdentity(token))),
+  const tokens = new Set<string>();
+  const properties = new Set<string>();
+  collectReferences(
+    {
+      ...applied,
+      tokens: {
+        ...set,
+        tokens: set.tokens.filter(
+          token => !removable.has(tokenIdentity(token))
+        ),
+      },
     },
-  });
-  const whole = (text: string) =>
-    new RegExp(`${escaped(text)}(?![a-z0-9-])`, "i");
+    tokens,
+    properties
+  );
   return identity =>
-    rest.includes(JSON.stringify(identity)) ||
-    whole(tokenCustomProperty(identity, prefix)).test(rest);
+    tokens.has(identity) ||
+    properties.has(tokenCustomProperty(identity, prefix));
 }
 
-/** `text` as a regular expression matching it literally. */
-function escaped(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** Every `$token` named, and every custom property read, under `value`. */
+function collectReferences(
+  value: unknown,
+  tokens: Set<string>,
+  properties: Set<string>
+): void {
+  if (typeof value === "string") {
+    for (const name of customPropertiesReferenced(value) ?? []) {
+      properties.add(name);
+    }
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) collectReferences(item, tokens, properties);
+    return;
+  }
+  if (typeof value !== "object" || value === null) return;
+  for (const [key, item] of Object.entries(value)) {
+    if (key === "$token" && typeof item === "string") tokens.add(item);
+    else collectReferences(item, tokens, properties);
+  }
 }
 
 /** What the variables view hands its rows for the starter values. */

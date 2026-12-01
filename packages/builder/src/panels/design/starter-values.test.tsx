@@ -425,6 +425,27 @@ describe("removing the starter values on import", () => {
     expect(names).not.toContain("radius.round");
   });
 
+  it("reads a var() reference however it is spelled, as the engine does", () => {
+    const applied = {
+      tokens: {
+        tokens: [
+          ...STARTER,
+          {
+            name: "space.gutter",
+            kind: "dimension" as const,
+            // `\6d` is an escaped "m": the property is --site-space-m.
+            values: { light: "calc(var(--site-space-\\6d) * 2)" },
+          },
+        ],
+      },
+    };
+    const names = withoutStartersIf(applied, true, {
+      values: STARTER,
+    }).tokens.tokens.map(token => token.name);
+    expect(names).toContain("space.m");
+    expect(names).not.toContain("space.l");
+  });
+
   it("removes nothing unticked", () => {
     const applied = { tokens: site };
     expect(withoutStartersIf(applied, false, { values: STARTER })).toBe(
