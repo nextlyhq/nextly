@@ -302,17 +302,30 @@ describe("the repeated-text hint", () => {
     expect(hint()).toBeNull();
   });
 
-  it("draws nothing while a block is dragged", () => {
-    render(
+  it("draws nothing while hidden, and is not used up by typing meanwhile", () => {
+    const seen = storeOf();
+    const view = render(
       <Canvas
         editor={editorAt(DOCUMENT, "t")}
         editing={typingIn()}
-        seen={storeOf()}
+        seen={seen}
         hidden
       />
     );
     type("Hello");
     expect(hint()).toBeNull();
+    // Not remembered as seen: it was never shown.
+    expect(seen.value).toBeNull();
+    // Shown once nothing hides it, to the same person.
+    view.rerender(
+      <Canvas
+        editor={editorAt(DOCUMENT, "t")}
+        editing={typingIn()}
+        seen={seen}
+      />
+    );
+    type("Hello again");
+    expect(hint()).not.toBeNull();
   });
 });
 
@@ -434,7 +447,7 @@ describe("its two answers", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("Back returns to the question from the picker", async () => {
+  it("Back returns to the question from the picker, and focus goes with each switch", async () => {
     render(
       <Canvas
         editor={editorAt(DOCUMENT, "t")}
@@ -444,9 +457,17 @@ describe("its two answers", () => {
     );
     type("Hello");
     fireEvent.click(screen.getByRole("button", { name: "Connect to a field" }));
+    // Into the picker as it opens.
+    expect(document.activeElement).toBe(
+      screen.getByRole("dialog", { name: "Connect this text to a field" })
+    );
     fireEvent.click(await screen.findByRole("button", { name: "Back" }));
     expect(hint()).not.toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
+    // Back on the button that opened it.
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Connect to a field" })
+    );
   });
 
   it("goes once another block is selected", () => {

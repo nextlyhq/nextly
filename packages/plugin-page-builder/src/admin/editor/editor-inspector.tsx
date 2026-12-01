@@ -19,7 +19,7 @@ import { contributedInspector } from "../contributed-blocks";
 
 import { FONTS_SCREEN_VIEW } from "./design-panel";
 import { DocumentSettingsPanel } from "./document-settings-panel";
-import { servicesFor, withSettingMaker } from "./editor-services";
+import { viewServices, withSettingMaker } from "./editor-services";
 import {
   openBuilderSets,
   pageAddressOf,
@@ -118,22 +118,9 @@ export function editorInspector<TFieldValues extends FieldValues>(
       // rather than under it.
       verbs={verbs}
       contentServices={withSettingMaker(
-        servicesFor(
-          view.passages,
-          view.locale,
-          view.readMedia,
-          view.searchMedia,
-          view.entryCollection,
-          view.userId,
-          {
-            entry: view.bindingEntry,
-            page: view.editedDocument,
-            canvas: view.canvasEntry,
-          },
-          // The language the canvas's binding pass is given, its context's,
-          // as the published page's is its route's.
-          canvasRender.context?.locale
-        ),
+        // The language the canvas's binding pass is given, its context's,
+        // as the published page's is its route's.
+        viewServices(view, canvasRender.context?.locale),
         // A placement's "Make this a setting of the component", held for
         // the page's Save.
         view.makeComponentSetting

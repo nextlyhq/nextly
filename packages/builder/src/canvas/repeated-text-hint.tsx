@@ -146,7 +146,9 @@ function connectableProp(
 function useFirstTyping(
   editor: EditorState,
   editing: InlineTextEditing | null,
-  seen: PreferenceStore | undefined
+  seen: PreferenceStore | undefined,
+  /** Nothing would be drawn: typing meanwhile does not use the hint up. */
+  hidden: boolean
 ): readonly [Offered | null, (next: Offered | null) => void] {
   const [offered, setOffered] = React.useState<Offered | null>(null);
   const { document: canvasDocument } = useCanvasFrame();
@@ -155,7 +157,7 @@ function useFirstTyping(
   const plain = editing !== null && editing.exposure === undefined;
   const nodeId = editing?.nodeId;
   const prop = editing?.prop;
-  const listening = plain && offered === null && !seenBy(seen);
+  const listening = plain && !hidden && offered === null && !seenBy(seen);
   React.useEffect(() => {
     if (!listening || canvasDocument === null) return;
     if (nodeId === undefined || prop === undefined) return;
@@ -257,6 +259,45 @@ function hintBox(
   return { left, top: below, width: HINT_WIDTH_PX };
 }
 
+/**
+ * Whether the field picker shows in the hint's place, and a way to switch:
+ * a switch the author makes moves focus with it, into the picker as it opens
+ * and back to "Connect to a field" as it closes, so the keyboard is never
+ * left on a button that has gone.
+ */
+function useFocusedPicking(
+  layer: React.RefObject<HTMLDivElement | null>
+): readonly [boolean, (next: boolean) => void] {
+  const [picking, setPicking] = React.useState(false);
+  const switched = React.useRef(false);
+  React.useEffect(() => {
+    if (!switched.current) return;
+    switched.current = false;
+    const box = layer.current?.querySelector<HTMLElement>(
+      "[data-repeated-text-hint]"
+    );
+    const target = picking
+      ? box
+      : box?.querySelector<HTMLElement>("[data-hint-connect]");
+    target?.focus({ preventScroll: true });
+  }, [layer, picking]);
+  const change = React.useCallback((next: boolean) => {
+    switched.current = true;
+    setPicking(next);
+  }, []);
+  return [picking, change] as const;
+}
+
+/**
+ * Focus the canvas once the hint is gone, so a keyboard author is left in
+ * the editor rather than at the top of the page.
+ */
+function focusCanvas(layer: HTMLElement | null): void {
+  const space =
+    layer === null ? null : overlaySpaceOf(layer, CANVAS_ROOT_CLASS);
+  space?.frame?.focus({ preventScroll: true });
+}
+
 /** The hint, beside the block first typed into. */
 export function RepeatedTextHint({
   editor,
@@ -267,13 +308,14 @@ export function RepeatedTextHint({
   hidden = false,
 }: RepeatedTextHintProps): React.JSX.Element {
   const layer = React.useRef<HTMLDivElement | null>(null);
-  const [offered, setOffered] = useFirstTyping(editor, editing, seen);
-  const [picking, setPicking] = React.useState(false);
+  const [offered, setOffered] = useFirstTyping(editor, editing, seen, hidden);
+  const [picking, setPicking] = useFocusedPicking(layer);
   const place = useHintPlace(layer, offered?.nodeId, editor);
   const prop = offered === null ? undefined : connectableProp(editor, offered);
   const close = () => {
     setPicking(false);
     setOffered(null);
+    focusCanvas(layer.current);
   };
   const connect: React.ComponentProps<
     typeof BindingPicker
@@ -316,6 +358,8 @@ export function RepeatedTextHint({
             ? {
                 role: "dialog",
                 "aria-label": REPEATED_TEXT_WORDS.pickerHeading,
+                // Focused as it opens, so the keyboard is in the picker.
+                tabIndex: -1,
               }
             : {})}
           className="pointer-events-auto absolute flex flex-col gap-2.5 rounded-lg border border-info-border bg-info-surface p-3 text-xs text-foreground shadow-md"
@@ -369,6 +413,7 @@ export function RepeatedTextHint({
                 <Button
                   type="button"
                   size="sm"
+                  data-hint-connect=""
                   onClick={() => setPicking(true)}
                 >
                   <Link2 aria-hidden="true" className="size-3.5" />

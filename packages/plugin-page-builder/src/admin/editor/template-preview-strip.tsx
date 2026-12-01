@@ -110,6 +110,7 @@ import {
   type TemplatesPanelResponse,
   type TemplateUse,
 } from "../../templates/templates-panel-contract";
+import { inSentence } from "../entry-designs-client";
 import { StatusPill } from "../status-pill";
 import { listPreviewEntries } from "../template-preview-client";
 
@@ -414,11 +415,6 @@ export function TemplateTextHint(
   return <RepeatedTextHint {...props} entry={entry} seen={seen} />;
 }
 
-/** A label in the words a sentence reads it in: "posts", "post". */
-function inSentence(label: string): string {
-  return label.toLowerCase();
-}
-
 /** "No posts to preview", the same for an empty and an unreadable collection. */
 function nothingToPreview(labels: PreviewCollectionLabels): string {
   return `No ${inSentence(labels.plural)} to preview`;
@@ -560,8 +556,9 @@ function TemplateBar({
           </>
         )}
         <Dot />
-        Previewing
       </p>
+      {/* Never cut: it keeps the template's status and the entry's apart. */}
+      <span className="nx-template-bar__previewing">Previewing</span>
       <EntryPicker preview={preview} />
     </div>
   );
