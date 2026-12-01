@@ -401,7 +401,9 @@ function fieldOfferOf(leaf: StyleLeaf): FieldOffer | undefined {
   if (SPACING_FIELDS.has(leaf)) return "spacing";
   const css = leaf.cssProperty;
   if (css === "font-size" || css === "line-height") return css;
-  if (/^(margin|padding)(-|$)/.test(css)) return "spacing";
+  // A block's own spacing written as a custom property ("--…-padding")
+  // is a padding too.
+  if (/(^|-)(margin|padding)(-|$)/.test(css)) return "spacing";
   if (/(^|-)gap$/.test(css)) return "spacing";
   if (/^(top|right|bottom|left|inset)(-|$)/.test(css)) return "spacing";
   if (/^(min-|max-)?width$/.test(css)) return "content";
@@ -417,18 +419,36 @@ function fieldOfferOf(leaf: StyleLeaf): FieldOffer | undefined {
 function variableOfferOf(token: SiteVariable): FieldOffer | undefined {
   const family = lengthFamilyOf(token);
   if (family === "font-size" || family === "line-height") return family;
+  if (isContentWidth(token)) return "content";
   const group = variableGroupOf(token);
-  return group === "spacing" || group === "radius" || group === "content"
-    ? group
-    : undefined;
+  return group === "spacing" || group === "radius" ? group : undefined;
+}
+
+/**
+ * Whether a variable is a content width: the built-in one Design lists under
+ * Content width, and a site's own named for it ("content.wide"), which
+ * Design lists under its other values.
+ */
+export function isContentWidth(token: {
+  name: string;
+  kind: TokenKind;
+}): boolean {
+  return (
+    variableGroupOf(token) === "content" ||
+    (token.kind === "dimension" && token.name.startsWith("content."))
+  );
 }
 
 /** Whether a variable is made for what this leaf's field is for. */
 function madeFor(token: SiteVariable, leaf: StyleLeaf): boolean {
-  // A line height that is a plain number is made for line height alone:
+  // A line height field offers the line heights alone, numbers or lengths;
+  // and a line height that is a plain number is made for line height alone:
   // offered on an opacity field, H1's line height says nothing true there.
+  if (fieldOfferOf(leaf) === "line-height") {
+    return lengthFamilyOf(token) === "line-height";
+  }
   if (lengthFamilyOf(token) === "line-height" && token.kind === "number") {
-    return fieldOfferOf(leaf) === "line-height";
+    return false;
   }
   // Only lengths are offered by what the field is for: a colour, a shadow
   // or a weight goes by its kind alone.

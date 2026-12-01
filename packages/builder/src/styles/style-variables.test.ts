@@ -159,7 +159,8 @@ describe("what a field's list offers: its own family", () => {
 
   // Judged by family rather than by the whole list, since the engine's own
   // defaults (`space.4` and the rest) come along with every site.
-  const SPACING = /^(space|spacing|gap)\./;
+  // A button's padding values are listed under Spacing in Design too.
+  const SPACING = /^(space|spacing|gap|button\.padding)[.-]?/;
 
   it("offers margin, padding and gap the spacing steps alone", () => {
     for (const leaf of [PADDING_START, GAP]) {
@@ -175,18 +176,9 @@ describe("what a field's list offers: its own family", () => {
     expect(names(RADIUS).every(name => name.startsWith("radius."))).toBe(true);
   });
 
-  it("offers any other length every length", () => {
-    expect(names(WIDTH)).toEqual(
-      expect.arrayContaining([
-        "content.width",
-        "space.4",
-        "font-size.display",
-        "line-height.display",
-        "space.sm",
-        "spacing.large",
-        "radius.card",
-      ])
-    );
+  it("offers a width the content widths alone, and a height nothing", () => {
+    expect(names(WIDTH)).toEqual(["content.width"]);
+    expect(names(shapeOf("height") as unknown as StyleLeaf)).toEqual([]);
   });
 
   it("offers a field nothing where the site has none of its kinds", () => {
@@ -199,6 +191,7 @@ describe("a variable's sample", () => {
   const sample = (name: string) => {
     const found = [
       ...variablesFor(FONT_SIZE, TOKENS),
+      ...variablesFor(PADDING_START, TOKENS),
       ...variablesFor(WIDTH, TOKENS),
       ...variablesFor(BOX_SHADOW, TOKENS),
     ].find(token => token.name === name);
@@ -287,7 +280,7 @@ describe("a fluid variable", () => {
     ],
   };
   const fluid = () => {
-    const found = variablesFor(WIDTH, FLUID).find(
+    const found = variablesFor(PADDING_START, FLUID).find(
       token => token.name === "space.gutter-fluid"
     );
     if (found === undefined) throw new Error("not offered");
@@ -300,7 +293,7 @@ describe("a fluid variable", () => {
 
   it("reads 'Fluid' in a list, where its whole value would not fit", () => {
     expect(variableValueText(fluid())).toBe("Fluid");
-    const [one] = variablesFor(WIDTH, TOKENS).filter(
+    const [one] = variablesFor(PADDING_START, TOKENS).filter(
       token => token.name === "space.sm"
     );
     expect(one === undefined ? "" : variableValueText(one)).toBe("8px");
@@ -398,11 +391,13 @@ describe("what reads as Fluid", () => {
   };
 
   it("is a length that changes with the viewport", () => {
-    expect(variableValueText(find(WIDTH, "space.gutter-fluid"))).toBe("Fluid");
+    expect(variableValueText(find(PADDING_START, "space.gutter-fluid"))).toBe(
+      "Fluid"
+    );
   });
 
   it("is not a fixed length through calc(), which reads as itself", () => {
-    const sum = find(WIDTH, "space.sum");
+    const sum = find(PADDING_START, "space.sum");
     expect(variableValueText(sum)).toBe("calc(1rem + 2px)");
     expect(variableSample(sum)).toEqual({ kind: "none" });
   });
@@ -482,7 +477,9 @@ describe("the order a picker lists variables in", () => {
     ).toEqual(["color.text", "color.brand"]);
   });
 
-  it("keeps where each family sits in a list of every length, ordering each family in its own places", () => {
+  it("orders each family in the stored order on the field that offers it", () => {
+    // A field offers one family of lengths, so each is ordered on its own
+    // field: the spacing on a padding, the radii on a corner.
     const mixed: SiteTokenSet = {
       tokens: [
         dim("space.tight", "8px"),
@@ -491,24 +488,17 @@ describe("the order a picker lists variables in", () => {
         dim("radius.large", "16px"),
       ],
     };
-    const lengths = (set: SiteTokenSet) =>
-      variablesFor(WIDTH, set)
+    const listed = (leaf: StyleLeaf, set: SiteTokenSet) =>
+      variablesFor(leaf, set)
         .map(token => token.name)
         .filter(name => mixed.tokens.some(token => token.name === name));
-    // Nothing moved: as stored, families interleaved as before.
-    expect(lengths(mixed)).toEqual([
-      "space.tight",
-      "radius.small",
-      "space.wide",
-      "radius.large",
-    ]);
-    // A radius moved: the radii swap within the radii's own places.
-    expect(lengths({ ...mixed, order: ["radius.large"] })).toEqual([
-      "space.tight",
-      "radius.large",
-      "space.wide",
-      "radius.small",
-    ]);
+    // Nothing moved: as stored.
+    expect(listed(PADDING_START, mixed)).toEqual(["space.tight", "space.wide"]);
+    expect(listed(RADIUS, mixed)).toEqual(["radius.small", "radius.large"]);
+    // Moved: each family follows its stored order.
+    const moved = { ...mixed, order: ["space.wide", "radius.large"] };
+    expect(listed(PADDING_START, moved)).toEqual(["space.wide", "space.tight"]);
+    expect(listed(RADIUS, moved)).toEqual(["radius.large", "radius.small"]);
   });
 
   it("keeps a colour in the colour order even where its code name reads like a line height", () => {

@@ -59,19 +59,36 @@ async function placeNear(row: Locator, edge: "top" | "bottom"): Promise<void> {
 }
 
 /**
- * The popup opened below its trigger, or, where it opened above, it would not
- * have fit below inside the window.
+ * Which side of its trigger a popup opened on, and that it is whole inside
+ * the window there: one opened below fits below, and one opened above would
+ * not have fit below.
  */
-async function expectDownUnlessNoRoom(
+async function sideOf(
   trigger: Locator,
   popup: Locator
 ): Promise<"below" | "above"> {
   const from = await trigger.boundingBox();
   const opened = await popup.boundingBox();
   if (from === null || opened === null) throw new Error("nothing to measure");
-  if (opened.y >= from.y + from.height - 1) return "below";
+  if (opened.y >= from.y + from.height - 1) {
+    expect(opened.y + opened.height).toBeLessThanOrEqual(WINDOW.height);
+    return "below";
+  }
   expect(from.y + from.height + opened.height).toBeGreaterThan(WINDOW.height);
   return "above";
+}
+
+/** Open every closed section of the Style tab, so the panel is long. */
+async function openEverySection(page: Page): Promise<void> {
+  const closed = page
+    .getByTestId("inspector")
+    .locator(
+      '[data-section] [data-slot="accordion-trigger"][aria-expanded="false"]'
+    );
+  // Bounded: an accordion that keeps one section open always has one shut.
+  for (let tries = 0; tries < 30 && (await closed.count()) > 0; tries += 1) {
+    await closed.first().click();
+  }
 }
 
 /** Open a field's unit menu and its saved values in turn, judging each. */
@@ -81,7 +98,7 @@ async function openBoth(page: Page): Promise<Array<"below" | "above">> {
   await unit.click();
   const menu = page.locator('[data-slot="select-content"]');
   await expect(menu).toBeVisible();
-  const unitSide = await expectDownUnlessNoRoom(unit, menu);
+  const unitSide = await sideOf(unit, menu);
   await page.keyboard.press("Escape");
   await expect(menu).toHaveCount(0);
 
@@ -89,7 +106,7 @@ async function openBoth(page: Page): Promise<Array<"below" | "above">> {
   await saved.click();
   const list = page.locator(".nx-style-inspector__picker");
   await expect(list).toBeVisible();
-  const listSide = await expectDownUnlessNoRoom(saved, list);
+  const listSide = await sideOf(saved, list);
   // The list ends with the way to where the values are kept.
   await expect(
     list.getByRole("button", { name: "Manage in Design › Spacing" })
@@ -120,8 +137,12 @@ test("a size field's menus open downwards unless there is no room below", async 
   await placeNear(row, "top");
   expect(await openBoth(page)).toEqual(["below", "below"]);
 
-  // Near its bottom, each opens below where it fits, and above only where
-  // it would not.
+  // Near the bottom of the window, with no room below for either, both
+  // open above the field. The panel is made long enough to scroll the row
+  // there, and the row is checked to be there before anything opens.
+  await openEverySection(page);
   await placeNear(row, "bottom");
-  await openBoth(page);
+  const placed = await row.boundingBox();
+  expect(placed?.y ?? 0).toBeGreaterThan(WINDOW.height - 100);
+  expect(await openBoth(page)).toEqual(["above", "above"]);
 });

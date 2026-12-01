@@ -56,6 +56,7 @@ import { ChromeTooltip } from "../../chrome-tooltip";
 import { EDITOR_WORDS, SAVED_VALUES_WORDS } from "../../editor-words";
 import { BuilderPopoverContent } from "../../popups/builder-popover";
 import {
+  isContentWidth,
   variableFor,
   variableLabel,
   variablesFor,
@@ -90,6 +91,7 @@ export const OpenDesignTabContext: React.Context<
 /** What one saved value is, in the words the button is named with. */
 function savedKindOfOne(variable: SiteVariable): string {
   const { kinds } = SAVED_VALUES_WORDS;
+  if (isContentWidth(variable)) return kinds.content;
   switch (variableGroupOf(variable)) {
     case "type":
       return lengthFamilyOf(variable) === "line-height"

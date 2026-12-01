@@ -184,11 +184,9 @@ describe("the Style tab draws a ◇ only as a field's saved-values button", () =
     expect(savedValuesOf("lineHeight")?.getAttribute("aria-label")).toMatch(
       /^Saved line heights \(\d+\)$/
     );
-    // A field none fit draws none: no saved value is made for letter spacing.
-    expect(
-      document.querySelector('[data-property="letterSpacing"]')
-    ).not.toBeNull();
-    expect(savedValuesOf("letterSpacing")).toBeNull();
+    // A field none fit draws none: no saved value fits an opacity here.
+    expect(document.querySelector('[data-property="opacity"]')).not.toBeNull();
+    expect(savedValuesOf("opacity")).toBeNull();
     // The unit menu stays a unit menu.
     expect(
       document.querySelector('[aria-label="Unit for Font size"]')

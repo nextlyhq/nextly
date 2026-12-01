@@ -25,6 +25,11 @@ const TOKENS: SiteTokenSet = {
     { name: "radius.md", kind: "dimension", values: { light: "8px" } },
     { name: "content.width", kind: "dimension", values: { light: "72rem" } },
     { name: "font-size.lead", kind: "dimension", values: { light: "1.25rem" } },
+    {
+      name: "line-height.lead",
+      kind: "dimension",
+      values: { light: "1.75rem" },
+    },
   ],
 };
 
@@ -47,20 +52,62 @@ function lengthLeaves(): StyleLeaf[] {
   return [...found.values()];
 }
 
-/** The kind of saved value a field is for, by the property it writes. */
-function madeFor(cssProperty: string): string | undefined {
-  if (/^(margin|padding)(-|$)/.test(cssProperty)) return "spacing";
-  if (/(^|-)gap$/.test(cssProperty)) return "spacing";
-  if (/^(top|right|bottom|left|inset)(-|$)/.test(cssProperty)) {
-    return "spacing";
-  }
-  if (/^(min-|max-)?width$/.test(cssProperty)) return "content";
-  if (/radius$/.test(cssProperty)) return "radius";
-  if (cssProperty === "font-size" || cssProperty === "line-height") {
-    return "type";
-  }
-  return undefined;
-}
+/**
+ * The Design group of the saved values each catalog length offers, written
+ * out property by property rather than derived by a rule, so it is a second
+ * reading of the spec and not a copy of the code's own matching: `null` for
+ * a length that offers none. A length the catalog gains fails until it is
+ * named here.
+ */
+const OFFERED: Readonly<Record<string, string | null>> = {
+  "margin-block-start": "spacing",
+  "margin-block-end": "spacing",
+  "margin-inline-start": "spacing",
+  "margin-inline-end": "spacing",
+  "padding-block-start": "spacing",
+  "padding-block-end": "spacing",
+  "padding-inline-start": "spacing",
+  "padding-inline-end": "spacing",
+  gap: "spacing",
+  "row-gap": "spacing",
+  "column-gap": "spacing",
+  "inset-block-start": "spacing",
+  "inset-block-end": "spacing",
+  "inset-inline-start": "spacing",
+  "inset-inline-end": "spacing",
+  // The space between a button's icon and its words: a gap.
+  "--nx-pb-button-icon-gap": "spacing",
+  // A menu's own spacing and corners, written as custom properties.
+  "--nx-pb-menu-gap": "spacing",
+  "--nx-pb-menu-dropdown-padding": "spacing",
+  "--nx-pb-menu-button-padding": "spacing",
+  "--nx-pb-menu-panel-padding": "spacing",
+  "--nx-pb-menu-dropdown-radius": "radius",
+  "--nx-pb-menu-button-radius": "radius",
+  width: "content",
+  "min-width": "content",
+  "max-width": "content",
+  "border-radius": "radius",
+  "border-start-start-radius": "radius",
+  "border-start-end-radius": "radius",
+  "border-end-start-radius": "radius",
+  "border-end-end-radius": "radius",
+  "font-size": "type",
+  "line-height": "type",
+  height: null,
+  "min-height": null,
+  "max-height": null,
+  "flex-basis": null,
+  "letter-spacing": null,
+  "word-spacing": null,
+  "--nx-pb-button-icon-size": null,
+  "border-block-start-width": null,
+  "border-block-end-width": null,
+  "border-inline-start-width": null,
+  "border-inline-end-width": null,
+  "outline-width": null,
+  "outline-offset": null,
+};
 
 describe("the saved values a size field offers", () => {
   const leaves = lengthLeaves();
@@ -85,8 +132,14 @@ describe("the saved values a size field offers", () => {
       const groups = new Set(
         variablesFor(leaf, TOKENS).map(variable => variableGroupOf(variable))
       );
-      const wanted = madeFor(cssProperty);
-      expect([...groups]).toEqual(wanted === undefined ? [] : [wanted]);
+      expect(
+        Object.hasOwn(OFFERED, cssProperty),
+        `${cssProperty} is not in the table of what each length offers`
+      ).toBe(true);
+      const wanted = OFFERED[cssProperty];
+      expect([...groups]).toEqual(
+        wanted === null || wanted === undefined ? [] : [wanted]
+      );
     }
   );
 

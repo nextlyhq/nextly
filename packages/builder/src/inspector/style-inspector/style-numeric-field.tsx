@@ -292,8 +292,16 @@ export function NumericField({
         keywords={keywords}
         draft={draft}
       />
-      {/* The saved values that fit the field, where any do: "◇ 4". None in
-          a side of the box, or where the caller lists them itself. */}
+      {showUnits && !unitMenu.isKeyword ? (
+        // An empty field reads out the value reaching it, which it shows.
+        <PxReading
+          draft={draft === "" ? (inheritedHint ?? "") : draft}
+          unit={unit}
+        />
+      ) : null}
+      {/* After the value and its px readout, so "2.25 rem · 36 px" reads as
+          one, the saved values that fit the field, where any do: "◇ 4".
+          None in a side of the box, or where the caller lists them itself. */}
       {offerVariables && !compact ? (
         <VariableChoice
           leaf={control.leaf}
@@ -301,13 +309,6 @@ export function NumericField({
           current={undefined}
           label={actionName}
           onPick={identity => onCommit({ $token: identity })}
-        />
-      ) : null}
-      {showUnits && !unitMenu.isKeyword ? (
-        // An empty field reads out the value reaching it, which it shows.
-        <PxReading
-          draft={draft === "" ? (inheritedHint ?? "") : draft}
-          unit={unit}
         />
       ) : null}
     </div>
