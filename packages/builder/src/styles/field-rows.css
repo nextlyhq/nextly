@@ -438,6 +438,36 @@ label[data-named-above] .nx-style-inspector__field-label-text {
 }
 
 /*
+ * A shortcut's choices beside its label (a Button's Size, an Icon's Size):
+ * each choice keeps its words whole, so four of them ("Custom" among them)
+ * are too wide beside the label in a narrow panel. There the choices move
+ * under the label instead of cutting it to a few letters. With room, the
+ * label takes the label column first, up to its 7.5rem, so the choices
+ * start where every other control does, and they end where a reset's slot
+ * (1.5rem and its 0.5rem gap) begins.
+ */
+.nx-style-inspector .nx-inspector__field.nx-inspector__field--choices {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 0.5rem;
+}
+
+.nx-style-inspector
+  .nx-inspector__field.nx-inspector__field--choices
+  > .nx-inspector__field-name {
+  flex: 1000 0 auto;
+  max-inline-size: 7.5rem;
+}
+
+.nx-style-inspector
+  .nx-inspector__field.nx-inspector__field--choices
+  > .nx-segment {
+  flex: 1 0 auto;
+  margin-inline-end: 2rem;
+}
+
+/*
  * An open section shows what overflows it: the shared accordion clips its
  * content, which it needs while it animates open or shut, and that cut off a
  * field's focus tooltip drawn above the section's first row.
