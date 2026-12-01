@@ -52,6 +52,9 @@ export const SIZE_WORDS = {
   insideItsParent: "Inside its parent",
   // A container's width for its content, on a block that is not a Section.
   contentWidth: "Content width",
+  // A shrink so large the block gives way before anything beside it in a
+  // Row, said in place of the number.
+  givesWayFirst: "Gives way first",
 } as const;
 
 /**
@@ -103,16 +106,97 @@ export function letEachPageChange(propertyName: string): string {
   return `Let each page change ${propertyName}`;
 }
 
+/**
+ * A component's block style property: a copy wearing another of its block's
+ * styles. A component varies a block's look through its block style only.
+ */
+export const STYLE_PROPERTY_WORDS = {
+  // The property's name, as "Let each page change Style" and the copy's
+  // panel say it.
+  style: "Style",
+  // In the component's own view, beside the toggle.
+  sameOnEveryPage: "Same on every page",
+  eachUseChooses: "Each use chooses",
+  turnOnTip:
+    "Turn this on to let each use of the component, on any page, choose its own block style.",
+  turnOffTip:
+    "Each use can choose its block style. Turn off to use the component’s style everywhere.",
+  // On a copy's panel, for people who may edit the component.
+  noVariants: "No variants yet · Add one in the component",
+} as const;
+
+/**
+ * What a copy's Style says when the style it names is gone, or isn't one of
+ * its block's: it shows the component's own.
+ */
+export function styleNoLongerOffered(componentStyle: string): string {
+  return `This style no longer exists for this block, so it shows the component’s style, ${componentStyle}.`;
+}
+
+/**
+ * The one line under a copy's Style row when the style it holds isn't
+ * worn; why, in `styleNoLongerOffered` or `styleCannotBeWornHere`, is its
+ * detail.
+ */
+export function styleShownInstead(componentStyle: string): string {
+  return `Shows the component’s style, ${componentStyle}.`;
+}
+
+/**
+ * What a copy's Style says when the style it names can't be added: the
+ * block already wears as many styles as a block can.
+ */
+export function styleCannotBeWornHere(
+  style: string,
+  componentStyle: string
+): string {
+  return `${style} can’t be added: this block already wears as many styles as it can, so it shows the component’s style, ${componentStyle}.`;
+}
+
 /** A block's value read from a content field. */
 export const CONNECT_WORDS = {
   connect: "Connect to a field",
   disconnect: "Disconnect",
   toFix: "Connected fields to fix",
+  // The note a disconnect leaves under the field, before what it kept.
+  disconnected: "Disconnected.",
+  // What a connection that no longer fits asks of the author.
+  reconnectOrDisconnect: "Reconnect it, or disconnect it.",
+  // An image's fallback, where the connection's own words aren't given.
+  imageFallbackShown: "Shown when the connected field has no image.",
 } as const;
 
 /** "Connected to Title". */
 export function connectedTo(fieldName: string): string {
   return `Connected to ${fieldName}`;
+}
+
+/** "Connect Title to a field": the button beside a setting, by its name. */
+export function connectToAField(settingName: string): string {
+  return `Connect ${settingName} to a field`;
+}
+
+/** "Disconnect Title": a connected setting's own Disconnect, by its name. */
+export function disconnectNamed(settingName: string): string {
+  return `${CONNECT_WORDS.disconnect} ${settingName}`;
+}
+
+/** "Disconnect, keep the title": the menu item that keeps the value shown. */
+export function disconnectKeeping(settingName: string): string {
+  return `${CONNECT_WORDS.disconnect}, keep the ${settingName.toLowerCase()}`;
+}
+
+/** "Title: connected to Post › Title": a connected setting, as it is named. */
+export function settingConnectedTo(
+  settingName: string,
+  fieldName: string
+): string {
+  return `${settingName}: connected to ${fieldName}`;
+}
+
+/** "Connected field no longer fits: Heading › Text": a page check's line. */
+export function connectionNoLongerFits(where: string): string {
+  return `Connected field no longer fits: ${where}`;
 }
 
 /**
@@ -206,9 +290,35 @@ export const IMAGE_FIT_WORDS = {
 export const LINK_WORDS = {
   link: "Link",
   linkPlaceholder: "Search pages or paste a link",
+  // A link box with no pages to search.
+  pasteLink: "Paste a link",
+  noPagesPasteLink: "No pages yet. Paste a link.",
   address: "Address",
   tellSearchEngines: "Tell search engines",
+  // Each `rel` flag under "Tell search engines", with the code word in
+  // brackets for people who know it, and the line under it saying what it
+  // tells them.
+  dontFollow: "Don't follow (nofollow)",
+  dontFollowHint:
+    "Search engines don't count this link toward the page it points to.",
+  paidLink: "Paid link (sponsored)",
+  paidLinkHint: "For ads and other links you were paid for.",
+  postedByVisitors: "Posted by visitors (UGC)",
+  postedByVisitorsHint: "For links in comments and posts other people wrote.",
+  // Stored values the flags above don't name, listed so they can be removed.
+  alsoTells: "Also tells search engines",
+  // Where an image comes from: the library, or a link to one.
+  imageLink: "Link",
+  enterImageLink:
+    "Enter an image link: one starting https:// or http://, or a path on this site such as /media/spring.jpg.",
+  findImageOrPasteLink: "Find an image, or paste a link",
+  useThisLink: "Use this link",
 } as const;
+
+/** "Use “https://example.com” as the link": the typed link, offered as a row. */
+export function offerAsTheLink(href: string): string {
+  return `Use “${href}” as the link`;
+}
 
 /** One verb per act; adding anything is "Add" (`EDITOR_WORDS`). */
 export const VERB_WORDS = {
@@ -389,9 +499,53 @@ export const PANEL_TOGGLE_WORDS = {
   showCssNames: "Show CSS names",
 } as const;
 
-/** "Content this page loads: 430 of 500". */
-export function contentThisPageLoads(count: number, limit: number): string {
-  return `Content this page loads: ${count} of ${limit}`;
+/**
+ * How much content a page loads against the site's limit: the top bar's
+ * meter, its panel and the page checks.
+ */
+export const PAGE_LOADS_WORDS = {
+  name: "Content this page loads",
+  counting: "Content this page loads: counting…",
+  countFailed: "Content this page loads: couldn’t count",
+  overLimit: "This page loads more content than the site allows",
+} as const;
+
+/**
+ * "Content this page loads: 430 of 500" in its two parts: the words before
+ * the count, and the count, "430 of 500" or, on a site with no limit,
+ * "12 (no limit)". A place that draws the count alone reads it from here.
+ */
+export function pageLoadsParts(
+  count: number | string,
+  limit?: number | string
+): { readonly prefix: string; readonly count: string } {
+  return {
+    prefix: `${PAGE_LOADS_WORDS.name}: `,
+    count: limit === undefined ? `${count} (no limit)` : `${count} of ${limit}`,
+  };
+}
+
+/**
+ * "Content this page loads: 430 of 500", or with no limit given,
+ * "Content this page loads: 12 (no limit)".
+ */
+export function contentThisPageLoads(
+  count: number | string,
+  limit?: number | string
+): string {
+  const parts = pageLoadsParts(count, limit);
+  return `${parts.prefix}${parts.count}`;
+}
+
+/**
+ * "Over the limit of content this page loads: Its list doesn't load", or
+ * with the part of the site it is in, "…, in Site header · Main: Gallery".
+ */
+export function overTheLoadLimit(what: string, where?: string): string {
+  const over = "Over the limit of content this page loads";
+  return where === undefined
+    ? `${over}: ${what}`
+    : `${over}, in ${where}: ${what}`;
 }
 
 /** Messages in the words above, for the places that said them in code words. */
@@ -400,6 +554,27 @@ export const MESSAGE_WORDS = {
   duplicateAnchor:
     "Two blocks have the same anchor name. Change one in Advanced.",
   connectionChanged: "This connection changed. Try disconnecting again.",
+  // When the host could not say what disconnecting keeps.
+  disconnectFailed: "Couldn't disconnect it. Try again.",
+  // An anchor name copied or saved that still clashes after renaming.
+  anchorClashes:
+    "An anchor name here clashes with another. Change it in Advanced and try again.",
+  // Typed into Advanced › Anchor, when another block on the page has it.
+  anchorTaken:
+    "Another block already uses this anchor. Pick another so links jump to the right place.",
+  // Turning a selection that already holds the new component into it.
+  componentInSelection:
+    "This selection already uses the component being made. Remove that component from your selection first.",
+  // A stored value this build of the editor draws no field for.
+  settingNotEditable: "This setting can't be edited here. You can clear it.",
+  // The editor's ⋯ menu: the way to the page's content editor.
+  openInContentEditor: "Open in the content editor",
+  // Where a template being made falls back to typing the collection: named
+  // where an author can see it, the admin's address for its entries.
+  typeCollectionAddressName:
+    "Couldn't list the collections. Type the collection's name from its admin address, like “posts” in /admin/collections/posts, or reload the page to try again.",
+  // A component's slot, where each copy adds its own blocks.
+  slotWhereEachPageAdds: "Space where each page adds its own blocks",
 } as const;
 
 /**
@@ -420,3 +595,24 @@ export const INDUSTRY_KEYWORDS: Readonly<
   [EDITOR_WORDS.variables]: { keywords: ["token"] },
   [EDITOR_WORDS.add]: { keywords: ["insert"] },
 };
+
+/**
+ * A Menu's words in the right panel and Layers. "Show ☰ menu on", "Never" and
+ * "All screen sizes" are the Menu's own setting and choice labels, read from
+ * its block; a screen size is called by the site's own name for it.
+ */
+export const MENU_WORDS = {
+  // "Tablet and smaller": a screen size with every smaller one.
+  andSmaller: "and smaller",
+  // The phone menu as the canvas shows it, never stored.
+  preview: "Preview",
+  closed: "Closed",
+  open: "Open",
+  noLinks: "No links",
+} as const;
+
+/** "5 links", "1 link", "No links": how many links a Menu holds. */
+export function menuLinkCount(count: number): string {
+  if (count === 0) return MENU_WORDS.noLinks;
+  return count === 1 ? "1 link" : `${String(count)} links`;
+}

@@ -29,6 +29,7 @@ import * as blocksEntry from "./blocks/index";
 import * as listReadModule from "./blocks/list-read";
 import * as menuModule from "./blocks/menu";
 import * as menuLinksModule from "./blocks/menu-links";
+import * as menuPhoneModule from "./blocks/menu-phone";
 import * as blockPropsModule from "./blocks/props";
 import * as typographyDefaultsModule from "./blocks/typography-defaults";
 import * as formModule from "./blocks/form";
@@ -182,6 +183,9 @@ const SOURCE_MODULES: ReadonlyArray<{
       "outlineAnchors",
       "outlineAreaOf",
       "outlineForPart",
+      // The site's screen sizes a page part is compiled under, for a block
+      // here that places a rule at one of them (a Menu's phone menu).
+      "outlineScreenSizesOf",
       "passageAnchors",
       "withOutline",
     ],
@@ -254,6 +258,19 @@ const SOURCE_MODULES: ReadonlyArray<{
       "everyLink",
       "idsByCollection",
       "matchedRows",
+    ],
+  },
+  {
+    name: "blocks/menu-phone",
+    module: menuPhoneModule,
+    // Where "☰" shows is public, for the editor's panel to ask the rule the
+    // Menu's rules are written from. The rest is how the block draws its
+    // phone menu, which only the block drives.
+    internal: [
+      "MENU_PHONE_PARTS",
+      "MenuRules",
+      "PhoneMenu",
+      "menuLandmarkAttributes",
     ],
   },
   {
@@ -708,6 +725,11 @@ describe("the root entry", () => {
       // the editor finds it by the same string the block writes.
       "MENU_EMPTY_ATTRIBUTE",
       "NODE_ID_ATTRIBUTE",
+      // Added deliberately: a Menu's "Show ☰ menu on" choices that name no
+      // screen size, and the width a choice shows "☰" at (below), so the
+      // editor's panel asks the rule the page's rules are written from.
+      "PHONE_MENU_ALWAYS",
+      "PHONE_MENU_NEVER",
       // The container names a preview compile aims its breakpoints at. Public
       // because the surface doing the previewing must put the same identifier
       // in its own `container-name`, and a name spelled twice can be spelled
@@ -796,6 +818,10 @@ describe("the root entry", () => {
       "listCollectionsWhere",
       // Added deliberately: a Menu's stored links read as the page reads
       // them, so the editor's panel and page checks read the links it draws.
+      // Added deliberately: the name a Menu link's label goes by on the
+      // canvas, and the link read back from it, written in one place.
+      "menuLabelProp",
+      "menuLinkOfLabelProp",
       "menuLinksOf",
       "migrationSourceFor",
       // Whether a recorded lookup found no field a visitor may read, so the
@@ -810,6 +836,8 @@ describe("the root entry", () => {
       // headings a page draws, for the editor's page checks to judge them by.
       "pageOutline",
       "pageStyleTrace",
+      "phoneMenuSizeOf",
+      "phoneMenuWidthOf",
       // Added deliberately: the one reading of the form a Form block names,
       // for the editor's page checks to judge it by.
       "pickedForm",

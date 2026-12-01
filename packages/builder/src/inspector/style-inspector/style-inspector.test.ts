@@ -11,6 +11,7 @@
 import {
   BASE_BREAKPOINT,
   clearBlocks,
+  getStyleProperty,
   registerBlocks,
   STYLE_CATALOG,
   styleGroupKeys,
@@ -21,6 +22,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { variablesFor } from "../../styles/style-colour";
 import { INSPECTOR_SECTIONS } from "../inspector-sections";
 import { inspectStyle } from "./style-inspector";
 
@@ -788,12 +790,13 @@ describe("every label fits the Style tab's label column", () => {
     expect(fitOf(undefined)).toBe("Fit");
   });
 
-  it("labels the background gradient Gradient, with its full name on hover", () => {
+  it("labels the background gradient Gradient, with what it does on hover", () => {
     const gradient = everyRow().find(
       row => row.property === "backgroundGradient"
     );
     expect(gradient?.label).toBe("Gradient");
-    expect(gradient?.summary.startsWith("Background gradient: ")).toBe(true);
+    // The CSS it writes follows the words in its tooltip, as code.
+    expect(gradient?.summary).toBe("A smooth blend between colors.");
   });
 });
 
@@ -811,5 +814,122 @@ describe("how a block's parent lays it out", () => {
   it("is offered to a block with a size", () => {
     register({ dimensions: true });
     expect(inspectStyle(documentOf(), "a")?.parent).toBe("flow");
+  });
+});
+
+describe("a menu's Menu section", () => {
+  // A block that draws a menu.
+  beforeEach(() => register({ menu: true }));
+
+  const menuDocument = {
+    formatVersion: 1,
+    kind: "page",
+    nodes: [
+      { id: "a", type: "acme/box", version: 1, props: {} },
+    ] as BlockNode[],
+  } as BlockDocument;
+
+  /** The menu's sections and their rows, as the Style tab draws them. */
+  function menuRows(inspection: ReturnType<typeof inspectStyle>) {
+    return (inspection?.sections ?? [])
+      .filter(section => section.key.startsWith("menu"))
+      .flatMap(section =>
+        section.properties.map(row => ({ ...row, section: section.label }))
+      );
+  }
+
+  it("offers every part's rows up front in Normal, each named in its part's section", () => {
+    const rows = menuRows(inspectStyle(menuDocument, "a")).filter(
+      row => row.common
+    );
+    expect(rows.map(row => `${row.section} › ${row.label}`)).toEqual([
+      "Menu › Gap",
+      "Menu › Align",
+      "Links › Color",
+      "Links › Background",
+      "Links › Hover color",
+      "Links › Hover background",
+      "Links › Focus color",
+      "Links › Focus background",
+      "Links › Press color",
+      "Links › Press background",
+      "Links › Focus ring",
+      "Current link › Color",
+      "Current link › Background",
+      "Current link › Weight",
+      "Current area › Color",
+      "Current area › Background",
+      "Dropdown › Background",
+      "Dropdown › Corners",
+      "Dropdown › Shadow",
+      "Dropdown › Padding",
+      "☰ button › Color",
+      "☰ button › Background",
+      "☰ button › Corners",
+      "☰ button › Padding",
+      "Phone menu › Color",
+      "Phone menu › Background",
+      "Phone menu › Padding",
+    ]);
+  });
+
+  it("offers none of them while Hover, Focus or Pressed is edited, not even to add: a state there is the whole menu's", () => {
+    for (const state of ["hover", "focus", "active"] as const) {
+      expect(
+        menuRows(inspectStyle(menuDocument, "a", { state })),
+        state
+      ).toEqual([]);
+    }
+  });
+
+  it("still draws one a state holds, so it can be seen and cleared", () => {
+    const held = {
+      ...menuDocument,
+      nodes: [
+        {
+          ...(menuDocument.nodes as BlockNode[])[0],
+          styles: { hover: { base: { menuLinkColor: "red" } } },
+        },
+      ],
+    } as BlockDocument;
+    expect(
+      menuRows(inspectStyle(held, "a", { state: "hover" })).map(
+        row => row.property
+      )
+    ).toEqual(["menuLinkColor"]);
+  });
+
+  it("offers the site's spacing steps alone for Gap, and its radii alone for Corners", () => {
+    const leafOf = (property: string) => {
+      const shape = getStyleProperty(property)?.shape;
+      if (shape === undefined || !("cssProperty" in shape)) {
+        throw new Error(`${property} has no single leaf`);
+      }
+      return shape;
+    };
+    const tokens = {
+      tokens: [
+        { name: "space.sm", kind: "dimension", values: { light: "8px" } },
+        { name: "radius.card", kind: "dimension", values: { light: "12px" } },
+        {
+          name: "content.width",
+          kind: "dimension",
+          values: { light: "72rem" },
+        },
+      ],
+    } as const;
+    const names = (property: string) =>
+      variablesFor(leafOf(property), tokens).map(token => token.name);
+    expect(names("menuGap")).toContain("space.sm");
+    expect(names("menuGap").every(name => name.startsWith("space."))).toBe(
+      true
+    );
+    for (const corners of ["menuDropdownCorners", "menuButtonCorners"]) {
+      expect(names(corners), corners).toContain("radius.card");
+      expect(
+        names(corners).every(name => name.startsWith("radius.")),
+        corners
+      ).toBe(true);
+    }
   });
 });

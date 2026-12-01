@@ -104,7 +104,12 @@ export function imageLooks<P extends object>(): BlockVariation<P>[] {
   ]);
 }
 
-/** A section's looks: Plain is its own; Hero is a tall, centred band. */
+/**
+ * A section's looks: Plain is its own; Hero is a tall, centred band; Dark is
+ * a band in the site's Text color with its words in the site's Background
+ * color, so every block inside reads in light text, in either mode, from the
+ * site's own variables.
+ */
 export function sectionLooks<P extends object>(): BlockVariation<P>[] {
   return looksOf<P>([
     { name: "plain", label: "Plain", isDefault: true },
@@ -116,6 +121,14 @@ export function sectionLooks<P extends object>(): BlockVariation<P>[] {
         minHeight: "60vh",
         padding: { blockStart: "6rem", blockEnd: "6rem" },
         textAlign: "center",
+      }),
+    },
+    {
+      name: "dark",
+      label: "Dark",
+      styles: values({
+        backgroundColor: { $token: "color.text" },
+        color: { $token: "color.background" },
       }),
     },
   ]);

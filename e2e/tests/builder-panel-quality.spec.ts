@@ -16,6 +16,13 @@
  *   24 by 24 pixels.
  * - **Focus returns:** a menu or popover closed with Escape gives focus back
  *   to what opened it.
+ * - **A style edited on its own:** a Button style's editor (Design › Styles)
+ *   fits at the narrowest, 320px and the widest, and axe finds nothing on it,
+ *   in light and dark.
+ * - **A Divider's Width:** its Fill and Fixed are one radio group, chosen by
+ *   arrow keys from one tab stop; choosing Fixed moves nothing above or
+ *   beside it; it fits at the narrowest, 320px and the widest; each choice
+ *   answers over 24 by 24 pixels; axe finds nothing, in light and dark.
  *
  * Each test makes its own page, named uniquely, and reads through its own
  * account, so no lock is needed.
@@ -28,6 +35,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import { gotoAdmin } from "./support/admin";
 import { settleTransitions } from "./support/axe-scan.mjs";
 import { canvasBlock } from "./support/canvas-frame";
+import { openDesignGroup } from "./support/design-groups";
 import { ownSeat, test } from "./support/test";
 
 const ENTRIES = "/admin/api/collections/pages/entries";
@@ -91,7 +99,7 @@ async function openHeading(
     timeout: 60_000,
   });
   await canvasBlock(page, HEADING).first().click();
-  const inspector = page.getByRole("complementary", { name: "Inspector" });
+  const inspector = page.getByRole("complementary", { name: "Right panel" });
   await expect(inspector.locator("[data-block-card]")).toBeVisible();
   return inspector;
 }
@@ -158,7 +166,9 @@ async function setInspectorWidth(
   inspector: Locator,
   width: number
 ): Promise<number> {
-  const handle = page.getByRole("separator", { name: "Canvas and inspector" });
+  const handle = page.getByRole("separator", {
+    name: "Canvas and right panel",
+  });
   const now = async () =>
     Math.round((await inspector.boundingBox())?.width ?? 0);
   for (let press = 0; press < 60 && (await now()) < width; press++) {
@@ -430,7 +440,7 @@ test.describe("the block panel", () => {
           });
           await settleTransitions(page);
           const results = await new AxeBuilder({ page })
-            .include('[aria-label="Inspector"]')
+            .include('[aria-label="Right panel"]')
             .withTags(AA_TAGS)
             .analyze();
           expect(results.passes.length).toBeGreaterThan(10);
@@ -542,5 +552,281 @@ test.describe("the block panel", () => {
       }
       expect(small).toEqual([]);
     });
+  });
+
+  test.describe("a Button style, edited on its own", () => {
+    ownSeat(8);
+
+    /** The builder on a new page, with Design › Styles › Button › Outline open. */
+    async function openButtonStyle(
+      page: Page,
+      scheme: "light" | "dark" = "light"
+    ): Promise<Locator> {
+      const inspector = await openHeading(page, scheme);
+      await page
+        .getByRole("navigation", { name: "Editor panels" })
+        .getByRole("button", { name: "Design", exact: true })
+        .click();
+      const design = page.getByRole("region", { name: "Design panel" });
+      await design.getByRole("tab", { name: /^Styles/ }).click();
+      const styles = design.getByRole("region", { name: "Block styles" });
+      await openDesignGroup(styles, "Button");
+      await styles
+        .getByRole("list", { name: "Button styles" })
+        .getByRole("button", { name: /^Outline(,|$)/ })
+        .click();
+      await expect(
+        inspector.getByRole("group", { name: "Editing Outline" })
+      ).toBeVisible();
+      await openSections(inspector);
+      return inspector;
+    }
+
+    test("fits at the narrowest, 320px and the widest, with classic scrollbars", async ({
+      page,
+    }) => {
+      const inspector = await openButtonStyle(page);
+      await forceClassicScrollbars(page);
+      const narrowest = await setInspectorWidth(page, inspector, 200);
+      expect(narrowest).toBeLessThanOrEqual(320);
+      for (const target of [narrowest, 320, 520]) {
+        const width = await setInspectorWidth(page, inspector, target);
+        expect(
+          Math.abs(width - target),
+          `reached ${width}px for ${target}px`
+        ).toBeLessThanOrEqual(2);
+        await openSections(inspector);
+        await settleTransitions(page);
+        await settleLayout(inspector);
+        const at = `the Button style at ${width}px`;
+        expect(await overflowOf(inspector), at).toEqual({
+          scrolls: [],
+          past: [],
+        });
+        expect
+          .soft(await clippedWords(inspector), `${at}: words cut`)
+          .toEqual([]);
+      }
+    });
+
+    for (const scheme of ["light", "dark"] as const) {
+      test(`axe finds nothing on it, ${scheme}`, async ({ page }) => {
+        const inspector = await openButtonStyle(page, scheme);
+        await inspector.evaluate(root => {
+          for (const element of [root, ...root.querySelectorAll("*")]) {
+            if (element.scrollTop > 0) element.scrollTop = 0;
+          }
+        });
+        await settleTransitions(page);
+        const results = await new AxeBuilder({ page })
+          .include('[aria-label="Right panel"]')
+          .withTags(AA_TAGS)
+          .analyze();
+        expect(results.passes.length).toBeGreaterThan(10);
+        expect(
+          results.violations.map(violation => ({
+            id: violation.id,
+            targets: violation.nodes
+              .flatMap(node => node.target.map(String))
+              .slice(0, 5),
+          })),
+          scheme
+        ).toEqual([]);
+      });
+    }
+  });
+  test.describe("a Divider's Width", () => {
+    ownSeat(9);
+
+    const LINE_SECTION = "00000000-0000-4000-8000-00000000d203";
+    const LINE = "00000000-0000-4000-8000-00000000d204";
+
+    /**
+     * The builder on a new page holding a centered Section with a Divider
+     * in it, the Divider selected and its Inside its parent open.
+     */
+    async function openDivider(
+      page: Page,
+      scheme: "light" | "dark" = "light"
+    ): Promise<Locator> {
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await page.setViewportSize({ width: 1440, height: 900 });
+      const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const created = await page.request.post(ENTRIES, {
+        data: {
+          title: `Panel quality divider ${stamp}`,
+          slug: `panel-quality-divider-${stamp}`,
+          status: "draft",
+          noHeaderFooter: true,
+          content: {
+            formatVersion: 1,
+            kind: "page",
+            nodes: [
+              {
+                id: LINE_SECTION,
+                type: "core/section",
+                version: 1,
+                props: { as: "section" },
+                styles: {
+                  base: {
+                    base: {
+                      display: "flex",
+                      flexDirection: "column",
+                      alignItems: "center",
+                    },
+                  },
+                },
+                slots: {
+                  children: [
+                    { id: LINE, type: "core/divider", version: 1, props: {} },
+                  ],
+                },
+              },
+            ],
+          },
+        },
+      });
+      expect(created.ok(), await created.text()).toBe(true);
+      const id = ((await created.json()) as { item: { id: string } }).item.id;
+      await gotoAdmin(
+        page,
+        `/collections/pages/${id}/builder?field=content`,
+        scheme
+      );
+      const line = canvasBlock(page, LINE).first();
+      await expect(line).toBeVisible({ timeout: 60_000 });
+      await line.click();
+      const inspector = page.getByRole("complementary", { name: "Right panel" });
+      await expect(inspector.locator("[data-block-card]")).toContainText(
+        "Divider"
+      );
+      await chooseTab(inspector, "Style");
+      const inside = inspector
+        .getByRole("button", { name: /^Inside its parent\b/ })
+        .first();
+      if ((await inside.getAttribute("aria-expanded")) !== "true")
+        await inside.click();
+      await expect(width(inspector)).toBeVisible();
+      return inspector;
+    }
+
+    function width(inspector: Locator): Locator {
+      return inspector
+        .locator('[data-control="inside-parent"]')
+        .getByRole("radiogroup", { name: "Width" });
+    }
+
+    test("Fill and Fixed are one radio group, chosen by arrow keys, and Fixed moves nothing above or beside it", async ({
+      page,
+    }) => {
+      const inspector = await openDivider(page);
+      const group = width(inspector);
+      await expect(group.getByRole("radio")).toHaveText(["Fill", "Fixed"]);
+      const fill = group.getByRole("radio", { name: "Fill" });
+      await expect(fill).toHaveAttribute("aria-checked", "true");
+      // One tab stop: the chosen radio's.
+      await expect(fill).toHaveAttribute("tabindex", "0");
+      await expect(group.getByRole("radio", { name: "Fixed" })).toHaveAttribute(
+        "tabindex",
+        "-1"
+      );
+      const above = async () =>
+        inspector.evaluate(
+          (root, top) => {
+            const limit = top;
+            return [
+              ...root.querySelectorAll(
+                "button, input, [role=radio], [role=tab], [role=switch]"
+              ),
+            ]
+              .map(element => element.getBoundingClientRect())
+              .filter(box => box.height > 0 && box.bottom <= limit)
+              .map(
+                box =>
+                  `${Math.round(box.left)},${Math.round(box.top)},${Math.round(box.width)}`
+              );
+          },
+          (await group.boundingBox())?.y ?? 0
+        );
+      const before = await above();
+      const groupBox = await group.boundingBox();
+      await fill.focus();
+      await page.keyboard.press("ArrowRight");
+      const fixed = group.getByRole("radio", { name: "Fixed" });
+      await expect(fixed).toHaveAttribute("aria-checked", "true");
+      await expect(fixed).toBeFocused();
+      // Fixed's number is drawn under the choices, where the line is set.
+      await expect(
+        inspector.locator(
+          '[data-control="inside-parent"] [data-property="width"]'
+        )
+      ).toBeVisible();
+      await page.waitForTimeout(300);
+      expect(await above(), "controls above Width").toEqual(before);
+      const after = await group.boundingBox();
+      expect(after?.y).toBe(groupBox?.y);
+      expect(after?.x).toBe(groupBox?.x);
+    });
+
+    test("fits at the narrowest, 320px and the widest, with classic scrollbars, its choices 24 by 24 at least", async ({
+      page,
+    }) => {
+      const inspector = await openDivider(page);
+      await forceClassicScrollbars(page);
+      const narrowest = await setInspectorWidth(page, inspector, 200);
+      expect(narrowest).toBeLessThanOrEqual(320);
+      for (const target of [narrowest, 320, 520]) {
+        const reached = await setInspectorWidth(page, inspector, target);
+        expect(
+          Math.abs(reached - target),
+          `reached ${reached}px for ${target}px`
+        ).toBeLessThanOrEqual(2);
+        await openSections(inspector);
+        await settleTransitions(page);
+        await settleLayout(inspector);
+        const at = `a Divider's Style at ${reached}px`;
+        expect(await overflowOf(inspector), at).toEqual({
+          scrolls: [],
+          past: [],
+        });
+        expect
+          .soft(await clippedWords(inspector), `${at}: words cut`)
+          .toEqual([]);
+        for (const radio of await width(inspector).getByRole("radio").all()) {
+          const box = await radio.boundingBox();
+          expect(box?.width, at).toBeGreaterThanOrEqual(24);
+          expect(box?.height, at).toBeGreaterThanOrEqual(24);
+        }
+      }
+    });
+
+    for (const scheme of ["light", "dark"] as const) {
+      test(`axe finds nothing on its Style tab, ${scheme}`, async ({
+        page,
+      }) => {
+        const inspector = await openDivider(page, scheme);
+        await openSections(inspector);
+        await inspector.evaluate(root => {
+          for (const element of [root, ...root.querySelectorAll("*")]) {
+            if (element.scrollTop > 0) element.scrollTop = 0;
+          }
+        });
+        await settleTransitions(page);
+        const results = await new AxeBuilder({ page })
+          .include('[aria-label="Right panel"]')
+          .withTags(AA_TAGS)
+          .analyze();
+        expect(results.passes.length).toBeGreaterThan(10);
+        expect(
+          results.violations.map(violation => ({
+            id: violation.id,
+            targets: violation.nodes
+              .flatMap(node => node.target.map(String))
+              .slice(0, 5),
+          })),
+          scheme
+        ).toEqual([]);
+      });
+    }
   });
 });

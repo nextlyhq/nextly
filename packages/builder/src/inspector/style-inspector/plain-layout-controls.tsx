@@ -64,6 +64,7 @@ import {
 } from "../../styles/shared-style-target";
 import type { SideOrientation } from "../../styles/side-orientation";
 import { readStyleValue, type StyleAddress } from "../../styles/style-values";
+import { useChoiceLine } from "../choice-line";
 import { layoutWritesText } from "../code-hints";
 import { CssHint } from "../css-hint";
 import { useCssNames } from "../css-names-context";
@@ -388,6 +389,16 @@ function modeWrites(
 }
 const MODE_LABELS = { stack: "Stack", row: "Row", grid: "Grid" } as const;
 
+/**
+ * What each way of arranging does, in its tooltip, and under Arrange right
+ * after the author chooses it.
+ */
+const MODE_LINES = {
+  stack: "Blocks one under another.",
+  row: "Blocks side by side.",
+  grid: "Blocks in columns and rows.",
+} as const;
+
 /** What a mode writes, small, as a developer reads it. */
 function modeLine(arrange: PlainArrange): string {
   if (arrange.mode === "grid") return "display: grid";
@@ -459,6 +470,9 @@ export function ArrangeFields({
   const cssNamesShown = useCssNames().shown;
   const { tiers, editing, arrange } = reading;
   const unused = unusedSettings(tiers, editing);
+  // A way's line shows once the author chooses it, until another block is
+  // selected.
+  const line = useChoiceLine();
   const space = (
     <GapFields
       surroundings={surroundings}
@@ -479,9 +493,18 @@ export function ArrangeFields({
           labels={MODE_LABELS}
           labelId={labelId}
           writes={modeWrites(tiers, editing)}
-          onChoose={mode => apply(planArrange(tiers, editing, mode))}
+          summaries={MODE_LINES}
+          onChoose={mode => {
+            line.chose();
+            apply(planArrange(tiers, editing, mode));
+          }}
         />
       </div>
+      {line.shown && arrange.mode !== "custom" ? (
+        <p className="nx-inspector__note" data-choice-line="">
+          {MODE_LINES[arrange.mode]}
+        </p>
+      ) : null}
       {/* What the mode writes, as a developer reads it: only with "Show CSS
           names", as every code name in the panel. Hover says it either way.
           Custom's line is words, not code, so it stays. */}
@@ -1033,7 +1056,8 @@ function GridRows({
                 ? arrange.columns.min
                 : String(arrange.columns.count)
           }
-          placeholder={fit ? "12rem" : "Auto"}
+          // Emptied, either way it reads Auto: no made-up width.
+          placeholder="Auto"
           onCommit={text => {
             const columns = columnsTyped(text, fit);
             if (columns !== "refused") {

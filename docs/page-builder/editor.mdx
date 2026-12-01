@@ -1569,6 +1569,20 @@ what that page gives the setting, or the setting's default where it gives nothin
 the chip has no **Fallback**. A prop that holds a setting's own value can't follow
 one, and a setting of another kind isn't listed: an image setting can't fill a text.
 
+**A copy wearing another block style.** In the component's own view, select a block whose
+type has block styles and open **Style**: under the **Block style** tiles, **Let each page
+change Style** makes the block's block style a property named **Style**, whose default is
+the style the block wears now. A variant can set it ("Active" wearing Yellow), and each
+copy picks a variant or a style in its panel, in that order: the copy's own choice, then
+its variant's, then the component's. A copy only offers the styles of that block's type,
+and its shared style stays as it is. If a style a copy or a variant names is deleted in
+Design, the copy shows the component's style and its panel says so; a save keeps the
+name it already had but refuses one newly chosen that the block can't wear. A component
+varies a block's look through its block style only: a color is never a property of its
+own. A copy of a component with no variants says **No variants yet · Add one in the
+component** to anyone who may edit the component. Code that switches over a component's
+property types (`ExposedPropertyType`) meets a seventh, `"style"`.
+
 **Format.** A date or a number shows as text only through a format, so a text prop bound
 to one has a **Format** under its fallback. The picker names the format a date or a number
 starts with, **Long date** or **Number**, and a pick writes it with the binding; change it

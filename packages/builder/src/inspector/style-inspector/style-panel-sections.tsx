@@ -20,7 +20,8 @@ import * as React from "react";
 
 import type { ParentArrangement } from "../../styles/plain-layout";
 import type { StyleProvenance } from "../../styles/style-provenance";
-import type { InspectorSectionKey } from "../inspector-sections";
+import { ChoiceLineSubject } from "../choice-line";
+import type { BlockFamily, InspectorSectionKey } from "../inspector-sections";
 import { useTabFolds } from "../panel-folds-context";
 import { SectionHeading } from "../panel-section";
 import {
@@ -100,6 +101,8 @@ export function StyleSections({
     readonly shared: boolean;
     readonly styles: unknown;
     readonly parent: ParentArrangement | undefined;
+    /** The block's family, which decides a line's Width choices. */
+    readonly family?: BlockFamily | undefined;
   };
 }): React.JSX.Element {
   // The picture lent from above, with the fit in force here.
@@ -146,7 +149,8 @@ export function StyleSections({
     arranges,
     added.added,
     kept,
-    widthPlace
+    widthPlace,
+    report.family
   );
   // Drawn wherever the block has any Style section, so the tab always ends
   // the same way.
@@ -675,22 +679,6 @@ function arrangedSection(
 }
 
 /**
- * "Nothing set here yet" for a section showing no row: not under Arrange,
- * whose rows are what a container's Layout shows. Its other properties are
- * added in "CSS properties".
- */
-function NothingSetNote({
-  shown,
-  arrange,
-}: {
-  shown: number;
-  arrange: ArrangedSection["arrange"];
-}): React.JSX.Element | null {
-  if (shown > 0 || arrange !== undefined) return null;
-  return <p className="nx-inspector__note">Nothing set here yet.</p>;
-}
-
-/**
  * What a section draws above its rows: Layout's Content width and Arrange,
  * Inside its parent's Width, a Section's Padding above the spacing box,
  * Size's shortcuts.
@@ -831,52 +819,57 @@ function SectionFields({
 
   return (
     <fieldset ref={fields} className="nx-inspector__fields" disabled={readOnly}>
-      <SectionHeld.Provider value={readOnly}>
-        <SectionLead
-          sectionKey={sectionKey}
-          surroundings={surroundings}
-          arrange={arrange}
-          widthRow={widthRow}
-        />
-        {rings === undefined ? null : (
-          <SettingSlot tab="style" ids={SPACING_IDS}>
-            <SpacingBox
-              margin={rings.margin}
-              padding={rings.padding}
-              surroundings={surroundings}
-            />
-          </SettingSlot>
-        )}
-        {(rings?.rest ?? shown).map(property => (
-          <SettingSlot
-            key={`${surroundings.nodeId}:${property.property}`}
-            tab="style"
-            ids={slotIdsOf(sectionKey, property.property)}
-          >
-            {waitsBehindButton(
-              property,
-              revealed ?? NONE,
-              surroundings,
-              target
-            ) ? (
-              <BackgroundImageReveal
-                onReveal={() => {
-                  onReveal?.(property.property);
-                  setFocusRow(property.property);
-                }}
-              />
-            ) : (
-              <ShownRow
-                property={property}
-                sectionKey={sectionKey}
+      {/* The block drawn, so a choice's explanation line goes once another
+          block is selected. */}
+      <ChoiceLineSubject.Provider value={surroundings.nodeId}>
+        <SectionHeld.Provider value={readOnly}>
+          <SectionLead
+            sectionKey={sectionKey}
+            surroundings={surroundings}
+            arrange={arrange}
+            widthRow={widthRow}
+          />
+          {rings === undefined ? null : (
+            <SettingSlot tab="style" ids={SPACING_IDS}>
+              <SpacingBox
+                margin={rings.margin}
+                padding={rings.padding}
                 surroundings={surroundings}
-                target={target}
               />
-            )}
-          </SettingSlot>
-        ))}
-        <NothingSetNote shown={shown.length} arrange={arrange} />
-      </SectionHeld.Provider>
+            </SettingSlot>
+          )}
+          {(rings?.rest ?? shown).map(property => (
+            <SettingSlot
+              key={`${surroundings.nodeId}:${property.property}`}
+              tab="style"
+              ids={slotIdsOf(sectionKey, property.property)}
+            >
+              {waitsBehindButton(
+                property,
+                revealed ?? NONE,
+                surroundings,
+                target
+              ) ? (
+                <BackgroundImageReveal
+                  onReveal={() => {
+                    onReveal?.(property.property);
+                    setFocusRow(property.property);
+                  }}
+                />
+              ) : (
+                <ShownRow
+                  property={property}
+                  sectionKey={sectionKey}
+                  surroundings={surroundings}
+                  target={target}
+                />
+              )}
+            </SettingSlot>
+          ))}
+          {/* A section showing no row says nothing more: its header names it,
+            and "Add CSS property" offers what it can hold. */}
+        </SectionHeld.Provider>
+      </ChoiceLineSubject.Provider>
     </fieldset>
   );
 }

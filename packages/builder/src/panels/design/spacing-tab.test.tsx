@@ -83,14 +83,119 @@ const namesIn = (heading: string): string[] => {
 };
 
 describe("the Spacing tab's groups", () => {
-  it("lists Spacing, Radius, Shadows and Content width, with Other values hidden while empty", () => {
+  it("lists Spacing, Spacing steps, Radius, Shadows and Content width, with Other values hidden while empty", () => {
     render(<SpacingTab />);
     expect(headings()).toEqual([
       "Spacing",
+      "Spacing steps",
       "Radius",
       "Shadows",
       "Content width",
     ]);
+  });
+
+  it("shows Other values once the site has one", () => {
+    render(
+      <SpacingTab
+        tokens={{
+          tokens: [
+            ...SITE.tokens,
+            { name: "size.icon", kind: "dimension", values: { light: "20px" } },
+          ],
+        }}
+      />
+    );
+    expect(headings().at(-1)).toBe("Other values");
+  });
+
+  it("lists a spacing step under Spacing steps, and an empty Spacing steps says so with its add row", () => {
+    render(<SpacingTab />);
+    const steps = screen.getByRole("region", { name: "Spacing steps" });
+    expect(within(steps).getByText("No spacing steps yet.")).toBeDefined();
+    expect(
+      within(steps).getByRole("button", {
+        name: "Add spacing to Spacing steps",
+      })
+    ).toBeDefined();
+    cleanup();
+    render(
+      <SpacingTab
+        tokens={{
+          tokens: [
+            ...SITE.tokens,
+            {
+              name: "space.m",
+              label: "M",
+              kind: "dimension",
+              group: "Spacing steps",
+              values: { light: "16px" },
+            },
+          ],
+        }}
+      />
+    );
+    expect(namesIn("Spacing steps")).toEqual(["M"]);
+    expect(namesIn("Spacing")).not.toContain("M");
+  });
+
+  it("adds a spacing from Spacing steps' add row into Spacing steps", async () => {
+    render(<SpacingTab />);
+    const steps = screen.getByRole("region", { name: "Spacing steps" });
+    fireEvent.click(
+      within(steps).getByRole("button", {
+        name: "Add spacing to Spacing steps",
+      })
+    );
+    await screen.findByRole("dialog", { name: "Edit New spacing" });
+    expect(
+      document.querySelector(
+        '[data-fold="spacing-steps"] [data-variable-key="space.new-spacing"]'
+      )
+    ).not.toBeNull();
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  });
+
+  it("names its two add rows apart, each by the list it adds to", () => {
+    // Both read "Add spacing"; Spacing steps' is named for its list too, so
+    // assistive technology tells the two apart.
+    render(<SpacingTab />);
+    const spacing = screen.getByRole("region", { name: "Spacing" });
+    const steps = screen.getByRole("region", { name: "Spacing steps" });
+    const names = [spacing, steps].map(region =>
+      within(region)
+        .getAllByRole("button", { name: /^Add spacing/ })
+        .map(button => button.getAttribute("aria-label") ?? button.textContent)
+    );
+    expect(names).toEqual([["Add spacing"], ["Add spacing to Spacing steps"]]);
+    // The words drawn stay the same, inside the name.
+    expect(
+      within(steps).getByRole("button", { name: /^Add spacing/ }).textContent
+    ).toBe("Add spacing");
+  });
+
+  it("lists the Section padding family flat, in full plain names, with no folder rows", () => {
+    render(<SpacingTab />);
+    const region = screen.getByRole("region", { name: "Spacing" });
+    const names = namesIn("Spacing");
+    for (const name of names.filter(n => n.startsWith("Section padding"))) {
+      // The whole name, never cut to a shared start such as "Section…".
+      expect(name).toMatch(
+        /^Section padding(, (compact|roomy))? \((top and bottom|sides)\)$/
+      );
+    }
+    expect(names.filter(n => n.startsWith("Section padding"))).toHaveLength(6);
+    // One flat list: every row a value, no row or heading that folds others.
+    expect(region.querySelectorAll("ul")).toHaveLength(1);
+    expect(
+      region.querySelectorAll(
+        ".nx-vars__list .nx-vars__group, .nx-vars__list [data-fold]"
+      )
+    ).toHaveLength(0);
+    const items = [...region.querySelectorAll(".nx-vars__list > li")];
+    expect(items).toHaveLength(names.length);
+    expect(items.every(li => li.querySelector(".nx-vars__row") !== null)).toBe(
+      true
+    );
   });
 
   it("puts every built-in spacing and the button paddings under Spacing, in plain words", () => {

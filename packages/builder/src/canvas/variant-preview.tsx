@@ -16,10 +16,12 @@
  * @module variant-preview
  */
 import {
+  blockStyleIndex,
   isComponentDocument,
   variantOptions,
   variantPreview,
   type BlockDocument,
+  type NamedClass,
 } from "@nextlyhq/blocks-engine";
 import { Eye } from "lucide-react";
 import * as React from "react";
@@ -44,7 +46,12 @@ export interface VariantPreviewState {
  * @experimental Settles when the component editor ships.
  */
 export function useVariantPreview(
-  document: BlockDocument
+  document: BlockDocument,
+  /**
+   * The site's styles, so a block style the variant sets is worn on the
+   * canvas. Without them each block keeps the component's own.
+   */
+  library?: readonly NamedClass[]
 ): VariantPreviewState {
   const [chosen, setChosen] = React.useState<string | undefined>(undefined);
   const component = isComponentDocument(document) ? document : undefined;
@@ -59,8 +66,12 @@ export function useVariantPreview(
     () =>
       component === undefined || open === undefined
         ? document
-        : variantPreview(component, open),
-    [component, document, open]
+        : variantPreview(
+            component,
+            open,
+            library === undefined ? undefined : blockStyleIndex(library)
+          ),
+    [component, document, open, library]
   );
   const binding = React.useMemo<VariantPreviewBinding>(
     () => ({ open, onOpen: setChosen }),

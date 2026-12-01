@@ -158,7 +158,7 @@ describe("a spacing-box side", () => {
     expect(box().textContent).not.toContain("◇");
   });
 
-  it("names a value its cell cuts short in its tooltip", async () => {
+  it("names a value its cell cuts short in its tooltip, after what the setting does", async () => {
     mount(at({ padding: { inlineStart: "12.375rem" } }));
     const left = side("Padding left");
     const text = left.querySelector(".nx-spacing-side__text") as HTMLElement;
@@ -166,11 +166,26 @@ describe("a spacing-box side", () => {
     Object.defineProperty(text, "clientWidth", { value: 40 });
     fireEvent.pointerEnter(left);
     fireEvent.focus(left);
-    expect(
-      (await screen.findAllByRole("tooltip")).some(
-        tip => tip.textContent === "12.375rem"
-      )
-    ).toBe(true);
+    // One tooltip, the side's own, leading with the field's words.
+    const [tip, ...more] = await screen.findAllByRole("tooltip");
+    expect(more).toEqual([]);
+    const lines = [...(tip?.querySelectorAll(".nx-css-hint > *") ?? [])].map(
+      line => line.textContent
+    );
+    expect(lines[0]).toBe("Space inside the block's edges.");
+    expect(lines[1]).toBe("12.375rem");
+    expect(lines[2]).toMatch(/^padding-/);
+  });
+
+  it("lists the presets in the order an author put the spacing in Design, and smallest first while no one has", () => {
+    // Moved in Design: Md, then Xl, then Sm.
+    mount(undefined, {
+      ...TOKENS,
+      order: ["space.md", "space.xl", "space.sm"],
+    });
+    fireEvent.click(side("Padding top"));
+    const own = radios("Presets").filter(preset => /^(Sm|Md|Xl) /.test(preset));
+    expect(own).toEqual(["Md 16px", "Xl 64px", "Sm 8px"]);
   });
 
   it("opens a popover titled with a top side: presets, a number with its unit, and Apply to", () => {
@@ -432,19 +447,49 @@ describe("a spacing-box side", () => {
     expect(document.activeElement).toBe(side("Padding right"));
   });
 
-  it("shows a variable's value green and named, and says what green means", () => {
+  it("shows a variable's value green and named, what green means in a tooltip", () => {
     mount(at({ padding: { blockStart: { $token: "space.xl" } } }));
     const top = side("Padding top");
     expect(top.textContent).toBe("Xl");
     expect(top.hasAttribute("data-bound")).toBe(true);
-    expect(box().textContent).toContain(
-      "Green values come from your spacing variables."
-    );
+    // No standing line: the legend is the tooltip of the box's one mark.
+    expect(box().textContent).not.toContain("Green values");
+    expect(
+      screen.getByRole("button", { name: "What green values mean" })
+    ).toBeTruthy();
   });
+
+  it.each(["hover", "keyboard focus", "a tap"] as const)(
+    "says what green means on %s",
+    async how => {
+      mount(at({ padding: { blockStart: { $token: "space.xl" } } }));
+      const mark = screen.getByRole("button", {
+        name: "What green values mean",
+      });
+      if (how === "hover") fireEvent.pointerMove(mark);
+      if (how === "keyboard focus") {
+        fireEvent.keyDown(document.body, { key: "Tab" });
+        act(() => mark.focus());
+      }
+      if (how === "a tap") {
+        fireEvent.pointerDown(mark, { pointerType: "touch" });
+        act(() => mark.focus());
+        fireEvent.pointerUp(mark, { pointerType: "touch" });
+        fireEvent.click(mark);
+      }
+      const tip = await screen.findByRole("tooltip", {}, { timeout: 2000 });
+      expect(tip.textContent).toBe(
+        "Green values come from your spacing variables."
+      );
+    }
+  );
 
   it("says nothing of green while no side holds a variable", () => {
     mount(at({ padding: { blockStart: "8px" } }));
     expect(box().textContent).not.toContain("Green values");
+    expect(
+      screen.queryByRole("button", { name: "What green values mean" })
+    ).toBeNull();
   });
 
   it("resets from the popover's menu", () => {

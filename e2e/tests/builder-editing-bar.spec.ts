@@ -179,7 +179,8 @@ test.describe("the editing bar", () => {
       .click();
     await page
       .getByRole("listbox")
-      .getByRole("option", { name: "System UI" })
+      // The family itself, not the site's fonts now named with it.
+      .getByRole("option", { name: "System UI", exact: true })
       .click();
     await expect(page.getByRole("listbox")).toHaveCount(0);
     await unmoved("a font picked");

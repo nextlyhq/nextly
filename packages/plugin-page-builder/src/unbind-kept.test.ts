@@ -280,7 +280,7 @@ describe("a value given for an image", () => {
     };
     const plan = givenPlan("mediaId", "https://cdn.example.com/a.jpg", IMAGE);
     expect(pairedBindingRefusal(both, "mediaId", plan)).toEqual({
-      refusal: expect.stringContaining("“src” is bound as well"),
+      refusal: expect.stringContaining("“src” is connected as well"),
     });
     // Alone, the media prop's binding is the one removed.
     expect(pairedBindingRefusal(image, "mediaId", plan)).toBe(plan);

@@ -232,7 +232,7 @@ describe("a Section's Min height, with Full screen", () => {
       breakpoint: BASE_BREAKPOINT,
     };
 
-    it("shows the Hero's 60 vh in Min height, from Hero", () => {
+    it("shows the Hero's 60 vh in Min height, from Hero style", () => {
       mountWorn(undefined, [fromHero]);
       open("Size");
       const field = document.querySelector('[data-property="minHeight"]')!;
@@ -241,10 +241,13 @@ describe("a Section's Min height, with Full screen", () => {
       expect(input.value).toBe("");
       expect(input.placeholder).toBe("60");
       expect(field.textContent).toContain("vh");
-      expect(
-        field.querySelector(".nx-style-inspector__provenance-source")
-          ?.textContent
-      ).toBe("From Hero");
+      // "60 vh · Hero style": the tag names the block style the value
+      // comes from.
+      const tag = field.querySelector("[data-source-tag]");
+      expect(tag?.textContent).toBe("Hero style");
+      expect(tag?.getAttribute("aria-label")).toBe(
+        "Comes from Hero block style"
+      );
       expect(fullScreen().getAttribute("aria-pressed")).toBe("false");
     });
 
@@ -317,6 +320,60 @@ describe("a Button's Size and Full width", () => {
       ).toBe("false");
     }
     expect(screen.getByText(/^Custom:/)).toBeDefined();
+  });
+
+  it("reads Custom once its padding is changed another way, with what it holds in the tooltip", async () => {
+    // The padding changed by hand in Spacing: Size is none of its choices
+    // and says so, and hovering it shows the padding and text size it holds.
+    mount("core/button", {
+      base: {
+        [BASE_BREAKPOINT]: {
+          padding: {
+            blockStart: "10px",
+            blockEnd: "10px",
+            inlineStart: "30px",
+            inlineEnd: "30px",
+          },
+        },
+      },
+    });
+    open("Size");
+    const custom = screen.getByRole("radio", { name: "Custom" });
+    expect(custom.getAttribute("aria-checked")).toBe("true");
+    fireEvent.pointerMove(custom);
+    const tip = await screen.findByRole("tooltip", {}, { timeout: 2000 });
+    expect(tip.textContent).toContain("padding-block-start: 10px");
+    expect(tip.textContent).toContain("padding-inline-end: 30px");
+  });
+
+  it("draws its choices in a row that moves them under the label when they don't fit", () => {
+    // Custom makes four choices, too wide beside the label in a narrow
+    // panel; the row's rule moves them under it rather than cutting the
+    // label to a few letters (styles/panel-room-styles.test.ts).
+    mount("core/button", { base: { [BASE_BREAKPOINT]: { fontSize: "2rem" } } });
+    open("Size");
+    const row = screen
+      .getByRole("radio", { name: "Custom" })
+      .closest(".nx-inspector__field");
+    expect(row?.classList.contains("nx-inspector__field--choices")).toBe(true);
+  });
+
+  it("draws no Custom choice while a size is chosen", () => {
+    mount("core/button");
+    open("Size");
+    expect(
+      screen.getByRole("radio", { name: "Medium" }).getAttribute("aria-checked")
+    ).toBe("true");
+    expect(screen.queryByRole("radio", { name: "Custom" })).toBeNull();
+  });
+
+  it("writes nothing when Custom itself is pressed", () => {
+    const editor = mount("core/button", {
+      base: { [BASE_BREAKPOINT]: { fontSize: "2rem" } },
+    });
+    open("Size");
+    fireEvent.click(screen.getByRole("radio", { name: "Custom" }));
+    expect(editor.apply).not.toHaveBeenCalled();
   });
 
   it("is Width's Fill in a known parent: on, it writes what Fill writes there", () => {
@@ -417,6 +474,16 @@ describe("an Icon's Size", () => {
       ).toBe("false");
     }
     expect(screen.getByText(/^Custom:/)).toBeDefined();
+  });
+
+  it("reads Custom for a font size set another way, with it in the tooltip", async () => {
+    mount("core/icon", { base: { [BASE_BREAKPOINT]: { fontSize: "3rem" } } });
+    open("Size");
+    const custom = screen.getByRole("radio", { name: "Custom" });
+    expect(custom.getAttribute("aria-checked")).toBe("true");
+    fireEvent.pointerMove(custom);
+    const tip = await screen.findByRole("tooltip", {}, { timeout: 2000 });
+    expect(tip.textContent).toContain("font-size: 3rem");
   });
 });
 

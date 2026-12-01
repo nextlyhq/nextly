@@ -217,6 +217,9 @@ export { sameJsonValue, sameSiteToken } from "../style/same-token";
 // A colour written as a value rather than through a variable, which the
 // inspector marks as not adapted to dark mode.
 export { isRawColour } from "../style/raw-colour";
+// The code name a name as written makes: the one rule for the Design
+// panel's new variable and an imported name with spaces. @experimental
+export { codeNameOf } from "../style/colour-text";
 // Interop and judgement, both pure: the format other design-token tools read,
 // and the contrast a person needs while a colour picker is open.
 export {
@@ -343,9 +346,15 @@ export type { CompiledDeclarations, Declaration } from "../style/declarations";
 export { cssTextProperties, remapTokenReferences } from "../style/token-remap";
 export type { TokenRemap } from "../style/token-remap";
 
-// What a colour order the site can store is: the stored site style and a
-// design token file's reader ask the same rule.
-export { isColourOrder } from "../style/colour-order";
+// What an order the site can store is: the stored site style and a design
+// token file's reader ask the same rule; and how a list reads it and how a
+// move writes it, which the Design panel and every picker share.
+export {
+  inStoredOrder,
+  isColourOrder,
+  orderWithMove,
+} from "../style/colour-order";
+export type { OrderMove } from "../style/colour-order";
 /**
  * A background overlay's two custom properties, for an editor drawing their
  * controls.
