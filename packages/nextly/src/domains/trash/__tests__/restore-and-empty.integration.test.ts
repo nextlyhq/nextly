@@ -351,6 +351,35 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     expect(await stored(t, id)).toMatchObject({ slug: "after-commit" });
   });
 
+  it("answers a committed restore as restored, and announces it, though the entry service cannot be had", async () => {
+    const t = await boot(dialect);
+    const id = await post(t, "lookup-fails");
+    await t.nextly.delete({ collection: POSTS, id });
+    const handler = t.getService("collectionsHandler" as never) as {
+      getEntryService(): unknown;
+    };
+    const lookup = vi
+      .spyOn(handler, "getEntryService")
+      .mockImplementation(() => {
+        throw new Error("the entry service is away");
+      });
+    const announced: unknown[] = [];
+    const listen = (event: { payload: unknown }) => {
+      announced.push(event.payload);
+    };
+    getEventBus().on(`collection.${POSTS}.created`, listen);
+
+    try {
+      expect(await restoreOf(t, { id })).toMatchObject({ restored: true, id });
+    } finally {
+      lookup.mockRestore();
+      getEventBus().off(`collection.${POSTS}.created`, listen);
+    }
+    // The steps after the lookup still ran.
+    expect(announced).toEqual([expect.objectContaining({ id })]);
+    expect(await stored(t, id)).toMatchObject({ slug: "lookup-fails" });
+  });
+
   it("answers a committed restore as restored, though offering the drain fails", async () => {
     const t = await boot(dialect);
     const id = await post(t, "offer-fails");

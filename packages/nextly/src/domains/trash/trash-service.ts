@@ -477,7 +477,9 @@ async function invalidateTouchedSources(
  * the restore.
  */
 async function afterRestore(collection: string, id: string): Promise<void> {
-  const entries = getService("collectionsHandler").getEntryService();
+  // Looked up inside each step: the service is made on first use, and a
+  // failure to make it is a failed step, not a failed restore.
+  const entries = () => getService("collectionsHandler").getEntryService();
   // Each step on its own: a failed invalidation never keeps the drain from
   // being offered the created event.
   await bestEffort(async () => {
@@ -496,10 +498,11 @@ async function afterRestore(collection: string, id: string): Promise<void> {
         )),
       }
     );
-    if (intent !== undefined) await entries.flushRevalidationIntents([intent]);
+    if (intent !== undefined)
+      await entries().flushRevalidationIntents([intent]);
   });
   await bestEffort(() =>
-    entries.offerPostCommitTxMaintenance({
+    entries().offerPostCommitTxMaintenance({
       committedWrite: true,
       recordedEvent: true,
     })
