@@ -251,12 +251,12 @@ describe("BuilderFieldSettings", () => {
     expect(screen.queryByRole("button", { name: /delete field/i })).toBeNull();
   });
 
-  it("adds Unique and Localized to Advanced, Unique held inside repeating rows", async () => {
+  it("adds Unique and Translatable to Advanced, Unique held inside repeating rows", async () => {
     const user = userEvent.setup();
     render(<Builder initial={[slides]} fieldId="f-caption" />);
     await user.click(screen.getByRole("tab", { name: "Advanced" }));
     expect(screen.getByRole("switch", { name: "Unique" })).toBeDisabled();
-    expect(screen.getByRole("switch", { name: "Localized" })).toBeEnabled();
+    expect(screen.getByRole("switch", { name: "Translatable" })).toBeEnabled();
   });
 
   it("leaves Unique open at the top level", async () => {
