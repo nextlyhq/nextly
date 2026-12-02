@@ -15,6 +15,7 @@
 import { container } from "../../di/container";
 import { toPaginationMeta } from "../../dispatcher/helpers/service-envelope";
 import type {
+  InboxCounts,
   NoticesService,
   NoticeTab,
   NoticeView,
@@ -23,13 +24,18 @@ import type { ListResult, MutationResult } from "../types/shared";
 
 export interface NoticesNamespace {
   /**
-   * A page of this person's notices, newest first, as `{ items, meta }`.
-   * `tab` (experimental) narrows it to the Inbox's "For you" or "Alerts".
+   * A page of this person's notices, the most recently written first, as
+   * `{ items, meta }`. `tab` (experimental) narrows it to the Inbox's "For
+   * you" or "Alerts"; `open` (experimental) to alerts still open; `done`
+   * (experimental) lists the Done ones instead. A kind's live items of one
+   * group are one row, with their count.
    */
   find(args: {
     userId: string;
     tab?: NoticeTab;
     unread?: boolean;
+    open?: boolean;
+    done?: boolean;
     page?: number;
     limit?: number;
   }): Promise<ListResult<NoticeView>>;
@@ -41,16 +47,25 @@ export interface NoticesNamespace {
     userId: string;
     tab?: NoticeTab;
     unread?: boolean;
+    open?: boolean;
   }): Promise<number>;
+  /**
+   * The Inbox's counts in one answer: unread in both tabs and in For you,
+   * the open alerts, and the open critical ones.
+   *
+   * @experimental
+   */
+  counts(args: { userId: string }): Promise<InboxCounts>;
   /**
    * Mark this person's notices read: the ones named, or all of them, in both
    * tabs or, with `tab` (experimental), in one.
    */
   markRead(
-    args: { userId: string } & (
-      | { ids: string[] }
-      | { all: true; tab?: NoticeTab }
-    )
+    args: {
+      userId: string;
+      /** Only the open alerts, the view the person was shown. @experimental */
+      open?: boolean;
+    } & ({ ids: string[] } | { all: true; tab?: NoticeTab })
   ): Promise<MutationResult<{ marked: number }>>;
   /**
    * Make this person's named notices unread again.
@@ -61,6 +76,30 @@ export interface NoticesNamespace {
     userId: string;
     ids: string[];
   }): Promise<MutationResult<{ marked: number }>>;
+  /**
+   * File this person's named notices away as Done. An alert still open is
+   * refused, and the whole call with it.
+   *
+   * @experimental
+   */
+  markDone(args: {
+    userId: string;
+    ids: string[];
+  }): Promise<MutationResult<{ marked: number }>>;
+  /**
+   * Bring this person's named Done notices back to their tab.
+   *
+   * @experimental
+   */
+  markUndone(args: {
+    userId: string;
+    ids: string[];
+  }): Promise<MutationResult<{ marked: number }>>;
+}
+
+/** A mark's message, in the words every notices mark answers with. */
+function marked(n: number, what: string): string {
+  return n === 1 ? `1 notice ${what}.` : `${n} notices ${what}.`;
 }
 
 function service(): NoticesService {
@@ -82,25 +121,25 @@ export function createNoticesNamespace(): NoticesNamespace {
       };
     },
     count: args => service().count(args),
+    counts: args => service().counts(args.userId),
     // The mutation envelope every Direct API write returns.
     markRead: async args => {
-      const marked = await service().markRead(args);
-      return {
-        message:
-          marked === 1
-            ? "1 notice marked read."
-            : `${marked} notices marked read.`,
-        item: { marked },
-      };
+      const n = await service().markRead(args);
+      return { message: marked(n, "marked read"), item: { marked: n } };
     },
     markUnread: async args => {
-      const marked = await service().markUnread(args);
+      const n = await service().markUnread(args);
+      return { message: marked(n, "marked unread"), item: { marked: n } };
+    },
+    markDone: async args => {
+      const n = await service().markDone(args);
+      return { message: marked(n, "marked done"), item: { marked: n } };
+    },
+    markUndone: async args => {
+      const n = await service().markUndone(args);
       return {
-        message:
-          marked === 1
-            ? "1 notice marked unread."
-            : `${marked} notices marked unread.`,
-        item: { marked },
+        message: marked(n, "moved back to the Inbox"),
+        item: { marked: n },
       };
     },
   };

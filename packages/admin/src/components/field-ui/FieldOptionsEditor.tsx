@@ -59,6 +59,12 @@ export interface FieldOption {
   label: string;
   /** Stored value; auto-derived from the label until edited directly. */
   value: string;
+  /**
+   * A second line under the option's label, on a surface that offers one
+   * (`descriptions`). Absent where none was added; an empty string while
+   * one is open and not yet typed.
+   */
+  description?: string;
 }
 
 /**
@@ -90,6 +96,13 @@ export interface FieldOptionsEditorProps {
    * mounted at once cannot mint colliding ids. Default `"opt"`.
    */
   idPrefix?: string;
+  /**
+   * Offer a description under each option's label: a quiet "Add
+   * description" that opens a smaller input, with a button that removes it.
+   * Off by default, so a surface whose options show one line (a collection's
+   * select) is unchanged.
+   */
+  descriptions?: boolean;
 }
 
 /** Mint a collision-resistant option id under the given prefix. */
@@ -107,13 +120,21 @@ function generateOptionId(prefix: string): string {
  *   Builder and user custom fields use the shared picker and panel.
  */
 export function withOptionIds(
-  options: ReadonlyArray<{ label: string; value: string }>,
+  options: ReadonlyArray<{
+    label: string;
+    value: string;
+    description?: string;
+  }>,
   idPrefix = "opt"
 ): FieldOption[] {
   return options.map((option, index) => ({
     id: `${idPrefix}_seed_${index}`,
     label: option.label,
     value: option.value,
+    // Carried where stored, so a surface offering descriptions reads them.
+    ...(option.description === undefined
+      ? {}
+      : { description: option.description }),
   }));
 }
 
@@ -208,6 +229,73 @@ interface SortableOptionRowProps {
   onLabelChange: (id: string, label: string) => void;
   onValueChange: (id: string, value: string) => void;
   onDelete: (id: string) => void;
+  /**
+   * Where the surface offers descriptions: set one (`""` opens it) or remove
+   * it (`undefined`).
+   */
+  onDescriptionChange?: (id: string, description: string | undefined) => void;
+}
+
+/** How an option is named to a screen reader: its label, value, or "option". */
+function optionName(option: FieldOption): string {
+  return option.label || option.value || "option";
+}
+
+/**
+ * An option's description, under its label: a quiet link that opens it, or a
+ * smaller input with a button that removes it.
+ */
+function OptionDescription({
+  option,
+  disabled,
+  onChange,
+}: {
+  option: FieldOption;
+  disabled: boolean;
+  onChange: (id: string, description: string | undefined) => void;
+}): JSX.Element {
+  const name = optionName(option);
+  if (option.description === undefined) {
+    return (
+      <button
+        type="button"
+        disabled={disabled}
+        // The visible words begin its name, so a person speaking "Add
+        // description" reaches it; the option's name tells the rows apart.
+        aria-label={`Add description to ${name}`}
+        onClick={() => onChange(option.id, "")}
+        className="self-start rounded-sm text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        <span aria-hidden="true">+ </span>
+        Add description
+      </button>
+    );
+  }
+  return (
+    <div className="flex items-center gap-2">
+      <Input
+        aria-label={`Description of ${name}`}
+        value={option.description}
+        disabled={disabled}
+        // Opened to be typed in at once.
+        autoFocus={option.description === ""}
+        onChange={event => onChange(option.id, event.target.value)}
+        placeholder="A second line under the choice"
+        className="h-7 flex-1 text-xs"
+      />
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        aria-label={`Remove the description of ${name}`}
+        disabled={disabled}
+        onClick={() => onChange(option.id, undefined)}
+        className="h-7 w-7 text-muted-foreground hover:text-foreground"
+      >
+        <Icons.X className="h-3.5 w-3.5" />
+      </Button>
+    </div>
+  );
 }
 
 function SortableOptionRow({
@@ -216,6 +304,7 @@ function SortableOptionRow({
   onLabelChange,
   onValueChange,
   onDelete,
+  onDescriptionChange,
 }: SortableOptionRowProps) {
   const {
     attributes,
@@ -232,17 +321,13 @@ function SortableOptionRow({
     opacity: isDragging ? 0.5 : 1,
   };
 
-  return (
-    <div
-      ref={setNodeRef}
-      style={style}
-      className="group flex items-center gap-2 rounded-md border border-border bg-background p-2"
-    >
+  const line = (
+    <>
       <button
         type="button"
         // Named per OPTION. Every handle labelled alike is N identical
         // buttons to a reader moving by keyboard.
-        aria-label={`Reorder ${option.label || option.value || "option"}`}
+        aria-label={`Reorder ${optionName(option)}`}
         disabled={disabled}
         className="cursor-grab p-1 text-muted-foreground hover:text-foreground active:cursor-grabbing disabled:cursor-not-allowed disabled:opacity-50"
         {...attributes}
@@ -284,6 +369,34 @@ function SortableOptionRow({
       >
         <Icons.Trash2 className="h-3.5 w-3.5" />
       </Button>
+    </>
+  );
+  if (onDescriptionChange === undefined) {
+    return (
+      <div
+        ref={setNodeRef}
+        style={style}
+        className="group flex items-center gap-2 rounded-md border border-border bg-background p-2"
+      >
+        {line}
+      </div>
+    );
+  }
+  // The description sits under the label, lined up with it past the handle.
+  return (
+    <div
+      ref={setNodeRef}
+      style={style}
+      className="group flex flex-col gap-1.5 rounded-md border border-border bg-background p-2"
+    >
+      <div className="flex items-center gap-2">{line}</div>
+      <div className="flex flex-col pl-8 pr-9">
+        <OptionDescription
+          option={option}
+          disabled={disabled}
+          onChange={onDescriptionChange}
+        />
+      </div>
     </div>
   );
 }
@@ -311,6 +424,7 @@ export function FieldOptionsEditor({
   disabled = false,
   allowImport = true,
   idPrefix = "opt",
+  descriptions = false,
 }: FieldOptionsEditorProps): JSX.Element {
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [importText, setImportText] = useState("");
@@ -383,6 +497,22 @@ export function FieldOptionsEditor({
             label,
             value: tracksLabel ? valueFromLabel(label) : option.value,
           };
+        })
+      );
+    },
+    [options, onOptionsChange]
+  );
+
+  // A description opened, typed or removed; removing leaves the option as it
+  // was before one was added, with no description key at all.
+  const handleDescriptionChange = useCallback(
+    (id: string, description: string | undefined) => {
+      onOptionsChange(
+        options.map(option => {
+          if (option.id !== id) return option;
+          if (description !== undefined) return { ...option, description };
+          const { description: _removed, ...rest } = option;
+          return rest;
         })
       );
     },
@@ -481,6 +611,9 @@ export function FieldOptionsEditor({
                   onLabelChange={handleLabelChange}
                   onValueChange={handleValueChange}
                   onDelete={handleDelete}
+                  {...(descriptions
+                    ? { onDescriptionChange: handleDescriptionChange }
+                    : {})}
                 />
               ))}
             </div>

@@ -38,6 +38,7 @@ import {
 import { actorFromAuthContext } from "@nextly/auth/request-actor";
 import type { DispatchRequest } from "@nextly/services/dispatcher";
 
+import { getAIStatus } from "./api/ai-status";
 import {
   listApiKeys,
   getApiKeyById,
@@ -89,6 +90,8 @@ import {
   getNotices,
   markNoticesRead,
   markNoticesUnread,
+  markNoticesDone,
+  markNoticesUndone,
 } from "./api/notices";
 import { getPluginPanelNumbers } from "./api/plugin-panel-numbers";
 import {
@@ -447,6 +450,7 @@ const DIRECT_DISPATCH_SERVICES = new Set<string>([
   "releases",
   "workflows",
   "notices",
+  "ai",
   "jobs",
   "generalSettings",
   "languages",
@@ -610,6 +614,27 @@ async function handleDocumentLockRequest(
 }
 
 // ============================================================================
+// AI Direct Dispatch
+// ============================================================================
+
+/** The AI routes. */
+async function handleAIRequest(
+  req: Request,
+  method: string
+): Promise<Response> {
+  switch (method) {
+    case "getAIStatus":
+      return getAIStatus(req);
+    default:
+      // Thrown, so the shared handler supplies the canonical envelope.
+      throw NextlyError.notFound({
+        message: `Unknown AI operation: ${method}`,
+        logContext: { reason: "unknown-ai-operation", method },
+      });
+  }
+}
+
+// ============================================================================
 // Notices Direct Dispatch
 // ============================================================================
 
@@ -627,6 +652,10 @@ async function handleNoticesRequest(
       return markNoticesRead(req);
     case "markNoticesUnread":
       return markNoticesUnread(req);
+    case "markNoticesDone":
+      return markNoticesDone(req);
+    case "markNoticesUndone":
+      return markNoticesUndone(req);
     default:
       // Thrown, not answered by hand, so the shared handler supplies the
       // canonical envelope, request id and status, as for the jobs routes.
@@ -1842,6 +1871,13 @@ async function serveServiceRequest(
   // body, so it intercepts before `req.text()` for the reason dashboard does.
   if (service === "notices") {
     return handleNoticesRequest(req, method);
+  }
+
+  // ==================== AI DIRECT DISPATCH ====================
+  // Owns its auth (requireAuthentication) and is read-only, so it intercepts
+  // before `req.text()`, as notices does.
+  if (service === "ai") {
+    return handleAIRequest(req, method);
   }
 
   // ==================== SCHEMA DIRECT DISPATCH (F10 PR 4) ====================

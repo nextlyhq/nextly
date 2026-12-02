@@ -3,7 +3,9 @@
 /**
  * The Inbox button at the rail's foot: a tray icon with the person's unread
  * count, named "Inbox", or "Inbox, 3 unread" while items are unread, and the
- * popover it opens.
+ * popover it opens. While an alert of a critical kind is open it also carries
+ * a red mark, and its name says so ("Inbox, 1 critical alert"), even with
+ * nothing unread: reading a critical alert does not make the problem go away.
  *
  * Every admin user has one. The count is the server's: it is read once on a
  * page load, again when the admin's browser tab regains focus and every minute
@@ -36,18 +38,21 @@ export function InboxButton({
 }: InboxButtonProps): JSX.Element {
   const [open, setOpen] = useState(false);
   const headingId = useId();
-  const unread = useUnreadNoticeCounts().data?.total ?? 0;
+  const counts = useUnreadNoticeCounts().data;
+  const unread = counts?.total ?? 0;
+  const critical = counts?.critical ?? 0;
   // What the badge draws, and what the button's name says: a person using
   // speech input says the drawn count to press it, so the name holds it,
   // outside parentheses, which Label in Name sets aside.
   const shownUnread = unread > 9 ? "9+" : String(unread);
+  const name = inboxName(shownUnread, unread, critical);
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <button
           type="button"
-          aria-label={unread > 0 ? `Inbox, ${shownUnread} unread` : "Inbox"}
+          aria-label={name}
           title="Inbox"
           data-testid="inbox-button"
           className={cn(
@@ -69,6 +74,18 @@ export function InboxButton({
               {shownUnread}
             </span>
           )}
+          {/* The red mark of an open critical alert: a shape in the solid
+              danger color at the opposite corner, so it reads apart from the
+              count and needs no text contrast. The button's name says it. It
+              sits in the button's padding, clear of the icon, so it needs no
+              ring of the page color to stand apart from it. */}
+          {critical > 0 && (
+            <span
+              aria-hidden="true"
+              data-testid="inbox-critical-mark"
+              className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-danger-solid"
+            />
+          )}
         </button>
       </PopoverTrigger>
       <PopoverContent
@@ -85,4 +102,23 @@ export function InboxButton({
       </PopoverContent>
     </Popover>
   );
+}
+
+/**
+ * The button's name: "Inbox", then the unread count as the badge draws it,
+ * then the open critical alerts, so a screen reader hears the red mark too.
+ */
+function inboxName(
+  shownUnread: string,
+  unread: number,
+  critical: number
+): string {
+  const parts = ["Inbox"];
+  if (unread > 0) parts.push(`${shownUnread} unread`);
+  if (critical > 0) {
+    parts.push(
+      critical === 1 ? "1 critical alert" : `${critical} critical alerts`
+    );
+  }
+  return parts.join(", ");
 }

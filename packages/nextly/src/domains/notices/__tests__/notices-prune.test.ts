@@ -20,8 +20,18 @@ describe("pruning notices", () => {
       expect.any(String),
       expect.objectContaining({ columns: ["id"], limit: 500 })
     );
-    expect(remove).toHaveBeenCalledWith(expect.any(String), {
-      and: [{ column: "id", op: "IN", value: ["n1", "n2"] }],
-    });
+    // Those ids, and only while they are still prunable as they are deleted.
+    const [, where] = remove.mock.calls[0] as unknown as [
+      string,
+      { and: unknown[] },
+    ];
+    const [, read] = select.mock.calls[0] as unknown as [
+      string,
+      { where: { and: unknown[] } },
+    ];
+    expect(where.and).toEqual([
+      { column: "id", op: "IN", value: ["n1", "n2"] },
+      ...read.where.and,
+    ]);
   });
 });
