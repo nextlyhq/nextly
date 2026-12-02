@@ -261,8 +261,9 @@ describe.each(getConfiguredTestDialects())(
         await t.nextly.create({
           collection: LAYOUTS_SLUG,
           data: {
-            title: "Main",
-            slug: "main",
+            // Not "main": a fresh site's own seed takes that slug at boot.
+            title: "Site main",
+            slug: "site-main",
             areas: [{ area: "header", component: componentId }],
             status: "published",
           },
