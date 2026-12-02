@@ -11,14 +11,26 @@
  *
  * Each module is built with esbuild as the package's own build lays it out (one
  * ESM file, every package left external, so each `next/*` name stays as
- * written) into a folder inside this package, so `next` is found where an
- * installed nextly finds it, and run by a plain `node` with no loader hooks.
- * The unit run has no `dist` of this package, so this bundle stands in for it. Outside a request Next's own functions refuse to run; reaching that
- * refusal, rather than a module that could not be found, is the proof that the
- * import resolved.
+ * written), then run by a plain `node` with no loader hooks. The unit run has
+ * no `dist` of this package, so this bundle stands in for it. Each file runs
+ * in two places:
+ *
+ * - inside this package, against the installed Next.js. Outside a request
+ *   Next's own functions refuse to run, and reaching that refusal rather than a
+ *   module that could not be found shows the real `next/headers` resolved;
+ * - beside a stand-in `next` laid out as the real one is (no `exports`, each
+ *   entry a file at the package root), whose draft mode is on. Only code that
+ *   reaches `next/headers` the way Node resolves it gets that answer: a draft
+ *   check that failed to load it and fell back to "no" cannot pass.
  */
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -36,43 +48,46 @@ const ENTRIES = {
   ),
 };
 
-/** What calling one export under plain Node gave. */
-type Outcome = (
-  | { ok: true; value: unknown }
-  | { ok: false; code: string | undefined; message: string }
-) & {
-  /** Whether `next/headers` resolves from the built file, as a require does. */
-  nextResolves: boolean;
+/**
+ * A stand-in `next`, by file: a package with no `exports`, as `next` has, whose
+ * request helpers answer as Next does inside a draft-mode request. CommonJS,
+ * as Next's own entries are.
+ */
+const STAND_IN_NEXT: Record<string, string> = {
+  "package.json": JSON.stringify({ name: "next", version: "0.0.0-stand-in" }),
+  "headers.js": [
+    "exports.draftMode = async () => ({ isEnabled: true, from: 'stand-in' });",
+    "exports.cookies = async () => ({ from: 'stand-in', get: () => undefined });",
+  ].join("\n"),
+  "navigation.js": "exports.unstable_rethrow = () => undefined;",
+  "dist/client/components/navigation.react-server.js":
+    "exports.unstable_rethrow = () => undefined;",
 };
 
-/**
- * Imports `file` in a fresh `node` and calls its export `name`. The process
- * runs from this package, so it resolves packages as an installed nextly does.
- */
+/** What calling one export under plain Node gave. */
+type Outcome =
+  | { ok: true; value: unknown }
+  | { ok: false; code: string | undefined; message: string };
+
+/** Imports `file` in a fresh `node` and calls its export `name`. */
 const PROBE = `
-import { createRequire } from "node:module";
 const [file, name] = process.argv.slice(1);
-let nextResolves = true;
-try {
-  createRequire(file).resolve("next/headers");
-} catch {
-  nextResolves = false;
-}
 const mod = await import(file);
 try {
   const value = await mod[name]();
-  console.log(JSON.stringify({ ok: true, value, nextResolves }));
+  console.log(JSON.stringify({ ok: true, value }));
 } catch (error) {
   console.log(JSON.stringify({
     ok: false,
     code: error?.code,
     message: String(error?.message ?? error).split("\\n")[0],
-    nextResolves,
   }));
 }
 `;
 
 let outDir = "";
+/** Where the built files sit beside the stand-in `next`. */
+let standInDir = "";
 
 beforeAll(async () => {
   const cacheDir = join(packageDir, "node_modules", ".cache");
@@ -89,14 +104,33 @@ beforeAll(async () => {
     tsconfig: join(packageDir, "tsconfig.json"),
     logLevel: "silent",
   });
+
+  // Each built file names only packages, so a copy runs anywhere below this
+  // package; the nearest `node_modules/next` is the one it reaches.
+  standInDir = join(outDir, "stand-in");
+  for (const [file, text] of Object.entries(STAND_IN_NEXT)) {
+    const path = join(standInDir, "node_modules", "next", file);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, text);
+  }
+  for (const entry of Object.keys(ENTRIES)) {
+    copyFileSync(
+      join(outDir, `${entry}.mjs`),
+      join(standInDir, `${entry}.mjs`)
+    );
+  }
 }, 60_000);
 
 afterAll(() => {
   if (outDir) rmSync(outDir, { recursive: true, force: true });
 });
 
-function callUnderNode(entry: keyof typeof ENTRIES, name: string): Outcome {
-  const file = pathToFileURL(join(outDir, `${entry}.mjs`)).href;
+function callUnderNode(
+  dir: string,
+  entry: keyof typeof ENTRIES,
+  name: string
+): Outcome {
+  const file = pathToFileURL(join(dir, `${entry}.mjs`)).href;
   const run = spawnSync(
     process.execPath,
     ["--input-type=module", "-e", PROBE, file, name],
@@ -120,25 +154,43 @@ function expectNextRanOutsideARequest(outcome: Outcome): void {
 }
 
 describe("next/* imports under Node's ESM loader (serverExternalPackages)", () => {
-  it("answers whether the request is in draft mode, not a missing module", () => {
-    // Next.js must be installed where the file runs: where it is not,
-    // isDraftModeRequest answers false as well, and this would prove nothing.
-    expect(callUnderNode("draft-mode", "isDraftModeRequest")).toEqual({
-      ok: true,
-      value: false,
-      nextResolves: true,
+  describe("against the installed Next.js, outside a request", () => {
+    it("answers that the request is not in draft mode", () => {
+      expect(callUnderNode(outDir, "draft-mode", "isDraftModeRequest")).toEqual(
+        { ok: true, value: false }
+      );
+    });
+
+    it("reaches Next's draftMode for the preview route", () => {
+      expectNextRanOutsideARequest(
+        callUnderNode(outDir, "preview-route-defaults", "defaultDraftMode")
+      );
+    });
+
+    it("reaches Next's cookies for the draft gate", () => {
+      expectNextRanOutsideARequest(
+        callUnderNode(outDir, "preview-route-defaults", "defaultCookies")
+      );
     });
   });
 
-  it("reaches Next's draftMode for the preview route", () => {
-    expectNextRanOutsideARequest(
-      callUnderNode("preview-route-defaults", "defaultDraftMode")
-    );
-  });
+  describe("against a next laid out as the real one, in draft mode", () => {
+    it("reads draft mode from next/headers", () => {
+      expect(
+        callUnderNode(standInDir, "draft-mode", "isDraftModeRequest")
+      ).toEqual({ ok: true, value: true });
+    });
 
-  it("reaches Next's cookies for the draft gate", () => {
-    expectNextRanOutsideARequest(
-      callUnderNode("preview-route-defaults", "defaultCookies")
-    );
+    it("hands the preview route next/headers' draftMode", () => {
+      expect(
+        callUnderNode(standInDir, "preview-route-defaults", "defaultDraftMode")
+      ).toEqual({ ok: true, value: { isEnabled: true, from: "stand-in" } });
+    });
+
+    it("hands the draft gate next/headers' cookies", () => {
+      expect(
+        callUnderNode(standInDir, "preview-route-defaults", "defaultCookies")
+      ).toEqual({ ok: true, value: { from: "stand-in" } });
+    });
   });
 });
