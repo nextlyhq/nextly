@@ -37,6 +37,8 @@ export interface BuildersPanelPluginGroup {
 export interface BuildersPanelGroup {
   kind: PluginEntityKind;
   heading: string;
+  /** The kind's list page, which the heading leads to. */
+  listHref: string;
   entries: BuildersPanelEntry[];
   plugins: BuildersPanelPluginGroup[];
 }
@@ -60,24 +62,28 @@ export interface BuildersPanelInput {
 const KINDS: readonly {
   kind: PluginEntityKind;
   heading: string;
+  listRoute: string;
   editRoute: string;
   key: "collections" | "singles" | "fieldGroups";
 }[] = [
   {
     kind: "collections",
     heading: "Collections",
+    listRoute: ROUTES.BUILDER_COLLECTIONS,
     editRoute: ROUTES.BUILDER_COLLECTIONS_EDIT,
     key: "collections",
   },
   {
     kind: "singles",
     heading: "Singles",
+    listRoute: ROUTES.BUILDER_SINGLES,
     editRoute: ROUTES.BUILDER_SINGLES_EDIT,
     key: "singles",
   },
   {
     kind: "fieldGroups",
     heading: "Field groups",
+    listRoute: ROUTES.BUILDER_FIELD_GROUPS,
     editRoute: ROUTES.BUILDER_FIELD_GROUPS_EDIT,
     key: "fieldGroups",
   },
@@ -114,7 +120,7 @@ function entryOf(
 export function buildersPanelGroups(
   input: BuildersPanelInput
 ): BuildersPanelGroup[] {
-  return KINDS.map(({ kind, heading, editRoute, key }) => {
+  return KINDS.map(({ kind, heading, listRoute, editRoute, key }) => {
     const found = input[key].filter(entity =>
       matchesSearch(entity, input.search)
     );
@@ -127,6 +133,7 @@ export function buildersPanelGroups(
     return {
       kind,
       heading,
+      listHref: listRoute,
       entries: own.map(entity => entryOf(entity, editRoute, kind)),
       plugins: groupByPlugin(
         provided,

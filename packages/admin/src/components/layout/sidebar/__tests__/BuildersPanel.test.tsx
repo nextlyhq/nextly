@@ -110,9 +110,11 @@ function renderPanel({
 
 const group = (heading: string) =>
   screen.getByRole("region", { name: heading });
+/** The entities listed under a heading: its links, less the heading's own. */
 const names = (heading: string) =>
   within(group(heading))
     .queryAllByRole("link")
+    .filter(link => link.closest("h2") === null)
     .map(link => link.textContent)
     .filter(text => text !== "");
 
@@ -235,6 +237,21 @@ describe("the Builders panel", () => {
     expect(
       within(collections).getByRole("link", { name: "Authors" })
     ).not.toHaveAttribute("aria-current");
+  });
+
+  it("leads from each heading to its list page", () => {
+    renderPanel();
+    for (const [heading, href] of [
+      ["Collections", "/admin/builder/collections"],
+      ["Singles", "/admin/builder/singles"],
+      ["Field groups", "/admin/builder/field-groups"],
+    ] as const) {
+      expect(
+        within(group(heading))
+          .getByRole("link", { name: heading })
+          .getAttribute("href")
+      ).toBe(href);
+    }
   });
 
   it("offers a new collection beside Collections only", () => {

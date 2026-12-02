@@ -161,8 +161,15 @@ function EntityGroup({
   return (
     <section aria-labelledby={headingId}>
       <div className="flex items-center justify-between">
+        {/* The heading leads to the kind's list page, with its search,
+            filters and actions, and looks as the heading does. */}
         <h2 id={headingId} className={HEADING}>
-          {group.heading}
+          <Link
+            href={group.listHref}
+            className="rounded-sm hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {group.heading}
+          </Link>
         </h2>
         {/* New collections only: the board draws the "+" there alone. */}
         {group.kind === "collections" && (
