@@ -30,4 +30,4 @@
 "@nextlyhq/plugin-commerce": patch
 ---
 
-A person can now change their own password from Account settings: the current password, then the new one twice, held to the site's password rules with each broken rule named. A wrong current password is shown on that field and changes nothing. Once the password is changed, every session the account held is signed out and the person is taken to sign in. An account with no password, which signs in through single sign-on, is told so instead. `GET /me` and the Direct API's `auth.me()` now also answer `hasPassword`, whether the account has a password.
+A person can now change their own password from Account settings: the current password, then the new one twice, held to the site's password rules with each broken rule named. A wrong current password is shown on that field and changes nothing. Once the password is changed, every session the account held is signed out and the person is taken to sign in. An account with no password set, such as one that signs in through single sign-on, is told it has none instead. `GET /me` and the Direct API's `auth.me()` now also answer `hasPassword`, whether the account has a password.

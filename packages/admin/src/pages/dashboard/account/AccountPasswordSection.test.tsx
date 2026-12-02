@@ -305,12 +305,14 @@ describe("the Password section", () => {
     );
   });
 
-  it("tells an account with no password how it signs in, with no form", async () => {
+  it("tells an account with no password that it has none, with no form", async () => {
     state.hasPassword = false;
     render(<AccountPasswordSection />);
 
     expect(
-      await screen.findByText(/You sign in through single sign-on/)
+      await screen.findByText(
+        "This account has no password set, so there is none to change here. If you sign in with single sign-on, you don't need one."
+      )
     ).toBeInTheDocument();
     expect(screen.queryByLabelText(CURRENT)).not.toBeInTheDocument();
     expect(

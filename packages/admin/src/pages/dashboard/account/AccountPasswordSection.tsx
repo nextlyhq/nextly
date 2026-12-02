@@ -3,8 +3,9 @@
 /**
  * The account page's Password section: changing one's own password, with the
  * current password, the new one and the new one again. An account with no
- * password signs in only through single sign-on, so it is told that, and
- * shown no form for a change it could not make.
+ * password set (one that signs in through single sign-on, or one created
+ * without a password) is told it has none, and shown no form for a change it
+ * could not make.
  *
  * Drawn under the page's "Password" heading, which the page owns.
  *

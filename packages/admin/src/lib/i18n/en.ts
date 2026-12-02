@@ -95,7 +95,7 @@ export const en = {
     "The language the admin is shown in for you. Follow the browser to use your browser's language when the admin has it.",
   "nextly.account.notifications": "Notifications",
   // The Password section: changing one's own password, or, for an account
-  // with none, how it signs in. The new password's own rule messages are the
+  // with none set, that there is none to change. The new password's own rule messages are the
   // shared password rule's, as every admin form that sets a password shows.
   "nextly.account.passwordIntro":
     "Changing your password signs you out everywhere, this browser included.",
@@ -117,5 +117,5 @@ export const en = {
   "nextly.account.passwordChangeFailed": "Your password could not be changed.",
   "nextly.account.goToSignIn": "Go to sign in",
   "nextly.account.noPassword":
-    "Your account has no password. You sign in through single sign-on, with its button on the sign-in page.",
+    "This account has no password set, so there is none to change here. If you sign in with single sign-on, you don't need one.",
 } as const;

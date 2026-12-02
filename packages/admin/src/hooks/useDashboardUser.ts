@@ -24,9 +24,9 @@ export interface DashboardUser {
   /** The names of the roles they hold now, shown beside their email. */
   roleNames: string[];
   /**
-   * Whether the account has a password. False when it signs in only through
-   * single sign-on, so Account settings says how it signs in instead of
-   * offering a password change.
+   * Whether the account has a password. False when none is set (single
+   * sign-on, or an account created without one), so Account settings says
+   * there is none instead of offering a password change.
    */
   hasPassword: boolean;
 }
