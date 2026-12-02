@@ -46,6 +46,31 @@ While an alert of a critical kind is open, the Inbox button carries a red mark a
 readers ("Inbox, 1 critical alert"), even when nothing is unread. A stopped release and a release
 that missed its time are critical.
 
+### Who a release alert reaches
+
+When a release stops, or misses its time, its creator and every person who may publish releases
+get an alert, each their own, and its email. The creator's alert is there at once and their email
+goes out on the site's next run of its jobs; the people who may publish releases get their alerts on
+that next run and their emails on the run after.
+Someone who may only read releases gets none, unless they created the release. Each person is told
+once per occurrence: the same stop seen twice tells nobody again, and a release stopped again after
+it was rescheduled tells everyone again. A person given the publish permission while a release is
+still overdue is told on the next run of the site's jobs.
+
+The alert is fixed by the change that sorts the release, for everyone at once:
+
+| Alert                   | Fixed when the release is                                          |
+| ----------------------- | ------------------------------------------------------------------ |
+| Release stopped         | scheduled again, cancelled or run                                  |
+| Release missed its time | run, rescheduled so it is no longer overdue, cancelled, or stopped |
+
+A release that runs late tells everyone who hadn't yet been told that it missed its time, with a
+"ran late" email; since it has run, that alert is fixed straight away and doesn't stay in Alerts.
+Whether a release stopped or is overdue is decided by the same rule as the Releases page's and the
+dashboard's Needs attention, so an alert and Needs attention agree. One exception: a release moved back
+to the exact time it already missed is listed in Needs attention again, but its fixed "missed its time"
+alert doesn't reopen. A release that misses any other time gets a new alert as usual.
+
 ### Done
 
 You can file a notice away as **Done**, so it leaves both tabs and every count. An alert that is
