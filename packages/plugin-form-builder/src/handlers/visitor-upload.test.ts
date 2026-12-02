@@ -21,16 +21,26 @@ function services(
     self: { name: "@nextlyhq/plugin-form-builder", collections: {} },
     services: {
       ownCollections: {
+        // Reads the query as the database would: by media id, and by whether
+        // a submission holds the upload only where the query asks it.
         listEntries: vi.fn(
           async (
             _slug: string,
-            query: { where: { media: { in: string[] } } }
+            query: {
+              where: {
+                media: { in: string[] };
+                submission?: { exists?: boolean };
+              };
+            }
           ) => ({
-            data: kept.filter(
-              row =>
+            data: kept.filter(row => {
+              const claimed = query.where.submission?.exists;
+              return (
                 query.where.media.in.includes(row.media) &&
-                row.submission === undefined
-            ),
+                (claimed === undefined ||
+                  (row.submission !== undefined) === claimed)
+              );
+            }),
           })
         ),
       },
