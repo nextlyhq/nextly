@@ -13,6 +13,9 @@
  *   available on the next start with a provider;
  * - a turned-off plugin's tasks are not listed, and a run naming one is
  *   refused as an unknown task;
+ * - a run is checked against the task's own shapes: input that doesn't
+ *   match is refused before the provider is asked, and a provider answer
+ *   that doesn't match the output shape ends the run as failed;
  * - with `NEXTLY_AI=off`, a plugin's task is listed and its run refused as
  *   turned off.
  *
@@ -44,8 +47,11 @@ const DECLARED = {
   manage: { action: "manage", resource: "ai-settings" },
 } as const;
 
-/** An "ai" provider that maps every role and records what it is asked. */
-function stubAI() {
+/**
+ * An "ai" provider that maps every role, records what it is asked, and
+ * answers with `output`.
+ */
+function stubAI(output: unknown = { alt: "A red bicycle" }) {
   const asked: AIProviderRunRequest[] = [];
   const provider: AIProvider = {
     permissions: DECLARED,
@@ -53,7 +59,7 @@ function stubAI() {
     run: async request => {
       asked.push(request);
       return {
-        output: { alt: "A red bicycle" },
+        output,
         usage: {
           model: "stub",
           tokensIn: 1,
@@ -297,6 +303,46 @@ export function describeAITasksBoot(dialect: TestDialect): void {
           expect(error.code).toBe("NOT_FOUND");
           expect(error.logContext).toMatchObject({ reason: "ai-task-unknown" });
           expect(ai.asked).toEqual([]);
+        } finally {
+          await site.destroy();
+        }
+      }, 240_000);
+
+      it("checks a run against the task's own shapes: input before the provider, output after", async () => {
+        const ai = stubAI({ alt: 123 });
+        const site = await boot(dialect, [
+          ai.plugin,
+          taskPlugin("@test/seo", [task()]),
+        ]);
+        try {
+          const heard: AIUsageEvent[] = [];
+          const stop = site.nextly.ai.onUsage(event => {
+            heard.push(event);
+          });
+          try {
+            const badInput = await refusal(
+              site.nextly.ai.run({
+                ...trusted,
+                task: { owner: "@test/seo", name: "alt-text" },
+                input: { image: 7 },
+              })
+            );
+            expect(badInput.code).toBe("INVALID_INPUT");
+            expect(ai.asked).toEqual([]);
+
+            const badOutput = await refusal(
+              site.nextly.ai.run({
+                ...trusted,
+                task: { owner: "@test/seo", name: "alt-text" },
+                input: { image: "m1" },
+              })
+            );
+            expect(badOutput.code).toBe("EXTERNAL_SERVICE_ERROR");
+          } finally {
+            stop();
+          }
+          expect(heard.map(e => e.result)).toEqual(["refused", "failed"]);
+          expect(ai.asked).toHaveLength(1);
         } finally {
           await site.destroy();
         }

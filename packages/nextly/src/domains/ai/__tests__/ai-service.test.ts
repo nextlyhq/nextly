@@ -4,6 +4,7 @@
  * ends in.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 
 import type { AuthContext } from "../../../auth/middleware";
 import { NextlyError } from "../../../errors/nextly-error";
@@ -20,6 +21,7 @@ import {
   createAIService,
   STREAM_USAGE_WAIT_MS,
   type AIServiceDeps,
+  type AITaskShapes,
 } from "../ai-service";
 import {
   aiLockedOff,
@@ -109,6 +111,8 @@ interface Setup {
   /** Target permissions the caller holds, as `read-posts`. */
   targets?: readonly string[];
   tasks?: readonly AITaskRef[];
+  /** The shapes each task declares, keyed `owner/name`. */
+  shapes?: Readonly<Record<string, AITaskShapes>>;
 }
 
 function setup(options: Setup = {}) {
@@ -149,6 +153,12 @@ function setup(options: Setup = {}) {
       events.push(event);
     },
     now: () => new Date("2026-11-27T10:00:00Z"),
+    ...(options.shapes === undefined
+      ? {}
+      : {
+          declaration: (task: AITaskRef) =>
+            options.shapes?.[`${task.owner}/${task.name}`],
+        }),
   };
   return {
     service: createAIService(deps),
@@ -1341,5 +1351,61 @@ describe("the usage-event hook", () => {
       endedAt: new Date(),
     });
     expect(heard).toEqual([]);
+  });
+});
+
+describe("a task's declared shapes, checked at the run", () => {
+  const shapes = {
+    "plugin-seo/summary": {
+      input: z.object({ text: z.string() }),
+      output: z.object({ alt: z.string() }),
+    },
+  };
+  const summary = (input: unknown) => ({
+    task: { owner: "plugin-seo", name: "summary" },
+    input,
+  });
+
+  it("refuses input the task doesn't take, before the provider is asked", async () => {
+    const provider = stubProvider();
+    const { service, events } = setup({ provider, shapes });
+    const error = await refusal(service.run(person(), summary({ text: 7 })));
+    expect(error.code).toBe("INVALID_INPUT");
+    expect(provider.run).not.toHaveBeenCalled();
+    expect(events.map(e => e.result)).toEqual(["refused"]);
+  });
+
+  it("fails a run whose provider answers outside the task's output shape", async () => {
+    const provider = stubProvider();
+    // An answer outside the declared shape, whatever the stub's own type says.
+    provider.run.mockResolvedValueOnce({
+      output: { alt: 123 } as unknown as { alt: string },
+      usage: USAGE,
+    });
+    const { service, events } = setup({ provider, shapes });
+    const error = await refusal(service.run(person(), summary({ text: "x" })));
+    expect(error.code).toBe("EXTERNAL_SERVICE_ERROR");
+    expect(events.map(e => e.result)).toEqual(["failed"]);
+  });
+
+  it("hands back the checked output for an answer that matches", async () => {
+    const provider = stubProvider();
+    provider.run.mockResolvedValueOnce({
+      output: { alt: "A red bicycle", extra: true } as { alt: string },
+      usage: USAGE,
+    });
+    const { service, events } = setup({ provider, shapes });
+    const result = await service.run(person(), summary({ text: "x" }));
+    // Parsed by the task's shape, so a key it doesn't declare is not handed on.
+    expect(result.output).toEqual({ alt: "A red bicycle" });
+    expect(events.map(e => e.result)).toEqual(["succeeded"]);
+  });
+
+  it("leaves a task with no declared shapes to the contract's own checks", async () => {
+    const provider = stubProvider();
+    const { service } = setup({ provider });
+    expect(
+      (await service.run(person(), summary({ anything: 1 }))).output
+    ).toEqual({ alt: "A red bicycle" });
   });
 });

@@ -87,6 +87,18 @@ export interface AIServiceDeps {
   /** Tell the usage listeners about one run. */
   emit(event: AIUsageEvent): Promise<void>;
   now(): Date;
+  /**
+   * The shapes a registered task declares, read to check a run at this
+   * boundary: its input before the provider is asked, the provider's output
+   * before it is handed back. Undefined for a task with no declaration.
+   */
+  declaration?(task: AITaskRef): AITaskShapes | undefined;
+}
+
+/** The input and output shapes a task declares, as zod schemas. */
+export interface AITaskShapes {
+  input: z.ZodType;
+  output: z.ZodType;
 }
 
 /** A task named by its owner and name. */
@@ -271,6 +283,7 @@ function slugOf(permission: AIPermissionRef | undefined): string | undefined {
 
 /** The errors that are core's own answers to an admission, not failures. */
 const REFUSAL_CODES = new Set([
+  "INVALID_INPUT",
   "FORBIDDEN",
   "NOT_FOUND",
   "AUTH_REQUIRED",
@@ -462,6 +475,22 @@ export function createAIService(deps: AIServiceDeps): AIService {
     }
     if (!(await admittedRoles(provider, admission))[task.role]) {
       throw noModelError(task);
+    }
+    // The caller's input, checked against the task's own shape before the
+    // provider is asked: a run the task can't take is refused, not sent.
+    const shapes = deps.declaration?.(task);
+    if (shapes !== undefined) {
+      const parsed = shapes.input.safeParse(args.input);
+      if (!parsed.success) {
+        throw NextlyError.invalidInput({
+          message: `The input doesn't match what the AI task "${task.owner}/${task.name}" takes.`,
+          logContext: {
+            reason: "ai-task-input",
+            task: { owner: task.owner, name: task.name },
+            paths: parsed.error.issues.map(issue => issue.path.join(".")),
+          },
+        });
+      }
     }
     return { provider, task };
   }
@@ -739,11 +768,21 @@ export function createAIService(deps: AIServiceDeps): AIService {
         args.task,
         args.agent,
         admission => admitTask(caller, args, admission),
-        async ({ provider, task }) =>
-          readAnswer(
+        async ({ provider, task }) => {
+          const outcome = readAnswer(
             runOutcomeSchema,
             await provider.run(providerRequest(caller, args, task))
-          )
+          );
+          // The provider's output, checked against the task's own output
+          // shape: an answer that doesn't match is one core can't read, and
+          // the run ends as failed rather than handing it back.
+          const shapes = deps.declaration?.(task);
+          if (shapes === undefined) return outcome;
+          return {
+            ...outcome,
+            output: readAnswer(shapes.output, outcome.output),
+          };
+        }
       );
     },
 
