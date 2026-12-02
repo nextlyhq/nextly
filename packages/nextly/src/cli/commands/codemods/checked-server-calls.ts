@@ -372,6 +372,15 @@ function declaredNames(node: SyntaxNode): string[] {
   return [...own, ...params, ...caught];
 }
 
+/** The local names an object pattern declares: `{ a, b: c }` declares `a` and `c`. */
+function patternNames(id: SyntaxNode): string[] {
+  if (id.type !== "ObjectPattern") return [];
+  return ((id.properties as unknown[]) ?? []).flatMap(property => {
+    const named = renamedProperty(property);
+    return named ? [named.value] : [];
+  });
+}
+
 /**
  * `name = value` or `const name = value`: bound to the Direct API where the
  * value is one, else a declaration of something else (`elsewhere`).
@@ -388,7 +397,14 @@ function readAssignment(
   if (!isNode(target) || target.type !== "Identifier") return;
   const name = target.name as string;
   const value = declarator ? node.init : node.right;
-  if (!bindName(name, value, bound, constructed)) elsewhere.add(name);
+  // `const direct = ctx.services.collections`: a plugin service, which
+  // `serviceBindings` records.
+  const plain = unwrapped(value);
+  const service =
+    isNode(plain) && nameOf(unwrapped(plain.object)) === "services";
+  if (!bindName(name, value, bound, constructed) && !service) {
+    elsewhere.add(name);
+  }
 }
 
 /**
@@ -447,16 +463,26 @@ function boundNames(root: SyntaxNode): Bound {
     }
     if (node.type === "VariableDeclarator" && isNode(node.id)) {
       serviceBindings(node.id, node.init, bound.services);
+      // Names taken out of anything but `.services` are something else.
+      if (nameOf(unwrapped(node.init)) !== "services") {
+        for (const name of patternNames(node.id)) declaredElsewhere.add(name);
+      }
     }
   });
   for (const name of constructed) bound.nextly.delete(name);
   for (const name of bound.configured) bound.nextly.delete(name);
-  // A name given the Direct API that the file also declares as something
-  // else: which a call reaches is not known here. `nextly` itself keeps its
-  // meaning, as the package's own name for it.
+  // A name given the Direct API or a plugin service that the file also
+  // declares as something else: which a call reaches is not known here.
+  // `nextly` itself keeps its meaning, as the package's own name for it.
   for (const name of bound.nextly) {
     if (name !== "nextly" && declaredElsewhere.has(name)) {
       bound.nextly.delete(name);
+      bound.ambiguous.add(name);
+    }
+  }
+  for (const name of [...bound.services.keys()]) {
+    if (declaredElsewhere.has(name)) {
+      bound.services.delete(name);
       bound.ambiguous.add(name);
     }
   }
@@ -706,30 +732,47 @@ function directDecision(source: string, call: SyntaxNode): Decision {
     const access = accessSaid(object, DIRECT_ACCESS);
     if (access.said === "stated") return { kind: "leave" };
     if (access.said === "unsure") return unsureListing(access.key);
+    // A spread may set `overrideAccess` to undefined, which would overwrite
+    // trust put before it, and trust put after it would overwrite a `false`.
+    if (keysOf(object).spreads) return SPREAD_LISTING;
     return {
       kind: "edit",
       edits: [firstEntry(source, object, "overrideAccess: true")],
     };
   }
-  // Options held in a variable or built by an expression: spread after the
-  // trust, as the old default sat under them. Written around the expression,
-  // never over it, so a call inside it can be rewritten too.
-  const simple =
-    options.type === "Identifier" || options.type === "MemberExpression";
-  const start = options.start as number;
-  const end = options.end as number;
+  // Options held in a name: trusted where they leave `overrideAccess`
+  // undefined, as the old default was, and as they say where they set it.
+  if (options.type === "Identifier") {
+    const name = options.name as string;
+    return {
+      kind: "edit",
+      edits: [
+        {
+          start: options.start as number,
+          end: options.end as number,
+          text: `{ ...${name}, overrideAccess: ${name}.overrideAccess ?? true }`,
+        },
+      ],
+    };
+  }
+  // Built by any other expression, which reading twice could change.
+  return SPREAD_LISTING;
+}
+
+/** The listing for a call on a name the file also declares as something else. */
+function ambiguousListing(name: string): Decision {
   return {
-    kind: "edit",
-    edits: [
-      {
-        start,
-        end: start,
-        text: `{ overrideAccess: true, ...${simple ? "" : "("}`,
-      },
-      { start: end, end, text: simple ? " }" : ") }" },
-    ],
+    kind: "list",
+    reason: `the name \`${name}\` also names something else in this file: if this one is the shared instance or a plugin service, add \`overrideAccess: true\` or \`as: "system"\``,
   };
 }
+
+/** The listing for options that may set `overrideAccess` to undefined. */
+const SPREAD_LISTING: Decision = {
+  kind: "list",
+  reason:
+    "its options spread in a value that may set `overrideAccess` to undefined: where it must skip the rules, give it `overrideAccess: true`",
+};
 
 /** A plugin service call: `as: "system"` where it named no caller and no `as`. */
 function serviceDecision(
@@ -992,10 +1035,7 @@ function handleListing(
       bound.ambiguous.has(handle.name as string)
   );
   if (ambiguous !== undefined) {
-    return {
-      kind: "list",
-      reason: `the name \`${(ambiguous as SyntaxNode).name as string}\` also names something else in this file: if this one is the shared instance, add \`overrideAccess: true\``,
-    };
+    return ambiguousListing((ambiguous as SyntaxNode).name as string);
   }
   if (handles.some(handle => isTypedHandle(handle, bound))) {
     return {
@@ -1030,6 +1070,20 @@ function serviceCallDecision(
   method: string,
   bound: Bound
 ): Decision | undefined {
+  // A service's method called on a name the file also gives something else.
+  const ownerName =
+    isNode(owner) && owner.type === "Identifier"
+      ? (owner.name as string)
+      : undefined;
+  if (
+    ownerName !== undefined &&
+    bound.ambiguous.has(ownerName) &&
+    Object.values(SERVICE_OPTIONS_AT).some(table =>
+      Object.hasOwn(table, method)
+    )
+  ) {
+    return ambiguousListing(ownerName);
+  }
   const service = serviceReached(owner, method, bound.services);
   if (!service) return undefined;
   if (!("list" in service)) return serviceDecision(source, call, service.at);

@@ -63,27 +63,37 @@ describe("a Direct API call that relied on the trusted default", () => {
     }
   });
 
-  it("puts trust first, so a spread that sets access still wins", () => {
-    expect(run(`nextly.find({ ...base, collection: "posts" });`).output).toBe(
-      `nextly.find({ overrideAccess: true, ...base, collection: "posts" });`
-    );
+  it("lists options that spread in a value, which may set overrideAccess to undefined", () => {
+    // Trust put before the spread would be overwritten by an undefined one,
+    // which followed the old trusted default and is checked now.
+    const source = `nextly.find({ ...base, collection: "posts" });`;
+    const { output, rewritten, unrewritable } = run(source);
+    expect(output).toBe(source);
+    expect(rewritten).toEqual([]);
+    expect(unrewritable.map(site => site.reason)).toEqual([
+      expect.stringContaining("may set `overrideAccess` to undefined"),
+    ]);
   });
 
-  it("spreads options held in a variable after the trust", () => {
+  it("keeps options held in a name trusted where they leave it undefined, and lists any other expression", () => {
     expect(run(`nextly.findSingle(args);`).output).toBe(
-      `nextly.findSingle({ overrideAccess: true, ...args });`
+      `nextly.findSingle({ ...args, overrideAccess: args.overrideAccess ?? true });`
     );
-    expect(run(`nextly.find(build(slug));`).output).toBe(
-      `nextly.find({ overrideAccess: true, ...(build(slug)) });`
-    );
+    const built = `nextly.find(build(slug));`;
+    expect(run(built).output).toBe(built);
+    expect(run(built).unrewritable.map(site => site.reason)).toEqual([
+      expect.stringContaining("may set `overrideAccess` to undefined"),
+    ]);
   });
 
   it("rewrites a call nested in another's options too", () => {
-    expect(
-      run(`nextly.find(pick(await nextly.count({ collection: "a" })));`).output
-    ).toBe(
-      `nextly.find({ overrideAccess: true, ...(pick(await nextly.count({ overrideAccess: true, collection: "a" }))) });`
+    const { output, unrewritable } = run(
+      `nextly.find(pick(await nextly.count({ collection: "a" })));`
     );
+    expect(output).toBe(
+      `nextly.find(pick(await nextly.count({ overrideAccess: true, collection: "a" })));`
+    );
+    expect(unrewritable).toHaveLength(1);
   });
 
   it("keeps the layout of an object written over several lines", () => {
@@ -540,6 +550,21 @@ describe("access the codemod cannot be sure of", () => {
       `await api.find({ collection: "posts" });`,
       `function elsewhere(api: Store) {`,
       `  return api.find({ where: 1 });`,
+      `}`,
+    ].join("\n");
+    const { output, rewritten, unrewritable } = run(source);
+    expect(output).toBe(source);
+    expect(rewritten).toEqual([]);
+    expect(unrewritable.map(site => site.line)).toEqual([2, 4]);
+    expect(unrewritable[0]?.reason).toContain("also names something else");
+  });
+
+  it("lists, rather than rewrites, calls on a service name that also names something else in the file", () => {
+    const source = [
+      `const { media } = ctx.services;`,
+      `await media.findById(id, {});`,
+      `function elsewhere(media: Library) {`,
+      `  return media.findById(id);`,
       `}`,
     ].join("\n");
     const { output, rewritten, unrewritable } = run(source);
