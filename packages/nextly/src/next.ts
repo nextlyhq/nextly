@@ -126,6 +126,9 @@ export const nextlyHtmlLimitedBots: RegExp = new RegExp(
   "i"
 );
 
+/** A path separator as a request may spell it: `/` or `%2F`. */
+const SENT_SLASH = `(?:\\/|%2[fF])`;
+
 /** Options for {@link nextlyUploadHeaders}. */
 export interface NextlyUploadHeadersOptions {
   /**
@@ -165,11 +168,15 @@ export interface NextlyHeaderRule {
 export function nextlyUploadHeaders(
   options: NextlyUploadHeadersOptions = {}
 ): NextlyHeaderRule[] {
-  const base = `/${(options.publicPath ?? "/uploads").replace(/^\/+|\/+$/g, "")}`;
+  const folder = (options.publicPath ?? "/uploads")
+    .split("/")
+    .filter(Boolean)
+    .map(segment => asSent(segment, false))
+    .join(SENT_SLASH);
   const svg = getSvgSecurityHeaders();
   return [
     {
-      source: `${base}/:path*`,
+      source: `/:nextlyUpload(${folder}${SENT_SLASH}.+)`,
       headers: [
         { key: "X-Content-Type-Options", value: svg["X-Content-Type-Options"] },
       ],
@@ -177,10 +184,44 @@ export function nextlyUploadHeaders(
     {
       // A name ending in `.svg` in any case, as an upload's type is read
       // from its name case-insensitively, at any depth below the folder.
-      source: `${base}/:path(.*\\.[sS][vV][gG])`,
+      source: `/:nextlyUpload(${folder}${SENT_SLASH}.*${asSent(".svg", true)})`,
       headers: Object.entries(svg).map(([key, value]) => ({ key, value })),
     },
   ];
+}
+
+/**
+ * A pattern for `text` as a request may spell it in an address: each
+ * character as itself or percent-encoded, in either hex case, and each
+ * letter in either case when `anyCase`.
+ *
+ * Next.js matches a header rule against the address as sent, but finds a
+ * static file by the address decoded, so `/uploads/icon.%73vg` is served
+ * `icon.svg`. A rule matching only the plain spelling would leave that
+ * request without the file's headers.
+ */
+function asSent(text: string, anyCase: boolean): string {
+  return [...text]
+    .map(char => {
+      const spellings = anyCase
+        ? [...new Set([char.toLowerCase(), char.toUpperCase()])]
+        : [char];
+      const alternatives = spellings.flatMap(spelling => [
+        spelling.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+        `%${hexAnyCase(spelling.charCodeAt(0))}`,
+      ]);
+      return `(?:${alternatives.join("|")})`;
+    })
+    .join("");
+}
+
+/** A byte's two hex digits, each letter in either case. */
+function hexAnyCase(code: number): string {
+  return [...code.toString(16).padStart(2, "0")]
+    .map(digit =>
+      /[a-f]/.test(digit) ? `[${digit}${digit.toUpperCase()}]` : digit
+    )
+    .join("");
 }
 
 /**

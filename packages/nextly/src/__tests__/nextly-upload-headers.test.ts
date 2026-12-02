@@ -6,7 +6,8 @@
  * image gets no sandbox, which would stop a browser's viewer showing it.
  */
 import { getPathMatch } from "next/dist/shared/lib/router/utils/path-match.js";
-import { afterEach, describe, expect, it } from "vitest";
+import { checkCustomRoutes } from "next/dist/lib/load-custom-routes.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { nextlyUploadHeaders, withNextly } from "../next";
 import { SVG_CSP_HEADER } from "../storage/svg-security";
@@ -73,12 +74,64 @@ describe("nextlyUploadHeaders", () => {
     }
   });
 
+  it("sends the same for an address that spells the folder or the extension percent-encoded", () => {
+    // Next.js matches header rules against the address as sent, but finds
+    // the static file by its decoded form, so `icon.%73vg` is `icon.svg`.
+    for (const path of [
+      "/uploads/icon.%73vg",
+      "/uploads/icon%2esvg",
+      "/uploads/icon%2Esvg",
+      "/uploads/icon.%53%56%47",
+      "/uploads/icon.s%76%67",
+      "/%75ploads/2026/12/icon.svg",
+      "/upload%73/icon.svg",
+      "/uploads%2Ficon.svg",
+      "/uploads%2f2026%2F12%2ficon.svg",
+    ]) {
+      expect(sentFor(nextlyUploadHeaders(), path)).toEqual({
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": SVG_CSP_HEADER,
+      });
+    }
+    expect(sentFor(nextlyUploadHeaders(), "/%75ploads/sheet.%70df")).toEqual({
+      "X-Content-Type-Options": "nosniff",
+    });
+  });
+
+  it("is a set of rules Next.js accepts", () => {
+    // Next.js refuses a config whose header source it cannot compile, at
+    // start: checked with its own validator, which exits on a bad rule.
+    const exit = vi.spyOn(process, "exit").mockImplementation(code => {
+      throw new Error(`process.exit(${String(code)})`);
+    });
+    try {
+      for (const publicPath of [
+        undefined,
+        "/media",
+        "/files/uploads",
+        "/site-media",
+      ]) {
+        expect(() =>
+          checkCustomRoutes(nextlyUploadHeaders({ publicPath }), "header")
+        ).not.toThrow();
+      }
+    } finally {
+      exit.mockRestore();
+    }
+  });
+
   it("follows a local storage folder served at another address", () => {
     const rules = nextlyUploadHeaders({ publicPath: "/media/" });
     expect(sentFor(rules, "/media/a.svg")["Content-Security-Policy"]).toBe(
       SVG_CSP_HEADER
     );
     expect(sentFor(rules, "/uploads/a.svg")).toEqual({});
+
+    const nested = nextlyUploadHeaders({ publicPath: "/site-media/files" });
+    expect(
+      sentFor(nested, "/site-media/files/a.svg")["Content-Security-Policy"]
+    ).toBe(SVG_CSP_HEADER);
+    expect(sentFor(nested, "/site-media/a.svg")).toEqual({});
   });
 });
 
