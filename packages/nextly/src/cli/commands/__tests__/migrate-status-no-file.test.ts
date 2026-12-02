@@ -7,8 +7,19 @@
  * did not make and a deploy check reads "nothing applied" from a database that was never there.
  * The run against a database that is there is the control: it shows the command reaches the open,
  * so the missing file is not left alone merely because the command stopped before it.
+ *
+ * On a database a migrate left in WAL mode, SQLite's own reader files (`-wal`, `-shm`) may appear
+ * beside it, as they do for any reader; nothing else may. The database file stays byte for byte
+ * what it was, and the WAL file holds no frame, so the database's content is unchanged.
  */
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -101,6 +112,36 @@ describe("migrate:status over a SQLite path", () => {
 
     expect(ran.code).toBeUndefined();
     expect(ran.said).toContain("SQLite");
+  });
+
+  it("a database in WAL mode keeps its content, with only SQLite's reader files beside it", async () => {
+    const path = join(dir, "wal.db");
+    // As `nextly migrate` leaves one: WAL mode is kept in the file, and the last connection to
+    // close folds the WAL back in and removes the two files beside it.
+    const db = new Database(path);
+    db.pragma("journal_mode = WAL");
+    db.exec("CREATE TABLE kept (id INTEGER PRIMARY KEY)");
+    db.exec("INSERT INTO kept (id) VALUES (1)");
+    db.close();
+    const beside = () =>
+      readdirSync(dir)
+        .filter(name => name.startsWith("wal.db"))
+        .sort();
+    expect(beside()).toEqual(["wal.db"]);
+    const before = readFileSync(path);
+
+    const ran = await status(path);
+
+    expect(ran.code).toBeUndefined();
+    expect(ran.said).toContain("SQLite");
+    // Only SQLite's own reader files may have appeared.
+    expect(
+      beside().filter(name => !["wal.db-wal", "wal.db-shm"].includes(name))
+    ).toEqual(["wal.db"]);
+    expect(readFileSync(path).equals(before)).toBe(true);
+    // A WAL file past its 32-byte header holds frames: a write not yet folded into the database.
+    const wal = join(dir, "wal.db-wal");
+    if (existsSync(wal)) expect(statSync(wal).size).toBeLessThanOrEqual(32);
   });
 
   it("a SQLite path that does not exist still does not", async () => {
