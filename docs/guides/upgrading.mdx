@@ -27,6 +27,24 @@ as the system.
   delete is refused unless an access rule for it answers `true`.
 - A plugin service call that passes no `as` is judged the same way. `as: "system"` asks for the
   plugin to act as itself.
+- `ctx.services.users`, the media reads (`findById`, `listMedia`, the folder reads, `copyOf`,
+  `copiesOf` and `isInUse`) and the history reads (`ctx.services.versions.list`, `get`,
+  `getAutosave` and `pendingEditRows`) now take the same options, where some took a request
+  context. A call that passed an empty context (`{}`) or none ran as the system, and is now a
+  signed-out visitor's: a user call or a history read is refused, and a media read sees what
+  visitors may see.
+
+  ```ts
+  // Before: ran as the system
+  await ctx.services.users.findById(id, {});
+  // After: the plugin acting as itself
+  await ctx.services.users.findById(id, { as: "system" });
+  ```
+
+  A call made as a person is judged as REST judges them, and a person's own account needs only to
+  be named, as on `/api/me`: `findById`, `hasPassword`, `updateProfile` and `changePassword` on
+  their own id. `authenticate` is answered as REST's sign-in answers it, whoever the call names.
+  `ctx.services.email` is unchanged.
 
 Code that needs to skip the rules says so: `overrideAccess: true` on a Direct API call,
 `as: "system"` on a plugin service call. A seed script, a background job, or a read of settings
@@ -43,8 +61,8 @@ The first run changes nothing and lists the calls it would rewrite. The second r
 lists the calls it found but could not rewrite safely. Change those by hand:
 
 - a method chosen at run time, or arguments spread into the call;
-- plugin service options held in a variable, or naming a `user` with no `as`, and
-  `ctx.services.versions` calls;
+- plugin service options held in a variable, or naming a `user` with no `as`, a media read that
+  passes none of its arguments (`listMedia()`), and `ctx.services.versions` calls;
 - a call on `requireNextly(config)`'s instance, or on `new Nextly(options)` whose options are a
   variable, whose default the codemod cannot see;
 - a call on a name declared as `Nextly`, or a Direct API method called on what a function of your

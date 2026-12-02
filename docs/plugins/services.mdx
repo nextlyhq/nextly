@@ -158,6 +158,15 @@ its methods.
 background work) and `plugins` (services other plugins contribute). The
 service types are `@experimental` and exported from `@nextlyhq/plugin-sdk`.
 
+Calls to `users`, the media reads and the history reads (`versions.list`, `get`,
+`getAutosave` and `pendingEditRows`) take the same options as `collections`, last,
+and are checked the same way. With none, a call is a signed-out visitor's: a user
+call or a history read is refused, and a media read sees what visitors may.
+`{ as: "system" }` is your plugin acting as itself; `{ user }` is judged as REST
+judges that person, and a person's own account needs only to be named, as on
+`/api/me`. `authenticate` is answered as REST's sign-in answers it, and `email`
+takes no options.
+
 ## Querying
 
 `listEntries` takes a `QueryOptions`:
@@ -951,7 +960,9 @@ export async function srcsetOf(
 ): Promise<string> {
   const wanted = MEDIA_COPY_WIDTHS.filter(width => width <= shown * 2);
   const copies = await Promise.all(
-    wanted.map(width => ctx.services.media.copyOf({ id: mediaId }, width))
+    wanted.map(width =>
+      ctx.services.media.copyOf({ id: mediaId }, width, { as: "system" })
+    )
   );
   return copies
     .flatMap(copy => (copy === null ? [] : [`${copy.url} ${copy.width}w`]))
@@ -968,7 +979,7 @@ It answers `true` whenever that cannot be known yet: before `nextly migrate` has
 ```ts
 for (const mediaId of fileIdsOfDeletedRecord) {
   if (await stillReferencedByMyRecords(mediaId)) continue;
-  if (await ctx.services.media.isInUse(mediaId)) continue;
-  await ctx.services.media.delete(mediaId);
+  if (await ctx.services.media.isInUse(mediaId, { as: "system" })) continue;
+  await ctx.services.media.delete(mediaId, { as: "system" });
 }
 ```
