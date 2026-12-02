@@ -17,7 +17,9 @@
  */
 import type { FocusEvent, JSX, ReactNode, RefObject } from "react";
 import {
+  createContext,
   useCallback,
+  useContext,
   useEffect,
   useId,
   useMemo,
@@ -25,6 +27,9 @@ import {
   useState,
 } from "react";
 
+import { ALWAYS_AT_WIDTHS } from "@admin/components/features/entries/EntryForm/FieldRow";
+import { useInTopBar } from "@admin/components/layout/header/TopBarPlaces";
+import { Button } from "@admin/components/ui";
 import { usePersistedStringSet } from "@admin/hooks/usePersistedState";
 import type { BuilderFieldError } from "@admin/lib/builder/field-validators";
 import {
@@ -40,6 +45,7 @@ import {
   type OutlineNode,
   type VisibleRow,
 } from "@admin/lib/builder/outline/outline-model";
+import { cn } from "@admin/lib/utils";
 
 import type { BuilderKind } from "../builder-config";
 import { EmptyState } from "../builder-field-list/EmptyState";
@@ -305,8 +311,10 @@ export function Outline({
     />
   );
 
-  return (
-    <div className="space-y-4 p-4">
+  const roomBeside = useContext(PreviewBesideContext);
+  const place = previewPlace(view.preview, roomBeside);
+  const list = (
+    <div className="min-w-0 flex-1 space-y-4 p-4">
       <SystemFieldsContainer systemFields={systemFields} />
       <OutlineToolbar
         query={view.query}
@@ -339,8 +347,9 @@ export function Outline({
       )}
       <OutlineBody
         kind={kind}
-        preview={view.preview}
+        preview={place === "in-place"}
         renderPreview={renderPreview}
+        onLeavePreview={() => view.setPreview(false)}
         empty={nodes.length === 0}
         noMatch={finding && rows.length === 0 ? view.query.trim() : null}
         readOnly={readOnly || endAdd === null}
@@ -360,7 +369,72 @@ export function Outline({
       </div>
     </div>
   );
+  // One root whether or not the preview sits beside the list, so switching
+  // it on, or a resize that moves it, never rebuilds the list (its focus, its
+  // search, its rows). The column sits from under the toolbar to the window's
+  // bottom edge, as the docked drawer does, and scrolls on its own.
+  return (
+    <div className="flex items-start">
+      {list}
+      {place === "beside" ? (
+        <PreviewColumn renderPreview={renderPreview} />
+      ) : null}
+    </div>
+  );
 }
+
+/**
+ * Where the form preview is drawn: nowhere while it is off; beside the list
+ * when the window has room for both; otherwise in the list's place.
+ */
+function previewPlace(
+  on: boolean,
+  roomBeside: boolean
+): "off" | "beside" | "in-place" {
+  if (!on) return "off";
+  return roomBeside ? "beside" : "in-place";
+}
+
+/**
+ * The preview as a column beside the list, as wide as the board draws it. It
+ * sits from under the toolbar to the window's bottom edge, as the docked
+ * drawer does, scrolls on its own, and keeps the form's fields at their widths
+ * rather than stacking them in its narrow width.
+ */
+function PreviewColumn({
+  renderPreview,
+}: {
+  renderPreview: () => ReactNode;
+}): JSX.Element {
+  // Where the toolbar sits decides where a sticky column starts.
+  const toolbarInShellBar = useInTopBar();
+  return (
+    <section
+      aria-label="What editors see"
+      {...ALWAYS_AT_WIDTHS}
+      className={cn(
+        "shrink-0 overflow-y-auto border-l border-border p-4",
+        toolbarInShellBar
+          ? "sticky top-0 h-[var(--editor-scrollport,calc(100vh-var(--admin-bar-height)))]"
+          : "sticky top-16 h-[calc(100vh-4rem)]"
+      )}
+      style={{ width: PREVIEW_COLUMN_PX }}
+    >
+      {renderPreview()}
+    </section>
+  );
+}
+
+/**
+ * Whether the window has room to show the form preview as a column beside the
+ * list (`PREVIEW_COLUMN_PX` wide), as the Builder's layout measures it; without
+ * it, the preview takes the list's place, with a way back. Read by the outline
+ * wherever it is drawn, so the layout need not hand it through every level.
+ */
+export const PreviewBesideContext = createContext(false);
+
+/** The preview column's width beside the list, as the board draws it. */
+export const PREVIEW_COLUMN_PX = 360;
 
 /**
  * What moving a field adds to the outline: why the place a drag is over is
@@ -406,6 +480,7 @@ function OutlineBody({
   kind,
   preview,
   renderPreview,
+  onLeavePreview,
   empty,
   noMatch,
   readOnly,
@@ -415,6 +490,8 @@ function OutlineBody({
   kind: BuilderKind;
   preview: boolean;
   renderPreview: () => ReactNode;
+  /** Leaves the preview for the list it took the place of. */
+  onLeavePreview: () => void;
   empty: boolean;
   /** What was looked for, when nothing matches it. */
   noMatch: string | null;
@@ -423,7 +500,21 @@ function OutlineBody({
   tree: ReactNode;
 }): JSX.Element {
   if (preview) {
-    return <section aria-label="What editors see">{renderPreview()}</section>;
+    // In the list's place, on a window without room for both: a way back to
+    // the fields leads it, as well as the toolbar's preview switch.
+    return (
+      <section aria-label="What editors see" className="space-y-3">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={onLeavePreview}
+        >
+          Back to the fields
+        </Button>
+        {renderPreview()}
+      </section>
+    );
   }
   if (empty) {
     return <EmptyState kind={kind} onAdd={onAddAtEnd} readOnly={readOnly} />;
