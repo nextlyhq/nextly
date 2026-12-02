@@ -199,26 +199,10 @@ has a **Placeholder** box and a **Start empty** switch under its choices; the Pl
 off while Start empty is off.
 
 An option of a `radio` list, or of a `select` with `allowMultiple` (drawn as checkboxes),
-can carry a `description`: a second line under its label, such as "Billed in 15-minute
-steps". In the builder, each such option has **+ Add description** under it. A one-choice
+can carry a `description`: a second line under its label, such as
+`{ label: "Pay by the hour", value: "hourly", description: "Billed in 15-minute steps" }`.
+In the builder, each such option has **+ Add description** under it. A one-choice
 dropdown's options show one line, so it offers none.
-
-```ts
-import { radio } from "@nextlyhq/plugin-form-builder";
-
-export const plan = radio({
-  name: "plan",
-  label: "Plan",
-  options: [
-    {
-      label: "Pay by the hour",
-      value: "hourly",
-      description: "Billed in 15-minute steps",
-    },
-    { label: "Fixed price", value: "fixed" },
-  ],
-});
-```
 
 ## Creating Forms
 
