@@ -97,7 +97,9 @@ async function pieceLinking(
 /** Opens Add documents on a release's page, narrowed to this test's stamp. */
 async function openPicker(page: Page, releaseId: string, stamp: string) {
   await gotoAdmin(page, `/releases/${releaseId}`);
-  await page.getByRole("button", { name: "Add documents" }).click();
+  // The Documents header's button: an empty release offers a second one in
+  // its empty state, below it.
+  await page.getByRole("button", { name: "Add documents" }).first().click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible();
   await dialog.getByLabel("Find a document").fill(stamp);
@@ -119,7 +121,9 @@ test("holds focus while open, gives it back on Escape, and passes axe", async ({
   const releaseId = await emptyRelease(page, `Picker a11y ${stamp}`);
   try {
     await gotoAdmin(page, `/releases/${releaseId}`);
-    const opener = page.getByRole("button", { name: "Add documents" });
+    // The Documents header's button: this release is empty, so its empty
+    // state offers a second Add documents below it.
+    const opener = page.getByRole("button", { name: "Add documents" }).first();
     await opener.click();
     const dialog = page.getByRole("dialog");
     await expect(dialog).toBeVisible();
@@ -179,9 +183,18 @@ test("opens as a sheet from the right with the release beside it, narrows by chi
     })
   );
   const second = published.id;
+  // An update says which version it changes, or is refused as unversioned.
+  const stored = await ok<{ _rev?: unknown; item?: { _rev?: unknown } }>(
+    await page.request.get(
+      `${API}/collections/posts/entries/${second}?status=all`
+    )
+  );
   await ok(
     await page.request.patch(`${API}/collections/posts/entries/${second}`, {
-      data: { excerpt: `Edited ${stamp}` },
+      data: {
+        excerpt: `Edited ${stamp}`,
+        _rev: stored.item?._rev ?? stored._rev,
+      },
     })
   );
   await author(page, `Release e2e author ${stamp}`);
