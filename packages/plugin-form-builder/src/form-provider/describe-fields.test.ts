@@ -82,8 +82,9 @@ describe("the plugin's field types, described", () => {
     // value, compiled as `^(?:pattern)$` with the `v` flag, so the stated
     // pattern must accept the same answers.
     const browserAccepts = (pattern: string, answer: string): boolean => {
-      const stated = describeField(field("text", { validation: { pattern } }))
-        ?.pattern;
+      const stated = describeField(
+        field("text", { validation: { pattern } })
+      )?.pattern;
       if (stated === undefined) return true;
       return new RegExp(`^(?:${stated})$`, "v").test(answer);
     };
@@ -169,5 +170,82 @@ describe("the plugin's field types, described", () => {
 
   it("describes no type another plugin added, which no plain control draws", () => {
     expect(describeField(field("signature"))).toBeUndefined();
+  });
+});
+
+describe("a field's default, and a dropdown's empty choice, described", () => {
+  const OPTIONS = [
+    { value: "north", label: "North" },
+    { value: "south", label: "South" },
+  ];
+
+  it("carries a choice field's default option as the author set it", () => {
+    expect(
+      describeField(
+        field("select", { options: OPTIONS, defaultValue: "south" })
+      )?.defaultValue
+    ).toBe("south");
+    expect(
+      describeField(field("radio", { options: OPTIONS, defaultValue: "north" }))
+        ?.defaultValue
+    ).toBe("north");
+    expect(
+      describeField(
+        field("select", {
+          options: OPTIONS,
+          allowMultiple: true,
+          defaultValue: ["north", "south"],
+        })
+      )?.defaultValue
+    ).toEqual(["north", "south"]);
+  });
+
+  it("carries every other field's default too, as the control takes it", () => {
+    expect(
+      describeField(field("text", { defaultValue: "Springfield" }))
+        ?.defaultValue
+    ).toBe("Springfield");
+    expect(
+      describeField(field("number", { defaultValue: 3 }))?.defaultValue
+    ).toBe("3");
+    expect(
+      describeField(field("checkbox", { defaultValue: true }))?.defaultValue
+    ).toBe(true);
+  });
+
+  it("carries no default for a consent box, a hidden field or a file", () => {
+    // Consent is given by the visitor, never ticked for them; a hidden
+    // field's value is read from the stored form when it is sent.
+    for (const type of ["consent", "hidden", "file"]) {
+      expect(
+        describeField(field(type, { defaultValue: true })),
+        type
+      ).not.toHaveProperty("defaultValue");
+    }
+  });
+
+  it("carries no default where none is set, or an empty one", () => {
+    expect(
+      describeField(field("select", { options: OPTIONS }))
+    ).not.toHaveProperty("defaultValue");
+    expect(
+      describeField(field("text", { defaultValue: "" }))
+    ).not.toHaveProperty("defaultValue");
+  });
+
+  it("carries a dropdown's placeholder, and says so only where it does not start empty", () => {
+    const placed = describeField(
+      field("select", { options: OPTIONS, placeholder: "Select a location" })
+    );
+    expect(placed?.placeholder).toBe("Select a location");
+    expect(placed).not.toHaveProperty("startEmpty");
+    expect(
+      describeField(field("select", { options: OPTIONS, startEmpty: false }))
+        ?.startEmpty
+    ).toBe(false);
+    // Only a single-choice dropdown has an empty first choice to leave out.
+    expect(
+      describeField(field("radio", { options: OPTIONS, startEmpty: false }))
+    ).not.toHaveProperty("startEmpty");
   });
 });

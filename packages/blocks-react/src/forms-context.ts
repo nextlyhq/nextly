@@ -86,7 +86,15 @@ export interface FormFieldDrawing {
   readonly required?: boolean;
   /** A line of help under the control. */
   readonly help?: string;
+  /** Example text in an empty control; a `select`'s empty first choice. */
   readonly placeholder?: string;
+  /**
+   * What the control starts with: an option's value, several for a group
+   * of checkboxes, `true` for a lone checkbox ticked, or a field's text.
+   */
+  readonly defaultValue?: string | readonly string[] | boolean;
+  /** `false` draws a `select` with no empty first choice. */
+  readonly startEmpty?: boolean;
   /** The choices of a `select`, `radio` or `checkbox` field. */
   readonly options?: readonly {
     readonly value: string;
