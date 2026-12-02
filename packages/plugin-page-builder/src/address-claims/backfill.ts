@@ -79,6 +79,13 @@ export interface BackfillDeps {
    * before each page, so a superseded pass stops writing.
    */
   readonly current?: () => boolean;
+  /**
+   * Tell the site's address record what the homepage `ids` hold now, on
+   * `tx`, as a save of it would: called where the pass changed the claims of
+   * a page holding the site's root, such as a language added since it was
+   * chosen, whose root the page takes here and not in a save.
+   */
+  readonly recheck?: (tx: Tx, ids: readonly string[]) => Promise<boolean>;
 }
 
 /** Which pages the walk reads. */
@@ -319,9 +326,14 @@ async function claimPage(deps: BackfillDeps, id: string): Promise<boolean> {
       if (wanted === null) return;
       // Reconciled even when it holds nothing now, so claims for an address
       // it is no longer served at are given up.
-      await reconcileHolder(deps.claims, tx, holder, wanted, other =>
-        Promise.resolve(`${other.collection} ${other.id}`)
+      const changed = await reconcileHolder(
+        deps.claims,
+        tx,
+        holder,
+        wanted,
+        other => Promise.resolve(`${other.collection} ${other.id}`)
       );
+      await recheckHomePage(deps, tx, holder, changed);
     });
     return true;
   } catch (error) {
@@ -334,6 +346,28 @@ async function claimPage(deps: BackfillDeps, id: string): Promise<boolean> {
     }
   }
   return waitForAddresses(deps, holder);
+}
+
+/**
+ * The homepage's claims changed in this pass (a language added since it was
+ * chosen gives it that language's root): the site's address record is told
+ * on the same transaction, as the homepage's choice tells it, so a sitemap
+ * that read the page before the pass, at its own address in that language,
+ * follows it to the root. Refused there, it is left as it was: nobody is
+ * saving the page now, and its next save or choice settles it.
+ */
+async function recheckHomePage(
+  deps: BackfillDeps,
+  tx: Tx,
+  holder: Holder,
+  changed: boolean
+): Promise<void> {
+  if (!changed || deps.recheck === undefined) return;
+  if ((await rootLocalesHeld(deps.claims, tx, holder)).length === 0) return;
+  if (await deps.recheck(tx, [holder.id])) return;
+  deps.warn("The homepage's address record was not updated for its root.", {
+    page: holder.id,
+  });
 }
 
 /**

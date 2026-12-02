@@ -677,6 +677,9 @@ export type { ExtensionSwitch } from "nextly";
  * one type at once, reading what they share once, for a reader such as a
  * sitemap. `typesWithoutAddress` lists the site's types that have none yet.
  *
+ * Intended to become stable: experimental until the SEO plugin ships on it,
+ * then changed only with a major version.
+ *
  * @experimental
  */
 export {
@@ -685,6 +688,22 @@ export {
   typesWithoutAddress,
 } from "nextly";
 export type { PublicAddress, PublicAddressType } from "nextly";
+
+/**
+ * Why a `publicAddress` cannot be the address of a type of `kind` with
+ * `fields`, as one sentence naming the fix, or null where it can (or where
+ * it is undefined): the rule a start judges every declaration by. A plugin
+ * that derives its collection's address from its host's options asks first,
+ * and leaves out an address the start would refuse rather than fail the
+ * start.
+ *
+ * Intended to become stable: experimental until the Page Builder ships on
+ * it, then changed only with a major version.
+ *
+ * @experimental
+ */
+export { publicAddressProblem } from "nextly";
+export type { PublicAddressKind } from "nextly";
 
 /**
  * The paths every robots.txt of a Nextly site keeps crawlers out of: the

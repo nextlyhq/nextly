@@ -45,6 +45,7 @@ import { addressWaitingRoute } from "../address-claims/waiting-report-route";
 import { mayBeTemplated } from "../collection-reach";
 import { ADDRESS_CLAIMS_SLUG } from "../collections/address-claims";
 import { PAGES_SLUG } from "../collections/pages";
+import { pagesAddressWarning } from "../collections/pages-address";
 import { TEMPLATES_SLUG } from "../collections/templates";
 import { entriesRoute } from "../entries-route";
 import { homePageRoutes } from "../home-page/route";
@@ -123,6 +124,10 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
       ctx.config.localization?.locales.map(locale => locale.code) ?? [],
       ctx.config.localization?.defaultLocale
     );
+  // A `pagePreviewPath` that can't be a public address leaves the pages
+  // undeclared (`pagesAddress`): said once a start, with what to use instead.
+  const addressWarning = pagesAddressWarning(opts.pagePreviewPath);
+  if (addressWarning !== null) ctx.logger.warn(addressWarning);
   state.pageClaimsInit += 1;
   state.pageClaimsBackfilled = false;
   const claimsInit = state.pageClaimsInit;
@@ -144,6 +149,24 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
       if (NextlyError.isNotFound(error)) return null;
       throw error;
     }
+  };
+  // What the pages `ids` hold now, told to the site's address record on
+  // `tx` as their saves would tell it, where the site's root moved between
+  // them without a save: answered with whether none was refused.
+  const recheckPages = async (
+    tx: Tx,
+    ids: readonly string[]
+  ): Promise<boolean> => {
+    const documents = [];
+    for (const id of ids) {
+      const document = await readPage(tx, id);
+      if (document !== null) {
+        documents.push({ collection: pagesSlug, id, document });
+      }
+    }
+    if (documents.length === 0) return true;
+    const { refused } = await ctx.publicAddresses.recheck(documents, tx);
+    return refused.length === 0;
   };
   // The Pages collection read on a write's transaction, for the walk a
   // save makes over every published page while the start-up pass runs,
@@ -220,6 +243,9 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
       withTransaction: work => ctx.services.collections.withTransaction(work),
       warn: (message, meta) => ctx.logger.warn(message, meta),
       current: () => claimsInit === state.pageClaimsInit,
+      // The homepage taking a language's root in the pass, told to the
+      // site's address record as its choice would tell it.
+      ...(def.siteHomePage === "code" ? {} : { recheck: recheckPages }),
     });
     // Only a pass that settled every page ends the saves' part in it: a
     // page it failed to read or claim is still unclaimed, so saves keep
@@ -654,18 +680,7 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
     describe: describeHolder,
     // The pages the root moved between, told to the site's address record
     // as their saves would tell it, on the choice's own transaction.
-    recheck: async (tx, ids) => {
-      const documents = [];
-      for (const id of ids) {
-        const document = await readPage(tx, id);
-        if (document !== null) {
-          documents.push({ collection: pagesSlug, id, document });
-        }
-      }
-      if (documents.length === 0) return true;
-      const { refused } = await ctx.publicAddresses.recheck(documents, tx);
-      return refused.length === 0;
-    },
+    recheck: recheckPages,
   };
   // The page chosen as the homepage is served at the site's root, so core
   // answers the root as its public address: its canonical link, what its

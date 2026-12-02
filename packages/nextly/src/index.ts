@@ -839,6 +839,13 @@ export {
   type PublicAddress,
   type PublicAddressType,
 } from "./domains/public-addresses/public-address";
+// Why a `publicAddress` cannot be a type's address, judged by the rule a
+// start judges it by, for a plugin that derives one from its host's options.
+// @experimental
+export {
+  declaredPublicAddressProblem as publicAddressProblem,
+  type PublicAddressKind,
+} from "./domains/public-addresses/public-address-template";
 
 // How each language's address is formed, by prefix or by domain, as the site
 // declares it: the address a path kept in one language is opened at.

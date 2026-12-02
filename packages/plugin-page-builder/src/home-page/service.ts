@@ -78,15 +78,10 @@ function rootsIn(locales: readonly string[]): ServedAddress[] {
  * The page holding the site's root in its default language, as last
  * committed, or null when no page is the home page.
  */
-export async function homePageId(deps: HomePageDeps): Promise<string | null> {
-  const root = servedAddress(deps.defaultLocale(), "/");
-  if (root === null) return null;
-  const held = await committedHolderAt(deps.claims, root);
-  return held !== null &&
-    held.kind === "address" &&
-    held.holder.collection === deps.pages
-    ? held.holder.id
-    : null;
+export function homePageId(deps: HomePageDeps): Promise<string | null> {
+  // The one reading of the root every surface shares: the admin's choice, a
+  // page's canonical link and the sitemap never disagree about the homepage.
+  return rootPageIn(deps.claims, deps.pages, deps.defaultLocale());
 }
 
 /** What a choice changed: the page now home, and the one before it. */

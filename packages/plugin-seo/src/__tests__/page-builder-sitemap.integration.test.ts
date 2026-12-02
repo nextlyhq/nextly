@@ -28,6 +28,7 @@ import {
 } from "nextly";
 import {
   createDynamicHandlers,
+  createNextlyProxy,
   createPublicContentRoute,
   type ContentEntry,
 } from "nextly/runtime";
@@ -39,6 +40,7 @@ import {
   recordedRows,
 } from "../address-record/__tests__/record-tables";
 import { seoPlugin } from "../plugin";
+import { REDIRECTS_SLUG } from "../redirects/collection";
 
 const SITE = "https://acme.example";
 
@@ -172,6 +174,36 @@ async function served(path: string, locale: string): Promise<string> {
   const address = await languageAddressOf(path, locale);
   if (address.status !== "resolved") throw new Error(`no address for ${path}`);
   return address.path;
+}
+
+/** Every redirect, as `locale|from` → `to`. */
+async function redirects(t: TestNextly): Promise<Record<string, string>> {
+  const { items } = await t.nextly.find({
+    collection: REDIRECTS_SLUG,
+    limit: 50,
+    overrideAccess: true,
+  } as never);
+  return Object.fromEntries(
+    (items as Record<string, unknown>[]).map(row => [
+      `${String(row.locale)}|${String(row.source)}`,
+      String(row.target),
+    ])
+  );
+}
+
+/** The site's Proxy, as an app wires it, on the Nextly the test started. */
+const proxy = createNextlyProxy({} as Parameters<typeof createNextlyProxy>[0], {
+  start: async () => undefined,
+  next: () => () => new Response(null),
+});
+
+/** Whether the site's Proxy serves `path`, or where it redirects it. */
+async function ask(path: string): Promise<string> {
+  const response = await proxy(new Request(`${SITE}${path}`));
+  const location = response?.headers.get("location");
+  return location === null || location === undefined
+    ? "served"
+    : `${response?.status} ${location}`;
 }
 
 describe.each(getConfiguredTestDialects())(
@@ -407,6 +439,36 @@ describe.each(getConfiguredTestDialects())(
       expect(locs).toEqual(
         expect.arrayContaining([`${SITE}/home`, `${SITE}/about`])
       );
+    });
+
+    it("leaves no redirect from a language's home root when the homepage is cleared", async () => {
+      const t = await boot(dialect, ["en", "de"]);
+      const home = await page(t, "Home", "home", "published", "en");
+      await t.nextly.update({
+        collection: "pages",
+        id: home,
+        data: {
+          title: "Startseite",
+          slug: "startseite",
+          status: "published",
+          _overwrite: true,
+        },
+        locale: "de",
+        overrideAccess: true,
+      } as never);
+      const homePage = homePageOf(t);
+      await homePage.choose(home);
+
+      // No homepage: the page is back at its own address, and the root is
+      // the site's own again, in each language, never sent to the page.
+      await homePage.choose(null);
+      const left = await redirects(t);
+      expect(
+        Object.keys(left).filter(at => at === "en|/" || at === "de|/")
+      ).toEqual([]);
+      expect(await ask(await served("/", "en"))).toBe("served");
+      expect(await ask(await served("/", "de"))).toBe("served");
+      expect(await ask(await served("/home", "en"))).toBe("served");
     });
   }
 );
