@@ -36,11 +36,12 @@ interface DynamicCollectionNavProps {
   /** Search query to filter collections */
   search?: string;
   /**
-   * The `admin.sidebarGroup` whose collections to list, or null (the
-   * default) for the collections that name no group. The Content panel draws
-   * one list per group, each under its sub-heading.
+   * The collections to list, by slug, in this order: the run of one Content
+   * menu heading, as the server arranges the menu. Absent lists the
+   * collections that name no group, in the sidebar's order, as the older
+   * sidebar draws them beside its group lists.
    */
-  group?: string | null;
+  slugs?: readonly string[];
   /**
    * Which collections removed from code to list: `kept` leaves them out (the
    * everyday lists), `only` lists them alone (the panel's Removed fold), and
@@ -60,13 +61,13 @@ function CollectionSkeleton() {
 /**
  * Dynamic Collection Navigation Component
  *
- * Lists the collections of one sidebar group (or of none) that match the
- * search, in the sidebar's order, each with its pin.
+ * Lists the collections of one Content menu heading (or every one) that match
+ * the search, each with its pin.
  */
 export function DynamicCollectionNav({
   isActive,
   search = "",
-  group = null,
+  slugs,
   removed: removedFilter,
 }: DynamicCollectionNavProps): React.JSX.Element | null {
   const { state } = useSidebar();
@@ -81,15 +82,19 @@ export function DynamicCollectionNav({
     togglePin,
   } = useSidebarCollectionList();
 
-  const collections = searchSidebarCollections(baseCollections, search).filter(
-    collection =>
-      removedFilter === "only"
-        ? // The Removed fold lists every removed collection, whatever group
-          // it named: it is one list of what is left to retire.
-          isRemovedFromCode(collection)
-        : collectionSidebarGroup(collection) === group &&
-          (removedFilter !== "kept" || !isRemovedFromCode(collection))
-  );
+  const matched = searchSidebarCollections(baseCollections, search);
+  // A heading's run, in the order the server arranged it; a slug the reader's
+  // list does not hold (not loaded yet, or not drawn by the admin) is skipped.
+  const listed =
+    slugs === undefined
+      ? matched.filter(c => collectionSidebarGroup(c) === null)
+      : slugs.flatMap(slug => matched.find(c => c.name === slug) ?? []);
+  const collections =
+    removedFilter === "only"
+      ? // The Removed fold lists every removed collection, whatever heading
+        // it is under: it is one list of what is left to retire.
+        matched.filter(isRemovedFromCode)
+      : listed.filter(c => removedFilter !== "kept" || !isRemovedFromCode(c));
 
   if (isLoading) {
     if (isCollapsed) return null;

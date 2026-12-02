@@ -88,7 +88,27 @@ export const fetchCollections = async (
 export interface ContentMenu {
   collections: ApiCollection[];
   singles: ApiSingle[];
+  /**
+   * The Content menu's headings over those types, in order, as the server
+   * arranges them for this reader: each content group, then the types that
+   * name none under Collections and then Singles, then each plugin placed in
+   * the menu. Each names its items by kind and slug.
+   */
+  groups: ContentMenuGroup[];
 }
+
+/** A collection or Single a Content menu heading lists. */
+export interface ContentMenuItem {
+  kind: "collection" | "single";
+  slug: string;
+}
+
+/** One heading of the Content menu, as the server answers it. */
+export type ContentMenuGroup =
+  | { kind: "group"; key: string; name: string; items: ContentMenuItem[] }
+  | { kind: "collections"; items: ContentMenuItem[] }
+  | { kind: "singles"; items: ContentMenuItem[] }
+  | { kind: "plugin"; plugin: string; items: ContentMenuItem[] };
 
 /** Reads the reader's content types (`GET /api/admin-meta/content-menu`). */
 export const fetchContentMenu = async (
@@ -98,10 +118,12 @@ export const fetchContentMenu = async (
     "/admin-meta/content-menu",
     { signal }
   );
-  // A kind the answer lacks lists nothing, rather than breaking the menu.
+  // A kind the answer lacks lists nothing, rather than breaking the menu;
+  // so do no headings, from a server that does not arrange them.
   return {
     collections: Array.isArray(answer.collections) ? answer.collections : [],
     singles: Array.isArray(answer.singles) ? answer.singles : [],
+    groups: Array.isArray(answer.groups) ? answer.groups : [],
   };
 };
 

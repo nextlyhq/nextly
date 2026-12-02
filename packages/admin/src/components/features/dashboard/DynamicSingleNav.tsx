@@ -52,6 +52,17 @@ interface DynamicSingleNavProps {
   isActive: (href?: string) => boolean;
   /** Search query to filter singles */
   search?: string;
+  /**
+   * The Singles to list, by slug, in this order: the run of one Content menu
+   * heading, as the server arranges the menu. Absent lists every Single the
+   * reader has, in the sidebar's order.
+   */
+  slugs?: readonly string[];
+  /**
+   * Whether each row says "Single" after its name, as the Content panel marks
+   * a Single among the collections it is listed with.
+   */
+  markKind?: boolean;
 }
 
 /**
@@ -66,6 +77,8 @@ interface DynamicSingleNavProps {
 export function DynamicSingleNav({
   isActive,
   search = "",
+  slugs,
+  markKind = false,
 }: DynamicSingleNavProps): React.JSX.Element | null {
   // The listed Singles, their pins and their search come from the hook and
   // helper the Content panel also reads, so its match count can't disagree.
@@ -80,7 +93,13 @@ export function DynamicSingleNav({
   const { state } = useSidebar();
   const isCollapsed = state === "collapsed";
 
-  const singles = searchSidebarSingles(baseSingles, search);
+  const matched = searchSidebarSingles(baseSingles, search);
+  // A heading's run, in the order the server arranged it; a slug the reader's
+  // list does not hold (not loaded yet) is skipped.
+  const singles =
+    slugs === undefined
+      ? matched
+      : slugs.flatMap(slug => matched.find(s => s.slug === slug) ?? []);
 
   if (isLoading) return null;
 
@@ -139,6 +158,18 @@ export function DynamicSingleNav({
                     {!isCollapsed && (
                       <span className="min-w-0 truncate">{displayName}</span>
                     )}
+                    {/* In words, so a Single is told from the collections
+                        beside it without its icon. The space keeps its name
+                        "Homepage Single" rather than one run-together word;
+                        the row is a flex row, so it draws no gap of its own. */}
+                    {!isCollapsed && markKind ? (
+                      <>
+                        {" "}
+                        <span className="shrink-0 text-xs text-muted-foreground">
+                          Single
+                        </span>
+                      </>
+                    ) : null}
                     {!isCollapsed && removed ? (
                       <RemovedFromCodeMark {...removed} />
                     ) : null}

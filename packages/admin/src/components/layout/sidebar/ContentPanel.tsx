@@ -1,23 +1,21 @@
 /**
- * The Content panel: collections under a Collections heading, then Singles
- * under a Singles heading, in one list under one search.
+ * The Content panel: the Content menu's headings as the server arranges them
+ * for the reader, in one list under one search (`ContentCollections`). Each
+ * of the site's groups holds its collections and Singles together; the types
+ * that name none sit under Collections and then Singles; a plugin placed in
+ * the menu has a folded group of its own.
  *
  * Each heading shows how many items it lists for the search, and folds; the
- * folds are remembered for the person (`lib/content-folds`). A kind the
- * reader may not read has no heading at all, so a reader of Singles alone
- * sees Singles alone. Collections that name an `admin.sidebarGroup` are listed
- * under a sub-heading of that group (`ContentCollections`).
+ * folds are remembered for the person (`lib/content-folds`). A heading holding
+ * nothing the reader may read is never answered, so it is never drawn.
  */
 import type { JSX } from "react";
 
-import { DynamicSingleNav } from "@admin/components/features/dashboard/DynamicSingleNav";
-import {
-  PluginMenuItems,
-  usePluginMatchCounts,
-} from "@admin/components/features/dashboard/PluginMenuItems";
+import { usePluginMatchCounts } from "@admin/components/features/dashboard/PluginMenuItems";
 import { SectionErrorFallback } from "@admin/components/shared/error-fallbacks/SectionErrorFallback";
 import { Link } from "@admin/components/ui/link";
 import { ROUTES } from "@admin/constants/routes";
+import { useContentMenuGroups } from "@admin/hooks/queries/useContentMenu";
 import { useWaitingScope } from "@admin/hooks/queries/useWaitingForMe";
 import {
   useSidebarCollectionList,
@@ -30,12 +28,10 @@ import {
 import { cn } from "@admin/lib/utils";
 
 import { ContentCollections } from "./ContentCollections";
-import { ContentFold } from "./ContentFold";
 import { useContentFolds } from "./lib/content-folds";
 import { contentPanelView } from "./lib/content-rail";
+import { PanelGhostRows } from "./RailColumn";
 import { SidebarSearch } from "./SidebarSearch";
-
-import { SidebarMenu } from "./index";
 
 /**
  * What the panel says when its lists' read failed. The collections and Singles are one read: if
@@ -79,6 +75,7 @@ export function ContentPanel({
   // Singles are listed beside collections, so their pages are walked
   // whenever the reader may read any.
   const singles = useSidebarSingleList({ enabled: hasSingles });
+  const groups = useContentMenuGroups();
   const folds = useContentFolds();
   // The panel leads with "Waiting for my review" where anything can ever wait for the reader's
   // review: any stage, of any collection or Single, whose next step they may take.
@@ -91,15 +88,14 @@ export function ContentPanel({
     collections.items,
     search
   );
+  const matchedSingles = searchSidebarSingles(singles.items, search);
   const pluginMatches = usePluginMatchCounts(search);
   const pluginTotals = usePluginMatchCounts("");
   const matches = {
     collections: matchedCollections.length + pluginMatches.collections,
-    singles:
-      searchSidebarSingles(singles.items, search).length +
-      pluginMatches.singles,
+    singles: matchedSingles.length + pluginMatches.singles,
   };
-  const { shows, nothingMatches } = contentPanelView({
+  const { nothingMatches } = contentPanelView({
     search,
     available: { collections: hasCollections, singles: hasSingles },
     totals: {
@@ -139,47 +135,26 @@ export function ContentPanel({
             Waiting for my review
           </Link>
         ) : null}
-        {shows.collections ? (
-          <ContentFold
-            foldKey="collections"
-            label="Collections"
-            // Drawn once every page has arrived, as the empty-search line
-            // waits: a count of a list still arriving would change under the
-            // reader.
-            count={collections.isComplete ? matches.collections : null}
-            level="heading"
+        {groups.isPending && !groups.isError ? (
+          // Neutral rows where the headings will be, while the arrangement
+          // is on its way.
+          <PanelGhostRows />
+        ) : (
+          <ContentCollections
+            groups={groups.data ?? []}
+            matched={{
+              collections: matchedCollections,
+              singles: matchedSingles,
+              plugin: pluginMatches,
+            }}
+            // Complete, not merely loaded: counts are drawn only once every
+            // page has arrived.
+            complete={collections.isComplete && singles.isComplete}
+            search={search}
+            isActive={isActive}
             folds={folds}
-          >
-            <ContentCollections
-              matched={matchedCollections}
-              pluginMatches={pluginMatches.collections}
-              loading={collections.isLoading}
-              search={search}
-              isActive={isActive}
-              folds={folds}
-            />
-          </ContentFold>
-        ) : null}
-        {shows.singles ? (
-          <ContentFold
-            foldKey="singles"
-            label="Singles"
-            count={singles.isComplete ? matches.singles : null}
-            level="heading"
-            folds={folds}
-          >
-            <SidebarMenu>
-              <DynamicSingleNav isActive={isActive} search={search} />
-              {/* The plugin menu items placed in Singles, as the narrow
-                  sidebar lists them under Singles. */}
-              <PluginMenuItems
-                isActive={isActive}
-                section="singles"
-                search={search}
-              />
-            </SidebarMenu>
-          </ContentFold>
-        ) : null}
+          />
+        )}
       </nav>
 
       {/* Always in the document, so the line is announced as it appears. */}
