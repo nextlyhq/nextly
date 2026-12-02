@@ -79,6 +79,18 @@ export interface FeedOption {
    * it is made from.
    */
   everyPage?: boolean;
+  /**
+   * What each item's guid is, which feed readers know an item by:
+   *
+   * - `"stable"`, the default: the site's origin and the item's id
+   *   (`https://example.com#posts:<id>`), not a permalink, so an item keeps
+   *   it when its address changes.
+   * - `"link"`: the item's canonical address, marked a permalink, as many
+   *   feeds write it. For a site moving from a feed of its own that did, so
+   *   readers know the items they have already shown; an item whose address
+   *   changes is then a new one to them.
+   */
+  guid?: "link" | "stable";
 }
 
 /** A feed as the plugin serves it: its options checked and its defaults filled. */
@@ -95,6 +107,7 @@ export interface CheckedFeed {
   code: readonly FeedSource[];
   limit: number;
   everyPage: boolean;
+  guid: "link" | "stable";
 }
 
 /** How many items a feed holds where its options say nothing. */
@@ -147,6 +160,7 @@ const feedSchema = z.object({
     .min(1, "must name at least one source"),
   limit: z.number().int().min(FEED_ITEMS.least).max(FEED_ITEMS.most).optional(),
   everyPage: z.boolean().optional(),
+  guid: z.enum(["link", "stable"], 'must be "link" or "stable"').optional(),
 });
 
 /** The folder a feed's address is in: `/blog` for `/blog/feed.xml`, `/` for `/feed.xml`. */
@@ -195,6 +209,9 @@ function filledFeed(
     code,
     limit: feed.limit ?? DEFAULT_FEED_ITEMS,
     everyPage: feed.everyPage ?? feed.path === "/feed.xml",
+    // Stable ids unless the feed asks for addresses, so a feed whose options
+    // say nothing writes the guids it always has.
+    guid: feed.guid ?? "stable",
   };
 }
 

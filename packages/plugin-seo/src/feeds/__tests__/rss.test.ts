@@ -112,6 +112,34 @@ describe("an RSS 2.0 feed", () => {
     );
   });
 
+  it("writes a guid that is the item's address as a permalink, and every other one as not", () => {
+    const xml = rssFeed({
+      ...channel,
+      items: [
+        {
+          title: "Moved here",
+          link: "https://acme.example/blog/moved?a=1&b=2",
+          guid: "https://acme.example/blog/moved?a=1&b=2",
+          permaLink: true,
+          published: new Date("2026-11-27T09:00:00Z"),
+        },
+        ...channel.items,
+      ],
+    });
+    expect(xml).toContain(
+      '<guid isPermaLink="true">https://acme.example/blog/moved?a=1&amp;b=2</guid>'
+    );
+    // The items with no such mark keep the guids they had.
+    expect(xml.match(/<guid isPermaLink="false">[^<]*<\/guid>/g)).toEqual([
+      '<guid isPermaLink="false">https://acme.example#posts:2</guid>',
+      '<guid isPermaLink="false">https://acme.example#posts:1</guid>',
+    ]);
+    expect(texts(xml, "guid")[0]).toBe(
+      "https://acme.example/blog/moved?a=1&b=2"
+    );
+    expect(rssProblems(xml, SELF)).toEqual([]);
+  });
+
   it("gives an empty channel its title as the description RSS requires, and no build date", () => {
     const xml = rssFeed({
       ...channel,
