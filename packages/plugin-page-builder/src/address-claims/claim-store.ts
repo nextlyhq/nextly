@@ -1020,12 +1020,72 @@ function staleClaimsOf(
     ...desired.spaces.map(at => storedKey(claimKey("space", at))),
   ]);
   return {
-    release: held.filter(row => row.kind !== "waiting" && !wanted.has(row.key)),
+    // The site's root (`/`) is never given up by reconciling: no slug and no
+    // template address names it, so what a document's own fields say it
+    // holds never includes it. The home page holds it because the site chose
+    // it (`home-page/service`), and only that choice, or the page's delete,
+    // gives it up, whatever the page's saves leave it holding otherwise.
+    release: held.filter(
+      row => row.kind !== "waiting" && !wanted.has(row.key) && !isRootClaim(row)
+    ),
     waits: staleWaitsOf(
       held.filter(row => row.kind === "waiting"),
       desired
     ),
   };
+}
+
+/** Whether `address` is the site's root, `/`, in its language. */
+export function isRootAddress(address: ServedAddress | null): boolean {
+  return address !== null && address.segments.length === 0;
+}
+
+/** Whether `row` is a claim on the site's root: the home page's. */
+export function isRootClaim(row: ClaimRow): boolean {
+  return row.kind === "address" && isRootAddress(row.address);
+}
+
+/**
+ * The languages `holder` holds the site's root in, as `tx` sees them: none
+ * for every page but the home page.
+ */
+export async function rootLocalesHeld(
+  claims: Claims,
+  tx: Tx,
+  holder: Holder
+): Promise<string[]> {
+  return rootLocalesOf(await heldBy(claims, tx, holder));
+}
+
+/**
+ * Who holds the site's root in any of the languages `roots` name, each once,
+ * as `tx` sees the store, read under a share lock so a choice of home page
+ * reads the latest commit before it moves the root.
+ */
+export async function rootHolders(
+  claims: Claims,
+  tx: Tx,
+  roots: readonly ServedAddress[]
+): Promise<Holder[]> {
+  const rows = await keyed(
+    claims,
+    tx,
+    roots.map(root => claimKey("address", root))
+  );
+  const holders = new Map<string, Holder>();
+  for (const row of rows) {
+    if (isRootClaim(row) && row.holder !== null) {
+      holders.set(holderName(row.holder), row.holder);
+    }
+  }
+  return [...holders.values()];
+}
+
+/** The languages the root claims among `rows` are held in. */
+export function rootLocalesOf(rows: readonly ClaimRow[]): string[] {
+  return rows.flatMap(row =>
+    isRootClaim(row) && row.address !== null ? [row.address.locale] : []
+  );
 }
 
 /** Whether `row` is one of `holder`'s addresses, spaces or waits. */
@@ -1288,23 +1348,60 @@ export async function committedHolderAt(
   claims: Claims,
   address: ServedAddress
 ): Promise<AddressHolding | null> {
+  // The one reading of an address, with whether its holder is the homepage
+  // left off for a caller that does not ask.
+  const held = await committedHolderAtWithHome(claims, address);
+  return held === null ? null : { holder: held.holder, kind: held.kind };
+}
+
+/**
+ * Who holds `address` (the document claiming it, else the paginated list
+ * whose later pages it is one of, else null), and whether it is the
+ * homepage: the document holding the site's root in the address's language
+ * too. Asked in the same read as the address itself, so a route
+ * learns that a page's own address redirects to the root at no cost of a
+ * second read.
+ */
+export async function committedHolderAtWithHome(
+  claims: Claims,
+  address: ServedAddress
+): Promise<(AddressHolding & { readonly home: boolean }) | null> {
   const space = spaceHolding(address);
   const own = storedKey(claimKey("address", address));
   const list = space === null ? null : storedKey(claimKey("space", space));
+  const root = servedAddress(address.locale, "/");
+  const rootKey =
+    root === null || isRootAddress(address)
+      ? null
+      : storedKey(claimKey("address", root));
+  const keys = [
+    own,
+    ...(list === null ? [] : [list]),
+    ...(rootKey === null ? [] : [rootKey]),
+  ];
   const { rows } = await committedClaims(
     claims,
-    { claimKey: { in: list === null ? [own] : [own, list] } },
-    { limit: 2 }
+    { claimKey: { in: keys } },
+    { limit: keys.length }
   );
-  // Matched again exactly, as every read here is: the database's comparison
-  // of the key column is not trusted to be exact on every dialect.
   const at = rows.find(row => row.key === own && row.kind === "address");
-  if (at?.holder) return { holder: at.holder, kind: "address" };
+  const homeHolder =
+    rootKey === null
+      ? null
+      : (rows.find(row => row.key === rootKey && row.kind === "address")
+          ?.holder ?? null);
+  if (at?.holder) {
+    return {
+      holder: at.holder,
+      kind: "address",
+      home: homeHolder !== null && sameHolder(homeHolder, at.holder),
+    };
+  }
   const over =
     list === null
       ? undefined
       : rows.find(row => row.key === list && row.kind === "space");
-  if (over?.holder) return { holder: over.holder, kind: "space" };
+  if (over?.holder) return { holder: over.holder, kind: "space", home: false };
   return null;
 }
 

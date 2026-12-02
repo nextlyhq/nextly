@@ -207,6 +207,13 @@ export interface DocumentActionBindingsInput {
    */
   actionOverrides?: DocumentActionOverrides;
   /**
+   * The question Unpublish asks, in a plugin's words for this document, in
+   * place of the admin's own; absent, the admin asks its own.
+   */
+  unpublishQuestion?:
+    | { readonly title: string; readonly text: string }
+    | undefined;
+  /**
    * The form's current values, unsaved edits included, which a contributed
    * action is told when it is chosen.
    */
