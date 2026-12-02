@@ -521,9 +521,12 @@ export function BuilderFieldSettings({
               <p className="text-xs text-muted-foreground">
                 Each change is kept as you make it.
               </p>
-              <Button type="button" variant="outline" onClick={onClose}>
-                Close
-              </Button>
+              {/* A phone's sheet closes by its back control, above. */}
+              {opensAs === "over" && (
+                <Button type="button" variant="outline" onClick={onClose}>
+                  Close
+                </Button>
+              )}
             </SheetFooter>
           </SheetContent>
         </Sheet>

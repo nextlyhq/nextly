@@ -222,6 +222,14 @@ type TabsListOwnProps = TabsListBaseProps &
     fit?: TabsListFit;
   };
 
+/**
+ * A fitting row's layout: a fixed gap and a small inset in place of each
+ * trigger's own wide padding, so five settings tabs need about 370px rather
+ * than 500, and a rail as wide as the row.
+ */
+const FIT_LIST =
+  "w-max min-w-full justify-start gap-4 [&>[data-slot=tabs-trigger]]:px-0.5";
+
 /** What a fitting `TabsList` needs for its narrow menu (`fit`). */
 interface TabsListFit {
   /** The open tab's value, as given to `Tabs`. */
@@ -251,7 +259,9 @@ const TabsList: ForwardRefExoticComponent<
         <FittingTabsList
           ref={ref}
           fit={fit}
-          className={cn(tabsListVariants({ variant }), className)}
+          // The variant, then the fitting row's layout, then the caller's, so
+          // layout a caller chooses still wins over the fitting defaults.
+          className={cn(tabsListVariants({ variant }), FIT_LIST, className)}
           {...props}
         />
       );
@@ -436,9 +446,6 @@ const FittingTabsList = forwardRef<
         data-slot="tabs-list"
         className={cn(
           className,
-          // A fixed gap and a small inset in place of each trigger's own wide
-          // padding: five settings tabs need about 370px this way, not 500.
-          "w-max min-w-full justify-start gap-4 [&>[data-slot=tabs-trigger]]:px-0.5",
           overflows && "invisible absolute inset-x-0 top-0"
         )}
         {...props}
@@ -448,7 +455,7 @@ const FittingTabsList = forwardRef<
       {overflows && (
         <div
           data-slot="tabs-list-menu"
-          className={cn(className, "flex w-full justify-start")}
+          className={cn(className, "flex w-full")}
         >
           <DropdownMenu>
             <DropdownMenuTrigger className="relative -mb-0.5 inline-flex items-center gap-1 self-stretch border-b-2 border-b-primary px-0.5 text-sm font-medium text-foreground cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">

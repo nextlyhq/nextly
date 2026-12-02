@@ -395,12 +395,14 @@ function BesideSettings({
 }): JSX.Element {
   if (panel === null) return list;
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_minmax(20rem,26rem)] items-start gap-4">
+    // Side by side from 1024px; on a narrower window the settings stack under
+    // the list, so a phone never squeezes the list beside a 20rem column.
+    <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(20rem,26rem)]">
       {list}
       <aside
         id={DOCKED_PANEL_ID}
         aria-label="Field settings"
-        className="sticky top-4 flex max-h-[calc(100vh-8rem)] flex-col overflow-hidden rounded-md border border-border bg-card"
+        className="flex flex-col overflow-hidden rounded-md border border-border bg-card lg:sticky lg:top-4 lg:max-h-[calc(100vh-8rem)]"
       >
         {panel}
       </aside>

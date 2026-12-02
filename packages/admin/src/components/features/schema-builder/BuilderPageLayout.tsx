@@ -304,11 +304,11 @@ function BuilderWorkspace(
     () => markPending(built, pending.marks, pending.changes),
     [built, pending.marks, pending.changes]
   );
-  // What the move rule needs beyond the fields, for every way of moving one.
   // How wide the outline and the drawer have to share, whatever the admin's
   // own columns beside them take: the room the docking rule judges.
   const workspace = useRef<HTMLDivElement>(null);
   const workspaceWidth = useElementWidth(workspace);
+  // What the move rule needs beyond the fields, for every way of moving one.
   const moveContext = useMoveContext({
     config: props.config,
     locked: props.locked,

@@ -141,5 +141,15 @@ describe("the form editor's field settings", () => {
     expect(
       screen.queryByRole("region", { name: "Email settings", hidden: true })
     ).toBeNull();
+    // The row controls the one panel, wherever it opened, and its list item
+    // holds no settings of its own.
+    const sheet = screen.getByRole("dialog");
+    const row = screen
+      .getAllByRole("button", { name: /^Email/, hidden: true })
+      .find(button => button.hasAttribute("aria-expanded"));
+    expect(row?.getAttribute("aria-controls")).toBe(sheet.id);
+    expect(
+      within(row!.closest("li")!).queryByRole("textbox", { hidden: true })
+    ).toBeNull();
   });
 });
