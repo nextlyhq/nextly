@@ -369,9 +369,11 @@ function FilterChip({
       className={cn(
         "inline-flex h-7 items-center gap-1 rounded-full border px-3 text-xs font-medium transition-colors",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+        // A site's brand may make accent a strong colour, so an unpressed
+        // chip's hover is a light wash of primary, as the admin's lists use.
         pressed
           ? "border-primary bg-primary text-primary-foreground"
-          : "border-border bg-card text-foreground hover:bg-accent"
+          : "border-border bg-card text-foreground hover:bg-primary/5"
       )}
     >
       {pressed ? <Check aria-hidden className="h-3 w-3" /> : null}
@@ -515,7 +517,10 @@ function PickerRow({
     <li
       className={cn(
         "flex items-start gap-3 rounded-md px-2 py-2",
-        picked && "bg-accent"
+        // A picked row is marked as the admin's lists mark a selected row:
+        // a light wash of primary, which keeps its muted lines readable in
+        // both modes whatever colour a site's brand gives accent.
+        picked && "bg-primary/5"
       )}
     >
       <Checkbox
