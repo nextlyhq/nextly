@@ -42,6 +42,7 @@ import {
   type FieldSettingsSurfaceControlProps,
 } from "@admin/components/field-ui/settings-panel";
 import { ArrowLeft, Trash2 } from "@admin/components/icons";
+import { useInTopBar } from "@admin/components/layout/header/TopBarPlaces";
 import { toSnakeName } from "@admin/lib/builder";
 import { changeTypeOffered } from "@admin/lib/builder/change-type";
 import {
@@ -397,6 +398,10 @@ export function BuilderFieldSettings({
   rename,
 }: Props): JSX.Element | null {
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  // Whether the Builder's toolbar is drawn in the shell's bar, as the toolbar
+  // itself asks: then the scroll area starts under that bar and the drawer
+  // fills it; otherwise the toolbar is a 4rem row of its own above the list.
+  const toolbarInShellBar = useInTopBar();
   const placement = findFieldPlacement(fields, fieldId) ?? fallbackPlacement;
   if (!placement) return null;
 
@@ -467,7 +472,11 @@ export function BuilderFieldSettings({
         // open tab holds; the panel scrolls its own body.
         <aside
           aria-label="Field settings"
-          className="sticky top-16 flex h-[calc(100vh-4rem)] shrink-0 flex-col border-l border-border bg-background"
+          className={
+            toolbarInShellBar
+              ? "sticky top-0 flex h-[var(--editor-scrollport,calc(100vh-var(--admin-bar-height)))] shrink-0 flex-col border-l border-border bg-background"
+              : "sticky top-16 flex h-[calc(100vh-4rem)] shrink-0 flex-col border-l border-border bg-background"
+          }
           style={{ width: DRAWER_WIDTH_PX }}
         >
           {definedAt}
