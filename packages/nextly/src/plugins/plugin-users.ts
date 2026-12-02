@@ -21,8 +21,6 @@
  * @module plugins/plugin-users
  */
 
-import { runWithCallerScope } from "../auth/caller-scope";
-import { runAsPrincipal } from "../auth/principal-scope";
 import {
   checkOwnAccountOr,
   checkWrite,
@@ -36,11 +34,7 @@ import type { RequestContext } from "../services/shared";
 import type { UserService } from "../services/users/user-service";
 
 import { USER_OPTIONS_AT } from "./service-options-at";
-import {
-  callerConfig,
-  resolveServiceOpts,
-  type ServiceOpts,
-} from "./service-opts";
+import { callerConfig, runAsCalled, type ServiceOpts } from "./service-opts";
 
 /**
  * @deprecated Pass {@link ServiceOpts}. A `RequestContext` is still accepted
@@ -178,27 +172,23 @@ function checkedUserCall(
     const call = Reflect.get(service, name) as (
       ...args: unknown[]
     ) => Promise<unknown>;
-    const opts = (args[at] ?? {}) as ServiceOpts;
-    const resolved = await resolveServiceOpts(opts);
-    const config = callerConfig(resolved);
-    return runAsPrincipal(opts.principal ?? null, () =>
-      runWithCallerScope(resolved.authenticatedScope, async () => {
-        // The precondition, before anything is read or written: the Direct
-        // API's own checks, so a caller refused there is refused here.
-        if (!("open" in check)) {
-          if (check.own) {
-            await checkOwnAccountOr({}, config, String(args[0]), check.grant);
-          } else {
-            await checkWrite({}, config, check.grant);
-          }
+    return runAsCalled(args[at] as ServiceOpts | undefined, async resolved => {
+      const config = callerConfig(resolved);
+      // The precondition, before anything is read or written: the Direct
+      // API's own checks, so a caller refused there is refused here.
+      if (!("open" in check)) {
+        if (check.own) {
+          await checkOwnAccountOr({}, config, String(args[0]), check.grant);
+        } else {
+          await checkWrite({}, config, check.grant);
         }
-        const next: unknown[] = args.slice(0, at);
-        if (TAKES_CONTEXT.has(name)) {
-          next[at] = { ...resolved } satisfies RequestContext;
-        }
-        return call.apply(service, next);
-      })
-    );
+      }
+      const next: unknown[] = args.slice(0, at);
+      if (TAKES_CONTEXT.has(name)) {
+        next[at] = { ...resolved } satisfies RequestContext;
+      }
+      return call.apply(service, next);
+    });
   };
 }
 

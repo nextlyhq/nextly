@@ -247,6 +247,25 @@ export function callerConfig(
 }
 
 /**
+ * Run one plugin service call as its options name it: resolved by the rule
+ * every plugin service uses, in a frame of its own, with the person they name
+ * (or none) and the scope they resolved, as `services.collections` runs its
+ * calls. Without the fresh frame, a call the plugin makes from inside an
+ * operation run as one of its own people would be judged as that person
+ * rather than as the caller it names.
+ */
+export async function runAsCalled<T>(
+  opts: ServiceOpts | undefined,
+  run: (resolved: Awaited<ReturnType<typeof resolveServiceOpts>>) => Promise<T>
+): Promise<T> {
+  const named = opts ?? {};
+  const resolved = await resolveServiceOpts(named);
+  return runAsPrincipal(named.principal ?? null, () =>
+    runWithCallerScope(resolved.authenticatedScope, () => run(resolved))
+  );
+}
+
+/**
  * Translate {@link ServiceOpts} into the facade's `{ user, overrideAccess }`.
  *
  * A caller is built by `buildUserContext`, the one constructor every

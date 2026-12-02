@@ -35,9 +35,7 @@ import {
   withRuleLanguage,
 } from "../auth/access/rule-language";
 import type { AuthenticatedScope } from "../auth/authenticated-scope";
-import { runWithCallerScope } from "../auth/caller-scope";
 import { canReadEntity, readAccessCaller } from "../auth/entity-read-access";
-import { runAsPrincipal } from "../auth/principal-scope";
 import { SYSTEM_ACTOR, type RequestActor } from "../auth/request-actor";
 import { getService } from "../di";
 import {
@@ -70,8 +68,9 @@ import {
   type PluginVersionPins,
 } from "./plugin-version-pins";
 import {
+  type resolveServiceOpts,
   callerConfig,
-  resolveServiceOpts,
+  runAsCalled,
   type ServiceOpts,
 } from "./service-opts";
 
@@ -149,24 +148,6 @@ export interface PluginVersionWrites {
 
 /** A plugin's options, as every plugin service resolves them. */
 type ResolvedOpts = Awaited<ReturnType<typeof resolveServiceOpts>>;
-
-/**
- * Run one write as the call names it: in a frame of its own, with the person
- * it names (or none) and the scope it resolved, as `services.collections` runs
- * its calls. Without the fresh frame, a write the plugin makes from inside an
- * operation run as one of its own people would be judged as that person
- * rather than as the caller it names.
- */
-async function asCalled<T>(
-  opts: ServiceOpts | undefined,
-  run: (resolved: ResolvedOpts) => Promise<T>
-): Promise<T> {
-  const named = opts ?? {};
-  const resolved = await resolveServiceOpts(named);
-  return runAsPrincipal(named.principal ?? null, () =>
-    runWithCallerScope(resolved.authenticatedScope, () => run(resolved))
-  );
-}
 
 /**
  * The snapshot as the store will keep it, copied so it can be stripped
@@ -609,7 +590,7 @@ export function pluginVersionReads(
     ref as VersionRef & { scopeKind: "collection" | "single" };
   return {
     list: (ref, options = {}, opts) =>
-      asCalled(opts, async resolved => {
+      runAsCalled(opts, async resolved => {
         const reader = await checkedReader(ref, resolved, "list");
         const rows = await versions().list(ref, options);
         if (!reader) return rows;
@@ -630,7 +611,7 @@ export function pluginVersionReads(
         );
       }),
     get: (ref, versionNo, opts) =>
-      asCalled(opts, async resolved => {
+      runAsCalled(opts, async resolved => {
         const reader = await checkedReader(ref, resolved, "get", versionNo);
         const row = await versions().get(ref, versionNo);
         if (reader) {
@@ -645,7 +626,7 @@ export function pluginVersionReads(
         return row;
       }),
     getAutosave: (ref, createdBy, opts) =>
-      asCalled(opts, async resolved => {
+      runAsCalled(opts, async resolved => {
         const reader = await checkedReader(ref, resolved, "autosave");
         if (reader && createdBy !== reader.user.id) {
           throw NextlyError.forbidden({
@@ -679,7 +660,7 @@ export function pluginVersionReads(
         return row;
       }),
     pendingEditRows: (input, opts) =>
-      asCalled(opts, async resolved => {
+      runAsCalled(opts, async resolved => {
         const caller = checkedCaller({}, callerConfig(resolved));
         if (caller) {
           throw NextlyError.forbidden({
@@ -703,7 +684,7 @@ export function pluginVersionWrites(
   return {
     pins: pluginVersionPins(pluginName),
     setLabel(ref, versionNo, label, by, opts) {
-      return asCalled(opts, async resolved => {
+      return runAsCalled(opts, async resolved => {
         const writer = await checkedWriter(ref, resolved, "label", {
           versionNo,
         });
@@ -737,7 +718,7 @@ export function pluginVersionWrites(
     },
 
     deleteWorkingDraft(ref, locale, opts, version) {
-      return asCalled(opts, async resolved => {
+      return runAsCalled(opts, async resolved => {
         // A collection's or Single's discard takes the document's row lock in
         // a transaction of its own. Inside the plugin's open transaction,
         // which may hold that lock, it would wait on it until the database
@@ -759,7 +740,7 @@ export function pluginVersionWrites(
     },
 
     restore(ref, versionNo, options, opts) {
-      return asCalled(opts, async resolved => {
+      return runAsCalled(opts, async resolved => {
         if (ref.scopeKind === "page") {
           throw NextlyError.forbidden({
             logContext: {
@@ -806,7 +787,7 @@ export function pluginVersionWrites(
     },
 
     autosave(input, opts) {
-      return asCalled(opts, async resolved => {
+      return runAsCalled(opts, async resolved => {
         const writer = await checkedWriter(input.ref, resolved, "autosave", {
           locale: input.locale,
         });

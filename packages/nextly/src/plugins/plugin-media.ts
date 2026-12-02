@@ -18,9 +18,7 @@
  * @module plugins/plugin-media
  */
 
-import { runWithCallerScope } from "../auth/caller-scope";
 import type { AuthContext } from "../auth/middleware";
-import { runAsPrincipal } from "../auth/principal-scope";
 import type { RequestActor } from "../auth/request-actor";
 import {
   checkMediaRead,
@@ -35,11 +33,7 @@ import type { RequestContext } from "../services/shared";
 
 import { methodFacade } from "./service-facade";
 import { MEDIA_OPTIONS_AT, MEDIA_READ_OPTIONS_AT } from "./service-options-at";
-import {
-  callerConfig,
-  resolveServiceOpts,
-  type ServiceOpts,
-} from "./service-opts";
+import { callerConfig, runAsCalled, type ServiceOpts } from "./service-opts";
 
 /**
  * The media helpers a plugin is handed as they are: none reads a stored
@@ -290,38 +284,33 @@ function checkedWrite(
     const write = (entry.via?.(service) ?? Reflect.get(service, name)) as (
       ...args: unknown[]
     ) => Promise<unknown>;
-    const opts = (args[at] ?? {}) as ServiceOpts;
-    const resolved = await resolveServiceOpts(opts);
-    const config = callerConfig(resolved);
-    // The whole write runs as the call names it, as `services.collections`
-    // runs its calls: with the person it names (or none) and the scope it
-    // resolved. Without the fresh frame, a write made inside one of the
-    // plugin's people's frames is recorded as that person, and anything the
-    // write sets going runs with grants the call gave up.
-    return runAsPrincipal(opts.principal ?? null, () =>
-      runWithCallerScope(resolved.authenticatedScope, async () => {
-        // The precondition, before any work: the Direct API's own write gate,
-        // so a caller refused there is refused here, and on REST.
-        const caller = await checkWrite(
-          {},
-          config,
-          SYSTEM_WRITE_POLICY.media[name]
-        );
+    // The whole write runs as the call names it (`runAsCalled`). Without the
+    // fresh frame, a write made inside one of the plugin's people's frames is
+    // recorded as that person, and anything the write sets going runs with
+    // grants the call gave up.
+    return runAsCalled(args[at] as ServiceOpts | undefined, async resolved => {
+      const config = callerConfig(resolved);
+      // The precondition, before any work: the Direct API's own write gate,
+      // so a caller refused there is refused here, and on REST.
+      const caller = await checkWrite(
+        {},
+        config,
+        SYSTEM_WRITE_POLICY.media[name]
+      );
 
-        // Nothing past the caller travels but the service's own `actor`.
-        const next: unknown[] = args.slice(0, at);
-        next[at] = { ...resolved } satisfies RequestContext;
-        if (takesActor) {
-          next[at + 1] = actorFor(
-            name,
-            args[at + 1] as RequestActor | undefined,
-            caller,
-            config
-          );
-        }
-        return write.apply(service, next);
-      })
-    );
+      // Nothing past the caller travels but the service's own `actor`.
+      const next: unknown[] = args.slice(0, at);
+      next[at] = { ...resolved } satisfies RequestContext;
+      if (takesActor) {
+        next[at + 1] = actorFor(
+          name,
+          args[at + 1] as RequestActor | undefined,
+          caller,
+          config
+        );
+      }
+      return write.apply(service, next);
+    });
   };
 }
 
@@ -342,19 +331,15 @@ function checkedRead(
     const read = Reflect.get(service, name) as (
       ...args: unknown[]
     ) => Promise<unknown>;
-    const opts = (args[at] ?? {}) as ServiceOpts;
-    const resolved = await resolveServiceOpts(opts);
-    return runAsPrincipal(opts.principal ?? null, () =>
-      runWithCallerScope(resolved.authenticatedScope, async () => {
-        // The precondition, before anything is read.
-        await checkMediaRead({}, callerConfig(resolved));
-        const next: unknown[] = args.slice(0, at);
-        if (name !== "isInUse") {
-          next[at] = { ...resolved } satisfies RequestContext;
-        }
-        return read.apply(service, [...next, ...args.slice(at + 1)]);
-      })
-    );
+    return runAsCalled(args[at] as ServiceOpts | undefined, async resolved => {
+      // The precondition, before anything is read.
+      await checkMediaRead({}, callerConfig(resolved));
+      const next: unknown[] = args.slice(0, at);
+      if (name !== "isInUse") {
+        next[at] = { ...resolved } satisfies RequestContext;
+      }
+      return read.apply(service, [...next, ...args.slice(at + 1)]);
+    });
   };
 }
 
