@@ -291,6 +291,12 @@ export function buildServiceConfig(
       serviceConfig.webhookAuditEnabled = nextlyConfig.webhookAuditEnabled;
     }
 
+    // The AI setting, carried so the boot records the AI lock from it; left
+    // behind here, `ai: "off"` would validate and leave AI on.
+    if (serviceConfig.ai === undefined && nextlyConfig?.ai !== undefined) {
+      serviceConfig.ai = nextlyConfig.ai;
+    }
+
     // What the configuration wrote of the deprecated per-language storage setting, which chooses
     // no layout: carried so the start warns a site that still writes it, and only such a site.
     const written = nextlyConfig

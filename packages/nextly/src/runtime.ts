@@ -80,6 +80,14 @@ export {
 // value can end it.
 export { jsonLdScriptProps, type JsonLdScriptProps } from "./runtime/seo";
 
+// The AI contract's types are published from `nextly/ai-contract`, not here.
+// Re-exported from this entry, as `export type { … }` or as
+// `export { type … }` alike, they make the declaration build move every
+// declaration of this entry into the chunk the client-safe entries share.
+// `nextly/config` and `nextly/field-catalog` then bring Next's types, and
+// Next's read-only `process.env.NODE_ENV`, into every program typed against
+// them.
+
 // The page-metadata contract: what a plugin that works out a page's head is
 // asked and answers. The route helpers ask it by default; see
 // `runtime/seo/page-metadata-contract`.

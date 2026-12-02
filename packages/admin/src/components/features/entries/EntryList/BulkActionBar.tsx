@@ -30,6 +30,12 @@ export interface BulkActionBarProps {
   collection?: CollectionForColumns;
   /** Callback for bulk delete action */
   onDelete: () => void;
+  /**
+   * Why Delete can't run on the selection, where a plugin holds one of the
+   * selected rows' Delete: the whole action is held, with the reason beside
+   * the bar's actions, as a declared bulk action's is.
+   */
+  deleteHold?: string | undefined;
   /** Callback for bulk update action (optional) */
   onUpdate?: (data: Record<string, unknown>) => void;
   /**
@@ -106,6 +112,7 @@ export function BulkActionBar({
   selectedCount,
   collection,
   onDelete,
+  deleteHold,
   onPublish,
   onUnpublish,
   isPublishing = false,
@@ -260,12 +267,18 @@ export function BulkActionBar({
           </Button>
         ))}
 
+        {/* Why Delete selected is held, said once beside it. */}
+        {offered.delete && deleteHold !== undefined ? (
+          <span className="text-xs text-muted-foreground">{deleteHold}</span>
+        ) : null}
+
         {/* Delete selected, only for a caller who may delete here. */}
         {offered.delete && (
           <Button
             variant="destructive"
             size="sm"
             onClick={onDelete}
+            disabled={deleteHold !== undefined}
             className="gap-1.5"
           >
             <Trash2 className="h-4 w-4" />

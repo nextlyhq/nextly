@@ -146,6 +146,13 @@ async function drawn(
 
 const PICKED: FormProps = { form: { provider: "acme-forms", ref: "contact" } };
 
+/**
+ * A radio choice with no description, exactly as the block drew one before
+ * choices could carry one.
+ */
+const FIXED_PRICE_CHOICE =
+  '<label class="nx-bp-core--form--choice"><input type="radio" class="nx-bp-core--form--tick" name="plan" value="fixed"/>Fixed price</label>';
+
 describe("a provider's form on a published page", () => {
   it("is drawn on the server from the provider's description", async () => {
     const forms = formsAnswering(() => Promise.resolve(CONTACT));
@@ -598,5 +605,85 @@ describe("a provider's defaults and a dropdown's empty choice", () => {
     expect(/<input[^>]*name="city"[^>]*>/.exec(out)?.[0]).not.toContain(
       "value="
     );
+  });
+});
+
+describe("a choice's description", () => {
+  const PLANS = [
+    {
+      value: "hourly",
+      label: "Pay by the hour",
+      description: "Billed in 15-minute steps",
+    },
+    { value: "fixed", label: "Fixed price" },
+  ];
+  async function drawnWith(fields: FormDrawing["fields"]): Promise<string> {
+    return page(
+      formsAnswering(() =>
+        Promise.resolve({ ...CONTACT, fields, encoding: "urlencoded" })
+      ),
+      PICKED
+    );
+  }
+  /** The `<label>` holding the input of `name` sending `value`, whole. */
+  const choiceOf = (out: string, name: string, value: string): string =>
+    new RegExp(
+      `<label[^>]*>(?:(?!</label>).)*?<input[^>]*name="${name}"[^>]*value="${value}"[^>]*>.*?</label>`
+    ).exec(out)?.[0] ?? "";
+
+  it("draws it under the choice's label, read with its control", async () => {
+    const out = await drawnWith([
+      { name: "plan", label: "Plan", kind: "radio", options: PLANS },
+    ]);
+    const hourly = choiceOf(out, "plan", "hourly");
+    const id = /<span id="([^"]+)"[^>]*>Billed in 15-minute steps<\/span>/.exec(
+      hourly
+    )?.[1];
+    // Must-be-found: the description is drawn, inside the choice.
+    expect(id).toBeDefined();
+    expect(hourly).toMatch(
+      new RegExp(
+        `<span class="[^"]*nx-bp-core--form--choice-label[^"]*">Pay by the hour<span id="${id}" class="[^"]*nx-bp-core--form--choice-description[^"]*" aria-hidden="true">`
+      )
+    );
+    // The control is described by it; hidden from the label's words, so a
+    // screen reader says it once, as the description, not in the name too.
+    const described = /<input[^>]*aria-describedby="([^"]+)"/.exec(hourly)?.[1];
+    expect(described?.split(" ")[0]).toBe(id);
+  });
+
+  it("draws a checkbox group's descriptions the same way", async () => {
+    const out = await drawnWith([
+      { name: "plans", label: "Plans", kind: "checkbox", options: PLANS },
+    ]);
+    expect(choiceOf(out, "plans", "hourly")).toContain(
+      ">Billed in 15-minute steps</span>"
+    );
+  });
+
+  it("keeps a choice with no description exactly as it was drawn", async () => {
+    const out = await drawnWith([
+      { name: "plan", label: "Plan", kind: "radio", options: PLANS },
+    ]);
+    expect(choiceOf(out, "plan", "fixed")).toBe(FIXED_PRICE_CHOICE);
+    expect(choiceOf(out, "plan", "fixed")).not.toContain("<span");
+  });
+
+  it("gives each copy's descriptions ids of their own", async () => {
+    const forms = formsAnswering(() =>
+      Promise.resolve({
+        ...CONTACT,
+        fields: [
+          { name: "plan", label: "Plan", kind: "radio", options: PLANS },
+        ],
+        encoding: "urlencoded",
+      })
+    );
+    const out = await page(forms, PICKED, PICKED);
+    const ids = [...out.matchAll(/<span id="([^"]+)"[^>]*>Billed in/g)].map(
+      match => match[1]
+    );
+    expect(ids).toHaveLength(2);
+    expect(new Set(ids).size).toBe(2);
   });
 });

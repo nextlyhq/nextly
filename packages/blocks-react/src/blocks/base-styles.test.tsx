@@ -375,6 +375,8 @@ describe("every default the core library declares", () => {
       "core/collection-loop#page-link",
       "core/collection-loop#pages",
       "core/form#choice",
+      "core/form#choice-description",
+      "core/form#choice-label",
       "core/form#control",
       "core/form#error",
       "core/form#field",
@@ -857,12 +859,13 @@ function textColoursIn(styles: NodeStyles): string[] {
 
 describe("text colour inside a container", () => {
   /**
-   * The Form's quiet words (help and the "* Required" note, muted) and its
-   * error line keep colours of their own. The Form's look is its own block's
+   * The Form's quiet words (help, a choice's description and the
+   * "* Required" note, muted) and its error line keep colours of their own. The Form's look is its own block's
    * to change, so they are named here rather than missed: a container's text
    * colour does not reach them.
    */
   const KEPT_BY_THE_FORM = [
+    "core/form#choice-description",
     "core/form#error",
     "core/form#help",
     "core/form#note",

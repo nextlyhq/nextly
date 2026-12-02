@@ -184,6 +184,18 @@ function textDefault(field: FormFieldDrawing): Record<string, unknown> {
     : {};
 }
 
+/**
+ * A choice's description and the id it is drawn under, or `undefined` for a
+ * choice with none, which is drawn exactly as one always was.
+ */
+function describedChoice(
+  option: NonNullable<FormFieldDrawing["options"]>[number],
+  stem: string
+): { readonly id: string; readonly words: string } | undefined {
+  const words = option.description?.trim() ?? "";
+  return words === "" ? undefined : { id: `${stem}-description`, words };
+}
+
 /** A Choice, or a provider's group of checkboxes: a fieldset of options. */
 function drawChoices(
   field: FormFieldDrawing,
@@ -199,25 +211,50 @@ function drawChoices(
       {...providerData(field)}
     >
       <legend>{labelWords(field, partClass)}</legend>
-      {(field.options ?? []).map((option, index) => (
-        <label key={`${id}-${index}`} className={partClass("choice")}>
-          <input
-            type={type}
-            name={field.name}
-            value={option.value}
-            className={partClass("tick")}
-            // Ticked where the form's author made it the default.
-            {...(defaultsOf(field).includes(option.value)
-              ? { defaultChecked: true }
-              : {})}
-            // One required radio makes the group required, which the browser
-            // checks. A group of checkboxes cannot say "at least one" without
-            // script, so its provider checks that on the server.
-            required={type === "radio" && field.required === true}
-          />
-          {option.label}
-        </label>
-      ))}
+      {(field.options ?? []).map((option, index) => {
+        const description = describedChoice(option, `${id}-${index}`);
+        return (
+          <label key={`${id}-${index}`} className={partClass("choice")}>
+            <input
+              type={type}
+              name={field.name}
+              value={option.value}
+              className={partClass("tick")}
+              {...(description === undefined
+                ? {}
+                : { "aria-describedby": description.id })}
+              // Ticked where the form's author made it the default.
+              {...(defaultsOf(field).includes(option.value)
+                ? { defaultChecked: true }
+                : {})}
+              // One required radio makes the group required, which the browser
+              // checks. A group of checkboxes cannot say "at least one" without
+              // script, so its provider checks that on the server.
+              required={type === "radio" && field.required === true}
+            />
+            {description === undefined ? (
+              option.label
+            ) : (
+              <span className={partClass("choice-label")}>
+                {option.label}
+                {/*
+                Inside the label, so pressing it picks the choice too; hidden
+                from the label's words and named by the control's
+                `aria-describedby`, so a screen reader says it once, as the
+                choice's description.
+              */}
+                <span
+                  id={description.id}
+                  className={partClass("choice-description")}
+                  aria-hidden="true"
+                >
+                  {description.words}
+                </span>
+              </span>
+            )}
+          </label>
+        );
+      })}
       {fieldEnd(field, args)}
     </fieldset>
   );

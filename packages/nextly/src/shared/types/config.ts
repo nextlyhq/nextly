@@ -1044,6 +1044,16 @@ export interface NextlyConfig {
   audit?: AuditConfig;
 
   /**
+   * `"off"` turns AI off for this site: nothing runs it, and nothing in the
+   * admin turns it back on. The `NEXTLY_AI` environment variable wins over this
+   * setting, so `NEXTLY_AI=off` where the site is deployed turns AI off whatever
+   * the config says. Any other value leaves AI to the AI package.
+   *
+   * @experimental
+   */
+  ai?: "off";
+
+  /**
    * Settings that are not stable yet: each may change or be removed in a later release.
    *
    * @experimental
@@ -1236,6 +1246,14 @@ export interface SanitizedNextlyConfig {
    * @deprecated Has no effect; every installation stores translatable fields per language.
    */
   perLanguageStorage: boolean;
+
+  /**
+   * The config's AI setting, carried as written: the boot judges it, together
+   * with `NEXTLY_AI`, in one place.
+   *
+   * @experimental
+   */
+  ai?: NextlyConfig["ai"];
 }
 
 // ============================================================
@@ -1591,6 +1609,9 @@ export function sanitizeConfig(config: NextlyConfig): SanitizedNextlyConfig {
     webhookAuditEnabled: config.webhooks?.audit ?? false,
     // Always true: the setting chooses no layout any longer (see the property's doc).
     perLanguageStorage: true,
+    // Carried as written; the boot decides whether it locks AI off, beside the
+    // environment variable that wins over it.
+    ai: config.ai,
   };
   // What the configuration wrote of the deprecated setting, kept off the published type for the
   // start's warning alone. A config sanitized already, as the CLI sanitizes an export written with

@@ -99,6 +99,8 @@ export interface FormFieldDrawing {
   readonly options?: readonly {
     readonly value: string;
     readonly label: string;
+    /** A second line under a radio's or a checkbox's label. */
+    readonly description?: string;
   }[];
   /** The file types a `file` field takes. */
   readonly accept?: string;

@@ -285,3 +285,42 @@ describe("a field's default, and a dropdown's empty choice, described", () => {
     ).not.toHaveProperty("startEmpty");
   });
 });
+
+describe("a choice's description, described", () => {
+  const PLANS = [
+    {
+      value: "hourly",
+      label: "Pay by the hour",
+      description: "Billed in 15-minute steps",
+    },
+    { value: "fixed", label: "Fixed price", description: "" },
+  ];
+
+  it("carries a radio list's and a several-choice dropdown's descriptions", () => {
+    const expected = [
+      {
+        value: "hourly",
+        label: "Pay by the hour",
+        description: "Billed in 15-minute steps",
+      },
+      // An empty description is none.
+      { value: "fixed", label: "Fixed price" },
+    ];
+    expect(describeField(field("radio", { options: PLANS }))?.options).toEqual(
+      expected
+    );
+    expect(
+      describeField(field("select", { options: PLANS, allowMultiple: true }))
+        ?.options
+    ).toEqual(expected);
+  });
+
+  it("carries none for a one-choice dropdown, whose options show one line", () => {
+    expect(describeField(field("select", { options: PLANS }))?.options).toEqual(
+      [
+        { value: "hourly", label: "Pay by the hour" },
+        { value: "fixed", label: "Fixed price" },
+      ]
+    );
+  });
+});

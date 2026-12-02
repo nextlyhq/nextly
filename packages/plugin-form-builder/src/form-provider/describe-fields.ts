@@ -49,16 +49,29 @@ function words(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() !== "" ? value : undefined;
 }
 
-/** A select's or radio's options, as stored, each with a value and its words. */
+/**
+ * A select's or radio's options, as stored, each with a value and its words,
+ * and its description where `described` (a radio list, or a dropdown taking
+ * several, drawn as checkboxes): a one-choice dropdown's options show one
+ * line, so it carries none.
+ */
 function optionsOf(
-  field: Record<string, unknown>
-): { value: string; label: string }[] {
+  field: Record<string, unknown>,
+  described: boolean
+): NonNullable<FormFieldDescription["options"]>[number][] {
   const stored = Array.isArray(field.options) ? field.options : [];
   return stored.flatMap(option => {
     if (typeof option !== "object" || option === null) return [];
-    const { value, label } = option as Record<string, unknown>;
+    const { value, label, description } = option as Record<string, unknown>;
     if (typeof value !== "string" || value === "") return [];
-    return [{ value, label: typeof label === "string" ? label : value }];
+    const line = described ? words(description) : undefined;
+    return [
+      {
+        value,
+        label: typeof label === "string" ? label : value,
+        ...(line === undefined ? {} : { description: line }),
+      },
+    ];
   });
 }
 
@@ -211,7 +224,9 @@ export function describeField(
     // which the plugin's server judges; the browser would demand it always.
     ...(field.required === true && !conditional(raw) ? { required: true } : {}),
     ...wordingOf(field),
-    ...(choices ? { options: optionsOf(raw) } : {}),
+    ...(choices
+      ? { options: optionsOf(raw, field.type === "radio" || many) }
+      : {}),
     ...defaultOf(field, raw, many),
     // Only a single-choice dropdown has an empty first choice to leave out;
     // absent, it starts empty, as every form saved before this setting does.
