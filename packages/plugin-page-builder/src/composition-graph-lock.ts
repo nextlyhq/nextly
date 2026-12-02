@@ -22,11 +22,12 @@
  * it. On a database that migration has not run on (a fresh install before
  * `nextly migrate`, a test database), the start puts it in place before the
  * site serves (`ensureCompositionGraphRow`), so the first writes find it and
- * take turns at it; a write still finding it missing inserts it. The row lock is the dialect's own and lasts
- * exactly as long as the transaction: an `UPDATE` of the row on PostgreSQL
- * and MySQL, which locks it until commit or rollback. SQLite takes no row
- * lock and needs none: its transactions open with `BEGIN IMMEDIATE`, which
- * already lets one writer in at a time.
+ * take turns at it; a write still finding it missing inserts it. The row
+ * lock is the dialect's own and lasts exactly as long as the transaction:
+ * an `UPDATE` of the row on PostgreSQL and MySQL, which locks it until
+ * commit or rollback. SQLite takes no row lock and needs none: its
+ * transactions open with `BEGIN IMMEDIATE`, which already lets one writer
+ * in at a time.
  *
  * The row is written whenever it is locked, with a fresh value each time, so
  * MySQL, which counts the rows an update changed rather than the ones it
