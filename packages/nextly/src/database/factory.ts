@@ -100,6 +100,7 @@ function mergedAdapterConfig(
       max: settings.DB_POOL_MAX,
       min: settings.DB_POOL_MIN,
       idleTimeoutMs: settings.DB_POOL_IDLE_TIMEOUT,
+      connectionTimeoutMs: settings.DB_POOL_CONNECTION_TIMEOUT,
     }),
     queryTimeout: overEnvDefaults(
       { value: (explicit as { queryTimeout?: number }).queryTimeout },
