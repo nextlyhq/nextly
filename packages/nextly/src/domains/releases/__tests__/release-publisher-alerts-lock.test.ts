@@ -32,7 +32,9 @@ function recording() {
     select: async (table: string): Promise<unknown[]> => {
       calls.push(`select ${table}`);
       if (table === "users") return [{ id: "p1" }];
-      // Still stopped: the alert stays open.
+      // No alert of this stop fixed yet, and the release still stopped: the
+      // alert stays open.
+      if (table === NOTICES_TABLE) return [];
       return [{ id: "r1" }];
     },
     upsert: async (table: string, row: Record<string, unknown>) => {

@@ -387,6 +387,41 @@ describe.each(getConfiguredTestDialects())(
       expect(await fixed(t, "releases.stopped", id)).toBe(true);
     });
 
+    it("fixes a late job's alerts by their own stop, when the release stopped again before it ran", async () => {
+      const t = await boot(dialect);
+      const { admin, creator, publisher } = await people(t);
+      const id = await scheduledRelease(t, creator, "Launch", PAST);
+      const repo = repoOf(t);
+      // Stopped, sorted and stopped again, all before any jobs pass.
+      await stop(repo, id);
+      expect(await scheduleAsItStands(repo, id, PAST, ZONE)).toBe(true);
+      await stop(repo, id);
+
+      await runPublisherAlerts(t);
+
+      const rows = await alerts(t, "releases.stopped", id);
+      const [first, second] = [...new Set(rows.map(row => row.occurrence))]
+        .map(Number)
+        .sort((a, b) => a - b)
+        .map(String);
+      const of = (occurrence: string | undefined) =>
+        rows.filter(row => row.occurrence === occurrence);
+      // Everyone holds each stop's alert; the first stop's are fixed, as
+      // its creator's was by the reschedule, and the second's stay open.
+      expect(
+        of(first)
+          .map(row => row.userId)
+          .sort()
+      ).toEqual([admin, creator, publisher].sort());
+      expect(
+        of(second)
+          .map(row => row.userId)
+          .sort()
+      ).toEqual([admin, creator, publisher].sort());
+      expect(of(first).every(row => row.resolvedAt !== null)).toBe(true);
+      expect(of(second).every(row => row.resolvedAt === null)).toBe(true);
+    });
+
     it("fixes an overdue alert when the release then stops, leaving the stopped one open", async () => {
       const t = await boot(dialect);
       const { creator } = await people(t);

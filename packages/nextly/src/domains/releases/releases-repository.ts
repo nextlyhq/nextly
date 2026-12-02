@@ -23,6 +23,7 @@ import type {
   RevalidateConfig,
   RevalidationIntent,
 } from "../../revalidation/types";
+import { NOTICES_TABLE } from "../../schemas/notices/table-name";
 import { releasesTables } from "../../schemas/releases";
 import {
   RELEASE_CANCELLABLE_FROM,
@@ -1893,9 +1894,9 @@ export class ReleasesRepository {
    * transaction of the change it reports. A person who has the alert already
    * is left as they are, so a repeat of the job, or two at once, tells nobody
    * twice: whoever's write lands second finds the row the first made. In one
-   * transaction, which also fixes the alert if the release was sorted since
-   * ({@link fixSortedAlerts}), so the publishers' alerts end as the
-   * creator's did.
+   * transaction, which also fixes the alerts if their occurrence was sorted
+   * since ({@link fixIfOccurrenceSorted}), so the publishers' alerts end as
+   * the creator's did.
    *
    * @returns how many people this call newly told
    */
@@ -1963,9 +1964,49 @@ export class ReleasesRepository {
         await enqueueReleaseNoticeEmail(tx, recorded.id, new Date());
         newlyTold += 1;
       }
-      await this.fixSortedAlerts(tx, input.releaseId);
+      await this.fixIfOccurrenceSorted(tx, kind, input);
       return newlyTold;
     });
+  }
+
+  /**
+   * Fix the publishers' job's alerts as the occurrence they report already
+   * ended. A change that sorts a release fixes every alert of it, the
+   * creator's included, so an alert of this occurrence already fixed means
+   * this occurrence was sorted: the publishers' alerts of it are fixed too,
+   * even when the release has since stopped or missed again, whose newer
+   * alerts their own job judges. Where no other alert of this occurrence
+   * stands (a release with no creator to tell), the release's own state is
+   * asked instead ({@link fixSortedAlerts}). Read and written on `tx`, which
+   * holds the release's lock, so no transition lands in between.
+   */
+  private async fixIfOccurrenceSorted<TData>(
+    tx: ReleasesTxApi,
+    kind: OperationalNoticeKind<TData>,
+    input: ReleasePublisherAlertsInput
+  ): Promise<void> {
+    // The notices table's own columns, read for this one question: whether
+    // the occurrence was already fixed for anyone.
+    const [ended] = await tx.select<{ id: string }>(NOTICES_TABLE, {
+      columns: ["id"],
+      where: {
+        and: [
+          { column: "kind", op: "=", value: kind.key },
+          { column: "subjectId", op: "=", value: input.releaseId },
+          { column: "occurrence", op: "=", value: input.occurrence },
+          { column: "resolvedAt", op: "IS NOT NULL" },
+        ],
+      },
+      limit: 1,
+    });
+    if (ended !== undefined) {
+      await this.notices.resolve(
+        { kind, subjectId: input.releaseId, occurrence: input.occurrence },
+        tx
+      );
+      return;
+    }
+    await this.fixSortedAlerts(tx, input.releaseId);
   }
 
   /**
