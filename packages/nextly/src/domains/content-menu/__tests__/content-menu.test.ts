@@ -159,6 +159,11 @@ describe("readContentMenu", () => {
     expect(menu).toEqual({
       collections: [{ slug: "posts", name: "posts", markedAs: "collection" }],
       singles: [{ slug: "homepage", markedAs: "single" }],
+      // Arranged from the same rows: with no groups set, the fallback headings.
+      groups: [
+        { kind: "collections", items: [{ kind: "collection", slug: "posts" }] },
+        { kind: "singles", items: [{ kind: "single", slug: "homepage" }] },
+      ],
     });
   });
 
@@ -188,4 +193,69 @@ describe("readContentMenu", () => {
       });
     }
   );
+});
+
+describe("readContentMenu's groups", () => {
+  it("arranges only what the reader may read, so a group of types they cannot read is not answered", async () => {
+    // A reader allowed three collections: the registry answers those alone,
+    // and the Shop group, whose types they may not read, never appears.
+    withConfig({
+      collections: [
+        { slug: "posts" },
+        { slug: "authors" },
+        { slug: "pages" },
+        { slug: "products" },
+      ],
+      singles: [{ slug: "homepage" }],
+    });
+    allowlist.mockImplementation(async (_caller: unknown, kind: string) =>
+      kind === "collection" ? ["posts", "authors", "pages"] : []
+    );
+    listCollections.mockResolvedValue({
+      ...collectionsPage([], { page: 1, totalPages: 1, limit: 100 }),
+      data: [
+        { slug: "authors", name: "authors", admin: { group: "Blog" } },
+        { slug: "pages", name: "pages" },
+        { slug: "posts", name: "posts", admin: { group: "Blog" } },
+      ],
+    });
+    listSingles.mockResolvedValue({ data: [], total: 0 });
+
+    const menu = await readContentMenu(caller as never);
+
+    expect(menu.groups).toEqual([
+      {
+        kind: "group",
+        key: "blog",
+        name: "Blog",
+        items: [
+          { kind: "collection", slug: "posts" },
+          { kind: "collection", slug: "authors" },
+        ],
+      },
+      { kind: "collections", items: [{ kind: "collection", slug: "pages" }] },
+    ]);
+  });
+
+  it("leaves out a plugin's types when the site places the plugin in its own rail item", async () => {
+    withConfig({
+      collections: [{ slug: "posts" }],
+      plugins: [{ name: "@acme/shop", admin: { placement: "collections" } }],
+      admin: { pluginOverrides: { "acme-shop": { placement: "standalone" } } },
+    });
+    listCollections.mockResolvedValue({
+      ...collectionsPage([], { page: 1, totalPages: 1, limit: 100 }),
+      data: [
+        { slug: "posts", name: "posts" },
+        { slug: "products", name: "products", source: "plugin:@acme/shop" },
+      ],
+    });
+    listSingles.mockResolvedValue({ data: [], total: 0 });
+
+    const menu = await readContentMenu(caller as never);
+
+    expect(menu.groups).toEqual([
+      { kind: "collections", items: [{ kind: "collection", slug: "posts" }] },
+    ]);
+  });
 });
