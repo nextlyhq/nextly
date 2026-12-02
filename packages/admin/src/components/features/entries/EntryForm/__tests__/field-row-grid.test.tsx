@@ -13,7 +13,7 @@
 import { render } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import { FieldRowGrid } from "../FieldRow";
+import { ENTRY_FORM_CONTAINER, FieldRowGrid } from "../FieldRow";
 
 /** A field as the entry form's wrapper draws it: with its own width class. */
 const Field = ({ name }: { name: string }) => (
@@ -21,6 +21,9 @@ const Field = ({ name }: { name: string }) => (
     {name}
   </div>
 );
+
+/** A field that draws nothing: hidden, or its condition unmet. */
+const DrawsNothing = () => null;
 
 function columnsOf(container: HTMLElement): HTMLElement {
   const columns = container.querySelector<HTMLElement>(
@@ -42,14 +45,16 @@ describe("FieldRowGrid", () => {
     expect(columns.style.getPropertyValue("--field-row-columns")).toBe(
       "50fr 50fr"
     );
-    // Each field is a direct child, the child the full-width override
-    // reaches, so its own w-1/2 never halves its column again.
+    // Each field is the direct child of its own column, the child the
+    // full-width override reaches, so its own w-1/2 never halves its column.
     for (const name of ["first", "last"]) {
-      expect(
-        container.querySelector(`[data-field="${name}"]`)?.parentElement
-      ).toBe(columns);
+      const column = container.querySelector(
+        `[data-field="${name}"]`
+      )?.parentElement;
+      expect(column).toHaveAttribute("data-slot", "field-row-column");
+      expect(column?.className).toContain("[&>*]:!w-full");
+      expect(column?.parentElement).toBe(columns);
     }
-    expect(columns.className).toContain("[&>*]:!w-full");
   });
 
   it("leaves the rest of a row that is not full empty", () => {
@@ -63,19 +68,33 @@ describe("FieldRowGrid", () => {
     ).toBe("50fr 50fr");
   });
 
-  it("stacks its fields until the row is 640 px wide, measured on the row, not the window", () => {
+  it("keeps a column for a field that draws nothing, so the next field keeps its width", () => {
+    const { container } = render(
+      <FieldRowGrid weights={[66, 33]}>
+        <DrawsNothing />
+        <Field name="narrow" />
+      </FieldRowGrid>
+    );
+    const columns = columnsOf(container);
+    const drawn = columns.querySelectorAll('[data-slot="field-row-column"]');
+    expect(drawn).toHaveLength(2);
+    expect(drawn[0]?.matches(":empty")).toBe(true);
+    // The narrow field stays in the second, 33-wide column.
+    expect(drawn[1]?.querySelector('[data-field="narrow"]')).not.toBeNull();
+  });
+
+  it("stacks its fields until the form is 640 px wide, measured on the form, not the window or the row", () => {
     const { container } = render(
       <FieldRowGrid weights={[50, 50]}>
         <Field name="a" />
         <Field name="b" />
       </FieldRowGrid>
     );
-    const row = container.querySelector('[data-slot="field-row"]');
-    expect(row?.className).toContain("@container/field-row");
+    expect(ENTRY_FORM_CONTAINER).toBe("@container/entry-form");
     const columns = columnsOf(container);
     expect(columns.className).toContain("grid-cols-1");
     expect(columns.className).toContain(
-      "@min-[640px]/field-row:[grid-template-columns:var(--field-row-columns)]"
+      "@min-[640px]/entry-form:[grid-template-columns:var(--field-row-columns)]"
     );
   });
 });

@@ -1,4 +1,5 @@
 import type { FieldConfig } from "nextly/config";
+import { Children } from "react";
 import type React from "react";
 
 // fallow-ignore-next-line circular-dependency
@@ -76,39 +77,49 @@ export function FieldRow({
  * One row of a form's fields, laid out once for every place a form is drawn:
  * the entry editor, a group, a component and each repeating row.
  *
- * Each child is a column as wide as its field's share of the row. Its own
- * width setting is overridden to fill that column, so a 50% field is half the
- * row it sits in at any depth, never half of its half. The row is its own
- * container: while it is drawn narrower than 640 px every field is full width,
- * one under another, however wide the window is.
+ * Each field is drawn in a column of its own, as wide as the field's share of
+ * the row. The column overrides the field's own width setting to fill it, so
+ * a 50% field is half the row it sits in at any depth, never half of its half;
+ * and a column whose field draws nothing (hidden, or its condition unmet)
+ * still holds its place, so the fields after it keep their widths. A row with
+ * nothing drawn in it takes no room.
+ *
+ * While the form itself (`ENTRY_FORM_CONTAINER`, the entry form's root) is
+ * narrower than 640 px, every field is full width, one under another; nested
+ * rows follow the form's width, not their own.
  */
 export function FieldRowGrid({
   weights,
   children,
 }: {
-  /** Each field's share of the row, in order (`fieldWeight`). */
+  /** Each field's share of the row, in order (`fieldWeight`), one per child. */
   weights: number[];
   children: React.ReactNode;
 }): React.ReactElement {
   return (
     <div
-      data-slot="field-row"
-      className="@container/field-row has-[>[data-slot=field-row-columns]:empty]:hidden"
+      data-slot="field-row-columns"
+      className="grid grid-cols-1 items-start gap-6 [&:not(:has(>[data-slot=field-row-column]:not(:empty)))]:hidden @min-[640px]/entry-form:[grid-template-columns:var(--field-row-columns)]"
+      style={
+        {
+          "--field-row-columns": computeGridColumns(weights),
+        } as React.CSSProperties
+      }
     >
-      <div
-        data-slot="field-row-columns"
-        className="grid grid-cols-1 items-start gap-6 empty:hidden [&>*]:!w-full [&>*]:min-w-0 @min-[640px]/field-row:[grid-template-columns:var(--field-row-columns)]"
-        style={
-          {
-            "--field-row-columns": computeGridColumns(weights),
-          } as React.CSSProperties
-        }
-      >
-        {children}
-      </div>
+      {Children.map(children, child => (
+        <div data-slot="field-row-column" className="min-w-0 [&>*]:!w-full">
+          {child}
+        </div>
+      ))}
     </div>
   );
 }
+
+/**
+ * The class that makes an element the entry form's container: the space the
+ * form is drawn in, whose width decides whether its rows stack.
+ */
+export const ENTRY_FORM_CONTAINER = "@container/entry-form";
 
 function getFieldKey(field: FieldConfig, index: number): string {
   if ("name" in field && field.name) return field.name;

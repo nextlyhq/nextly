@@ -25,6 +25,7 @@ import {
   useState,
 } from "react";
 
+import { useInTopBar } from "@admin/components/layout/header/TopBarPlaces";
 import { Button } from "@admin/components/ui";
 import { usePersistedStringSet } from "@admin/hooks/usePersistedState";
 import type { BuilderFieldError } from "@admin/lib/builder/field-validators";
@@ -41,6 +42,7 @@ import {
   type OutlineNode,
   type VisibleRow,
 } from "@admin/lib/builder/outline/outline-model";
+import { cn } from "@admin/lib/utils";
 
 import type { BuilderKind } from "../builder-config";
 import { EmptyState } from "../builder-field-list/EmptyState";
@@ -314,6 +316,9 @@ export function Outline({
   );
 
   const beside = view.preview && previewBeside;
+  // Where the toolbar sits decides where a sticky column starts, as for the
+  // docked drawer.
+  const toolbarInShellBar = useInTopBar();
   const list = (
     <div className="min-w-0 flex-1 space-y-4 p-4">
       <SystemFieldsContainer systemFields={systemFields} />
@@ -370,19 +375,27 @@ export function Outline({
       </div>
     </div>
   );
-  if (!beside) return list;
-  // A column beside the list, as wide as the board draws it, scrolling on its
-  // own so the list and the form it makes stay side by side.
+  // One root whether or not the preview sits beside the list, so switching
+  // it on, or a resize that moves it, never rebuilds the list (its focus, its
+  // search, its rows). The column sits from under the toolbar to the window's
+  // bottom edge, as the docked drawer does, and scrolls on its own.
   return (
     <div className="flex items-start">
       {list}
-      <section
-        aria-label="What editors see"
-        className="sticky top-0 max-h-screen shrink-0 overflow-y-auto border-l border-border p-4"
-        style={{ width: PREVIEW_COLUMN_PX }}
-      >
-        {renderPreview()}
-      </section>
+      {beside ? (
+        <section
+          aria-label="What editors see"
+          className={cn(
+            "shrink-0 overflow-y-auto border-l border-border p-4",
+            toolbarInShellBar
+              ? "sticky top-0 h-[var(--editor-scrollport,calc(100vh-var(--admin-bar-height)))]"
+              : "sticky top-16 h-[calc(100vh-4rem)]"
+          )}
+          style={{ width: PREVIEW_COLUMN_PX }}
+        >
+          {renderPreview()}
+        </section>
+      ) : null}
     </div>
   );
 }

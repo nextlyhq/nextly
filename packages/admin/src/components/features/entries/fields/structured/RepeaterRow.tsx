@@ -281,26 +281,28 @@ function RepeaterRowSubFields<TFieldValues extends FieldValues = FieldValues>({
   const rows = packFieldsIntoRows(field.fields);
   return (
     <>
-      {rows.map((row, rIdx) => (
-        // The entry form's own row, so a field's width is applied once: each
-        // field is a column of the row itself, with no wrapper between that
-        // would let its own width setting halve it again.
-        <FieldRowGrid key={rIdx} weights={row.map(fieldWeight)}>
-          {row.map((subField, idx) => {
-            if (!("name" in subField) || !subField.name) {
-              return null;
-            }
-            return (
-              <Fragment key={(subField as { name: string }).name || idx}>
-                {renderField(subField as FieldConfig, basePath, control, {
+      {rows.map((row, rIdx) => {
+        // Only named sub-fields are drawn; counting the widths of just those
+        // keeps each drawn field in the column sized for it.
+        const named = row.filter(
+          (subField): subField is FieldConfig & { name: string } =>
+            "name" in subField && Boolean(subField.name)
+        );
+        return (
+          // The entry form's own row, so a field's width is applied once and
+          // a hidden field still holds its column.
+          <FieldRowGrid key={rIdx} weights={named.map(fieldWeight)}>
+            {named.map(subField => (
+              <Fragment key={subField.name}>
+                {renderField(subField, basePath, control, {
                   disabled,
                   readOnly,
                 })}
               </Fragment>
-            );
-          })}
-        </FieldRowGrid>
-      ))}
+            ))}
+          </FieldRowGrid>
+        );
+      })}
     </>
   );
 }

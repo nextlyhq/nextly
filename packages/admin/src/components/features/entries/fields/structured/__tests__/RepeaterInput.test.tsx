@@ -243,9 +243,17 @@ describe("RepeaterInput", () => {
     const drawn = ["first", "last"].map(name =>
       container.querySelector(`[data-field="${name}"]`)
     );
-    const columns = drawn[0]?.parentElement;
+    // Each field is the direct child of its own column, which the row lays
+    // out at half its width; nothing between lets its own w-1/2 apply again.
+    const columns = drawn[0]?.parentElement?.parentElement;
+    for (const field of drawn) {
+      expect(field?.parentElement).toHaveAttribute(
+        "data-slot",
+        "field-row-column"
+      );
+      expect(field?.parentElement?.parentElement).toBe(columns);
+    }
     expect(columns).toHaveAttribute("data-slot", "field-row-columns");
-    expect(drawn[1]?.parentElement).toBe(columns);
     expect(columns?.style.getPropertyValue("--field-row-columns")).toBe(
       "50fr 50fr"
     );
