@@ -21,7 +21,6 @@ import { extractFieldGroupReferences } from "nextly/field-group-type";
 import { type JSX, useId } from "react";
 
 import { MoreHorizontal } from "@admin/components/icons";
-import { canFocus } from "@admin/lib/builder/outline/focus-view";
 import {
   describeReadOnly,
   isFieldGroupOwnRow,
@@ -123,7 +122,7 @@ export function OutlineRowMenu({
         )}
         {/* Showing a container on its own changes nothing, so a read-only
             one offers it too. */}
-        {actions.focusContainer && canFocus(node) && (
+        {actions.focusContainer && actions.canFocusContainer?.(id) && (
           <DropdownMenuItem onSelect={() => actions.focusContainer?.(id)}>
             Focus
           </DropdownMenuItem>
@@ -187,8 +186,12 @@ function EditableItems({
           Add a field inside
         </DropdownMenuItem>
       )}
+      {/* Adding beside the row, above or below it, in its own container. */}
+      <DropdownMenuItem onSelect={() => actions.addBefore(id)}>
+        Add field above
+      </DropdownMenuItem>
       <DropdownMenuItem onSelect={() => actions.addAfter(id)}>
-        Add a field after
+        Add field below
       </DropdownMenuItem>
       <DropdownMenuItem
         disabled={!actions.canMove(id, "up")}

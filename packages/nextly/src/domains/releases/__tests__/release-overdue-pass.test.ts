@@ -48,11 +48,17 @@ function toldKey(releaseId: string): string {
  *
  * `told` are the releases whose miss is already recorded; `moved` are those
  * no longer scheduled at that instant once a transaction reads them; `broken`
- * are those whose notice cannot be written.
+ * are those whose notice cannot be written; `ownerGone` says the owner's
+ * account has been deleted since.
  */
 function overdue(
   ids: string[],
-  options: { told?: string[]; moved?: string[]; broken?: string[] } = {}
+  options: {
+    told?: string[];
+    moved?: string[];
+    broken?: string[];
+    ownerGone?: boolean;
+  } = {}
 ) {
   const transactions: string[] = [];
   const recorded: string[] = [];
@@ -66,11 +72,14 @@ function overdue(
       if (table === NOTICES_TABLE) {
         return (options.told ?? []).map(id => ({ dedupeKey: toldKey(id) }));
       }
+      if (table === "users") return options.ownerGone ? [] : [{ id: "owner" }];
       return [];
     },
     transaction: async <T>(work: (tx: unknown) => Promise<T>) => {
       let releaseId = "";
       const tx = {
+        // The pass holds the release's row from its read to its commit.
+        lockRow: async () => {},
         select: async (
           table: string,
           query?: {
@@ -117,6 +126,19 @@ describe("the drain's overdue pass", () => {
 
     expect(transactions).toEqual(["r2"]);
     expect(recorded).toEqual(["r2"]);
+  });
+
+  it("opens no transaction, and queues nothing, for a release whose owner's account is gone", async () => {
+    registerNoticeKind(RELEASE_OVERDUE_NOTICE);
+    // Nobody may publish releases here, so the owner was the only person to
+    // tell, and there is nobody left: every pass passes the release over.
+    const { db, transactions } = overdue(["r1"], { ownerGone: true });
+    const repository = new ReleasesRepository(db);
+
+    expect(await repository.recordOverdueReleases(new Date())).toBe(0);
+    expect(await repository.recordOverdueReleases(new Date())).toBe(0);
+
+    expect(transactions).toEqual([]);
   });
 
   it("tells nobody of a release no longer scheduled at the instant it read", async () => {

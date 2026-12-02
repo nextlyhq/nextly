@@ -55,19 +55,21 @@ Source: `packages/nextly/src/shared/lib/env.ts`.
 | `DB_POOL_MAX`                | No                                                                        | See below    | Max connections in the pool. Min: 1.                                                                                                                                                                                                           |
 | `DB_POOL_MIN`                | No                                                                        | `0`          | Min connections the pool keeps open however long they are idle. Min: 0. The pool does not open connections ahead of demand to reach it.                                                                                                        |
 | `DB_POOL_IDLE_TIMEOUT`       | No                                                                        | See below    | Idle connection timeout in milliseconds. Min: 1000.                                                                                                                                                                                            |
+| `DB_POOL_CONNECTION_TIMEOUT` | No                                                                        | See below    | How long a request waits for a free connection, and a new connection gets to open, in milliseconds. Min: 1000.                                                                                                                                 |
 | `DB_QUERY_TIMEOUT`           | No                                                                        | `15000`      | Query timeout in milliseconds. Min: 1000.                                                                                                                                                                                                      |
 | `DB_HEALTHCHECK_INTERVAL_MS` | No                                                                        | `30000`      | Health-check interval in milliseconds. Min: 1000.                                                                                                                                                                                              |
 | `DB_SNAKE_CASE`              | No                                                                        | `false`      | Use `snake_case` for database column names instead of `camelCase`.                                                                                                                                                                             |
 
-Unset, the pool settings come from the adapter. `DB_POOL_MAX`, `DB_POOL_MIN` and `DB_POOL_IDLE_TIMEOUT` each replace only their own setting, and a `pool` passed to the adapter in code replaces them:
+Unset, the pool settings come from the adapter. `DB_POOL_MAX`, `DB_POOL_MIN`, `DB_POOL_IDLE_TIMEOUT` and `DB_POOL_CONNECTION_TIMEOUT` each replace only their own setting, and a `pool` passed to the adapter in code replaces them:
 
-| Where the app runs                            | Pool max                        | Pool min | Idle timeout              |
-| --------------------------------------------- | ------------------------------- | -------- | ------------------------- |
-| A server, PostgreSQL                          | `10` (`5` on Neon and Supabase) | `0`      | `30000` (`10000` on Neon) |
-| A server, MySQL                               | `10`                            | `0`      | `30000`                   |
-| Vercel (`VERCEL` is set), PostgreSQL or MySQL | `3`                             | `0`      | `5000`                    |
+| Where the app runs                            | Pool max                        | Pool min | Idle timeout              | Wait for a connection     |
+| --------------------------------------------- | ------------------------------- | -------- | ------------------------- | ------------------------- |
+| A server, PostgreSQL                          | `10` (`5` on Neon and Supabase) | `0`      | `30000` (`10000` on Neon) | `15000` (`20000` on Neon) |
+| A server, MySQL                               | `10`                            | `0`      | `30000`                   | `15000`                   |
+| Vercel (`VERCEL` is set), PostgreSQL or MySQL | `3`                             | `0`      | `5000`                    | `5000` (`20000` on Neon)  |
+| `next build`, anywhere                        | as where it runs                | `0`      | as where it runs          | `45000`                   |
 
-On Vercel a suspended function instance keeps the connections it holds open, so the pool is small and closes idle connections quickly. See [Database connections on Vercel](/docs/guides/deployment#database-connections-on-vercel).
+On Vercel a suspended function instance keeps the connections it holds open, so the pool is small and closes idle connections quickly. During `next build` many pages prerender at once on that pool, so a read waits longer for a connection there. See [Database connections on Vercel](/docs/guides/deployment#database-connections-on-vercel).
 
 ### Connection-string formats
 
