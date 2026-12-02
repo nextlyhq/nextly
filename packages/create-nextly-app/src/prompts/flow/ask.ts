@@ -129,6 +129,10 @@ function askQuestion(
   prompt.on("key", (_char, key) => {
     const wanted = flowActionOf(key);
     if (!wanted) return;
+    // A flow key is the flow's alone. clack reads the key's name again once
+    // its listeners have run, and takes Esc (Back here) as cancel, so the
+    // name comes off; Ctrl+C still cancels, by its character.
+    key.name = undefined;
     if (wanted === "back" && context.first && !BACK_ON_FIRST_QUESTION) return;
     const problem = wanted === "skip" ? canLeave() : undefined;
     if (problem) {

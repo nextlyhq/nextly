@@ -202,13 +202,13 @@ describe("Back", () => {
       enter, // Start from: Website
       ["2", KEYS.enter], // Project name: my-site2
       [KEYS.down, KEYS.enter], // Database: PostgreSQL
-      [KEYS.shiftTab], // Features → back to Database
+      [KEYS.esc], // Features → back to Database
       () => {
         // Back left one answered line per answered question, no more.
         expect(term.screen()).toMatch(
           /^◇ Start from · Website\n◇ Project name · my-site2\nHOSTING AND DATA · 2\/4\n◆ Database\n {2}○ SQLite/
         );
-        return [KEYS.shiftTab]; // Database → back to Project name
+        return [KEYS.esc]; // Database → back to Project name
       },
       enter, // Project name, kept
       enter, // Database, kept
@@ -254,7 +254,7 @@ describe("Back", () => {
     const { term, flow, ids } = setup([
       () => {
         footer();
-        return [KEYS.shiftTab, KEYS.enter]; // Back does nothing here
+        return [KEYS.esc, KEYS.enter]; // Esc does nothing here, nor cancels
       },
       () => {
         footer();
@@ -266,8 +266,38 @@ describe("Back", () => {
     expect(ids()).toEqual(["start", "name"]);
     expect(footers).toEqual([
       "enter Continue · tab Skip to review",
-      "enter Continue · shift+tab Back · tab Skip to review",
+      "enter Continue · esc Back · tab Skip to review",
     ]);
+  });
+});
+
+describe("Esc", () => {
+  it("goes back from a typed answer, keeping it as typed, and never cancels", async () => {
+    const { flow, ids, contexts, cancels } = setup([
+      enter, // Start from: Website
+      ["2", KEYS.esc], // Project name: my-site2, then Back
+      enter, // Start from, kept
+      enter, // Project name, kept as typed
+      [KEYS.tab],
+    ]);
+    const result = await flow.run();
+    expect(ids()).toEqual(["start", "name", "start", "name", "database"]);
+    expect(contexts[3]?.value).toBe("my-site2");
+    expect(result).toMatchObject({
+      status: "review",
+      answers: { name: "my-site2" },
+    });
+    expect(cancels).toEqual([]);
+    expect(process.exitCode).toBeUndefined();
+  });
+
+  it("does nothing on the first question: it doesn't cancel", async () => {
+    const { flow, ids, cancels } = setup([[KEYS.esc, KEYS.esc, KEYS.tab]]);
+    const result = await flow.run();
+    expect(ids()).toEqual(["start"]);
+    expect(result.status).toBe("review");
+    expect(cancels).toEqual([]);
+    expect(process.exitCode).toBeUndefined();
   });
 });
 
@@ -348,7 +378,7 @@ describe("the answered lines", () => {
         "› [x] Blog  posts, categories and tags",
         "  [ ] Forms",
         "  [ ] Languages",
-        "enter Continue · shift+tab Back · tab Skip to review",
+        "enter Continue · esc Back · tab Skip to review",
       ].join("\n")
     );
   });
@@ -359,7 +389,7 @@ describe("after Back and Skip", () => {
     const { flow, ids } = setup([
       enter,
       // Erase the name, then go back: Back takes the answer as it stands.
-      [...Array(7).fill(KEYS.backspace), KEYS.shiftTab],
+      [...Array(7).fill(KEYS.backspace), KEYS.esc],
       [KEYS.tab], // Skip from Start from, with the name still empty
       ["x", KEYS.tab], // brought to the name, fixed, then Skip again
     ]);
@@ -372,8 +402,8 @@ describe("after Back and Skip", () => {
     const { flow, contexts } = setup([
       enter, // Start from: Website
       enter, // Project name: the default, my-site
-      [KEYS.shiftTab], // Database → back to Project name
-      [KEYS.shiftTab], // → back to Start from
+      [KEYS.esc], // Database → back to Project name
+      [KEYS.esc], // → back to Start from
       [KEYS.down, KEYS.down, KEYS.enter], // Start from: Plugin
       enter, // Project name: now the plugin's default
       enter,
@@ -390,8 +420,8 @@ describe("after Back and Skip", () => {
     const { flow } = setup([
       enter,
       ["2", KEYS.enter], // Project name: my-site2
-      [KEYS.shiftTab],
-      [KEYS.shiftTab],
+      [KEYS.esc],
+      [KEYS.esc],
       [KEYS.down, KEYS.down, KEYS.enter], // Start from: Plugin
       enter,
       enter,
@@ -414,7 +444,7 @@ describe("after Back and Skip", () => {
         [KEYS.down, KEYS.space, KEYS.down, KEYS.space, KEYS.enter], // all three features
         () => {
           atTools = term.screen();
-          return [KEYS.shiftTab]; // Coding tools → back to Features
+          return [KEYS.esc]; // Coding tools → back to Features
         },
         () => {
           afterBack = term.screen();
@@ -437,7 +467,7 @@ describe("after Back and Skip", () => {
   it("clears only what it drew when it starts part-way", async () => {
     let afterBack = "";
     const { term, flow } = setup([
-      [KEYS.shiftTab], // Database, the first question this run asks → Project name
+      [KEYS.esc], // Database, the first question this run asks → Project name
       () => {
         afterBack = term.screen();
         return [KEYS.ctrlC];
@@ -483,7 +513,7 @@ describe("after Skip jumps ahead", () => {
         enter,
         enter,
         [KEYS.tab], // Skip from Features: Domain can't be used, so to Domain
-        [KEYS.shiftTab], // Back from Domain to Coding tools
+        [KEYS.esc], // Back from Domain to Coding tools
         () => {
           atTools = term.screen();
           return [KEYS.ctrlC];

@@ -79,7 +79,7 @@ export function telemetry() {
 export const KEYS = {
   enter: "\r",
   tab: "\t",
-  shiftTab: "\x1b[Z",
+  esc: "\x1b",
   up: "\x1b[A",
   down: "\x1b[B",
   space: " ",
@@ -178,9 +178,14 @@ export function scripted<Q, C, R>(
         );
       }
       const answer = ask(question, context);
-      setImmediate(() => {
+      setImmediate(async () => {
         const keys = typeof step === "function" ? step() : step;
-        for (const key of keys) input.write(key);
+        for (const key of keys) {
+          input.write(key);
+          // readline holds a lone Esc for clack's escape-code wait (50 ms);
+          // a key sent sooner would join it as Alt+key, as typing never does.
+          if (key === KEYS.esc) await new Promise(r => setTimeout(r, 100));
+        }
       });
       return answer;
     },

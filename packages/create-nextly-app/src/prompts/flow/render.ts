@@ -7,7 +7,7 @@
  *   ◆ Which features do you want?
  *     [x] Blog  posts, categories and tags
  *     [ ] Forms
- *   enter Continue · shift+tab Back · tab Skip to review
+ *   enter Continue · esc Back · tab Skip to review
  *
  * and, once answered, one line: "◇ Database · SQLite".
  */
