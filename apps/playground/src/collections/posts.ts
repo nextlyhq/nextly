@@ -112,7 +112,7 @@ export const Posts = defineCollection({
   versions: { drafts: true },
   admin: {
     useAsTitle: "title",
-    // Where a post previews: the address its `(frontend)/[...slug]` route
+    // Where a post previews: the address its `(frontend)/[[...slug]]` route
     // serves it at, so the editor's Preview, beside the form or in a tab,
     // shows the post as its template draws it. That route draws published
     // posts only: its draft gate speaks for pages, so a post never published

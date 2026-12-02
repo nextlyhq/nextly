@@ -26,14 +26,18 @@
  * Pre-rendering reads the database during `next build`, which is what the
  * cached posture costs.
  *
- * ## Why a REQUIRED catch-all, not an optional one
+ * ## Why an OPTIONAL catch-all
  *
- * `[...slug]` matches `/about` and `/pricing/enterprise` but never `/`, whereas
- * `[[...slug]]` would also match the root. This app already serves `/` from
- * `app/page.tsx`, which redirects contributors to the admin, and two routes
- * resolving the same path is a build error rather than a precedence question. A
- * real site with a public home page uses the optional form and drops that
- * redirect.
+ * `[[...slug]]` matches `/` as well as `/about`, so the site's homepage is
+ * served here too: whichever page an author sets as the homepage holds the
+ * site's root in the address store, and this route draws it at `/` inside its
+ * header and footer, its own address redirecting there. A site needs no route
+ * file of its own for `/`.
+ *
+ * While no page is the homepage, `/` draws the Homepage Single
+ * (`home.fallback`), as it did before the homepage could be a page. A fresh
+ * playground is seeded with a "Home" page set as the homepage; the browser
+ * suite's fixtures are not, so its specs that edit the Single read it at `/`.
  *
  * ## Why it sits inside `(frontend)`
  *
@@ -52,7 +56,7 @@
  * the routing table is not the only thing standing between an author and the
  * admin URL.
  *
- * @module app/(frontend)/[...slug]
+ * @module app/(frontend)/[[...slug]]
  */
 import { createPublicContentPage } from "@nextlyhq/blocks-react/next";
 import { pageBuilderContent } from "@nextlyhq/plugin-page-builder";
@@ -60,6 +64,7 @@ import { previewDraftGate } from "nextly/runtime";
 
 import { withJournalLinks } from "../../../blog-fixture/links";
 import { withJournalMetadata } from "../../../blog-fixture/metadata";
+import { homepageSingle } from "../../../lib/homepage-single";
 import { pagesRoute } from "../../../lib/pages-route";
 import { siteReader } from "../../../lib/site-content";
 import { pathsOrRoot } from "../../../lib/static-params";
@@ -106,17 +111,23 @@ const route = createPublicContentPage({
     // page on the site.
     draft: previewDraftGate(),
   },
+  // What `/` draws while no page is the homepage: the Homepage Single, its
+  // head included.
+  home: {
+    fallback: () => homepageSingle.SinglePage(),
+    metadata: () => homepageSingle.generateMetadata(),
+  },
 });
 
 /**
- * Every path a published page or entry holds, built ahead of time. With none
- * published yet, one path no page holds, which renders the not-found page: a
- * required catch-all cannot build the root.
+ * Every path a published page or entry holds, built ahead of time, and `/`,
+ * which draws the homepage or the Homepage Single. A database the plugins are
+ * not installed on yet builds the root alone.
  */
 export async function generateStaticParams(): Promise<
   Array<{ slug: string[] }>
 > {
-  return pathsOrRoot(route, { slug: ["not-found"] });
+  return pathsOrRoot(route);
 }
 
 export const { generateMetadata } = route;
