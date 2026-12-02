@@ -81,11 +81,23 @@ export interface StorageInUse {
   name?: string;
 }
 
-/** The storage `adapter` is, as it says itself. */
+/** A storage that could not say what it is. */
+const UNKNOWN_STORAGE: StorageInUse = { type: "unknown" };
+
+/**
+ * The storage `adapter` is, as it says itself. A storage that throws while
+ * naming itself (a plugin's, checking its configuration as it does) is
+ * `unknown`, never a throw: its message may quote a key, and a throw here
+ * would carry it past the check to the route's error log.
+ */
 export function storageInUse(adapter: IStorageAdapter): StorageInUse {
-  const info = adapter.getInfo?.();
-  const type = info?.type ?? adapter.getType();
-  return info?.name === undefined ? { type } : { type, name: info.name };
+  try {
+    const info = adapter.getInfo?.();
+    const type = info?.type ?? adapter.getType();
+    return info?.name === undefined ? { type } : { type, name: info.name };
+  } catch {
+    return UNKNOWN_STORAGE;
+  }
 }
 
 /**

@@ -259,6 +259,23 @@ describe("what the check reads and records", () => {
     expect(storageInUse(new Bucket("s3"))).toEqual({ type: "s3" });
   });
 
+  it("reads a storage that throws while naming itself as unknown, never past the check", async () => {
+    // A plugin's storage checking its configuration as it names itself: its message, which
+    // may quote a key, must not reach the route's error log through a throw.
+    const bucket = new Bucket("s3");
+    bucket.getType = () => {
+      throw new Error(`bad config: ${SECRET}`);
+    };
+    Object.assign(bucket, {
+      getInfo: () => {
+        throw new Error(`bad config: ${SECRET}`);
+      },
+    });
+    expect(storageInUse(bucket)).toEqual({ type: "unknown" });
+    expect(storagePlace(bucket).storage).toBe("unknown");
+    expect(await checkStorage(bucket, {})).toEqual({ ok: true });
+  });
+
   it("keeps the last success for the whole site, naming its storage", async () => {
     const rows = new Map<string, unknown>();
     const meta = {
