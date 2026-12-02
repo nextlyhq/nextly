@@ -126,6 +126,7 @@ export default defineConfig({
 | `email` | `EmailConfig` | `undefined` | Email provider for password resets and notifications. |
 | `security` | `SecurityConfig` | Secure defaults | CORS, security headers, upload restrictions, sanitization, auth-rate-limit, body-size limits. |
 | `admin` | `AdminConfig` | `undefined` | Admin panel branding and plugin sidebar overrides. |
+| `ai` | `"off"` | `undefined` | `@experimental` `"off"` turns AI off for the site: nothing runs it, nothing in the admin turns it back on, and AI's settings are kept. `NEXTLY_AI=off` in the environment turns it off whatever this says. |
 
 The next sections walk through each option.
 
