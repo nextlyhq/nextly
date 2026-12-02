@@ -854,9 +854,29 @@ export interface TextareaFormField extends Omit<BaseFormField, "type"> {
  */
 export interface SelectFormField extends Omit<BaseFormField, "type"> {
   type: "select";
-  options: Array<{ label: string; value: string }>;
+  /**
+   * Its choices. A `description` is drawn only where the dropdown takes
+   * several (as checkboxes): a one-choice dropdown's options show one line.
+   */
+  options: Array<ChoiceOption>;
   defaultValue?: string | string[];
   allowMultiple?: boolean;
+  /**
+   * Whether a one-choice dropdown starts on an empty first choice, worded by
+   * its `placeholder` ("Choose…" without one). `false` draws none, so it
+   * starts on its default, or its first option. Absent, it starts empty.
+   */
+  startEmpty?: boolean;
+}
+
+/** One choice of a dropdown or a radio list. */
+export interface ChoiceOption {
+  /** What a visitor reads. */
+  label: string;
+  /** What is stored when it is chosen. */
+  value: string;
+  /** A second line under the label, on a radio list or a set of checkboxes. */
+  description?: string;
 }
 
 /**
@@ -872,7 +892,7 @@ export interface CheckboxFormField extends Omit<BaseFormField, "type"> {
  */
 export interface RadioFormField extends Omit<BaseFormField, "type"> {
   type: "radio";
-  options: Array<{ label: string; value: string }>;
+  options: Array<ChoiceOption>;
   defaultValue?: string;
 }
 

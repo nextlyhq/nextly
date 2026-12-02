@@ -194,7 +194,15 @@ Every field supports these common properties: `name`, `label`, `placeholder`, `h
 A dropdown's `placeholder` is the words of its empty first choice, which a required dropdown
 won't send; without one it reads "Choose…". Set `startEmpty: false` for a dropdown with no
 empty choice: it starts on its `defaultValue`, or its first option. Absent, a dropdown starts
-empty, as every form saved before the setting does.
+empty, as every form saved before the setting does. In the builder, a one-choice Dropdown
+has a **Placeholder** box and a **Start empty** switch under its choices; the Placeholder is
+off while Start empty is off.
+
+An option of a `radio` list, or of a `select` with `allowMultiple` (drawn as checkboxes),
+can carry a `description`: a second line under its label, such as
+`{ label: "Pay by the hour", value: "hourly", description: "Billed in 15-minute steps" }`.
+In the builder, each such option has **+ Add description** under it. A one-choice
+dropdown's options show one line, so it offers none.
 
 ## Creating Forms
 
@@ -832,7 +840,9 @@ same validation, storage, emails, honeypot, rate limit, bot check and one-respon
 - Each field starts as its author set it: a dropdown or radio list on its `defaultValue`,
   checkboxes ticked, a text field filled. A consent box is never ticked for the visitor, and
   a hidden field's value is read from the stored form when it is sent. A dropdown's empty
-  first choice reads its `placeholder`, and `startEmpty: false` leaves it out.
+  first choice reads its `placeholder`, and `startEmpty: false` leaves it out. An option's
+  `description` is drawn under its label, in quieter text, and read by a screen reader as
+  the choice's description. Its style parts are `choice-label` and `choice-description`.
 - A second answer to a **one-response** form is answered as "This form isn't taking answers
   right now."
 - **Conditional fields** all show on the page, and the plugin ignores the answers to any
