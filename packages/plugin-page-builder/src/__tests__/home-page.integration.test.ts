@@ -391,6 +391,11 @@ describe.each(getConfiguredTestDialects())(
         fallback: () => createElement("p", null, "Welcome to your new site"),
       });
       expect(html).toContain("Welcome to your new site");
+      const head = await route({
+        fallback: () => createElement("p", null, "Welcome to your new site"),
+        metadata: async () => ({ title: "Welcome" }),
+      }).generateMetadata({ params: Promise.resolve({ slug: [] }) } as never);
+      expect(head.title).toBe("Welcome");
       const answer = await homeRoute(manager, "GET");
       expect(answer.status).toBe(200);
       expect(answer.body).toMatchObject({ page: null, mode: "pages" });

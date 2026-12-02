@@ -906,6 +906,13 @@ export function buildContentRoute(
     return route;
   }
 
+  /** The head of the site's fallback for the home root. */
+  async function fallbackMetadata(): Promise<Metadata> {
+    const metadata = config.home?.metadata;
+    if (metadata === undefined) return {};
+    return typeof metadata === "function" ? await metadata() : metadata;
+  }
+
   /** The site's fallback for the home root, or not found where it has none. */
   async function fallbackPage(): Promise<ReactElement> {
     const fallback = config.home?.fallback;
@@ -962,7 +969,7 @@ export function buildContentRoute(
     if (found.kind === "page") {
       return await pagesRoute.generateMetadata({ params });
     }
-    if (found.kind === "fallback") return config.home?.metadata ?? {};
+    if (found.kind === "fallback") return await fallbackMetadata();
     if (found.kind === "home") {
       const drawn = await homeDrawn(found, language);
       // Unpublished: the fallback's head, or not found where there is none,
@@ -971,7 +978,7 @@ export function buildContentRoute(
         if (config.home?.fallback === undefined) {
           return await contentNotFound(notFound);
         }
-        return config.home.metadata ?? {};
+        return await fallbackMetadata();
       }
       return await contentPageMetadata(
         drawn.route,

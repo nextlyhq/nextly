@@ -839,7 +839,11 @@ export interface ContentPageConfig {
   readonly home?: {
     /** What the home root draws while there is no home page to draw. */
     readonly fallback?: () => ReactElement | Promise<ReactElement>;
-    /** Its head, where the fallback is drawn. */
-    readonly metadata?: Metadata;
+    /**
+     * Its head, where the fallback is drawn: the head itself, or a function
+     * answering it, such as a Single route's `generateMetadata` where the
+     * fallback is that Single's page.
+     */
+    readonly metadata?: Metadata | (() => Metadata | Promise<Metadata>);
   };
 }
