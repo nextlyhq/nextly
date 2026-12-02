@@ -817,6 +817,10 @@ JavaScript. A post arrives at the page builder's form route and is handed to thi
 which runs the same `submitForm` its JSON address runs, with the visitor's request: the
 same validation, storage, emails, honeypot, rate limit, bot check and one-response rules.
 
+- A page places the form, not a copy of it. **Saving the form** (its fields, options,
+  labels, settings), publishing, unpublishing, closing or deleting it shows on every page
+  that places it, its header and footer included, at once, with no save of the pages. A
+  form closing by its closing time or its response limit shows within about a minute.
 - The form's own **confirmation** applies: its message in the form's place, or its
   redirect (a page of this site). The block may choose its own instead.
 - A **closed** form shows its closed message on the page; a deleted one shows nothing.
