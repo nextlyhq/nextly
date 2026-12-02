@@ -52,8 +52,9 @@ export type CurrentUserResponse = GetUserResponse & {
   roleNames: string[];
   /**
    * Whether the account has a password to sign in with. False for an account
-   * that signs in only through single sign-on: the admin then says how it
-   * signs in rather than offering a password change it could not make.
+   * with none set (one that signs in through single sign-on, or one created
+   * without a password): the admin then offers no password change it could
+   * not make.
    */
   hasPassword: boolean;
 };
@@ -124,35 +125,10 @@ export class UserAccountService extends BaseService {
    * @throws NextlyError(NOT_FOUND) when the user does not exist.
    */
   async getCurrentUser(userId: number | string): Promise<CurrentUserResponse> {
-    const user = await this.queryService.getUserById(userId);
-    return {
-      ...user,
-      roleNames: await this.roleNamesOf(user.roles ?? []),
-      hasPassword: await this.hasPasswordForProfile(userId),
-    };
-  }
-
-  /**
-   * Whether the account has a password, for the profile. True when it cannot
-   * be read: the profile is still answered, as it is when the role names
-   * cannot be read, and the admin then offers the password change, which the
-   * server judges for itself. The failure is logged.
-   */
-  private async hasPasswordForProfile(
-    userId: number | string
-  ): Promise<boolean> {
-    try {
-      return await this.hasPassword(userId);
-    } catch (error) {
-      this.logger.warn(
-        "Whether the current user has a password could not be read.",
-        {
-          userId,
-          error: error instanceof Error ? error.message : String(error),
-        }
-      );
-      return true;
-    }
+    // One read of the user answers both the profile and whether the account
+    // has a password, so the profile costs no query more than it did.
+    const user = await this.queryService.getOwnUserById(userId);
+    return { ...user, roleNames: await this.roleNamesOf(user.roles ?? []) };
   }
 
   /**
