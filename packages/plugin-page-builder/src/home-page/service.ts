@@ -26,6 +26,7 @@ import {
   lockHolder,
   releaseClaims,
   rootHolders,
+  rootLocalesHeld,
   type Claims,
   type DescribeHolder,
   type Holder,
@@ -107,7 +108,7 @@ async function chooseHomePage(
     const current = await rootHolders(deps.claims, tx, roots);
     for (const holder of current) {
       if (next === null || !sameHolder(holder, next)) {
-        await giveUpRoot(deps, tx, holder, roots);
+        await giveUpRoot(deps, tx, holder);
       }
     }
     if (next !== null) await takeRoot(deps, tx, next, roots);
@@ -138,15 +139,20 @@ async function requirePublishedPage(
   });
 }
 
-/** `holder` gives up the site's root in each of `roots`, under its lock. */
+/**
+ * `holder` gives up the site's root in every language it holds it in, under
+ * its lock: the site's languages, and any the site has stopped serving. A
+ * root left in one of those would still read as home (`withRoot`) and take
+ * the root back in every language the next time its claims are settled.
+ */
 async function giveUpRoot(
   deps: HomePageDeps,
   tx: Tx,
-  holder: Holder,
-  roots: readonly ServedAddress[]
+  holder: Holder
 ): Promise<void> {
   await lockHolder(deps.claims, tx, holder);
-  for (const root of roots) {
+  const held = await rootLocalesHeld(deps.claims, tx, holder);
+  for (const root of rootsIn(held)) {
     await releaseClaims(deps.claims, tx, holder, {
       address: root,
       kind: "address",

@@ -147,12 +147,16 @@ export function useActionHolds(
   // are the same read.
   const key = useMemo(() => [...ids].sort(), [ids]);
   const answer = useQuery({
+    // Under the plugin's route, as the admin keys a plugin's route reads, so
+    // a plugin write naming this path among the reads it makes stale
+    // (`usePluginRouteMutation`'s `invalidates`) reads the holds again. The
+    // ids ride in their own entry, so no key here is a plain route read's.
     queryKey: [
-      "plugin-action-holds",
-      collection,
-      read?.plugin,
-      read?.path,
-      key,
+      "plugin-route",
+      read === undefined
+        ? null
+        : pluginRouteFullPath(read.plugin, read.path, read.mount),
+      { [ACTION_HOLDS_IDS_PARAM]: key, collection },
     ],
     queryFn: ({ signal }) =>
       read === undefined ? NO_HOLDS : readActionHolds(read, key, signal),

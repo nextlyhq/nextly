@@ -67,8 +67,8 @@ import {
   useHeaderFooterInCode,
 } from "../header-footer-in-code";
 import {
-  setHomePage,
   useHomePage,
+  useSetHomePage,
   type HomePageState,
 } from "../home-page-client";
 import { useNewPageDialog } from "../new-page/new-page-dialog";
@@ -565,6 +565,10 @@ function useActions({
   remove: (page: PageItem) => Promise<void>;
   setHome: (page: PageItem) => Promise<void>;
 } {
+  // The route's own reason where it refuses, as the other actions report.
+  const setHomePage = useSetHomePage(error =>
+    report(`Couldn't set the homepage. ${apiErrorMessage(error, "")}`.trim())
+  );
   const attempt = async (what: string, work: () => Promise<void>) => {
     report(null);
     try {
@@ -595,8 +599,10 @@ function useActions({
       }),
     setHome: page =>
       attempt(`set "${page.title}" as the homepage`, async () => {
-        await setHomePage(page.id);
-        toast.success(HOME_PAGE_CHOSEN);
+        // Undefined is a refusal, reported as the write fails.
+        if ((await setHomePage(page.id)) !== undefined) {
+          toast.success(HOME_PAGE_CHOSEN);
+        }
       }),
   };
 }

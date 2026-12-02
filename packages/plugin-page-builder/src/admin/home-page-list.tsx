@@ -33,7 +33,7 @@ import {
 } from "../home-page/words";
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 
-import { homePageIdOf, setHomePage, useHomePage } from "./home-page-client";
+import { homePageIdOf, useHomePage, useSetHomePage } from "./home-page-client";
 
 /** What a declared column's cell receives: the row as the list read it. */
 interface CellProps {
@@ -68,6 +68,9 @@ export function SetHomepageRowAction({
   const id = rows[0]?.id;
   const asked = useCandidate(id);
   const [busy, setBusy] = useState(false);
+  const setHomePage = useSetHomePage(error =>
+    toast.error(error.message || "Couldn't set it.")
+  );
   if (asked === "loading") {
     return <p className="text-sm text-muted-foreground">Loading…</p>;
   }
@@ -106,17 +109,16 @@ export function SetHomepageRowAction({
           disabled={busy}
           onClick={() => {
             setBusy(true);
-            setHomePage(candidate.id)
-              .then(() => {
-                toast.success(HOME_PAGE_CHOSEN);
-                onClose();
-              })
-              .catch((error: unknown) => {
+            // Undefined is a refusal, which the hook reports as it fails;
+            // the dialog stays open to try again or close.
+            void setHomePage(candidate.id).then(chosen => {
+              if (chosen === undefined) {
                 setBusy(false);
-                toast.error(
-                  error instanceof Error ? error.message : "Couldn't set it."
-                );
-              });
+                return;
+              }
+              toast.success(HOME_PAGE_CHOSEN);
+              onClose();
+            });
           }}
         >
           {SET_HOMEPAGE_ACTION}

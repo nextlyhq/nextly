@@ -47,9 +47,11 @@ import {
   type NextCacheModule,
 } from "nextly/runtime";
 import { createElement, type ReactElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
+import { renderToReadableStream, renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { claimKey, servedAddress } from "../address-claims/claim-key";
+import { storedKey } from "../address-claims/claim-store";
 import { ADDRESS_CLAIMS_SLUG } from "../collections/address-claims";
 import { LAYOUTS_SLUG } from "../collections/layouts";
 import {
@@ -328,6 +330,23 @@ describe.each(getConfiguredTestDialects())(
       }
     }
 
+    /**
+     * `segments` as the route draws it, its async parts awaited: a list
+     * reads its entries as it draws, which a static render cannot wait for.
+     */
+    async function streamed(segments: string[]): Promise<string> {
+      const element = (await route().ContentPage({
+        params: { slug: segments },
+      })) as ReactElement;
+      const stream = await renderToReadableStream(element, {
+        onError(error) {
+          throw error;
+        },
+      });
+      await stream.allReady;
+      return await new Response(stream).text();
+    }
+
     /** Runs `write`, and answers whether it expired a tag `/` carries. */
     async function reachesRoot(
       write: () => Promise<unknown>
@@ -576,6 +595,48 @@ describe.each(getConfiguredTestDialects())(
       expect(JSON.stringify(refused.body)).toContain(HOME_PAGE_NOT_PUBLISHED);
       expect(await rootClaims()).toEqual([`en ${homeId}`]);
     });
+
+    it("splits a list on the homepage into pages: / is the first, its own address's spaces the rest", async () => {
+      const newsId = idOf(
+        await t.nextly.create({
+          collection: "pages",
+          data: {
+            title: "News",
+            slug: "news",
+            content: {
+              formatVersion: 1,
+              kind: "page",
+              nodes: [
+                heading("news-body", "News text"),
+                {
+                  id: "news-list",
+                  type: "core/collection-loop",
+                  version: 1,
+                  props: { collection: "pages", limit: 1, paginate: true },
+                  slots: { children: [], empty: [] },
+                },
+              ],
+            },
+            status: "published",
+          },
+          overrideAccess: true,
+        })
+      );
+      await homeRoute(manager, "POST", { page: newsId });
+      const first = await streamed([]);
+      expect(first).toContain("News text");
+      // The list's later pages are the ones the store gives the page, under
+      // its own address; none of them is under the root.
+      expect(first).toContain('href="/news/page/2"');
+      expect(first).not.toContain('href="/page/2"');
+      expect(await streamed(["news", "page", "2"])).toContain("News text");
+      await homeRoute(manager, "POST", { page: homeId });
+      await t.nextly.delete({
+        collection: "pages",
+        id: newsId,
+        overrideAccess: true,
+      });
+    });
   }
 );
 
@@ -713,6 +774,55 @@ describe.each(getConfiguredTestDialects())(
       const content = pageBuilderContent({ nextly: t.nextly as never });
       expect(await content.entryPath("pages", homeId, "en")).toBe("/");
       expect(await content.entryPath("pages", homeId, "de")).toBe("/");
+    });
+
+    it("gives up the old homepage's root in a language the site no longer serves", async () => {
+      // The root the homepage held in a language since removed from the
+      // site: kept by its own saves, which never give up a root.
+      const root = servedAddress("fr", "/");
+      if (root === null) throw new Error("/ names no address");
+      await t.nextly.create({
+        collection: ADDRESS_CLAIMS_SLUG,
+        data: {
+          claimKey: storedKey(claimKey("address", root)),
+          kind: "address",
+          locale: "fr",
+          path: "/",
+          holderCollection: "pages",
+          holderId: homeId,
+        },
+        overrideAccess: true,
+      } as never);
+      const otherId = idOf(
+        await t.nextly.create({
+          collection: "pages",
+          data: {
+            title: "Other",
+            slug: "other",
+            content: { formatVersion: 1, kind: "page", nodes: [] },
+            status: "published",
+          },
+          locale: "en",
+          overrideAccess: true,
+        } as never)
+      );
+      const manager = await personWith(t, "lang-chooser", MAY_CHOOSE);
+      expect((await homeRoute(manager, "POST", { page: otherId })).status).toBe(
+        200
+      );
+      // Left there, the old homepage would still read as home, and take the
+      // root back in every language the next time its claims are settled.
+      const found = await t.nextly.find({
+        collection: ADDRESS_CLAIMS_SLUG,
+        overrideAccess: true,
+        depth: 0,
+        limit: 500,
+      });
+      const roots = (found.items as Record<string, unknown>[])
+        .filter(row => row.kind === "address" && row.path === "/")
+        .map(row => `${String(row.locale)} ${String(row.holderId)}`)
+        .sort();
+      expect(roots).toEqual([`de ${otherId}`, `en ${otherId}`]);
     });
   }
 );

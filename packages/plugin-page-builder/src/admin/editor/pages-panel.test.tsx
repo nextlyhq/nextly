@@ -113,7 +113,11 @@ let homeRead: unknown = { state: "ready", page: null, mode: "pages" };
 const setHomePage = vi.fn<(id: string | null) => Promise<unknown>>();
 vi.mock("../home-page-client", () => ({
   useHomePage: () => homeRead,
-  setHomePage: (id: string | null) => setHomePage(id),
+  useSetHomePage: (onRefused: (error: Error) => void) => (id: string | null) =>
+    setHomePage(id).catch((error: Error) => {
+      onRefused(error);
+      return undefined;
+    }),
 }));
 const toastSuccess = vi.fn();
 vi.mock("@nextlyhq/ui", async importOriginal => {

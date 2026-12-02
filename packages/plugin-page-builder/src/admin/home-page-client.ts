@@ -1,17 +1,23 @@
 /**
  * The admin's side of the site's homepage: which page it is, read once and
- * shared by every surface that shows it (the builder's Pages panel, the
- * admin's Pages list, Site settings, a page's Settings), and setting it.
+ * shared by every surface that shows it (the builder's Pages panel, every
+ * row of the Pages list, Site settings, a page's Settings), and setting it.
  *
- * A set tells every surface reading the homepage to read it again, so the
- * Pages panel's house and the list's badge move together.
+ * The read is the admin's cached plugin-route read, so a list of many rows
+ * draws its badges from one request. A set refreshes it, and the admin's
+ * read of which actions the homepage holds (its Delete, its Unpublish
+ * question), so the badge and the held actions move together.
  *
  * @module @nextlyhq/plugin-page-builder/admin/home-page-client
  */
-import { readPluginRoute, writePluginRoute } from "@nextlyhq/plugin-sdk/admin";
-import { useCallback, useEffect, useState } from "react";
+import {
+  usePluginRoute,
+  usePluginRouteMutation,
+} from "@nextlyhq/plugin-sdk/admin";
+import { useCallback, useEffect, useRef } from "react";
 
 import {
+  HOME_PAGE_HOLDS_PATH,
   HOME_PAGE_ROUTE_PATH,
   type HomePageChosen,
   type HomePageRead,
@@ -25,56 +31,31 @@ export type HomePageState =
   | { readonly state: "failed"; readonly retry: () => void }
   | ({ readonly state: "ready" } & HomePageRead);
 
-/** Every surface reading the homepage, told when it changes. */
-const readers = new Set<() => void>();
-
-/** Tell every surface reading the homepage to read it again. */
-function homePageChanged(): void {
-  for (const reread of readers) reread();
+/** Whether `body` is the read the contract promises, checked not trusted. */
+function isRead(body: unknown): body is HomePageRead {
+  const mode = (body as { mode?: unknown } | null | undefined)?.mode;
+  return mode === "pages" || mode === "code";
 }
 
 /**
- * The site's homepage, read when the surface mounts and again whenever it is
- * set from any surface.
+ * The site's homepage, from the one cached read every surface shares, read
+ * again whenever it is set from any of them.
  */
 export function useHomePage(): HomePageState {
-  const [answer, setAnswer] = useState<HomePageState>({ state: "loading" });
-  const [generation, setGeneration] = useState(0);
-  const reread = useCallback(() => setGeneration(count => count + 1), []);
-  useEffect(() => {
-    readers.add(reread);
-    return () => {
-      readers.delete(reread);
-    };
-  }, [reread]);
-  useEffect(() => {
-    const controller = new AbortController();
-    readPluginRoute<HomePageRead>({
-      plugin: PAGE_BUILDER_PLUGIN_NAME,
-      path: HOME_PAGE_ROUTE_PATH,
-      signal: controller.signal,
-    })
-      .then(body => {
-        if (controller.signal.aborted) return;
-        // An answer that is not the read the contract promises is a failure,
-        // never "no homepage".
-        if (
-          body === undefined ||
-          (body.mode !== "pages" && body.mode !== "code")
-        ) {
-          setAnswer({ state: "failed", retry: reread });
-          return;
-        }
-        setAnswer({ state: "ready", page: body.page ?? null, mode: body.mode });
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) {
-          setAnswer({ state: "failed", retry: reread });
-        }
-      });
-    return () => controller.abort();
-  }, [generation, reread]);
-  return answer;
+  const read = usePluginRoute<HomePageRead>({
+    plugin: PAGE_BUILDER_PLUGIN_NAME,
+    path: HOME_PAGE_ROUTE_PATH,
+    // Read again as a surface mounts: which page is home changes without a
+    // reload, from another surface or another person.
+    staleTime: 0,
+  });
+  if (read.pending) return { state: "loading" };
+  // An answer that is not the read the contract promises is a failure,
+  // never "no homepage".
+  if (read.error !== null || !isRead(read.data)) {
+    return { state: "failed", retry: read.refetch };
+  }
+  return { state: "ready", page: read.data.page ?? null, mode: read.data.mode };
 }
 
 /** The homepage's id, once the read is ready, else null. */
@@ -82,22 +63,45 @@ export function homePageIdOf(home: HomePageState): string | null {
   return home.state === "ready" ? (home.page?.id ?? null) : null;
 }
 
+/** What a set answers: the change it made. */
+interface SetAnswer {
+  readonly item?: HomePageChosen;
+}
+
 /**
- * Set the page `id` as the homepage (or none with null). Rejects with the
- * admin's parsed error when the route refuses, as every plugin write does;
- * every surface reading the homepage reads it again once it is set.
+ * Set a page as the homepage (or none with null), as a function of the
+ * surface's render. Resolves with the change it made, or undefined where the
+ * route refused it or could not be reached; `onRefused` is told why, with
+ * the admin's parsed error, once the write has failed.
+ *
+ * Through the plugin write the admin caches for, naming the reads it makes
+ * stale: the homepage read and the read of which actions the homepage holds
+ * (its Delete, its Unpublish question), so wherever either is drawn it is
+ * read again and the badge and the held actions move together.
  */
-export async function setHomePage(id: string | null): Promise<HomePageChosen> {
-  const body: SetHomePageRequest = { page: id };
-  const answer = await writePluginRoute<{ item?: HomePageChosen }>({
+export function useSetHomePage(
+  onRefused: (error: Error) => void
+): (id: string | null) => Promise<HomePageChosen | undefined> {
+  const { write, error } = usePluginRouteMutation<
+    SetHomePageRequest,
+    SetAnswer
+  >({
     plugin: PAGE_BUILDER_PLUGIN_NAME,
     path: HOME_PAGE_ROUTE_PATH,
-    method: "POST",
-    body,
+    invalidates: [HOME_PAGE_ROUTE_PATH, HOME_PAGE_HOLDS_PATH],
   });
-  homePageChanged();
-  if (answer?.item === undefined) {
-    throw new Error("The homepage route answered without the change it made.");
-  }
-  return answer.item;
+  // The surface's latest callback, so a new one each render does not report
+  // the same failure again.
+  const refused = useRef(onRefused);
+  useEffect(() => {
+    refused.current = onRefused;
+  }, [onRefused]);
+  // Each failure is its own error, so this reports each one once.
+  useEffect(() => {
+    if (error !== null) refused.current(error);
+  }, [error]);
+  return useCallback(
+    async (id: string | null) => (await write({ page: id }))?.item,
+    [write]
+  );
 }

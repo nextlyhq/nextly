@@ -36,7 +36,7 @@ import {
   type PageItem,
   type PagesSearchResponse,
 } from "../../pages-search-contract";
-import { setHomePage, useHomePage } from "../home-page-client";
+import { useHomePage, useSetHomePage } from "../home-page-client";
 
 /** A page the select offers: one published page of the Pages collection. */
 interface Choice {
@@ -49,6 +49,9 @@ export function HomepageSetting(): JSX.Element | null {
   const id = useId();
   const home = useHomePage();
   const [saving, setSaving] = useState(false);
+  const setHomePage = useSetHomePage(error =>
+    toast.error(error.message || "Couldn't set the homepage.")
+  );
   const choices = usePublishedPages(
     home.state === "ready" ? home.page?.collection : undefined
   );
@@ -88,15 +91,11 @@ export function HomepageSetting(): JSX.Element | null {
           disabled={saving}
           onValueChange={next => {
             setSaving(true);
-            setHomePage(next)
-              .then(() => toast.success(HOME_PAGE_CHOSEN))
-              .catch((error: unknown) =>
-                toast.error(
-                  error instanceof Error
-                    ? error.message
-                    : "Couldn't set the homepage."
-                )
-              )
+            // Undefined is a refusal, which the hook reports as it fails.
+            void setHomePage(next)
+              .then(chosen => {
+                if (chosen !== undefined) toast.success(HOME_PAGE_CHOSEN);
+              })
               .finally(() => setSaving(false));
           }}
         >
@@ -124,40 +123,60 @@ export function HomepageSetting(): JSX.Element | null {
 }
 
 /**
- * The site's published pages, read once: the largest page of the pages
- * search, the plugin's own Pages first, kept to the Pages collection and to
- * pages published now, the only ones that can be the homepage.
+ * The site's published pages, read once: every page of the pages search,
+ * each continued from where the last ended (`meta.nextBefore`), the plugin's
+ * own Pages first, kept to the Pages collection and to pages published now,
+ * the only ones that can be the homepage. The choices grow as each page of
+ * the search arrives, so a large site's first pages are offered at once.
  */
 function usePublishedPages(pages: string | undefined): readonly Choice[] {
   const [choices, setChoices] = useState<readonly Choice[]>([]);
   useEffect(() => {
     const controller = new AbortController();
-    readPluginRoute<PagesSearchResponse>({
+    setChoices([]);
+    void readEveryPublishedPage(pages, controller.signal, found =>
+      setChoices(held => [...held, ...found])
+    ).catch(() => undefined);
+    return () => controller.abort();
+  }, [pages]);
+  return choices;
+}
+
+/**
+ * Read every page of the pages search, handing `found` the published pages
+ * of the Pages collection on each: the homepage's collection where one is
+ * set, else the first one the search lists, which is the plugin's own.
+ * Stops where the search ends, where an answer is not one, or once aborted.
+ */
+async function readEveryPublishedPage(
+  pages: string | undefined,
+  signal: AbortSignal,
+  found: (choices: readonly Choice[]) => void
+): Promise<void> {
+  let collection = pages;
+  let before: string | undefined;
+  do {
+    const body = await readPluginRoute<PagesSearchResponse>({
       plugin: PAGE_BUILDER_PLUGIN_NAME,
       path: pagesSearchPath({
         q: "",
         limit: PAGES_SEARCH_LIMIT_MAX,
         order: "collection",
+        ...(before === undefined ? {} : { before }),
       }),
-      signal: controller.signal,
-    })
-      .then(body => {
-        if (controller.signal.aborted || !Array.isArray(body?.items)) return;
-        const items: readonly PageItem[] = body.items;
-        // The Pages collection: the homepage's where one is set, else the
-        // first one the search lists, which is the plugin's own.
-        const collection = pages ?? items[0]?.collection;
-        setChoices(
-          items
-            .filter(
-              item =>
-                item.collection === collection && item.status === "published"
-            )
-            .map(item => ({ id: item.id, title: item.title }))
-        );
-      })
-      .catch(() => undefined);
-    return () => controller.abort();
-  }, [pages]);
-  return choices;
+      signal,
+    });
+    if (signal.aborted || !Array.isArray(body?.items)) return;
+    const items: readonly PageItem[] = body.items;
+    collection ??= items[0]?.collection;
+    found(
+      items
+        .filter(
+          item => item.collection === collection && item.status === "published"
+        )
+        .map(item => ({ id: item.id, title: item.title }))
+    );
+    const next = body.meta?.nextBefore;
+    before = typeof next === "string" && next !== "" ? next : undefined;
+  } while (before !== undefined);
 }

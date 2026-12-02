@@ -879,6 +879,7 @@ export function buildContentRoute(
     );
     // Matched again by id: a slug is the store's way in, the id is the page.
     if (entry === null || String(entry.id) !== found.id) return null;
+    const address = await servedAddress(pathOf([]), language);
     return {
       route,
       entry,
@@ -887,9 +888,33 @@ export function buildContentRoute(
         // The page drawn as the root's: an empty slug is the address `/`.
         slug: "",
         ...(language.locale === undefined ? {} : { locale: language.locale }),
+        ...(route.listPages === undefined
+          ? {}
+          : {
+              listPagePath: await homeListPagePath(slug, address, language),
+            }),
       },
-      address: await servedAddress(pathOf([]), language),
+      address,
     };
+  }
+
+  /**
+   * The addresses of the home page's list pages: the first is the root it
+   * is drawn at, and the later ones are under the page's own address
+   * (`<own>/page/<n>`), the space the store gives the page and the pages
+   * route serves, as they are for any page. Under the root they would name
+   * addresses no claim holds.
+   */
+  async function homeListPagePath(
+    slug: string,
+    root: string,
+    language: RequestLanguage
+  ): Promise<(page: number) => string> {
+    const own = await servedAddress(pathOf(slug.split("/")), language);
+    return page =>
+      page <= 1
+        ? root
+        : `${own === "/" ? "" : own}/${LIST_PAGE_SEGMENT}/${String(page)}`;
   }
 
   /** The pages route's render over `collection`, drawing the home page. */

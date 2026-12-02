@@ -11,18 +11,52 @@ let homeRead: unknown;
 const setHomePage = vi.fn<(id: string | null) => Promise<unknown>>();
 vi.mock("../home-page-client", () => ({
   useHomePage: () => homeRead,
-  setHomePage: (id: string | null) => setHomePage(id),
+  useSetHomePage: (onRefused: (error: Error) => void) => (id: string | null) =>
+    setHomePage(id).catch((error: Error) => {
+      onRefused(error);
+      return undefined;
+    }),
 }));
+// Two pages of the search, the second continued from where the first ends,
+// as a site with more pages than one answer holds is read.
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
-  readPluginRoute: async () => ({
-    items: [
-      { collection: "pages", id: "h", title: "Home", status: "published" },
-      { collection: "pages", id: "a", title: "About", status: "published" },
-      { collection: "pages", id: "d", title: "Draft", status: "draft" },
-      { collection: "posts", id: "p", title: "A post", status: "published" },
-    ],
-    meta: {},
-  }),
+  readPluginRoute: async ({ path }: { path: string }) =>
+    path.includes("before=")
+      ? {
+          items: [
+            {
+              collection: "pages",
+              id: "c",
+              title: "Contact",
+              status: "published",
+            },
+          ],
+          meta: { hasNext: false },
+        }
+      : {
+          items: [
+            {
+              collection: "pages",
+              id: "h",
+              title: "Home",
+              status: "published",
+            },
+            {
+              collection: "pages",
+              id: "a",
+              title: "About",
+              status: "published",
+            },
+            { collection: "pages", id: "d", title: "Draft", status: "draft" },
+            {
+              collection: "posts",
+              id: "p",
+              title: "A post",
+              status: "published",
+            },
+          ],
+          meta: { hasNext: true, nextBefore: "after-a-post" },
+        },
 }));
 
 // What Radix's select reaches for and jsdom lacks.
@@ -46,7 +80,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("Site settings' Homepage", () => {
-  it("offers the published pages alone, and sets the one chosen", async () => {
+  it("offers the published pages alone, from every page of the search, and sets the one chosen", async () => {
     render(<HomepageSetting />);
     expect(screen.getByText("The page visitors see at /.")).toBeTruthy();
     const trigger = screen.getByRole("combobox", { name: "Homepage" });
@@ -55,7 +89,7 @@ describe("Site settings' Homepage", () => {
     const options = (await screen.findAllByRole("option")).map(
       option => option.textContent
     );
-    expect(options).toEqual(["Home", "About"]);
+    expect(options).toEqual(["Home", "About", "Contact"]);
     await userEvent.click(screen.getByRole("option", { name: "About" }));
     await waitFor(() => expect(setHomePage).toHaveBeenCalledWith("a"));
   });

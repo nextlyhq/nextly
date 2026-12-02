@@ -14,7 +14,11 @@ vi.mock("./home-page-client", () => ({
   useHomePage: () => homeRead,
   homePageIdOf: (home: { state: string; page?: { id: string } | null }) =>
     home.state === "ready" ? (home.page?.id ?? null) : null,
-  setHomePage: (id: string | null) => setHomePage(id),
+  useSetHomePage: (onRefused: (error: Error) => void) => (id: string | null) =>
+    setHomePage(id).catch((error: Error) => {
+      onRefused(error);
+      return undefined;
+    }),
 }));
 
 let candidateRead: unknown;
