@@ -158,9 +158,11 @@ import { createPluginSettings } from "./plugin-settings-provider";
 import { toPluginSingleRecord, wrapSinglesForPlugin } from "./plugin-singles";
 import type { PluginSinglesService } from "./plugin-singles";
 import { isInPluginNamespace } from "./plugin-slug";
+import { usersForPlugin, type PluginUserService } from "./plugin-users";
 import {
-  PLUGIN_VERSIONS_READS,
+  pluginVersionReads,
   pluginVersionWrites,
+  type PluginVersionReads,
   type PluginVersionWrites,
 } from "./plugin-versions";
 import {
@@ -634,8 +636,11 @@ export interface PluginActionRegistry {
  *
  *     // Register hooks
  *     nextly.hooks.on('beforeCreate', 'posts', async (context) => {
- *       // Validate that author exists
- *       const author = await users.findById(context.data.authorId, {});
+ *       // Validate that author exists, read as the plugin itself: a call
+ *       // naming nobody is a signed-out visitor's, and is refused.
+ *       const author = await users.findById(context.data.authorId, {
+ *         as: 'system',
+ *       });
  *       if (!author) {
  *         // A NextlyError, not a plain one: a plain Error reads as a crash and
  *         // its message is replaced before the caller sees it.
@@ -660,20 +665,6 @@ export interface PluginActionRegistry {
  * so a plugin is handed a facade of these methods (`methodFacade`) and
  * nothing else.
  */
-const PLUGIN_USER_METHODS = [
-  "create",
-  "findById",
-  "listUsersByIds",
-  "findByEmail",
-  "listUsers",
-  "update",
-  "delete",
-  "authenticate",
-  "changePassword",
-  "hasPassword",
-  "updateProfile",
-] as const satisfies readonly (keyof UserService)[];
-
 const PLUGIN_EMAIL_METHODS = [
   "send",
   "sendWithTemplate",
@@ -687,10 +678,7 @@ const PLUGIN_EMAIL_METHODS = [
 ] as const satisfies readonly (keyof EmailService)[];
 
 /** @experimental `ctx.services.users`: the plugin view of the user service. */
-export type PluginUserService = Pick<
-  UserService,
-  (typeof PLUGIN_USER_METHODS)[number]
->;
+export type { PluginUserService } from "./plugin-users";
 /** @experimental `ctx.services.media`. */
 export type { PluginMediaService } from "./plugin-media";
 /** @experimental `ctx.services.email`. */
@@ -739,10 +727,7 @@ export type QueuedEmailChangeHandler = (
   context: { db: PluginTransaction; transaction: PluginCollectionTransaction }
 ) => void | Promise<void>;
 /** `ctx.services.versions`. */
-export type PluginVersionsService = Pick<
-  VersionsService,
-  (typeof PLUGIN_VERSIONS_READS)[number]
-> &
+export type PluginVersionsService = PluginVersionReads &
   PluginVersionWrites & {
     /**
      * A subject's content events (a document's or a release's),
@@ -3166,7 +3151,7 @@ export function createPluginContext(
       // access like `versions` below, so a context built by a caller that
       // never manages users asks nothing of the service it was handed.
       get users() {
-        return methodFacade(userService.forPlugins(), PLUGIN_USER_METHODS);
+        return usersForPlugin(userService.forPlugins());
       },
       media: mediaForPlugin(mediaService),
       // A plugin's keys are its own: scoped to its name, so two plugins, or a
@@ -3217,7 +3202,7 @@ export function createPluginContext(
       get versions() {
         const versions = getServiceFn("versionsService");
         return Object.freeze({
-          ...methodFacade(versions, PLUGIN_VERSIONS_READS),
+          ...pluginVersionReads(() => versions),
           ...pluginVersionWrites(() => versions, pluginName),
           listEvents: readEventsForPlugin,
         });

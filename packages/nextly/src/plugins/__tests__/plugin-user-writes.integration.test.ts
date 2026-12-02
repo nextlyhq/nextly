@@ -84,7 +84,9 @@ afterEach(async () => {
   current = undefined;
 });
 
-const CONTEXT = {};
+// The plugin acting as itself: a user call naming nobody is a signed-out
+// visitor's, and is refused before the plugin view's own limits are asked.
+const CONTEXT = { as: "system" } as const;
 
 interface TestDb {
   select: (cols?: Record<string, unknown>) => {

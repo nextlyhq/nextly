@@ -165,7 +165,9 @@ describe.each(getConfiguredTestDialects())(
       } finally {
         refuse.versionOf = "";
       }
-      expect((await versions.get(ref, 1)).label ?? null).toBeNull();
+      expect(
+        (await versions.get(ref, 1, { as: "system" })).label ?? null
+      ).toBeNull();
     });
 
     it("hands the language's read hooks the context the plugin passes", async () => {
@@ -194,7 +196,9 @@ describe.each(getConfiguredTestDialects())(
         refuse.versionOf = "";
         refuse.updateOf = "";
       }
-      expect((await versions.get(ref, 1)).label ?? null).toBeNull();
+      expect(
+        (await versions.get(ref, 1, { as: "system" })).label ?? null
+      ).toBeNull();
     });
 
     it("asks about the version it names, and names it when allowed", async () => {
@@ -202,7 +206,9 @@ describe.each(getConfiguredTestDialects())(
       asked.versions.length = 0;
       await versions.setLabel(ref, 1, "named", undefined, asEditor());
       expect(asked.versions).toEqual([1]);
-      expect((await versions.get(ref, 1)).label).toBe("named");
+      expect((await versions.get(ref, 1, { as: "system" })).label).toBe(
+        "named"
+      );
     });
   }
 );

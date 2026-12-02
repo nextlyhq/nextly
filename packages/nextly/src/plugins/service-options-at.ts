@@ -51,3 +51,39 @@ export const MEDIA_OPTIONS_AT = {
   bulkDelete: 1,
   deleteFolder: 2,
 } as const;
+
+/**
+ * The media service's reads of stored records, mapped to their options'
+ * position: where each already took a request context, and one past the
+ * item for `isInUse`, which took none. The reads that look at no stored
+ * record (`isImage`, `getStorageType` and the rest) take no options.
+ */
+export const MEDIA_READ_OPTIONS_AT = {
+  findById: 1,
+  listMedia: 1,
+  findFolderById: 1,
+  listRootFolders: 0,
+  listSubfolders: 1,
+  getFolderContents: 1,
+  copyOf: 2,
+  copiesOf: 2,
+  isInUse: 1,
+} as const;
+
+/**
+ * The user service's methods, mapped to their options' position: where each
+ * already took a request context, and last where it took none.
+ */
+export const USER_OPTIONS_AT = {
+  create: 1,
+  findById: 1,
+  listUsersByIds: 1,
+  findByEmail: 1,
+  listUsers: 1,
+  update: 2,
+  delete: 1,
+  authenticate: 2,
+  changePassword: 3,
+  hasPassword: 1,
+  updateProfile: 2,
+} as const;

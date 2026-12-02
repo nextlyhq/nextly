@@ -329,6 +329,36 @@ describe("a plugin service call that relied on the trusted default", () => {
     );
   });
 
+  it("gives the user service and the media reads as: system where the plugin relied on trust", () => {
+    // A request context naming nobody, as these took before, is options now.
+    expect(run(`await ctx.services.users.findById(id, {});`).output).toBe(
+      `await ctx.services.users.findById(id, { as: "system" });`
+    );
+    expect(
+      run(`await ctx.services.users.listUsers({ pagination });`).output
+    ).toBe(
+      `await ctx.services.users.listUsers({ pagination }, { as: "system" });`
+    );
+    // A method that took no context gains options after its own arguments.
+    expect(
+      run(`await ctx.services.users.changePassword(id, now, next);`).output
+    ).toBe(
+      `await ctx.services.users.changePassword(id, now, next, { as: "system" });`
+    );
+    expect(run(`await ctx.services.media.findById(id, {});`).output).toBe(
+      `await ctx.services.media.findById(id, { as: "system" });`
+    );
+    expect(run(`await ctx.services.media.isInUse(id);`).output).toBe(
+      `await ctx.services.media.isInUse(id, { as: "system" });`
+    );
+    expect(run(`await ctx.services.media.listMedia();`).unrewritable).toEqual([
+      expect.objectContaining({ reason: "it passes none of its arguments" }),
+    ]);
+    // A media helper that reads no stored record takes no options.
+    const helper = `ctx.services.media.isImage(type);`;
+    expect(run(helper).output).toBe(helper);
+  });
+
   it("lists a call naming a user with no as: absent at run time, it ran as the system", () => {
     const source = `ctx.services.collections.createEntry(slug, data, { user });`;
     const { output, rewritten, unrewritable } = run(source);

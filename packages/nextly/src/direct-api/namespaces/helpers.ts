@@ -413,6 +413,26 @@ export async function checkWrite(
 export const checkRead = checkWrite;
 
 /**
+ * The check an account's own routes run, as REST's `/api/me` routes ask it: a
+ * person acting on their own account needs only to be named, as a signed-in
+ * caller of `/api/me` needs only a session; another account takes `grant`,
+ * and so does every call made under an API key, its maker's own account
+ * included, as REST asks of a key there. Nothing for a trusted call.
+ */
+export async function checkOwnAccountOr(
+  defaultConfig: DirectAPIConfig,
+  args: DirectAPIConfig,
+  userId: string,
+  grant: RouteGrant
+): Promise<void> {
+  const caller = checkedCaller(defaultConfig, args);
+  if (!caller) return;
+  const ownSession =
+    caller.authMethod === "session" && caller.userId === userId;
+  if (!ownSession) await authorizeChecked(caller, grant);
+}
+
+/**
  * The check a read of media runs first. A checked call naming no user and no
  * key is a visitor's: judged by the one decision with the Public role's grants
  * (`read-media`), as REST's media routes judge a request with no credential,

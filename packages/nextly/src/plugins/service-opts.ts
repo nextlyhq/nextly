@@ -15,6 +15,7 @@ import {
   buildMutationMessage,
   createErrorFromSingleResult,
 } from "../direct-api/namespaces/helpers";
+import type { DirectAPIConfig } from "../direct-api/types";
 import type { MutationResult } from "../direct-api/types/shared";
 import { withCurrentLanguages } from "../domains/i18n/configured-locales";
 import { isLocaleSelector } from "../domains/i18n/locale-selector";
@@ -229,6 +230,21 @@ export interface ServiceOptsDeps {
 const REAL_DEPS: ServiceOptsDeps = {
   listRoleSlugs: listRoleSlugsForUserOrRefuse,
 };
+
+/**
+ * The caller a call's resolved `ServiceOpts` names, as the Direct API's own
+ * checks take one, so a plugin service call is judged by the same gate a
+ * Direct API call is.
+ */
+export function callerConfig(
+  resolved: Awaited<ReturnType<typeof resolveServiceOpts>>
+): DirectAPIConfig {
+  return {
+    overrideAccess: resolved.overrideAccess,
+    user: resolved.user,
+    actor: resolved.authenticatedScope,
+  };
+}
 
 /**
  * Translate {@link ServiceOpts} into the facade's `{ user, overrideAccess }`.

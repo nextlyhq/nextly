@@ -32,9 +32,8 @@ import type {
 
 import type { NextlyContext } from "./context";
 import {
-  authorizeChecked,
+  checkOwnAccountOr,
   checkRead,
-  checkedCaller,
   checkedRoleChange,
   createRequestContext,
   isNotFoundError,
@@ -59,11 +58,8 @@ async function checkIdentityAccess(
   userId: string,
   grant: RouteGrant
 ): Promise<void> {
-  const caller = checkedCaller(ctx.defaultConfig, args);
-  if (!caller) return;
-  const ownSession =
-    caller.authMethod === "session" && caller.userId === userId;
-  if (!ownSession) await authorizeChecked(caller, grant);
+  // The one own-account check, which a plugin's user calls ask too.
+  await checkOwnAccountOr(ctx.defaultConfig, args, userId, grant);
 }
 
 /**

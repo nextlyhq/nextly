@@ -172,7 +172,7 @@ async function boot(
 async function writeEverything(ctx: Captured, tag: string): Promise<void> {
   await ctx.users.create(
     { email: `${tag}@example.com`, name: tag, password: "Passw0rd!long" },
-    {}
+    { as: "system" }
   );
   await ctx.collections.createEntry(SLUG, { title: tag }, { as: "system" });
   await ctx.media.upload(
@@ -246,7 +246,7 @@ describe.each(MATRIX)(
       expect(seen.revalidated).toEqual([]);
       // The control: the writes really were undone, so silence is correct.
       expect(
-        await ctx.users.findByEmail("rolled-back@example.com", {})
+        await ctx.users.findByEmail("rolled-back@example.com", { as: "system" })
       ).toBeNull();
     });
 
@@ -303,7 +303,7 @@ describe.each(MATRIX)(
             name: "s",
             password: "Passw0rd!long",
           },
-          {}
+          { as: "system" }
         );
       });
       await current!.events.settle();
@@ -342,7 +342,7 @@ describe.each(MATRIX)(
       const { ctx, seen } = await boot(dialect);
       const doomed = await ctx.users.create(
         { email: "doomed@example.com", name: "d", password: "Passw0rd!long" },
-        {}
+        { as: "system" }
       );
       await current!.events.settle();
       seen.log.length = 0;
@@ -350,7 +350,7 @@ describe.each(MATRIX)(
 
       await expect(
         transactionOf(ctx.db)(async () => {
-          await ctx.users.delete(doomed.id, {});
+          await ctx.users.delete(doomed.id, { as: "system" });
           await current!.nextly.updateSingle({
             slug: "site",
             data: { siteName: "rolled-back", _overwrite: true },
@@ -364,11 +364,11 @@ describe.each(MATRIX)(
       expect(seen.revalidated).toEqual([]);
       // The control: the account is still there, so silence is correct.
       expect(
-        await ctx.users.findByEmail("doomed@example.com", {})
+        await ctx.users.findByEmail("doomed@example.com", { as: "system" })
       ).not.toBeNull();
 
       await transactionOf(ctx.db)(async () => {
-        await ctx.users.delete(doomed.id, {});
+        await ctx.users.delete(doomed.id, { as: "system" });
         await current!.nextly.updateSingle({
           slug: "site",
           data: { siteName: "committed", _overwrite: true },

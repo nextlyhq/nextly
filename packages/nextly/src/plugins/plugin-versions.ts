@@ -24,6 +24,7 @@ import {
   assertDocumentUpdatable,
   assertVersionDocumentReadable,
   assertVersionLanguageReadable,
+  readableHistoryLocales,
   redactSnapshotForUser,
   resolveVersionsPolicy,
   stripAutosavePasswords,
@@ -57,7 +58,10 @@ import {
   type VersionRef,
   type VersionRow,
 } from "../domains/versions/versions-repository";
-import type { VersionsService } from "../domains/versions/versions-service";
+import type {
+  VersionListOptions,
+  VersionsService,
+} from "../domains/versions/versions-service";
 import { NextlyError } from "../errors/nextly-error";
 import { assertNoOpenTransaction } from "../shared/lib/open-transaction";
 
@@ -65,15 +69,11 @@ import {
   pluginVersionPins,
   type PluginVersionPins,
 } from "./plugin-version-pins";
-import { resolveServiceOpts, type ServiceOpts } from "./service-opts";
-
-/** The history reads a plugin is handed as they are. */
-export const PLUGIN_VERSIONS_READS = [
-  "list",
-  "get",
-  "getAutosave",
-  "pendingEditRows",
-] as const satisfies readonly (keyof VersionsService)[];
+import {
+  callerConfig,
+  resolveServiceOpts,
+  type ServiceOpts,
+} from "./service-opts";
 
 /** Who named a version, as `VersionsService.setLabel` takes it. */
 type NamedBy = Parameters<VersionsService["setLabel"]>[3];
@@ -203,17 +203,17 @@ interface HistoryWriter {
 }
 
 /**
- * The history handler's own gates, in its order: the entity read permission
- * (refused as not found), the document readable (not found), the document
- * updatable (forbidden), and for an autosave the entity's autosave setting.
+ * The read half of the history handler's gates, in its order: the entity read
+ * permission (refused as not found), the document readable (not found), and,
+ * where a version is named, that version's language readable. Asked by every
+ * checked history read, and first by every checked history write.
  */
-async function assertHandlerGates(
+async function assertReadGates(
   ref: VersionRef & { scopeKind: "collection" | "single" },
   user: UserContext,
   resolved: ResolvedOpts,
-  write: "label" | "discard" | "autosave" | "restore",
   logContext: Record<string, unknown>,
-  // The version a label names, whose own language is asked about.
+  // The version named, whose own language is asked about.
   versionNo?: number
 ): Promise<void> {
   const authenticatedScope = resolved.authenticatedScope;
@@ -224,7 +224,7 @@ async function assertHandlerGates(
     ))
   ) {
     throw NextlyError.notFound({
-      logContext: { ...logContext, reason: "history-write-read-denied" },
+      logContext: { ...logContext, reason: "history-read-denied" },
     });
   }
   // With what the plugin handed its hooks, so a read hook that narrows by the
@@ -254,6 +254,24 @@ async function assertHandlerGates(
       hookInputsOf(resolved)
     );
   }
+}
+
+/**
+ * The history handler's own gates, in its order: the read half
+ * ({@link assertReadGates}), then the document updatable (forbidden), and for
+ * an autosave the entity's autosave setting.
+ */
+async function assertHandlerGates(
+  ref: VersionRef & { scopeKind: "collection" | "single" },
+  user: UserContext,
+  resolved: ResolvedOpts,
+  write: "label" | "discard" | "autosave" | "restore",
+  logContext: Record<string, unknown>,
+  // The version a label names, whose own language is asked about.
+  versionNo?: number
+): Promise<void> {
+  await assertReadGates(ref, user, resolved, logContext, versionNo);
+  const authenticatedScope = resolved.authenticatedScope;
   await assertDocumentUpdatable(
     ref.scopeKind,
     ref.scopeSlug,
@@ -290,11 +308,7 @@ async function checkedWriter(
   // names, as the plugin passes it.
   at: { versionNo?: number; locale?: string | null } = {}
 ): Promise<HistoryWriter | null> {
-  const config: DirectAPIConfig = {
-    overrideAccess: resolved.overrideAccess,
-    user: resolved.user,
-    actor: resolved.authenticatedScope,
-  };
+  const config: DirectAPIConfig = callerConfig(resolved);
   const caller = checkedCaller({}, config);
   if (!caller) return null;
 
@@ -469,6 +483,215 @@ function refuseUnnamedKey(
       entryId: ref.entryId,
     },
   });
+}
+
+/**
+ * The history reads, each checked when the plugin says who it acts for, and
+ * by default. With no options a read is a signed-out visitor's and is refused,
+ * as a checked Direct API read naming nobody is. As a person it is judged as
+ * REST's history reads judge that person: `read-<slug>`, the document readable
+ * (refused as not found), a named version's language readable, and the
+ * snapshot's fields their read rules withhold left out. `{ as: "system" }`
+ * is trusted. A page's history, and the pending-edits rows a dashboard
+ * authorizes row by row, have no REST read to be judged as, so a checked read
+ * of either is refused rather than guessed at.
+ */
+export interface PluginVersionReads {
+  /** @experimental A document's versions, newest first. */
+  list(
+    ref: VersionRef,
+    options?: VersionListOptions,
+    opts?: ServiceOpts
+  ): ReturnType<VersionsService["list"]>;
+  /** @experimental One version, its snapshot included. */
+  get(
+    ref: VersionRef,
+    versionNo: number,
+    opts?: ServiceOpts
+  ): ReturnType<VersionsService["get"]>;
+  /**
+   * @experimental An author's recovery point. Checked, only the caller's own,
+   * as REST's autosave read answers only the caller's.
+   */
+  getAutosave(
+    ref: VersionRef,
+    createdBy: string | null,
+    opts?: ServiceOpts
+  ): ReturnType<VersionsService["getAutosave"]>;
+  /** @experimental Rows of documents with unpublished changes, for a dashboard. */
+  pendingEditRows(
+    input: Parameters<VersionsService["pendingEditRows"]>[0],
+    opts?: ServiceOpts
+  ): ReturnType<VersionsService["pendingEditRows"]>;
+}
+
+/** The person a checked history read is made as, as {@link checkedWriter} finds one. */
+interface HistoryReader {
+  user: UserContext;
+  authenticatedScope?: AuthenticatedScope;
+}
+
+/**
+ * The person this read is made as, judged as REST's history reads judge them,
+ * or `null` for the plugin acting as itself. A call naming nobody is refused
+ * as unauthenticated, as a checked Direct API read naming nobody is.
+ */
+async function checkedReader(
+  ref: VersionRef,
+  resolved: ResolvedOpts,
+  read: "list" | "get" | "autosave",
+  versionNo?: number
+): Promise<HistoryReader | null> {
+  const caller = checkedCaller({}, callerConfig(resolved));
+  if (!caller) return null;
+  const logContext = {
+    read,
+    scopeKind: ref.scopeKind,
+    scopeSlug: ref.scopeSlug,
+    entryId: ref.entryId,
+    userId: caller.userId,
+  };
+  if (ref.scopeKind === "page") {
+    throw NextlyError.forbidden({
+      logContext: { ...logContext, reason: "checked-page-history-read" },
+    });
+  }
+  // The route's half: `read-<slug>`, asked in every language, as a history
+  // read naming no language asks it.
+  await withRuleLanguage(everyLanguage(), () =>
+    authorizeChecked(caller, { action: "read", resource: ref.scopeSlug })
+  );
+  const user = resolved.user as unknown as UserContext;
+  // Page history was refused above, so the kind is a collection or a Single.
+  await assertReadGates(
+    { ...ref, scopeKind: ref.scopeKind },
+    user,
+    resolved,
+    logContext,
+    versionNo
+  );
+  return { user, authenticatedScope: resolved.authenticatedScope };
+}
+
+/**
+ * The languages among `locales` whose history the reader may see. A row in no
+ * language is every reader's who passed the document's gates.
+ */
+async function readableAmong(
+  ref: VersionRef & { scopeKind: "collection" | "single" },
+  reader: HistoryReader,
+  resolved: ResolvedOpts,
+  locales: readonly string[]
+): Promise<ReadonlySet<string>> {
+  return locales.length === 0
+    ? new Set()
+    : readableHistoryLocales(
+        ref.scopeKind,
+        ref.scopeSlug,
+        ref.entryId,
+        reader.user,
+        reader.authenticatedScope,
+        hookInputsOf(resolved),
+        locales
+      );
+}
+
+/** Whether a row is in no language. */
+const noLanguage = (locale: string | null | undefined): boolean =>
+  locale === null || locale === undefined || locale === "";
+
+/** The history reads, checked as {@link PluginVersionReads} says. */
+export function pluginVersionReads(
+  versions: () => VersionsService
+): PluginVersionReads {
+  /** The ref as checked: by then a collection's or a Single's. */
+  const checkedRef = (ref: VersionRef) =>
+    ref as VersionRef & { scopeKind: "collection" | "single" };
+  return {
+    list: (ref, options = {}, opts) =>
+      asCalled(opts, async resolved => {
+        const reader = await checkedReader(ref, resolved, "list");
+        const rows = await versions().list(ref, options);
+        if (!reader) return rows;
+        // Only the languages the reader may see the document in, as REST's
+        // list answers them.
+        const readable = await readableAmong(
+          checkedRef(ref),
+          reader,
+          resolved,
+          [
+            ...new Set(
+              rows.flatMap(row => (noLanguage(row.locale) ? [] : [row.locale!]))
+            ),
+          ]
+        );
+        return rows.filter(
+          row => noLanguage(row.locale) || readable.has(row.locale!)
+        );
+      }),
+    get: (ref, versionNo, opts) =>
+      asCalled(opts, async resolved => {
+        const reader = await checkedReader(ref, resolved, "get", versionNo);
+        const row = await versions().get(ref, versionNo);
+        if (reader) {
+          await redactSnapshotForUser(
+            row,
+            checkedRef(ref).scopeKind,
+            ref.scopeSlug,
+            reader.user,
+            reader.authenticatedScope
+          );
+        }
+        return row;
+      }),
+    getAutosave: (ref, createdBy, opts) =>
+      asCalled(opts, async resolved => {
+        const reader = await checkedReader(ref, resolved, "autosave");
+        if (reader && createdBy !== reader.user.id) {
+          throw NextlyError.forbidden({
+            logContext: {
+              reason: "checked-autosave-read-names-another-author",
+              userId: reader.user.id,
+            },
+          });
+        }
+        const row = await versions().getAutosave(ref, createdBy);
+        if (!row || !reader) return row;
+        // A point in a language the reader may not read the document in is
+        // answered as none, as REST answers it.
+        if (
+          !noLanguage(row.locale) &&
+          !(
+            await readableAmong(checkedRef(ref), reader, resolved, [
+              row.locale!,
+            ])
+          ).has(row.locale!)
+        ) {
+          return undefined;
+        }
+        await redactSnapshotForUser(
+          row,
+          checkedRef(ref).scopeKind,
+          ref.scopeSlug,
+          reader.user,
+          reader.authenticatedScope
+        );
+        return row;
+      }),
+    pendingEditRows: (input, opts) =>
+      asCalled(opts, async resolved => {
+        const caller = checkedCaller({}, callerConfig(resolved));
+        if (caller) {
+          throw NextlyError.forbidden({
+            logContext: {
+              reason: "checked-pending-edits-read",
+              userId: caller.userId,
+            },
+          });
+        }
+        return versions().pendingEditRows(input);
+      }),
+  };
 }
 
 /** `ctx.services.versions`' writes, over the host's versions service. */

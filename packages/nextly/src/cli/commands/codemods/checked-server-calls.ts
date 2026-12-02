@@ -43,6 +43,8 @@ import type { parse } from "@babel/parser";
 import {
   COLLECTION_OPTIONS_AT,
   MEDIA_OPTIONS_AT,
+  MEDIA_READ_OPTIONS_AT,
+  USER_OPTIONS_AT,
 } from "../../../plugins/service-options-at";
 
 /** A node of the parser's syntax tree, read field by field. */
@@ -168,7 +170,10 @@ const SERVICE_OPTIONS_AT: Readonly<
     // place further out than that method's.
     listEntriesInTransaction: COLLECTION_OPTIONS_AT.listEntries + 1,
   },
-  media: MEDIA_OPTIONS_AT,
+  // The media reads of stored records are checked as the writes are, so a
+  // plugin's read takes the same option.
+  media: { ...MEDIA_OPTIONS_AT, ...MEDIA_READ_OPTIONS_AT },
+  users: USER_OPTIONS_AT,
 };
 
 /** A text change: the range `[start, end)` replaced by `text`. */
