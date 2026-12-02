@@ -30,7 +30,7 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-Page Builder pages are now in the site's sitemap. With the SEO plugin installed, each published page is listed at its address in every language it's published in, and drafts are left out. Publishing, unpublishing or deleting a page shows in the sitemap the next time it's read. The SEO plugin also gives each page a canonical link to its own address, as it does for your own collections.
+Page Builder pages are now in the site's sitemap, and the homepage is listed at its language's home root (`/`, or `/de` for a language under a prefix), never at its own address. With the SEO plugin installed, each published page is listed at its address in every language it's published in, and drafts are left out. Publishing, unpublishing or deleting a page, or setting another homepage, shows in the sitemap the next time it's read. The homepage's canonical link names the root too. The SEO plugin also gives each page a canonical link to its own address, as it does for your own collections.
 
 A page's address is the Page Builder's `pagePreviewPath`, or `/{slug}` when you haven't set one. That's the address the Page Builder already serves pages at. A page can no longer take an address an entry of your own already holds. Saving it is refused with "/about (en) is already the address of another page. Choose another address for this entry." On the first start after upgrading, existing pages are recorded without refusing anything. Where an entry already holds a page's address, the entry keeps it, and the page is left out of the sitemap and listed among the SEO plugin's problems until you give it another address.
 
@@ -39,3 +39,4 @@ For plugin authors (experimental):
 - A plugin's collection marked `siteContent: true` can declare `publicAddress`, and Nextly then treats it like a collection the site declares itself.
 - `ctx.publicAddresses.siteRoot({ collection, holderIn })` lets such a plugin choose which of its entries is served at the site's home root. `publicAddressOf` and the sitemap then name the root for it.
 - `publicAddressesOf(type, entries, locale)` reads many entries' addresses at once.
+- `ctx.publicAddresses.recheck(documents, transaction)` works out again what documents hold, exactly as their saves would. Use it when a choice like the home root moves addresses without saving the documents.

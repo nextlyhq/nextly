@@ -48,6 +48,7 @@ import { PAGES_SLUG } from "../collections/pages";
 import { TEMPLATES_SLUG } from "../collections/templates";
 import { entriesRoute } from "../entries-route";
 import { homePageRoutes } from "../home-page/route";
+import { rootPageIn } from "../home-page/service";
 import { pageCollectionRoute } from "../layout-choices-route";
 import { pageAddressRoute, pagesSearchRoute } from "../pages-search-route";
 import { pagesWriteRoutes } from "../pages-write-route";
@@ -651,7 +652,32 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
     readPage,
     withTransaction: work => ctx.services.collections.withTransaction(work),
     describe: describeHolder,
+    // The pages the root moved between, told to the site's address record
+    // as their saves would tell it, on the choice's own transaction.
+    recheck: async (tx, ids) => {
+      const documents = [];
+      for (const id of ids) {
+        const document = await readPage(tx, id);
+        if (document !== null) {
+          documents.push({ collection: pagesSlug, id, document });
+        }
+      }
+      if (documents.length === 0) return true;
+      const { refused } = await ctx.publicAddresses.recheck(documents, tx);
+      return refused.length === 0;
+    },
   };
+  // The page chosen as the homepage is served at the site's root, so core
+  // answers the root as its public address: its canonical link, what its
+  // saves hold, the sitemap. A site serving `/` from its own code has no
+  // homepage page.
+  if (def.siteHomePage !== "code") {
+    ctx.publicAddresses.siteRoot({
+      collection: pagesSlug,
+      holderIn: (locale, { transaction }) =>
+        rootPageIn(claimsStore, pagesSlug, locale, transaction),
+    });
+  }
   state.contentAddresses = contentAddressService({
     claims: claimsStore,
     homeInCode: def.siteHomePage === "code",

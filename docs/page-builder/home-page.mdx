@@ -52,6 +52,19 @@ read in that language: at `/` for your default language and at `/<locale>` (as y
 site's addresses are spelled) for each other one. Its own address in each language
 redirects to that language's home root.
 
+### In search results and the sitemap
+
+The homepage's address is its language's home root everywhere Nextly gives one. With the
+[SEO plugin](/docs/plugins/seo) installed, its canonical link names the root, and the
+sitemap lists it at the root in each language it's published in, never at its own
+address. Setting another page as the homepage shows in the sitemap the next time it's
+read: the new homepage moves to the root, and the old one is listed at its own address
+again. While the homepage is unpublished, the sitemap doesn't list the root.
+
+If another page of your site is already served at `/`, such as a Single whose address
+is `/`, setting a homepage is refused with "Another page of this site is already served
+at /, so this page can't be the homepage. Give that page another address first."
+
 ## Serve the homepage from your route
 
 The homepage is served by the same route as your other pages: `createContentPage` or

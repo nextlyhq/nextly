@@ -33,7 +33,11 @@ import {
   type Tx,
 } from "../address-claims/claim-store";
 
-import { HOME_IN_CODE_REFUSAL, HOME_PAGE_NOT_PUBLISHED } from "./words";
+import {
+  HOME_IN_CODE_REFUSAL,
+  HOME_PAGE_NOT_PUBLISHED,
+  HOME_ROOT_HELD,
+} from "./words";
 
 /** What choosing the home page reads and writes through. */
 export interface HomePageDeps {
@@ -52,6 +56,14 @@ export interface HomePageDeps {
   readonly withTransaction: <T>(work: (tx: Tx) => Promise<T>) => Promise<T>;
   /** How a refusal names the document in the way. */
   readonly describe: (tx: Tx) => DescribeHolder;
+  /**
+   * Tell the site's record of who holds each public address what the pages
+   * `ids` hold now that the root has moved, on `tx`: answered with whether
+   * one was refused, an address another page holds there. The root is that
+   * page's public address while it is the homepage (`siteRoot`), so the
+   * sitemap and its canonical link follow the choice.
+   */
+  readonly recheck?: (tx: Tx, ids: readonly string[]) => Promise<boolean>;
 }
 
 /** The site's root in each of `locales`. */
@@ -105,15 +117,66 @@ async function chooseHomePage(
     if (id === null) {
       const current = await rootHolders(deps.claims, tx, roots);
       await giveUpRootsBut(deps, tx, current, null);
-      return { page: null, previous: previousPage(deps, current) };
+      const previous = previousPage(deps, current);
+      await recheckPages(deps, tx, [previous]);
+      return { page: null, previous };
     }
     const next: Holder = { collection: deps.pages, id };
     await requirePublishedPage(deps, tx, next);
     const current = await rootHolders(deps.claims, tx, roots);
     await giveUpRootsBut(deps, tx, current, next);
     await takeRoot(deps, tx, next, roots);
-    return { page: id, previous: previousPage(deps, current) };
+    const previous = previousPage(deps, current);
+    await recheckPages(deps, tx, [previous, id]);
+    return { page: id, previous };
   });
+}
+
+/**
+ * What the pages `ids` hold, told to the site's address record on `tx`
+ * after the root moved: the old homepage its own address again, the new one
+ * the root. Refused, the whole choice rolls back, so the store and the record
+ * never disagree about who is served at the root.
+ */
+async function recheckPages(
+  deps: HomePageDeps,
+  tx: Tx,
+  ids: readonly (string | null)[]
+): Promise<void> {
+  if (deps.recheck === undefined) return;
+  const pages = [...new Set(ids.filter((id): id is string => id !== null))];
+  if (pages.length === 0) return;
+  if (await deps.recheck(tx, pages)) return;
+  throw NextlyError.conflict({
+    reason: "state",
+    message: HOME_ROOT_HELD,
+    logContext: { reason: "home-root-held", pages },
+  });
+}
+
+/**
+ * The page `pages` serves at the site's root in `locale`, or null where none
+ * does: read on `tx` inside a save, as it holds it, else as last committed.
+ * What core asks to answer the root as that page's public address.
+ */
+export async function rootPageIn(
+  claims: Claims,
+  pages: string,
+  locale: string,
+  tx?: Tx
+): Promise<string | null> {
+  const root = servedAddress(locale, "/");
+  if (root === null) return null;
+  if (tx !== undefined) {
+    const holders = await rootHolders(claims, tx, [root]);
+    return holders.find(holder => holder.collection === pages)?.id ?? null;
+  }
+  const held = await committedHolderAt(claims, root);
+  return held !== null &&
+    held.kind === "address" &&
+    held.holder.collection === pages
+    ? held.holder.id
+    : null;
 }
 
 /** The page that was the homepage, among the root's holders, or null. */

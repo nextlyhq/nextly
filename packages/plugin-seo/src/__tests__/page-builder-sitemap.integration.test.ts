@@ -2,7 +2,9 @@
  * Page Builder pages in the site's sitemap, on every configured dialect, with
  * both plugins installed as a site installs them: each published page is
  * listed at its public address in each language it is published in, and a
- * draft is not; the sitemap follows a publish, an unpublish and a delete; a
+ * draft is not; the homepage is listed at each language's home root and
+ * never at its own address, and the sitemap follows a new homepage; the
+ * sitemap follows a publish, an unpublish and a delete; a
  * page is refused an address an entry of the site already holds, in the
  * editor's words; and a site's first start with pages listed records them
  * without refusing anything, an entry already at a page's address keeping it.
@@ -18,8 +20,17 @@ import {
   type TestDialect,
   type TestNextly,
 } from "@nextlyhq/plugin-sdk/testing";
-import { defineCollection, languageAddressOf, text } from "nextly";
-import { createDynamicHandlers } from "nextly/runtime";
+import {
+  defineCollection,
+  languageAddressOf,
+  publicAddressOf,
+  text,
+} from "nextly";
+import {
+  createDynamicHandlers,
+  createPublicContentRoute,
+  type ContentEntry,
+} from "nextly/runtime";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { catchUp, lastCatchUp } from "../address-record/catch-up";
@@ -74,7 +85,28 @@ async function boot(dialect: TestDialect, languages?: string[]) {
     seedPublic: true,
   } as never);
   await lastCatchUp();
+  await seedSettled(current);
   return current;
+}
+
+/**
+ * Wait until the page builder's own start-up seed has recorded the site's
+ * default Layout. It runs once the boot hands out the instance, and a page
+ * saved while it still writes its starter would race it for the lock row
+ * the page builder's data migration puts in place on a real site, which a
+ * test database never ran.
+ */
+async function seedSettled(t: TestNextly): Promise<void> {
+  for (let tries = 0; tries < 150; tries++) {
+    const settings = (await t.nextly.findSingle({
+      slug: "page-builder-settings",
+      createIfMissing: false,
+      overrideAccess: true,
+    } as never)) as { seededLayout?: unknown } | null;
+    if (settings?.seededLayout != null) return;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  throw new Error("the page builder's start-up seed never settled");
 }
 
 /** A page with one heading, in `status`. */
@@ -108,6 +140,19 @@ async function page(
     overrideAccess: true,
   } as never);
   return String((created as { item: { id: string | number } }).item.id);
+}
+
+/** The pages collection, as core names a type. */
+const PAGES = { kind: "collection", slug: "pages" } as const;
+
+/** The page builder's homepage service, as a site's own server code reaches it. */
+function homePageOf(t: TestNextly): {
+  choose(id: string | null): Promise<unknown>;
+} {
+  const plugins = (t.nextly as unknown as { plugins: Record<string, unknown> })
+    .plugins;
+  return (plugins["@nextlyhq/plugin-page-builder"] as Record<string, never>)
+    .homePage;
 }
 
 /** The `<loc>` of every page the sitemap lists, in order. */
@@ -273,9 +318,94 @@ describe.each(getConfiguredTestDialects())(
       expect(locs.filter(loc => loc === `${SITE}/about`)).toHaveLength(1);
     });
 
-    // Once the homepage can be chosen: it is listed at its language's home
-    // root, never at its own slug, and the sitemap follows a new choice.
-    it.todo("lists the homepage at / and /de, and not at its own address");
-    it.todo("follows a publish, an unpublish, a delete and a new homepage");
+    it("lists the homepage at each language's home root, never at its own address, and names the root as its canonical", async () => {
+      const t = await boot(dialect, ["en", "de"]);
+      const home = await page(t, "Home", "home", "published", "en");
+      await t.nextly.update({
+        collection: "pages",
+        id: home,
+        data: {
+          title: "Startseite",
+          slug: "startseite",
+          status: "published",
+          _overwrite: true,
+        },
+        locale: "de",
+        overrideAccess: true,
+      } as never);
+      await page(t, "About", "about", "published", "en");
+      // Before it is chosen, it is a page like any other.
+      expect(await listed()).toContain(`${SITE}${await served("/home", "en")}`);
+
+      await homePageOf(t).choose(home);
+
+      const locs = await listed();
+      expect(locs).toEqual(
+        expect.arrayContaining([
+          `${SITE}${await served("/", "en")}`,
+          `${SITE}${await served("/", "de")}`,
+          `${SITE}${await served("/about", "en")}`,
+        ])
+      );
+      expect(await served("/", "de")).toBe("/de");
+      expect(locs).not.toContain(`${SITE}${await served("/home", "en")}`);
+      expect(locs).not.toContain(`${SITE}${await served("/startseite", "de")}`);
+      // Its address everywhere core answers one, and its head's canonical.
+      expect(
+        await publicAddressOf(PAGES, { id: home, slug: "home" }, "en")
+      ).toEqual({ status: "resolved", path: "/" });
+      const head = await createPublicContentRoute({
+        collections: ["pages"],
+        nextly: t.nextly,
+        render: (entry: ContentEntry) => String(entry.title),
+      }).generateMetadata({ params: { slug: ["home"] } });
+      // Read with no language named, as a route outside the language
+      // segment reads it: the root itself, not the page's own "/home".
+      expect(head.alternates?.canonical).toBe("/");
+    });
+
+    it("follows a new homepage, an unpublished one, and no homepage", async () => {
+      const t = await boot(dialect);
+      const home = await page(t, "Home", "home", "published");
+      const about = await page(t, "About", "about", "published");
+      const homePage = homePageOf(t);
+      await homePage.choose(home);
+      expect(await listed()).toEqual(
+        expect.arrayContaining([`${SITE}/`, `${SITE}/about`])
+      );
+
+      // Another homepage: the root stays listed, held by it; the old one is
+      // back at its own address, and the new one's own address leaves.
+      await homePage.choose(about);
+      let locs = await listed();
+      expect(locs).toEqual(
+        expect.arrayContaining([`${SITE}/`, `${SITE}/home`])
+      );
+      expect(locs).not.toContain(`${SITE}/about`);
+
+      // Unpublished, it stays the homepage and leaves the sitemap; published
+      // again, it is back at the root.
+      const set = (status: string) =>
+        t.nextly.update({
+          collection: "pages",
+          id: about,
+          data: { status, _overwrite: true },
+          overrideAccess: true,
+        } as never);
+      await set("draft");
+      locs = await listed();
+      expect(locs).not.toContain(`${SITE}/`);
+      expect(locs).not.toContain(`${SITE}/about`);
+      await set("published");
+      expect(await listed()).toContain(`${SITE}/`);
+
+      // No homepage: nothing is listed at the root.
+      await homePage.choose(null);
+      locs = await listed();
+      expect(locs).not.toContain(`${SITE}/`);
+      expect(locs).toEqual(
+        expect.arrayContaining([`${SITE}/home`, `${SITE}/about`])
+      );
+    });
   }
 );

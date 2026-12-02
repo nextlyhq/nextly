@@ -187,4 +187,4 @@ export const homeRoot = definePlugin({
 
 - `holderIn` answers the chosen entry's id in a language, or null where none is chosen. Nextly asks it once for a whole batch of entries, never once per entry. Inside a save it hands you the save's `transaction`, so read your store on it. Without one, read what is committed.
 - Only the plugin that contributes the collection with `siteContent: true` may answer for it, and a site has one home root, so only one collection can. Anything else is refused when the site starts, and the reason is written to the server log.
-- When the choice changes, tell the participants on the transaction that changes it, with `move`: the old entry now holds its own addresses, and the new one holds the root.
+- When the choice changes, call `ctx.publicAddresses.recheck(documents, transaction)` on the transaction that changes it, with the old entry and the new one as stored. Nextly works out what each holds now, exactly as a save of it would: the old entry its own addresses, the new one the root. It then tells every participant, as `move` does, and answers the refused updates.
