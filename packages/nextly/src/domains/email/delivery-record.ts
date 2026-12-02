@@ -600,14 +600,13 @@ export function templateVersionColumns(
 type DeliveryLogReader = Pick<DrizzleAdapter, "select">;
 
 /**
- * The provider whose accepted test send "Set up email" is done by: the one
- * that sends, which is the default. A provider can be on without being the
- * default, and then sends nothing. The one place this rule is written: to
- * count any provider that is on, drop the `isDefault` line.
+ * The providers whose accepted test send "Set up email" is done by: any that
+ * is on, as the step is worded. The one place this rule is written: to count
+ * only the provider that sends, add `{ column: "isDefault", op: "=", value:
+ * true }`.
  */
 const SENDING_PROVIDER = [
   { column: "isActive", op: "=", value: true },
-  { column: "isDefault", op: "=", value: true },
 ] as const;
 
 /** At most this many of a provider's rows are read from each end of its log. */
@@ -639,10 +638,10 @@ function acceptedTestSend(row: DeliveryShape): boolean {
 }
 
 /**
- * Whether the provider that sends has had a test send accepted: what "Set up
+ * Whether a provider that is on has had a test send accepted: what "Set up
  * email" is done by.
  *
- * Read in two bounded windows of the provider's own rows, through its
+ * Read in two bounded windows of each such provider's own rows, through its
  * `(provider_id, created_at)` index: its first rows, where the guided setup's
  * test lands (a new provider is saved off, tested, and only then turned on),
  * and its latest, where a test sent again later lands. So a busy site's log

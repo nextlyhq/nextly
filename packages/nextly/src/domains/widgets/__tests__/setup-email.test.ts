@@ -1,6 +1,6 @@
 /**
- * "Set up email" read from the email domain's own records: done once the provider that sends, the
- * default, has had a test send accepted. Each read of the delivery log is bounded, so a busy site's
+ * "Set up email" read from the email domain's own records: done once a provider that is on has had
+ * a test send accepted. Each read of the delivery log is bounded, so a busy site's
  * log never holds the card up: a test send is found among a provider's first rows (the guided
  * setup tests a provider before it sends anything) or its latest (a test sent again later).
  */
@@ -77,16 +77,24 @@ const ON_NOT_DEFAULT: Provider = { id: "p2", isActive: true, isDefault: false };
 const busy = (count: number): Delivery[] =>
   Array.from({ length: count }, () => ({ providerId: "p1", ...ORDINARY }));
 
-describe("whether the provider that sends had a test send accepted", () => {
+describe("whether a provider that is on had a test send accepted", () => {
   it("is done once the default provider's test send was accepted", async () => {
     const { db } = logOf([DEFAULT], [{ providerId: "p1", ...TEST_SEND }]);
     expect(await providerTestAccepted(db)).toBe(true);
   });
 
-  it("is not done for a provider that is on but not the default, which sends nothing", async () => {
+  it("is done for a provider that is on, though it is not the default", async () => {
     const { db } = logOf(
       [ON_NOT_DEFAULT],
       [{ providerId: "p2", ...TEST_SEND }]
+    );
+    expect(await providerTestAccepted(db)).toBe(true);
+  });
+
+  it("is not done for a provider that is off, whatever its test send said", async () => {
+    const { db } = logOf(
+      [{ id: "p3", isActive: false, isDefault: false }],
+      [{ providerId: "p3", ...TEST_SEND }]
     );
     expect(await providerTestAccepted(db)).toBe(false);
   });
