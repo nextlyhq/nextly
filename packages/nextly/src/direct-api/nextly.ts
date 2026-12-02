@@ -1206,6 +1206,12 @@ export const nextly = {
       (await requireNextlyOnceStarted()).notices.markRead(args),
     markUnread: async (args: Parameters<NoticesNamespace["markUnread"]>[0]) =>
       (await requireNextlyOnceStarted()).notices.markUnread(args),
+    counts: async (args: Parameters<NoticesNamespace["counts"]>[0]) =>
+      (await requireNextlyOnceStarted()).notices.counts(args),
+    markDone: async (args: Parameters<NoticesNamespace["markDone"]>[0]) =>
+      (await requireNextlyOnceStarted()).notices.markDone(args),
+    markUndone: async (args: Parameters<NoticesNamespace["markUndone"]>[0]) =>
+      (await requireNextlyOnceStarted()).notices.markUndone(args),
     // `satisfies`, as the other namespaces here: a call the namespace adds
     // fails to compile until it is delegated too.
   } satisfies NoticesNamespace,

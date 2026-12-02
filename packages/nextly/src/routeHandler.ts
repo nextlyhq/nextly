@@ -89,6 +89,8 @@ import {
   getNotices,
   markNoticesRead,
   markNoticesUnread,
+  markNoticesDone,
+  markNoticesUndone,
 } from "./api/notices";
 import { getPluginPanelNumbers } from "./api/plugin-panel-numbers";
 import {
@@ -627,6 +629,10 @@ async function handleNoticesRequest(
       return markNoticesRead(req);
     case "markNoticesUnread":
       return markNoticesUnread(req);
+    case "markNoticesDone":
+      return markNoticesDone(req);
+    case "markNoticesUndone":
+      return markNoticesUndone(req);
     default:
       // Thrown, not answered by hand, so the shared handler supplies the
       // canonical envelope, request id and status, as for the jobs routes.

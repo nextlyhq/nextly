@@ -540,6 +540,19 @@ export interface FormFieldDescription {
   readonly options?: readonly FormFieldOption[];
   /** The file types a `file` field takes, as the `accept` attribute. */
   readonly accept?: string;
+  /**
+   * The largest file, in bytes, a `file` field takes. The receiver reads a
+   * post carrying files only up to what the form's file fields take
+   * together, and a `file` field without one adds nothing to that. It is an
+   * allowance for the whole post, not a check of each file: the provider
+   * checks every file against its own limit.
+   */
+  readonly maxSize?: number;
+  /**
+   * How many files a `file` field takes in one post: more than one draws a
+   * control that picks several. One where absent.
+   */
+  readonly maxFiles?: number;
   /** The smallest number or earliest date accepted. */
   readonly min?: number;
   /** The largest number or latest date accepted. */
@@ -647,6 +660,14 @@ export type FormAnswers = ReadonlyMap<string, readonly string[]>;
  */
 export interface FormPost {
   readonly answers: FormAnswers;
+  /**
+   * The files sent with the answers, by field name: only under the names of
+   * the `file` fields the form describes, and never a file input left empty.
+   * Absent from a post that carries none. Each is the file as the visitor's
+   * browser sent it, unchecked: the provider judges its type, size and
+   * number by its own rules.
+   */
+  readonly files?: ReadonlyMap<string, readonly File[]>;
   /** The language of the page the form was sent from, when the site has several. */
   readonly locale?: string;
   /**
