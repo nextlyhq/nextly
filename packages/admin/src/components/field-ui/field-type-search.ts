@@ -73,17 +73,20 @@ export function offeredFieldTypes(
  * so "date" finds Date and not an Email described as "validated".
  */
 function startsAWord(text: string, query: string): boolean {
-  const lower = text.toLowerCase();
-  for (
-    let at = lower.indexOf(query);
-    at !== -1;
-    at = lower.indexOf(query, at + 1)
-  ) {
-    if (at === 0) return true;
-    const before = text[at - 1];
+  // Read word starts from the text as written, where a capital is still a
+  // capital, and compare from each one in lower case: lower-casing the whole
+  // text first can lengthen it ("İ" becomes two characters) and move every
+  // position after it.
+  for (let at = 0; at < text.length; at += 1) {
+    const before = at === 0 ? "" : text[at - 1];
     const first = text[at];
-    if (!/[\p{L}\p{N}]/u.test(before)) return true;
-    if (/\p{Ll}/u.test(before) && /\p{Lu}/u.test(first)) return true;
+    const startsHere =
+      at === 0 ||
+      !/[\p{L}\p{N}]/u.test(before) ||
+      (/\p{Ll}/u.test(before) && /\p{Lu}/u.test(first));
+    if (startsHere && text.slice(at).toLowerCase().startsWith(query)) {
+      return true;
+    }
   }
   return false;
 }

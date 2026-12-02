@@ -86,10 +86,10 @@ function linksSomewhere(field: BuilderField): boolean {
   return typeof target === "string" && target !== "";
 }
 
-/** One thing a named field's type needs: the error when the field lacks it, else null. */
 /**
- * One check of a field. `named` is the field as the error names it (`namerFor`): its label,
- * quoted, as the person knows it.
+ * One thing a named field's type needs: the error when the field lacks it, else null.
+ * `named` is the field as the error names it (`namerFor`): its label, quoted, as the person
+ * knows it.
  */
 type FieldCheck = (
   field: BuilderField,

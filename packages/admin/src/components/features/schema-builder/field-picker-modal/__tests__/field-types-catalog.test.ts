@@ -30,9 +30,9 @@ describe("FIELD_TYPES_CATALOG", () => {
     expect(cats.has("Structured")).toBe(true);
   });
 
-  // The agreed Add field picker's list: each type's name and its one line,
-  // in the words a person uses. Copied from the board, not from the catalog,
-  // so a catalog edit that drifts from it fails here.
+  // Each core type's name and one line, in the words a person uses, written
+  // out here rather than read from the catalog, so a catalog edit that drifts
+  // from them fails here.
   const BOARD: ReadonlyArray<
     readonly [type: string, name: string, line: string]
   > = [
@@ -60,7 +60,7 @@ describe("FIELD_TYPES_CATALOG", () => {
   ];
 
   it.each(BOARD)(
-    "names and describes %s as the agreed picker does",
+    "names and describes %s in plain words",
     (type, name, line) => {
       const entry = FIELD_TYPES_CATALOG.find(t => t.type === type);
       expect(entry, `${type} is in the catalog`).toBeDefined();

@@ -89,6 +89,19 @@ describe("searchFieldTypes", () => {
     ).toEqual(["richText"]);
   });
 
+  it("finds a word after a character that lower-cases to two", () => {
+    // "İ" lower-cases to two characters, which moves every position after it
+    // in the lower-cased text: the word start must still be found.
+    const offered = offeredFieldTypes(CATALOG, [
+      pluginRow("contact-form", { label: "İletişim Formu" }),
+    ]);
+    expect(typesOf(searchFieldTypes(offered, "formu"))).toEqual([
+      "contact-form",
+    ]);
+    // And a match inside a word after it is still no match.
+    expect(typesOf(searchFieldTypes(offered, "ormu"))).toEqual([]);
+  });
+
   it('finds Date and not Email for "date" in the shipped catalog', () => {
     const found = typesOf(searchFieldTypes(CATALOG, "date"));
     expect(found?.[0]).toBe("date");
@@ -96,8 +109,8 @@ describe("searchFieldTypes", () => {
   });
 
   it("lists types that share a search word in catalog order", () => {
-    // "list" is a search word of both Tags and Repeating rows, as on the
-    // agreed picker, so both come first, Tags first as in the catalog; then
+    // "list" is a search word of both Tags and Repeating rows, so both come
+    // first, Tags first as in the catalog; then
     // the types whose lines hold the word ("Headings, links and lists", "Pick
     // one from a list you set"), in catalog order too.
     expect(typesOf(searchFieldTypes(CATALOG, "list"))).toEqual([
