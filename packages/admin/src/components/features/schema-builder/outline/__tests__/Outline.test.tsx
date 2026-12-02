@@ -75,6 +75,7 @@ function renderOutline(
     selectedId?: string | null;
     readOnly?: boolean;
     on?: ReturnType<typeof callbacks>;
+    previewBeside?: boolean;
   } = {}
 ) {
   const on = options.on ?? callbacks(options.readOnly);
@@ -102,6 +103,7 @@ function renderOutline(
         readOnly={options.readOnly ?? false}
         callbacks={on}
         renderPreview={() => <p>The preview</p>}
+        previewBeside={options.previewBeside ?? false}
       />
     </DndContext>
   );
@@ -627,6 +629,34 @@ describe("the form preview", () => {
       screen.getByRole("button", { name: "Show the outline" })
     );
     expect(screen.getByRole("tree")).toBeInTheDocument();
+  });
+
+  it("sits beside the list when the window has room, the list still there", async () => {
+    renderOutline({ previewBeside: true });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Preview the form" })
+    );
+    const column = screen.getByRole("region", { name: "What editors see" });
+    expect(column).toHaveTextContent("The preview");
+    expect(column).toHaveStyle({ width: "360px" });
+    expect(screen.getByRole("tree")).toBeInTheDocument();
+    // No way back is needed: the list never went.
+    expect(
+      screen.queryByRole("button", { name: "Back to the fields" })
+    ).toBeNull();
+  });
+
+  it("takes the list's place without room, and Back to the fields returns to it", async () => {
+    renderOutline({ previewBeside: false });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Preview the form" })
+    );
+    expect(screen.queryByRole("tree")).toBeNull();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Back to the fields" })
+    );
+    expect(screen.getByRole("tree")).toBeInTheDocument();
+    expect(screen.queryByText("The preview")).toBeNull();
   });
 });
 
