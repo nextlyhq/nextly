@@ -65,6 +65,8 @@ test.beforeEach(async ({ page }) => {
 test("Media's list is asked for while the screen's code is held, and only once", async ({
   page,
 }) => {
+  // The first visit of the run may wait for the dev server to compile it.
+  test.setTimeout(120_000);
   const tag = uniqueTag();
   // A picture of its own, so the library has a tile to draw on any database.
   const uploaded = await page.request.post("/admin/api/media", {
@@ -125,8 +127,10 @@ test("a folder opens with its name and trail, and without its files read again",
 
   await gotoAdmin(page, "/media");
   const sent = recordApi(page);
-  await page.getByRole("button", { name: parent, exact: true }).click();
-  await page.getByRole("button", { name: child, exact: true }).click();
+  // The library's folder cards, not the same folders in the side panel's tree.
+  const library = page.getByTestId("page-container");
+  await library.getByRole("button", { name: parent, exact: true }).click();
+  await library.getByRole("button", { name: child, exact: true }).click();
 
   // The library's own trail, not the top bar's.
   const trail = page
