@@ -19,6 +19,12 @@
  *
  * One plugin at most provides it: boot refuses a capability provided twice.
  *
+ * Published as `nextly/ai-contract`, an entry of its own that a browser
+ * bundle may reach: it imports nothing, so a client typing its AI calls takes
+ * no server code and none of Next's types. It is the contract's only
+ * published home: re-exported from `nextly/runtime`, it moves that entry's
+ * declarations, and Next's types with them, behind `nextly/config`.
+ *
  * @experimental The contract settles as the first AI feature exercises it.
  * @module domains/ai/ai-contract
  */

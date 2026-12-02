@@ -25,6 +25,7 @@ import type {
   DocumentLimits,
 } from "@nextlyhq/blocks-engine";
 import {
+  COMPONENT_INSTANCE_TYPE,
   DOCUMENT_VERDICT_CODES,
   slotAdmits,
   validateDocument,
@@ -393,7 +394,35 @@ function disallowedBlockIssues(
     {
       path,
       code: "DISALLOWED_BLOCK_TYPE",
-      message: `${label} does not accept ${[...disallowed].sort().join(", ")}. Accepted: ${accepted}.`,
+      message: disallowedMessage(label, disallowed, accepted),
     },
   ];
+}
+
+/**
+ * The refusal of `disallowed` in a field accepting `accepted`, in words.
+ *
+ * A placed component is named as one, and the message says how to accept
+ * them: `core/*` stays exact and does not admit a placed component, whose
+ * type is the engine's own (`nextly/component-instance`), so a field meant to
+ * hold components lists it, as a block editor's list of allowed blocks names
+ * reusable blocks by their own type.
+ */
+function disallowedMessage(
+  label: string,
+  disallowed: ReadonlySet<string>,
+  accepted: string
+): string {
+  const blocks = [...disallowed]
+    .filter(type => type !== COMPONENT_INSTANCE_TYPE)
+    .sort();
+  if (!disallowed.has(COMPONENT_INSTANCE_TYPE)) {
+    return `${label} does not accept ${blocks.join(", ")}. Accepted: ${accepted}.`;
+  }
+  const named =
+    blocks.length === 0
+      ? "placed components"
+      : `${blocks.join(", ")} or placed components`;
+  const them = blocks.length === 0 ? "them" : "placed components";
+  return `${label} does not accept ${named}. Accepted: ${accepted}. To accept ${them}, add "${COMPONENT_INSTANCE_TYPE}" to the field's blocks.allow.`;
 }

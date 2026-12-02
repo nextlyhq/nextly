@@ -31,6 +31,12 @@ export const Homepage = defineSingle({
     // at the Single's label, so without one a fresh site's home page had no
     // title at all until an author typed one.
     text({ name: "title", defaultValue: "Homepage" }),
-    blocks({ name: "layout", label: "Layout", blocks: { allow: ["core/*"] } }),
+    // The core blocks and the site's placed components: `core/*` is exact
+    // and names no component, whose type is the engine's own.
+    blocks({
+      name: "layout",
+      label: "Layout",
+      blocks: { allow: ["core/*", "nextly/component-instance"] },
+    }),
   ],
 });

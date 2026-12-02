@@ -47,6 +47,7 @@ import { ADDRESS_CLAIMS_SLUG } from "../collections/address-claims";
 import { PAGES_SLUG } from "../collections/pages";
 import { TEMPLATES_SLUG } from "../collections/templates";
 import { entriesRoute } from "../entries-route";
+import { homePageRoutes } from "../home-page/route";
 import { pageCollectionRoute } from "../layout-choices-route";
 import { pageAddressRoute, pagesSearchRoute } from "../pages-search-route";
 import { pagesWriteRoutes } from "../pages-write-route";
@@ -166,6 +167,7 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
     // them, on the save's own transaction: a save holding the pool's
     // last connection never waits for a second one.
     publishedPages: tx => publishedPagesInTransaction(readPagesOn, tx),
+    homeInCode: def.siteHomePage === "code",
   });
   // The pages `ids` as stored, each matched by its id exactly (a database
   // may compare loosely): their own columns, no relationship expanded,
@@ -638,8 +640,21 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
         }),
     };
   };
+  // Which page `/` serves: the holder of the site's root, chosen through
+  // the home page route and read by it.
+  state.homePage = {
+    claims: claimsStore,
+    pages: pagesSlug,
+    locales: siteLocales,
+    defaultLocale: () =>
+      ctx.config.localization?.defaultLocale || siteLocales()[0] || "en",
+    readPage,
+    withTransaction: work => ctx.services.collections.withTransaction(work),
+    describe: describeHolder,
+  };
   state.contentAddresses = contentAddressService({
     claims: claimsStore,
+    homeInCode: def.siteHomePage === "code",
     // The site's default language, where a localized site names one.
     defaultLocale: () =>
       ctx.config.localization?.defaultLocale || siteLocales()[0] || "en",
@@ -713,9 +728,23 @@ export function routesForPages(
   readonly addressWaiting: PluginRoute;
   readonly pagesWrite: PluginRoute[];
   readonly pageCollection: PluginRoute;
+  readonly homePage: PluginRoute[];
 } {
   const { opts } = def;
   return {
+    // Which page the site serves at `/`: read by any person who may read
+    // pages, chosen by one who manages the site and may publish pages.
+    homePage: homePageRoutes({
+      deps: () => {
+        if (def.state.homePage === null) {
+          throw new Error(
+            "[page-builder] the home page was asked for before the plugin was installed"
+          );
+        }
+        return def.state.homePage;
+      },
+      mode: def.siteHomePage,
+    }),
     // What a publish would leave unpublished, asked by the editor before
     // it, and the offer's write: each chosen component or Layout
     // published as the author.
