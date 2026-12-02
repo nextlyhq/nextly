@@ -1,3 +1,4 @@
+import { startMediaFirstPage } from "../components/features/media-library/media-first-page";
 import { WORKFLOW_SETTINGS_READ } from "../components/features/settings/workflows/workflow-permissions";
 import { settingsPanelSlugs } from "../components/layout/sidebar/lib/settings-nav";
 import {
@@ -95,7 +96,12 @@ const FieldGroupsPage = lazyRoute(
 );
 const DashboardPage = lazyRoute(() => import("./dashboard/index"));
 const AccountPage = lazyRoute(() => import("./dashboard/account/index"));
-const MediaLibraryPage = lazyRoute(() => import("./dashboard/media/index"));
+// Media's first page is asked for beside its code, rather than after it
+// arrives and the screen mounts.
+const MediaLibraryPage = lazyRoute(
+  () => import("./dashboard/media/index"),
+  startMediaFirstPage
+);
 const PluginDetailPage = lazyRoute(() => import("./dashboard/plugins/[slug]"));
 const PluginSettingsPage = lazyRoute(
   () => import("./dashboard/plugins/[slug]/settings")

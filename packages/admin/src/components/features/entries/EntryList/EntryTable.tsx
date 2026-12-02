@@ -508,7 +508,7 @@ export const EntryTable: ForwardRefExoticComponent<
   // columns from too.
   const pass = usePluginColumnsPass();
   const columnsDeciding = useMemo(
-    () => pluginColumnsDeciding(collection.slug, registered, pass),
+    () => pluginColumnsDeciding(collection.slug, registered, pass, true),
     [collection.slug, registered, pass]
   );
   const holdForColumns = useHoldForDecidingColumns(
@@ -858,6 +858,7 @@ export const EntryTable: ForwardRefExoticComponent<
         rowHref={row => entryHref(rowId(row))}
         primaryColumn={titleField}
         registryKey={collection.slug}
+        registryCollection
         ariaLabel="Entries table"
         emptyMessage={
           globalFilter
