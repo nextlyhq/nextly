@@ -220,7 +220,8 @@ describe("the paths entries are served at", () => {
           holderId: { in: ["p1", "p2", "p3"] },
           locale: { equals: "en" },
         },
-        pagination: { limit: 3, page: 1 },
+        // Each holder's own address and, for the homepage, the root.
+        pagination: { limit: 6, page: 1 },
       })
     );
   });
@@ -282,9 +283,22 @@ describe("the paths entries are served at", () => {
           holderId: { equals: "p1" },
           locale: { equals: "en" },
         },
-        pagination: { limit: 1, page: 1 },
+        pagination: { limit: 2, page: 1 },
       })
     );
+  });
+
+  it("answers the root for the homepage, whichever address the read returns first", async () => {
+    const { service } = holding([
+      row("c1", "p1", "/home"),
+      row("c2", "p1", "/"),
+      row("c3", "p2", "/about"),
+    ]);
+    const paths = await service.pathsHeldBy("en", "pages", ["p1", "p2"]);
+    expect([...paths]).toEqual([
+      ["p1", "/"],
+      ["p2", "/about"],
+    ]);
   });
 
   it("reads nothing for a collection the site serves no addresses for", async () => {

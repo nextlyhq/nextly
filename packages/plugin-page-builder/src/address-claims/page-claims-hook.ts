@@ -10,7 +10,9 @@
  *
  * @module address-claims/page-claims-hook
  */
-import { readableTitleText } from "@nextlyhq/plugin-sdk";
+import { NextlyError, readableTitleText } from "@nextlyhq/plugin-sdk";
+
+import { HOME_PAGE_DELETE_REFUSAL } from "../home-page/words";
 
 import { addressesInSpaces, claimKey, type ServedAddress } from "./claim-key";
 import {
@@ -18,6 +20,7 @@ import {
   lockHolder,
   reconcileHolder,
   releaseClaims,
+  rootLocalesHeld,
   type Claims,
   sharePending,
   type DescribeHolder,
@@ -106,6 +109,18 @@ async function holdPageClaims(
   // turns, so the pass reads what this save leaves.
   if (backfilling) await lockHolder(deps.claims, write.transaction, holder);
   if (write.operation === "delete") {
+    // The home page holds the site's root, and deleting it would leave `/`
+    // with nothing to serve, so the delete is refused in its own
+    // transaction, whichever way it was made: the admin, REST, the Direct
+    // API or a batch. Another page is chosen first, which gives the root up.
+    const root = await rootLocalesHeld(deps.claims, write.transaction, holder);
+    if (root.length > 0) {
+      throw NextlyError.conflict({
+        reason: "state",
+        message: HOME_PAGE_DELETE_REFUSAL,
+        logContext: { reason: "home-page-delete", page: holder.id },
+      });
+    }
     await releaseClaims(deps.claims, write.transaction, holder);
     return;
   }

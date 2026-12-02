@@ -1,0 +1,216 @@
+/**
+ * The site's home page: which page `/` serves, recorded where the site's
+ * content route reads it, the address store.
+ *
+ * The home page holds the site's root (`/`) in every language the site
+ * serves, beside its own address. That claim IS the choice: the content
+ * route answers `/` from whoever holds it, a link to the page names the
+ * root, and the page's own address redirects there. Nothing else records it,
+ * so what is checked is what is served, and a choice refreshes the cached
+ * `/` through the store's own cache tags, as every move of an address does.
+ *
+ * A page's own fields never name the root, so reconciling a page's claims
+ * never gives it up (`claim-store`): only a choice made here moves it, and
+ * the page's delete is refused while it holds it (`page-claims-hook`).
+ * Unpublishing the home page keeps the root, so `/` answers not found until
+ * it is published again or another page is chosen.
+ *
+ * @module home-page/service
+ */
+import { NextlyError } from "@nextlyhq/plugin-sdk";
+
+import { servedAddress, type ServedAddress } from "../address-claims/claim-key";
+import {
+  claimAddress,
+  committedHolderAt,
+  lockHolder,
+  releaseClaims,
+  rootHolders,
+  type Claims,
+  type DescribeHolder,
+  type Holder,
+  type Tx,
+} from "../address-claims/claim-store";
+
+import { HOME_IN_CODE_REFUSAL, HOME_PAGE_NOT_PUBLISHED } from "./words";
+
+/** What choosing the home page reads and writes through. */
+export interface HomePageDeps {
+  readonly claims: Claims;
+  /** The Pages collection's slug, as the host named it. */
+  readonly pages: string;
+  /** The languages the site serves, each holding its own root. */
+  readonly locales: () => readonly string[];
+  /** The site's default language, the one a read naming none is made in. */
+  readonly defaultLocale: () => string;
+  /** The page `id` as stored, read on `tx`, or null when there is none. */
+  readonly readPage: (
+    tx: Tx,
+    id: string
+  ) => Promise<Readonly<Record<string, unknown>> | null>;
+  readonly withTransaction: <T>(work: (tx: Tx) => Promise<T>) => Promise<T>;
+  /** How a refusal names the document in the way. */
+  readonly describe: (tx: Tx) => DescribeHolder;
+}
+
+/** The site's root in each of `locales`. */
+function rootsIn(locales: readonly string[]): ServedAddress[] {
+  return locales.flatMap(locale => {
+    const root = servedAddress(locale, "/");
+    return root === null ? [] : [root];
+  });
+}
+
+/**
+ * The page holding the site's root in its default language, as last
+ * committed, or null when no page is the home page.
+ */
+export async function homePageId(deps: HomePageDeps): Promise<string | null> {
+  const root = servedAddress(deps.defaultLocale(), "/");
+  if (root === null) return null;
+  const held = await committedHolderAt(deps.claims, root);
+  return held !== null &&
+    held.kind === "address" &&
+    held.holder.collection === deps.pages
+    ? held.holder.id
+    : null;
+}
+
+/** What a choice changed: the page now home, and the one before it. */
+export interface HomePageChange {
+  readonly page: string | null;
+  readonly previous: string | null;
+}
+
+/**
+ * Make the page `id` the site's home page, or, with null, leave the site with
+ * none: in one transaction, the root is given up by whoever holds it and
+ * claimed by the page in every language the site serves.
+ *
+ * Only a published page may be chosen, as only a published page can be
+ * served: a page that does not exist is not found, and one that is not
+ * published is refused, saying to publish it first. Both are checked under
+ * the page's own claims lock, which a save of the page takes too, so a
+ * page unpublished meanwhile is either seen unpublished here or its save
+ * waits for this choice and then keeps the root, as an unpublished home page
+ * does.
+ */
+async function chooseHomePage(
+  deps: HomePageDeps,
+  id: string | null
+): Promise<HomePageChange> {
+  const roots = rootsIn(deps.locales());
+  return deps.withTransaction(async tx => {
+    const next: Holder | null =
+      id === null ? null : { collection: deps.pages, id };
+    if (next !== null) await requirePublishedPage(deps, tx, next);
+    const current = await rootHolders(deps.claims, tx, roots);
+    for (const holder of current) {
+      if (next === null || !sameHolder(holder, next)) {
+        await giveUpRoot(deps, tx, holder, roots);
+      }
+    }
+    if (next !== null) await takeRoot(deps, tx, next, roots);
+    const previous =
+      current.find(holder => holder.collection === deps.pages)?.id ?? null;
+    return { page: next?.id ?? null, previous };
+  });
+}
+
+/**
+ * Refuse unless `page` is a published page, read under its own claims
+ * lock: not found where there is none, and a conflict saying to publish it
+ * first where it is not published.
+ */
+async function requirePublishedPage(
+  deps: HomePageDeps,
+  tx: Tx,
+  page: Holder
+): Promise<void> {
+  await lockHolder(deps.claims, tx, page);
+  const row = await deps.readPage(tx, page.id);
+  if (row === null) throw NextlyError.notFound();
+  if (row.status === "published") return;
+  throw NextlyError.conflict({
+    reason: "state",
+    message: HOME_PAGE_NOT_PUBLISHED,
+    logContext: { reason: "home-page-not-published", page: page.id },
+  });
+}
+
+/** `holder` gives up the site's root in each of `roots`, under its lock. */
+async function giveUpRoot(
+  deps: HomePageDeps,
+  tx: Tx,
+  holder: Holder,
+  roots: readonly ServedAddress[]
+): Promise<void> {
+  await lockHolder(deps.claims, tx, holder);
+  for (const root of roots) {
+    await releaseClaims(deps.claims, tx, holder, {
+      address: root,
+      kind: "address",
+    });
+  }
+}
+
+/** `page` takes the site's root in each of `roots`, or is refused. */
+async function takeRoot(
+  deps: HomePageDeps,
+  tx: Tx,
+  page: Holder,
+  roots: readonly ServedAddress[]
+): Promise<void> {
+  const describe = deps.describe(tx);
+  for (const root of roots) {
+    await claimAddress(deps.claims, tx, {
+      address: root,
+      holder: page,
+      describe,
+    });
+  }
+}
+
+function sameHolder(a: Holder, b: Holder): boolean {
+  return a.collection === b.collection && a.id === b.id;
+}
+
+/** The plugin service the homepage is read and set through, by its name. */
+export const HOME_PAGE_SERVICE = "homePage";
+
+/**
+ * The homepage for server code of the site's own (a script, another
+ * plugin's route, the MCP endpoint): which page it is, and setting it.
+ *
+ * Trusted, as the plugin's other services are: it checks what may be set
+ * (a published page, on a site whose `/` is not served by its code), never
+ * who is asking. The admin's route is what checks the person.
+ *
+ * @experimental Settles with the homepage.
+ */
+export interface HomePageService {
+  /** The homepage's id, or null while the site has none. */
+  read(): Promise<string | null>;
+  /** Set the page `id` as the homepage, or none with null. */
+  choose(id: string | null): Promise<HomePageChange>;
+}
+
+/** The service over the installed plugin's store. */
+export function homePageService(
+  deps: () => HomePageDeps,
+  mode: "pages" | "code"
+): HomePageService {
+  return {
+    read: async () => (mode === "code" ? null : await homePageId(deps())),
+    choose: async id => {
+      if (mode === "code") {
+        throw NextlyError.conflict({
+          reason: "state",
+          message: HOME_IN_CODE_REFUSAL,
+          logContext: { reason: "home-page-in-code" },
+        });
+      }
+      return await chooseHomePage(deps(), id);
+    },
+  };
+}

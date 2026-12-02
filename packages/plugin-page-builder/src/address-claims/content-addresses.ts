@@ -12,7 +12,8 @@ import { pathOf, servedAddress } from "./claim-key";
 import {
   committedAddresses,
   committedClaims,
-  committedHolderAt,
+  committedHolderAtWithHome,
+  isRootAddress,
   type Claims,
 } from "./claim-store";
 
@@ -36,6 +37,12 @@ export interface ContentAddressHolder {
    * when the path is a later page of the document's paginated list.
    */
   readonly kind: "address" | "space";
+  /**
+   * Set where the holder is the homepage and the path is its own address
+   * rather than the site's root: the route answers it with a redirect to
+   * the root.
+   */
+  readonly home?: true;
 }
 
 /** What the service answers. */
@@ -148,8 +155,9 @@ export function contentAddressService(
     // so no id of a long batch goes unanswered.
     for (let at = 0; at < wanted.length; at += PATHS_PER_READ) {
       const ids = wanted.slice(at, at + PATHS_PER_READ);
-      // Each holder has one address per language, so the ids asked are the
-      // most rows the read can match; the page is that wide.
+      // Each holder has one address per language, and the home page one
+      // more, the site's root, so twice the ids asked are the most rows the
+      // read can match; the page is that wide.
       const read = await committedClaims(
         setup.claims,
         {
@@ -158,18 +166,21 @@ export function contentAddressService(
           holderId: ids.length === 1 ? { equals: ids[0] } : { in: ids },
           locale: { equals: language },
         },
-        { limit: ids.length }
+        { limit: ids.length * 2 }
       );
       rows.push(...read.rows);
     }
-    // Matched again exactly, as every read of the store is.
+    // Matched again exactly, as every read of the store is. The home page's
+    // own address answers with a redirect to the root, so a link to it
+    // names the root: the root wins over the page's own address.
     for (const row of rows) {
       const id = row.holder?.id;
       if (
         row.kind === "address" &&
         row.holder?.collection === collection &&
         id !== undefined &&
-        paths.get(id) === null &&
+        paths.has(id) &&
+        (paths.get(id) === null || isRootAddress(row.address)) &&
         row.address?.locale === language
       ) {
         paths.set(id, pathOf(row.address));
@@ -181,13 +192,14 @@ export function contentAddressService(
     holderAt: async (locale, path) => {
       const address = servedAddress(locale ?? setup.defaultLocale(), path);
       if (address === null) return null;
-      const held = await committedHolderAt(setup.claims, address);
+      const held = await committedHolderAtWithHome(setup.claims, address);
       return held === null || !(await served(held.holder.collection))
         ? null
         : {
             collection: held.holder.collection,
             id: held.holder.id,
             kind: held.kind,
+            ...(held.home ? { home: true as const } : {}),
           };
     },
     // One id's path is a batch of one, so a link and a menu of links are

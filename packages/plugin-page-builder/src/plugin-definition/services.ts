@@ -30,6 +30,7 @@ import {
 } from "../composition-service";
 import { defaultLayoutJob } from "../default-layout/ensure-default";
 import { DESIGN_SEO_SERVICE, designSeoService } from "../design-seo";
+import { HOME_PAGE_SERVICE, homePageService } from "../home-page/service";
 import {
   COMPONENT_DELETE_REWRITE_SERVICE,
   componentDeleteRewriteService,
@@ -131,6 +132,17 @@ export function pluginServices(
     // collection's entry under its template address. Read as committed,
     // through the store every save's collision check writes.
     [CONTENT_ADDRESS_SERVICE]: () => requireContentAddresses(),
+    // Which page the site serves at `/`, read and set by server code of the
+    // site's own, through the one path the admin's route sets it by.
+    [HOME_PAGE_SERVICE]: () =>
+      homePageService(() => {
+        if (def.state.homePage === null) {
+          throw new Error(
+            "[page-builder] the homepage was asked for before the plugin was installed"
+          );
+        }
+        return def.state.homePage;
+      }, def.siteHomePage),
     // What the design drawing a page says about it (its title,
     // description and share image), for a plugin that asks about a page
     // outside a request: worked out by the route's own derivation, over

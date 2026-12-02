@@ -1,0 +1,682 @@
+/**
+ * The site's home page: an ordinary page of the Pages collection, chosen by
+ * the site, served at `/` by the site's one content route.
+ *
+ * Through the real path: the choice is made through the plugin's route as a
+ * signed-in person, the page is drawn by `createPublicContentPage` over
+ * `pageBuilderContent()` inside its header and footer, and writes go through
+ * the Direct API with the production revalidator recording what each one
+ * expires (as `cached-site-pages.integration.test.ts` does).
+ *
+ * What separates a correct wiring from a plausible broken one:
+ * - `/` draws the chosen page with its header and the components it places,
+ *   and names `/` as its canonical address, not the page's own address;
+ * - the page's own address answers with a permanent redirect to `/`, and a
+ *   link to the page points at `/`;
+ * - choosing another page reaches the cached `/`, and the old home page is
+ *   served at its own address again;
+ * - the home page cannot be deleted; unpublished, `/` answers not found (or
+ *   the route's fallback), and published again it is the home page again;
+ * - a person who may not publish pages cannot choose one, a document that is
+ *   no page cannot be chosen, and a site that draws its home page in code
+ *   refuses the choice.
+ *
+ * @module __tests__/home-page.integration.test
+ */
+// Set before the harness boots (env validation reads it once).
+process.env.NEXTLY_SECRET =
+  process.env.NEXTLY_SECRET ??
+  "test-secret-must-be-at-least-32-characters-long!!";
+
+import { createBlockResolver } from "@nextlyhq/blocks-react";
+import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
+import { createPublicContentPage } from "@nextlyhq/blocks-react/next";
+import {
+  createTestNextly,
+  getConfiguredTestDialects,
+  type TestDialect,
+  type TestNextly,
+} from "@nextlyhq/plugin-sdk/testing";
+import { container, ServiceContainer } from "nextly";
+import { buildClaims, signAccessToken } from "nextly/auth";
+import {
+  createDynamicHandlers,
+  NextCacheRevalidator,
+  registerCachedRead,
+  runRegisteredRead,
+  type NextCacheModule,
+} from "nextly/runtime";
+import { createElement, type ReactElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { ADDRESS_CLAIMS_SLUG } from "../collections/address-claims";
+import { LAYOUTS_SLUG } from "../collections/layouts";
+import { HOME_PAGE_ROUTE_PATH } from "../home-page/route";
+import { HOME_PAGE_SERVICE } from "../home-page/service";
+import {
+  HOME_IN_CODE_REFUSAL,
+  HOME_PAGE_DELETE_REFUSAL,
+  HOME_PAGE_NOT_PUBLISHED,
+} from "../home-page/words";
+import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
+import { pageBuilderContent } from "../page-content";
+import { pageBuilderLayouts } from "../page-layouts";
+import { pageBuilder } from "../plugin";
+import { loadSiteStyle } from "../site-style-load";
+import { SITE_STYLE_SLUG } from "../site-style-storage";
+
+const ORIGIN = "http://localhost";
+const CSRF = "c".repeat(64);
+const NOT_FOUND = { digest: "NEXT_HTTP_ERROR_FALLBACK;404" };
+
+const idOf = (created: unknown) =>
+  String((created as { item: { id: string | number } }).item.id);
+
+const heading = (id: string, text: string) => ({
+  id,
+  type: "core/heading",
+  version: 1,
+  props: { text, level: "h2" },
+});
+
+/** The tags each cached read was handed, while a page is being rendered. */
+let recording: Set<string> | undefined;
+/** Every tag the production revalidator asked `next/cache` to expire. */
+const expired: string[] = [];
+const nextCache: NextCacheModule = {
+  revalidateTag: tag => {
+    expired.push(tag);
+  },
+  revalidatePath: () => {},
+};
+
+/** The digest a thrown redirect carries, or the error itself. */
+async function thrown(work: Promise<unknown>): Promise<unknown> {
+  return work.then(
+    () => "no error",
+    (error: unknown) =>
+      (error as { digest?: unknown } | null)?.digest ?? String(error)
+  );
+}
+
+/** The production revalidator, over a `next/cache` that records. */
+function useRecordingRevalidator(): void {
+  container.registerSingleton(
+    "cacheRevalidator",
+    () => new NextCacheRevalidator(() => nextCache)
+  );
+}
+
+/** The plugin's homepage service, as server code of the site reaches it. */
+function homePageServiceOf(t: TestNextly): {
+  choose(id: string | null): Promise<unknown>;
+} {
+  const plugins = (t.nextly as unknown as { plugins: Record<string, unknown> })
+    .plugins;
+  return (plugins[PAGE_BUILDER_PLUGIN_NAME] as Record<string, never>)[
+    HOME_PAGE_SERVICE
+  ];
+}
+
+/** A signed-in session for `userId`, as the admin's cookie carries it. */
+async function sessionOf(t: TestNextly, userId: string): Promise<string> {
+  const user = await t.nextly.users.findByID({ id: userId });
+  if (user === null) throw new Error(`no user ${userId}`);
+  const token = await signAccessToken(
+    buildClaims({
+      userId,
+      email: user.email,
+      name: user.name ?? "",
+      image: null,
+      roleIds: [],
+      sessionEpoch: 0,
+    }),
+    process.env.NEXTLY_SECRET ?? ""
+  );
+  return `nextly_session=${token}`;
+}
+
+let roles = 0;
+
+/** A person holding a role with exactly the permissions named. */
+async function personWith(
+  t: TestNextly,
+  name: string,
+  slugs: readonly string[]
+): Promise<string> {
+  const created = await t.nextly.users.create({
+    email: `${name}@example.com`,
+    password: "Password123!",
+    data: { name, isActive: true },
+  });
+  const userId = created.item.id;
+  const permissions = await t.nextly.permissions.find({ limit: 500 });
+  const ids = slugs.map(slug => {
+    const found = permissions.items.find(item => item.slug === slug);
+    if (found === undefined) throw new Error(`${slug} is not seeded`);
+    return found.id;
+  });
+  roles += 1;
+  const role = await t.nextly.roles.create({
+    data: {
+      name: `Home role ${roles}`,
+      slug: `home-r-${roles}`,
+      permissionIds: ids,
+    },
+  });
+  const assigned = await new ServiceContainer(
+    t.adapter
+  ).userRoles.assignRoleToUser(userId, role.item.id);
+  expect(assigned.success).toBe(true);
+  return sessionOf(t, userId);
+}
+
+/** Call the plugin's home page route as the session's owner. */
+async function homeRoute(
+  cookie: string,
+  method: "GET" | "POST",
+  body?: unknown
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const handlers = createDynamicHandlers();
+  const sub = HOME_PAGE_ROUTE_PATH.split("/").filter(part => part !== "");
+  const url = `${ORIGIN}/api/plugins/${PAGE_BUILDER_PLUGIN_NAME}/${sub.join("/")}`;
+  const response = await handlers[method](
+    new Request(url, {
+      method,
+      headers: {
+        cookie: `${cookie}; nextly_csrf=${CSRF}`,
+        "x-csrf-token": CSRF,
+        origin: ORIGIN,
+        "content-type": "application/json",
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    }),
+    {
+      params: Promise.resolve({
+        params: ["plugins", ...PAGE_BUILDER_PLUGIN_NAME.split("/"), ...sub],
+      }),
+    }
+  );
+  const text = await response.text();
+  // A request served through the dispatcher installs the runtime's own
+  // revalidator, over the real `next/cache`; the recording one is put back
+  // for the writes the test makes next.
+  useRecordingRevalidator();
+  return {
+    status: response.status,
+    body: (text === "" ? {} : JSON.parse(text)) as Record<string, unknown>,
+  };
+}
+
+/** What may choose the home page: the site's settings, and publishing pages. */
+const MAY_CHOOSE = [
+  "manage-page-builder-site",
+  "read-pages",
+  "update-pages",
+  "publish-pages",
+] as const;
+
+describe.each(getConfiguredTestDialects())(
+  "the site's home page (%s)",
+  (dialect: TestDialect) => {
+    let t: TestNextly;
+    let manager = "";
+    let homeId = "";
+    let otherId = "";
+    let headerId = "";
+    let partId = "";
+    let layoutId = "";
+    /** The tags `/` is cached under, from its last render. */
+    let rootTags = new Set<string>();
+
+    async function component(slug: string, text: string): Promise<string> {
+      return idOf(
+        await t.nextly.create({
+          collection: "components",
+          data: {
+            title: slug,
+            slug,
+            content: {
+              formatVersion: 1,
+              kind: "component",
+              nodes: [heading(`${slug}-h`, text)],
+            },
+            status: "published",
+          },
+          overrideAccess: true,
+        })
+      );
+    }
+
+    async function page(
+      title: string,
+      slug: string,
+      text: string,
+      layout: string
+    ): Promise<string> {
+      return idOf(
+        await t.nextly.create({
+          collection: "pages",
+          data: {
+            title,
+            slug,
+            content: {
+              formatVersion: 1,
+              kind: "page",
+              nodes: [
+                heading(`${slug}-body`, text),
+                {
+                  id: `${slug}-place`,
+                  type: "nextly/component-instance",
+                  version: 1,
+                  props: { componentId: partId },
+                },
+              ],
+            },
+            layout,
+            status: "published",
+          },
+          overrideAccess: true,
+        })
+      );
+    }
+
+    /** The site's one content route, as the docs show it. */
+    function route(
+      home?: Parameters<typeof createPublicContentPage>[0]["home"]
+    ) {
+      return createPublicContentPage({
+        ...pageBuilderContent({ nextly: t.nextly as never }),
+        pages: {
+          collections: ["pages"],
+          field: "content",
+          nextly: t.nextly as never,
+          blocks: createBlockResolver(coreBlocks),
+          layouts: pageBuilderLayouts({ nextly: t.nextly as never }),
+          siteStyles: {
+            read: () => loadSiteStyle({ nextly: t.nextly as never }),
+            singles: [SITE_STYLE_SLUG],
+          },
+          metadata: (_entry, _context, derived) => ({
+            ...(derived.canonical
+              ? { alternates: { canonical: derived.canonical } }
+              : {}),
+          }),
+        },
+        ...(home === undefined ? {} : { home }),
+      });
+    }
+
+    /** `segments` as the route draws it, recording `/`'s tags. */
+    async function render(
+      segments: string[],
+      home?: Parameters<typeof route>[0]
+    ): Promise<string> {
+      recording = new Set();
+      try {
+        const element = (await route(home).ContentPage({
+          params: { slug: segments },
+        })) as ReactElement;
+        if (segments.length === 0) rootTags = recording;
+        return renderToStaticMarkup(element);
+      } finally {
+        recording = undefined;
+      }
+    }
+
+    /** Runs `write`, and answers whether it expired a tag `/` carries. */
+    async function reachesRoot(
+      write: () => Promise<unknown>
+    ): Promise<boolean> {
+      expired.length = 0;
+      await write();
+      expect(expired.length).toBeGreaterThan(0);
+      return expired.some(tag => rootTags.has(tag));
+    }
+
+    /** The root claims, as `[locale, holder id]`. */
+    async function rootClaims(): Promise<string[]> {
+      const found = await t.nextly.find({
+        collection: ADDRESS_CLAIMS_SLUG,
+        overrideAccess: true,
+        depth: 0,
+        limit: 500,
+      });
+      return (found.items as Record<string, unknown>[])
+        .filter(row => row.kind === "address" && row.path === "/")
+        .map(row => `${String(row.locale)} ${String(row.holderId)}`)
+        .sort();
+    }
+
+    beforeAll(async () => {
+      useRecordingRevalidator();
+      registerCachedRead(async (key, tags) => {
+        const value = await runRegisteredRead(key);
+        for (const tag of tags) recording?.add(tag);
+        return value;
+      }, true);
+      t = await createTestNextly({
+        dialect,
+        plugins: [pageBuilder()],
+        seedPublic: true,
+      });
+      headerId = await component("home-header", "Site header text");
+      partId = await component("home-part", "Placed part text");
+      layoutId = idOf(
+        await t.nextly.create({
+          collection: LAYOUTS_SLUG,
+          data: {
+            title: "Home layout",
+            slug: "home-layout",
+            areas: [{ area: "header", component: headerId }],
+            status: "published",
+          },
+          overrideAccess: true,
+        })
+      );
+      homeId = await page("Home", "home", "Welcome text", layoutId);
+      otherId = await page("Other", "other", "Other text", layoutId);
+      manager = await personWith(t, "home-manager", MAY_CHOOSE);
+    });
+
+    afterAll(async () => {
+      registerCachedRead(async () => undefined, false);
+      await t?.destroy();
+    });
+
+    it("answers / not found while no page is home, or draws the route's fallback", async () => {
+      await expect(render([])).rejects.toMatchObject(NOT_FOUND);
+      const html = await render([], {
+        fallback: () => createElement("p", null, "Welcome to your new site"),
+      });
+      expect(html).toContain("Welcome to your new site");
+      const answer = await homeRoute(manager, "GET");
+      expect(answer.status).toBe(200);
+      expect(answer.body).toMatchObject({ page: null, mode: "pages" });
+    });
+
+    it("chooses a page as home: / draws it inside its header, with what it places, its canonical /", async () => {
+      const chosen = await homeRoute(manager, "POST", { page: homeId });
+      expect(chosen.status).toBe(200);
+      const html = await render([]);
+      expect(html).toContain("Welcome text");
+      expect(html).toContain("Site header text");
+      expect(html).toContain("Placed part text");
+      const metadata = await route().generateMetadata({
+        params: Promise.resolve({ slug: [] }),
+      } as never);
+      expect(metadata.alternates?.canonical).toBe("/");
+      const answer = await homeRoute(manager, "GET");
+      expect(answer.body).toMatchObject({
+        page: { id: homeId, title: "Home", slug: "home" },
+      });
+    });
+
+    it("redirects the home page's own address to /, and links to it point at /", async () => {
+      expect(await thrown(render(["home"]))).toMatch(
+        /^NEXT_REDIRECT;.*;\/;308;/
+      );
+      const content = pageBuilderContent({ nextly: t.nextly as never });
+      expect(await content.entryPath("pages", homeId, undefined)).toBe("/");
+      expect(await content.entryPath("pages", otherId, undefined)).toBe(
+        "/other"
+      );
+      const batch = await content.entryPaths(
+        "pages",
+        [homeId, otherId],
+        undefined
+      );
+      expect(batch.get(homeId)).toBe("/");
+      expect(batch.get(otherId)).toBe("/other");
+    });
+
+    it("pre-renders / beside the pages", async () => {
+      const params = await route().generateStaticParams();
+      expect(params).toContainEqual({ slug: [] });
+    });
+
+    it("holds / in the address store for the home page alone", async () => {
+      expect(await rootClaims()).toEqual([`en ${homeId}`]);
+    });
+
+    it("refuses to delete the home page", async () => {
+      await expect(
+        t.nextly.delete({
+          collection: "pages",
+          id: homeId,
+          overrideAccess: true,
+        })
+      ).rejects.toThrow(HOME_PAGE_DELETE_REFUSAL);
+      expect(await render([])).toContain("Welcome text");
+    });
+
+    it("answers / not found while the home page is unpublished, and it is home again once published", async () => {
+      const status = (value: "draft" | "published") =>
+        t.nextly.update({
+          collection: "pages",
+          id: homeId,
+          data: { status: value, _overwrite: true },
+          overrideAccess: true,
+        });
+      await render([]);
+      expect(await reachesRoot(() => status("draft"))).toBe(true);
+      await expect(render([])).rejects.toMatchObject(NOT_FOUND);
+      expect(await rootClaims()).toEqual([`en ${homeId}`]);
+      await status("published");
+      expect(await render([])).toContain("Welcome text");
+    });
+
+    it("choosing another page reaches /, and the old home page is served at its own address again", async () => {
+      await render([]);
+      // Through the service the route sets it by, outside a request, where
+      // the recording revalidator sees what the change expires.
+      expect(
+        await reachesRoot(() => homePageServiceOf(t).choose(otherId))
+      ).toBe(true);
+      expect(await render([])).toContain("Other text");
+      expect(await render(["home"])).toContain("Welcome text");
+      expect(await thrown(render(["other"]))).toMatch(/;\/;308;/);
+      expect(await rootClaims()).toEqual([`en ${otherId}`]);
+      // No longer the home page, so it may be deleted.
+      const spare = await page("Spare", "spare", "Spare text", layoutId);
+      await homeRoute(manager, "POST", { page: spare });
+      await t.nextly.delete({
+        collection: "pages",
+        id: otherId,
+        overrideAccess: true,
+      });
+      await homeRoute(manager, "POST", { page: homeId });
+      await t.nextly.delete({
+        collection: "pages",
+        id: spare,
+        overrideAccess: true,
+      });
+    });
+
+    it("clears the home page: / answers not found, and the page keeps its own address", async () => {
+      expect((await homeRoute(manager, "POST", { page: null })).status).toBe(
+        200
+      );
+      expect(await rootClaims()).toEqual([]);
+      await expect(render([])).rejects.toMatchObject(NOT_FOUND);
+      expect(await render(["home"])).toContain("Welcome text");
+      await homeRoute(manager, "POST", { page: homeId });
+    });
+
+    it("refuses a person who may not publish pages, and a document that is no page", async () => {
+      const editor = await personWith(t, "home-editor", [
+        "manage-page-builder-site",
+        "read-pages",
+        "update-pages",
+      ]);
+      expect((await homeRoute(editor, "POST", { page: otherId })).status).toBe(
+        403
+      );
+      expect(
+        (await homeRoute(manager, "POST", { page: headerId })).status
+      ).toBe(404);
+      expect(
+        (await homeRoute(manager, "POST", { page: "missing" })).status
+      ).toBe(404);
+      expect(await rootClaims()).toEqual([`en ${homeId}`]);
+    });
+
+    it("refuses a page that is not published, saying to publish it first", async () => {
+      const draft = idOf(
+        await t.nextly.create({
+          collection: "pages",
+          data: {
+            title: "Draft",
+            slug: "draft-home",
+            content: { formatVersion: 1, kind: "page", nodes: [] },
+            status: "draft",
+          },
+          overrideAccess: true,
+        })
+      );
+      const refused = await homeRoute(manager, "POST", { page: draft });
+      expect(refused.status).toBe(409);
+      expect(JSON.stringify(refused.body)).toContain(HOME_PAGE_NOT_PUBLISHED);
+      expect(await rootClaims()).toEqual([`en ${homeId}`]);
+    });
+  }
+);
+
+describe.each(getConfiguredTestDialects())(
+  "a site that draws its home page in code (%s)",
+  (dialect: TestDialect) => {
+    let t: TestNextly;
+
+    beforeAll(async () => {
+      t = await createTestNextly({
+        dialect,
+        plugins: [pageBuilder({ siteHomePage: "code" })],
+        seedPublic: true,
+      });
+    });
+
+    afterAll(async () => {
+      await t?.destroy();
+    });
+
+    it("refuses to choose a page as home, and says so", async () => {
+      const cookie = await personWith(t, "code-manager", MAY_CHOOSE);
+      const created = idOf(
+        await t.nextly.create({
+          collection: "pages",
+          data: {
+            title: "Home",
+            slug: "home",
+            content: { formatVersion: 1, kind: "page", nodes: [] },
+            status: "published",
+          },
+          overrideAccess: true,
+        })
+      );
+      const read = await homeRoute(cookie, "GET");
+      expect(read.body).toMatchObject({ page: null, mode: "code" });
+      const refused = await homeRoute(cookie, "POST", { page: created });
+      expect(refused.status).toBe(409);
+      expect(JSON.stringify(refused.body)).toContain(HOME_IN_CODE_REFUSAL);
+    });
+  }
+);
+
+describe.each(getConfiguredTestDialects())(
+  "the home page on a site in two languages (%s)",
+  (dialect: TestDialect) => {
+    let t: TestNextly;
+    let homeId = "";
+
+    /** The site's one content route under a `[locale]` segment. */
+    function route() {
+      return createPublicContentPage({
+        ...pageBuilderContent({ nextly: t.nextly as never }),
+        pages: {
+          collections: ["pages"],
+          field: "content",
+          nextly: t.nextly as never,
+          blocks: createBlockResolver(coreBlocks),
+          locale: "en",
+        },
+      });
+    }
+
+    /** `segments` in `locale`, as the route under `[locale]` draws it. */
+    async function render(locale: string, segments: string[]) {
+      const element = (await route().ContentPage({
+        params: Promise.resolve({ locale, slug: segments }),
+      } as never)) as ReactElement;
+      return renderToStaticMarkup(element);
+    }
+
+    beforeAll(async () => {
+      t = await createTestNextly({
+        dialect,
+        plugins: [pageBuilder()],
+        seedPublic: true,
+        localization: { locales: ["en", "de"], defaultLocale: "en" },
+      } as never);
+      homeId = idOf(
+        await t.nextly.create({
+          collection: "pages",
+          data: {
+            title: "Home",
+            slug: "home",
+            content: {
+              formatVersion: 1,
+              kind: "page",
+              nodes: [heading("home-body", "Welcome text")],
+            },
+            status: "published",
+          },
+          locale: "en",
+          overrideAccess: true,
+        } as never)
+      );
+      // Its German version, with its own title and address as a translated
+      // page has; its blocks are one document for every language.
+      await t.nextly.update({
+        collection: "pages",
+        id: homeId,
+        data: {
+          title: "Startseite",
+          slug: "home",
+          status: "published",
+          _overwrite: true,
+        },
+        locale: "de",
+        overrideAccess: true,
+      } as never);
+      const manager = await personWith(t, "lang-manager", MAY_CHOOSE);
+      expect((await homeRoute(manager, "POST", { page: homeId })).status).toBe(
+        200
+      );
+    });
+
+    afterAll(async () => {
+      await t?.destroy();
+    });
+
+    it("serves each language's home page at its own home root", async () => {
+      // A page's blocks are one document for every language, so each
+      // language's home root draws the same page, read in that language.
+      expect(await render("en", [])).toContain("Welcome text");
+      expect(await render("de", [])).toContain("Welcome text");
+    });
+
+    it("redirects the page's own address in each language to that language's home root", async () => {
+      // Under a `[locale]` segment every language's address carries its
+      // language, the site's default included, as its other pages' do.
+      expect(await thrown(render("en", ["home"]))).toMatch(/;\/en;308;/);
+      expect(await thrown(render("de", ["home"]))).toMatch(/;\/de;308;/);
+    });
+
+    it("names the root as the page's address in each language", async () => {
+      const content = pageBuilderContent({ nextly: t.nextly as never });
+      expect(await content.entryPath("pages", homeId, "en")).toBe("/");
+      expect(await content.entryPath("pages", homeId, "de")).toBe("/");
+    });
+  }
+);
