@@ -17,6 +17,7 @@
 "@nextlyhq/plugin-commerce": patch
 "@nextlyhq/plugin-form-builder": patch
 "@nextlyhq/plugin-mcp": patch
+"@nextlyhq/mcp": patch
 "@nextlyhq/plugin-page-builder": patch
 "@nextlyhq/plugin-seo": patch
 "@nextlyhq/plugin-sdk": patch
@@ -29,4 +30,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-`nextly login <site>` (experimental) signs the command line in to a live site: you approve it in the site's admin in your browser, or by phone with a short code (`--device`), and it never takes a password or a token. `nextly logout <site>` revokes the sign-in on the site and removes it from this machine. Sign-ins are kept in the system keychain, or in a private file in your Nextly settings folder where there is none. A site can turn phone sign-in off with `agents: { phoneSignIn: false }`.
+`nextly login <site>` (experimental) signs the command line in to a live site: you approve it in the site's admin in your browser, or by phone with a short code (`--device`), and it never takes a password or a token. `nextly logout <site>` revokes the sign-in on the site and removes it from this machine. Sign-ins are kept in the system keychain, or in a private file in your Nextly settings folder where there is none. A site can turn phone sign-in off with `agents: { phoneSignIn: false }`. In the admin, a person whose session has ended is now returned, after signing in, to the page they opened rather than to the dashboard.
