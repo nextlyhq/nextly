@@ -18,16 +18,17 @@ import type { Door, OperationDefinition } from "../../operations/definition";
 import { lazyAction } from "../lazy-action";
 
 import { addAliasCommands, type LeafOptions } from "./aliases";
+import { addOperationExitCodesHelp } from "./exit-codes";
 import { singularAliasOf } from "./names";
 
 /**
- * What a built command is made from: an operation's ID, words, summary and
- * doors, and the old names it still answers to, where it has any
- * (`aliases.ts`).
+ * What a built command is made from: an operation's ID, words, summary,
+ * doors and the exit codes it adds, and the old names it still answers to,
+ * where it has any (`aliases.ts`).
  */
 export type BuiltOperation = Pick<
   OperationDefinition,
-  "id" | "command" | "summary" | "doors"
+  "id" | "command" | "summary" | "doors" | "exitCodes"
 > &
   Partial<Pick<OperationDefinition, "aliases">>;
 
@@ -110,8 +111,8 @@ function groupUnder(
 }
 
 /**
- * Declares `command` as the command that runs `operation`: its help line and its action, and
- * every argument and flag the operation takes. The one declaration for a command and every other
+ * Declares `command` as the command that runs `operation`: its help line, the exit codes that
+ * end its help, its action, and every argument and flag the operation takes. The one declaration for a command and every other
  * name it is typed by, so an old name always takes what the command takes.
  */
 function declareLeaf<Op extends BuiltOperation>(
@@ -121,6 +122,7 @@ function declareLeaf<Op extends BuiltOperation>(
   options: LeafOptions = {}
 ): Command {
   builtOperations.set(command, operation);
+  addOperationExitCodesHelp(command, operation);
   return command.description(options.description ?? operation.summary).action(
     lazyAction(async () => {
       const run = await loadRunner();

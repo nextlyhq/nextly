@@ -159,6 +159,7 @@ describe("the walk", () => {
           command: ["widgets", "new"],
           summary: "New widget",
           doors: ["local"],
+          exitCodes: [],
         },
       ],
       neverRun
