@@ -155,9 +155,13 @@ function uploadsSlug(ctx: VisitorUploadContext): string {
 }
 
 /**
- * Take back uploads no submission claimed: their records and their files.
- * For a plain form post whose submission was refused after its files were
- * kept, so they are not left for the day-old sweep.
+ * Take back the uploads among `mediaIds` no submission claimed: each file,
+ * then its record, as the nightly pass frees one. For a plain form post
+ * whose submission was refused, or turned away by the submission limit
+ * while answered as sent, after its files were kept, so they are not left
+ * for the day-old sweep. An upload a submission claimed is that
+ * submission's and stays. A file that cannot be deleted now keeps its
+ * record, unclaimed, so the nightly pass finds it and tries again.
  */
 export async function discardUploads(
   ctx: VisitorUploadContext,
@@ -165,17 +169,23 @@ export async function discardUploads(
 ): Promise<void> {
   if (mediaIds.length === 0) return;
   const slug = uploadsSlug(ctx);
-  // Only records no submission claimed: a claimed file is its submission's.
   const records = await ctx.services.ownCollections.listEntries(slug, {
     where: { media: { in: [...mediaIds] }, submission: { exists: false } },
     pagination: { limit: mediaIds.length },
   });
-  for (const record of (records.data ?? []) as { id?: unknown }[]) {
+  for (const record of (records.data ?? []) as {
+    id?: unknown;
+    media?: unknown;
+  }[]) {
+    try {
+      await deleteMedia(ctx, String(record.media));
+    } catch {
+      continue;
+    }
     await ctx.services.collections.deleteEntry(slug, String(record.id), {
       as: "system",
     });
   }
-  for (const mediaId of mediaIds) await deleteMedia(ctx, mediaId);
 }
 
 /**

@@ -338,6 +338,28 @@ describe.each(getConfiguredTestDialects())(
       expect(await mediaCount()).toBe(1);
     });
 
+    it("takes back the file of a post the submission limit turned away", async () => {
+      // One submission a minute: the second is answered as sent, to hide
+      // the limit, and stores nothing, so its file must not stay either.
+      const { send, submissions, uploads, mediaCount } = await boot({
+        rateLimit: { maxSubmissions: 1, windowMs: 60_000 },
+      });
+      expect(await send({ email: "a@b.co" }, { cv: [pdf("one")] })).toEqual({
+        kind: "sent",
+      });
+      expect(await send({ email: "a@b.co" }, { cv: [pdf("two")] })).toEqual({
+        kind: "sent",
+      });
+
+      const [stored] = await submissions();
+      expect(await submissions()).toHaveLength(1);
+      // Only the stored submission's file is kept.
+      expect(await mediaCount()).toBe(1);
+      expect((await uploads()).map(row => row.submission)).toEqual([
+        stored?.id,
+      ]);
+    });
+
     it("counts each file against the visitor's upload limit", async () => {
       // One submission a minute allows five uploads: the sixth file fails
       // the send, and the five kept for it are taken back.

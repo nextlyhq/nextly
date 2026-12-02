@@ -361,9 +361,8 @@ async function keepPostFiles(
 
 /**
  * Submit a native post through the same `submitForm` the JSON address
- * calls, its kept files named in their fields' answers. A submission
- * refused keeps none of them: they are taken back now, not left for the
- * nightly pass.
+ * calls, its kept files named in their fields' answers. The files no stored
+ * submission claimed are taken back now, not left for the nightly pass.
  */
 async function submitPost(
   parts: FormsProviderParts,
@@ -392,9 +391,10 @@ async function submitPost(
     },
     { pluginContext: context, pluginConfig: installedConfig(parts) }
   );
-  if (result.outcome !== "accepted") {
-    await discardUploads(context, files.mediaIds).catch(() => undefined);
-  }
+  // Every file the submission did not claim goes: all of them when it was
+  // refused, or turned away by the submission limit while answered as sent;
+  // none when it was stored, as a submission or as spam.
+  await discardUploads(context, files.mediaIds).catch(() => undefined);
   return acceptResultOf(result);
 }
 
