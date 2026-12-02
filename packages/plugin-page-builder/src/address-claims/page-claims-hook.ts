@@ -153,16 +153,41 @@ async function holdPageClaims(
   if (backfilling && saved.spaces.length > 0) {
     await claimPagesIn(write.transaction, saved.spaces, holder, deps, describe);
   }
-  // The home page keeps the root, and takes it in a language the site has
-  // added since it was chosen, as the start-up pass gives it to a published
-  // home page: so a home page unpublished when the language was added holds
-  // that language's root once it is saved again. Read from the claims the
-  // reconcile reads anyway, so a save pays no read of its own for it.
+  await reconcileWithRoot(write.transaction, holder, {
+    saved,
+    deps,
+    describe,
+  });
+}
+
+/**
+ * Reconcile the page's claims with what its save leaves, keeping the root
+ * where it is the homepage, and taking the root in a language the site has
+ * added since it was chosen, as the start-up pass gives it to a published
+ * homepage: so a homepage unpublished when the language was added holds
+ * that language's root once it is saved again. Read from the claims the
+ * reconcile reads anyway, so a save pays no read of its own for it. A root
+ * taken here is then told to the site's address record
+ * ({@link tellRecordOfRoot}).
+ */
+async function reconcileWithRoot(
+  tx: Tx,
+  holder: Holder,
+  {
+    saved,
+    deps,
+    describe,
+  }: {
+    saved: ReturnType<typeof pageClaims>;
+    deps: PageClaimsDeps;
+    describe: DescribeHolder;
+  }
+): Promise<void> {
   const locales = deps.locales();
   let rootGained = false;
   await reconcileHolder(
     deps.claims,
-    write.transaction,
+    tx,
     holder,
     held => {
       const roots = rootLocalesOf(held);
@@ -172,19 +197,28 @@ async function holdPageClaims(
     },
     describe
   );
-  // The site's address record was told what the page holds before this
-  // hook ran (core's address check comes first), so a root taken here is
-  // told to it now, on the same transaction, as a choice of the homepage
-  // tells it: the sitemap and the canonical link then agree on the root.
-  if (rootGained && deps.recheck !== undefined) {
-    if (!(await deps.recheck(write.transaction, [holder.id]))) {
-      throw NextlyError.conflict({
-        reason: "state",
-        message: HOME_ROOT_HELD_ON_SAVE,
-        logContext: { reason: "home-root-held", page: holder.id },
-      });
-    }
-  }
+  if (rootGained) await tellRecordOfRoot(tx, holder, deps);
+}
+
+/**
+ * Tell the site's address record of a root the save gave the homepage. It
+ * was told what the page holds before this hook ran (core's address check
+ * comes first), so the root is told now, on the same transaction, as a
+ * choice of the homepage tells it: the sitemap and the canonical link then
+ * agree on the root. Refused where another page holds that root.
+ */
+async function tellRecordOfRoot(
+  tx: Tx,
+  holder: Holder,
+  deps: PageClaimsDeps
+): Promise<void> {
+  if (deps.recheck === undefined) return;
+  if (await deps.recheck(tx, [holder.id])) return;
+  throw NextlyError.conflict({
+    reason: "state",
+    message: HOME_ROOT_HELD_ON_SAVE,
+    logContext: { reason: "home-root-held", page: holder.id },
+  });
 }
 
 /**
