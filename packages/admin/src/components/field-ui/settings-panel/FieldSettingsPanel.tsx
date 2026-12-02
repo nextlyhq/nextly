@@ -51,6 +51,25 @@ const TABS: readonly { value: FieldSettingsTab; label: string }[] = [
   { value: "advanced", label: "Advanced" },
 ];
 
+/** A tab's value as the panel's own, for the value Radix and the menu hand back. */
+function isSettingsTab(value: string): value is FieldSettingsTab {
+  return TABS.some(each => each.value === value);
+}
+
+/**
+ * The tabs a surface shows, in the panel's order: those it says it fills, and
+ * General always, since every field has a label and a name.
+ */
+function shownTabs(
+  filled: readonly FieldSettingsTab[] | undefined
+): ReadonlySet<FieldSettingsTab> {
+  return new Set(
+    TABS.map(each => each.value).filter(
+      value => value === "general" || !filled || filled.includes(value)
+    )
+  );
+}
+
 /** The reason a surface gives for fixing a setting, when it is fixed now. */
 function fixedReason(
   fixed: readonly FixedFieldSetting[] | undefined,
@@ -101,6 +120,10 @@ export function FieldSettingsPanel({
 
   const Defining = typeSettings?.defining;
   const advanced = additions("advanced");
+  const shown = shownTabs(surface.tabs);
+  const openTab = (value: string) => {
+    if (isSettingsTab(value)) setTab(value);
+  };
 
   return (
     <section
@@ -138,13 +161,21 @@ export function FieldSettingsPanel({
 
       <Tabs
         value={tab}
-        onValueChange={value => setTab(value as FieldSettingsTab)}
+        onValueChange={openTab}
         className="flex min-h-0 flex-1 flex-col"
       >
-        {/* Scrolls sideways where the panel is too narrow for five tabs (a
-            phone, a card), rather than cutting the last ones off. */}
-        <TabsList scrollable className="mt-3 justify-start px-4">
-          {TABS.map(each => (
+        {/* Every tab on one row with nothing scrolling sideways; where the
+            panel is too narrow even for that (a phone), one menu button
+            naming the open tab. Only the tabs the surface fills. */}
+        <TabsList
+          fit={{
+            value: tab,
+            onValueChange: openTab,
+            label: "Field settings sections",
+          }}
+          className="mt-3 px-4"
+        >
+          {TABS.filter(each => shown.has(each.value)).map(each => (
             <TabsTrigger key={each.value} value={each.value}>
               {each.label}
             </TabsTrigger>
@@ -180,47 +211,56 @@ export function FieldSettingsPanel({
               {additions("general")}
             </GeneralTab>
           </TabsContent>
-          <TabsContent value="validation">
-            <div className="space-y-4">
-              <ValidationTab
+          {/* A tab the surface does not fill has no panel either. */}
+          {shown.has("validation") && (
+            <TabsContent value="validation">
+              <div className="space-y-4">
+                <ValidationTab
+                  surface={surface.surface}
+                  field={field}
+                  readOnly={readOnly}
+                  onChange={onChange}
+                  narrow={surface.validationRules}
+                />
+                {additions("validation")}
+              </div>
+            </TabsContent>
+          )}
+          {shown.has("display") && (
+            <TabsContent value="display">
+              <DisplayTab
                 surface={surface.surface}
                 field={field}
                 readOnly={readOnly}
                 onChange={onChange}
-                narrow={surface.validationRules}
-              />
-              {additions("validation")}
-            </div>
-          </TabsContent>
-          <TabsContent value="display">
-            <DisplayTab
-              surface={surface.surface}
-              field={field}
-              readOnly={readOnly}
-              onChange={onChange}
-              switches={surface.displaySwitches !== false}
-            >
-              {additions("display")}
-            </DisplayTab>
-          </TabsContent>
-          <TabsContent value="conditions">
-            <div className="space-y-4">
-              <ConditionsContent
-                conditions={surface.conditions}
-                control={surfaceControl}
-              />
-              {additions("conditions")}
-            </div>
-          </TabsContent>
-          <TabsContent value="advanced">
-            {advanced.length > 0 ? (
-              <div className="space-y-4">{advanced}</div>
-            ) : (
-              <p className="text-sm text-muted-foreground">
-                This field has no advanced settings here.
-              </p>
-            )}
-          </TabsContent>
+                switches={surface.displaySwitches !== false}
+              >
+                {additions("display")}
+              </DisplayTab>
+            </TabsContent>
+          )}
+          {shown.has("conditions") && (
+            <TabsContent value="conditions">
+              <div className="space-y-4">
+                <ConditionsContent
+                  conditions={surface.conditions}
+                  control={surfaceControl}
+                />
+                {additions("conditions")}
+              </div>
+            </TabsContent>
+          )}
+          {shown.has("advanced") && (
+            <TabsContent value="advanced">
+              {advanced.length > 0 ? (
+                <div className="space-y-4">{advanced}</div>
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  This field has no advanced settings here.
+                </p>
+              )}
+            </TabsContent>
+          )}
         </div>
       </Tabs>
     </section>

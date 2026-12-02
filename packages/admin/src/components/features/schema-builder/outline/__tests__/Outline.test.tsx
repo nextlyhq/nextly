@@ -443,7 +443,7 @@ describe("a read-only row", () => {
         fieldId={node.id}
         savedFieldIds={new Set()}
         readOnly={false}
-        docked
+        opensAs="docked"
         readOnlyReason={node.readOnly}
         fallbackPlacement={nodePlacement(node, byId, nodes)}
         onOpenFieldGroup={vi.fn()}
@@ -472,7 +472,7 @@ describe("a read-only row", () => {
         fieldId="f-meta-rating"
         savedFieldIds={new Set()}
         readOnly={false}
-        docked
+        opensAs="docked"
         onFieldChange={vi.fn()}
         onFieldDelete={vi.fn()}
         onClose={vi.fn()}

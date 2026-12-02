@@ -86,7 +86,7 @@ function Builder({
         fieldId={fieldId}
         savedFieldIds={new Set(saved)}
         readOnly={readOnly}
-        docked={false}
+        opensAs="over"
         onFieldChange={next => {
           onUpdate(next);
           setFields(all => all.map(f => (f.id === next.id ? next : f)));
