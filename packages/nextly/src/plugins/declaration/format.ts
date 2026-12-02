@@ -304,7 +304,18 @@ export type PluginContentTarget = z.infer<typeof CONTENT_TARGET>;
  * checks.
  */
 export function pluginPackageDeclarationJsonSchema(): Record<string, unknown> {
-  return z.toJSONSchema(PLUGIN_PACKAGE_DECLARATION_SCHEMA, {
+  const schema = z.toJSONSchema(PLUGIN_PACKAGE_DECLARATION_SCHEMA, {
     io: "input",
-  });
+  }) as Record<string, unknown>;
+  // The one rule between fields the reader holds and the generated schema
+  // cannot say: format 1 has no `sendsEmail`. Said here, so an editor refuses
+  // what the reader refuses.
+  const allOf = Array.isArray(schema.allOf) ? schema.allOf : [];
+  return { ...schema, allOf: [...allOf, FORMAT_1_HAS_NO_EMAIL_KEY] };
 }
+
+/** In JSON Schema: a declaration in format 1 holds no `sendsEmail`. */
+const FORMAT_1_HAS_NO_EMAIL_KEY = {
+  if: { properties: { format: { const: 1 } }, required: ["format"] },
+  then: { not: { required: ["sendsEmail"] } },
+};

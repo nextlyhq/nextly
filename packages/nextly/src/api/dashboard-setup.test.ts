@@ -58,7 +58,10 @@ const storage = vi.hoisted(() => ({
 }));
 vi.mock("../storage/storage", () => ({
   getMediaStorage: () => ({
-    getAdapterForCollection: () => ({ getType: () => storage.type }),
+    getAdapterForCollection: () => ({
+      getType: () => storage.type,
+      getPublicUrl: (path: string) => `https://media.example.com/${path}`,
+    }),
     getCollectionConfig: () => ({ prefix: "site-a/" }),
   }),
 }));
@@ -179,6 +182,8 @@ describe("the image storage check", () => {
     expect(body.item.check).toEqual({ ok: true });
     expect(meta.set).toHaveBeenCalledWith("setup.storage-check", {
       storage: "vercel-blob",
+      // Where it points, as a digest: another bucket of the type is not this one.
+      place: expect.stringMatching(/^[0-9a-f]{16}$/),
       at: expect.any(String),
     });
     // Under the media collection's own folder, as its uploads are.

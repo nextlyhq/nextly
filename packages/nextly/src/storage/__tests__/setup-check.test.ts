@@ -24,6 +24,7 @@ import {
   recordStorageCheck,
   STORAGE_CHECK_KEY,
   storageInUse,
+  storagePlace,
 } from "../setup-check";
 import type { IStorageAdapter } from "../types";
 
@@ -211,11 +212,99 @@ describe("what the check reads and records", () => {
       },
     };
     expect(await lastCheckedStorage(meta)).toBeUndefined();
-    await recordStorageCheck(meta, "s3", new Date("2026-11-30T12:00:00Z"));
+    await recordStorageCheck(
+      meta,
+      { storage: "s3", place: "abc" },
+      new Date("2026-11-30T12:00:00Z")
+    );
     expect(rows.get(STORAGE_CHECK_KEY)).toEqual({
       storage: "s3",
+      place: "abc",
       at: "2026-11-30T12:00:00.000Z",
     });
-    expect(await lastCheckedStorage(meta)).toBe("s3");
+    expect(await lastCheckedStorage(meta)).toEqual({
+      storage: "s3",
+      place: "abc",
+    });
+  });
+});
+
+describe("what the server log is told of a failure", () => {
+  /** Every reason the check logged, as one text. */
+  const logged = () =>
+    warn.mock.calls.map(([entry]) => JSON.stringify(entry)).join("\n");
+
+  it("never logs a key's value, from the environment or one quoted by the storage", async () => {
+    const bucket = new Bucket("vercel-blob");
+    const quoted = "AKIAZ7Q2EXAMPLEKEYVALUE0123456789ABCDEF";
+    bucket.upload = async () => {
+      throw new Error(
+        `Access denied for token ${SECRET}, signed with ${quoted}`
+      );
+    };
+    await checkStorage(bucket, { BLOB_READ_WRITE_TOKEN: SECRET });
+    expect(warn).toHaveBeenCalled();
+    expect(logged()).not.toContain(SECRET);
+    expect(logged()).not.toContain(quoted);
+    // What the storage said around the values is kept, for the operator.
+    expect(logged()).toContain("Access denied for token");
+  });
+
+  it("keeps a logged reason short", async () => {
+    const bucket = new Bucket("s3");
+    bucket.upload = async () => {
+      throw new Error("no ".repeat(400));
+    };
+    await checkStorage(bucket, {});
+    const [entry] = warn.mock.calls[0] ?? [];
+    expect(
+      String((entry as { reason?: string } | undefined)?.reason).length
+    ).toBeLessThanOrEqual(300);
+  });
+});
+
+describe("an upload that answers after the check gave up", () => {
+  it("is deleted once it lands, so a slow storage keeps no file", async () => {
+    const bucket = new Bucket("s3");
+    const upload = bucket.upload.bind(bucket);
+    let landed: () => void = () => undefined;
+    const done = new Promise<void>(resolve => {
+      landed = resolve;
+    });
+    bucket.upload = async (buffer, options) => {
+      await new Promise(resolve => setTimeout(resolve, 60));
+      const result = await upload(buffer, options);
+      landed();
+      return result;
+    };
+    const outcome = await checkStorage(bucket, {}, { deadlineMs: 10 });
+    expect(outcome).toEqual({ ok: false, stage: "write", missing: [] });
+    await done;
+    await vi.waitFor(() => expect(bucket.files.size).toBe(0));
+  });
+});
+
+describe("which storage a success was through", () => {
+  it("records where the storage points, beside its type", async () => {
+    const rows = new Map<string, unknown>();
+    const meta = {
+      get: async <T>(key: string) => (rows.get(key) ?? null) as T | null,
+      set: async (key: string, value: unknown) => {
+        rows.set(key, value);
+      },
+    };
+    const bucket = new Bucket("s3");
+    await recordStorageCheck(meta, storagePlace(bucket), new Date());
+    expect(await lastCheckedStorage(meta)).toEqual(storagePlace(bucket));
+  });
+
+  it("tells two storages of one type apart by where they point", () => {
+    const one = new Bucket("s3");
+    const other = new Bucket("s3");
+    other.getPublicUrl = (path: string) =>
+      `https://other-bucket.s3.eu-west-1.amazonaws.com/${path}`;
+    expect(storagePlace(one).storage).toBe("s3");
+    expect(storagePlace(one)).not.toEqual(storagePlace(other));
+    expect(storagePlace(one)).toEqual(storagePlace(new Bucket("s3")));
   });
 });

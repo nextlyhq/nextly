@@ -136,9 +136,29 @@ describe("whether a provider that is on had a test send accepted", () => {
       expect(read.orderBy?.[0]?.column).toBe("createdAt");
       expect(read.where?.and).toContainEqual({
         column: "providerId",
-        op: "=",
-        value: "p1",
+        op: "IN",
+        value: ["p1"],
       });
     }
+  });
+
+  it("reads the log the same few times however many providers are on", async () => {
+    const providers: Provider[] = Array.from({ length: 12 }, (_, index) => ({
+      id: `p${index}`,
+      isActive: true,
+      isDefault: index === 0,
+    }));
+    const { db, reads } = logOf(providers, busy(100));
+    expect(await providerTestAccepted(db)).toBe(false);
+    // One read of the providers, and at most two of the log.
+    expect(reads.length).toBeLessThanOrEqual(3);
+  });
+
+  it("starts no read once the setup answer's deadline has fired", async () => {
+    const stop = new AbortController();
+    const { db, reads } = logOf([DEFAULT], busy(10));
+    stop.abort();
+    await expect(providerTestAccepted(db, stop.signal)).rejects.toThrow();
+    expect(reads).toEqual([]);
   });
 });

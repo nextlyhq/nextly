@@ -27,7 +27,9 @@ import { isBuilderEnabled } from "../../shared/builder-access";
 import {
   lastCheckedStorage,
   storageInUse,
+  storagePlace,
   type StorageInUse,
+  type StoragePlace,
 } from "../../storage/setup-check";
 import { getMediaStorage } from "../../storage/storage";
 import { providerTestAccepted } from "../email/delivery-record";
@@ -175,7 +177,7 @@ async function emailStep(
 ): Promise<StepAnswer> {
   if (!(await siteSetup)) return undefined;
   signal.throwIfAborted();
-  const accepted = await providerTestAccepted(getService("adapter"));
+  const accepted = await providerTestAccepted(getService("adapter"), signal);
   signal.throwIfAborted();
   const neededBy = emailReasons();
   const step: EmailSetupStep = {
@@ -197,15 +199,18 @@ const STORAGE_NAMES: Readonly<Record<string, string>> = {
 export interface StorageFacts extends StorageInUse {
   /** Whether the site runs on Vercel, read from Vercel's own variable. */
   onVercel: boolean;
+  /** Where the storage in use points, as a check records it. */
+  place?: string;
   /** The storage the last successful check went through, if any did. */
-  checked: string | undefined;
+  checked: StoragePlace | undefined;
 }
 
 /**
  * "Check image storage", decided from the storage in use and the host: offered
  * where the storage needs keys (any storage but the project's folder), or where
  * the site runs on Vercel and keeps images in the project's folder, which every
- * deploy loses. Done once a check through the storage in use succeeded; never
+ * deploy loses. Done once a check through the storage in use, pointing where it
+ * points now, succeeded; never
  * for the project's folder on Vercel, which no check can fix.
  */
 export function storageStepOf(
@@ -218,7 +223,11 @@ export function storageStepOf(
   }
   return {
     kind: "storage",
-    status: facts.checked === facts.type ? "done" : "open",
+    status:
+      facts.checked?.storage === facts.type &&
+      facts.checked.place === facts.place
+        ? "done"
+        : "open",
     storage,
   };
 }
@@ -244,14 +253,19 @@ async function storageStep(
 ): Promise<StepAnswer> {
   if (!(await siteSetup)) return undefined;
   signal.throwIfAborted();
-  const inUse = storageInUse(
-    getMediaStorage().getAdapterForCollection("media")
-  );
+  const adapter = getMediaStorage().getAdapterForCollection("media");
+  const inUse = storageInUse(adapter);
   const onVercel = runsOnVercel();
   if (inUse.type === "local" && !onVercel) return undefined;
   signal.throwIfAborted();
   const checked = await lastCheckedStorage(getService("metaService"));
-  return storageStepOf({ ...inUse, onVercel, checked });
+  const { place } = storagePlace(adapter);
+  return storageStepOf({
+    ...inUse,
+    ...(place === undefined ? {} : { place }),
+    onVercel,
+    checked,
+  });
 }
 
 /** "Pick a style": later until style presets exist, and so not counted. */

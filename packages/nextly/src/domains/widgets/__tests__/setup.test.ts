@@ -687,18 +687,35 @@ describe("checking image storage", () => {
   });
 
   it("is done once a check through the storage in use succeeded, and open again once the storage changed", () => {
+    const here = { type: "s3", place: "a1", onVercel: false };
     expect(
-      storageStepOf({ type: "s3", onVercel: false, checked: "s3" })?.status
+      storageStepOf({ ...here, checked: { storage: "s3", place: "a1" } })
+        ?.status
     ).toBe("done");
     expect(
-      storageStepOf({ type: "s3", onVercel: false, checked: "vercel-blob" })
-        ?.status
+      storageStepOf({ ...here, checked: { storage: "vercel-blob" } })?.status
+    ).toBe("open");
+  });
+
+  it("is open again once the storage points elsewhere, though of the same type", () => {
+    // Another bucket or endpoint: a storage nobody has checked.
+    expect(
+      storageStepOf({
+        type: "s3",
+        place: "b2",
+        onVercel: false,
+        checked: { storage: "s3", place: "a1" },
+      })?.status
     ).toBe("open");
   });
 
   it("is never done for the project's folder on Vercel, which no check can fix", () => {
     expect(
-      storageStepOf({ type: "local", onVercel: true, checked: "local" })?.status
+      storageStepOf({
+        type: "local",
+        onVercel: true,
+        checked: { storage: "local" },
+      })?.status
     ).toBe("open");
   });
 

@@ -609,7 +609,7 @@ const SENDING_PROVIDER = [
   { column: "isActive", op: "=", value: true },
 ] as const;
 
-/** At most this many of a provider's rows are read from each end of its log. */
+/** At most this many of the providers' rows are read from each end of their log. */
 const TEST_SEND_WINDOW = 50;
 
 /** The columns that tell a provider's test send from every other row. */
@@ -641,30 +641,34 @@ function acceptedTestSend(row: DeliveryShape): boolean {
  * Whether a provider that is on has had a test send accepted: what "Set up
  * email" is done by.
  *
- * Read in two bounded windows of each such provider's own rows, through its
- * `(provider_id, created_at)` index: its first rows, where the guided setup's
- * test lands (a new provider is saved off, tested, and only then turned on),
- * and its latest, where a test sent again later lands. So a busy site's log
- * is never scanned while the dashboard waits, at the cost of missing a test
- * sent between thousands of other sends, which a new test send finds again.
+ * Three reads at most, however many providers are on: the providers, then two
+ * bounded windows of their rows through the `(provider_id, created_at)` index,
+ * the first rows, where the guided setup's test lands (a new provider is saved
+ * off, tested, and only then turned on), and the latest, where a test sent
+ * again later lands. So a busy site's log is never scanned while the dashboard
+ * waits, at the cost of missing a test sent between thousands of other sends,
+ * which a new test send finds again. No read starts once `signal` has fired.
  */
 export async function providerTestAccepted(
-  db: DeliveryLogReader
+  db: DeliveryLogReader,
+  signal?: AbortSignal
 ): Promise<boolean> {
+  signal?.throwIfAborted();
   const sending = await db.select<{ id: string }>("email_providers", {
     columns: ["id"],
     where: { and: [...SENDING_PROVIDER] },
   });
-  for (const { id } of sending) {
-    for (const direction of ["asc", "desc"] as const) {
-      const rows = await db.select<DeliveryShape>("email_deliveries", {
-        columns: ["status", "templateSlug", "templateOwner", "providerOrigin"],
-        where: { and: [{ column: "providerId", op: "=", value: id }] },
-        orderBy: [{ column: "createdAt", direction }],
-        limit: TEST_SEND_WINDOW,
-      });
-      if (rows.some(acceptedTestSend)) return true;
-    }
+  if (sending.length === 0) return false;
+  const ids = sending.map(row => row.id);
+  for (const direction of ["asc", "desc"] as const) {
+    signal?.throwIfAborted();
+    const rows = await db.select<DeliveryShape>("email_deliveries", {
+      columns: ["status", "templateSlug", "templateOwner", "providerOrigin"],
+      where: { and: [{ column: "providerId", op: "IN", value: ids }] },
+      orderBy: [{ column: "createdAt", direction }],
+      limit: TEST_SEND_WINDOW,
+    });
+    if (rows.some(acceptedTestSend)) return true;
   }
   return false;
 }

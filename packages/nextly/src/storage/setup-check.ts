@@ -14,7 +14,7 @@
  * @experimental The setup card is new, and these shapes may change before it settles.
  */
 
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 import { getNextlyLogger } from "../observability/logger";
 
@@ -25,10 +25,40 @@ import type { IStorageAdapter } from "./types";
 /** The `nextly_meta` key holding the last successful check, for the whole site. */
 export const STORAGE_CHECK_KEY = "setup.storage-check";
 
-/** What the last successful check recorded: which storage it went through, and when. */
-interface StorageCheckRecord {
+/**
+ * Which storage a check went through: its type, and where it points (a digest
+ * of the address it serves a file from), so moving to another bucket or
+ * endpoint of the same type is a storage not yet checked.
+ */
+export interface StoragePlace {
   storage: string;
+  place?: string;
+}
+
+/** What the last successful check recorded: the storage it went through, and when. */
+interface StorageCheckRecord extends StoragePlace {
   at: string;
+}
+
+/** The path whose address says where a storage points; never written. */
+const PLACE_PROBE = "nextly-storage-check";
+
+/**
+ * Where `adapter` points: its type, and a digest of the address it would serve
+ * a file from (the bucket, region and endpoint it is set up with). No address
+ * that can be formed says nothing of where it points, and only its type is kept.
+ */
+export function storagePlace(adapter: IStorageAdapter): StoragePlace {
+  const { type } = storageInUse(adapter);
+  try {
+    const address = adapter.getPublicUrl(PLACE_PROBE);
+    return {
+      storage: type,
+      place: createHash("sha256").update(address).digest("hex").slice(0, 16),
+    };
+  } catch {
+    return { storage: type };
+  }
 }
 
 /**
@@ -97,17 +127,49 @@ export function missingKeyVariables(
   );
 }
 
-/** Logs why a stage failed, for the operator: never sent to the browser. */
+/** At most this much of a storage's own reason reaches the server log. */
+const MAX_REASON_LENGTH = 300;
+
+/** The variables whose values a reason may quote and the log must never hold. */
+const SECRET_NAME = /TOKEN|SECRET|KEY|PASSWORD|CREDENTIAL|AUTH/i;
+
+/** An opaque run long enough to be a key, whoever's it is. */
+const OPAQUE_RUN = /[A-Za-z0-9_\-+/=]{24,}/g;
+
+/**
+ * A storage's own reason as the server log may hold it: every value of a
+ * variable named like a key replaced, then every opaque run long enough to be
+ * one, and cut short. What the storage said around them is kept.
+ */
+function scrubbedReason(
+  error: unknown,
+  env: Readonly<Record<string, string | undefined>>
+): string {
+  let reason = error instanceof Error ? error.message : String(error);
+  for (const [name, value] of Object.entries(env)) {
+    if (value === undefined || value.length < 6 || !SECRET_NAME.test(name)) {
+      continue;
+    }
+    reason = reason.split(value).join("[redacted]");
+  }
+  reason = reason.replace(OPAQUE_RUN, "[redacted]");
+  return reason.length <= MAX_REASON_LENGTH
+    ? reason
+    : `${reason.slice(0, MAX_REASON_LENGTH - 1)}…`;
+}
+
+/** Logs why a stage failed, for the operator, scrubbed of key values: never sent to the browser. */
 function logFailure(
   storage: StorageInUse,
   stage: StorageCheckStage,
-  error: unknown
+  error: unknown,
+  env: Readonly<Record<string, string | undefined>>
 ): void {
   getNextlyLogger().warn({
     kind: "storage-setup-check-failed",
     storage: storage.type,
     stage,
-    reason: error instanceof Error ? error.message : String(error),
+    reason: scrubbedReason(error, env),
   });
 }
 
@@ -130,7 +192,7 @@ export async function checkStorage(
     stage: StorageCheckStage,
     error: unknown
   ): StorageCheckOutcome => {
-    logFailure(storage, stage, error);
+    logFailure(storage, stage, error, env);
     return {
       ok: false,
       stage,
@@ -143,15 +205,19 @@ export async function checkStorage(
     `Nextly checked this storage with this file (${id}). It is deleted at once; if it is still here, it is safe to delete.`
   );
   let path: string;
+  const uploading = adapter.upload(body, {
+    filename: `nextly-storage-check-${id}.txt`,
+    mimeType: "text/plain",
+    ...(folder === undefined ? {} : { folder }),
+  });
   try {
-    ({ path } = await bounded(
-      adapter.upload(body, {
-        filename: `nextly-storage-check-${id}.txt`,
-        mimeType: "text/plain",
-        ...(folder === undefined ? {} : { folder }),
-      })
-    ));
+    ({ path } = await bounded(uploading));
   } catch (error) {
+    // Given up on, the upload may still land: its file is deleted once it does,
+    // so a slow storage is never left holding one.
+    void uploading
+      .then(landed => adapter.delete(landed.path))
+      .catch(() => undefined);
     return failed("write", error);
   }
 
@@ -183,7 +249,7 @@ export async function checkStorage(
   if (deleteError !== undefined) {
     // A read that failed is the first thing to fix; the delete's failure is logged beside it.
     if (readError === undefined) return failed("delete", deleteError);
-    logFailure(storage, "delete", deleteError);
+    logFailure(storage, "delete", deleteError, env);
   }
   return readError === undefined ? { ok: true } : failed("read", readError);
 }
@@ -194,13 +260,13 @@ interface MetaStore {
   set(key: string, value: unknown): Promise<void>;
 }
 
-/** Records a successful check through `storage` at `now`, for the whole site. */
+/** Records a successful check through `checked` at `now`, for the whole site. */
 export async function recordStorageCheck(
   meta: Pick<MetaStore, "set">,
-  storage: string,
+  checked: StoragePlace,
   now: Date
 ): Promise<void> {
-  const record: StorageCheckRecord = { storage, at: now.toISOString() };
+  const record: StorageCheckRecord = { ...checked, at: now.toISOString() };
   await meta.set(STORAGE_CHECK_KEY, record);
 }
 
@@ -210,7 +276,10 @@ export async function recordStorageCheck(
  */
 export async function lastCheckedStorage(
   meta: Pick<MetaStore, "get">
-): Promise<string | undefined> {
+): Promise<StoragePlace | undefined> {
   const record = await meta.get<Partial<StorageCheckRecord>>(STORAGE_CHECK_KEY);
-  return typeof record?.storage === "string" ? record.storage : undefined;
+  if (typeof record?.storage !== "string") return undefined;
+  return typeof record.place === "string"
+    ? { storage: record.storage, place: record.place }
+    : { storage: record.storage };
 }

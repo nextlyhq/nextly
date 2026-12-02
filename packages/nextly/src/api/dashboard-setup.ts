@@ -69,6 +69,7 @@ import {
   checkStorage,
   recordStorageCheck,
   storageInUse,
+  storagePlace,
   type StorageCheckOutcome,
 } from "../storage/setup-check";
 import { getMediaStorage } from "../storage/storage";
@@ -176,7 +177,11 @@ async function checkImageStorage(now: Date): Promise<StorageCheckOutcome> {
     folder === undefined ? {} : { folder }
   );
   if (outcome.ok) {
-    await recordStorageCheck(getService("metaService"), type, now);
+    await recordStorageCheck(
+      getService("metaService"),
+      storagePlace(adapter),
+      now
+    );
   }
   return outcome;
 }

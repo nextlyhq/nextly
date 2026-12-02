@@ -379,4 +379,14 @@ describe("the declaration's JSON Schema", () => {
     expect(schema.required.sort()).toEqual(["core", "databases", "format"]);
     expect(schema.additionalProperties).toBe(false);
   });
+
+  it("refuses the email key in format 1, as the reader does, so an editor and Nextly agree", () => {
+    const schema = pluginPackageDeclarationJsonSchema() as {
+      allOf?: Array<Record<string, unknown>>;
+    };
+    expect(schema.allOf).toContainEqual({
+      if: { properties: { format: { const: 1 } }, required: ["format"] },
+      then: { not: { required: ["sendsEmail"] } },
+    });
+  });
 });
