@@ -10,7 +10,7 @@
 // the input is disabled and says why. System fields (title, slug) keep their
 // name whatever the surface says, and read-only disables every input so a
 // code-first entity can be inspected but not changed.
-import { Input, Label, Switch } from "@nextlyhq/ui";
+import { Input, Label, Switch, Textarea } from "@nextlyhq/ui";
 import {
   Item as RadioItem,
   Root as RadioRoot,
@@ -149,8 +149,12 @@ export function GeneralTab({
 
       <div className="space-y-1">
         <Label htmlFor="field-description">Help text</Label>
-        <Input
+        {/* One line high, as the board draws it, but a text area: help text
+            may hold line breaks, which a single-line input would drop. */}
+        <Textarea
           id="field-description"
+          rows={1}
+          className="min-h-9 resize-y"
           placeholder="Shown under the field"
           value={field.admin?.description ?? ""}
           disabled={readOnly}

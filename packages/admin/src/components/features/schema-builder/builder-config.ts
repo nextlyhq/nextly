@@ -15,6 +15,12 @@ export type BuilderKind = "collection" | "single" | "field-group";
  * shown. Every builder message that names the kind reads it from here, so the
  * three kinds are spelled the same way on every screen.
  */
+export const BUILDER_KIND_NOUN: Record<BuilderKind, string> = {
+  collection: "collection",
+  single: "Single",
+  "field-group": "field group",
+};
+
 /**
  * The field settings' words on the Schema Builder, where editors fill fields
  * in, in entries (`FieldSettingsWords`).
@@ -25,12 +31,6 @@ export const BUILDER_FIELD_WORDS: FieldSettingsWords = {
   requiredHelp: "Editors can't save without it",
   defaultValueHelp: "Filled in when a new entry is created without a value.",
   hiddenHelp: "Not shown in the entry form.",
-};
-
-export const BUILDER_KIND_NOUN: Record<BuilderKind, string> = {
-  collection: "collection",
-  single: "Single",
-  "field-group": "field group",
 };
 
 export type BasicsField =

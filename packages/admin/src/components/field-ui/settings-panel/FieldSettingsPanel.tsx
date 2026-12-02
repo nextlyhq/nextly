@@ -38,6 +38,7 @@ import type {
   FieldSettingsSurface,
   FieldSettingsSurfaceControlProps,
   FieldSettingsTab,
+  FieldSettingsWords,
   FixedFieldSetting,
 } from "./types";
 import { NEUTRAL_FIELD_SETTINGS_WORDS } from "./types";
@@ -130,7 +131,18 @@ export function FieldSettingsPanel({
   };
   // The surface's words for who fills the field in, and where; the neutral
   // ones for any it leaves out.
-  const words = { ...NEUTRAL_FIELD_SETTINGS_WORDS, ...surface.words };
+  // Word by word, so one the surface gives as undefined keeps the neutral one.
+  const words: FieldSettingsWords = {
+    labelHelp:
+      surface.words?.labelHelp ?? NEUTRAL_FIELD_SETTINGS_WORDS.labelHelp,
+    requiredHelp:
+      surface.words?.requiredHelp ?? NEUTRAL_FIELD_SETTINGS_WORDS.requiredHelp,
+    defaultValueHelp:
+      surface.words?.defaultValueHelp ??
+      NEUTRAL_FIELD_SETTINGS_WORDS.defaultValueHelp,
+    hiddenHelp:
+      surface.words?.hiddenHelp ?? NEUTRAL_FIELD_SETTINGS_WORDS.hiddenHelp,
+  };
   const path = fieldPath(ancestors, field);
 
   return (

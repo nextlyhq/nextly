@@ -227,6 +227,12 @@ test.describe("the field drawer", () => {
     const drawer = docked(page);
     await drawer.getByRole("tab", { name: "Conditions" }).click();
     await drawer.getByRole("button", { name: "Add condition" }).click();
+    // Add condition starts on the first field beside this one (the built-in
+    // Title); choose the long-label one, which is the case under test.
+    await drawer.getByRole("combobox", { name: /^Condition field/ }).click();
+    await page
+      .getByRole("option", { name: /very first draft of this article/ })
+      .click();
     const card = drawer
       .getByText("Show this field when:")
       .locator("xpath=ancestor::div[contains(@class,'rounded-md')][1]");

@@ -117,6 +117,23 @@ describe("a saved field's name", () => {
     ).toBeInTheDocument();
   });
 
+  it("asks once: coming back to General after a cancelled rename does not ask again", async () => {
+    const user = userEvent.setup();
+    panel([SUMMARY, BODY], "f-summary", undefined, true);
+    await user.click(
+      within(screen.getByRole("dialog", { name: /Rename Summary/ })).getByRole(
+        "button",
+        { name: "Cancel" }
+      )
+    );
+    expect(screen.queryByRole("dialog", { name: /Rename Summary/ })).toBeNull();
+    // General unmounts while another tab is open, and Rename… with it.
+    await user.click(screen.getByRole("tab", { name: "Validation" }));
+    await user.click(screen.getByRole("tab", { name: "General" }));
+    expect(renameButton()).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: /Rename Summary/ })).toBeNull();
+  });
+
   it("is not offered Rename… inside a named group, and says why", () => {
     const inner = text("f-inner", "street", { label: "Street" });
     panel(
