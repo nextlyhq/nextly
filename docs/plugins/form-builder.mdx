@@ -172,24 +172,29 @@ REST entries API.
 
 All 14 field types are enabled by default. Set any to `false` in the `fields` option to remove it from the builder.
 
-| Type       | Description                          | Key Options                         |
-| ---------- | ------------------------------------ | ----------------------------------- |
-| `text`     | Single-line text input               | `minLength`, `maxLength`, `pattern` |
-| `email`    | Email address with format validation | `pattern`                           |
-| `number`   | Numeric input                        | `min`, `max`, `step`                |
-| `phone`    | Phone number input                   | `pattern`                           |
-| `url`      | URL with format validation           | `pattern`                           |
-| `textarea` | Multi-line text input                | `rows`, `minLength`, `maxLength`    |
-| `select`   | Dropdown menu                        | `options`, `allowMultiple`          |
-| `checkbox` | Single boolean toggle                | `defaultValue`                      |
-| `radio`    | Radio button group                   | `options`                           |
-| `file`     | File upload                          | `accept`, `multiple`, `maxFileSize` |
-| `date`     | Date picker                          | `min`, `max`                        |
-| `time`     | Time picker                          | `defaultValue` (HH:mm format)       |
-| `hidden`   | Hidden value (not shown to users)    | `defaultValue`                      |
-| `consent`  | Required box agreeing to a text      | `agreementText`                     |
+| Type       | Description                          | Key Options                              |
+| ---------- | ------------------------------------ | ---------------------------------------- |
+| `text`     | Single-line text input               | `minLength`, `maxLength`, `pattern`      |
+| `email`    | Email address with format validation | `pattern`                                |
+| `number`   | Numeric input                        | `min`, `max`, `step`                     |
+| `phone`    | Phone number input                   | `pattern`                                |
+| `url`      | URL with format validation           | `pattern`                                |
+| `textarea` | Multi-line text input                | `rows`, `minLength`, `maxLength`         |
+| `select`   | Dropdown menu                        | `options`, `allowMultiple`, `startEmpty` |
+| `checkbox` | Single boolean toggle                | `defaultValue`                           |
+| `radio`    | Radio button group                   | `options`                                |
+| `file`     | File upload                          | `accept`, `multiple`, `maxFileSize`      |
+| `date`     | Date picker                          | `min`, `max`                             |
+| `time`     | Time picker                          | `defaultValue` (HH:mm format)            |
+| `hidden`   | Hidden value (not shown to users)    | `defaultValue`                           |
+| `consent`  | Required box agreeing to a text      | `agreementText`                          |
 
 Every field supports these common properties: `name`, `label`, `placeholder`, `helpText`, `defaultValue`, `required`, `validation`, `conditionalLogic`, and `admin.width` (25% to 100%).
+
+A dropdown's `placeholder` is the words of its empty first choice, which a required dropdown
+won't send; without one it reads "Choose…". Set `startEmpty: false` for a dropdown with no
+empty choice: it starts on its `defaultValue`, or its first option. Absent, a dropdown starts
+empty, as every form saved before the setting does.
 
 ## Creating Forms
 
@@ -824,6 +829,10 @@ same validation, storage, emails, honeypot, rate limit, bot check and one-respon
 - The form's own **confirmation** applies: its message in the form's place, or its
   redirect (a page of this site). The block may choose its own instead.
 - A **closed** form shows its closed message on the page; a deleted one shows nothing.
+- Each field starts as its author set it: a dropdown or radio list on its `defaultValue`,
+  checkboxes ticked, a text field filled. A consent box is never ticked for the visitor, and
+  a hidden field's value is read from the stored form when it is sent. A dropdown's empty
+  first choice reads its `placeholder`, and `startEmpty: false` leaves it out.
 - A second answer to a **one-response** form is answered as "This form isn't taking answers
   right now."
 - **Conditional fields** all show on the page, and the plugin ignores the answers to any

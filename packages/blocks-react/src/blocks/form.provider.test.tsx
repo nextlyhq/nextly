@@ -408,3 +408,154 @@ describe("a provider's own script", () => {
     expect(out).not.toContain("<script");
   });
 });
+
+describe("a provider's defaults and a dropdown's empty choice", () => {
+  /** The page drawing CONTACT with `fields` in place of its own. */
+  async function drawnWith(fields: FormDrawing["fields"]): Promise<string> {
+    return page(
+      formsAnswering(() =>
+        Promise.resolve({ ...CONTACT, fields, encoding: "urlencoded" })
+      ),
+      PICKED
+    );
+  }
+  const OPTIONS = [
+    { value: "north", label: "North" },
+    { value: "south", label: "South" },
+  ];
+  /** The `<select>` named `name`, whole. */
+  const selectOf = (out: string, name: string): string =>
+    new RegExp(`<select[^>]*name="${name}"[^>]*>.*?</select>`).exec(out)?.[0] ??
+    "";
+
+  it("draws a dropdown with neither as it always has: an empty Choose… first", async () => {
+    const out = await drawnWith([
+      { name: "where", label: "Where", kind: "select", options: OPTIONS },
+    ]);
+    // The markup a form saved before either setting is drawn with, exactly.
+    expect(
+      selectOf(out, "where").replace(
+        / id="[^"]*"| aria-describedby="[^"]*"| class="[^"]*"/g,
+        ""
+      )
+    ).toBe(
+      '<select name="where"><option value="" selected="">Choose…</option><option value="north">North</option><option value="south">South</option></select>'
+    );
+  });
+
+  it("draws the stored placeholder as the empty first choice", async () => {
+    const out = await drawnWith([
+      {
+        name: "where",
+        label: "Where",
+        kind: "select",
+        placeholder: "Select a location",
+        options: OPTIONS,
+      },
+    ]);
+    const select = selectOf(out, "where");
+    expect(select).toContain(
+      '<option value="" selected="">Select a location</option>'
+    );
+    expect(select).not.toContain("Choose…");
+  });
+
+  it("draws no empty choice where the dropdown does not start empty", async () => {
+    const out = await drawnWith([
+      {
+        name: "where",
+        label: "Where",
+        kind: "select",
+        placeholder: "Select a location",
+        startEmpty: false,
+        options: OPTIONS,
+      },
+    ]);
+    const select = selectOf(out, "where");
+    // Must-be-found: the dropdown is drawn with its options.
+    expect(select).toContain('<option value="north"');
+    expect(select).not.toContain('<option value=""');
+    expect(select).not.toContain("Select a location");
+  });
+
+  it("preselects a dropdown's default option, its empty choice kept", async () => {
+    const out = await drawnWith([
+      {
+        name: "where",
+        label: "Where",
+        kind: "select",
+        defaultValue: "south",
+        options: OPTIONS,
+      },
+    ]);
+    const select = selectOf(out, "where");
+    expect(select).toContain(
+      '<option value="south" selected="">South</option>'
+    );
+    expect(select).toContain('<option value="">Choose…</option>');
+  });
+
+  it("ticks a Choice's, a group's and a lone checkbox's defaults, and fills a text field's", async () => {
+    const out = await drawnWith([
+      {
+        name: "size",
+        label: "Size",
+        kind: "radio",
+        defaultValue: "south",
+        options: OPTIONS,
+      },
+      {
+        name: "areas",
+        label: "Areas",
+        kind: "checkbox",
+        defaultValue: ["north", "south"],
+        options: OPTIONS,
+      },
+      {
+        name: "news",
+        label: "Send me news",
+        kind: "checkbox",
+        defaultValue: true,
+      },
+      {
+        name: "city",
+        label: "City",
+        kind: "text",
+        defaultValue: "Springfield",
+      },
+    ]);
+    const input = (name: string, value?: string): string =>
+      new RegExp(
+        `<input[^>]*name="${name}"${value === undefined ? "" : `[^>]*value="${value}"`}[^>]*>`
+      ).exec(out)?.[0] ?? "";
+    // Must-be-found: each control is drawn.
+    for (const found of [
+      input("size", "north"),
+      input("size", "south"),
+      input("areas", "north"),
+      input("news"),
+      input("city"),
+    ]) {
+      expect(found).not.toBe("");
+    }
+    expect(input("size", "north")).not.toMatch(/\schecked/);
+    expect(input("size", "south")).toMatch(/\schecked=""/);
+    expect(input("areas", "north")).toMatch(/\schecked=""/);
+    expect(input("areas", "south")).toMatch(/\schecked=""/);
+    expect(input("news")).toMatch(/\schecked=""/);
+    expect(input("city")).toContain('value="Springfield"');
+  });
+
+  it("ticks and fills nothing where no default is set", async () => {
+    const out = await drawnWith([
+      { name: "size", label: "Size", kind: "radio", options: OPTIONS },
+      { name: "news", label: "Send me news", kind: "checkbox" },
+      { name: "city", label: "City", kind: "text" },
+    ]);
+    expect(out).toMatch(/<input[^>]*name="size"/);
+    expect(out).not.toMatch(/\schecked/);
+    expect(/<input[^>]*name="city"[^>]*>/.exec(out)?.[0]).not.toContain(
+      "value="
+    );
+  });
+});

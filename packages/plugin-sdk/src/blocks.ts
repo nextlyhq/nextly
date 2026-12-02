@@ -518,8 +518,24 @@ export interface FormFieldDescription {
   readonly required?: boolean;
   /** A line of help under the control. */
   readonly help?: string;
-  /** Example text shown in an empty control. */
+  /**
+   * Example text shown in an empty control; for a `select`, the words of its
+   * empty first choice ("Choose…" where it has none).
+   */
   readonly placeholder?: string;
+  /**
+   * What the control starts with, as the form's author set it: an option's
+   * value for a `select` or `radio` field, several for a group of
+   * checkboxes, `true` for a lone checkbox ticked, or the text a text-like
+   * field starts with.
+   */
+  readonly defaultValue?: string | readonly string[] | boolean;
+  /**
+   * Whether a `select` starts on an empty first choice, worded by its
+   * `placeholder`. `false` draws none, so the dropdown starts on its default
+   * option, or its first. Absent, it starts empty.
+   */
+  readonly startEmpty?: boolean;
   /** The choices of a `select`, `radio` or `checkbox` field. */
   readonly options?: readonly FormFieldOption[];
   /** The file types a `file` field takes, as the `accept` attribute. */
