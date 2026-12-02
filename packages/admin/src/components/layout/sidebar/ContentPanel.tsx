@@ -142,14 +142,23 @@ export function ContentPanel({
         ) : (
           <ContentCollections
             groups={groups.data ?? []}
+            listed={{
+              collections: collections.items,
+              singles: singles.items,
+              plugin: pluginTotals,
+            }}
             matched={{
               collections: matchedCollections,
               singles: matchedSingles,
               plugin: pluginMatches,
             }}
+            available={{ collections: hasCollections, singles: hasSingles }}
             // Complete, not merely loaded: counts are drawn only once every
-            // page has arrived.
-            complete={collections.isComplete && singles.isComplete}
+            // page of a kind has arrived.
+            complete={{
+              collections: collections.isComplete,
+              singles: singles.isComplete,
+            }}
             search={search}
             isActive={isActive}
             folds={folds}

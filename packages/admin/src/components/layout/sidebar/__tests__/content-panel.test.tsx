@@ -89,9 +89,14 @@ function derivedGroups(): ContentMenuGroup[] {
     heading.items.push({ kind, slug });
     groups.set(key, heading);
   };
-  for (const c of lists.collections)
+  // By label, as a server arranging fixtures that set no order and are not
+  // declared in code lists them.
+  const byLabel = <T extends { label: string }>(items: readonly T[]) =>
+    [...items].sort((a, b) => a.label.localeCompare(b.label));
+  for (const c of byLabel(lists.collections))
     place("collection", c.name, c.admin?.group);
-  for (const s of lists.singles) place("single", s.slug, s.admin?.group);
+  for (const s of byLabel(lists.singles))
+    place("single", s.slug, s.admin?.group);
   return [...groups.values(), collections, singles].filter(
     g => g.items.length > 0
   );
@@ -309,14 +314,14 @@ describe("ContentPanel", () => {
       "Authors",
       "Posts",
       "Singles 2",
-      "Footer",
-      "Homepage",
+      "Footer Single",
+      "Homepage Single",
     ]);
     expect(heading("Collections")).toHaveAttribute("aria-expanded", "true");
     expect(heading("Singles")).toHaveAttribute("aria-expanded", "true");
     // The links are the panel's navigation; no switch picks a kind.
     expect(
-      within(contentNav()).getByRole("link", { name: "Homepage" })
+      within(contentNav()).getByRole("link", { name: "Homepage Single" })
     ).toHaveAttribute("href", "/admin/singles/homepage");
     expect(
       screen.queryByRole("navigation", { name: "Content type" })
@@ -450,7 +455,7 @@ describe("ContentPanel", () => {
       "Collections 1",
       "Authors",
       "Singles 1",
-      "Homepage",
+      "Homepage Single",
     ]);
     expect(screen.getByRole("status")).toBeEmptyDOMElement();
   });
@@ -546,7 +551,7 @@ describe("ContentPanel", () => {
     expect(region).not.toBeVisible();
     expect(screen.queryByRole("link", { name: "Posts" })).toBeNull();
     // The other heading is its own fold.
-    expect(screen.getByRole("link", { name: "Homepage" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "Homepage Single" })).toBeVisible();
 
     collections.focus();
     await user.keyboard("{Enter}");
@@ -565,22 +570,19 @@ describe("ContentPanel", () => {
     const user = userEvent.setup();
     const first = renderPanel();
     await user.click(heading("Singles"));
-    await user.click(
-      within(contentNav()).getByRole("button", { name: "Shop" })
-    );
+    await user.click(heading("Shop"));
     first.unmount();
 
     // A reload: the page's memory is gone, the device's preferences stay.
     resetDeviceMemoryForTests();
     const second = renderPanel();
     expect(heading("Singles")).toHaveAttribute("aria-expanded", "false");
-    expect(
-      within(contentNav()).getByRole("button", { name: "Shop" })
-    ).toHaveAttribute("aria-expanded", "false");
+    expect(heading("Shop")).toHaveAttribute("aria-expanded", "false");
     expect(heading("Collections")).toHaveAttribute("aria-expanded", "true");
+    // The group is a heading of its own, before the ungrouped collections.
     expect(outline()).toEqual([
-      "Collections 3",
-      "Shop",
+      "Shop 1",
+      "Collections 2",
       "Authors",
       "Posts",
       "Singles 2",
@@ -620,7 +622,7 @@ describe("ContentPanel", () => {
       "w-4",
       "text-muted-foreground"
     );
-    expect(iconOf("Homepage")).toHaveClass(
+    expect(iconOf("Homepage Single")).toHaveClass(
       "lucide-panels-top-left",
       "h-4",
       "w-4",
@@ -630,14 +632,18 @@ describe("ContentPanel", () => {
     // A set icon is kept.
     expect(iconOf("Archive")).toHaveClass("lucide-archive");
     expect(iconOf("Archive")).not.toHaveClass("lucide-list");
-    expect(iconOf("Alerts")).toHaveClass("lucide-bell");
-    expect(iconOf("Alerts")).not.toHaveClass("lucide-panels-top-left");
+    expect(iconOf("Alerts Single")).toHaveClass("lucide-bell");
+    expect(iconOf("Alerts Single")).not.toHaveClass("lucide-panels-top-left");
   });
 
   it("shows a reader of Singles alone no Collections heading", () => {
     renderPanel({ hasCollections: false });
 
-    expect(outline()).toEqual(["Singles 2", "Footer", "Homepage"]);
+    expect(outline()).toEqual([
+      "Singles 2",
+      "Footer Single",
+      "Homepage Single",
+    ]);
   });
 
   it("shows a reader of collections alone no Singles heading", () => {

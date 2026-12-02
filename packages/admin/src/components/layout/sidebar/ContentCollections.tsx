@@ -37,16 +37,24 @@ import { groupFoldKey, type ContentFolds } from "./lib/content-folds";
 
 import { SidebarMenu } from "./index";
 
-/** What the search matched, by kind and slug, and how many plugin menu items. */
+/** Content types by kind, and how many plugin menu items, for one search. */
 export interface ContentMatches {
   collections: readonly ApiCollection[];
   singles: readonly ApiSingle[];
   plugin: { collections: number; singles: number };
 }
 
+/** A fact about each kind of content type. */
+interface ByKind<T> {
+  collections: T;
+  singles: T;
+}
+
 export function ContentCollections({
   groups,
+  listed: all,
   matched,
+  available,
   complete,
   search,
   isActive,
@@ -54,10 +62,14 @@ export function ContentCollections({
 }: {
   /** The menu's headings, as the server arranged them. */
   groups: readonly ContentMenuGroup[];
+  /** Everything the reader's lists hold, before the search. */
+  listed: ContentMatches;
   /** What the search matched. */
   matched: ContentMatches;
-  /** Whether every page of the lists has arrived, so counts are final. */
-  complete: boolean;
+  /** Which kinds the reader may read; a kind they may not draws nothing. */
+  available: ByKind<boolean>;
+  /** Whether every page of each kind's list has arrived, so its counts are final. */
+  complete: ByKind<boolean>;
   search: string;
   isActive: (href?: string) => boolean;
   folds: ContentFolds;
@@ -66,14 +78,9 @@ export function ContentCollections({
   // A collection removed from code is kept out of the everyday headings: it
   // waits to be retired, and listed among the rest it is noise for editors.
   const removed = matched.collections.filter(isRemovedFromCode);
-  const listed = new Set([
-    ...matched.collections
-      .filter(collection => !isRemovedFromCode(collection))
-      .map(collection => `collection:${collection.name}`),
-    ...matched.singles.map(single => `single:${single.slug}`),
-  ]);
-  const shown = (item: ContentMenuItem) =>
-    listed.has(`${item.kind}:${item.slug}`);
+  const held = keysOf(all, available);
+  const found = keysOf(matched, available);
+  const key = (item: ContentMenuItem) => `${item.kind}:${item.slug}`;
   // A plugin group starts folded, where every other heading starts open, so
   // it is remembered the other way round: by whether it has been opened.
   const openedFolds: ContentFolds = {
@@ -83,18 +90,34 @@ export function ContentCollections({
 
   return (
     <>
-      {withPluginItemHeadings(groups, matched.plugin).map(group => {
-        const items = group.items.filter(shown);
+      {withPluginItemHeadings(groups, all.plugin).map(group => {
         // The plugin menu items placed in Collections or Singles are listed
         // under that heading, as they always were.
-        const pluginItems =
-          group.kind === "collections"
-            ? matched.plugin.collections
-            : group.kind === "singles"
-              ? matched.plugin.singles
+        const pluginItems = (of: ContentMatches) =>
+          group.kind === "collections" && available.collections
+            ? of.plugin.collections
+            : group.kind === "singles" && available.singles
+              ? of.plugin.singles
               : 0;
-        const count = items.length + pluginItems;
-        if (count === 0) return null;
+        // A heading shows while the reader has anything under it, a search
+        // matching none of it included: its count then says 0, as the
+        // panel's headings always have.
+        if (
+          group.items.filter(i => held.has(key(i))).length +
+            pluginItems(all) ===
+          0
+        ) {
+          return null;
+        }
+        const items = group.items.filter(i => found.has(key(i)));
+        const count = items.length + pluginItems(matched);
+        // Final once every kind it lists has arrived whole.
+        const final =
+          (group.kind !== "collections" || complete.collections) &&
+          (group.kind !== "singles" || complete.singles) &&
+          group.items.every(i =>
+            i.kind === "collection" ? complete.collections : complete.singles
+          );
         const heading = headingOf(group, branding?.plugins);
         return (
           <ContentFold
@@ -103,7 +126,7 @@ export function ContentCollections({
             label={heading.label}
             // Drawn once every page has arrived: a count of a list still
             // arriving would change under the reader.
-            count={complete ? count : null}
+            count={final ? count : null}
             level="heading"
             folds={group.kind === "plugin" ? openedFolds : folds}
           >
@@ -180,6 +203,21 @@ function headingOf(
         foldKey: `plugin:${group.plugin}:open`,
       };
   }
+}
+
+/**
+ * The everyday rows of the kinds the reader may read, by kind and slug: a
+ * collection removed from code is listed under Removed instead.
+ */
+function keysOf(of: ContentMatches, available: ByKind<boolean>): Set<string> {
+  return new Set([
+    ...(available.collections ? of.collections : [])
+      .filter(collection => !isRemovedFromCode(collection))
+      .map(collection => `collection:${collection.name}`),
+    ...(available.singles ? of.singles : []).map(
+      single => `single:${single.slug}`
+    ),
+  ]);
 }
 
 /**
