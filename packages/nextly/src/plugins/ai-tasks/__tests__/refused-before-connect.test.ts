@@ -76,6 +76,7 @@ describe("an AI task no run could complete, at the start", () => {
     ["ai-task-no-output", [task({ output: undefined as never })]],
     ["ai-task-no-role", [task({ role: undefined as never })]],
     ["ai-task-no-input", [task({ input: undefined as never })]],
+    ["ai-task-no-name", [task({ name: "" })]],
   ])("is refused (%s) before the adapter connects", async (reason, tasks) => {
     const { error, connected } = await start(tasks);
     expect(reasonOf(error)).toBe(reason);

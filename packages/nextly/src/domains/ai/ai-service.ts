@@ -266,6 +266,20 @@ function readAnswer<T>(schema: z.ZodType<T>, answer: unknown): T {
 }
 
 /**
+ * A provider's answer read with a task's own output shape, which a plugin
+ * wrote and may refine or transform asynchronously: parsed on zod's async
+ * path, which also runs a synchronous shape.
+ */
+async function readTaskAnswer(
+  shape: z.ZodType,
+  answer: unknown
+): Promise<unknown> {
+  const parsed = await shape.safeParseAsync(answer);
+  if (!parsed.success) throw unreadableAnswer(parsed.error.issues);
+  return parsed.data;
+}
+
+/**
  * What an admission learned besides its answer: whether it failed because
  * the provider did (its status could not be read), which ends the run as
  * failed, not refused.
@@ -472,8 +486,8 @@ export function createAIService(deps: AIServiceDeps): AIService {
   /**
    * Every check a task run passes before the provider is asked, in order:
    * AI is here, the caller may use it, may read the target and edit it where
-   * the result is written, and the task's role has a model. Preconditions,
-   * so all of them run before any work.
+   * the result is written, the input fits the task's shape, and the task's
+   * role has a model. Preconditions, so all of them run before any work.
    */
   async function admitTask(
     caller: AICaller,
@@ -490,18 +504,30 @@ export function createAIService(deps: AIServiceDeps): AIService {
         await deps.authorizeTarget(caller, "update", target);
       }
     }
+    // The caller's input, checked against the task's own shape before the
+    // provider is asked anything, its status included: a run the task can't
+    // take is refused here, and costs the provider no work. The parsed value
+    // is what the provider gets, so a key the shape doesn't declare never
+    // reaches the model. Parsed on zod's async path, since a plugin's shape
+    // may refine or transform asynchronously.
+    const shapes = deps.declaration?.(task);
+    const input =
+      shapes === undefined
+        ? args.input
+        : await parsedInput(task, shapes, args.input);
     if (!(await admittedRoles(provider, admission))[task.role]) {
       throw noModelError(task);
     }
-    // The caller's input, checked against the task's own shape before the
-    // provider is asked: a run the task can't take is refused, not sent. The
-    // parsed value is what the provider gets, so a key the shape doesn't
-    // declare never reaches the model.
-    const shapes = deps.declaration?.(task);
-    if (shapes === undefined) {
-      return { provider, task, shapes, input: args.input };
-    }
-    const parsed = shapes.input.safeParse(args.input);
+    return { provider, task, shapes, input };
+  }
+
+  /** A run's input parsed by its task's input shape, or refused. */
+  async function parsedInput(
+    task: AITaskRef,
+    shapes: AITaskShapes,
+    given: unknown
+  ): Promise<unknown> {
+    const parsed = await shapes.input.safeParseAsync(given);
     if (!parsed.success) {
       throw NextlyError.invalidInput({
         message: `The input doesn't match what the AI task "${task.owner}/${task.name}" takes.`,
@@ -512,7 +538,7 @@ export function createAIService(deps: AIServiceDeps): AIService {
         },
       });
     }
-    return { provider, task, shapes, input: parsed.data };
+    return parsed.data;
   }
 
   /** The one usage event for a run that ended. */
@@ -800,7 +826,7 @@ export function createAIService(deps: AIServiceDeps): AIService {
           if (shapes === undefined) return outcome;
           return {
             ...outcome,
-            output: readAnswer(shapes.output, outcome.output),
+            output: await readTaskAnswer(shapes.output, outcome.output),
           };
         }
       );

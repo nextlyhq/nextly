@@ -14,6 +14,7 @@
  * @module plugins/ai-tasks/registry
  * @experimental
  */
+import type { AuthenticatedScope } from "../../auth/authenticated-scope";
 import { AI_MODEL_ROLES, type AITaskRef } from "../../domains/ai/ai-contract";
 import { recordAITasks } from "../../domains/ai/ai-task-list";
 import { NextlyError } from "../../errors/nextly-error";
@@ -104,9 +105,9 @@ function checkedTask(owner: string, task: AITaskDeclaration): void {
  * Every AI task the started plugins declare, in plugin order, each with its
  * owner. A turned-off plugin's tasks are not read.
  *
- * @throws NextlyError (`PLUGIN_RESOLUTION_ERROR`) for one owner's two tasks of
- *   the same name, a task with no input or output shape, or one with no known role,
- *   naming the task and its owner.
+ * @throws NextlyError (`PLUGIN_RESOLUTION_ERROR`) for a task with no name,
+ *   one owner's two tasks of the same name, a task with no input or output
+ *   shape, or one with no known role, naming the task and its owner.
  */
 export function collectAITasks(
   plugins: readonly PluginDefinition[]
@@ -116,6 +117,15 @@ export function collectAITasks(
   for (const plugin of plugins) {
     if (plugin.enabled === false) continue;
     for (const task of plugin.contributes?.aiTasks ?? []) {
+      // A task is known by its name, so one with none (a plain-JavaScript
+      // plugin, past the type) is refused before a key is made from it.
+      if (typeof task.name !== "string" || task.name.trim() === "") {
+        throw resolutionError(
+          "ai-task-no-name",
+          `Plugin "${plugin.name}" declares an AI task with no name.`,
+          { plugin: plugin.name }
+        );
+      }
       const key = qualified(plugin.name, task.name);
       if (taken.has(key)) {
         throw resolutionError(
@@ -208,20 +218,38 @@ export function forgetAITaskRegistry(): void {
  * reach the service behind it. Every read passes the person and asks to be
  * judged as them; whatever else a task passes is not read.
  *
+ * `scope` is the run's caller's own scope when it arrived on an API key, and
+ * `null` for a session. Required, not optional: `person` names a key's OWNER,
+ * so a read without the key's scope would be judged on the owner's roles
+ * wherever no request carries the scope (a Direct API run, a job), and a key
+ * narrower than its owner would read what it may not.
+ *
  * @throws NextlyError (`AUTH_REQUIRED`) with no person: a read with no person
  *   would run as the system.
+ * @throws NextlyError (`INTERNAL_ERROR`) when the scope isn't stated.
  */
 export function createAITaskContext(sources: {
   content: PluginCollectionService;
   person: AITaskPerson;
+  scope: AuthenticatedScope | null;
 }): AITaskContext {
-  const { content, person } = sources;
+  const { content, person, scope } = sources;
   if (person?.id === undefined || person.id === null || person.id === "") {
     throw NextlyError.authRequired({
       logContext: { reason: "ai-task-context-without-person" },
     });
   }
-  const asPerson = { as: "user", user: person } as const;
+  // Fail closed for a caller (plain JavaScript, past the type) that leaves
+  // the scope out: guessing a session would widen a key to its owner.
+  if (scope === undefined) {
+    throw NextlyError.internal({
+      logContext: { reason: "ai-task-context-without-scope" },
+    });
+  }
+  const asPerson =
+    scope === null
+      ? ({ as: "user", user: person } as const)
+      : ({ as: "user", user: person, authenticatedScope: scope } as const);
   const reader: AITaskContentReader = Object.freeze({
     listEntries: (collection: string, options?: AITaskListOptions) =>
       content.listEntries(collection, options, asPerson),

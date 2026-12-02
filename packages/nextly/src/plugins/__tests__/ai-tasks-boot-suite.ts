@@ -19,7 +19,9 @@
  *   the parsed input, and a provider answer that doesn't match the output
  *   shape ends the run as failed;
  * - with `NEXTLY_AI=off`, a plugin's task is listed and its run refused as
- *   turned off.
+ *   turned off;
+ * - a task's reads for a run acting on an API key are judged on the key's own
+ *   scope, not its owner's roles, outside any request.
  *
  * @module plugins/__tests__/ai-tasks-boot-suite
  */
@@ -32,9 +34,15 @@ import {
   type AIProviderRunRequest,
   type AIUsageEvent,
 } from "../../domains/ai/ai-contract";
+import { userWhoMay } from "../../__tests__/fixtures/permission-holders";
+import { apiKeyScope } from "../../auth/authenticated-scope";
+import { defineCollection, text } from "../../config";
 import { NextlyError } from "../../errors/nextly-error";
+import type { AuthUserId } from "../../types/auth";
+import { createAITaskContext } from "../ai-tasks/registry";
 import type { AITaskDeclaration } from "../ai-tasks/types";
 import { definePlugin, type PluginDefinition } from "../plugin-context";
+import type { PluginCollectionService } from "../service-opts";
 import {
   createTestNextly,
   getConfiguredTestDialects,
@@ -393,6 +401,73 @@ export function describeAITasksBoot(dialect: TestDialect): void {
           expect(error.code).toBe("SERVICE_UNAVAILABLE");
           expect(error.logContext).toMatchObject({ reason: "ai-turned-off" });
           expect(ai.asked).toEqual([]);
+        } finally {
+          await site.destroy();
+        }
+      }, 240_000);
+
+      it("judges a task's reads for an API key on the key's own scope, not its owner's", async () => {
+        // A collection with no code-defined rule: a read is judged on grants.
+        let collections: PluginCollectionService | undefined;
+        const site = await createTestNextly({
+          ...(dialect === "sqlite" ? {} : { dialect }),
+          collections: [
+            defineCollection({
+              slug: "aitasknotes",
+              fields: [text({ name: "title" })],
+            }),
+          ],
+          plugins: [
+            definePlugin({
+              name: "@test/reader",
+              version: "1.0.0",
+              nextly: ">=0.0.0",
+              init(ctx) {
+                collections = ctx.services.collections;
+              },
+            }),
+          ],
+        });
+        try {
+          // The owner may read the collection; the key, made by the same
+          // owner, holds only a grant on something else.
+          await userWhoMay(site, "owner", "read", ["aitasknotes"]);
+          const key = apiKeyScope([
+            { slug: "read-other", action: "read", resource: "other" },
+          ]);
+          await site
+            .getService("collectionsHandler")
+            .createEntry(
+              { collectionName: "aitasknotes", overrideAccess: true },
+              { title: "n1" }
+            );
+          if (collections === undefined) throw new Error("plugin not started");
+          const owner = {
+            id: "owner" as AuthUserId,
+            email: "owner@example.test",
+          };
+
+          // Control: the owner's own session reads the entry.
+          const asOwner = createAITaskContext({
+            content: collections,
+            person: owner,
+            scope: null,
+          });
+          const read = await asOwner.content.listEntries("aitasknotes");
+          expect(read.data).toHaveLength(1);
+
+          // The key is refused, on each read, though its owner may read.
+          const asKey = createAITaskContext({
+            content: collections,
+            person: owner,
+            scope: key,
+          });
+          for (const attempt of [
+            () => asKey.content.listEntries("aitasknotes"),
+            () => asKey.content.count("aitasknotes"),
+          ]) {
+            expect((await refusal(attempt())).code).toBe("FORBIDDEN");
+          }
         } finally {
           await site.destroy();
         }

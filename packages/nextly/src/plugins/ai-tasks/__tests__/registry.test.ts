@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 
 import { recordedAITasks } from "../../../domains/ai/ai-task-list";
+import { apiKeyScope } from "../../../auth/authenticated-scope";
 import { NextlyError } from "../../../errors/nextly-error";
 import type { AuthUserId } from "../../../types/auth";
 import type { PluginDefinition } from "../../plugin-context";
@@ -133,6 +134,17 @@ describe("a start refuses", () => {
     });
   });
 
+  it.each([
+    ["no name", undefined],
+    ["an empty name", ""],
+  ])("a task with %s, naming its owner", (_what, name) => {
+    expect(
+      refusalOf(() =>
+        collectAITasks([plugin("@test/seo", [task({ name: name as never })])])
+      )
+    ).toMatchObject({ reason: "ai-task-no-name", plugin: "@test/seo" });
+  });
+
   it("a task with no input shape, naming it and its owner", () => {
     expect(
       refusalOf(() =>
@@ -215,7 +227,11 @@ describe("the context a task's result function gets", () => {
 
   it("reads as the person, whatever the task passes after its own arguments", async () => {
     const { calls, content } = service();
-    const ctx = createAITaskContext({ content: content as never, person });
+    const ctx = createAITaskContext({
+      content: content as never,
+      person,
+      scope: null,
+    });
     const reader = ctx.content as unknown as Record<
       string,
       (...args: unknown[]) => Promise<unknown>
@@ -232,9 +248,52 @@ describe("the context a task's result function gets", () => {
     ]);
   });
 
+  it("reads with an API key's own scope, on every read, when the run acts for a key", async () => {
+    const { calls, content } = service();
+    // Narrower than its owner: judged on this, not on the owner's roles.
+    const scope = apiKeyScope([
+      { slug: "read-notes", action: "read", resource: "notes" },
+    ]);
+    const ctx = createAITaskContext({
+      content: content as never,
+      person,
+      scope,
+    });
+    await ctx.content.listEntries("posts");
+    await ctx.content.findEntryById("posts", "p1");
+    await ctx.content.count("posts");
+    const asKey = { as: "user", user: person, authenticatedScope: scope };
+    expect(calls).toEqual([
+      ["listEntries", ["posts", undefined, asKey]],
+      ["findEntryById", ["posts", "p1", asKey]],
+      ["count", ["posts", undefined, asKey]],
+    ]);
+  });
+
+  it("refuses to build one whose caller's scope isn't stated", () => {
+    const { content } = service();
+    let refused: unknown;
+    try {
+      createAITaskContext({
+        content: content as never,
+        person,
+        scope: undefined as never,
+      });
+    } catch (error) {
+      refused = error;
+    }
+    expect(NextlyError.is(refused) && refused.logContext?.reason).toBe(
+      "ai-task-context-without-scope"
+    );
+  });
+
   it("holds three reads and no write, and nothing that reaches a model, a key or the network", async () => {
     const { calls, content } = service();
-    const ctx = createAITaskContext({ content: content as never, person });
+    const ctx = createAITaskContext({
+      content: content as never,
+      person,
+      scope: null,
+    });
     // A task that goes looking for anything beyond the three reads.
     const looking = task({
       toResult: (_output, context) => {
@@ -292,6 +351,7 @@ describe("the context a task's result function gets", () => {
         createAITaskContext({
           content: content as never,
           person: who as never,
+          scope: null,
         });
       } catch (error) {
         refused = error;

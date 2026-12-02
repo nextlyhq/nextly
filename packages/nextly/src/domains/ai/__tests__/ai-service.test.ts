@@ -1428,6 +1428,39 @@ describe("a task's declared shapes, checked at the run", () => {
     expect(provider.asked.map(request => request.input)).toEqual([parsedInput]);
   });
 
+  it("refuses input the task doesn't take before the provider's status is asked", async () => {
+    const provider = stubProvider();
+    const { service } = setup({ provider, shapes });
+    const error = await refusal(service.run(person(), summary({ text: 7 })));
+    expect(error.code).toBe("INVALID_INPUT");
+    // Not even asked which models it has: refused locally, no provider work.
+    expect(provider.status).not.toHaveBeenCalled();
+  });
+
+  // Shapes whose checks are asynchronous: a refinement and a transform that
+  // each wait, as one that looks something up would.
+  const asyncShapes = {
+    "plugin-seo/summary": {
+      input: z
+        .object({ text: z.string() })
+        .refine(async value => value.text !== "refused"),
+      output: z
+        .object({ alt: z.string() })
+        .transform(async value => ({ alt: value.alt.toUpperCase() })),
+    },
+  };
+
+  it("checks shapes whose refinements and transforms are asynchronous", async () => {
+    const provider = stubProvider();
+    const { service } = setup({ provider, shapes: asyncShapes });
+    const result = await service.run(person(), summary({ text: "x" }));
+    expect(result.output).toEqual({ alt: "A RED BICYCLE" });
+    const error = await refusal(
+      service.run(person(), summary({ text: "refused" }))
+    );
+    expect(error.code).toBe("INVALID_INPUT");
+  });
+
   it("leaves a task with no declared shapes to the contract's own checks", async () => {
     const provider = stubProvider();
     const { service } = setup({ provider });
