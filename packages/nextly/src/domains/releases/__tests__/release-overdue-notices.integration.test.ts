@@ -205,8 +205,16 @@ function parsed(value: unknown): unknown {
   return typeof value === "string" ? JSON.parse(value) : value;
 }
 
-/** The overdue notices this release's owner has been given. */
-async function overdueNotices(t: TestNextly, releaseId: string) {
+/**
+ * The overdue notices given about this release: to everyone told, or only to
+ * `userId` when named. Its creator is told, and so is everyone who may publish
+ * releases, the site's super-admin among them.
+ */
+async function overdueNotices(
+  t: TestNextly,
+  releaseId: string,
+  userId?: string
+) {
   const rows = await t.adapter.select<{
     id: string;
     userId: string;
@@ -218,6 +226,9 @@ async function overdueNotices(t: TestNextly, releaseId: string) {
       and: [
         { column: "kind", op: "=", value: "releases.overdue" },
         { column: "subjectId", op: "=", value: releaseId },
+        ...(userId === undefined
+          ? []
+          : [{ column: "userId", op: "=" as const, value: userId }]),
       ],
     },
   });
@@ -371,20 +382,22 @@ describe.each(getConfiguredTestDialects())(
       expect(await stateOf(t, id)).toBe("published");
       // Told by the pass that then ran it, so it says the release had missed
       // its time; the run, keyed on the same instant, adds no second notice.
-      const notices = await overdueNotices(t, id);
+      const notices = await overdueNotices(t, id, owner);
       expect(notices).toHaveLength(1);
       expect(notices[0].data).toMatchObject({ ranAt: null });
       // Its email job was added during that pass, so the next trigger runs it.
-      expect(await emailJobs(t)).toEqual([
-        { input: { noticeId: notices[0].id }, state: "pending" },
-      ]);
+      expect(await emailJobs(t)).toContainEqual({
+        input: { noticeId: notices[0].id },
+        state: "pending",
+      });
       expect(sentTo(address)).toEqual([]);
 
       await trigger(t);
 
-      expect(await emailJobs(t)).toEqual([
-        { input: { noticeId: notices[0].id }, state: "done" },
-      ]);
+      expect(await emailJobs(t)).toContainEqual({
+        input: { noticeId: notices[0].id },
+        state: "done",
+      });
       const mail = sentTo(address);
       expect(mail).toHaveLength(1);
       expect(mail[0].subject).toBe("“Launch” missed its time");
@@ -406,14 +419,15 @@ describe.each(getConfiguredTestDialects())(
       // any jobs run: nothing has been sent.
       await new ReleasesRepository(t.adapter).recordOverdueReleases(new Date());
       expect(sentTo(address)).toEqual([]);
-      const [notice] = await overdueNotices(t, id);
+      const [notice] = await overdueNotices(t, id, owner);
 
       await trigger(t);
 
       expect(sentTo(address)).toHaveLength(1);
-      expect(await emailJobs(t)).toEqual([
-        { input: { noticeId: notice.id }, state: "done" },
-      ]);
+      expect(await emailJobs(t)).toContainEqual({
+        input: { noticeId: notice.id },
+        state: "done",
+      });
 
       // The job again, as a retry after its email was queued would run it:
       // queued under the same key, and answered without a second send.
@@ -443,10 +457,10 @@ describe.each(getConfiguredTestDialects())(
       await revokeRoles(t, owner);
       await trigger(t);
 
-      expect(await overdueNotices(t, id)).toHaveLength(1);
-      expect(await emailJobs(t)).toEqual([
-        { input: expect.any(Object), state: "done" },
-      ]);
+      expect(await overdueNotices(t, id, owner)).toHaveLength(1);
+      const jobs = await emailJobs(t);
+      expect(jobs.length).toBeGreaterThan(0);
+      expect(jobs.map(job => job.state)).toEqual(jobs.map(() => "done"));
       expect(sentTo(address)).toEqual([]);
     });
 
@@ -469,7 +483,7 @@ describe.each(getConfiguredTestDialects())(
       await trigger(t);
       await trigger(t);
 
-      expect(await overdueNotices(t, id)).toHaveLength(1);
+      expect(await overdueNotices(t, id, owner)).toHaveLength(1);
       const jobs = await emailJobs(t);
       expect(jobs.length).toBeGreaterThan(0);
       expect(jobs.map(job => job.state)).toEqual(jobs.map(() => "done"));
@@ -487,7 +501,8 @@ describe.each(getConfiguredTestDialects())(
       const address = await emailOf(t, owner);
       await new ReleasesRepository(t.adapter).recordOverdueReleases(new Date());
 
-      provider.failing = 1;
+      // The owner's email and the super-admin's, both failing once.
+      provider.failing = 2;
       await trigger(t);
       expect(sentTo(address)).toEqual([]);
       await trigger(t, pastEveryBackoff());
@@ -519,10 +534,11 @@ describe.each(getConfiguredTestDialects())(
           new Date()
         );
 
-        // The first attempt fails as a briefly unreachable provider does.
-        provider.failing = 1;
+        // The first attempts fail as a briefly unreachable provider does:
+        // the owner's email and the super-admin's, who may publish releases.
+        provider.failing = 2;
         await trigger(t);
-        expect(provider.attempts).toBe(1);
+        expect(provider.attempts).toBe(2);
         expect(sentTo(address)).toEqual([]);
 
         // Between that attempt and the retry, the owner may no longer see
@@ -531,7 +547,7 @@ describe.each(getConfiguredTestDialects())(
         await trigger(t, pastEveryBackoff());
         await trigger(t, pastEveryBackoff());
 
-        expect(await overdueNotices(t, id)).toHaveLength(1);
+        expect(await overdueNotices(t, id, owner)).toHaveLength(1);
         expect(sentTo(address)).toEqual([]);
       });
     }
