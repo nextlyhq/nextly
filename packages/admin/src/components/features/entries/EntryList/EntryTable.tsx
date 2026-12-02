@@ -574,6 +574,9 @@ export const EntryTable: ForwardRefExoticComponent<
               ),
             onSelect: () => navigateTo(way.address),
           })),
+          // Plugins' actions before Delete, so the destructive action is
+          // last in the menu, set apart, as the builder's menus keep it.
+          ...(declaredRowActions ?? []),
           ...(offered.delete
             ? [
                 {
@@ -586,7 +589,6 @@ export const EntryTable: ForwardRefExoticComponent<
                 },
               ]
             : []),
-          ...(declaredRowActions ?? []),
         ];
       },
     [onEdit, rowWaysIn, onDelete, offered.delete, declaredRowActions, holds]

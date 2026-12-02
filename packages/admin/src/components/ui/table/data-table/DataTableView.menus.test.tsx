@@ -179,3 +179,29 @@ describe("a row action that can't run on a row", () => {
     ).toBeInTheDocument();
   });
 });
+
+describe("a destructive row action", () => {
+  it("is set apart from the actions before it by a divider", async () => {
+    render(
+      <DataTableView
+        columns={columns}
+        rows={rows.slice(0, 1)}
+        rowActions={() => [
+          { id: "edit", label: "Edit", onSelect: () => onSelect("edit", "1") },
+          {
+            id: "delete",
+            label: "Delete",
+            destructive: true,
+            onSelect: () => onSelect("delete", "1"),
+          },
+        ]}
+      />
+    );
+    await userEvent.click(table().getByRole("button", { name: "Row actions" }));
+    const menu = await screen.findByRole("menu");
+    const parts = [...menu.children].map(part =>
+      part.getAttribute("role") === "separator" ? "|" : (part.textContent ?? "")
+    );
+    expect(parts).toEqual(["Edit", "|", "Delete"]);
+  });
+});

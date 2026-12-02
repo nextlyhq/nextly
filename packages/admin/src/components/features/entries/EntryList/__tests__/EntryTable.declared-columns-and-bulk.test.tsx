@@ -306,6 +306,27 @@ describe("the entry table's declared bulk actions", () => {
     expect(table().getAllByRole("checkbox").length).toBeGreaterThan(0);
   });
 
+  it("offers a declared row action before Delete, which comes last, set apart", async () => {
+    const user = userEvent.setup();
+    renderTable({
+      declaredRowActions: [
+        {
+          id: "declared:acme-a.flag",
+          label: "Fixture: flag",
+          onSelect: vi.fn(),
+        },
+      ],
+    });
+    await user.click(
+      table().getAllByRole("button", { name: "Row actions" })[0]!
+    );
+    const menu = await screen.findByRole("menu");
+    const parts = [...menu.children].map(part =>
+      part.getAttribute("role") === "separator" ? "|" : (part.textContent ?? "")
+    );
+    expect(parts.slice(-3)).toEqual(["Fixture: flag", "|", "Delete"]);
+  });
+
   it("says why a declared action is held back", async () => {
     const user = userEvent.setup();
     renderTable({

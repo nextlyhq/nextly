@@ -1239,8 +1239,8 @@ The entry list draws blocks around its own header (`toolbar`) and its list
 (`table`); declared columns after the collection's own, a `field` column through
 that field's own cell and a component column one cell at a time, each cell
 behind its own boundary and receiving the place's `context` and its `row`; row
-actions in each row's menu, after its own, on the rows whose `visibleWhen`
-holds; and bulk actions in the bar shown while rows are selected, offered when
+actions in each row's menu, after its own and before Delete, which is always last
+and set apart by a divider, on the rows whose `visibleWhen` holds; and bulk actions in the bar shown while rows are selected, offered when
 the action's `visibleWhen` holds for every selected row.
 
 A component column with `beside: "title"` (experimental) is drawn beside each
