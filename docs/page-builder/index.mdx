@@ -651,7 +651,9 @@ and are served as soon as the page frees the address.
 Pages and entries are served by one route, which answers every path from the
 addresses the site holds. Visitors are served from the cache: each published path is
 built ahead of time, and publishing or unpublishing a page, its header or footer, a
-component it places or the site style refreshes the pages that use it.
+component it places or the site style refreshes the pages that use it. So does saving,
+closing or deleting a form a page places, through a provider that names its tags
+([Forms](/docs/page-builder/forms)).
 
 ```tsx title="app/(frontend)/[...slug]/page.tsx"
 import { createPublicContentPage } from "@nextlyhq/blocks-react/next";

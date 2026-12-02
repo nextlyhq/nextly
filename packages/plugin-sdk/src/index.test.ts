@@ -108,3 +108,18 @@ describe("the content-type scope the SDK publishes", () => {
     });
   });
 });
+
+describe("the cache tags the SDK publishes", () => {
+  // A value export, read through the SDK's own entry: a type-only re-export
+  // would compile and be `undefined` when a plugin calls it.
+  it("re-exports entryIdTag, the one entry's tag every write to that entry expires", async () => {
+    const sdk = await import("./index");
+    expect(sdk.entryIdTag("forms", "f1")).toBe("nextly:forms:id:f1");
+    // The entry's own tag, without the collection's that `nextlyTags` leads
+    // with, so a write to one entry refreshes only what read that entry.
+    expect(sdk.nextlyTags("forms", "f1")).toEqual([
+      "nextly:forms",
+      sdk.entryIdTag("forms", "f1"),
+    ]);
+  });
+});

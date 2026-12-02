@@ -702,6 +702,19 @@ export interface FormProvider {
    * its own.
    */
   accept(ref: string, post: FormPost): Promise<FormAcceptResult>;
+  /**
+   * The cache tags a change to form `ref` expires, such as the entry tag of
+   * the row it is stored in (`entryIdTag`) or a tag of the provider's own
+   * (`ctx.cache.tag`) that it expires when the form changes elsewhere. A
+   * published page keeps the form's description under these, so the form's
+   * next edit, publish, close or delete refreshes every page that draws it,
+   * with no save of the pages. Without it, a page shows a changed form only
+   * once its kept description runs out, about a minute later.
+   *
+   * Asked on every render of a page drawing the form, before anything is
+   * read, so it answers from `ref` alone.
+   */
+  cacheTags?(ref: string): readonly string[];
 }
 
 /**

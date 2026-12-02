@@ -157,7 +157,7 @@ The types come from `@nextlyhq/plugin-sdk/blocks`. Register the provider from yo
 `init`, through the page builder's `forms` service:
 
 ```ts
-import { definePlugin } from "@nextlyhq/plugin-sdk";
+import { definePlugin, entryIdTag } from "@nextlyhq/plugin-sdk";
 import type {
   FormProvider,
   FormProviderService,
@@ -185,6 +185,9 @@ const provider: FormProvider = {
           encoding: "urlencoded",
         }
       : { unavailable: "missing" },
+  // The cache tags a change to the form expires: here, the entry tag of the
+  // row it is stored in, which every write to that row expires.
+  cacheTags: ref => [entryIdTag("acme-forms", ref)],
   // One post, already trimmed to the fields `describe` gave.
   accept: async (_ref, post) =>
     post.answers.get("email")?.[0]
@@ -223,6 +226,24 @@ A form that is `closed` answers with the `-closed` outcome and a `missing` one w
 `-error`, and `accept` is not called. Otherwise `accept` gets the answers to the described
 fields and the visitor's request, for the provider's own limits and checks. The page
 builder's own spam trap and per-address limit have already run.
+
+### When a provider's form changes
+
+A page stores which form it places (the provider's `id` and the form's `ref`), never a copy
+of the form, and draws it from `describe` each time the page is rendered. A published page
+is cached, so it keeps the description too, under the tags `cacheTags` names for the form.
+A write that expires one of them refreshes every page that draws the form, its Layout's
+header and footer included, with no save of the pages:
+
+- A form stored as an entry of a collection names its entry tag, `entryIdTag(collection,
+  ref)` from `@nextlyhq/plugin-sdk`. Every write to that entry expires it: an edit, a
+  publish or unpublish, and a delete, which then draws the form as `missing`.
+- A form kept anywhere else names tags of the plugin's own (`ctx.cache.tag(part)`) and
+  expires them with `ctx.cache.expire(part)` when the form changes.
+
+`cacheTags` is asked on every render, before anything is read, so it answers from `ref`
+alone. A kept description also runs out after about a minute, for what changes a form with
+no write (a closing time passing); a provider without `cacheTags` relies on that alone.
 
 ### How a provider's form is drawn
 
