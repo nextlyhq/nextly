@@ -5,8 +5,10 @@
  * key or the network. Checked by `tsc --noEmit` (check-types).
  *
  * Each `@ts-expect-error` below has a control: the same access written
- * against a type that does have the member compiles, so the expected error is
- * the missing member's, not an unrelated one on the same line.
+ * against a type that does have the member compiles. A directive still
+ * accepts any error on its line, so each property it shows is also pinned by
+ * an assertion the checker evaluates: the role union, the context's and the
+ * reader's keys, and how many arguments each read takes.
  */
 import { expectTypeOf } from "vitest";
 
@@ -83,6 +85,12 @@ defineAITask({
   instructions: "x",
   resultGoesTo: "caller",
 });
+// Evaluated: the roles are exactly the five the site maps, and "telepathy"
+// is not one of them.
+expectTypeOf<AITaskDeclaration["role"]>().toEqualTypeOf<
+  "fast" | "writer" | "vision" | "embedding" | "image"
+>();
+expectTypeOf<"telepathy">().not.toExtend<AITaskDeclaration["role"]>();
 
 // The context: the content API, and nothing that reaches a model, a key or
 // the network.
@@ -131,3 +139,23 @@ void service.deleteEntry;
 void ctx.content.listEntries("posts", {}, { as: "system" });
 // @ts-expect-error A task's reader cannot delete.
 void ctx.content.deleteEntry;
+
+// Evaluated: no read takes a third argument, so none takes the service's
+// options. The service's own read does take `{ as: "system" }` third; the
+// task's reader does not.
+expectTypeOf<
+  Parameters<AITaskContentReader["listEntries"]>["length"]
+>().toEqualTypeOf<1 | 2>();
+expectTypeOf<
+  Parameters<AITaskContentReader["findEntryById"]>["length"]
+>().toEqualTypeOf<2>();
+expectTypeOf<
+  Parameters<AITaskContentReader["count"]>["length"]
+>().toEqualTypeOf<1 | 2>();
+type ReadAsSystem = [string, {}, { as: "system" }];
+expectTypeOf<ReadAsSystem>().toExtend<
+  Parameters<PluginCollectionService["listEntries"]>
+>();
+expectTypeOf<ReadAsSystem>().not.toExtend<
+  Parameters<AITaskContentReader["listEntries"]>
+>();

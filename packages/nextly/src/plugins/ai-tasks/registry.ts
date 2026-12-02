@@ -70,12 +70,20 @@ function isShape(value: unknown): boolean {
 }
 
 /**
- * Refuse a task a run could never complete: one with no output shape has
+ * Refuse a task a run could never complete: one with no input shape has
+ * nothing to check a caller's input against, one with no output shape has
  * nothing to check an answer against, and one with no known role has no
  * model the site could map it to.
  */
 function checkedTask(owner: string, task: AITaskDeclaration): void {
   const named = { plugin: owner, task: task.name };
+  if (!isShape(task.input)) {
+    throw resolutionError(
+      "ai-task-no-input",
+      `Plugin "${owner}" declares the AI task "${task.name}" with no input shape.`,
+      named
+    );
+  }
   if (!isShape(task.output)) {
     throw resolutionError(
       "ai-task-no-output",
@@ -97,7 +105,7 @@ function checkedTask(owner: string, task: AITaskDeclaration): void {
  * owner. A turned-off plugin's tasks are not read.
  *
  * @throws NextlyError (`PLUGIN_RESOLUTION_ERROR`) for one owner's two tasks of
- *   the same name, a task with no output shape, or one with no known role,
+ *   the same name, a task with no input or output shape, or one with no known role,
  *   naming the task and its owner.
  */
 export function collectAITasks(

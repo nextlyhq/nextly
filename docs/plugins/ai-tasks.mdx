@@ -7,7 +7,7 @@ description: Declare what an AI feature needs from a model, and where its result
 
 > **Alpha (`0.x`) — `@experimental`.** `defineAITask`, `contributes.aiTasks` and the `AITask*` types are new and may change as the first AI features use them.
 
-An AI task is a declaration: it says what a model is given, what its answer must look like, which kind of model it needs, and where the result goes. Your plugin never calls a model. The site's AI package does the calling, checks the answer against your output shape, records what the run used, and hands your task only the checked output. Nextly hands your task no provider, no API key and no network client: its one function gets the checked output and reads of content as the person the run acts as. That keeps model calls, and what they cost, in one place the site controls. It is not a sandbox: a plugin's code runs in the site's own process, with whatever that process can reach, so install only plugins you trust.
+An AI task is a declaration: it says what a model is given, what its answer must look like, which kind of model it needs, and where the result goes. Your plugin never calls a model. The site's AI package does the calling. Nextly checks the caller's input against your input shape before the model is asked, checks the answer against your output shape, records what the run used, and hands your task only the checked output. Nextly hands your task no provider, no API key and no network client: its one function gets the checked output and reads of content as the person the run acts as. That keeps model calls, and what they cost, in one place the site controls. It is not a sandbox: a plugin's code runs in the site's own process, with whatever that process can reach, so install only plugins you trust.
 
 A task does nothing until the site adds an AI package. Until then it stays registered, and the site's AI status lists it as not available.
 
@@ -65,9 +65,18 @@ export default definePlugin({
 Each start reads the tasks of the plugins that start. A start is refused, naming the task and its plugin, when:
 
 - your plugin declares two tasks with the same `name`;
+- a task has no `input` shape;
 - a task has no `output` shape;
 - a task's `role` is missing or isn't one of the five.
 
 A plugin turned off (`enabled: false`) or removed from the configuration takes its tasks with it: at the next start, and in development as soon as the configuration reloads, when its tasks stop being listed or run (turning it on again in the same session brings them back). A run naming one of them is refused as an unknown task.
+
+## When a task runs
+
+Every run is checked against your task's own shapes:
+
+- The caller's input is parsed with your `input` shape before the model is asked. Input that doesn't match is refused, and the model is never asked. The model is given the parsed input, so keys your shape doesn't declare never reach it, and your shape's defaults and transforms apply.
+- The model's answer is parsed with your `output` shape. An answer that doesn't match ends the run as failed. One that matches is handed on as parsed, without keys your shape doesn't declare.
+- A streamed run's input is checked the same way. Its text arrives in pieces, so it isn't checked against your `output` shape.
 
 Setting `NEXTLY_AI=off` where the site is deployed, or `ai: "off"` in its configuration, keeps your tasks registered but refuses every run.

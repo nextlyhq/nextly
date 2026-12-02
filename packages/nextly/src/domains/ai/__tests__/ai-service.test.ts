@@ -1401,6 +1401,33 @@ describe("a task's declared shapes, checked at the run", () => {
     expect(events.map(e => e.result)).toEqual(["succeeded"]);
   });
 
+  // A shape that strips an undeclared key and fills a default: the provider
+  // is handed what it parsed to, not what the caller sent.
+  const withDefault = {
+    "plugin-seo/summary": {
+      input: z.object({ text: z.string(), tone: z.string().default("plain") }),
+      output: z.object({ alt: z.string() }),
+    },
+  };
+  const sent = { text: "x", secret: "not for the model" };
+  const parsedInput = { text: "x", tone: "plain" };
+
+  it("hands the provider the parsed input on a run, not the caller's", async () => {
+    const provider = stubProvider();
+    const { service } = setup({ provider, shapes: withDefault });
+    await service.run(person(), summary(sent));
+    expect(provider.asked.map(request => request.input)).toEqual([parsedInput]);
+  });
+
+  it("hands the provider the parsed input on a stream, not the caller's", async () => {
+    const provider = stubProvider();
+    const { service } = setup({ provider, shapes: withDefault });
+    for await (const _chunk of await service.stream(person(), summary(sent))) {
+      // Read to the end, so the stream settles.
+    }
+    expect(provider.asked.map(request => request.input)).toEqual([parsedInput]);
+  });
+
   it("leaves a task with no declared shapes to the contract's own checks", async () => {
     const provider = stubProvider();
     const { service } = setup({ provider });

@@ -231,6 +231,7 @@ import { env } from "../lib/env";
 import type { RateLimitStore } from "../middleware/rate-limit";
 import { maskingServiceLogger } from "../observability/mask-emails";
 import {
+  collectAITasks,
   forgetAITaskRegistry,
   recordStartedAITasks,
 } from "../plugins/ai-tasks/registry";
@@ -1967,6 +1968,13 @@ function validateBootContributions(
     // A proxy handler with no name or no `handle` fails the boot here too.
     proxy: collectProxyHandlers(transformedPlugins),
   };
+
+  // Fail fast on an AI task no run could complete (a name taken twice in one
+  // plugin, no input or output shape, no known role), for the same reason:
+  // the check is pure, and a start it refuses must not have changed the
+  // database. Validation only; the tasks are recorded once the plugins that
+  // start are known (`recordStartedAITasks`).
+  collectAITasks(transformedPlugins);
 
   registerPluginFieldTypes(transformedPlugins);
 

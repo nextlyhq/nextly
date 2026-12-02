@@ -7,15 +7,17 @@
  * - two plugins may each declare `alt-text`: the site starts, the status
  *   lists two tasks, and a run of one is told to the usage listeners under
  *   its own owner, the other task left unrun;
- * - one owner's two tasks of one name, a task with no output shape and one
- *   with no model role each stop the start, naming the task and its owner;
+ * - one owner's two tasks of one name, a task with no input or output shape
+ *   and one with no model role each stop the start, naming the task and its
+ *   owner;
  * - a plugin's task stays listed on a site with no AI package, and is
  *   available on the next start with a provider;
  * - a turned-off plugin's tasks are not listed, and a run naming one is
  *   refused as an unknown task;
  * - a run is checked against the task's own shapes: input that doesn't
- *   match is refused before the provider is asked, and a provider answer
- *   that doesn't match the output shape ends the run as failed;
+ *   match is refused before the provider is asked, the provider is handed
+ *   the parsed input, and a provider answer that doesn't match the output
+ *   shape ends the run as failed;
  * - with `NEXTLY_AI=off`, a plugin's task is listed and its run refused as
  *   turned off.
  *
@@ -229,6 +231,18 @@ export function describeAITasksBoot(dialect: TestDialect): void {
         });
       }, 240_000);
 
+      it("refuses to start for a task with no input shape, naming it and its plugin", async () => {
+        expect(
+          await startRefusal(dialect, [
+            taskPlugin("@test/seo", [task({ input: undefined as never })]),
+          ])
+        ).toMatchObject({
+          reason: "ai-task-no-input",
+          plugin: "@test/seo",
+          task: "alt-text",
+        });
+      }, 240_000);
+
       it("refuses to start for a task with no output shape, naming it and its plugin", async () => {
         expect(
           await startRefusal(dialect, [
@@ -334,10 +348,15 @@ export function describeAITasksBoot(dialect: TestDialect): void {
               site.nextly.ai.run({
                 ...trusted,
                 task: { owner: "@test/seo", name: "alt-text" },
-                input: { image: "m1" },
+                input: { image: "m1", note: "not declared" },
               })
             );
             expect(badOutput.code).toBe("EXTERNAL_SERVICE_ERROR");
+            // The provider was handed the input as the task's shape parsed
+            // it: the key the shape doesn't declare never reached it.
+            expect(ai.asked.map(request => request.input)).toEqual([
+              { image: "m1" },
+            ]);
           } finally {
             stop();
           }

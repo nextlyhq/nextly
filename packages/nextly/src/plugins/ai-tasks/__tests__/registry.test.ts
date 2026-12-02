@@ -133,6 +133,20 @@ describe("a start refuses", () => {
     });
   });
 
+  it("a task with no input shape, naming it and its owner", () => {
+    expect(
+      refusalOf(() =>
+        collectAITasks([
+          plugin("@test/seo", [task({ input: undefined as never })]),
+        ])
+      )
+    ).toMatchObject({
+      reason: "ai-task-no-input",
+      plugin: "@test/seo",
+      task: "alt-text",
+    });
+  });
+
   it("a task with no output shape, naming it and its owner", () => {
     expect(
       refusalOf(() =>

@@ -315,15 +315,32 @@ function fixedArgs(args: AIRunArgs): AIRunArgs {
   return { ...args, target };
 }
 
-/** What the provider is handed for one admitted task run. */
+/**
+ * An admitted run: its provider, its task, the task's declared shapes (read
+ * once, so the answer is checked against the shapes the input was), and the
+ * input the provider is handed, parsed by the task's input shape when it
+ * declares one.
+ */
+interface AdmittedTask {
+  provider: AIProvider;
+  task: AITaskRef;
+  shapes: AITaskShapes | undefined;
+  input: unknown;
+}
+
+/**
+ * What the provider is handed for one admitted task run. The input is the
+ * admitted one, not the caller's: what the task's shape strips, defaults or
+ * transforms is what the provider sees.
+ */
 function providerRequest(
   caller: AICaller,
   args: AIRunArgs,
-  task: AITaskRef
+  admitted: AdmittedTask
 ): AIProviderRunRequest {
   return {
-    task,
-    input: args.input,
+    task: admitted.task,
+    input: admitted.input,
     target: args.target ?? null,
     personId: caller?.userId ?? null,
     agent: args.agent ?? null,
@@ -462,7 +479,7 @@ export function createAIService(deps: AIServiceDeps): AIService {
     caller: AICaller,
     args: AIRunArgs,
     admission: Admission
-  ): Promise<{ provider: AIProvider; task: AITaskRef }> {
+  ): Promise<AdmittedTask> {
     const provider = admittedProvider(admission);
     const task = findTask(args.task);
     await requirePermission(caller, "use", provider);
@@ -477,22 +494,25 @@ export function createAIService(deps: AIServiceDeps): AIService {
       throw noModelError(task);
     }
     // The caller's input, checked against the task's own shape before the
-    // provider is asked: a run the task can't take is refused, not sent.
+    // provider is asked: a run the task can't take is refused, not sent. The
+    // parsed value is what the provider gets, so a key the shape doesn't
+    // declare never reaches the model.
     const shapes = deps.declaration?.(task);
-    if (shapes !== undefined) {
-      const parsed = shapes.input.safeParse(args.input);
-      if (!parsed.success) {
-        throw NextlyError.invalidInput({
-          message: `The input doesn't match what the AI task "${task.owner}/${task.name}" takes.`,
-          logContext: {
-            reason: "ai-task-input",
-            task: { owner: task.owner, name: task.name },
-            paths: parsed.error.issues.map(issue => issue.path.join(".")),
-          },
-        });
-      }
+    if (shapes === undefined) {
+      return { provider, task, shapes, input: args.input };
     }
-    return { provider, task };
+    const parsed = shapes.input.safeParse(args.input);
+    if (!parsed.success) {
+      throw NextlyError.invalidInput({
+        message: `The input doesn't match what the AI task "${task.owner}/${task.name}" takes.`,
+        logContext: {
+          reason: "ai-task-input",
+          task: { owner: task.owner, name: task.name },
+          paths: parsed.error.issues.map(issue => issue.path.join(".")),
+        },
+      });
+    }
+    return { provider, task, shapes, input: parsed.data };
   }
 
   /** The one usage event for a run that ended. */
@@ -768,15 +788,15 @@ export function createAIService(deps: AIServiceDeps): AIService {
         args.task,
         args.agent,
         admission => admitTask(caller, args, admission),
-        async ({ provider, task }) => {
+        async admitted => {
           const outcome = readAnswer(
             runOutcomeSchema,
-            await provider.run(providerRequest(caller, args, task))
+            await admitted.provider.run(providerRequest(caller, args, admitted))
           );
           // The provider's output, checked against the task's own output
           // shape: an answer that doesn't match is one core can't read, and
           // the run ends as failed rather than handing it back.
-          const shapes = deps.declaration?.(task);
+          const { shapes } = admitted;
           if (shapes === undefined) return outcome;
           return {
             ...outcome,
@@ -789,7 +809,7 @@ export function createAIService(deps: AIServiceDeps): AIService {
     async stream(caller, given) {
       const args = fixedArgs(given);
       const admission: Admission = { providerFailed: false };
-      let admitted: { provider: AIProvider; task: AITaskRef };
+      let admitted: AdmittedTask;
       try {
         admitted = await admitTask(caller, args, admission);
       } catch (error) {
@@ -809,7 +829,7 @@ export function createAIService(deps: AIServiceDeps): AIService {
         // the run as failed rather than throwing with no event.
         const stream = readStream(
           await admitted.provider.stream(
-            providerRequest(caller, args, admitted.task)
+            providerRequest(caller, args, admitted)
           )
         );
         return streamed(caller, args, stream);
