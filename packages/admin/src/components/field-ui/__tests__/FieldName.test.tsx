@@ -89,7 +89,7 @@ function Panel({
       fieldId={field.id}
       savedFieldIds={new Set(SAVED.map(f => f.id))}
       readOnly={false}
-      docked
+      opensAs="docked"
       savedFields={SAVED}
       lifecycleEnabled={drafts}
       onFieldChange={setField}
@@ -241,7 +241,7 @@ describe("a name typed in the settings panel", () => {
         fieldId="f-child"
         savedFieldIds={new Set(["f-box", "f-child"])}
         readOnly={false}
-        docked
+        opensAs="docked"
         savedFields={[box("box")]}
         lifecycleEnabled={false}
         onFieldChange={() => {}}

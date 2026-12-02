@@ -13,7 +13,15 @@ import { TooltipProvider } from "@nextlyhq/ui";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 import type { AnyFormField } from "../../../../types";
 import { FormBuilderView } from "../../../FormBuilderView";
@@ -28,6 +36,22 @@ beforeAll(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+});
+
+// A desktop window, where the editor docks the field's settings beside the
+// list, as these tests read them. Where the settings open at each width is
+// pinned in field-inspector.test.tsx.
+beforeEach(() => {
+  vi.stubGlobal(
+    "matchMedia",
+    (query: string) =>
+      ({
+        matches: query.includes("min-width"),
+        media: query,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+      }) as unknown as MediaQueryList
+  );
 });
 
 const LOCATION: AnyFormField = {

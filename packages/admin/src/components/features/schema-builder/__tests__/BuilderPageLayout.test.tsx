@@ -507,14 +507,20 @@ describe("BuilderPageLayout", () => {
     });
 
     it("closes when asked", async () => {
-      const user = userEvent.setup();
-      const { onActiveChange } = renderLayout({
-        active: { kind: "edit", fieldId: "u1" },
-      });
-      await user.click(
-        screen.getByRole("button", { name: "Close field settings" })
-      );
-      expect(onActiveChange).toHaveBeenCalledWith({ kind: "none" });
+      // Docked, where the panel's own ✕ closes it.
+      const restore = asWideScreen();
+      try {
+        const user = userEvent.setup();
+        const { onActiveChange } = renderLayout({
+          active: { kind: "edit", fieldId: "u1" },
+        });
+        await user.click(
+          screen.getByRole("button", { name: "Close field settings" })
+        );
+        expect(onActiveChange).toHaveBeenCalledWith({ kind: "none" });
+      } finally {
+        restore();
+      }
     });
   });
 

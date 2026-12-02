@@ -1,3 +1,5 @@
+// @vitest-environment jsdom
+
 /**
  * Where the form editor's field settings open: docked at the window's edge on
  * a wide window with room for the list beside them, over the list on a
