@@ -105,18 +105,25 @@ describe("a check that fails", () => {
     );
   });
 
-  it("names each of S3's variables not set, in the order S3 reads them", async () => {
+  it("names no variable for S3, whose keys each project names itself, and never a value", async () => {
     const outcome = await checkStorage(refusingWrite("s3"), {
       S3_BUCKET: "media",
       AWS_ACCESS_KEY_ID: SECRET,
     });
-    expect(outcome).toEqual({
-      ok: false,
-      stage: "write",
-      missing: ["S3_REGION", "AWS_SECRET_ACCESS_KEY"],
-    });
+    expect(outcome).toEqual({ ok: false, stage: "write", missing: [] });
     expect(JSON.stringify(outcome)).not.toContain(SECRET);
     expect(JSON.stringify(outcome)).not.toContain("media");
+  });
+
+  it("names no variable when the write got past the key and the read or delete failed", async () => {
+    // The token is unset, yet the storage took the write: the key is not what failed.
+    const bucket = new Bucket("vercel-blob");
+    bucket.read = async () => Buffer.from("something else");
+    expect(await checkStorage(bucket, {})).toEqual({
+      ok: false,
+      stage: "read",
+      missing: [],
+    });
   });
 
   it("names no variable where every one is set, and says where it stopped", async () => {
@@ -150,6 +157,36 @@ describe("a check that fails", () => {
   it("names nothing for a plugin's own storage, whose variables it does not know", () => {
     expect(missingKeyVariables("r2-direct", {})).toEqual([]);
   });
+});
+
+describe("where and how long the check writes", () => {
+  it("writes under the folder the media collection keeps its files in, as an upload does", async () => {
+    const bucket = new Bucket("s3");
+    const upload = vi.spyOn(bucket, "upload");
+    expect(await checkStorage(bucket, {}, { folder: "site-a/" })).toEqual({
+      ok: true,
+    });
+    expect(upload.mock.calls[0]?.[1].folder).toBe("site-a/");
+  });
+
+  it.each(["upload", "delete", "exists"] as const)(
+    "gives up on a storage whose %s does not answer within the deadline",
+    async call => {
+      const bucket = new Bucket("vercel-blob");
+      const hung = () => new Promise<never>(() => undefined);
+      (bucket as unknown as Record<string, unknown>)[call] = hung;
+      const outcome = await checkStorage(
+        bucket,
+        { BLOB_READ_WRITE_TOKEN: "t" },
+        { deadlineMs: 20 }
+      );
+      expect(outcome).toEqual({
+        ok: false,
+        stage: call === "upload" ? "write" : "delete",
+        missing: [],
+      });
+    }
+  );
 });
 
 describe("what the check reads and records", () => {

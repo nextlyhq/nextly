@@ -537,7 +537,7 @@ describe.each(getConfiguredTestDialects())(
       expect([...(await readSetupState(other)).skipped]).toEqual([]);
     });
 
-    it("ticks Set up email once a provider is on and its test send was accepted, naming why a plugin needs it", async () => {
+    it("ticks Set up email once the provider that sends, the default, had its test send accepted, naming why a plugin needs it", async () => {
       const h = await boot(dialect, [mailer]);
       const service = h.t.getService(
         "emailProviderService"
@@ -564,8 +564,12 @@ describe.each(getConfiguredTestDialects())(
       });
       expect((await stepsFor(h.owner)).byKind.email?.status).toBe("open");
 
-      // Turned on: done.
+      // Turned on, but not the provider that sends: still open.
       await service.updateProvider(provider.id, { isActive: true });
+      expect((await stepsFor(h.owner)).byKind.email?.status).toBe("open");
+
+      // Made the default, the provider that sends: done.
+      await service.setDefault(provider.id);
       expect((await stepsFor(h.owner)).byKind.email).toEqual({
         kind: "email",
         status: "done",

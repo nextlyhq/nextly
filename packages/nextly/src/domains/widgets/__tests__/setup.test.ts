@@ -61,6 +61,13 @@ vi.mock("../../email/delivery-record", async importOriginal => ({
 }));
 // The site's plugins, as the booted instance registered them: none unless a case says.
 const configured = services.config;
+// Whether the reader holds super-admin: the email and storage steps are only theirs to finish.
+const { superAdmin } = vi.hoisted(() => ({
+  superAdmin: vi.fn<(userId: string) => Promise<boolean>>(),
+}));
+vi.mock("../../../services/lib/permissions", () => ({
+  isSuperAdminOrRefuse: (userId: string) => superAdmin(userId),
+}));
 // The storage images go to: the project's folder unless a case says.
 const { storage } = vi.hoisted(() => ({
   storage: { type: "local", name: undefined as string | undefined },
@@ -166,6 +173,7 @@ beforeEach(() => {
   configured.plugins = [];
   storage.type = "local";
   storage.name = undefined;
+  superAdmin.mockResolvedValue(true);
   vi.unstubAllEnvs();
   vi.stubEnv("VERCEL", "");
 });
@@ -558,6 +566,62 @@ describe("setting up email", () => {
       kind: "email",
       status: "open",
     });
+  });
+
+  it("ignores a reason that is not text, as a plugin written in JavaScript may give, rather than failing the card", async () => {
+    configured.plugins = [
+      { name: "odd", sendsEmail: { reason: 42 } },
+      { name: "forms", sendsEmail: { reason: "your forms need it" } },
+    ];
+    const { answer, byKind } = await stepsFor({});
+    expect(answer.known).toBe(true);
+    expect(byKind.email).toEqual({
+      kind: "email",
+      status: "open",
+      neededBy: ["your forms need it"],
+    });
+  });
+
+  it("leaves out a plugin that is turned off, says each reason once, and keeps a reason short", async () => {
+    configured.plugins = [
+      { name: "off", enabled: false, sendsEmail: { reason: "off needs it" } },
+      { name: "forms", sendsEmail: { reason: "your forms need it" } },
+      { name: "forms-2", sendsEmail: { reason: " your forms need it " } },
+      { name: "long", sendsEmail: { reason: "x".repeat(200) } },
+    ];
+    const reasons = (await stepsFor({})).byKind.email?.neededBy ?? [];
+    expect(reasons[0]).toBe("your forms need it");
+    expect(reasons).toHaveLength(2);
+    expect(reasons[1]).toHaveLength(80);
+    expect(reasons[1]?.endsWith("…")).toBe(true);
+  });
+
+  it("is offered only to a super-admin, who alone can finish or skip it", async () => {
+    storage.type = "s3";
+    superAdmin.mockResolvedValue(false);
+    const { answer, byKind } = await stepsFor({});
+    expect(answer.known).toBe(true);
+    expect(byKind).not.toHaveProperty("email");
+    expect(byKind).not.toHaveProperty("storage");
+    // The must-differ half: the same site, read by a super-admin.
+    superAdmin.mockResolvedValue(true);
+    const owner = (await stepsFor({})).byKind;
+    expect(owner).toHaveProperty("email");
+    expect(owner).toHaveProperty("storage");
+  });
+
+  it("is offered to no API key, whoever made it", async () => {
+    storage.type = "s3";
+    const answer = await setupSteps({
+      ...probeOf({}),
+      caller: {
+        user: { id: "u1", roles: ["admin"] },
+        authenticatedScope: { actorType: "apiKey", permissions: [] },
+      },
+    } as ConditionProbe);
+    const kinds = answer.known ? answer.steps.map(step => step.kind) : [];
+    expect(kinds).not.toContain("email");
+    expect(kinds).not.toContain("storage");
   });
 
   it("makes the whole answer not known when the email records could not be read", async () => {

@@ -57,12 +57,12 @@ expectTypeOf<CheckPluginPackageDeclarationOptions["databases"]>().toEqualTypeOf<
   readonly PluginDatabaseKind[] | undefined
 >();
 
-// A read declaration is the declaration type, and format 1 is the format.
+// A read declaration is the declaration type, in format 1 or 2, and 2 is the newest format.
 expectTypeOf<
   Extract<PluginPackageDeclarationReading, { kind: "declared" }>["declaration"]
 >().toEqualTypeOf<PluginPackageDeclaration>();
-expectTypeOf<PluginPackageDeclaration["format"]>().toEqualTypeOf<1>();
-expectTypeOf(PLUGIN_PACKAGE_DECLARATION_FORMAT).toEqualTypeOf<1>();
+expectTypeOf<PluginPackageDeclaration["format"]>().toEqualTypeOf<1 | 2>();
+expectTypeOf(PLUGIN_PACKAGE_DECLARATION_FORMAT).toEqualTypeOf<2>();
 expectTypeOf<PluginPackageDeclaration["core"]>().toEqualTypeOf<string>();
 expectTypeOf<PluginPackageDeclaration["plugin"]>().toEqualTypeOf<
   PluginPackageRegistration | undefined

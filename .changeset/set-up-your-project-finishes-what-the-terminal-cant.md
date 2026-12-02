@@ -32,11 +32,11 @@
 
 "Set up your project" now walks a new site through six first steps, then the content steps where they apply: "Create your admin account" (done), "Set up email", "Check image storage", "Add sample content", "Pick a style" and "Invite your team", followed by "Create a collection", "Add your first entry" and "Fill in your Singles". Each step is still ticked from the site's data.
 
-- **Set up email** is ticked once an email provider is on and a test send from Settings › Email was accepted. Its hint says why an installed plugin needs email, in that plugin's own words.
+- **Set up email** is ticked once the default email provider, the one that sends, had a test send from Settings › Email accepted. Its hint says why an installed plugin needs email, in that plugin's own words.
 - **Check image storage** shows where images go to storage that needs keys, or where the site runs on Vercel with images in the project folder. "Check" writes one small file, reads it back and deletes it. A failure names the variable that isn't set, never its value. On Vercel with the project folder, it warns that those images are lost on every deploy.
 - **Pick a style** shows "Later" until the style presets exist, and isn't counted.
 - **Every step but the account can be skipped and restored**, per person. A skipped step leaves the total, which now reads "N of M done · K skipped". "You're all set" says how many were done and skipped, keeps each skipped step below it with Restore, and restoring one brings the card back.
-- **Existing sites:** a card that already said "You're all set" stays retired. A card still showing gains the new steps and keeps its skips and sample-content state.
+- **Existing sites:** a card that already said "You're all set" stays retired. A card still showing gains the new steps and keeps its skips and sample-content state. Sample content someone declined with the old "No thanks" stays declined for the whole site and reads as done; Skip is now per person and can be restored.
 
 Plugins can now say they send email. `definePlugin` takes an optional `sendsEmail: { reason }` (experimental). The package declaration gains `sendsEmail` in a new declaration format, 2, and the declaration check compares the two. A format 1 declaration is read as before.
 

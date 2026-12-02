@@ -59,6 +59,7 @@ const storage = vi.hoisted(() => ({
 vi.mock("../storage/storage", () => ({
   getMediaStorage: () => ({
     getAdapterForCollection: () => ({ getType: () => storage.type }),
+    getCollectionConfig: () => ({ prefix: "site-a/" }),
   }),
 }));
 vi.mock("../storage/setup-check", async importOriginal => ({
@@ -180,6 +181,12 @@ describe("the image storage check", () => {
       storage: "vercel-blob",
       at: expect.any(String),
     });
+    // Under the media collection's own folder, as its uploads are.
+    expect(storage.check).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      { folder: "site-a/" }
+    );
   });
 
   it("answers a failure with the stage and the variables not set, and records nothing", async () => {

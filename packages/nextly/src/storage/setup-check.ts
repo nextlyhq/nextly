@@ -18,6 +18,7 @@ import { randomUUID } from "node:crypto";
 
 import { getNextlyLogger } from "../observability/logger";
 
+import { withDeadline } from "./fetch-stored-bytes";
 import { readStoredMediaBytes } from "./read-stored-media";
 import type { IStorageAdapter } from "./types";
 
@@ -31,15 +32,17 @@ export interface StorageCheckRecord {
 }
 
 /**
- * The variables each built-in storage reads its keys from, as the project's
- * `.env` names them. A plugin's own storage names none: its failure is said
- * without them.
+ * The variable each storage reads its key from by default, whatever the
+ * project's config: Vercel Blob's and UploadThing's own SDKs read these names
+ * when the project passes no key. S3 has none: its keys are named by the
+ * project (`AWS_REGION`, `R2_*`, `MINIO_*` and others), so a failure there
+ * names no variable rather than one the site may not use. A plugin's own
+ * storage names none either.
  */
 export const STORAGE_KEY_VARIABLES: Readonly<
   Record<string, readonly string[]>
 > = {
   "vercel-blob": ["BLOB_READ_WRITE_TOKEN"],
-  s3: ["S3_BUCKET", "S3_REGION", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"],
   uploadthing: ["UPLOADTHING_TOKEN"],
 };
 
@@ -63,8 +66,10 @@ export function storageInUse(adapter: IStorageAdapter): StorageInUse {
 export type StorageCheckStage = "write" | "read" | "delete";
 
 /**
- * A check's outcome. A failure names the stage it stopped at and the
- * variables the storage reads that are not set, by name only.
+ * A check's outcome. A failure names the stage it stopped at and, for a write
+ * that failed, the variables the storage reads its key from that are not set,
+ * by name only: a read or a delete that fails got past the key, so naming a
+ * variable then would send someone to change the wrong one.
  */
 export type StorageCheckOutcome =
   | { ok: true }
@@ -72,6 +77,17 @@ export type StorageCheckOutcome =
 
 /** At most this much is read back: the file is a line of text. */
 const MAX_READ_BYTES = 1024;
+
+/** How long each call to the storage may take before the check gives up on it. */
+const CALL_DEADLINE_MS = 10_000;
+
+/** Where the check writes, and how long it waits on each call. */
+export interface StorageCheckOptions {
+  /** The folder the media collection keeps its files in (its `prefix`), as an upload writes to. */
+  folder?: string;
+  /** How long each call may take; ten seconds unless a test says. */
+  deadlineMs?: number;
+}
 
 /** The variables `type` reads that `env` does not set, in the order the storage reads them. */
 export function missingKeyVariables(
@@ -98,15 +114,20 @@ function logFailure(
 }
 
 /**
- * Writes one small file through `adapter`, reads it back and deletes it.
- * Succeeds only when the bytes read back are the ones written and the file
- * is gone afterwards. The file is deleted whatever the read found.
+ * Writes one small file through `adapter`, under the media collection's own
+ * folder as an upload is, reads it back and deletes it. Succeeds only when the
+ * bytes read back are the ones written and the file is gone afterwards. The
+ * file is deleted whatever the read found. Each call is given up on after a
+ * deadline, so a storage that hangs fails the check rather than holding it.
  */
 export async function checkStorage(
   adapter: IStorageAdapter,
-  env: Readonly<Record<string, string | undefined>> = process.env
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  { folder, deadlineMs = CALL_DEADLINE_MS }: StorageCheckOptions = {}
 ): Promise<StorageCheckOutcome> {
   const storage = storageInUse(adapter);
+  const bounded = <T>(work: Promise<T>): Promise<T> =>
+    withDeadline(work, AbortSignal.timeout(deadlineMs));
   const failed = (
     stage: StorageCheckStage,
     error: unknown
@@ -115,7 +136,7 @@ export async function checkStorage(
     return {
       ok: false,
       stage,
-      missing: missingKeyVariables(storage.type, env),
+      missing: stage === "write" ? missingKeyVariables(storage.type, env) : [],
     };
   };
 
@@ -125,17 +146,22 @@ export async function checkStorage(
   );
   let path: string;
   try {
-    ({ path } = await adapter.upload(body, {
-      filename: `nextly-storage-check-${id}.txt`,
-      mimeType: "text/plain",
-    }));
+    ({ path } = await bounded(
+      adapter.upload(body, {
+        filename: `nextly-storage-check-${id}.txt`,
+        mimeType: "text/plain",
+        ...(folder === undefined ? {} : { folder }),
+      })
+    ));
   } catch (error) {
     return failed("write", error);
   }
 
   let readError: unknown;
   try {
-    const read = await readStoredMediaBytes(adapter, path, MAX_READ_BYTES);
+    const read = await bounded(
+      readStoredMediaBytes(adapter, path, MAX_READ_BYTES)
+    );
     if (read === null || !read.equals(body)) {
       readError = new Error(
         read === null
@@ -149,8 +175,8 @@ export async function checkStorage(
 
   let deleteError: unknown;
   try {
-    await adapter.delete(path);
-    if (await adapter.exists(path)) {
+    await bounded(adapter.delete(path));
+    if (await bounded(adapter.exists(path))) {
       deleteError = new Error("the file is still there after it was deleted");
     }
   } catch (error) {

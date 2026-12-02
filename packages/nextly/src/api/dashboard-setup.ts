@@ -154,7 +154,8 @@ const setupChange = z
  * check there, and a write into the project's own folder proves nothing.
  */
 async function checkImageStorage(now: Date): Promise<StorageCheckOutcome> {
-  const adapter = getMediaStorage().getAdapterForCollection("media");
+  const media = getMediaStorage();
+  const adapter = media.getAdapterForCollection("media");
   const { type } = storageInUse(adapter);
   if (type === "local") {
     throw NextlyError.conflict({
@@ -163,7 +164,14 @@ async function checkImageStorage(now: Date): Promise<StorageCheckOutcome> {
         "Images are kept in the project folder, which has nothing to check.",
     });
   }
-  const outcome = await checkStorage(adapter);
+  // Under the media collection's own folder, as an upload is written, so a
+  // storage whose keys reach only that folder passes as its uploads do.
+  const folder = media.getCollectionConfig("media")?.prefix;
+  const outcome = await checkStorage(
+    adapter,
+    process.env,
+    folder === undefined ? {} : { folder }
+  );
   if (outcome.ok) {
     await recordStorageCheck(getService("metaService"), type, now);
   }

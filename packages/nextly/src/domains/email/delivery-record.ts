@@ -600,35 +600,72 @@ export function templateVersionColumns(
 type DeliveryLogReader = Pick<DrizzleAdapter, "select">;
 
 /**
- * Whether a provider that is on has had a test send accepted: what "Set up
+ * The provider whose accepted test send "Set up email" is done by: the one
+ * that sends, which is the default. A provider can be on without being the
+ * default, and then sends nothing. The one place this rule is written: to
+ * count any provider that is on, drop the `isDefault` line.
+ */
+const SENDING_PROVIDER = [
+  { column: "isActive", op: "=", value: true },
+  { column: "isDefault", op: "=", value: true },
+] as const;
+
+/** At most this many of a provider's rows are read from each end of its log. */
+const TEST_SEND_WINDOW = 50;
+
+/** The columns that tell a provider's test send from every other row. */
+interface DeliveryShape {
+  status: string;
+  templateSlug: string | null;
+  templateOwner: string | null;
+  providerOrigin: string | null;
+}
+
+/**
+ * Whether a row is a provider's test send that was accepted. A test send is
+ * the only row the log holds with a stored provider and nothing else said of
+ * its origin: no template, no template version, no provider origin. Every
+ * other send names its provider's origin and its template version (`none` for
+ * a send without a template), so neither a template's test nor a site's own
+ * send is taken for one.
+ */
+function acceptedTestSend(row: DeliveryShape): boolean {
+  return (
+    row.status === "sent" &&
+    row.templateSlug === null &&
+    row.templateOwner === null &&
+    row.providerOrigin === null
+  );
+}
+
+/**
+ * Whether the provider that sends has had a test send accepted: what "Set up
  * email" is done by.
  *
- * A provider's test send is the only row the log holds with a stored provider
- * and nothing else said of its origin: no template, no template version, no
- * provider origin. Every other send names its provider's origin and its
- * template version (`none` for a send without a template), so neither a
- * template's test nor a site's own send is taken for one.
+ * Read in two bounded windows of the provider's own rows, through its
+ * `(provider_id, created_at)` index: its first rows, where the guided setup's
+ * test lands (a new provider is saved off, tested, and only then turned on),
+ * and its latest, where a test sent again later lands. So a busy site's log
+ * is never scanned while the dashboard waits, at the cost of missing a test
+ * sent between thousands of other sends, which a new test send finds again.
  */
 export async function providerTestAccepted(
   db: DeliveryLogReader
 ): Promise<boolean> {
-  const active = await db.select<{ id: string }>("email_providers", {
+  const sending = await db.select<{ id: string }>("email_providers", {
     columns: ["id"],
-    where: { and: [{ column: "isActive", op: "=", value: true }] },
+    where: { and: [...SENDING_PROVIDER] },
   });
-  if (active.length === 0) return false;
-  const accepted = await db.select<{ id: string }>("email_deliveries", {
-    columns: ["id"],
-    where: {
-      and: [
-        { column: "status", op: "=", value: "sent" },
-        { column: "providerId", op: "IN", value: active.map(row => row.id) },
-        { column: "templateSlug", op: "IS NULL" },
-        { column: "templateOwner", op: "IS NULL" },
-        { column: "providerOrigin", op: "IS NULL" },
-      ],
-    },
-    limit: 1,
-  });
-  return accepted.length > 0;
+  for (const { id } of sending) {
+    for (const direction of ["asc", "desc"] as const) {
+      const rows = await db.select<DeliveryShape>("email_deliveries", {
+        columns: ["status", "templateSlug", "templateOwner", "providerOrigin"],
+        where: { and: [{ column: "providerId", op: "=", value: id }] },
+        orderBy: [{ column: "createdAt", direction }],
+        limit: TEST_SEND_WINDOW,
+      });
+      if (rows.some(acceptedTestSend)) return true;
+    }
+  }
+  return false;
 }

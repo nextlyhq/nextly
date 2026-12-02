@@ -21,6 +21,8 @@ import { callerMayPerform } from "../../auth/access/route-gate-adapters";
 import { authorizationGroups } from "../../auth/entity-read-access";
 import type { SampleContentState } from "../../database/seeders/sample-content";
 import { getService } from "../../di";
+import type { ReadCaller } from "../../services/dashboard/readable-resources";
+import { isSuperAdminOrRefuse } from "../../services/lib/permissions";
 import { isBuilderEnabled } from "../../shared/builder-access";
 import {
   lastCheckedStorage,
@@ -118,26 +120,59 @@ function accountStep(): StepAnswer {
   return { kind: "account", status: "done" };
 }
 
+/** At most this many characters of one plugin's reason reach the hint. */
+const MAX_REASON_LENGTH = 80;
+
+/** A reason as the hint says it: trimmed, and cut short with "…" past the limit. */
+function shortReason(reason: string): string {
+  const trimmed = reason.trim();
+  return trimmed.length <= MAX_REASON_LENGTH
+    ? trimmed
+    : `${trimmed.slice(0, MAX_REASON_LENGTH - 1).trimEnd()}…`;
+}
+
 /**
  * The reason each installed plugin that says it sends email gives, in the
  * plugins' order, as the booted instance registered them: the plugin's own
- * words, so core names no plugin.
+ * words, so core names no plugin. A plugin turned off says nothing, each
+ * reason is said once, and one that is not text (a plugin written in
+ * JavaScript is not held to its types) is passed over, never thrown on.
  */
 function emailReasons(): string[] {
   const reasons: string[] = [];
   for (const plugin of getService("config").plugins ?? []) {
-    const reason = plugin.sendsEmail?.reason?.trim();
-    if (reason) reasons.push(reason);
+    if (plugin.enabled === false) continue;
+    const reason: unknown = plugin.sendsEmail?.reason;
+    if (typeof reason !== "string" || reason.trim() === "") continue;
+    const said = shortReason(reason);
+    if (!reasons.includes(said)) reasons.push(said);
   }
   return reasons;
 }
 
 /**
+ * Whether this reader can finish the site's own setup, email and image
+ * storage: a person who holds super-admin, as Settings › Email, the storage
+ * check and every skip are theirs alone. An API key never is, and a role read
+ * that fails refuses, so the steps are left out rather than offered on a guess.
+ */
+async function finishesSiteSetup(caller: ReadCaller): Promise<boolean> {
+  if (caller.authenticatedScope?.actorType === "apiKey") return false;
+  return isSuperAdminOrRefuse(caller.user.id);
+}
+
+/**
  * "Set up email": done once a provider is on and a test send from it was
  * accepted, read from the email domain's own record of the send. Its hint
- * carries why installed plugins need it.
+ * carries why installed plugins need it. Offered only to a reader who can
+ * finish the site's setup (`siteSetup`).
  */
-async function emailStep(signal: AbortSignal): Promise<StepAnswer> {
+async function emailStep(
+  siteSetup: Promise<boolean>,
+  signal: AbortSignal
+): Promise<StepAnswer> {
+  if (!(await siteSetup)) return undefined;
+  signal.throwIfAborted();
   const accepted = await providerTestAccepted(getService("adapter"));
   signal.throwIfAborted();
   const neededBy = emailReasons();
@@ -194,8 +229,16 @@ function runsOnVercel(): boolean {
   return vercel !== undefined && vercel !== "" && vercel !== "0";
 }
 
-/** "Check image storage", read from the media storage, the host and the site's record. */
-async function storageStep(signal: AbortSignal): Promise<StepAnswer> {
+/**
+ * "Check image storage", read from the media storage, the host and the site's
+ * record. Offered only to a reader who can finish the site's setup (`siteSetup`).
+ */
+async function storageStep(
+  siteSetup: Promise<boolean>,
+  signal: AbortSignal
+): Promise<StepAnswer> {
+  if (!(await siteSetup)) return undefined;
+  signal.throwIfAborted();
   const inUse = storageInUse(
     getMediaStorage().getAdapterForCollection("media")
   );
@@ -509,12 +552,14 @@ export async function setupSteps(
   });
   const bounded = (work: Promise<StepAnswer>): Promise<StepAnswer> =>
     Promise.race([work.catch((): NotKnown => NOT_KNOWN), deadline]);
+  // Asked once for the two steps that are the site's own setup.
+  const siteSetup = finishesSiteSetup(probe.caller);
   try {
     // In the card's order: the six first steps, then the content steps.
     const answers = await Promise.all([
       Promise.resolve(accountStep()),
-      bounded(emailStep(stop.signal)),
-      bounded(storageStep(stop.signal)),
+      bounded(emailStep(siteSetup, stop.signal)),
+      bounded(storageStep(siteSetup, stop.signal)),
       bounded(sampleStep(probe)),
       Promise.resolve(styleStep()),
       bounded(inviteStep(probe, stop.signal)),
