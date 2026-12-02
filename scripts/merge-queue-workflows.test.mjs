@@ -255,12 +255,12 @@ describe("which runs a pull-request workflow's concurrency group cancels", () =>
     String(template).replace(/\$\{\{([\s\S]*?)\}\}/g, (_, expression) => String(evaluate(conditionTokens(expression), expression, known)));
 
   /** A run's context: which workflow, which event, which pull request and which commit. */
-  const context = (workflow, event, { pull = 1, sha = "s1" } = {}) => ({
+  const context = (workflow, event, { pull = 1, sha = "s1", ref } = {}) => ({
     "github.workflow": workflow.name,
     "github.event_name": event,
     // As GitHub sets it: a pull request's merge ref, the queue's own branch for
     // each queued entry, and the base branch for `pull_request_target` and a push.
-    "github.ref": { pull_request: `refs/pull/${pull}/merge`, merge_group: `refs/heads/gh-readonly-queue/main/pr-${pull}-${sha}` }[event] ?? "refs/heads/main",
+    "github.ref": ref ?? { pull_request: `refs/pull/${pull}/merge`, merge_group: `refs/heads/gh-readonly-queue/main/pr-${pull}-${sha}` }[event] ?? "refs/heads/main",
     "github.event.pull_request.number": event.startsWith("pull_request") ? pull : null,
     "github.sha": sha,
     "github.run_id": `run-${pull}-${sha}`,
@@ -298,6 +298,21 @@ describe("which runs a pull-request workflow's concurrency group cancels", () =>
         // A pull request's run never shares a group with it either.
         expect(first).not.toBe(valueOf(group, context(workflow, pullEvent, { sha: "s1" })));
         if (String(cancels).includes("${{")) expect(valueOf(cancels, context(workflow, event))).toBe("false");
+      });
+    }
+
+    if (events.includes("push") && (triggersOf(workflow).push?.branches ?? []).includes("dev")) {
+      it(`${file}: a push to dev lets its running run finish and keeps only the newest waiting one`, () => {
+        const { group, "cancel-in-progress": cancels } = workflow.concurrency;
+        const dev = sha => valueOf(group, context(workflow, "push", { sha, ref: "refs/heads/dev" }));
+        // One group for every push to dev, so a newer push replaces a run still waiting...
+        expect(dev("s1")).toBe(dev("s2"));
+        // ...but never cancels one already running.
+        const devCancels = String(cancels).includes("${{") ? valueOf(cancels, context(workflow, "push", { ref: "refs/heads/dev" })) : String(cancels);
+        expect(devCancels).toBe("false");
+        // A push to main and a pull request's runs never join it.
+        expect(dev("s1")).not.toBe(valueOf(group, context(workflow, "push", { sha: "s1" })));
+        expect(dev("s1")).not.toBe(valueOf(group, context(workflow, pullEvent, { sha: "s1" })));
       });
     }
   }

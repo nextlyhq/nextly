@@ -46,8 +46,11 @@ permissions: {}
 # which every pull request shares. Each workflow keys its own group, so the
 # workflows of one push never cancel one another; a push to `main` and the
 # queue's runs are keyed by commit and never cancelled.
+# A push to `dev` shares one group per workflow, cancellation off: a running
+# `dev` run finishes and only the newest waiting one is kept, for the reason
+# the CI workflow gives. Every other push keeps a group of its own commit.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request_target' && format('pr-{0}', github.event.pull_request.number) || github.sha }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request_target' && format('pr-{0}', github.event.pull_request.number) || (github.event_name == 'push' && github.ref == 'refs/heads/dev') && 'push-dev' || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request_target' }}
 
 jobs:
