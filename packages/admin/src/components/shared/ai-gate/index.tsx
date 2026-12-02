@@ -22,7 +22,7 @@
  *
  * @experimental With the AI contract.
  */
-import type { AIRunTarget } from "nextly/runtime";
+import type { AIRunTarget } from "nextly/ai-contract";
 import type { ReactNode } from "react";
 
 import { useAIStatus } from "@admin/hooks/queries/useAIStatus";

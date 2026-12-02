@@ -6,12 +6,11 @@
  * @module domains/releases/release-notice-links
  */
 import { container } from "../../di/container";
-import { hasPermission } from "../../services/lib/permissions";
 import type { VersionsDbApi } from "../versions/db-api";
 
 import { RELEASES_TABLE } from "./release-tables";
 import { releaseTabQuery, type ReleaseAttentionReason } from "./release-tabs";
-import { RELEASES_RESOURCE } from "./releases-resource";
+import type { ReleasesService } from "./services/releases-service";
 
 /** A release's page in the admin, as a path. */
 function releaseAdminPath(id: string): string {
@@ -38,9 +37,14 @@ export async function releaseNoticeLinks(
 /**
  * Whether a person may see release notices: a person who may no longer read
  * releases stops seeing them, as the releases themselves are hidden from them.
+ * Asked of the releases service's own read decision (`mayRead`), so a person
+ * who may create or publish releases, which lets them read releases, sees
+ * them too, and the notices and the Releases page never disagree. Without
+ * the service, nobody: a notice is never shown on a guess.
  */
-export function mayReadReleaseNotices(userId: string): Promise<boolean> {
-  return hasPermission(userId, "read", RELEASES_RESOURCE);
+export async function mayReadReleaseNotices(userId: string): Promise<boolean> {
+  if (!container.has("releasesService")) return false;
+  return container.get<ReleasesService>("releasesService").mayRead({ userId });
 }
 
 /**

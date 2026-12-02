@@ -2,9 +2,10 @@
  * A feed as RSS 2.0 (https://www.rssboard.org/rss-specification), written as
  * the W3C Feed Validation Service checks it: the channel's title, link and
  * description; an `atom:link rel="self"` naming the feed's own address; every
- * address whole; every date in RFC 822's form; each item's guid not a
- * permalink, so readers know it by its id whatever its address becomes; and
- * every value escaped, with any character XML 1.0 cannot hold taken out.
+ * address whole; every date in RFC 822's form; each item's guid marked a
+ * permalink only where it is the item's address, so readers know any other
+ * by its id whatever its address becomes; and every value escaped, with any
+ * character XML 1.0 cannot hold taken out.
  *
  * Pure: the route gathers the items, and this writes them as given.
  *
@@ -24,8 +25,14 @@ export interface RssItem {
   title: string;
   /** Its page, whole. */
   link: string;
-  /** What readers know it by, for good: never its address. */
+  /** What readers know it by, for good: an id, or its address where `permaLink` is set. */
   guid: string;
+  /**
+   * Whether its guid is its address, written `isPermaLink="true"`. Not by
+   * default: the guid is then an id readers know it by whatever its address
+   * becomes.
+   */
+  permaLink?: boolean;
   /** When it was published, as a date. */
   published?: Date;
   /** A summary, as plain text. */
@@ -132,7 +139,7 @@ function itemLines(item: RssItem): string[] {
     `${at}<item>`,
     ...element("title", item.title, inner),
     ...element("link", item.link, inner),
-    `${inner}<guid isPermaLink="false">${escaped(item.guid)}</guid>`,
+    `${inner}<guid isPermaLink="${item.permaLink === true ? "true" : "false"}">${escaped(item.guid)}</guid>`,
     ...(item.published === undefined
       ? []
       : [`${inner}<pubDate>${rfc822(item.published)}</pubDate>`]),

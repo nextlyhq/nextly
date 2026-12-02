@@ -7,7 +7,6 @@ import {
   PluginMenuItems,
 } from "@admin/components/features/dashboard/PluginMenuItems";
 import * as Icons from "@admin/components/icons";
-import { Layers, Puzzle, FileText } from "@admin/components/icons";
 import { Link } from "@admin/components/ui/link";
 import { ROUTES, buildRoute } from "@admin/constants/routes";
 import { contentIcon } from "@admin/lib/content-icons";
@@ -15,6 +14,7 @@ import { CHANGE_SETTINGS } from "@admin/lib/permissions/system-policy";
 import { cn } from "@admin/lib/utils";
 import type { ApiCollection } from "@admin/types/entities";
 
+import { BuildersPanel } from "./BuildersPanel";
 import { ContentPanel } from "./ContentPanel";
 import { isContentSection } from "./lib/content-rail";
 import {
@@ -70,6 +70,7 @@ export function SubSidebarContent({
   canAccessApiKeys,
   canAccessWebhooks,
   pluginCollectionsForSection,
+  showBuilder,
   hasPanel,
 }: SubSidebarContentProps): JSX.Element | null {
   if (selectedMain === "media") {
@@ -258,55 +259,14 @@ export function SubSidebarContent({
     );
   }
 
+  // The Builders panel: every entity the Builder can open, by kind.
   if (selectedMain === "builders") {
     return (
-      <div className="space-y-6 px-4 py-6">
-        <div className="space-y-1">
-          <p className="text-xs font-bold uppercase tracking-wider text-sidebar-foreground px-3 mb-2">
-            Content Builders
-          </p>
-          <SidebarMenu>
-            <SidebarMenuItem>
-              <SidebarMenuButton
-                asChild
-                isActive={isActive(ROUTES.BUILDER_COLLECTIONS)}
-                className="justify-start px-3"
-              >
-                <Link href={ROUTES.BUILDER_COLLECTIONS}>
-                  <Layers className="h-4 w-4" />
-                  <span>Collections</span>
-                </Link>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-            <SidebarMenuItem>
-              <SidebarMenuButton
-                asChild
-                isActive={isActive(ROUTES.BUILDER_SINGLES)}
-                className="justify-start px-3"
-              >
-                <Link href={ROUTES.BUILDER_SINGLES}>
-                  <FileText className="h-4 w-4" />
-                  <span>Singles</span>
-                </Link>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-            <SidebarMenuItem>
-              <SidebarMenuButton
-                asChild
-                isActive={isActive(ROUTES.BUILDER_FIELD_GROUPS)}
-                className="justify-start px-3"
-              >
-                <Link href={ROUTES.BUILDER_FIELD_GROUPS}>
-                  <Puzzle className="h-4 w-4" />
-                  <span>Field Groups</span>
-                </Link>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-            {/* The plugin menu items placed in the builders. */}
-            <PluginMenuItems isActive={isActive} section="builders" />
-          </SidebarMenu>
-        </div>
-      </div>
+      <BuildersPanel
+        isActive={isActive}
+        hasPermission={hasPermission}
+        showBuilder={showBuilder}
+      />
     );
   }
 

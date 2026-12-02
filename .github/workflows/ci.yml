@@ -83,8 +83,18 @@ env:
 # ... exists"), so the commit main-catch-up existed to test lost a run instead
 # of gaining one. Only a pull request's runs cancel each other; a run of
 # `main`, the queue or a dispatch is never cancelled by another run.
+#
+# A push to `dev` is the one exception. `dev` takes dozens of merges a day,
+# and a group per commit tested every one in full while the plan's few hosted
+# runners took them in turn, so runs waited hours behind each other. Every push
+# to `dev` therefore shares one group per workflow, with cancellation off: a
+# running `dev` run always finishes, and of the runs waiting behind it GitHub
+# keeps only the newest, so the newest `dev` commit is always tested and covers
+# the merges before it. A waiting run replaced this way reads `cancelled`, and a
+# red `dev` run can span several merges: look at the merges since the last
+# green one. `main`, the queue and dispatches keep a group per commit.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || format('{0}-{1}', github.event_name, github.sha) }}
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || (github.event_name == 'push' && github.ref == 'refs/heads/dev') && 'push-dev' || format('{0}-{1}', github.event_name, github.sha) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -2626,11 +2636,18 @@ jobs:
       # `<SiteCode>` in the root layout starts Nextly while `next build`
       # prerenders `/_not-found`. The tables come from `provision-empty.ts`,
       # adopted by `nextly migrate:baseline`, as in the Build step above.
+      #
+      # Each build step starts without `apps/playground/src/db/migrations`. The
+      # playground keeps no migration files: `migrate:baseline` writes one for
+      # the step's own database, and a later step that found it would not
+      # record its own baseline, so its `nextly migrate` refused the file as
+      # unproven against the tables `provision-empty.ts` had just made.
       - name: Build on an empty database
         if: steps.decide.outputs.inert != 'true'
         env:
           DATABASE_URL: file:${{ runner.temp }}/cache-components-empty.db
         run: |
+          rm -rf apps/playground/src/db/migrations
           pnpm --filter playground exec tsx scripts/provision-empty.ts
           pnpm --filter playground exec nextly migrate:baseline
           pnpm --filter playground exec nextly migrate
@@ -2646,6 +2663,7 @@ jobs:
         env:
           DATABASE_URL: file:${{ runner.temp }}/cache-components-debug.db
         run: |
+          rm -rf apps/playground/src/db/migrations
           pnpm --filter playground exec tsx scripts/provision-empty.ts
           pnpm --filter playground exec nextly migrate:baseline
           pnpm --filter playground exec nextly migrate
@@ -2657,6 +2675,7 @@ jobs:
         env:
           DATABASE_URL: file:${{ runner.temp }}/cache-components-seeded.db
         run: |
+          rm -rf apps/playground/src/db/migrations
           pnpm --filter playground exec tsx scripts/seed.ts
           pnpm --filter playground exec nextly plugins install --all
           pnpm --filter playground exec next build
