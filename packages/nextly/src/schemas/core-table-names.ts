@@ -11,6 +11,7 @@
 
 import { CACHE_TAG_EXPIRIES_TABLE } from "./cache-tag-expiries/table-name";
 import { CLI_CREDENTIALS_TABLE } from "./cli-credentials/table-name";
+import { CLI_SIGN_IN_REQUESTS_TABLE } from "./cli-sign-in-requests/table-name";
 import { DELETED_PRINCIPALS_TABLE } from "./deleted-principals/table-name";
 import { EMAIL_QUEUE_TABLE } from "./email-queue/table-name";
 import { EMAIL_QUEUE_RECIPIENTS_TABLE } from "./email-queue-recipients/table-name";
@@ -61,6 +62,7 @@ export const CORE_TABLE_NAMES: readonly string[] = [
   PLUGIN_EVENT_DELIVERIES_TABLE,
   LIMIT_STORE_TABLE,
   CLI_CREDENTIALS_TABLE,
+  CLI_SIGN_IN_REQUESTS_TABLE,
   CACHE_TAG_EXPIRIES_TABLE,
   SPENT_CHALLENGES_TABLE,
   SCHEMA_OWNERS_TABLE,

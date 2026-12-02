@@ -25,6 +25,7 @@ import { auditTables } from "./audit";
 import { authTokenTables } from "./auth-tokens";
 import { cacheTagExpiriesTables } from "./cache-tag-expiries";
 import { cliCredentialsTables } from "./cli-credentials";
+import { cliSignInRequestsTables } from "./cli-sign-in-requests";
 import { contentEventsTables } from "./content-events";
 import { CORE_TABLE_NAMES } from "./core-table-names";
 import { dashboardPinsTables } from "./dashboard-pins";
@@ -216,6 +217,10 @@ export function getCoreSchema(
     // agents hold. Declared here for the same reason as its neighbours: a table
     // outside this set is never created on a real installation.
     ...Object.values(cliCredentialsTables(dialect)),
+    // `nextly_cli_sign_in_requests` — the command line's sign-ins waiting to
+    // be approved. Declared here for the same reason as its neighbours: a
+    // table outside this set is never created on a real installation.
+    ...Object.values(cliSignInRequestsTables(dialect)),
     // `nextly_spent_challenges` — the two-factor challenges already answered,
     // so an answer is accepted once on every instance. Declared here for the
     // same reason as its neighbours: a table outside this set is never created

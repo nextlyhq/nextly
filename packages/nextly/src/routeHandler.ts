@@ -47,6 +47,7 @@ import {
   getApiKeyAbilities,
 } from "./api/api-keys";
 import { readAccessCaller, readCaller } from "./api/authenticated-read";
+import { handleCliSignInRequest } from "./api/cli-sign-in-wiring";
 import { handleContentEventsRequest } from "./api/content-events";
 import { getContentMenu } from "./api/content-menu";
 import {
@@ -454,6 +455,8 @@ const DIRECT_DISPATCH_SERVICES = new Set<string>([
   "languages",
   "previewLinks",
   "previewUrl",
+  // The command line's sign-in and a person's list of their sign-ins.
+  "cliSignIn",
   "dashboard",
   "documentLock",
   "translations",
@@ -1800,6 +1803,14 @@ async function serveServiceRequest(
   // and the shared body read below would leave the stream empty.
   if (service === "previewUrl") {
     return resolveEntryPreviewUrl(req);
+  }
+
+  // ==================== CLI SIGN-IN DIRECT DISPATCH ====================
+  // The command line's sign-in (@experimental): its handlers own their auth,
+  // a session for the approval pages and the command line's own secret for
+  // the rest, and parse their own JSON.
+  if (service === "cliSignIn") {
+    return handleCliSignInRequest(req, method, routeParams);
   }
 
   // ==================== LANGUAGES DIRECT DISPATCH ====================

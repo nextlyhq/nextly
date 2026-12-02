@@ -90,6 +90,10 @@ const ATTRIBUTION_INDEX_ADDED =
 const CLI_CREDENTIALS_KEPT =
   "The sign-ins and passes the command line and agents hold are stored from the first one made after the upgrade. The table is new, so nothing an installation held lives in it.";
 
+/** Why the table of the command line's waiting sign-ins is created. */
+const CLI_SIGN_IN_REQUESTS_KEPT =
+  "The command line's sign-ins waiting to be approved are stored from the first one started after the upgrade, for ten minutes each. The table is new, so nothing an installation held lives in it.";
+
 /**
  * Why a form's settings group gains its column in the forms' translations
  * table: a group keeps one structure in every language and its text per
@@ -132,6 +136,10 @@ export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
   {
     operation: "create table nextly_cli_credentials",
     reason: CLI_CREDENTIALS_KEPT,
+  },
+  {
+    operation: "create table nextly_cli_sign_in_requests",
+    reason: CLI_SIGN_IN_REQUESTS_KEPT,
   },
   {
     operation: "create table nextly_translation_sources",
