@@ -66,6 +66,9 @@ own address, and no redirect is left from the root to it.
 If another page of your site is already served at `/`, such as a Single whose address
 is `/`, setting a homepage is refused with "Another page of this site is already served
 at /, so this page can't be the homepage. Give that page another address first."
+The same holds for a language you add later: the homepage takes that language's root the
+next time the site starts or the page is saved, and a save is refused while another page
+is served at that root.
 
 ## Serve the homepage from your route
 

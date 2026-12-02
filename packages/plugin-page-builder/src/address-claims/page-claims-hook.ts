@@ -12,7 +12,10 @@
  */
 import { NextlyError, readableTitleText } from "@nextlyhq/plugin-sdk";
 
-import { HOME_PAGE_DELETE_REFUSAL } from "../home-page/words";
+import {
+  HOME_PAGE_DELETE_REFUSAL,
+  HOME_ROOT_HELD_ON_SAVE,
+} from "../home-page/words";
 
 import { addressesInSpaces, claimKey, type ServedAddress } from "./claim-key";
 import {
@@ -64,6 +67,14 @@ export interface PageClaimsDeps {
    * nothing from being deleted.
    */
   readonly homeInCode?: boolean;
+  /**
+   * Tell the site's address record what the homepage `ids` hold now, on the
+   * save's transaction `tx`, as the homepage's choice tells it: called where
+   * a save gives the homepage a language's root it did not hold (one added
+   * since it was chosen), which the record read before this hook ran.
+   * Answered with whether none was refused.
+   */
+  readonly recheck?: (tx: Tx, ids: readonly string[]) => Promise<boolean>;
 }
 
 /** The slice of the in-transaction write the hook reads. */
@@ -140,13 +151,7 @@ async function holdPageClaims(
   // transaction, and the list's claim is then refused naming them. The root
   // adds no space, so the page's own fields name every list it splits.
   if (backfilling && saved.spaces.length > 0) {
-    await claimPagesIn(
-      write.transaction,
-      saved.spaces,
-      holder,
-      deps,
-      describe
-    );
+    await claimPagesIn(write.transaction, saved.spaces, holder, deps, describe);
   }
   // The home page keeps the root, and takes it in a language the site has
   // added since it was chosen, as the start-up pass gives it to a published
@@ -154,13 +159,32 @@ async function holdPageClaims(
   // that language's root once it is saved again. Read from the claims the
   // reconcile reads anyway, so a save pays no read of its own for it.
   const locales = deps.locales();
+  let rootGained = false;
   await reconcileHolder(
     deps.claims,
     write.transaction,
     holder,
-    held => withRoot(saved, rootLocalesOf(held), locales),
+    held => {
+      const roots = rootLocalesOf(held);
+      rootGained =
+        roots.length > 0 && locales.some(locale => !roots.includes(locale));
+      return withRoot(saved, roots, locales);
+    },
     describe
   );
+  // The site's address record was told what the page holds before this
+  // hook ran (core's address check comes first), so a root taken here is
+  // told to it now, on the same transaction, as a choice of the homepage
+  // tells it: the sitemap and the canonical link then agree on the root.
+  if (rootGained && deps.recheck !== undefined) {
+    if (!(await deps.recheck(write.transaction, [holder.id]))) {
+      throw NextlyError.conflict({
+        reason: "state",
+        message: HOME_ROOT_HELD_ON_SAVE,
+        logContext: { reason: "home-root-held", page: holder.id },
+      });
+    }
+  }
 }
 
 /**

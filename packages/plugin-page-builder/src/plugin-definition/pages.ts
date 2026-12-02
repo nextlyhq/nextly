@@ -150,6 +150,33 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
       throw error;
     }
   };
+  // The pages `ids` as stored, each matched by its id exactly (a database
+  // may compare loosely): their own columns, no relationship expanded,
+  // past every read hook, as the pages' pass judges their claims.
+  const pagesWithIds = (rows: readonly unknown[], ids: readonly string[]) =>
+    (rows as Readonly<Record<string, unknown>>[]).filter(
+      row =>
+        (typeof row.id === "string" || typeof row.id === "number") &&
+        ids.includes(String(row.id))
+    );
+  // The page `id` as last committed, read on `tx` with no row lock, its
+  // own columns at depth 0: what a page's claims and addresses follow from.
+  const readPageUnlocked = async (
+    tx: Tx,
+    id: string
+  ): Promise<Readonly<Record<string, unknown>> | null> => {
+    const found = await ctx.services.ownCollections.listEntriesInTransaction(
+      tx,
+      pagesSlug,
+      {
+        where: { id: { equals: id } },
+        pagination: { limit: 1 },
+        depth: 0,
+      },
+      { lock: "none" }
+    );
+    return pagesWithIds(found.data, [id])[0] ?? null;
+  };
   // What the pages `ids` hold now, told to the site's address record on
   // `tx` as their saves would tell it, where the site's root moved between
   // them without a save: answered with whether none was refused.
@@ -159,7 +186,11 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
   ): Promise<boolean> => {
     const documents = [];
     for (const id of ids) {
-      const document = await readPage(tx, id);
+      // With no row lock: the caller may hold the page's claims lock, which
+      // a save of the page, holding its row, waits for. A save of it that
+      // has not committed waits for this transaction, so the row as last
+      // committed is the one it holds.
+      const document = await readPageUnlocked(tx, id);
       if (document !== null) {
         documents.push({ collection: pagesSlug, id, document });
       }
@@ -192,16 +223,10 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
     // last connection never waits for a second one.
     publishedPages: tx => publishedPagesInTransaction(readPagesOn, tx),
     homeInCode: def.siteHomePage === "code",
+    // The homepage taking a language's root in a save, told to the site's
+    // address record on the save's transaction.
+    ...(def.siteHomePage === "code" ? {} : { recheck: recheckPages }),
   });
-  // The pages `ids` as stored, each matched by its id exactly (a database
-  // may compare loosely): their own columns, no relationship expanded,
-  // past every read hook, as the pages' pass judges their claims.
-  const pagesWithIds = (rows: readonly unknown[], ids: readonly string[]) =>
-    (rows as Readonly<Record<string, unknown>>[]).filter(
-      row =>
-        (typeof row.id === "string" || typeof row.id === "number") &&
-        ids.includes(String(row.id))
-    );
   const pageClaimsBackfill = async () => {
     const { getCachedNextly } = await import("@nextlyhq/plugin-sdk");
     const complete = await backfillPageClaims({
@@ -218,20 +243,7 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
       // waiting for that claims lock. At depth 0: a page's claims follow
       // from its own columns, and expanding its relationships costs a
       // read per related document.
-      readPage: async (tx, id) => {
-        const found =
-          await ctx.services.ownCollections.listEntriesInTransaction(
-            tx,
-            pagesSlug,
-            {
-              where: { id: { equals: id } },
-              pagination: { limit: 1 },
-              depth: 0,
-            },
-            { lock: "none" }
-          );
-        return pagesWithIds(found.data, [id])[0] ?? null;
-      },
+      readPage: readPageUnlocked,
       readPages: async ids => {
         const found = await ctx.services.ownCollections.listEntries(pagesSlug, {
           where: { id: { in: [...ids] } },

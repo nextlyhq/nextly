@@ -292,6 +292,44 @@ describe("backfillPageClaims and the homepage's address record", () => {
     expect(recheck).toHaveBeenCalledWith(TX, ["h"]);
   });
 
+  it("tells it in a transaction of its own, once the page's claims have committed", async () => {
+    const order: string[] = [];
+    const recheck = vi.fn(async () => {
+      order.push("recheck");
+      return true;
+    });
+    const deps = {
+      ...depsOver([page], { h: page }),
+      recheck,
+      withTransaction: async <T>(work: (tx: Tx) => Promise<T>) => {
+        order.push("open");
+        const result = await work(TX);
+        order.push("commit");
+        return result;
+      },
+    };
+    vi.mocked(rootLocalesHeld).mockResolvedValue(["en", "de"]);
+    expect(await backfillPageClaims(deps)).toBe(true);
+    expect(order).toEqual(["open", "commit", "open", "recheck", "commit"]);
+  });
+
+  it("warns, and still settles the page, where telling it fails", async () => {
+    const warn = vi.fn();
+    const deps = {
+      ...depsOver([page], { h: page }),
+      recheck: vi.fn(async () => {
+        throw new Error("deadlock");
+      }),
+      warn,
+    };
+    vi.mocked(rootLocalesHeld).mockResolvedValue(["en"]);
+    expect(await backfillPageClaims(deps)).toBe(true);
+    expect(warn).toHaveBeenCalledWith(
+      "The homepage's address record was not updated for its root.",
+      { page: "h", error: "Error: deadlock" }
+    );
+  });
+
   it("tells it nothing for a page holding no root, or a homepage the pass left as it was", async () => {
     const recheck = vi.fn(async () => true);
     const deps = { ...depsOver([page], { h: page }), recheck };

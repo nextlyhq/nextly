@@ -42,6 +42,13 @@ export const HOME_PAGE_NOT_PUBLISHED =
 export const HOME_ROOT_HELD =
   "Another page of this site is already served at /, so this page can't be the homepage. Give that page another address first.";
 
+/**
+ * Why a save of the homepage is refused where it would take a language's
+ * root (one added since it was chosen) that another page already holds.
+ */
+export const HOME_ROOT_HELD_ON_SAVE =
+  "Another page of this site is already served at / in a language this page would be the homepage in. Give that page another address first, then save again.";
+
 /** Why "Set as homepage…" is unavailable on a draft. */
 export const HOME_PAGE_PUBLISH_FIRST_HINT = "Publish this page first";
 
