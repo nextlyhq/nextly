@@ -2626,11 +2626,18 @@ jobs:
       # `<SiteCode>` in the root layout starts Nextly while `next build`
       # prerenders `/_not-found`. The tables come from `provision-empty.ts`,
       # adopted by `nextly migrate:baseline`, as in the Build step above.
+      #
+      # Each build step starts without `apps/playground/src/db/migrations`. The
+      # playground keeps no migration files: `migrate:baseline` writes one for
+      # the step's own database, and a later step that found it would not
+      # record its own baseline, so its `nextly migrate` refused the file as
+      # unproven against the tables `provision-empty.ts` had just made.
       - name: Build on an empty database
         if: steps.decide.outputs.inert != 'true'
         env:
           DATABASE_URL: file:${{ runner.temp }}/cache-components-empty.db
         run: |
+          rm -rf apps/playground/src/db/migrations
           pnpm --filter playground exec tsx scripts/provision-empty.ts
           pnpm --filter playground exec nextly migrate:baseline
           pnpm --filter playground exec nextly migrate
@@ -2646,6 +2653,7 @@ jobs:
         env:
           DATABASE_URL: file:${{ runner.temp }}/cache-components-debug.db
         run: |
+          rm -rf apps/playground/src/db/migrations
           pnpm --filter playground exec tsx scripts/provision-empty.ts
           pnpm --filter playground exec nextly migrate:baseline
           pnpm --filter playground exec nextly migrate
@@ -2657,6 +2665,7 @@ jobs:
         env:
           DATABASE_URL: file:${{ runner.temp }}/cache-components-seeded.db
         run: |
+          rm -rf apps/playground/src/db/migrations
           pnpm --filter playground exec tsx scripts/seed.ts
           pnpm --filter playground exec nextly plugins install --all
           pnpm --filter playground exec next build
