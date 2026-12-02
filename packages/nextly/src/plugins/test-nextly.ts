@@ -62,6 +62,11 @@ import {
   clearLiveSnapshots,
 } from "../init/schema-snapshot-cache";
 import { seedPermissionsAndRolePresets } from "../init/seed-permissions";
+import {
+  clearStart,
+  publishStart,
+  startInFlight,
+} from "../init/start-in-flight";
 import { companionReadinessWarmedForTests } from "../init/warm-companion-readiness";
 import { resetDispatcherForTests } from "../route-handler/auth-handler";
 import type { Logger } from "../services/shared";
@@ -926,6 +931,59 @@ async function defaultSqliteAdapter(
   }
 }
 
+/** Where `getCachedNextly` keeps the started instance, as `init` keeps it. */
+const startedInstance = globalThis as unknown as {
+  __nextly_cachedInstance?: unknown;
+};
+
+/**
+ * Forget the instance an earlier boot in this process left, whose services
+ * that boot's `destroy()` shut down: it is not this boot's. Kept, it would be
+ * handed to work this boot's plugins begin before the boot is over, as the
+ * started Nextly, before this boot's own start (`seedingStart`) is waited
+ * for.
+ */
+function forgetEarlierInstance(): void {
+  startedInstance.__nextly_cachedInstance = null;
+}
+
+/**
+ * A start in flight for the length of the harness's registration and its
+ * seeding, published as `getNextly`'s own start is, so a caller asking for
+ * the instance meanwhile (`getCachedNextly`) waits for the seeding as it
+ * would at a development start, where the permissions are seeded before the
+ * instance is handed out. `settle` ends it: the instance is then read as a
+ * registration made without `getNextly` is read, or, where the registration
+ * failed, the start fails with it.
+ */
+function seedingStart(): { settle: (failure?: unknown) => void } {
+  let settle: (failure?: unknown) => void = () => {};
+  const settled = new Promise<unknown>(resolve => {
+    settle = failure => resolve(failure);
+  });
+  // Named before it runs, so the start can tell whether it is still the
+  // one in flight when it ends.
+  const own: { start?: Promise<unknown> } = {};
+  const start = (async () => {
+    const failure = await settled;
+    // Cleared before the instance is read, so the read does not wait on
+    // this very start.
+    if (startInFlight() === own.start) clearStart();
+    if (failure !== undefined) {
+      throw failure instanceof Error
+        ? failure
+        : NextlyError.fromUnexpected(failure);
+    }
+    const { getCachedNextly } = await import("../init");
+    return getCachedNextly();
+  })();
+  own.start = start;
+  // A caller that never asked meets a failed start on its own way in.
+  start.catch(() => undefined);
+  publishStart(start);
+  return { settle };
+}
+
 /**
  * The boot itself, split out so a failure anywhere in it can release the
  * database its caller created.
@@ -938,6 +996,12 @@ async function bootServices(
   restoreEnv: (() => void) | undefined,
   dirs: InstanceDirs
 ): Promise<TestNextly> {
+  // A test that asks for the boot's seeding gets it in the order a
+  // development start runs it: the instance is the start's answer, so work a
+  // plugin begins during registration and reads the instance with afterwards
+  // (a seed begun in `onReady`) waits until the seeding has run.
+  forgetEarlierInstance();
+  const seeding = opts.seedPublic === true ? seedingStart() : undefined;
   // A consent refusal names the `pluginConsent` option to pass rather than
   // the `nextly.config.ts` line a test has no file to write.
   try {
@@ -999,6 +1063,7 @@ async function bootServices(
         : { perLanguageStorage: opts.perLanguageStorage }),
     });
   } catch (error) {
+    seeding?.settle(error);
     throw namingTestConsentOption(error, opts.pluginConsent);
   }
 
@@ -1007,8 +1072,15 @@ async function bootServices(
   // applyDesiredSchema add_table fast-path), so no harness-side DDL is needed.
 
   // The boot's seeding, where the test asks for it (`seedPublic`). Each step
-  // logs its own failure, as at boot.
-  if (opts.seedPublic === true) await seedPermissionsAndRolePresets();
+  // logs its own failure, as at boot. Then the start is over, and what waited
+  // for the instance reads it.
+  if (seeding !== undefined) {
+    try {
+      await seedPermissionsAndRolePresets();
+    } finally {
+      seeding.settle();
+    }
+  }
 
   // A handle a caller assigned over `nextly`. The property was a plain data
   // property before it became lazy, and `TestNextly.nextly` is not declared
