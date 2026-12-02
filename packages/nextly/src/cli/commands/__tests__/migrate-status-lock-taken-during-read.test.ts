@@ -24,8 +24,15 @@ import type { CommandContext } from "../../program";
 import { createLogger } from "../../utils/logger";
 import { runMigrateStatus } from "../migrate-status";
 
-/** What each read of the lock answers, in turn. */
-const readings = vi.hoisted(() => ({ queue: [] as unknown[], calls: 0 }));
+/**
+ * What each read of the lock answers, in turn, and the order of the lock reads and the ledger
+ * read, so the second lock read is shown to come after the ledger.
+ */
+const readings = vi.hoisted(() => ({
+  queue: [] as unknown[],
+  calls: 0,
+  order: [] as string[],
+}));
 
 vi.mock(
   "../../../domains/schema/pipeline/schema-lock",
@@ -35,10 +42,37 @@ vi.mock(
     >()),
     readSchemaLockState: async () => {
       readings.calls += 1;
+      readings.order.push("lock");
       return readings.queue.shift() ?? { state: "free" };
     },
   })
 );
+
+// The ledger read starts by asking whether the ledger table is there; that question, asked from
+// `readStatusLedger`, marks it. Other readers ask it too, earlier, so the caller decides.
+vi.mock("../../utils/adapter", async importOriginal => {
+  const actual = await importOriginal<typeof import("../../utils/adapter")>();
+  return {
+    ...actual,
+    openDryRunAdapter: async (
+      ...args: Parameters<typeof actual.openDryRunAdapter>
+    ) => {
+      const opened = await actual.openDryRunAdapter(...args);
+      if ("missing" in opened) return opened;
+      const tableExists = opened.tableExists.bind(opened);
+      opened.tableExists = async (name: string) => {
+        if (
+          name === "nextly_schema_events" &&
+          new Error().stack?.includes("readStatusLedger")
+        ) {
+          readings.order.push("ledger");
+        }
+        return tableExists(name);
+      };
+      return opened;
+    },
+  };
+});
 
 vi.mock("../../utils/config-loader", async importOriginal => ({
   ...(await importOriginal<typeof import("../../utils/config-loader")>()),
@@ -60,6 +94,11 @@ const HELD: SchemaLockReading = {
   },
 };
 
+const UNKNOWN: SchemaLockReading = {
+  state: "unknown",
+  reason: "the lock table could not be read",
+};
+
 let dir: string;
 
 beforeEach(() => {
@@ -72,6 +111,7 @@ beforeEach(() => {
   _resetEnvCache();
   readings.queue = [];
   readings.calls = 0;
+  readings.order = [];
 });
 
 afterEach(() => {
@@ -127,8 +167,9 @@ describe("a lock taken while migrate:status reads the ledger", () => {
 
     const ran = await status(true);
 
-    // Both reads made: the one after the ledger is what saw the run.
+    // Both reads made, the second after the ledger: that one is what saw the run.
     expect(readings.calls).toBe(2);
+    expect(readings.order).toEqual(["lock", "ledger", "lock"]);
     expect(ran.code).toBe(1);
     expect(ran.said).toContain("A migration is in progress");
     expect(ran.said).toContain("nextly migrate");
@@ -145,12 +186,25 @@ describe("a lock taken while migrate:status reads the ledger", () => {
     expect(ran.said).toContain("nextly migrate");
   });
 
+  it("unreadable at both reads: warned about once, and read on", async () => {
+    readings.queue = [UNKNOWN, UNKNOWN];
+
+    const ran = await status(true);
+
+    expect(readings.order).toEqual(["lock", "ledger", "lock"]);
+    expect(
+      ran.said.split("Could not tell whether a migration is in progress")
+    ).toHaveLength(2);
+    expect(ran.code).toBe(0);
+  });
+
   it("free at both reads: in step, exit 0 (the control)", async () => {
     readings.queue = [FREE, FREE];
 
     const ran = await status(true);
 
     expect(readings.calls).toBe(2);
+    expect(readings.order).toEqual(["lock", "ledger", "lock"]);
     expect(ran.code).toBe(0);
     expect(ran.said).toContain(
       "Every migration in the folder is applied here, and none changed since."

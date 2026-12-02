@@ -366,7 +366,14 @@ export async function runMigrateStatus(
     // its record, so what the ledger says cannot be trusted while it does.
     const lockReading = () =>
       readSchemaLockState(adapter as unknown as DrizzleAdapter);
-    const heldAtStart = runInProgress(await lockReading(), options, logger);
+    // A lock that could not be read at both reads is warned about once.
+    const told = { unknown: false };
+    const heldAtStart = runInProgress(
+      await lockReading(),
+      options,
+      logger,
+      told
+    );
 
     const cwd = options.cwd ?? process.cwd();
     const migrationsDir = resolve(cwd, configResult.config.db.migrationsDir);
@@ -425,7 +432,7 @@ export async function runMigrateStatus(
     );
 
     if (heldAtStart === undefined) {
-      runInProgress(await lockReading(), options, logger);
+      runInProgress(await lockReading(), options, logger, told);
     }
 
     const pendingCollections = await getCollectionsWithPendingChanges(
@@ -593,9 +600,13 @@ function displayVerdict(
 function runInProgress(
   reading: SchemaLockReading,
   options: ResolvedMigrateStatusOptions,
-  logger: CommandContext["logger"]
+  logger: CommandContext["logger"],
+  /** Whether a lock that could not be read was already warned about in this run. */
+  told: { unknown: boolean }
 ): string | undefined {
   if (reading.state === "unknown") {
+    if (told.unknown) return undefined;
+    told.unknown = true;
     statusNotice(
       options,
       logger,

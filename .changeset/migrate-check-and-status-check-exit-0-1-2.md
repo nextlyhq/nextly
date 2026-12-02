@@ -6,6 +6,7 @@
 "@nextlyhq/blocks-engine": patch
 "@nextlyhq/blocks-react": patch
 "@nextlyhq/plugin-mcp": patch
+"@nextlyhq/mcp": patch
 "@nextlyhq/ui": patch
 "@nextlyhq/adapter-drizzle": patch
 "@nextlyhq/adapter-postgres": patch
@@ -33,4 +34,4 @@
 
 `migrate:check` now runs every check and reports every finding, each in the error shape, instead of stopping at the first, and lists every change not yet in a migration. Its findings exit 2, where they used to exit 1. It exits 1 only when it could not run: no configuration, an invalid one, or a migrations folder it cannot read (the new `MIGRATIONS_FOLDER_UNREADABLE`), which is no longer read as an empty history. The pending-changes report now reads "3 schema changes are not in a migration yet:", followed by one line per change and "Create a migration for them: `nextly migrate:create`."
 
-`migrate:status --check` exits 2 when a migration in the folder is not applied to the database, one failed, one applied is missing from the folder, or one was edited since it ran, and 0 otherwise. While a migration is in progress it names the holder of the schema lock and exits 1, never waiting for the lock or taking it. `migrate:status` writes nothing: SQLite's file is opened read-only, and a database file that is not there is reported, not created.
+`migrate:status --check` exits 2 when a migration in the folder is not applied to the database, one failed, one applied is missing from the folder, or one was edited since it ran, and 0 otherwise. While a migration is in progress it names the holder of the schema lock and exits 1, never waiting for the lock or taking it. `migrate:status` writes nothing: SQLite's file is opened read-only, and a database file that is not there is reported, not created. On a SQLite database in WAL mode, SQLite's own two reader files (`-wal` and `-shm`) may appear beside it, as they do for any reader.

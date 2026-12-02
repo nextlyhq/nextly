@@ -320,17 +320,24 @@ describe.each(LOCK_DIALECTS)("migrate:status --check on %s", dialect => {
     await migrate();
     writeMigration("20261127_000002_second.sql", `${P}_second`);
 
+    // Recorded around the check alone: the test's own reads of the state before and after it
+    // would otherwise fill the record, and a recorder that saw none of the check's statements
+    // would still hold some.
+    const before = await databaseState();
     const recorder = await recordStatements(adapter, dialect);
     let checked: Checked;
     try {
-      checked = await checkChangingNothing();
+      checked = await check();
     } finally {
       recorder.uninstall();
     }
+    expect(await databaseState()).toEqual(before);
 
-    // The control: the check reached the database, so an empty list of writes is not a recorder
-    // that saw nothing.
-    expect(recorder.calls.length).toBeGreaterThan(0);
+    // The control: the record holds the check's own read of the schema lock, so an empty list of
+    // writes is not a recorder that missed the check's connection.
+    expect(
+      recorder.calls.some(call => call.text.includes("nextly_schema_lock"))
+    ).toBe(true);
     expect(writesAmong(recorder.calls)).toEqual([]);
     // The lock is free here, so a check that took it would not have to wait to: only the
     // statements show it.
