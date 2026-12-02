@@ -272,20 +272,22 @@ describe.each(getConfiguredTestDialects())(
         "en|/guides/install": `guides:${second}`,
       });
 
+      // Both entries as stored, read before the change: nothing about them
+      // changes but which one the plugin chooses.
+      const documents = await Promise.all(
+        [first, second].map(async entry => ({
+          collection: "guides",
+          id: entry,
+          document: (await t.nextly.findByID({
+            collection: "guides",
+            id: entry,
+          })) as Record<string, unknown>,
+        }))
+      );
       /** Choose `id` in the plugin's store, and ask again on one transaction. */
       const choose = (id: string) =>
         ctx.services.collections.withTransaction(async transaction => {
           root.byLanguage.set("en", id);
-          const documents = await Promise.all(
-            [first, second].map(async entry => ({
-              collection: "guides",
-              id: entry,
-              document: (await t.nextly.findByID({
-                collection: "guides",
-                id: entry,
-              })) as Record<string, unknown>,
-            }))
-          );
           return ctx.publicAddresses.recheck(documents, transaction);
         });
 
