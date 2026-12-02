@@ -5,6 +5,7 @@ import { ReactQueryDevtools } from "@tanstack/react-query-devtools";
 import { useState, type JSX } from "react";
 
 import { QUERY_GC_TIME, QUERY_STALE_TIME } from "@admin/constants/query";
+import { setAdminQueryClient } from "@admin/lib/api/admin-query-client";
 import { shouldRetryMutation } from "@admin/lib/api/mutation-retry";
 import { shouldRetryQuery } from "@admin/lib/api/query-retry";
 
@@ -93,7 +94,7 @@ export function QueryProvider({
     // The first thing the admin does in the browser: its startup request, so
     // what every screen asks for first is on its way before any screen asks.
     beginAdminStartup();
-    return new QueryClient({
+    const client = new QueryClient({
       defaultOptions: {
         queries: {
           staleTime: QUERY_STALE_TIME,
@@ -107,6 +108,10 @@ export function QueryProvider({
         },
       },
     });
+    // Readable outside React too, so a route's first read, started as the
+    // route is preloaded, fills the same cache its screen then reads.
+    setAdminQueryClient(client);
+    return client;
   });
 
   return (

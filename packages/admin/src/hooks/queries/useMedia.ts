@@ -82,6 +82,16 @@ const defaultParams: MediaParams = {
 };
 
 /**
+ * The cache key of one media list read: the screen's (`useMedia`) and a read
+ * started ahead of it (Media's first page) fill the same entry.
+ */
+export function mediaListKey(
+  params: MediaParams | undefined
+): readonly ["media", MediaParams | undefined] {
+  return ["media", params];
+}
+
+/**
  * useMedia - Query hook for fetching paginated media list
  *
  * Fetches media items with pagination, search, type filter, and sorting support.
@@ -138,7 +148,7 @@ export function useMedia(
   >
 ): UseQueryResult<MediaListResponse, Error> {
   return useQuery<MediaListResponse, Error>({
-    queryKey: ["media", params],
+    queryKey: mediaListKey(params),
     queryFn: async () => {
       return await fetchMedia(params || defaultParams);
     },
@@ -1162,7 +1172,9 @@ export interface FolderPath {
 
 /**
  * useFolderPath - A folder and the folders above it, each by its own record
- * (`["folders", "byId", id]`), for the folder's name and the trail to it.
+ * (`["folders", "record", id]`: the folder alone, as a folder list has it,
+ * not `useFolderById`'s entry, whose answer is typed to carry breadcrumbs),
+ * for the folder's name and the trail to it.
  *
  * Each record starts from the folder lists already loaded, since a reader
  * reaches a folder through its parent's list (the cards or the tree), so
@@ -1184,13 +1196,13 @@ export function useFolderPath(folderId: string | null): FolderPath {
   ) {
     chain.push(id);
     const known =
-      queryClient.getQueryData<MediaFolder>(["folders", "byId", id]) ??
+      queryClient.getQueryData<MediaFolder>(["folders", "record", id]) ??
       folderInLoadedLists(queryClient, id)?.folder;
     id = known?.parentId ?? null;
   }
   const records = useQueries({
     queries: chain.map(id => ({
-      queryKey: ["folders", "byId", id],
+      queryKey: ["folders", "record", id],
       queryFn: (): Promise<MediaFolder> => getFolderById(id),
       initialData: () => folderInLoadedLists(queryClient, id)?.folder,
       initialDataUpdatedAt: () =>

@@ -16,11 +16,9 @@ import { renderWithProviders } from "@admin/__tests__/utils";
 const api = vi.hoisted(() => ({
   fetchMedia: vi.fn(),
   getFolderById: vi.fn(),
-  startMediaListRead: vi.fn(),
 }));
 vi.mock("@admin/services/mediaApi", () => ({
   fetchMedia: (...a: unknown[]) => api.fetchMedia(...a),
-  startMediaListRead: (...a: unknown[]) => api.startMediaListRead(...a),
   listRootFolders: vi.fn(() => Promise.resolve([])),
   listSubfolders: vi.fn(() => Promise.resolve([])),
   getFolderContents: vi.fn(),
@@ -44,7 +42,7 @@ import {
 } from "@admin/context/providers/MediaProvider";
 
 import { MediaLibrary } from "..";
-import { mediaFirstPageParams, startMediaFirstPage } from "../media-first-page";
+import { mediaFirstPageParams } from "../media-first-page";
 import { setMediaLibraryView } from "../media-library-view";
 
 const EMPTY = {
@@ -144,11 +142,6 @@ describe("Media's first page", () => {
     await waitFor(() => expect(api.fetchMedia).toHaveBeenCalled());
     expect(mediaFirstPageParams()).toMatchObject({ view: "missing-alt" });
     expect(api.fetchMedia.mock.calls[0]![0]).toEqual(mediaFirstPageParams());
-  });
-
-  it("is started by its route with those params", () => {
-    startMediaFirstPage();
-    expect(api.startMediaListRead).toHaveBeenCalledWith(mediaFirstPageParams());
   });
 });
 

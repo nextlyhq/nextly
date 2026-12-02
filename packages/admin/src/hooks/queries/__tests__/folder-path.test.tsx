@@ -93,6 +93,9 @@ describe("a media folder's path", () => {
     ]);
     expect(api.getFolderById).not.toHaveBeenCalled();
     expect(api.getFolderContents).not.toHaveBeenCalled();
+    // A list's row has no breadcrumbs: it is kept apart from the entry
+    // `useFolderById` reads, whose answer is typed to carry them.
+    expect(client.getQueryData(["folders", "byId", "trips"])).toBeUndefined();
   });
 
   it("walks up a deep folder no loaded list has, reading each by its id", async () => {

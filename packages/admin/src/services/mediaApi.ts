@@ -28,7 +28,6 @@
  * @see nextly/api/media-handlers - Backend API handlers
  */
 
-import { QUERY_STALE_TIME } from "../constants/query";
 import { parseApiError } from "../lib/api/parseApiError";
 import {
   authFetch,
@@ -229,110 +228,26 @@ function mediaListAddress(params: MediaParams): string {
 }
 
 /**
- * A list read started before the screen that shows it is mounted (Media's
- * route starts its first page while the screen's code loads), which that
- * screen's own read of the same address takes instead of asking again.
- */
-interface EarlyMediaListRead {
-  readonly address: string;
-  readonly answer: Promise<MediaListResponse>;
-  readonly startedAt: number;
-}
-
-let earlyListRead: EarlyMediaListRead | null = null;
-
-/**
- * How long an early read waits to be taken. Long enough for a screen's code
- * on a slow connection, and well inside the time a list answer is kept as
- * fresh, so the screen never draws an answer older than its cache would.
- */
-const EARLY_LIST_READ_KEPT_MS = 30_000;
-
-/**
- * When each list address last answered a screen's read (`fetchMedia`), which
- * the screen's cache then holds: the latest few, oldest first, since a search
- * asks a new address for every term. An early read nothing took is not one:
- * the cache never saw it.
- */
-const listAnsweredAt = new Map<string, number>();
-const LIST_ANSWERS_NOTED = 32;
-
-/** Note that `address` answered now, keeping only the latest few. */
-function noteListAnswered(address: string): void {
-  listAnsweredAt.delete(address);
-  listAnsweredAt.set(address, Date.now());
-  if (listAnsweredAt.size <= LIST_ANSWERS_NOTED) return;
-  const oldest = listAnsweredAt.keys().next();
-  if (oldest.done !== true) listAnsweredAt.delete(oldest.value);
-}
-
-/**
- * Start reading the list `params` names ahead of the screen that will ask for
- * it, which takes the answer once (`fetchMedia`). Nothing is started where
- * that address answered the screen within `freshFor` (its cache still holds
- * it and asks nothing), or where the same read is already on its way and not
- * yet past being taken. So a route preloaded on a pointer resting on its link
- * and then clicked sends one read, and one never clicked costs at most one
- * read each time an untaken one lapses. Never throws: a read that fails is
- * asked again by the screen.
- */
-export function startMediaListRead(
-  params: MediaParams,
-  freshFor: number = QUERY_STALE_TIME
-): void {
-  const address = mediaListAddress(params);
-  const now = Date.now();
-  const answeredAt = listAnsweredAt.get(address);
-  if (answeredAt !== undefined && now - answeredAt < freshFor) return;
-  if (
-    earlyListRead?.address === address &&
-    now - earlyListRead.startedAt < EARLY_LIST_READ_KEPT_MS
-  ) {
-    return;
-  }
-  // Sent as is, never through `authFetch`: a route can be preloaded before
-  // the admin knows the browser is signed in, and a refusal here must not
-  // move the visitor to the sign-in page ahead of the route's guard, which
-  // may draw the form in place and keep the address. The screen's own read,
-  // after a failure here, refreshes and redirects as every read does.
-  const answer = readMediaList(address, params, fetchJsonOnce);
-  // Handled here so a read nothing takes never reports an unhandled failure;
-  // the screen that takes it sees the failure and asks again.
-  answer.catch(() => undefined);
-  earlyListRead = { address, answer, startedAt: now };
-}
-
-/** The early read of `address`, once, while it is kept; else nothing. */
-function takeEarlyListRead(address: string): Promise<MediaListResponse> | null {
-  const early = earlyListRead;
-  if (early === null || early.address !== address) return null;
-  earlyListRead = null;
-  return Date.now() - early.startedAt < EARLY_LIST_READ_KEPT_MS
-    ? early.answer
-    : null;
-}
-
-/**
- * Fetch paginated list of media items. A read of the same address started
- * ahead of the screen (`startMediaListRead`) is taken instead, once; if it
- * failed, the list is asked for again.
+ * Fetch paginated list of media items
  */
 export async function fetchMedia(
   params: MediaParams = {}
 ): Promise<MediaListResponse> {
-  const address = mediaListAddress(params);
-  const early = takeEarlyListRead(address);
-  let answer: MediaListResponse | undefined;
-  if (early !== null) {
-    try {
-      answer = await early;
-    } catch {
-      // Asked again below, as if nothing had been started.
-    }
-  }
-  answer ??= await readMediaList(address, params, mediaFetchJson);
-  noteListAnswered(address);
-  return answer;
+  return readMediaList(mediaListAddress(params), params, mediaFetchJson);
+}
+
+/**
+ * The same list read, sent once as is, never through `authFetch`: for a read
+ * started before the admin knows whether the browser is signed in (a route's
+ * first read, as the route is preloaded). A refusal, a 401 included, is the
+ * caller's failure, with no token refresh and no move to the sign-in page,
+ * which would otherwise happen ahead of the route's guard, which may draw the
+ * sign-in form in place and keep the address.
+ */
+export async function fetchMediaOnce(
+  params: MediaParams = {}
+): Promise<MediaListResponse> {
+  return readMediaList(mediaListAddress(params), params, fetchJsonOnce);
 }
 
 /**

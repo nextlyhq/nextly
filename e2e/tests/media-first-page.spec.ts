@@ -169,17 +169,24 @@ test("a person who may not read Media gets the no-access page and nothing else",
     const page = await limited.context.newPage();
     const errors: string[] = [];
     page.on("pageerror", error => errors.push(error.message));
-    const sent = recordApi(page);
+    // Every answer to Media's list read, by status.
+    const listAnswers: number[] = [];
+    page.on("response", response => {
+      const url = new URL(response.url());
+      if (MEDIA_LIST.test(`${url.pathname}${url.search}`)) {
+        listAnswers.push(response.status());
+      }
+    });
     await gotoAdmin(page, "/media");
     await expect(
       page.getByRole("heading", { name: "You don't have access to this page" })
     ).toBeVisible();
     await page.waitForTimeout(1_000);
-    // The early read may have gone (the route cannot know the answer yet),
-    // refused by the server; nothing asks again, and nothing breaks.
-    expect(
-      sent.filter(path => MEDIA_LIST.test(path)).length
-    ).toBeLessThanOrEqual(1);
+    // The route cannot know the answer before it asks: its early read goes
+    // out once, the server refuses it, and nothing asks again or moves the
+    // page.
+    expect(listAnswers).toEqual([403]);
+    expect(new URL(page.url()).pathname).toBe("/admin/media");
     expect(errors).toEqual([]);
     await expect(page.getByRole("button", { name: "List view" })).toHaveCount(
       0
