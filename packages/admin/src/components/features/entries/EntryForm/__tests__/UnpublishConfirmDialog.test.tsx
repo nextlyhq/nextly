@@ -12,6 +12,25 @@ import { render, screen } from "@admin/__tests__/utils";
 import { UnpublishConfirmDialog } from "../UnpublishConfirmDialog";
 
 describe("UnpublishConfirmDialog", () => {
+  it("asks a plugin's question for the entry in place of its own", () => {
+    render(
+      <UnpublishConfirmDialog
+        open
+        onOpenChange={vi.fn()}
+        entryLabel="Hello world"
+        question={{ title: "Unpublish it?", text: "It goes away until later." }}
+        onConfirm={vi.fn()}
+      />
+    );
+    expect(
+      screen.getByRole("alertdialog", { name: "Unpublish it?" })
+    ).toBeInTheDocument();
+    expect(screen.getByText("It goes away until later.")).toBeInTheDocument();
+    expect(
+      screen.queryByText(/remove the entry from your public site/i)
+    ).toBeNull();
+  });
+
   it("renders the title with the provided entryLabel", () => {
     render(
       <UnpublishConfirmDialog

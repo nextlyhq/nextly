@@ -12,7 +12,7 @@
  */
 import type { UseQueryResult } from "@tanstack/react-query";
 import { useQuery } from "@tanstack/react-query";
-import type { AIRunTarget, AIStatus } from "nextly/runtime";
+import type { AIRunTarget, AIStatus } from "nextly/ai-contract";
 
 import { aiApi } from "@admin/services/aiApi";
 

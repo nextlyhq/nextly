@@ -495,6 +495,8 @@ export {
  * entry header draws it), `group: "content"` everything else; and
  * `leaveOut` names top-level fields the surface draws its own way, such as
  * another editor of its kind. A left-out field keeps its value in the form.
+ * `addressLabel` names the dialog's address otherwise than "Address", where
+ * the surface draws another address of the entry above it.
  * `null` answers the same question for what is asked: nothing left to draw.
  *
  * ```tsx

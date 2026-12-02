@@ -27,6 +27,7 @@ import {
   forwardRef,
   type RefAttributes,
   type ForwardRefExoticComponent,
+  type ReactNode,
 } from "react";
 
 import {
@@ -53,6 +54,10 @@ import {
 } from "@admin/components/ui/table/list-view";
 import { navigateTo } from "@admin/lib/navigation";
 import type { WayIn } from "@admin/lib/navigation/document-address";
+import {
+  useActionHolds,
+  type EntryHolds,
+} from "@admin/lib/plugins/action-holds";
 
 import { BulkActionBar } from "./BulkActionBar";
 import {
@@ -208,6 +213,11 @@ export interface EntryTableProps {
    * collection's own columns.
    */
   declaredColumns?: readonly NextlyColumn<Record<string, unknown>>[];
+  /**
+   * Plugins' declared cells drawn beside each row's title, after it, in the
+   * title column; the title column is drawn as it always was without them.
+   */
+  titleMarks?: (row: Record<string, unknown>) => ReactNode;
   /** Created date lower bound (YYYY-MM-DD) */
   createdFrom?: string;
   /** Created date upper bound (YYYY-MM-DD) */
@@ -294,6 +304,31 @@ function PluginFilterMenuSections({
  * reader holding none of the built-in ones still needs the checkboxes to
  * reach it.
  */
+/**
+ * `columns` with `marks` drawn after the title in the title column: the
+ * column's own cell first, as it is drawn without them, then the marks.
+ */
+function withTitleMarks(
+  columns: readonly NextlyColumn<Record<string, unknown>>[],
+  titleField: string | undefined,
+  marks: ((row: Record<string, unknown>) => ReactNode) | undefined
+): readonly NextlyColumn<Record<string, unknown>>[] {
+  if (marks === undefined) return columns;
+  return columns.map(column => {
+    const cell = column.cell;
+    if (column.name !== titleField || cell === undefined) return column;
+    return {
+      ...column,
+      cell: context => (
+        <span className="inline-flex min-w-0 items-center gap-2">
+          <span className="min-w-0 truncate">{cell(context)}</span>
+          {marks(context.row)}
+        </span>
+      ),
+    };
+  });
+}
+
 function useEntryTableSelection(
   collection: EntryTableProps["collection"],
   declaredBulkActions: readonly DeclaredBulkAction[] = []
@@ -303,6 +338,42 @@ function useEntryTableSelection(
     offered,
     ...useEntrySelection(offered.any || declaredBulkActions.length > 0),
   };
+}
+
+/**
+ * A plugin's holds on the rows shown, and on the rows selected on another
+ * page, read once for all of them: a selection kept across pages still
+ * holds Delete selected for a held row no longer on screen. While the
+ * selection is among the rows shown, the read is the shown rows' alone.
+ */
+function useShownRowHolds(
+  collection: string,
+  entries: readonly EntryRow[],
+  selected: readonly string[]
+): ReadonlyMap<string, EntryHolds> {
+  const ids = useMemo(() => {
+    const shown = entries.map(rowId);
+    const onScreen = new Set(shown);
+    return [...shown, ...selected.filter(id => !onScreen.has(id))];
+  }, [entries, selected]);
+  return useActionHolds(collection, ids);
+}
+
+/**
+ * Why Delete selected can't run: the reason a plugin holds the first held
+ * row's Delete, where any selected row is held. The whole action is held
+ * rather than the row skipped, so a delete never quietly leaves out a row
+ * the author chose.
+ */
+function bulkDeleteHold(
+  holds: ReadonlyMap<string, EntryHolds>,
+  selected: readonly string[]
+): string | undefined {
+  for (const id of selected) {
+    const reason = holds.get(id)?.delete;
+    if (reason !== undefined) return reason;
+  }
+  return undefined;
 }
 
 /** Plugins' declared bulk actions as the bulk bar draws them, judged on `selected`. */
@@ -352,6 +423,7 @@ export const EntryTable: ForwardRefExoticComponent<
     declaredRowActions,
     declaredBulkActions,
     declaredColumns,
+    titleMarks,
     createdFrom = "",
     createdTo = "",
     updatedFrom = "",
@@ -400,14 +472,16 @@ export const EntryTable: ForwardRefExoticComponent<
   // Plugins' declared columns are drawn after them and always shown: they
   // arrive only once the reader is known, and the chooser's stored choice is
   // kept against a fixed set of columns, so they are not offered there.
-  const columns = useMemo(
-    () => [...ownColumns, ...(declaredColumns ?? [])],
-    [ownColumns, declaredColumns]
-  );
-
   const titleField = useMemo(
     () => getEntryTitleField(collection),
     [collection]
+  );
+  const columns = useMemo(
+    () => [
+      ...withTitleMarks(ownColumns, titleField, titleMarks),
+      ...(declaredColumns ?? []),
+    ],
+    [ownColumns, titleField, titleMarks, declaredColumns]
   );
 
   // The workflow's moves over the selection, each refusal named by the row's title.
@@ -483,6 +557,9 @@ export const EntryTable: ForwardRefExoticComponent<
   // Row navigation + actions
   // -------------------------------------------------------------------------
 
+  // Why a plugin holds a row's Delete now, read once for the rows shown.
+  const holds = useShownRowHolds(collection.slug, entries, selected);
+
   const rowActions = useMemo(
     () =>
       (row: EntryRow): RowAction<EntryRow>[] => {
@@ -507,6 +584,9 @@ export const EntryTable: ForwardRefExoticComponent<
               ),
             onSelect: () => navigateTo(way.address),
           })),
+          // Plugins' actions before Delete, so the destructive action is
+          // last in the menu, set apart, as the builder's menus keep it.
+          ...(declaredRowActions ?? []),
           ...(offered.delete
             ? [
                 {
@@ -514,14 +594,14 @@ export const EntryTable: ForwardRefExoticComponent<
                   label: "Delete",
                   icon: <Trash2 className="h-4 w-4" />,
                   destructive: true,
+                  disabledReason: () => holds.get(id)?.delete,
                   onSelect: () => onDelete(id),
                 },
               ]
             : []),
-          ...(declaredRowActions ?? []),
         ];
       },
-    [onEdit, rowWaysIn, onDelete, offered.delete, declaredRowActions]
+    [onEdit, rowWaysIn, onDelete, offered.delete, declaredRowActions, holds]
   );
 
   // -------------------------------------------------------------------------
@@ -730,6 +810,7 @@ export const EntryTable: ForwardRefExoticComponent<
               selectedCount={selected.length}
               collection={collection}
               onDelete={() => onBulkDelete(selected)}
+              deleteHold={bulkDeleteHold(holds, selected)}
               onUpdate={
                 onBulkUpdate
                   ? data => onBulkUpdate(selected, data, versions)

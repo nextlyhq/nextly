@@ -587,6 +587,7 @@ export const pageBuilder = (
         pages.pageAddress,
         pages.addressWaiting,
         ...pages.pagesWrite,
+        ...pages.homePage,
         // The starter pages an empty page offers.
         starterPages.starterPages,
         layouts.makeDefault,

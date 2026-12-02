@@ -28,11 +28,13 @@ import {
   holdsExactly,
   lockHolder,
   reconcileHolder,
+  rootLocalesHeld,
+  rootLocalesOf,
   type Claims,
   type Holder,
   type Tx,
 } from "./claim-store";
-import { pageClaims, type PageClaims } from "./page-claims";
+import { pageClaims, withRoot, type PageClaims } from "./page-claims";
 
 /** How many pages one read of the walk takes. */
 const BATCH = 100;
@@ -287,8 +289,14 @@ async function settledAmong(
     if (typeof row.id !== "string" && typeof row.id !== "number") continue;
     const id = String(row.id);
     if (!asked.has(id)) continue;
-    const wanted = pageClaims(row, deps.locales, deps.pathTemplate);
-    if (holdsExactly(holdings.get(id) ?? [], wanted)) settled.add(id);
+    const held = holdings.get(id) ?? [];
+    // The home page keeps the root in every language the site serves.
+    const wanted = withRoot(
+      pageClaims(row, deps.locales, deps.pathTemplate),
+      rootLocalesOf(held),
+      deps.locales
+    );
+    if (holdsExactly(held, wanted)) settled.add(id);
   }
   return settled;
 }
@@ -345,7 +353,14 @@ async function wantedNow(
   // Under the page's own lock, so a save of it that has not committed yet
   // waits for this pass, and one that has is what this reads.
   const row = await deps.readPage(tx, holder.id);
-  return row === null ? null : pageClaims(row, deps.locales, deps.pathTemplate);
+  if (row === null) return null;
+  // The home page keeps the root in every language the site serves, a
+  // language added since it was chosen included.
+  return withRoot(
+    pageClaims(row, deps.locales, deps.pathTemplate),
+    await rootLocalesHeld(deps.claims, tx, holder),
+    deps.locales
+  );
 }
 
 /**

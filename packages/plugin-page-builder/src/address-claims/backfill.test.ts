@@ -34,6 +34,9 @@ vi.mock("./claim-store", () => ({
   holdsExactly: vi.fn(() => false),
   lockHolder: vi.fn(async () => undefined),
   reconcileHolder: vi.fn(async () => true),
+  // No page is the homepage, unless a test says so.
+  rootLocalesHeld: vi.fn(async () => []),
+  rootLocalesOf: vi.fn(() => []),
 }));
 
 const TX = {} as Tx;
