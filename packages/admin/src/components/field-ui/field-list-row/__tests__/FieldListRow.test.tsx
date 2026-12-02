@@ -28,7 +28,7 @@ describe("a field list row", () => {
     ["relationship", "LINK", "Category", "Link to entries", "category"],
     ["select", "SEL", "Role", "Dropdown", "role"],
     ["repeater", "REP", "Authors", "Repeating rows", "authors"],
-    ["chips", "TAG", "Tags", "Tags", "tags"],
+    ["chips", "TAG", "Keywords", "Tags", "keywords"],
     ["fieldGroup", "FG", "SEO", "Field group", "seo"],
   ])(
     "draws a %s field's mark, label, type and name",

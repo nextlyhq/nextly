@@ -189,6 +189,17 @@ export function useOutlineActions(
         if (!node || !isPendingDelete(node))
           call().addAt({ parentFieldId: id });
       },
+      addBefore: id => {
+        const node = nodeOf(id);
+        // As below it: a read-only row, or one in a read-only container,
+        // offers no place, and a deleted row is no longer held to add beside.
+        if (node?.own && node.readOnly === null && !isPendingDelete(node)) {
+          call().addAt({
+            ...(node.parentId ? { parentFieldId: node.parentId } : {}),
+            beforeFieldId: node.id,
+          });
+        }
+      },
       addAfter: id => {
         const node = nodeOf(id);
         // A read-only row, or one in a read-only container, offers no place.

@@ -53,6 +53,8 @@ export interface OutlineActions extends OutlineFieldActions {
   focusRow: (id: string) => void;
   select: (id: string) => void;
   addInside: (id: string) => void;
+  /** Open the picker for a new field just above the row, in its own container. */
+  addBefore: (id: string) => void;
   addAfter: (id: string) => void;
   /** Whether a step is a move the rule allows. */
   canMove: (id: string, step: MoveStep) => boolean;

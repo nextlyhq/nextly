@@ -370,16 +370,9 @@ function OutlineRowView(props: Props): JSX.Element {
         transition: sortable.transition,
       }}
       frameClassName={cn(sortable.isDragging && "opacity-60")}
-      leading={
-        <>
-          <DragHandle draggable={draggable} sortable={sortable} />
-          <FoldChevron
-            expanded={expanded}
-            onToggle={() => onToggle(node.path)}
-          />
-        </>
-      }
-      // The tree item holds the row's text only: no control inside it.
+      leading={<DragHandle draggable={draggable} sortable={sortable} />}
+      // The tree item holds the fold chevron and the row's text, as the tree
+      // has always drawn it: the drag handle stays the item's sibling.
       renderItem={(content, itemClassName) => (
         <div
           role="treeitem"
@@ -405,6 +398,10 @@ function OutlineRowView(props: Props): JSX.Element {
             !selected && "hover:bg-accent/50"
           )}
         >
+          <FoldChevron
+            expanded={expanded}
+            onToggle={() => onToggle(node.path)}
+          />
           {content}
         </div>
       )}
