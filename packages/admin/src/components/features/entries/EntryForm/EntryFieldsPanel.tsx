@@ -60,6 +60,13 @@ export interface EntryFieldsOptions {
   group?: EntryFieldsGroup;
   /** Top-level field names drawn nowhere here. */
   leaveOut?: readonly string[];
+  /**
+   * @experimental For the dialog: the label the slug is drawn under as the
+   * entry's address, where the surface names that address otherwise (it
+   * draws another address of the entry above it, say). "Address" where left
+   * out.
+   */
+  addressLabel?: string;
 }
 
 /**
@@ -106,6 +113,8 @@ export interface EntryFieldsPanelProps {
    * its own (the surface around it names it).
    */
   alone?: boolean | undefined;
+  /** For the dialog: the label the slug's address is drawn under. */
+  addressLabel?: string | undefined;
 }
 
 /**
@@ -176,6 +185,7 @@ export function EntryFieldsPanel({
   presentation = "panel",
   address,
   alone,
+  addressLabel,
 }: EntryFieldsPanelProps): React.JSX.Element {
   if (presentation === "dialog") {
     return (
@@ -188,6 +198,7 @@ export function EntryFieldsPanel({
         slugName={slugName}
         address={address}
         alone={alone}
+        addressLabel={addressLabel}
       />
     );
   }
@@ -260,6 +271,7 @@ function FlatEntryFields({
   slugName,
   address,
   alone = false,
+  addressLabel,
 }: Omit<EntryFieldsPanelProps, "presentation">): React.JSX.Element {
   return (
     <div className="space-y-6" onKeyDown={blockImplicitSubmit}>
@@ -272,6 +284,7 @@ function FlatEntryFields({
           slugName={slugName}
           address={address}
           alone={alone}
+          addressLabel={addressLabel}
         />
       )}
       {content.length === 0 ? null : (
@@ -300,6 +313,7 @@ function IdentityGroup({
   slugName,
   address,
   alone,
+  addressLabel = "Address",
 }: Omit<EntryFieldsPanelProps, "presentation" | "content">): React.JSX.Element {
   // The slug is the field named so, whether or not its address is live yet.
   const slugField = slugName ?? "slug";
@@ -319,7 +333,7 @@ function IdentityGroup({
         fields={relabelled(
           chip ? page.filter(f => f !== slug) : page,
           slugField,
-          "Address"
+          addressLabel
         )}
         disabled={disabled}
         readOnly={readOnly}
@@ -327,6 +341,7 @@ function IdentityGroup({
       />
       {chip ? (
         <AddressChipField
+          label={addressLabel}
           slug={slug}
           facts={address}
           locked={addressLocked(slug, readOnly, disabled)}
@@ -378,11 +393,13 @@ function AddressNotice({
  * read here, while it is drawn, as the header reads them.
  */
 function AddressChipField({
+  label,
   slug,
   facts,
   locked,
   hasPublicAddress,
 }: {
+  label: string;
   slug: FieldConfig;
   facts: EntryAddressFacts;
   locked: boolean;
@@ -398,7 +415,7 @@ function AddressChipField({
       data-field={"name" in slug ? slug.name : "slug"}
     >
       <p id="entry-fields-address" className="text-sm font-medium">
-        Address
+        {label}
       </p>
       <DocumentAddressChip
         slug={{ field: slug, locked, hasPublicAddress }}
@@ -473,6 +490,7 @@ export function fieldsBesidePanel(
       // its own: a surface drawing both groups keeps them as fields.
       address={group === "page" ? options.address : undefined}
       alone={group !== undefined}
+      addressLabel={options.addressLabel}
       slugName={
         options.hasPublicAddress === true && slug !== undefined
           ? (slug.name ?? "slug")

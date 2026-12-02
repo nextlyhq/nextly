@@ -496,6 +496,31 @@ describe("a part of the entry's fields, for a surface that frames them", () => {
     });
   });
 
+  it("draws the slug's address under the label the surface names, alone where the title is left out", () => {
+    function Host(): React.JSX.Element {
+      const form = useForm({ defaultValues: { slug: "about-us" } });
+      return (
+        <FormProvider {...form}>
+          {fieldsBesidePanel(page, "body", {
+            presentation: "dialog",
+            group: "page",
+            hasPublicAddress: true,
+            address: ADDRESS,
+            leaveOut: ["title"],
+            addressLabel: "Own address",
+          })}
+        </FormProvider>
+      );
+    }
+    render(<Host />);
+    expect(
+      screen.getByRole("group", { name: "Own address" })
+    ).toHaveTextContent("address chip");
+    expect(screen.queryByRole("group", { name: "Address" })).toBeNull();
+    // The title is left out: the form draws no field of its own here.
+    expect(screen.getByTestId("labels").textContent).toBe("");
+  });
+
   it("holds the address where the slug's own gates hold the field, and marks where the slug is", () => {
     chipProps.length = 0;
     const gated = page.map(f =>

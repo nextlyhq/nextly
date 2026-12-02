@@ -76,8 +76,10 @@ export function homePageAddressLine(ownAddress: string): string {
 }
 
 /**
- * Page settings: what the homepage's address field below holds, its own
- * address, kept for when another page is set as the homepage.
+ * Page settings: the label of the homepage's own address, the one stored
+ * and edited, under its address as visitors reach it (`/`).
  */
-export const OWN_ADDRESS_NOTE =
-  "The address below is its own address, kept for when another page is the homepage.";
+export const OWN_ADDRESS_LABEL = "Own address";
+
+/** Page settings: what the homepage's own address is kept for. */
+export const OWN_ADDRESS_NOTE = "Kept for when another page is the homepage.";

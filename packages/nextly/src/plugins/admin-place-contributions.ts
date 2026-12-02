@@ -77,7 +77,7 @@ const KIND_KEYS: Record<AdminContributionKind, readonly string[]> = {
   block: ["component"],
   tab: ["label", "component", "fields"],
   sidebarSection: ["label", "component", "narrow"],
-  column: ["label", "field", "component"],
+  column: ["label", "field", "component", "beside"],
   rowAction: ["label", "action"],
   bulkAction: ["label", "action"],
 };
@@ -207,6 +207,28 @@ export function runRoute(
   );
 }
 
+/**
+ * What makes a column's own fields unusable, or `undefined`: exactly one of a
+ * field or a component, a field named as one, and `beside` only as the one
+ * placement the list draws, for a cell the plugin draws (anything else would
+ * be delivered and silently ignored). A component's own name is checked with
+ * every kind's.
+ */
+function columnProblem(declared: Record<string, unknown>): string | undefined {
+  const hasField = declared.field !== undefined;
+  if (hasField === (declared.component !== undefined)) {
+    return "a column shows exactly one of a `field` or a `component`";
+  }
+  if (declared.beside !== undefined) {
+    if (declared.beside !== "title") return 'its `beside` is not "title"';
+    if (hasField) return "a column drawn beside the title shows a `component`";
+  }
+  if (!hasField) return undefined;
+  return typeof declared.field === "string" && FIELD_PATH.test(declared.field)
+    ? undefined
+    : "its `field` is not a field's name or a dotted path";
+}
+
 /** What makes a kind's own fields unusable, or `undefined`. */
 function kindProblem(
   kind: AdminContributionKind,
@@ -215,16 +237,8 @@ function kindProblem(
 ): string | undefined {
   if (kind !== "block" && !isText(declared.label)) return "it has no label";
   if (kind === "column") {
-    const hasField = declared.field !== undefined;
-    if (hasField === (declared.component !== undefined)) {
-      return "a column shows exactly one of a `field` or a `component`";
-    }
-    if (hasField) {
-      return typeof declared.field === "string" &&
-        FIELD_PATH.test(declared.field)
-        ? undefined
-        : "its `field` is not a field's name or a dotted path";
-    }
+    const problem = columnProblem(declared);
+    if (problem !== undefined || declared.field !== undefined) return problem;
   }
   if (ROW_KINDS.has(kind)) return actionProblem(declared.action, plugin);
   // The one narrow placement the admin draws; anything else would be

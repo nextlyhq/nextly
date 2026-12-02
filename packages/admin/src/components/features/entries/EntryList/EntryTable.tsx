@@ -27,6 +27,7 @@ import {
   forwardRef,
   type RefAttributes,
   type ForwardRefExoticComponent,
+  type ReactNode,
 } from "react";
 
 import {
@@ -212,6 +213,11 @@ export interface EntryTableProps {
    * collection's own columns.
    */
   declaredColumns?: readonly NextlyColumn<Record<string, unknown>>[];
+  /**
+   * Plugins' declared cells drawn beside each row's title, after it, in the
+   * title column; the title column is drawn as it always was without them.
+   */
+  titleMarks?: (row: Record<string, unknown>) => ReactNode;
   /** Created date lower bound (YYYY-MM-DD) */
   createdFrom?: string;
   /** Created date upper bound (YYYY-MM-DD) */
@@ -298,6 +304,31 @@ function PluginFilterMenuSections({
  * reader holding none of the built-in ones still needs the checkboxes to
  * reach it.
  */
+/**
+ * `columns` with `marks` drawn after the title in the title column: the
+ * column's own cell first, as it is drawn without them, then the marks.
+ */
+function withTitleMarks(
+  columns: readonly NextlyColumn<Record<string, unknown>>[],
+  titleField: string | undefined,
+  marks: ((row: Record<string, unknown>) => ReactNode) | undefined
+): readonly NextlyColumn<Record<string, unknown>>[] {
+  if (marks === undefined) return columns;
+  return columns.map(column => {
+    const cell = column.cell;
+    if (column.name !== titleField || cell === undefined) return column;
+    return {
+      ...column,
+      cell: context => (
+        <span className="inline-flex min-w-0 items-center gap-2">
+          <span className="min-w-0 truncate">{cell(context)}</span>
+          {marks(context.row)}
+        </span>
+      ),
+    };
+  });
+}
+
 function useEntryTableSelection(
   collection: EntryTableProps["collection"],
   declaredBulkActions: readonly DeclaredBulkAction[] = []
@@ -382,6 +413,7 @@ export const EntryTable: ForwardRefExoticComponent<
     declaredRowActions,
     declaredBulkActions,
     declaredColumns,
+    titleMarks,
     createdFrom = "",
     createdTo = "",
     updatedFrom = "",
@@ -430,14 +462,16 @@ export const EntryTable: ForwardRefExoticComponent<
   // Plugins' declared columns are drawn after them and always shown: they
   // arrive only once the reader is known, and the chooser's stored choice is
   // kept against a fixed set of columns, so they are not offered there.
-  const columns = useMemo(
-    () => [...ownColumns, ...(declaredColumns ?? [])],
-    [ownColumns, declaredColumns]
-  );
-
   const titleField = useMemo(
     () => getEntryTitleField(collection),
     [collection]
+  );
+  const columns = useMemo(
+    () => [
+      ...withTitleMarks(ownColumns, titleField, titleMarks),
+      ...(declaredColumns ?? []),
+    ],
+    [ownColumns, titleField, titleMarks, declaredColumns]
   );
 
   // The workflow's moves over the selection, each refusal named by the row's title.

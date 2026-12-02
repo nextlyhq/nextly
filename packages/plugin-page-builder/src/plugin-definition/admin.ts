@@ -295,8 +295,8 @@ export function adminContributions(def: Definition): PluginAdminContributions {
 }
 
 /**
- * The Pages list's homepage: a "Homepage" column whose cell is the badge on
- * the homepage's row, and "Set as homepage…" on every row, which asks first.
+ * The Pages list's homepage: a "Homepage" badge beside the homepage's title,
+ * and "Set as homepage…" on every row, which asks first.
  */
 function homePageListContributions(): AdminContribution[] {
   return [
@@ -307,6 +307,7 @@ function homePageListContributions(): AdminContribution[] {
       collections: [PAGES_SLUG],
       label: HOMEPAGE_BADGE,
       component: HOMEPAGE_BADGE_CELL_COMPONENT,
+      beside: "title",
     },
     {
       id: "nextlyhq-plugin-page-builder.set-homepage",

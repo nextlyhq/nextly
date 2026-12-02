@@ -58,6 +58,22 @@ export function useHomePage(): HomePageState {
   return { state: "ready", page: read.data.page ?? null, mode: read.data.mode };
 }
 
+/**
+ * Whether `page` is the site's homepage, by the one shared read: false while
+ * it is read, where it failed, and for no page.
+ */
+export function useIsHomePage(
+  page: { readonly collection: string; readonly id: string } | null | undefined
+): boolean {
+  const home = useHomePage();
+  return (
+    page != null &&
+    home.state === "ready" &&
+    home.page?.collection === page.collection &&
+    home.page.id === page.id
+  );
+}
+
 /** The homepage's id, once the read is ready, else null. */
 export function homePageIdOf(home: HomePageState): string | null {
   return home.state === "ready" ? (home.page?.id ?? null) : null;

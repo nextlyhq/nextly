@@ -111,7 +111,7 @@ describe("the homepage on the Pages list", () => {
       contribution.id.includes("homepage")
     );
 
-  it("adds a Homepage badge column and Set as homepage… to the Pages list", () => {
+  it("adds a Homepage badge beside the title and Set as homepage… to the Pages list", () => {
     expect(homepage()).toEqual([
       expect.objectContaining({
         kind: "column",
@@ -119,6 +119,7 @@ describe("the homepage on the Pages list", () => {
         collections: ["pages"],
         label: "Homepage",
         component: "@nextlyhq/plugin-page-builder/admin#HomepageBadgeCell",
+        beside: "title",
       }),
       expect.objectContaining({
         kind: "rowAction",

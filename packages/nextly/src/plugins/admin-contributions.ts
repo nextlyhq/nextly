@@ -803,8 +803,18 @@ export type AdminColumnContribution = AdminContributionBase & {
   kind: "column";
   label: string;
 } & (
-    | { field: string; component?: never }
-    | { component: ComponentPath; field?: never }
+    | { field: string; component?: never; beside?: never }
+    | {
+        component: ComponentPath;
+        field?: never;
+        /**
+         * @experimental `"title"` draws the cell beside each row's title, in
+         * the list's title column, rather than as a column of its own: a
+         * mark that belongs to the row's name, such as a badge. `label` then
+         * names it nowhere on screen.
+         */
+        beside?: "title";
+      }
   );
 
 /** @experimental An action on one row of a collection's entry list. */

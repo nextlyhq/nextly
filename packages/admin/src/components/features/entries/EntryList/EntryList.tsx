@@ -74,7 +74,7 @@ import {
   getCollectionLabels,
   toCollectionForColumns,
 } from "./collection-for-columns";
-import { declaredColumns } from "./declared-columns";
+import { declaredColumns, declaredTitleMarks } from "./declared-columns";
 import { EntryEmptyState } from "./EntryEmptyState";
 import { buildEntryWhereFilter } from "./entryFilters";
 import {
@@ -689,6 +689,14 @@ export function EntryList({ collectionSlug }: EntryListProps): JSX.Element {
         : declaredColumns(deliveredColumns, collectionForColumns, placeContext),
     [deliveredColumns, collectionForColumns, placeContext]
   );
+  // The declared cells drawn beside each row's title, in the title column.
+  const titleMarks = useMemo(
+    () =>
+      placeContext === null
+        ? undefined
+        : declaredTitleMarks(deliveredColumns, placeContext),
+    [deliveredColumns, placeContext]
+  );
   // Plugins' declared bulk actions, run on the selected rows, and the
   // component one of them opened, drawn in the same dialog a row action's is.
   const declaredBulk = useDeclaredBulkActions<EntryRow>(
@@ -1097,6 +1105,7 @@ export function EntryList({ collectionSlug }: EntryListProps): JSX.Element {
                     declaredRowActions={declaredActions.rowActions}
                     declaredBulkActions={declaredBulk.bulkActions}
                     declaredColumns={declaredTableColumns}
+                    {...(titleMarks === undefined ? {} : { titleMarks })}
                     collection={collectionForColumns}
                     entries={entries}
                     pagination={pagination}

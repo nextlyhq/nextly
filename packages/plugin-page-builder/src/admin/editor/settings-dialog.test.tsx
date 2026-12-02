@@ -114,6 +114,18 @@ vi.mock("../home-page-client", () => ({
   useHomePage: () => homeRead,
   homePageIdOf: (home: { state: string; page?: { id: string } | null }) =>
     home.state === "ready" ? (home.page?.id ?? null) : null,
+  useIsHomePage: (page: { collection: string; id: string } | undefined) => {
+    const home = homeRead as {
+      state: string;
+      page?: { collection: string; id: string } | null;
+    };
+    return (
+      page !== undefined &&
+      home.state === "ready" &&
+      home.page?.collection === page.collection &&
+      home.page.id === page.id
+    );
+  },
 }));
 
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
@@ -197,12 +209,22 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   ) => {
     fieldsAsked.push({ name, options });
     if (options.group === "page") {
+      // The form's identity: its title, and its slug drawn as its address,
+      // each left out where asked, the address under the label asked for.
+      const out = (options.leaveOut as string[] | undefined) ?? [];
       return (
         <div data-field="title">
-          <input aria-label="Title" defaultValue="Pricing" name="title" />
-          <div role="group" aria-label="Address">
-            ridgeline.com/pricing
-          </div>
+          {out.includes("title") ? null : (
+            <input aria-label="Title" defaultValue="Pricing" name="title" />
+          )}
+          {out.includes("slug") ? null : (
+            <div
+              role="group"
+              aria-label={(options.addressLabel as string) ?? "Address"}
+            >
+              ridgeline.com/pricing
+            </div>
+          )}
         </div>
       );
     }
@@ -648,7 +670,7 @@ describe("Page settings", () => {
     expect(screen.queryByText(/To put this page beneath another/)).toBeNull();
   });
 
-  it("shows the homepage's address as / with the line saying its own redirects there", () => {
+  it("leads the homepage's identity with / and its line, then its own address", () => {
     const address: SettingsAddress = {
       page: { collection: "pages", id: "p-1" },
       savedSlug: "about",
@@ -669,11 +691,32 @@ describe("Page settings", () => {
     };
     try {
       show({ address });
-      const line = document.querySelector("[data-homepage-address]");
-      expect(line?.textContent).toContain("Homepage: /");
-      expect(line?.textContent).toContain(
-        "This is your homepage. /about redirects here."
-      );
+      const identity = document.querySelector("[data-homepage-address]");
+      // In order: the title, the address visitors reach (`/`, badged), the
+      // line, then its own address, the one edited, and what it is kept for.
+      const read = [
+        screen.getByRole("textbox", { name: "Title" }),
+        screen.getByRole("group", { name: "Address" }),
+        screen.getByText("This is your homepage. /about redirects here."),
+        screen.getByRole("group", { name: "Own address" }),
+        screen.getByText("Kept for when another page is the homepage."),
+      ];
+      for (const [index, node] of read.entries()) {
+        expect(identity?.contains(node)).toBe(true);
+        const next = read[index + 1];
+        if (next !== undefined) {
+          expect(
+            node.compareDocumentPosition(next) &
+              Node.DOCUMENT_POSITION_FOLLOWING
+          ).toBeTruthy();
+        }
+      }
+      const root = screen.getByRole("group", { name: "Address" });
+      expect(root.textContent).toContain("/");
+      expect(root.textContent).toContain("Homepage");
+      expect(root.querySelector("input")).toBeNull();
+      // The homepage is reached at `/`, beneath nothing: no hint about nesting.
+      expect(screen.queryByText(/To put this page beneath another/)).toBeNull();
       cleanup();
       // Any other page: no line.
       homeRead = {

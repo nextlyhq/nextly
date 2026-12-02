@@ -18,15 +18,17 @@ import {
   useDocumentField,
   useEntryFieldsPanel,
 } from "@nextlyhq/plugin-sdk/admin";
+import { Badge } from "@nextlyhq/ui";
 import type { JSX, ReactNode } from "react";
 import type { Control, FieldValues } from "react-hook-form";
 
 import {
   HOMEPAGE_BADGE,
   homePageAddressLine,
+  OWN_ADDRESS_LABEL,
   OWN_ADDRESS_NOTE,
 } from "../../home-page/words";
-import { homePageIdOf, useHomePage } from "../home-page-client";
+import { useIsHomePage } from "../home-page-client";
 import { PageLayoutPicker } from "../page-layout";
 
 import { useSavedAddress, type SettingsAddress } from "./settings-address";
@@ -64,6 +66,13 @@ export interface PageGeneralProps {
 const PAGE_CODE_HIDDEN_LINE =
   "This page adds its own code or CSS. Only people who can change site settings can edit it; anyone who can edit the page can read it.";
 
+/**
+ * The fields the General tab draws as the page's identity: its title, and
+ * its slug, drawn as its address.
+ */
+const TITLE_FIELD = "title";
+const SLUG_FIELD = "slug";
+
 /** General on a page: Title, Address, Header & footer, then sharing. */
 export function PageGeneral({
   fieldName,
@@ -78,13 +87,16 @@ export function PageGeneral({
     presentation: "dialog",
     group: "page",
   });
+  const home = useIsHomePage(address?.page);
   return (
     <div className="space-y-6">
-      {identity === null && address === null ? null : (
+      {home && address !== null ? (
+        <HomepageIdentity fieldName={fieldName} address={address} open={open} />
+      ) : identity === null && address === null ? null : (
         <section className="space-y-2">
           {identity}
           {address === null ? null : (
-            <AddressNotes address={address} open={open} />
+            <NestedAddressHint address={address} open={open} />
           )}
         </section>
       )}
@@ -149,11 +161,13 @@ export function DocumentGeneral({
  * read, or for a page of another collection.
  */
 function NestedAddressHint({
-  path,
+  address,
+  open,
 }: {
-  /** The page's address as saved, or null/undefined where it has none. */
-  path: string | null | undefined;
+  address: SettingsAddress;
+  open: boolean;
 }): JSX.Element | null {
+  const path = useSavedAddress(address, open).data?.path;
   if (path === null || path === undefined) return null;
   return (
     <p className="text-xs text-muted-foreground" data-nested-address-hint="">
@@ -164,61 +178,53 @@ function NestedAddressHint({
 }
 
 /**
- * What the General tab says under the page's address, from one read of the
- * address as saved: the homepage's line, and the hint about nesting.
+ * The homepage's title and addresses: first its address as visitors reach
+ * it, `/`, read-only and badged, with the line saying its own address
+ * redirects there; then that own address, the one stored and edited, kept
+ * for when another page is the homepage. No hint about nesting: the
+ * homepage is reached at `/`, beneath nothing.
  */
-function AddressNotes({
+function HomepageIdentity({
+  fieldName,
   address,
   open,
 }: {
+  fieldName: string;
   address: SettingsAddress;
   open: boolean;
 }): JSX.Element {
-  const read = useSavedAddress(address, open);
-  const path = read.data?.path;
+  const title = useEntryFieldsPanel(fieldName, {
+    presentation: "dialog",
+    group: "page",
+    leaveOut: [SLUG_FIELD],
+  });
+  const own = useEntryFieldsPanel(fieldName, {
+    presentation: "dialog",
+    group: "page",
+    leaveOut: [TITLE_FIELD],
+    addressLabel: OWN_ADDRESS_LABEL,
+  });
+  const path = useSavedAddress(address, open).data?.path ?? null;
   return (
-    <>
-      <HomepageAddressLine address={address} own={path ?? null} />
-      <NestedAddressHint path={path} />
-    </>
-  );
-}
-
-/**
- * On the homepage, its address as visitors reach it, `/`, read-only, with
- * the line saying its own address (the one stored, kept for when another
- * page is set as the homepage) redirects there. Nothing on any other page.
- */
-function HomepageAddressLine({
-  address,
-  own,
-}: {
-  address: SettingsAddress;
-  /** The page's own address as saved, or null where it has none. */
-  own: string | null;
-}): JSX.Element | null {
-  const home = useHomePage();
-  const homeId = homePageIdOf(home);
-  if (
-    homeId === null ||
-    home.state !== "ready" ||
-    home.page?.collection !== address.page.collection ||
-    homeId !== address.page.id
-  ) {
-    return null;
-  }
-  return (
-    <div className="space-y-0.5" data-homepage-address="">
-      <p className="text-sm">
-        <span className="text-muted-foreground">{HOMEPAGE_BADGE}:</span>{" "}
-        <span className="font-mono">/</span>
-      </p>
-      {own === null || own === "/" ? null : (
-        <p className="text-xs text-muted-foreground">
-          {homePageAddressLine(own)} {OWN_ADDRESS_NOTE}
+    <section className="space-y-2" data-homepage-address="">
+      {title}
+      <div role="group" aria-labelledby="homepage-address" className="pt-3">
+        <p id="homepage-address" className="text-sm font-medium">
+          Address
         </p>
-      )}
-    </div>
+        <p className="flex items-center gap-2 pt-1 text-sm">
+          <span className="font-mono">/</span>
+          <Badge variant="outline">{HOMEPAGE_BADGE}</Badge>
+        </p>
+        {path === null || path === "/" ? null : (
+          <p className="pt-1 text-xs text-muted-foreground">
+            {homePageAddressLine(path)}
+          </p>
+        )}
+      </div>
+      {own}
+      <p className="text-xs text-muted-foreground">{OWN_ADDRESS_NOTE}</p>
+    </section>
   );
 }
 
