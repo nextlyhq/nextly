@@ -5,7 +5,7 @@
  *
  * Through the storage's public interface only (`upload`, then a read, then
  * `delete`), so a plugin's own storage is checked as the built-in ones are.
- * The file says what it is in its name and its text, and is deleted at once,
+ * The file is a tiny image whose name says what it is, and is deleted at once,
  * whatever the read found. A failure names the variables the storage reads
  * that are not set, and never a value. The server log is told what kind of
  * failure it was (the error's name, code and HTTP status), never the storage's
@@ -143,6 +143,17 @@ function finding(words: string): Error {
   return found;
 }
 
+/**
+ * The file the check writes: a valid 1×1 transparent PNG, sent as `image/png`
+ * under a `.png` name, as an image upload is, so a storage or bucket policy that
+ * admits files by type, extension or image bytes is checked on what images are.
+ * Its name, `nextly-storage-check-<uuid>.png`, says what it is.
+ */
+const CHECK_IMAGE = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+  "base64"
+);
+
 /** A name or code as an SDK sets one: an identifier, never prose. */
 const IDENTIFIER = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
 
@@ -262,17 +273,15 @@ export async function checkStorage(
   };
 
   const id = randomUUID();
-  const body = Buffer.from(
-    `Nextly checked this storage with this file (${id}). It is deleted at once; if it is still here, it is safe to delete.`
-  );
+  const body = CHECK_IMAGE;
   let path: string;
   // Called inside an async function, so a storage that throws before it
   // returns a promise (checking its keys first, say) fails as a rejection
   // does: through `failed`, logged by its kind alone, never past the check.
   const uploading = (async () =>
     adapter.upload(body, {
-      filename: `nextly-storage-check-${id}.txt`,
-      mimeType: "text/plain",
+      filename: `nextly-storage-check-${id}.png`,
+      mimeType: "image/png",
       // Named as every image upload names it, so a storage that picks its
       // namespace or policy by collection is checked on the path images take.
       collection: "media",

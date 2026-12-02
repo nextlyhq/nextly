@@ -49,7 +49,13 @@ describe("a check that works", () => {
       // It wrote one file, named for what it is, and it is gone.
       expect(upload).toHaveBeenCalledTimes(1);
       expect(upload.mock.calls[0]?.[1].filename).toMatch(
-        /^nextly-storage-check-[0-9a-f-]+\.txt$/
+        /^nextly-storage-check-[0-9a-f-]+\.png$/
+      );
+      // An image, as an image upload is: a storage that admits images by type or by their
+      // bytes is checked on what it is set up to take.
+      expect(upload.mock.calls[0]?.[1].mimeType).toBe("image/png");
+      expect(upload.mock.calls[0]?.[0].subarray(0, 8).toString("hex")).toBe(
+        "89504e470d0a1a0a"
       );
       expect(bucket.files.size).toBe(0);
     }
