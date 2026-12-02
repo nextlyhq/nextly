@@ -87,7 +87,8 @@ async function mediaPresent(
   mediaId: string
 ): Promise<boolean> {
   try {
-    await deps.media.findById(mediaId, {});
+    // The plugin's own bookkeeping, read as itself.
+    await deps.media.findById(mediaId, { as: "system" });
     return true;
   } catch (error) {
     if (NextlyError.isNotFound(error)) return false;
@@ -110,7 +111,7 @@ async function freeUpload(
   const fileIsOurs =
     !(await heldElsewhere(deps, upload)) && (await mediaPresent(deps, mediaId));
   if (fileIsOurs) {
-    if (await deps.media.isInUse(mediaId)) return false;
+    if (await deps.media.isInUse(mediaId, { as: "system" })) return false;
     await goneIsDone(() => deps.media.delete(mediaId, { as: "system" }));
   }
   await goneIsDone(() =>
