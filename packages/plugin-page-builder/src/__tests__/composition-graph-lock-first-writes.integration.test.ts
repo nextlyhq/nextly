@@ -14,12 +14,14 @@
  *
  * @module __tests__/composition-graph-lock-first-writes.integration.test
  */
+// The harness itself, not this package's (`testing-after-start-seed`): the
+// writes below must race the boot's own seed, which that one waits out.
 import {
   createTestNextly,
   getConfiguredTestDialects,
   type TestDialect,
   type TestNextly,
-} from "@nextlyhq/plugin-sdk/testing";
+} from "nextly/testing";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { pageBuilder } from "../plugin";

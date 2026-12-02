@@ -67,7 +67,6 @@ import {
   unique,
   type SourceSite,
 } from "./transfer-harness";
-import { bootSeedSettled } from "./boot-seed-settled";
 import { withoutStarterValues } from "./site-without-starter";
 
 /** Everything an import of the source site's items writes. */
@@ -281,10 +280,6 @@ describe.each(getConfiguredTestDialects())(
         plugins: [builder, recorder],
         seedPublic: true,
       });
-      // The site's own starter, made by the boot's seed, stored before the
-      // case reads or compares what the site holds, and before what the
-      // hooks were told is cleared.
-      await bootSeedSettled();
       judged.length = 0;
       refuse.breakpoints = false;
       refuse.components = false;

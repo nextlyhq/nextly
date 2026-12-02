@@ -33,8 +33,6 @@ import { COMPONENTS_SLUG } from "../collections/components";
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 import { pageBuilder } from "../plugin";
 
-import { bootSeedSettled } from "./boot-seed-settled";
-
 const ORIGIN = "http://localhost";
 const CSRF = "c".repeat(64);
 const ROUTE = ["components", "from-selection"];
@@ -82,9 +80,6 @@ describe.each(getConfiguredTestDialects())(
         plugins: [pageBuilder(), refusingPages],
         seedPublic: true,
       });
-      // The site's own starter, made by the boot's seed, stored before the
-      // case counts the components a write leaves.
-      await bootSeedSettled();
       // The instance's first user is its super admin, so it is made here
       // and never acts: every author below holds only what it is granted.
       await person(current, "owner");
