@@ -47,7 +47,7 @@ function panel(
       fieldId={fieldId}
       savedFieldIds={new Set(saved)}
       readOnly={false}
-      docked
+      opensAs="docked"
       savedFields={fields.filter(field => saved.includes(field.id))}
       lifecycleEnabled={false}
       rename={{

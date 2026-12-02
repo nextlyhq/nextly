@@ -25,6 +25,14 @@ function snapshot(): MediaLibraryView | null {
   return current;
 }
 
+/**
+ * The view on screen, or `null` for every item, read outside React (by
+ * Media's first page, asked before the screen is mounted).
+ */
+export function mediaLibraryView(): MediaLibraryView | null {
+  return current;
+}
+
 /** Show a view, or every item (`null`). */
 export function setMediaLibraryView(view: MediaLibraryView | null): void {
   if (view === current) return;
