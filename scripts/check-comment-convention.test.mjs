@@ -345,7 +345,10 @@ describe("the allowlist", () => {
   // each recorded one offence.
   // 409 -> 406: the three recorded offences in `cli/commands/migrate-check.ts`
   // now describe the code.
-  const EXPECTED_TOTAL = 406;
+  // 406 -> 405: one of the four recorded offences in
+  // `migrate-create/snapshot-io.ts`, `verifyMigrationHash`'s comment, now
+  // describes the code; its entry remains.
+  const EXPECTED_TOTAL = 405;
 
   it("matches its pinned size exactly", () => {
     expect(readAllowlist().size).toBe(EXPECTED_ENTRIES);

@@ -625,12 +625,19 @@ export async function runChecks(args: {
   );
   for (const sqlName of sqlFiles) {
     if (templateFiles.has(sqlName)) continue;
-    const unpaired = await snapshotPairingError(
-      migrationsDir,
-      metaDir,
-      sqlName,
-      blankNames.has(migrationNameOf(sqlName))
-    );
+    // A file or snapshot that is there and cannot be read is no finding: the check could not run.
+    let unpaired: CliError | undefined;
+    try {
+      unpaired = await snapshotPairingError(
+        migrationsDir,
+        metaDir,
+        sqlName,
+        blankNames.has(migrationNameOf(sqlName))
+      );
+    } catch (error) {
+      findings.push(findingOrExit(error, logger));
+      continue;
+    }
     if (unpaired !== undefined) {
       findings.push(pairingFinding(unpaired, sqlName, newestRecorded));
     }
