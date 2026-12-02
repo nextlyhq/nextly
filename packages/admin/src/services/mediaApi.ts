@@ -290,7 +290,12 @@ export function startMediaListRead(
   ) {
     return;
   }
-  const answer = readMediaList(address, params);
+  // Sent as is, never through `authFetch`: a route can be preloaded before
+  // the admin knows the browser is signed in, and a refusal here must not
+  // move the visitor to the sign-in page ahead of the route's guard, which
+  // may draw the form in place and keep the address. The screen's own read,
+  // after a failure here, refreshes and redirects as every read does.
+  const answer = readMediaList(address, params, fetchJsonOnce);
   // Handled here so a read nothing takes never reports an unhandled failure;
   // the screen that takes it sees the failure and asks again.
   answer.catch(() => undefined);
@@ -325,19 +330,33 @@ export async function fetchMedia(
       // Asked again below, as if nothing had been started.
     }
   }
-  answer ??= await readMediaList(address, params);
+  answer ??= await readMediaList(address, params, mediaFetchJson);
   noteListAnswered(address);
   return answer;
 }
 
-/** Read the list at `address` (`params`'s). */
+/**
+ * A JSON read sent once, as is: any refusal, a 401 included, is the caller's
+ * failure, with no token refresh and no move to the sign-in page.
+ */
+async function fetchJsonOnce<T>(url: string): Promise<T> {
+  const response = await fetch(url);
+  if (!response.ok) {
+    const json = await response.json().catch(() => null);
+    throw parseApiError(json, response.status);
+  }
+  return (await response.json()) as T;
+}
+
+/** Read the list at `address` (`params`'s), through `fetchJson`. */
 async function readMediaList(
   address: string,
-  params: MediaParams
+  params: MediaParams,
+  fetchJson: <T>(url: string) => Promise<T>
 ): Promise<MediaListResponse> {
   // Canonical respondList wire shape (spec §5.1):
   // { items, meta: { total, page, limit, totalPages, hasNext, hasPrev } }.
-  const result = await mediaFetchJson<{
+  const result = await fetchJson<{
     items?: Media[];
     meta?: {
       total: number;

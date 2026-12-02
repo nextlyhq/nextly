@@ -185,3 +185,35 @@ test("a person who may not read Media gets the no-access page and nothing else",
     await limited.context.close();
   }
 });
+
+test("a signed-out tab on Media is asked to sign in as on any other screen", async ({
+  browser,
+}, testInfo) => {
+  const baseURL = testInfo.project.use.baseURL;
+  if (baseURL === undefined) throw new Error("[e2e] No baseURL configured.");
+  // Media's list is asked for as its route resolves, before the admin knows
+  // whether the browser is signed in. Refused, it must not move the visitor
+  // to the sign-in page itself: wherever Users (the control, which asks
+  // nothing early) leaves a signed-out visitor, Media leaves them too.
+  const context = await browser.newContext({
+    baseURL,
+    storageState: { cookies: [], origins: [] },
+  });
+  try {
+    const page = await context.newPage();
+    const landing = async (screen: string): Promise<string> => {
+      await page.goto(`/admin/${screen}`);
+      await expect(page.getByLabel(/email/i).first()).toBeVisible({
+        timeout: 30_000,
+      });
+      // Long enough for a late refusal to have moved the page.
+      await page.waitForTimeout(2_000);
+      const url = new URL(page.url());
+      return `${url.pathname}${url.search}`.replaceAll(screen, "SCREEN");
+    };
+    const users = await landing("users");
+    expect(await landing("media")).toBe(users);
+  } finally {
+    await context.close();
+  }
+});

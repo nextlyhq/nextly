@@ -9,12 +9,24 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const authFetch = vi.hoisted(() => vi.fn());
+/**
+ * The network: every request, early or the screen's, reaches this. The
+ * screen's reads go through `authFetch`, recorded apart (`viaAuthFetch`), so
+ * a test can tell a read that may refresh and redirect from one that may not.
+ */
+const network = vi.hoisted(() => vi.fn());
+const viaAuthFetch = vi.hoisted(() => [] as string[]);
 
 vi.mock("../../lib/api/refreshInterceptor", async importOriginal => {
   const actual =
     await importOriginal<typeof import("../../lib/api/refreshInterceptor")>();
-  return { ...actual, authFetch };
+  return {
+    ...actual,
+    authFetch: (url: string, init?: RequestInit) => {
+      viaAuthFetch.push(url);
+      return network(url, init);
+    },
+  };
 });
 
 type MediaApi = typeof import("../mediaApi");
@@ -56,21 +68,24 @@ function listOf(id: string): Response {
 /** Answers each request in turn with the next of `ids`. */
 function answering(...ids: string[]): void {
   let next = 0;
-  authFetch.mockImplementation(() => {
+  network.mockImplementation(() => {
     const id = ids[next] ?? "extra";
     next += 1;
     return Promise.resolve(listOf(id));
   });
 }
 
-const asked = (): string[] => authFetch.mock.calls.map(call => call[0]);
+const asked = (): string[] => network.mock.calls.map(call => call[0]);
 
 beforeEach(() => {
-  authFetch.mockReset();
+  network.mockReset();
+  viaAuthFetch.length = 0;
+  vi.stubGlobal("fetch", network);
 });
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 describe("an early media list read", () => {
@@ -105,13 +120,40 @@ describe("an early media list read", () => {
 
   it("is asked for again by the screen when it failed", async () => {
     const api = await freshApi();
-    authFetch
+    network
       .mockImplementationOnce(() => Promise.reject(new TypeError("offline")))
       .mockImplementationOnce(() => Promise.resolve(listOf("retried")));
     api.startMediaListRead(FIRST_PAGE);
     const first = await api.fetchMedia(FIRST_PAGE);
     expect(first.data.map(item => item.id)).toEqual(["retried"]);
     expect(asked()).toEqual([FIRST_PAGE_ADDRESS, FIRST_PAGE_ADDRESS]);
+  });
+
+  it("leaves a refusal to the screen's own read, which may refresh or sign in", async () => {
+    // A tab opened on Media before the admin knows it is signed in: the
+    // early read is refused. It must not send the visitor to the sign-in
+    // page itself, ahead of the route's guard, which may draw the form in
+    // place and keep the address.
+    const api = await freshApi();
+    network
+      .mockImplementationOnce(() =>
+        Promise.resolve(
+          new Response(
+            JSON.stringify({
+              error: { code: "AUTH_REQUIRED", message: "Sign in." },
+            }),
+            { status: 401, headers: { "Content-Type": "application/json" } }
+          )
+        )
+      )
+      .mockImplementationOnce(() => Promise.resolve(listOf("signed in")));
+    api.startMediaListRead(FIRST_PAGE);
+    expect(viaAuthFetch).toEqual([]);
+    const first = await api.fetchMedia(FIRST_PAGE);
+    // The early read went out as is and was refused; the screen's own read,
+    // through authFetch, is the one that answers (or, signed out, signs in).
+    expect(first.data.map(item => item.id)).toEqual(["signed in"]);
+    expect(viaAuthFetch).toEqual([FIRST_PAGE_ADDRESS]);
   });
 
   it("is not taken once it has waited longer than it is kept", async () => {
