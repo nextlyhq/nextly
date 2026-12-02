@@ -55,6 +55,7 @@ import { serviceContainerFor } from "../../../services/service-container-for";
 import type { Logger } from "../../../services/shared";
 import type { UserConfig, UserFieldConfig } from "../../../users/config/types";
 
+import { isPasswordSet } from "./password-presence";
 import {
   readTeamPeople,
   type TeamPeopleOptions,
@@ -883,11 +884,9 @@ export class UserQueryService extends BaseService {
       );
     }
 
-    const hash = row.passwordHash;
     return {
       user: userData as MinimalUser,
-      // A text column: set when it holds a non-empty hash.
-      hasPassword: typeof hash === "string" && hash.length > 0,
+      hasPassword: isPasswordSet(row.passwordHash),
     };
   }
 

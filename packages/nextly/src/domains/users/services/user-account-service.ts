@@ -29,6 +29,7 @@ import type { Logger } from "../../../services/shared";
 import { requireFilterValue } from "../../../shared/lib/require-filter-value";
 import { parseInterfaceLanguage } from "../interface-language";
 
+import { isPasswordSet } from "./password-presence";
 import {
   passwordColumns,
   storeRehashedPassword,
@@ -373,8 +374,8 @@ export class UserAccountService extends BaseService {
         passwordHash: true,
       },
     });
-    const hash = user?.passwordHash;
-    return !!(hash && String(hash).length > 0);
+    // The same rule the profile's read answers with (`isPasswordSet`).
+    return isPasswordSet(user?.passwordHash);
   }
 
   /**

@@ -321,6 +321,30 @@ describe("UserAccountService", () => {
       }
     );
 
+    // The check by user id and the profile's read answer from one rule, so for
+    // any stored value they agree.
+    it.each([
+      ["a hash", "$2b$10$validhash"],
+      ["null", null],
+      ["an empty string", ""],
+      ["no row", undefined],
+      // A value outside the column's type: where two separate rules (one
+      // stringifying, one checking the type) would part.
+      ["a non-text value", Buffer.from("not-a-hash")],
+    ])(
+      "answers as hasPassword does for the same stored value (%s)",
+      async (_, passwordHash) => {
+        getUserByIdData = [{ ...PROFILE_ROW, passwordHash }];
+        mockDb.query.users.findFirst.mockResolvedValue(
+          passwordHash === undefined ? null : { passwordHash }
+        );
+
+        const profile = await service.getCurrentUser("user-1");
+
+        expect(profile.hasPassword).toBe(await service.hasPassword("user-1"));
+      }
+    );
+
     // The profile is read on every admin page load: saying whether there is
     // a password must cost no query beyond the user read every reader makes.
     it("reads the profile in no more queries than getUserById alone", async () => {
