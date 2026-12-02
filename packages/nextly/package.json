@@ -129,6 +129,10 @@
       "types": "./dist/domains/widgets/core-widgets/data.d.mts",
       "import": "./dist/domains/widgets/core-widgets/data.mjs"
     },
+    "./ai-contract": {
+      "types": "./dist/domains/ai/ai-contract.d.mts",
+      "import": "./dist/domains/ai/ai-contract.mjs"
+    },
     "./query": {
       "types": "./dist/query/index.d.mts",
       "import": "./dist/query/index.mjs"
