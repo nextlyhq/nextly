@@ -51,7 +51,7 @@
       "list": {
         "requests": 6,
         "rounds": 4,
-        "statements": 22,
+        "statements": 20,
         "kinds": {
           "GET /admin/api/startup": 1,
           "GET /admin/api/admin-meta/content-menu": 1,
@@ -203,7 +203,7 @@
       "list": {
         "requests": 6,
         "rounds": 4,
-        "statements": 20,
+        "statements": 18,
         "kinds": {
           "GET /admin/api/startup": 1,
           "GET /admin/api/admin-meta/content-menu": 1,
@@ -355,7 +355,7 @@
       "list": {
         "requests": 6,
         "rounds": 4,
-        "statements": 20,
+        "statements": 18,
         "kinds": {
           "GET /admin/api/startup": 1,
           "GET /admin/api/admin-meta/content-menu": 1,
