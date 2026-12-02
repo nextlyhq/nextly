@@ -176,6 +176,22 @@ describe("a plugin's types", () => {
     ]);
   });
 
+  it("leave a plugin's Singles listed as the site's own when it has its own place, which lists only its collections", () => {
+    const groups = arrangeContentMenu(
+      {
+        collections: [row("forms", {}, { source: "plugin:forms" })],
+        singles: [
+          row("form-settings", {}, { source: "plugin:forms" }),
+          row("homepage"),
+        ],
+      },
+      declared([], ["homepage"], plugins)
+    );
+    expect(shape(groups)).toEqual([
+      "singles: single/homepage, single/form-settings",
+    ]);
+  });
+
   it("are left out when the plugin has its own place, such as a rail item", () => {
     const groups = arrangeContentMenu(
       {

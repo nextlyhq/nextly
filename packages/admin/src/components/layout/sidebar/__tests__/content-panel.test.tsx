@@ -54,6 +54,8 @@ const lists = vi.hoisted(() => ({
   branding: {} as AdminBranding,
   /** The headings the server answers; null derives them from the lists. */
   groups: null as ContentMenuGroup[] | null,
+  /** The slugs the reader has pinned. */
+  pinned: [] as string[],
 }));
 
 /**
@@ -138,7 +140,7 @@ vi.mock("@admin/hooks/useSidebarContentLists", async () => {
         isLoading: false,
         isComplete: lists.collectionsComplete,
         error: null,
-        isPinned: () => false,
+        isPinned: (slug: string) => lists.pinned.includes(slug),
         togglePin: () => {},
       };
     },
@@ -149,7 +151,7 @@ vi.mock("@admin/hooks/useSidebarContentLists", async () => {
       }),
       isLoading: false,
       isComplete: lists.singlesComplete,
-      isPinned: () => false,
+      isPinned: (slug: string) => lists.pinned.includes(slug),
       togglePin: () => {},
     }),
   };
@@ -275,6 +277,7 @@ beforeEach(() => {
   ];
   lists.singlesComplete = true;
   lists.groups = null;
+  lists.pinned = [];
   lists.collectionsComplete = true;
   lists.branding = {};
   scope.reviews = false;
@@ -422,6 +425,29 @@ describe("ContentPanel", () => {
       "Products",
       "Orders",
     ]);
+  });
+
+  it("lifts a pinned row to the top of its heading, the rest in the server's order", () => {
+    lists.collections = [
+      { id: "1", name: "posts", label: "Posts" },
+      { id: "2", name: "pages", label: "Pages" },
+      { id: "3", name: "authors", label: "Authors" },
+    ];
+    lists.singles = [];
+    lists.groups = [
+      {
+        kind: "collections",
+        items: [
+          { kind: "collection", slug: "posts" },
+          { kind: "collection", slug: "pages" },
+          { kind: "collection", slug: "authors" },
+        ],
+      },
+    ];
+    lists.pinned = ["authors"];
+    renderPanel();
+
+    expect(outline()).toEqual(["Collections 3", "Authors", "Posts", "Pages"]);
   });
 
   it("draws no heading for a group whose types the reader's lists do not hold", () => {

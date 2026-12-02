@@ -20,10 +20,12 @@
  *   falls in that order.
  * - **Plugins.** A plugin's types (a row whose `source` is `plugin:<name>`)
  *   are listed in one group of the plugin's own, after everything else, when
- *   the plugin is placed in Collections or Singles; a plugin placed anywhere
- *   else (its own rail item, or the Plugins section) lists them there, not
- *   here. A row naming a plugin the configuration no longer declares is
- *   arranged as the site's own, so nothing the reader may read is lost.
+ *   the plugin is placed in Collections or Singles. A plugin placed anywhere
+ *   else (its own rail item, or the Plugins section) lists its collections
+ *   there, so they are left out here; its Singles, which no such place lists,
+ *   are arranged as the site's own, as the admin always listed them. A row
+ *   naming a plugin the configuration no longer declares is arranged as the
+ *   site's own too, so nothing the reader may read is lost.
  * - **Hidden.** A type marked `admin.hidden` is not listed.
  *
  * @module domains/content-menu/content-menu-arrangement
@@ -100,9 +102,16 @@ export function arrangeContentMenu(
     const admin = isRecord(row.admin) ? row.admin : {};
     if (admin.hidden === true) return;
     const plugin = pluginOf(row.source);
-    // A plugin placed elsewhere lists its types there; one the configuration
-    // no longer declares is arranged as the site's own.
-    if (plugin !== null && inContent.get(plugin) === false) return;
+    // A plugin placed elsewhere lists its collections there; its Singles, and
+    // the types of a plugin the configuration no longer declares, are
+    // arranged as the site's own.
+    if (
+      plugin !== null &&
+      inContent.get(plugin) === false &&
+      kind === "collection"
+    ) {
+      return;
+    }
     const ownedByPlugin = plugin !== null && inContent.get(plugin) === true;
     placed.push({
       item: { kind, slug },

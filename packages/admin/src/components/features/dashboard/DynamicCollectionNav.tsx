@@ -59,6 +59,17 @@ function CollectionSkeleton() {
 }
 
 /**
+ * The rows with the reader's pinned ones first, each part keeping its order:
+ * a pin lifts a row to the top of its list, as the sidebar's own order does.
+ */
+export function pinnedFirst<T>(
+  rows: readonly T[],
+  isPinned: (row: T) => boolean
+): T[] {
+  return [...rows.filter(isPinned), ...rows.filter(row => !isPinned(row))];
+}
+
+/**
  * Dynamic Collection Navigation Component
  *
  * Lists the collections of one Content menu heading (or every one) that match
@@ -88,7 +99,10 @@ export function DynamicCollectionNav({
   const listed =
     slugs === undefined
       ? matched.filter(c => collectionSidebarGroup(c) === null)
-      : slugs.flatMap(slug => matched.find(c => c.name === slug) ?? []);
+      : pinnedFirst(
+          slugs.flatMap(slug => matched.find(c => c.name === slug) ?? []),
+          c => isPinned(c.name)
+        );
   const collections =
     removedFilter === "only"
       ? // The Removed fold lists every removed collection, whatever heading

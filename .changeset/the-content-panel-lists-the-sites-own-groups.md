@@ -38,4 +38,4 @@ The Content panel lists the site's own content groups, each with its collections
 - A Single is marked "Single" beside its name, and still opens its editor directly.
 - A group holding nothing the reader may read is left out.
 - The content menu read (`GET /api/admin-meta/content-menu`) answers these headings as `groups`, beside `collections` and `singles`.
-- A new collection or Single made in the Schema Builder is saved with no icon unless one was picked, or came with the chosen template, so it shows the list or framed-page icon like a type made in code.
+- A new collection or Single made in the Schema Builder's New dialog is saved with no icon unless one was picked, or came with the chosen template, so it shows the list or framed-page icon like a type made in code.

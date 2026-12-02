@@ -115,8 +115,12 @@ export function ContentCollections({
         const final =
           (group.kind !== "collections" || complete.collections) &&
           (group.kind !== "singles" || complete.singles) &&
+          // Only the kinds the reader may read: a kind they may not is never
+          // read, so it never arrives.
           group.items.every(i =>
-            i.kind === "collection" ? complete.collections : complete.singles
+            i.kind === "collection"
+              ? !available.collections || complete.collections
+              : !available.singles || complete.singles
           );
         const heading = headingOf(group, branding?.plugins);
         return (

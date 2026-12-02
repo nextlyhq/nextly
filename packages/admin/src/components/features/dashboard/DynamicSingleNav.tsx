@@ -28,6 +28,8 @@ import {
 import { cn } from "@admin/lib/utils";
 import type { ApiSingle } from "@admin/types/entities";
 
+import { pinnedFirst } from "./DynamicCollectionNav";
+
 /**
  * A Single removed from code stays listed, marked, with the step that retires
  * it as the link's description: what the mark needs, or null for any other
@@ -99,7 +101,10 @@ export function DynamicSingleNav({
   const singles =
     slugs === undefined
       ? matched
-      : slugs.flatMap(slug => matched.find(s => s.slug === slug) ?? []);
+      : pinnedFirst(
+          slugs.flatMap(slug => matched.find(s => s.slug === slug) ?? []),
+          s => isPinned(s.slug)
+        );
 
   if (isLoading) return null;
 
