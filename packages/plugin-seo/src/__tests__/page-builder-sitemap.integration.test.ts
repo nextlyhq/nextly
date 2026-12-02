@@ -92,9 +92,10 @@ async function boot(dialect: TestDialect, languages?: string[]) {
 /**
  * Wait until the page builder's own start-up seed has recorded the site's
  * default Layout. It runs once the boot hands out the instance, and a page
- * saved while it still writes its starter would race it for the lock row
- * the page builder's data migration puts in place on a real site, which a
- * test database never ran.
+ * saved while it still writes its starter takes turns with it at the page
+ * builder's composition lock: on MySQL a save whose reads are older than
+ * the seed's last write is refused as a race, so each case starts once the
+ * seed is done.
  */
 async function seedSettled(t: TestNextly): Promise<void> {
   for (let tries = 0; tries < 150; tries++) {
