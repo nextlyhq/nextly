@@ -666,6 +666,34 @@ const stabilityProblems: DefinitionCheck = op =>
         `its stability ${quoted(op.stability)} is neither experimental nor stable`,
       ];
 
+/** The secret mark: yes, or left out. */
+const secretMarkProblems: DefinitionCheck = op =>
+  op.printsSecret === undefined || op.printsSecret === true
+    ? []
+    : [
+        `its secret mark is ${quoted(op.printsSecret)}; it may only be true, or left out`,
+      ];
+
+/**
+ * What it does to content: reads it, at the read level, or writes it, above it; or left out. A
+ * write declared at the read level would let an agent change content under a read's approval.
+ */
+const contentMarkProblems: DefinitionCheck = op => {
+  if (op.content === undefined) return [];
+  if (op.content !== "read" && op.content !== "write") {
+    return [`its content mark ${quoted(op.content)} is neither read nor write`];
+  }
+  if (op.content === "write" && op.level === "read") {
+    return ["it writes content but is declared at the read level"];
+  }
+  if (op.content === "read" && op.level !== "read") {
+    return [
+      `it only reads content but is declared at the ${quoted(op.level)} level`,
+    ];
+  }
+  return [];
+};
+
 /** Every rule a declaration keeps on its own, in the order a refusal lists them. */
 const DEFINITION_CHECKS: readonly DefinitionCheck[] = [
   sourceProblems,
@@ -680,6 +708,8 @@ const DEFINITION_CHECKS: readonly DefinitionCheck[] = [
   permissionProblems,
   dryRunProblems,
   longProblems,
+  secretMarkProblems,
+  contentMarkProblems,
   exampleShapeProblems,
   exitCodesProblems,
   versionProblems,

@@ -36,6 +36,8 @@ function op(
     summary: `Run ${command.join(" ")}`,
     doors: ["local"],
     exitCodes: [],
+    dryRun: false,
+    long: false,
     aliases: aliases.map(
       (alias): OperationAlias => ({
         command: alias.command,

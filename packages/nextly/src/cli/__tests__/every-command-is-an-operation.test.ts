@@ -160,6 +160,8 @@ describe("the walk", () => {
           summary: "New widget",
           doors: ["local"],
           exitCodes: [],
+          dryRun: false,
+          long: false,
         },
       ],
       neverRun

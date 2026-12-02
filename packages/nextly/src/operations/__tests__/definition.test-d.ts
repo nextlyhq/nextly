@@ -52,6 +52,8 @@ expectTypeOf<OptionalKeys<OperationDefinition>>().toEqualTypeOf<
   | "toolName"
   | "toolNameAliases"
   | "docs"
+  | "printsSecret"
+  | "content"
 >();
 
 // Each effect is required too.

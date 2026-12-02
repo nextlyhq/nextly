@@ -33,6 +33,8 @@ function op(...command: string[]): BuiltOperation {
     summary: `Run ${command.join(" ")}`,
     doors: ["local"],
     exitCodes: [],
+    dryRun: false,
+    long: false,
   };
 }
 

@@ -19,17 +19,20 @@ import { lazyAction } from "../lazy-action";
 
 import { addAliasCommands, type LeafOptions } from "./aliases";
 import { addOperationExitCodesHelp } from "./exit-codes";
+import { addOperationFlags, type FlaggedOperation } from "./flags";
 import { singularAliasOf } from "./names";
+import { addSiteFlag } from "./site-flag";
 
 /**
  * What a built command is made from: an operation's ID, words, summary,
- * doors and the exit codes it adds, and the old names it still answers to,
- * where it has any (`aliases.ts`).
+ * doors, the exit codes it adds and what decides its flags (`flags.ts`), and
+ * the old names it still answers to, where it has any (`aliases.ts`).
  */
 export type BuiltOperation = Pick<
   OperationDefinition,
   "id" | "command" | "summary" | "doors" | "exitCodes"
 > &
+  FlaggedOperation &
   Partial<Pick<OperationDefinition, "aliases">>;
 
 /**
@@ -122,6 +125,7 @@ function declareLeaf<Op extends BuiltOperation>(
   options: LeafOptions = {}
 ): Command {
   builtOperations.set(command, operation);
+  addOperationFlags(command, operation);
   addOperationExitCodesHelp(command, operation);
   return command.description(options.description ?? operation.summary).action(
     lazyAction(async () => {
@@ -157,6 +161,13 @@ export function addOperationCommands<Op extends BuiltOperation>(
 ): void {
   const taken: string[] = [];
   const reachable = operations.filter(onCliDoor);
+  // Global, so it is parsed wherever it is typed; refused before any action
+  // runs by every command whose operation is not on the site door.
+  addSiteFlag(
+    program,
+    command => builtOperationOf(command)?.doors.includes("site") === true,
+    pathOf
+  );
   for (const operation of reachable) {
     const groups = operation.command.slice(0, -1);
     const verb = operation.command.at(-1);

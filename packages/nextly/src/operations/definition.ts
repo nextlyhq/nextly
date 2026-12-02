@@ -234,6 +234,21 @@ export interface OperationDefinition<
   readonly dryRun: boolean;
   /** Whether it runs in the background with an ID to check or cancel. */
   readonly long: boolean;
+  /**
+   * Set on an operation that can print a secret, such as a setup token: its command takes
+   * `--reveal` and prints the secret only when given it. Left out on every other operation, whose
+   * command refuses `--reveal` as a flag it does not know.
+   *
+   * @experimental
+   */
+  readonly printsSecret?: true;
+  /**
+   * Whether it reads or writes a collection's or Single's content: its command takes
+   * `--locale <code>`, for one language. Left out on an operation that touches no content.
+   *
+   * @experimental
+   */
+  readonly content?: "read" | "write";
   /** At least one. */
   readonly examples: readonly [
     OperationExample<SchemaInput<In>>,

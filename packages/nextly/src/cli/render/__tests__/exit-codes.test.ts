@@ -25,6 +25,8 @@ const APPLY: BuiltOperation = {
   command: ["migrations", "apply"],
   summary: "Apply the pending migrations",
   doors: ["local"],
+  dryRun: false,
+  long: false,
   exitCodes: [
     { code: 3, meaning: "an applied migration's file is missing" },
     { code: 2, meaning: "an applied migration's file was edited since it ran" },
@@ -44,6 +46,8 @@ const LIST: BuiltOperation = {
   command: ["widgets", "list"],
   summary: "List the widgets",
   doors: ["local"],
+  dryRun: false,
+  long: false,
   exitCodes: [],
 };
 
