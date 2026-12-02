@@ -55,18 +55,18 @@ const REPORT_ORDER: readonly FieldErrorKind[] = [
  * label and a value, and no two may share a value, which the stored value could not tell apart.
  * Values are compared exactly as stored. Null when the options are sound.
  */
-function optionProblem(field: BuilderField): string | null {
+function optionProblem(field: BuilderField, named: string): string | null {
   const options = Array.isArray(field.options) ? field.options : [];
   if (options.some(option => !option.value)) {
-    return `Field "${field.name}" has an option with no value`;
+    return `${named} has an option with no value`;
   }
   if (options.some(option => !option.label)) {
-    return `Field "${field.name}" has an option with no label`;
+    return `${named} has an option with no label`;
   }
   const seen = new Set<string>();
   for (const option of options) {
     if (seen.has(option.value)) {
-      return `Field "${field.name}" has two options with the value "${option.value}"`;
+      return `${named} has two options with the value "${option.value}"`;
     }
     seen.add(option.value);
   }
@@ -87,33 +87,40 @@ function linksSomewhere(field: BuilderField): boolean {
 }
 
 /** One thing a named field's type needs: the error when the field lacks it, else null. */
-type FieldCheck = (field: BuilderField) => BuilderFieldError | null;
+/**
+ * One check of a field. `named` is the field as the error names it (`namerFor`): its label,
+ * quoted, as the person knows it.
+ */
+type FieldCheck = (
+  field: BuilderField,
+  named: string
+) => BuilderFieldError | null;
 
 /**
  * A field group field needs a field group chosen. Either spelling of the stored field type: a
  * migrated definition whose references were cleared must fail HERE, with the actionable message,
  * rather than at the API boundary after submission.
  */
-const needsFieldGroup: FieldCheck = field => {
+const needsFieldGroup: FieldCheck = (field, named) => {
   if (!isFieldGroupFieldType(field.type)) return null;
   const refs = extractFieldGroupReferences(field);
   if (refs.single !== undefined || (refs.many?.length ?? 0) > 0) return null;
   return {
     kind: "no-field-group",
-    message: `Field "${field.name}" must have a field group selected`,
+    message: `${named} must have a field group selected`,
   };
 };
 
 /** A select or radio needs options, each sound (`optionProblem`). */
-const needsOptions: FieldCheck = field => {
+const needsOptions: FieldCheck = (field, named) => {
   if (field.type !== "select" && field.type !== "radio") return null;
   if (!Array.isArray(field.options) || field.options.length === 0) {
     return {
       kind: "no-options",
-      message: `Select/Radio field "${field.name}" must have at least one option`,
+      message: `${named} must have at least one option`,
     };
   }
-  const problem = optionProblem(field);
+  const problem = optionProblem(field, named);
   return problem ? { kind: "bad-option", message: problem } : null;
 };
 
@@ -123,12 +130,12 @@ const needsOptions: FieldCheck = field => {
  * links are kept in a table made for one collection, so several picked would name none the save
  * can keep them for.
  */
-const needsTarget: FieldCheck = field => {
+const needsTarget: FieldCheck = (field, named) => {
   if (field.type !== "relationship") return null;
   if (!linksSomewhere(field)) {
     return {
       kind: "no-target",
-      message: `Relationship field "${field.name}" must link to a collection`,
+      message: `${named} must link to a collection`,
     };
   }
   return relationshipOptionsToSave(field)?.relationType === "manyToMany" &&
@@ -136,18 +143,18 @@ const needsTarget: FieldCheck = field => {
     field.relationTo.length > 1
     ? {
         kind: "no-target",
-        message: `Relationship field "${field.name}" keeps its links for one collection: pick only one`,
+        message: `${named} keeps its links for one collection: pick only one`,
       }
     : null;
 };
 
 /** A group or repeater stores its values in the fields inside it, so it needs at least one. */
-const needsInnerField: FieldCheck = field =>
+const needsInnerField: FieldCheck = (field, named) =>
   (field.type === "group" || field.type === "repeater") &&
   (!Array.isArray(field.fields) || field.fields.length === 0)
     ? {
         kind: "empty-container",
-        message: `Field "${field.name}" must hold at least one field`,
+        message: `${named} must hold at least one field`,
       }
     : null;
 
@@ -172,7 +179,7 @@ const needsInnerField: FieldCheck = field =>
  * field has), so this gate never strands one; its panel still says an
  * unsound bound inline.
  */
-const needsSoundBounds: FieldCheck = field => {
+const needsSoundBounds: FieldCheck = (field, named) => {
   const validation = field.validation;
   if (validation === undefined) return null;
   const offered = validationRulesForFieldType(field.type);
@@ -182,7 +189,7 @@ const needsSoundBounds: FieldCheck = field => {
     if (problem) {
       return {
         kind: "bad-bound",
-        message: `Field "${field.name}": ${problem}`,
+        message: `${named}: ${problem}`,
       };
     }
   }
@@ -198,13 +205,46 @@ const FIELD_CHECKS: readonly FieldCheck[] = [
   needsSoundBounds,
 ];
 
+/**
+ * How the Builder's errors name a field, over the whole field tree: by its label, quoted, as the
+ * person sees it on the row and in the drawer; with its name in the database and API after it,
+ * where another field in the tree shares that label, so the two can be told apart. A field with
+ * no label is named by its name.
+ */
+function namerFor(
+  fields: readonly BuilderField[]
+): (field: BuilderField) => string {
+  const labelled = new Map<string, number>();
+  const count = (list: readonly BuilderField[]): void => {
+    for (const field of list) {
+      const label = field.label?.trim();
+      if (label) labelled.set(label, (labelled.get(label) ?? 0) + 1);
+      // Only a group's or repeater's fields are fields, as `builderFieldErrors` walks them.
+      if (
+        (field.type === "group" || field.type === "repeater") &&
+        Array.isArray(field.fields)
+      ) {
+        count(field.fields);
+      }
+    }
+  };
+  count(fields);
+  return field => {
+    const label = field.label?.trim();
+    if (!label) return `"${field.name}"`;
+    return (labelled.get(label) ?? 0) > 1
+      ? `"${label}" (${field.name})`
+      : `"${label}"`;
+  };
+}
+
 /** The one error a field has, or null; a field reports its first. */
-function errorOf(field: BuilderField): BuilderFieldError | null {
+function errorOf(field: BuilderField, named: string): BuilderFieldError | null {
   if (!field.name) {
     return { kind: "unnamed", message: "All fields must have a name" };
   }
   for (const check of FIELD_CHECKS) {
-    const error = check(field);
+    const error = check(field, named);
     if (error) return error;
   }
   return null;
@@ -237,11 +277,12 @@ export function builderFieldErrors(
 ): Map<string, BuilderFieldError> {
   const errors = new Map<string, BuilderFieldError>();
   const broken = brokenConditions(sources, saved);
+  const nameOf = namerFor(sources);
   const walk = (list: readonly BuilderField[]): void => {
     for (const field of list) {
       const condition = broken.get(field.id);
       const error =
-        errorOf(field) ??
+        errorOf(field, nameOf(field)) ??
         (condition
           ? { kind: "broken-condition" as const, message: condition.message }
           : null);

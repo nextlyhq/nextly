@@ -141,7 +141,7 @@ describe("the outline of fields", () => {
     view();
     await screen.findByRole("list", { name: "Form fields" });
     const topic = row("Topic");
-    expect(topic).toHaveTextContent("Select");
+    expect(topic).toHaveTextContent("Dropdown");
     expect(topic).toHaveTextContent("topic");
     expect(topic).toHaveTextContent("Required");
     expect(topic).toHaveTextContent("= Sales");

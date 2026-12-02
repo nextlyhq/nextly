@@ -55,11 +55,52 @@ describe("searchFieldTypes", () => {
   });
 
   it("ranks a name above a synonym above a description, not catalog order", () => {
-    // Tags precedes Repeating rows in the catalog; "list" is only in the tags
-    // description, while it is a synonym of repeating rows.
+    // Yes or no precedes Date in the catalog; "date" starts Date's name, and
+    // only the description of a type made here for the purpose.
+    const described = [
+      { ...CATALOG.find(t => t.type === "checkbox")!, hint: "Set a date" },
+      ...CATALOG.filter(t => t.type === "date"),
+    ];
+    expect(typesOf(searchFieldTypes(described, "date"))).toEqual([
+      "date",
+      "checkbox",
+    ]);
+  });
+
+  it("matches the start of a word, never the middle of one", () => {
+    // "Validated" holds "date" inside it: a type described that way is not a
+    // date, so "date" finds Date and not it.
+    const email = {
+      ...CATALOG.find(t => t.type === "email")!,
+      hint: "Validated email address",
+    };
+    const types = [email, ...CATALOG.filter(t => t.type === "date")];
+    expect(typesOf(searchFieldTypes(types, "date"))).toEqual(["date"]);
+    // A word start counts after a space or a sign, and at a capital inside a
+    // type id: "Text" in `richText`.
+    expect(typesOf(searchFieldTypes(types, "address"))).toEqual(["email"]);
+    expect(
+      typesOf(
+        searchFieldTypes(
+          [{ ...CATALOG.find(t => t.type === "richText")!, label: "Body" }],
+          "text"
+        )
+      )
+    ).toEqual(["richText"]);
+  });
+
+  it('finds Date and not Email for "date" in the shipped catalog', () => {
+    const found = typesOf(searchFieldTypes(CATALOG, "date"));
+    expect(found?.[0]).toBe("date");
+    expect(found).not.toContain("email");
+  });
+
+  it("lists types that share a search word in catalog order", () => {
+    // "list" is a search word of both Tags and Repeating rows, as on the
+    // agreed picker; Tags comes first in the catalog.
     expect(typesOf(searchFieldTypes(CATALOG, "list"))).toEqual([
-      "repeater",
       "chips",
+      "repeater",
     ]);
   });
 
@@ -83,11 +124,9 @@ describe("searchFieldTypes", () => {
   });
 
   it("finds a type by words that are only in its description", () => {
-    // Neither word is in a name or synonym, and the phrase is not in the
-    // description as written ("Single-line input").
-    expect(typesOf(searchFieldTypes(CATALOG, "single input"))).toEqual([
-      "text",
-    ]);
+    // Neither word is in a name or synonym; both start words of Text's line,
+    // "One line, like a name or a title".
+    expect(typesOf(searchFieldTypes(CATALOG, "one line"))).toEqual(["text"]);
   });
 
   it("finds a type when every word of the query matches somewhere", () => {
