@@ -63,6 +63,24 @@ export const COMMAND_VERBS: readonly string[] = Object.freeze([
   "snapshot",
   "move-storage",
   "setup",
+  // the named actions the command design draws for its groups
+  "info",
+  "search",
+  "revoke",
+  "upload",
+  "verify",
+  "download",
+  "push",
+  "copy",
+  "undo",
+  "empty",
+  "set",
+  "permissions",
+  "approve",
+  "reject",
+  "resume",
+  "enable",
+  "disable",
 ]);
 
 const VERBS: ReadonlySet<string> = new Set(COMMAND_VERBS);

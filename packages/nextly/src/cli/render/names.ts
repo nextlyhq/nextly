@@ -16,8 +16,8 @@ import type { OperationDefinition } from "../../operations/definition";
 import { COMMAND_VERBS } from "../../operations/tool-names";
 
 /**
- * The verbs that are a whole command on their own (`nextly migrate`), and
- * `add`, which stands for `plugins add`.
+ * The verbs that are a whole command on their own (`nextly migrate`,
+ * `nextly whoami`, `nextly undo`), and `add`, which stands for `plugins add`.
  */
 export const TOP_LEVEL_VERBS: readonly string[] = Object.freeze([
   "migrate",
@@ -28,6 +28,8 @@ export const TOP_LEVEL_VERBS: readonly string[] = Object.freeze([
   "seed",
   "mcp",
   "add",
+  "whoami",
+  "undo",
 ]);
 
 /** The commands that tell a person or an agent what the CLI can do. */
@@ -49,17 +51,25 @@ export const MASS_NOUNS: readonly string[] = Object.freeze([
   "cache",
   "ai",
   "data",
+  "email",
 ]);
 
 /**
- * Groups kept out of the plural rule by name: `repair`, whose second word
- * names what it repairs rather than a verb, and `content`, which reaches a
- * collection or Single by its slug.
+ * Groups kept out of the plural rule by name: `repair` and `setup`, whose
+ * second word names what they repair or set up rather than a verb, and
+ * `content`, which reaches a collection or Single by its slug.
  */
-const EXEMPT_GROUPS: readonly string[] = Object.freeze(["repair", "content"]);
+const EXEMPT_GROUPS: readonly string[] = Object.freeze([
+  "repair",
+  "setup",
+  "content",
+]);
 
-/** The group whose second word is the thing repaired, never a verb. */
-const REPAIR_GROUP = "repair";
+/**
+ * The groups whose last word is the thing acted on, never a verb:
+ * `nextly repair columns`, `nextly setup token`.
+ */
+const THING_GROUPS: ReadonlySet<string> = new Set(["repair", "setup"]);
 
 /**
  * Core's plural group nouns, each with the singular it also answers to
@@ -142,9 +152,10 @@ function groupNounProblem(
  * line; empty when they follow it. The words' spelling (lower case, hyphens
  * inside a word) is the start-up checks' to judge; this judges their roles:
  * - one word only when it is a top-level verb or a discovery command;
- * - otherwise a group noun first, then any further nouns, then a verb from the
- *   one verb list, except the `repair` group, whose last word names the thing
- *   it repairs.
+ * - otherwise a group noun first, then any further nouns (`nextly seo
+ *   redirects import` is noun, sub-noun, verb), then a verb from the one verb
+ *   list, except the `repair` and `setup` groups, whose last word names the
+ *   thing acted on.
  */
 export function commandNameProblems(
   op: Pick<OperationDefinition, "command" | "source">
@@ -163,7 +174,7 @@ export function commandNameProblems(
   const nounProblem = groupNounProblem(first, op.source.kind === "plugin");
   if (nounProblem !== undefined) problems.push(nounProblem);
   const verb = words[words.length - 1];
-  if (first !== REPAIR_GROUP && verb !== undefined && !VERBS.has(verb)) {
+  if (!THING_GROUPS.has(first) && verb !== undefined && !VERBS.has(verb)) {
     problems.push(`its verb "${verb}" is not on the verb list`);
   }
   return problems;

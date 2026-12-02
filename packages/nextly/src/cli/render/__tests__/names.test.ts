@@ -7,9 +7,11 @@
  * by absence. What would separate a correct grammar from a plausible broken one
  * is shown on fixed cases instead: a bare word that is not a top-level verb, a
  * top-level verb used as a group, a singular group noun, a group no table
- * knows, a synonym of a listed verb, a `repair` target read as a verb, and a
- * plugin's own noun refused by core's table. The verb list is pinned to the
- * agreed table, so adding a verb is a decision this file has to record.
+ * knows, a synonym of a listed verb, a `repair` or `setup` target read as a
+ * verb, and a plugin's own noun refused by core's table. Every command the
+ * design draws is accepted, so a rule narrower than the design shows here. The
+ * verb list is pinned to the agreed table, so adding a verb is a decision this
+ * file has to record.
  */
 import { describe, expect, it } from "vitest";
 
@@ -79,16 +81,39 @@ describe("the grammar accepts", () => {
     [["repair", "plaintext-passwords"]],
     [["content", "list"]],
     [["types", "generate"]],
+    [["whoami"]],
+    [["undo"]],
+    [["setup", "token"]],
+    [["plugins", "info"]],
+    [["plugins", "search"]],
+    [["keys", "revoke"]],
+    [["media", "upload"]],
+    [["backups", "verify"]],
+    [["backups", "download"]],
+    [["data", "push"]],
+    [["data", "copy"]],
+    [["data", "undo"]],
+    [["trash", "empty"]],
+    [["settings", "set"]],
+    [["agents", "permissions"]],
+    [["approvals", "approve"]],
+    [["approvals", "reject"]],
+    [["jobs", "resume"]],
+    [["telemetry", "enable"]],
+    [["telemetry", "disable"]],
+    [["email", "test"]],
+    [["email", "templates", "list"]],
   ])("nextly %j from core", command => {
     expect(problemsOf(command)).toEqual([]);
   });
 
-  it.each([[["seo", "audit"]], [["seo", "redirects", "import"]]])(
-    "nextly %j from a plugin, under its own noun",
-    command => {
-      expect(problemsOf(command, SEO_PLUGIN)).toEqual([]);
-    }
-  );
+  it.each([
+    [["seo", "audit"]],
+    [["seo", "redirects", "import"]],
+    [["forms", "submissions", "export"]],
+  ])("nextly %j from a plugin, under its own noun", command => {
+    expect(problemsOf(command, SEO_PLUGIN)).toEqual([]);
+  });
 });
 
 describe("the grammar refuses", () => {
@@ -125,10 +150,26 @@ describe("the grammar refuses", () => {
     ]);
   });
 
-  it("a non-verb last word everywhere except the repair group", () => {
+  it("a non-verb last word everywhere except the repair and setup groups", () => {
     expect(problemsOf(["repair", "columns"])).toEqual([]);
+    expect(problemsOf(["setup", "token"])).toEqual([]);
     expect(problemsOf(["schema", "columns"])).toEqual([
       'its verb "columns" is not on the verb list',
+    ]);
+    expect(problemsOf(["email", "token"])).toEqual([
+      'its verb "token" is not on the verb list',
+    ]);
+  });
+
+  it("a sub-noun's last word that is not a verb", () => {
+    expect(problemsOf(["email", "templates", "lists"])).toEqual([
+      'its verb "lists" is not on the verb list',
+    ]);
+  });
+
+  it("a stand-alone word used as a group, for the new top-level verbs too", () => {
+    expect(problemsOf(["whoami", "list"])).toEqual([
+      '"whoami" stands alone as a command, so it cannot lead a group',
     ]);
   });
 });
@@ -149,6 +190,7 @@ describe("the plural groups' singulars", () => {
       ...DISCOVERY_COMMANDS,
       ...MASS_NOUNS,
       "repair",
+      "setup",
       "content",
     ]);
     const plurals = [
@@ -253,6 +295,24 @@ describe("the word lists", () => {
       "snapshot",
       "move-storage",
       "setup",
+      // the named actions the command design draws for its groups
+      "info",
+      "search",
+      "revoke",
+      "upload",
+      "verify",
+      "download",
+      "push",
+      "copy",
+      "undo",
+      "empty",
+      "set",
+      "permissions",
+      "approve",
+      "reject",
+      "resume",
+      "enable",
+      "disable",
     ]);
   });
 });
