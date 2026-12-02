@@ -188,6 +188,37 @@ describe("checking image storage", () => {
     ).toBeNull();
   });
 
+  it("says the name could not be copied when there is no clipboard, as on a page served without https", async () => {
+    // No clipboard at all: the button must say so rather than stay "Copy name" with nothing done.
+    Object.defineProperty(navigator, "clipboard", {
+      value: undefined,
+      configurable: true,
+    });
+    put.mockResolvedValueOnce({
+      item: {
+        check: {
+          ok: false,
+          stage: "write",
+          missing: ["BLOB_READ_WRITE_TOKEN"],
+        },
+      },
+    });
+    draw(VERCEL_BLOB);
+    fireEvent.click(
+      within(line()).getByRole("button", { name: "Check: Check image storage" })
+    );
+    fireEvent.click(
+      await within(line()).findByRole("button", {
+        name: "Copy name: Check image storage",
+      })
+    );
+    expect(
+      await within(line()).findByRole("button", {
+        name: "Couldn't copy: Check image storage",
+      })
+    ).toBeVisible();
+  });
+
   it("names no variable for S3, whose keys each project names, and says what to check with the storage guide", async () => {
     put.mockResolvedValueOnce({
       item: { check: { ok: false, stage: "write", missing: [] } },
