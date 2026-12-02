@@ -533,7 +533,12 @@ function siteFieldGroups(
   return () =>
     readSiteFieldGroups({
       page: async (offset, limit) =>
-        (await nextly()).fieldGroups.find({ limit, offset }),
+        (await nextly()).fieldGroups.find({
+          // The registry's own read, as the server.
+          overrideAccess: true,
+          limit,
+          offset,
+        }),
       inCode,
       warn: (message, meta) => ctx.logger.warn(message, meta),
     });

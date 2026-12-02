@@ -602,7 +602,8 @@ describe.each(getConfiguredTestDialects())(
               path: `/bulk/${String(i)}`,
               holderCollection: "pages",
               holderId: "many",
-            }
+            },
+            { as: "system" }
           );
         }
       });

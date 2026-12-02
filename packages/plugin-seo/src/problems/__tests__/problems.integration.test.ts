@@ -73,7 +73,7 @@ function only(
     seesRedirects: true,
     count: async type => {
       if (!seoContext) throw new Error("no SEO plugin context");
-      return seoContext.services.collections.count(type, {});
+      return seoContext.services.collections.count(type, {}, { as: "system" });
     },
   };
 }
@@ -1281,7 +1281,8 @@ describe.each(getConfiguredTestDialects())(
           transaction,
           "posts",
           id,
-          { title: "Changed", _overwrite: true }
+          { title: "Changed", _overwrite: true },
+          { as: "system" }
         );
         await new Promise(resolve => setTimeout(resolve, 500));
       });

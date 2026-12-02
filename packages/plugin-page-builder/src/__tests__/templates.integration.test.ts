@@ -617,7 +617,8 @@ describe.each(getConfiguredTestDialects())(
                 tx,
                 TEMPLATES_SLUG,
                 id,
-                data
+                data,
+                { as: "system" }
               )
             )
             .then(
