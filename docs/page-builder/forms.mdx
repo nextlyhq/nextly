@@ -92,14 +92,14 @@ JavaScript.
 
 Beside the visitor's answers, a post carries these hidden fields:
 
-| Field     | What it holds                                                                                                                                                                                                                                                          |
-| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Field     | What it holds                                                                                                                                                                                                                                                      |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `_form`   | The document that defines the form: `page:<id>`, `template:<id>`, `component:<id>`, `layout:<id>:<area>` for the component a header & footer places in an area, or `entry:<collection>:<id>` for a collection's entry drawn by its design, its own blocks included |
-| `_node`   | The form block's id in that document                                                                                                                                                                                                                                   |
-| `_return` | The path to come back to, such as `/contact`                                                                                                                                                                                                                           |
-| `_item`   | For a form repeated in a collection list, the item's position from 0, after those of the lists around it (`0-3`)                                                                                                                                                       |
-| `_locale` | The page's language, when the site has several                                                                                                                                                                                                                         |
-| `_hp`     | The spam trap. The Form block draws it hidden; a person leaves it empty                                                                                                                                                                                                |
+| `_node`   | The form block's id in that document                                                                                                                                                                                                                               |
+| `_return` | The path to come back to, such as `/contact`                                                                                                                                                                                                                       |
+| `_item`   | For a form repeated in a collection list, the item's position from 0, after those of the lists around it (`0-3`)                                                                                                                                                   |
+| `_locale` | The page's language, when the site has several                                                                                                                                                                                                                     |
+| `_hp`     | The spam trap. The Form block draws it hidden; a person leaves it empty                                                                                                                                                                                            |
 
 The route answers with a `303` back to `_return`, with the outcome in the fragment:
 `#form-<id>-sent`, `#form-<id>-invalid`, `#form-<id>-closed` or `#form-<id>-error`. A form
@@ -232,11 +232,11 @@ builder's own spam trap and per-address limit have already run.
 A page stores which form it places (the provider's `id` and the form's `ref`), never a copy
 of the form, and draws it from `describe` each time the page is rendered. A published page
 is cached, so it keeps the description too, under the tags `cacheTags` names for the form.
-A write that expires one of them refreshes every page that draws the form, its Layout's
-header and footer included, with no save of the pages:
+A write that expires one of them refreshes every page that draws the form, its header and
+footer included, with no save of the pages:
 
 - A form stored as an entry of a collection names its entry tag, `entryIdTag(collection,
-  ref)` from `@nextlyhq/plugin-sdk`. Every write to that entry expires it: an edit, a
+ref)` from `@nextlyhq/plugin-sdk`. Every write to that entry expires it: an edit, a
   publish or unpublish, and a delete, which then draws the form as `missing`.
 - A form kept anywhere else names tags of the plugin's own (`ctx.cache.tag(part)`) and
   expires them with `ctx.cache.expire(part)` when the form changes.

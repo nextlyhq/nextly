@@ -65,7 +65,8 @@ let reading: TestNextly | undefined;
 
 /**
  * A provider keeping its forms as rows of {@link FORMS}: a form's one field
- * is labelled by the row's `label`. It names the tag a write to a form's row
+ * is a dropdown labelled by the row's `label`, its options the row's
+ * comma-separated `options`. It names the tag a write to a form's row
  * expires, so a page drawing the form can be cached under it.
  */
 const acme: FormProvider = {
@@ -75,12 +76,24 @@ const acme: FormProvider = {
   describe: async ref => {
     const row = (await reading?.nextly
       .findByID({ collection: FORMS, id: ref, overrideAccess: true })
-      .catch(() => null)) as { label?: unknown } | null | undefined;
+      .catch(() => null)) as
+      | { label?: unknown; options?: unknown }
+      | null
+      | undefined;
     if (row === null || row === undefined) return { unavailable: "missing" };
     return {
       ref,
       title: ref,
-      fields: [{ name: "where", label: String(row.label), kind: "text" }],
+      fields: [
+        {
+          name: "where",
+          label: String(row.label),
+          kind: "select",
+          options: String(row.options)
+            .split(",")
+            .map(value => ({ value, label: value })),
+        },
+      ],
       submitText: "Send",
       afterSending: { kind: "message", message: "Thanks." },
       encoding: "urlencoded",
@@ -179,7 +192,11 @@ describe.each(getConfiguredTestDialects())(
         collections: [
           defineCollection({
             slug: FORMS,
-            fields: [text({ name: "title" }), text({ name: "label" })],
+            fields: [
+              text({ name: "title" }),
+              text({ name: "label" }),
+              text({ name: "options" }),
+            ],
           }),
         ],
         seedPublic: true,
@@ -188,7 +205,11 @@ describe.each(getConfiguredTestDialects())(
       formId = idOf(
         await t.nextly.create({
           collection: FORMS,
-          data: { title: "Visit", label: "Select a location" },
+          data: {
+            title: "Visit",
+            label: "Select a location",
+            options: "North,South",
+          },
           overrideAccess: true,
         })
       );
@@ -215,7 +236,10 @@ describe.each(getConfiguredTestDialects())(
       });
       // The positive control: the form is drawn from its row, and its
       // description is one of the reads the page's render made.
-      expect(await render()).toContain("Select a location");
+      const first = await render();
+      expect(first).toContain("Select a location");
+      expect(first).toContain(">South</option>");
+      expect(first).not.toContain(">West</option>");
       expect(
         pageKeys.some(key => key.includes("nextly-form-description"))
       ).toBe(true);
@@ -227,26 +251,32 @@ describe.each(getConfiguredTestDialects())(
       await t?.destroy();
     });
 
-    it("an edit of the form reaches the page, and shows", async () => {
+    it("an edit of the form's options and label reaches the page, and shows", async () => {
       await render();
       expect(
         await reaches(() =>
           t.nextly.update({
             collection: FORMS,
             id: formId,
-            data: { label: "Choose a branch", _overwrite: true },
+            data: {
+              label: "Choose a branch",
+              options: "North,South,West",
+              _overwrite: true,
+            },
             overrideAccess: true,
           })
         )
       ).toBe(true);
-      expect(await render()).toContain("Choose a branch");
+      const html = await render();
+      expect(html).toContain("Choose a branch");
+      expect(html).toContain(">West</option>");
     });
 
     it("an edit of another form leaves the page cached", async () => {
       const otherId = idOf(
         await t.nextly.create({
           collection: FORMS,
-          data: { title: "Other", label: "Other label" },
+          data: { title: "Other", label: "Other label", options: "One" },
           overrideAccess: true,
         })
       );
