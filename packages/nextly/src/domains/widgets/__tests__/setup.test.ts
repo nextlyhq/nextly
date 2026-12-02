@@ -610,6 +610,12 @@ describe("setting up email", () => {
     expect(owner).toHaveProperty("storage");
   });
 
+  it("makes the whole answer not known when whether the reader is a super-admin could not be read", async () => {
+    // Never the two steps left out on a guess: the card says it could not check setup.
+    superAdmin.mockRejectedValue(new Error("roles unreadable"));
+    expect((await stepsFor({})).answer).toEqual({ known: false });
+  });
+
   it("is offered to no API key, whoever made it", async () => {
     storage.type = "s3";
     const answer = await setupSteps({

@@ -153,8 +153,10 @@ function emailReasons(): string[] {
 /**
  * Whether this reader can finish the site's own setup, email and image
  * storage: a person who holds super-admin, as Settings › Email, the storage
- * check and every skip are theirs alone. An API key never is, and a role read
- * that fails refuses, so the steps are left out rather than offered on a guess.
+ * check and every skip are theirs alone. An API key never is. A role read that
+ * fails rejects, which the steps' deadline wrapper takes as not known, so the
+ * whole answer is not known and the card says it could not check setup: never
+ * the two steps left out, nor offered, on a guess.
  */
 async function finishesSiteSetup(caller: ReadCaller): Promise<boolean> {
   if (caller.authenticatedScope?.actorType === "apiKey") return false;
