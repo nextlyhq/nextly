@@ -41,6 +41,8 @@ const runtime = vi.hoisted(() => ({
   // runtime answers when set.
   structuredPaths: [] as string[],
   structuredData: undefined as string | undefined,
+  // The options each content read was made with, by its collection.
+  contentReads: [] as [string, Record<string, unknown>][],
 }));
 // Whether the request in hand is in Next's draft mode, as the public route
 // reads it before asking its draft gate.
@@ -87,6 +89,13 @@ vi.mock("nextly/runtime", async importOriginal => {
       return (
         runtime.structuredData ?? actual.contentPageStructuredData(...args)
       );
+    },
+    resolveContent: (...args: Parameters<typeof actual.resolveContent>) => {
+      runtime.contentReads.push([
+        args[0],
+        args[2] as unknown as Record<string, unknown>,
+      ]);
+      return actual.resolveContent(...args);
     },
     readPublicSiteSettings: async () => {
       throw new Error("no site settings");
@@ -290,6 +299,7 @@ beforeEach(() => {
   runtime.metadataPaths = [];
   runtime.structuredPaths = [];
   runtime.structuredData = undefined;
+  runtime.contentReads = [];
 });
 
 afterEach(() => {
@@ -1361,5 +1371,44 @@ describe("a site's own not-found handler", () => {
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+});
+
+describe("the homepage at the root", () => {
+  it("is read with the route's own trusted collections, not its own collection's alone", async () => {
+    // A public route over two page collections, trusting both, as it does
+    // by default: the homepage's read keeps that trust for what it embeds.
+    const find = vi.fn(async (args: Record<string, unknown>) => {
+      const items =
+        args.collection === "pages"
+          ? [{ id: "p1", slug: "home", title: "Home", content: PAGE }]
+          : [];
+      return { items, meta: { total: items.length, hasNext: false } };
+    });
+    const nextly = {
+      find,
+      findByID: vi.fn(async () => null),
+      findSingle: vi.fn(async () => null),
+      media: { findByID: vi.fn(async () => null) },
+    };
+    const route = createPublicContentPage({
+      pages: {
+        collections: ["pages", "landing"],
+        field: "content",
+        blocks,
+        nextly: nextly as never,
+      },
+      resolveAddress: async (_locale, path) =>
+        path === "/"
+          ? { collection: "pages", id: "p1", kind: "address" as const }
+          : null,
+      templates: { collection: "templates", read: async () => null },
+    });
+    // Drawing the page past its read is not what is asked here.
+    await route.ContentPage({ params: { slug: [] } }).catch(() => undefined);
+    const home = runtime.contentReads.find(
+      ([collection]) => collection === "pages"
+    );
+    expect(home?.[1].trustedCollections).toEqual(["pages", "landing"]);
   });
 });

@@ -167,15 +167,22 @@ async function readEveryPublishedPage(
       signal,
     });
     if (signal.aborted || !Array.isArray(body?.items)) return;
-    const items: readonly PageItem[] = body.items;
-    found(
-      items
-        .filter(
-          item => item.collection === pages && item.status === "published"
-        )
-        .map(item => ({ id: item.id, title: item.title }))
-    );
-    const next = body.meta?.nextBefore;
-    before = typeof next === "string" && next !== "" ? next : undefined;
+    found(publishedChoices(body.items, pages));
+    before = continuedFrom(body.meta?.nextBefore);
   } while (before !== undefined);
+}
+
+/** The published pages of `pages` among `items`, as the select offers them. */
+function publishedChoices(
+  items: readonly PageItem[],
+  pages: string
+): readonly Choice[] {
+  return items
+    .filter(item => item.collection === pages && item.status === "published")
+    .map(item => ({ id: item.id, title: item.title }));
+}
+
+/** Where the search continues from, or undefined where it ends. */
+function continuedFrom(next: unknown): string | undefined {
+  return typeof next === "string" && next !== "" ? next : undefined;
 }

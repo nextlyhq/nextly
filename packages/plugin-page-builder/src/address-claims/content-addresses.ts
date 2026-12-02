@@ -8,7 +8,7 @@
  *
  * @module address-claims/content-addresses
  */
-import { pathOf, servedAddress } from "./claim-key";
+import { pathOf, servedAddress, type ServedAddress } from "./claim-key";
 import {
   committedAddresses,
   committedClaims,
@@ -131,12 +131,21 @@ export interface ContentAddressSetup {
    * does not wait: it answers per request, and the passes settle it.
    */
   readonly startup?: () => Promise<unknown> | null;
+  /**
+   * Whether the site's own code serves `/` (`siteHomePage: "code"`): a root
+   * a page still holds from before then serves nothing, so the page is
+   * neither redirected there nor linked to it.
+   */
+  readonly homeInCode?: boolean;
 }
 
 /** The service over the installed store. */
 export function contentAddressService(
   setup: ContentAddressSetup
 ): ContentAddressService {
+  // A root claim serves the homepage unless the site's code serves `/`.
+  const rootServed = (address: ServedAddress | null): boolean =>
+    setup.homeInCode !== true || !isRootAddress(address);
   const served = async (collection: string): Promise<boolean> =>
     setup.holders.includes(collection) ||
     (await setup.storesAddress(collection));
@@ -180,6 +189,7 @@ export function contentAddressService(
         row.holder?.collection === collection &&
         id !== undefined &&
         paths.has(id) &&
+        rootServed(row.address) &&
         (paths.get(id) === null || isRootAddress(row.address)) &&
         row.address?.locale === language
       ) {
@@ -191,7 +201,7 @@ export function contentAddressService(
   return {
     holderAt: async (locale, path) => {
       const address = servedAddress(locale ?? setup.defaultLocale(), path);
-      if (address === null) return null;
+      if (address === null || !rootServed(address)) return null;
       const held = await committedHolderAtWithHome(setup.claims, address);
       return held === null || !(await served(held.holder.collection))
         ? null
@@ -199,7 +209,9 @@ export function contentAddressService(
             collection: held.holder.collection,
             id: held.holder.id,
             kind: held.kind,
-            ...(held.home ? { home: true as const } : {}),
+            ...(held.home && setup.homeInCode !== true
+              ? { home: true as const }
+              : {}),
           };
     },
     // One id's path is a batch of one, so a link and a menu of links are

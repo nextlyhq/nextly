@@ -102,16 +102,26 @@ async function chooseHomePage(
 ): Promise<HomePageChange> {
   const roots = rootsIn(deps.locales());
   return deps.withTransaction(async tx => {
-    const next: Holder | null =
-      id === null ? null : { collection: deps.pages, id };
-    if (next !== null) await requirePublishedPage(deps, tx, next);
+    if (id === null) {
+      const current = await rootHolders(deps.claims, tx, roots);
+      await giveUpRootsBut(deps, tx, current, null);
+      return { page: null, previous: previousPage(deps, current) };
+    }
+    const next: Holder = { collection: deps.pages, id };
+    await requirePublishedPage(deps, tx, next);
     const current = await rootHolders(deps.claims, tx, roots);
     await giveUpRootsBut(deps, tx, current, next);
-    if (next !== null) await takeRoot(deps, tx, next, roots);
-    const previous =
-      current.find(holder => holder.collection === deps.pages)?.id ?? null;
-    return { page: next?.id ?? null, previous };
+    await takeRoot(deps, tx, next, roots);
+    return { page: id, previous: previousPage(deps, current) };
   });
+}
+
+/** The page that was the homepage, among the root's holders, or null. */
+function previousPage(
+  deps: HomePageDeps,
+  holders: readonly Holder[]
+): string | null {
+  return holders.find(holder => holder.collection === deps.pages)?.id ?? null;
 }
 
 /**

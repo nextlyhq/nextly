@@ -768,6 +768,26 @@ describe.each(getConfiguredTestDialects())(
         overrideAccess: true,
       } as never;
       await t.nextly.create(claim);
+      // The root is the code's: the page is still served at its own
+      // address, and links to it name that address, not `/`.
+      const content = pageBuilderContent({ nextly: t.nextly as never });
+      expect(await content.entryPath("pages", former, undefined)).toBe(
+        "/former-home"
+      );
+      const route = createPublicContentPage({
+        ...content,
+        pages: {
+          collections: ["pages"],
+          field: "content",
+          nextly: t.nextly as never,
+          blocks: createBlockResolver(coreBlocks),
+        },
+      });
+      expect(
+        await thrown(
+          route.ContentPage({ params: { slug: ["former-home"] } } as never)
+        )
+      ).toBe("no error");
       // Clearing is allowed: the choice is given up, and nothing is set.
       const cleared = await homeRoute(cookie, "POST", { page: null });
       expect(cleared.status).toBe(200);

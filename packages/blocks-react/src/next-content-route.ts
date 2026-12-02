@@ -934,8 +934,18 @@ export function buildContentRoute(
   function homeRouteOf(collection: string): ContentRouteConfig<ReactElement> {
     let route = homeRoutes.get(collection);
     if (route === undefined) {
+      // Narrowed to the homepage's collection for its read, while what it
+      // embeds keeps the route's own trust: the public route's default is
+      // every collection it serves, as the pages route under it trusts.
+      const trusted =
+        pagesConfig.trustedCollections ??
+        (isPublic ? pagesConfig.collections : undefined);
       route = blocksRouteConfig(
-        { ...pagesConfig, collections: [collection] },
+        {
+          ...pagesConfig,
+          collections: [collection],
+          ...(trusted === undefined ? {} : { trustedCollections: trusted }),
+        },
         isPublic
       );
       homeRoutes.set(collection, route);

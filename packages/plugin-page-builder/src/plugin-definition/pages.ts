@@ -654,6 +654,7 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
   };
   state.contentAddresses = contentAddressService({
     claims: claimsStore,
+    homeInCode: def.siteHomePage === "code",
     // The site's default language, where a localized site names one.
     defaultLocale: () =>
       ctx.config.localization?.defaultLocale || siteLocales()[0] || "en",
