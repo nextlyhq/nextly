@@ -26,11 +26,11 @@ export interface PickerDocument {
   scopeLabel: string;
   status: "draft" | "published" | null;
   /**
-   * Whether it holds changes not yet published, where that is known: a
-   * Single's read does not say, and neither does a collection's until its
-   * check of the listed rows has answered.
+   * Whether it holds changes not yet published. `null` while a collection's
+   * check of its listed rows has not answered, or could not; left out for a
+   * Single, whose read does not say and which is never checked.
    */
-  pendingChange?: boolean;
+  pendingChange?: boolean | null;
 }
 
 /** A collection or Single the picker lists documents from, as a chip sees it. */
@@ -113,13 +113,15 @@ export interface DocumentState {
 
 /**
  * A listed document's state: Draft, Published, or Changed for a published
- * document whose changes are not live yet. A published one whose changes are
- * not known reads as its status says, Published. `null` where the status is
- * not one the picker recognises.
+ * document whose changes are not live yet. A published document whose check
+ * has not answered says nothing yet rather than "Published", which may be
+ * untrue; a Single, never checked, reads as its status says. `null` where
+ * there is nothing to say.
  */
 export function documentState(document: PickerDocument): DocumentState | null {
   if (document.status === "draft") return { label: "Draft", tone: "default" };
   if (document.status !== "published") return null;
+  if (document.pendingChange === null) return null;
   return document.pendingChange === true
     ? { label: "Changed", tone: "warning" }
     : { label: "Published", tone: "success" };

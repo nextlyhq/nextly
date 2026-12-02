@@ -232,13 +232,19 @@ describe("a listed document's state, said in words", () => {
     ).toEqual({ label: "Changed", tone: "warning" });
   });
 
-  it("says Published for a published document with none, or none known", () => {
+  it("says Published for a published document with none, and for a Single, which is never checked", () => {
     expect(
       documentState({ ...post, status: "published", pendingChange: false })
     ).toEqual({ label: "Published", tone: "success" });
     expect(documentState({ ...post, status: "published" })?.label).toBe(
       "Published"
     );
+  });
+
+  it("says nothing yet of a published document whose check has not answered", () => {
+    expect(
+      documentState({ ...post, status: "published", pendingChange: null })
+    ).toBeNull();
   });
 
   it("says nothing for a status it does not recognise", () => {

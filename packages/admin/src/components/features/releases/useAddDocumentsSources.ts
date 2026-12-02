@@ -111,7 +111,7 @@ function usePickerScopes(enabled: boolean): {
 /**
  * Which of a collection's listed rows hold unpublished changes: every one
  * where the list was narrowed to those, the ids its check named once it has
- * answered, and not known before.
+ * answered, and not known (`null`) before it answers or when it fails.
  */
 function pendingIds(
   pendingOnly: boolean,
@@ -133,6 +133,11 @@ export function useAddDocumentsSources(
   documents: PickerDocument[];
   /** Labels of the collections that held more than were listed. */
   truncated: string[];
+  /**
+   * Whether a collection's check of which listed rows hold unpublished
+   * changes failed, so its published rows say nothing of their state.
+   */
+  changesUnknown: boolean;
   /**
    * Whether Singles are listed whatever their changes, because "Has unpublished changes" is on
    * and a Single's read does not say whether it has any.
@@ -189,6 +194,9 @@ export function useAddDocumentsSources(
             depth: 0,
           }),
         enabled: enabled && !filters.pendingOnly && ids.length > 0,
+        // Asked again each time the sheet opens: changes saved elsewhere
+        // since it last opened would otherwise read as they were.
+        staleTime: 0,
       };
     }),
   });
@@ -220,11 +228,8 @@ export function useAddDocumentsSources(
         title: entryTitleValue(row, scope.useAsTitle) ?? "Untitled",
         scopeLabel: scope.label,
         status: statusOf(row.status),
-        ...(pending === "every"
-          ? { pendingChange: true }
-          : pending
-            ? { pendingChange: pending.has(entryId) }
-            : {}),
+        pendingChange:
+          pending === "every" ? true : pending ? pending.has(entryId) : null,
       });
     }
     if (read.meta.hasNext) truncated.push(scope.label);
@@ -250,6 +255,9 @@ export function useAddDocumentsSources(
     scopes: all.scopes,
     documents,
     truncated,
+    // Not part of `isError`: the list itself is there, and only the state
+    // chips of its published rows are held back.
+    changesUnknown: pendingReads.some(read => read.isError),
     singlesUnfiltered: filters.pendingOnly && singles.length > 0,
     isPending: all.isPending || (enabled && reads.some(read => read.isPending)),
     isError: all.isError || reads.some(read => read.isError),

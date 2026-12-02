@@ -14,11 +14,13 @@
 
 import type { JSX } from "react";
 
-import { Loader2 } from "@admin/components/icons";
+import { Loader2, X } from "@admin/components/icons";
 import { useHasOpened } from "@admin/components/shared/modal-awaiting-code";
 import { ModuleLoadFailure } from "@admin/components/shared/module-load-failure";
 import {
+  Button,
   Sheet,
+  SheetClose,
   SheetContent,
   SheetDescription,
   SheetHeader,
@@ -61,9 +63,25 @@ function SheetAwaitingCode({
         {...(returnFocus ? { onCloseAutoFocus: returnFocus } : {})}
       >
         <SheetHeader className="space-y-1 border-b border-border px-5 py-4 text-left">
-          <SheetTitle className="text-base">
-            {failure ? "Could not open" : "Add documents"}
-          </SheetTitle>
+          {/* The same title row as the real sheet, close control included:
+            on a phone the sheet covers the page, so there is no scrim to tap
+            while its code is on its way. */}
+          <div className="flex items-start justify-between gap-3">
+            <SheetTitle className="text-base">
+              {failure ? "Could not open" : "Add documents"}
+            </SheetTitle>
+            <SheetClose asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="-mr-2 -mt-1 h-8 w-8 shrink-0 p-0"
+                aria-label="Close"
+              >
+                <X aria-hidden className="h-4 w-4" />
+              </Button>
+            </SheetClose>
+          </div>
           <SheetDescription className="sr-only">
             {failure ? "Add documents could not be loaded." : "Loading…"}
           </SheetDescription>

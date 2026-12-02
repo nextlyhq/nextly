@@ -296,10 +296,13 @@ describe("each document's state", () => {
       },
     ];
     open();
-    const rowOf = (title: string) => box(title).closest("li");
-    expect(rowOf("Not yet out")).toHaveTextContent(/Draft$/);
-    expect(rowOf("Live with edits")).toHaveTextContent(/Changed$/);
-    expect(rowOf("Live and quiet")).toHaveTextContent(/Published$/);
+    // The state is a chip of its own, not words run into the row's text.
+    const chipOf = (title: string) =>
+      box(title).closest("li")?.querySelector('[data-slot^="badge"]')
+        ?.textContent;
+    expect(chipOf("Not yet out")).toBe("Draft");
+    expect(chipOf("Live with edits")).toBe("Changed");
+    expect(chipOf("Live and quiet")).toBe("Published");
   });
 });
 

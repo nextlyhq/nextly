@@ -177,6 +177,50 @@ describe("which listed documents hold unpublished changes", () => {
     expect(byId).toEqual({ p1: false, p2: true, p3: false });
   });
 
+  it("knows nothing of a row's changes until its check answers", async () => {
+    let answer: (value: unknown) => void = () => undefined;
+    const held = new Promise(resolve => {
+      answer = resolve;
+    });
+    const listed = find.getMockImplementation()!;
+    find.mockImplementation(
+      (slug: string, params: { where?: Record<string, unknown> }) =>
+        asksPending(params) ? held : listed(slug, params)
+    );
+    const { result } = sources({ kind: "collection", slug: "posts" });
+    await waitFor(() => expect(result.current.documents).toHaveLength(3));
+    expect(result.current.isPending).toBe(false);
+    expect(result.current.documents.map(doc => doc.pendingChange)).toEqual([
+      null,
+      null,
+      null,
+    ]);
+
+    answer(page([{ id: "p1" }]));
+    await waitFor(() =>
+      expect(result.current.documents[0]?.pendingChange).toBe(true)
+    );
+    expect(result.current.changesUnknown).toBe(false);
+  });
+
+  it("says its check failed, and leaves the rows' changes unknown, without failing the list", async () => {
+    const listed = find.getMockImplementation()!;
+    find.mockImplementation(
+      (slug: string, params: { where?: Record<string, unknown> }) =>
+        asksPending(params)
+          ? Promise.reject(new Error("check failed"))
+          : listed(slug, params)
+    );
+    const { result } = sources({ kind: "collection", slug: "posts" });
+    await waitFor(() => expect(result.current.changesUnknown).toBe(true));
+    expect(result.current.isError).toBe(false);
+    expect(result.current.documents.map(doc => doc.pendingChange)).toEqual([
+      null,
+      null,
+      null,
+    ]);
+  });
+
   it("makes no second read with Has unpublished changes on: every row listed holds some", async () => {
     const { result } = sources({ kind: "collection", slug: "posts" }, true);
     await waitFor(() => expect(result.current.isPending).toBe(false));

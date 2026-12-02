@@ -291,8 +291,11 @@ function DocumentPicker({
   };
 
   return (
+    // The list scrolls on its own while the window is tall enough to hold the
+    // rest around it; below that, the whole sheet scrolls, so its footer and
+    // its add stay reachable on a phone held sideways or a page zoomed in.
     <form
-      className="flex min-h-0 flex-1 flex-col"
+      className="flex min-h-0 flex-1 flex-col overflow-y-auto"
       onSubmit={event => {
         event.preventDefault();
         submit();
@@ -311,7 +314,7 @@ function DocumentPicker({
         onPendingOnly={setPendingOnly}
       />
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-3 py-2">
+      <div className="min-h-40 flex-1 overflow-y-auto px-3 py-2">
         <PickerList
           label={`${ids}-list`}
           sources={sources}
@@ -603,6 +606,12 @@ function PickerList({
           More in {sources.truncated.join(", ")}. Search to narrow them.
         </p>
       ) : null}
+      {sources.changesUnknown ? (
+        <p className="px-2 text-xs text-muted-foreground">
+          Whether published documents have unpublished changes couldn&apos;t be
+          checked, so their state isn&apos;t shown.
+        </p>
+      ) : null}
       {sources.singlesUnfiltered ? (
         <p className="px-2 text-xs text-muted-foreground">
           The unpublished-changes filter doesn&apos;t apply to Singles yet: they
@@ -648,12 +657,12 @@ function LinkedDocumentsOffer({
       }
     );
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
       <SheetTop
         title="Linked documents that won’t be live"
         description={`The documents you added link to these, which will not be live when “${release.title}” runs.${offered > 0 ? " Add them to go live with it?" : ""}`}
       />
-      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 py-4">
+      <div className="flex min-h-40 flex-1 flex-col gap-4 overflow-y-auto px-5 py-4">
         {offered > 0 ? (
           <ul
             aria-label="Linked documents"

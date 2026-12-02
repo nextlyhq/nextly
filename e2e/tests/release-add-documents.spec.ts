@@ -167,7 +167,23 @@ test("opens as a sheet from the right with the release beside it, narrows by chi
 }) => {
   const stamp = stamped();
   const first = await post(page, `${stamp}-a`);
-  const second = await post(page, `${stamp}-b`);
+  // Published, then edited without a status, which stores a working draft
+  // over the live post: it has changes not live yet, so it reads Changed.
+  const { item: published } = await ok<{ item: { id: string } }>(
+    await page.request.post(`${API}/collections/posts/entries`, {
+      data: {
+        title: `Release e2e ${stamp}-b`,
+        slug: `release-e2e-${stamp}-b`,
+        status: "published",
+      },
+    })
+  );
+  const second = published.id;
+  await ok(
+    await page.request.patch(`${API}/collections/posts/entries/${second}`, {
+      data: { excerpt: `Edited ${stamp}` },
+    })
+  );
   await author(page, `Release e2e author ${stamp}`);
   const title = `Sheet ${stamp}`;
   const releaseId = await emptyRelease(page, title);
@@ -202,9 +218,13 @@ test("opens as a sheet from the right with the release beside it, narrows by chi
     ).toHaveCount(0);
     const rows = dialog.getByRole("list", { name: "Documents" });
     await expect(rows.getByRole("listitem")).toHaveCount(2);
-    for (const row of await rows.getByRole("listitem").all()) {
-      await expect(row).toContainText(/Draft|Changed|Published/);
-    }
+    const stateOf = (name: string) =>
+      rows
+        .getByRole("listitem")
+        .filter({ has: page.getByRole("checkbox", { name }) })
+        .locator('[data-slot^="badge"]');
+    await expect(stateOf(`Release e2e ${stamp}-a`)).toHaveText("Draft");
+    await expect(stateOf(`Release e2e ${stamp}-b`)).toHaveText("Changed");
     await expectNoAxeViolations(page, { include: '[role="dialog"]' });
 
     await dialog

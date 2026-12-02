@@ -94,6 +94,10 @@ describe("LazyAddDocumentsDialog", () => {
       expect(
         await screen.findByLabelText("Find a document", {}, { timeout: 15_000 })
       ).toBeVisible();
+      // The real sheet opens on its search, the stand-in having handed over.
+      await waitFor(() =>
+        expect(screen.getByLabelText("Find a document")).toHaveFocus()
+      );
 
       // Tab and Shift+Tab go round the sheet's own controls, never out to
       // the page behind it: more presses than the sheet has controls.
