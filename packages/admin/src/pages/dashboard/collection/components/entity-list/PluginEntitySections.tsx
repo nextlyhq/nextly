@@ -35,7 +35,7 @@ interface PluginGroup<Row> {
  * place (metadata still loading, or a plugin it does not describe) is grouped
  * under "Plugins" rather than under a name nobody chose.
  */
-function groupByPlugin<Row>(
+export function groupByPlugin<Row>(
   rows: readonly Row[],
   slugOf: (row: Row) => string,
   kind: PluginEntityKind,

@@ -36,9 +36,10 @@
 
 import { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import {
-  SERVERLESS_POOL_DEFAULTS,
-  isVercelFunction,
+  type PoolDefaults,
+  currentPoolRuntime,
   loadVercelPoolAttacher,
+  poolDefaultsFor,
 } from "@nextlyhq/adapter-drizzle/serverless";
 // F17: connect-time DB version check shared across all adapters.
 import {
@@ -1191,18 +1192,15 @@ export class MySqlAdapter extends DrizzleAdapter {
   }
 
   /**
-   * The pool defaults where this runs. Inside Vercel functions they are the
-   * serverless ones, a small pool whose idle connections close quickly, since
-   * a suspended instance keeps whatever it holds open; each setting the
-   * config gives still wins on its own.
+   * The pool defaults where this runs (`poolDefaultsFor`, as the PostgreSQL
+   * adapter asks it). Inside Vercel functions they are the serverless ones, a
+   * small pool whose idle connections close quickly, since a suspended
+   * instance keeps whatever it holds open; inside `next build` the wait for a
+   * connection is a build's, since a build prerenders many pages at once on
+   * that pool. Each setting the config gives still wins on its own.
    */
-  private poolDefaults(): {
-    min: number;
-    max: number;
-    idleTimeoutMs: number;
-    connectionTimeoutMs: number;
-  } {
-    return isVercelFunction() ? SERVERLESS_POOL_DEFAULTS : DEFAULT_POOL_CONFIG;
+  private poolDefaults(): PoolDefaults {
+    return poolDefaultsFor(DEFAULT_POOL_CONFIG, currentPoolRuntime());
   }
 
   /** Which idle connections the pool built from `poolConfig` closes, and when. */
@@ -1224,8 +1222,9 @@ export class MySqlAdapter extends DrizzleAdapter {
   private buildConnectionConfig(): ConnectionOptions {
     const config: ConnectionOptions = this.buildAddressConfig();
 
-    // Inside Vercel functions the serverless wait (`poolDefaults`), which the
-    // queue's bound (`boundPoolWait`) is set from too.
+    // Inside Vercel functions the serverless wait, and inside `next build` a
+    // build's (`poolDefaults`); the queue's bound (`boundPoolWait`) is set
+    // from it too.
     config.connectTimeout =
       this.config.pool?.connectionTimeoutMs ??
       this.poolDefaults().connectionTimeoutMs;

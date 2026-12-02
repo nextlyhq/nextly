@@ -48,8 +48,11 @@ permissions:
 # A pull request's newer push supersedes its last run. Every other run keeps a
 # group of its own commit, so a merge-queue entry or a commit on main is never
 # cancelled by the one after it.
+# A push to `dev` shares one group per workflow, cancellation off: a running
+# `dev` run finishes and only the newest waiting one is kept, for the reason
+# the CI workflow gives. Every other push keeps a group of its own commit.
 concurrency:
-  group: multi-instance-cache-${{ github.event_name == 'pull_request' && github.ref || format('{0}-{1}', github.event_name, github.sha) }}
+  group: multi-instance-cache-${{ github.event_name == 'pull_request' && github.ref || (github.event_name == 'push' && github.ref == 'refs/heads/dev') && 'push-dev' || format('{0}-{1}', github.event_name, github.sha) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

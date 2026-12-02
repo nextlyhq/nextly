@@ -1,18 +1,22 @@
 "use client";
 
 /**
- * Where a pointer can add a field in the outline: a "+" in the gap above an
- * editable row, adding before it, and an "Add field" line after the last field
- * of an open group or repeating rows, adding at its end.
+ * Where a pointer can add a field in the outline: a target between two
+ * editable rows, adding before the lower one, which shows on hover and takes
+ * no room, so no row moves; and, at the end of each level, "Add field here"
+ * with the hint "or type / in a row", as the board draws it.
  *
- * They are for a pointer, so they stay out of the tree's semantics and its tab
- * order: a keyboard adds through "/" on a row and the row's menu, which reach
- * the same places. None is offered beside or inside a read-only row.
+ * The places inside the tree are for a pointer, so they stay out of the
+ * tree's semantics and its tab order: a keyboard adds through "/" on a row and
+ * the row's menu, which reach the same places. None is offered beside or
+ * inside a read-only row.
  */
 import type { JSX } from "react";
 
+import { FIELD_LIST_INDENT } from "@admin/components/field-ui/field-list-row";
 import type { VisibleRow } from "@admin/lib/builder/outline/outline-model";
 import { isPendingDelete } from "@admin/lib/builder/outline/pending-rows";
+import { cn } from "@admin/lib/utils";
 
 /** A row to draw, or a place to add a field. */
 export type OutlineItem = { kind: "row"; row: VisibleRow } | AddPlaceItem;
@@ -28,9 +32,6 @@ export interface AddPlaceItem {
   /** Named in the place's title. */
   label: string;
 }
-
-/** The width of one level of indent, in pixels, as the rows draw it. */
-const INDENT = 20;
 
 function editableContainer(row: VisibleRow): boolean {
   const { node } = row;
@@ -119,6 +120,51 @@ export function withAddPlaces(
   return items;
 }
 
+/**
+ * The end of a level: "Add field here", then the hint that "/" in a row adds
+ * one there too. At the top level it is a button like any other; inside a
+ * container it is for a pointer only, as every place inside the tree is.
+ */
+export function LevelEnd({
+  level,
+  onAdd,
+  pointerOnly = false,
+  title,
+  testId,
+}: {
+  level: number;
+  onAdd: () => void;
+  pointerOnly?: boolean;
+  title?: string;
+  testId?: string;
+}): JSX.Element {
+  return (
+    <div
+      role="none"
+      aria-hidden={pointerOnly ? "true" : undefined}
+      data-testid="level-end"
+      className="mx-2 mt-2.5 flex items-center gap-2"
+      style={{ paddingLeft: (level - 1) * FIELD_LIST_INDENT }}
+    >
+      <button
+        type="button"
+        tabIndex={pointerOnly ? -1 : undefined}
+        data-testid={testId}
+        title={title}
+        onClick={onAdd}
+        className="flex h-9 flex-1 items-center justify-center rounded-lg border border-dashed border-border bg-background text-sm font-medium text-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        Add field here
+      </button>
+      <span className="shrink-0 text-xs text-muted-foreground">
+        or type{" "}
+        <kbd className="rounded bg-muted px-1 font-mono text-foreground">/</kbd>{" "}
+        in a row
+      </span>
+    </div>
+  );
+}
+
 export function AddPlace({
   place,
   onAdd,
@@ -126,31 +172,45 @@ export function AddPlace({
   place: AddPlaceItem;
   onAdd: (place: AddPlaceItem) => void;
 }): JSX.Element {
-  const before = place.kind === "before";
+  if (place.kind === "inside") {
+    return (
+      <LevelEnd
+        level={place.level}
+        pointerOnly
+        onAdd={() => onAdd(place)}
+        title={`Add a field inside ${place.label}`}
+        testId={`add-inside-${place.label}`}
+      />
+    );
+  }
+  // Between two rows: a line with a "+" laid over the gap, taking no room of
+  // its own, so showing it on hover or focus moves no row. It takes the
+  // pointer only within the gap between the two rows' items, never over a
+  // row, so a click near a row's edge still selects the row; the line and the
+  // "+" drawn beyond that band take no clicks.
   return (
     <div
       role="none"
       aria-hidden="true"
-      className="flex items-center"
-      style={{ paddingLeft: (place.level - 1) * INDENT + 28 }}
+      className="relative h-0"
+      style={{ marginLeft: 8 + (place.level - 1) * FIELD_LIST_INDENT + 22 }}
     >
       <button
         type="button"
         tabIndex={-1}
-        data-testid={`${place.kind === "before" ? "add-before" : "add-inside"}-${place.label}`}
-        title={
-          before
-            ? `Add a field before ${place.label}`
-            : `Add a field inside ${place.label}`
-        }
+        data-testid={`add-before-${place.label}`}
+        title={`Add a field before ${place.label}`}
         onClick={() => onAdd(place)}
-        className={
-          before
-            ? "h-6 rounded-md px-2 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
-            : "my-0.5 h-8 rounded-md border border-dashed border-border px-3 text-sm text-muted-foreground hover:bg-accent hover:text-foreground"
-        }
+        className={cn(
+          "absolute inset-x-2 -top-0.5 z-10 flex h-1 items-center gap-1 opacity-0",
+          "hover:opacity-100 focus-visible:opacity-100"
+        )}
       >
-        {before ? "+" : "+ Add field"}
+        <span className="pointer-events-none h-px flex-1 bg-primary" />
+        <span className="pointer-events-none flex h-3 w-3 items-center justify-center rounded-full bg-primary text-[10px] leading-none text-primary-foreground">
+          +
+        </span>
+        <span className="pointer-events-none h-px flex-1 bg-primary" />
       </button>
     </div>
   );
