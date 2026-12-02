@@ -45,7 +45,12 @@ concurrency:
 jobs:
   gate:
     name: Changed files
-    runs-on: ubuntu-latest
+    # A pull request from this repository's own branches runs on the project's
+    # self-hosted runner, labelled `nextly-hp`, so this light job does not take
+    # one of the few hosted runners every other workflow waits for. A pull
+    # request from a fork stays on a GitHub-hosted runner, and the self-hosted
+    # runner refuses one in any case, before any of its steps run.
+    runs-on: ${{ github.event.pull_request.head.repo.full_name == github.repository && 'nextly-hp' || 'ubuntu-latest' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -358,7 +363,8 @@ jobs:
 
   whole-repo:
     name: Whole repository
-    runs-on: ubuntu-latest
+    # Runs where the changed-files job runs, for the reason given there.
+    runs-on: ${{ github.event.pull_request.head.repo.full_name == github.repository && 'nextly-hp' || 'ubuntu-latest' }}
     timeout-minutes: 20
     permissions:
       contents: read

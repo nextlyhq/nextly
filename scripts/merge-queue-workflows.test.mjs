@@ -2164,3 +2164,46 @@ function scriptsNamedIn(text) {
   const viaPackage = rootScriptsNamedIn(text);
   return [...[text, ...viaPackage].flatMap(source => [...source.matchAll(SCRIPT_PATH)].map(match => match[0])), ...(viaPackage.length > 0 ? ["package.json"] : [])];
 }
+
+describe("which runs may use the self-hosted runner", () => {
+  /*
+   * The project's self-hosted runner, labelled `nextly-hp`, takes light jobs
+   * of this repository's own pull requests. A fork's pull request must never
+   * be routed to it, and neither may the merge queue or a push to `main`: the
+   * runner can be offline, and a release must never wait on it. Each job's
+   * `runs-on` is evaluated for those events rather than read by spelling.
+   */
+  const SELF_HOSTED = "nextly-hp";
+  const routed = readdirSync(new URL("../.github/workflows/", import.meta.url))
+    .filter(file => /\.ya?ml$/.test(file))
+    .flatMap(file =>
+      Object.entries(read(`.github/workflows/${file}`).jobs ?? {})
+        .filter(([, job]) => String(job["runs-on"]).includes(SELF_HOSTED))
+        .map(([id, job]) => [`${file} ${id}`, job["runs-on"]])
+    );
+
+  /** The label a job's `runs-on` names under the given context. */
+  const labelOf = (runsOn, known) =>
+    String(runsOn).replace(/\$\{\{([\s\S]*?)\}\}/g, (_, expression) => String(evaluate(conditionTokens(expression), expression, known)));
+
+  const run = (event, head, ref = "refs/heads/dev") => ({
+    "github.event_name": event,
+    "github.repository": "nextlyhq/nextly",
+    "github.ref": ref,
+    "github.event.pull_request.head.repo.full_name": head,
+  });
+
+  it("routes at least one job, so the cases below check something", () => {
+    expect(routed.map(([name]) => name)).toEqual(expect.arrayContaining(["code-hygiene.yml gate", "code-hygiene.yml whole-repo"]));
+  });
+
+  for (const [name, runsOn] of routed) {
+    it(`${name}: only this repository's own pull requests reach the self-hosted runner`, () => {
+      expect(labelOf(runsOn, run("pull_request", "nextlyhq/nextly"))).toBe(SELF_HOSTED);
+      expect(labelOf(runsOn, run("pull_request", "stranger/nextly"))).not.toContain(SELF_HOSTED);
+      expect(labelOf(runsOn, run("pull_request_target", "stranger/nextly"))).not.toContain(SELF_HOSTED);
+      expect(labelOf(runsOn, run("merge_group", null, "refs/heads/gh-readonly-queue/main/pr-1-s1"))).not.toContain(SELF_HOSTED);
+      expect(labelOf(runsOn, run("push", null, "refs/heads/main"))).not.toContain(SELF_HOSTED);
+    });
+  }
+});
