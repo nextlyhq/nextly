@@ -152,6 +152,42 @@ describe("checking image storage", () => {
     expect(retry).not.toHaveBeenCalled();
   });
 
+  it("says the name could not be copied when the clipboard refuses, never Copied", async () => {
+    const writeText = vi
+      .fn<(text: string) => Promise<void>>()
+      .mockRejectedValue(new DOMException("Denied", "NotAllowedError"));
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    put.mockResolvedValueOnce({
+      item: {
+        check: {
+          ok: false,
+          stage: "write",
+          missing: ["BLOB_READ_WRITE_TOKEN"],
+        },
+      },
+    });
+    draw(VERCEL_BLOB);
+    fireEvent.click(
+      within(line()).getByRole("button", { name: "Check: Check image storage" })
+    );
+    const copy = await within(line()).findByRole("button", {
+      name: "Copy name: Check image storage",
+    });
+    fireEvent.click(copy);
+    expect(writeText).toHaveBeenCalledWith("BLOB_READ_WRITE_TOKEN");
+    expect(
+      await within(line()).findByRole("button", {
+        name: "Couldn't copy: Check image storage",
+      })
+    ).toBeVisible();
+    expect(
+      within(line()).queryByRole("button", { name: /^Copied/ })
+    ).toBeNull();
+  });
+
   it("names no variable for S3, whose keys each project names, and says what to check with the storage guide", async () => {
     put.mockResolvedValueOnce({
       item: { check: { ok: false, stage: "write", missing: [] } },
@@ -253,6 +289,38 @@ describe("checking image storage", () => {
     );
     expect(document.activeElement).toHaveAccessibleName(
       "Open email settings: Set up email"
+    );
+  });
+
+  it("keeps a passed check's focus and words when a skip sent before it fails", async () => {
+    let refuseSkip: (error: Error) => void = () => undefined;
+    put.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          refuseSkip = reject;
+        })
+    );
+    put.mockResolvedValueOnce({ item: { check: { ok: true } } });
+    const { rerender } = draw(VERCEL_BLOB);
+    fireEvent.click(screen.getByRole("button", { name: "Skip: Set up email" }));
+    // The skip's request is on its way first.
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith("/dashboard/setup", {
+        skip: { kind: "email", skipped: true },
+      })
+    );
+    fireEvent.click(
+      within(line()).getByRole("button", { name: "Check: Check image storage" })
+    );
+    await waitFor(() => expect(retry).toHaveBeenCalledTimes(1));
+    await act(async () =>
+      refuseSkip(Object.assign(new Error("Nope"), { status: 500 }))
+    );
+    rerender(cardOf({ ...VERCEL_BLOB, status: "done" }));
+    await waitFor(() =>
+      expect(screen.getByRole("status")).toHaveTextContent(
+        "Image storage works."
+      )
     );
   });
 

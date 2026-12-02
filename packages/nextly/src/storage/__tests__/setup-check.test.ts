@@ -157,6 +157,9 @@ describe("a check that fails", () => {
 
   it("names nothing for a plugin's own storage, whose variables it does not know", () => {
     expect(missingKeyVariables("r2-direct", {})).toEqual([]);
+    // Not a name any object has of its own: never read as a list of variables.
+    expect(missingKeyVariables("constructor", {})).toEqual([]);
+    expect(missingKeyVariables("toString", {})).toEqual([]);
   });
 });
 

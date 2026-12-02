@@ -8,6 +8,7 @@ import { inFrame } from "@admin/components/features/widgets/__tests__/in-frame";
 import { fireEvent, render, screen } from "@admin/__tests__/utils";
 
 import {
+  CardTitleCountContext,
   useCardTitleCount,
   useCardTitleCountAction,
   type TitleCountAction,
@@ -87,29 +88,30 @@ describe("a title count with an action", () => {
   });
 
   it("reports nothing new when the body passes a new function with the same words", () => {
-    const renders = vi.fn();
-    const { rerender } = render(
-      inFrame(
+    // The frame's own report, watched directly: a redundant report is a call here, which a
+    // count of the body's renders cannot see.
+    const report = vi.fn();
+    const drawn = (activate: () => void) => (
+      <CardTitleCountContext.Provider value={report}>
         <WithAction
           text="2 of 7 done"
-          action={{ words: "1 skipped", activate: () => undefined }}
-          renders={renders}
-        />,
-        "Set up your project"
-      )
+          action={{ words: "1 skipped", activate }}
+        />
+      </CardTitleCountContext.Provider>
     );
-    const settled = renders.mock.calls.length;
+    const { rerender } = render(drawn(() => undefined));
+    expect(report).toHaveBeenCalledTimes(1);
+    rerender(drawn(() => undefined));
+    expect(report).toHaveBeenCalledTimes(1);
+    // New words are a new report.
     rerender(
-      inFrame(
+      <CardTitleCountContext.Provider value={report}>
         <WithAction
           text="2 of 7 done"
-          action={{ words: "1 skipped", activate: () => undefined }}
-          renders={renders}
-        />,
-        "Set up your project"
-      )
+          action={{ words: "2 skipped", activate: () => undefined }}
+        />
+      </CardTitleCountContext.Provider>
     );
-    // One render for the rerender itself, and none set off by a report.
-    expect(renders.mock.calls.length).toBe(settled + 1);
+    expect(report).toHaveBeenCalledTimes(2);
   });
 });

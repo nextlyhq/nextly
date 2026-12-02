@@ -21,6 +21,7 @@ import type { DashboardPreferences } from "../dashboard/dashboard-preferences";
 import { conditionProbe } from "./condition-probe";
 import { provideSetupCard } from "./core-widgets/setup";
 import { boundCaller } from "./declaration/read-services";
+import { withSkips } from "./setup";
 import {
   NO,
   preferences,
@@ -94,20 +95,30 @@ export async function setupCardData(
   route: SampleRoute = { sampleRefused: false }
 ): Promise<SetupCardData> {
   const repository = preferences();
-  const { state, setup } = await readerSetup(
+  const { state, setup, answer } = await readerSetup(
     conditionProbe(caller),
     repository
   );
   const allSet = setupAllSet(drawnSetup(setup, route));
-  if (allSet && state.retiredAt === undefined) {
-    try {
-      await repository.set(caller.user.id, "setup-retired", now.toISOString());
-    } catch (error) {
-      getNextlyLogger().warn({
-        kind: "setup-retirement-unrecorded",
-        reason: error instanceof Error ? error.message : String(error),
-      });
+  if (!allSet || state.retiredAt !== undefined) {
+    return { setup, collapsed: state.collapsed, allSet };
+  }
+  try {
+    await repository.set(caller.user.id, "setup-retired", now.toISOString());
+    // A restore may have landed between the read and this record: judged again over the
+    // reader's skips as they are now, and undone when a step is open again, so the card is
+    // never left retired over a step its reader brought back.
+    const after = await readSetupState(caller.user.id, repository);
+    const current = withSkips(answer, after.skipped);
+    if (!setupAllSet(drawnSetup(current, route))) {
+      await repository.set(caller.user.id, "setup-retired", "");
+      return { setup: current, collapsed: after.collapsed, allSet: false };
     }
+  } catch (error) {
+    getNextlyLogger().warn({
+      kind: "setup-retirement-unrecorded",
+      reason: error instanceof Error ? error.message : String(error),
+    });
   }
   return { setup, collapsed: state.collapsed, allSet };
 }

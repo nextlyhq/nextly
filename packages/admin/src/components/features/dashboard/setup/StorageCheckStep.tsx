@@ -214,12 +214,17 @@ function StorageGuide({ quiet, label }: { quiet: boolean; label: string }) {
 
 /** Copies the missing variables' names, never a value: the card is never told one. */
 function CopyNames({ names, label }: { names: string[]; label: string }) {
-  const [copied, setCopied] = useState(false);
-  const words = copied
-    ? "Copied"
-    : names.length === 1
-      ? "Copy name"
-      : "Copy names";
+  // "Copied" only once the clipboard took the names; "Couldn't copy" when it refused, and the
+  // names stay in the hint to copy by hand.
+  const [copied, setCopied] = useState<"no" | "yes" | "refused">("no");
+  const words =
+    copied === "yes"
+      ? "Copied"
+      : copied === "refused"
+        ? "Couldn't copy"
+        : names.length === 1
+          ? "Copy name"
+          : "Copy names";
   return (
     <Button
       type="button"
@@ -228,9 +233,15 @@ function CopyNames({ names, label }: { names: string[]; label: string }) {
       className={STEP_GHOST_BUTTON}
       aria-label={`${words}: ${label}`}
       onClick={() => {
-        void navigator.clipboard?.writeText(names.join("\n")).then(() => {
-          setCopied(true);
-        });
+        const clipboard = navigator.clipboard as Clipboard | undefined;
+        if (clipboard === undefined) {
+          setCopied("refused");
+          return;
+        }
+        clipboard.writeText(names.join("\n")).then(
+          () => setCopied("yes"),
+          () => setCopied("refused")
+        );
       }}
     >
       <Copy className="size-3.5" aria-hidden="true" />

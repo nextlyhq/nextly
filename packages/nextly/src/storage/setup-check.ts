@@ -122,9 +122,11 @@ export function missingKeyVariables(
   type: string,
   env: Readonly<Record<string, string | undefined>>
 ): string[] {
-  return (STORAGE_KEY_VARIABLES[type] ?? []).filter(
-    name => (env[name] ?? "").trim() === ""
-  );
+  // Only the storages listed: a type such as "constructor" names nothing.
+  const names = Object.hasOwn(STORAGE_KEY_VARIABLES, type)
+    ? STORAGE_KEY_VARIABLES[type]
+    : undefined;
+  return (names ?? []).filter(name => (env[name] ?? "").trim() === "");
 }
 
 /** At most this much of a storage's own reason reaches the server log. */

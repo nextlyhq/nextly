@@ -260,6 +260,22 @@ describe('"You\'re all set", once', () => {
     expect((await setupCardData(person, now)).allSet).toBe(false);
   });
 
+  it("does not stay retired over a step restored while the load was judging it", async () => {
+    // The load reads the skip, a restore lands, then the load records "all set": the card must
+    // still show the restored step.
+    await changeSetupState("ana", { skip: { kind: "invite", skipped: true } });
+    steps.mockImplementation(async () => {
+      await new Promise(resolve => setTimeout(resolve, 5));
+      await changeSetupState("ana", {
+        skip: { kind: "invite", skipped: false },
+      });
+      return open;
+    });
+    const card = await setupCardData(person, now);
+    expect(card.allSet).toBe(false);
+    expect(await setupShownTo(person)).toBe(true);
+  });
+
   it("keeps the card retired when a step is skipped rather than restored", async () => {
     steps.mockResolvedValue(finished);
     await setupCardData(person, now);

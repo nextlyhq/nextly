@@ -97,9 +97,15 @@ export function expectChange(
   pendingChanges.set(queryClient, change);
 }
 
-/** Forgets a change that failed, so a later read moves no focus over it. */
-function forgetChange(queryClient: QueryClient): void {
-  pendingChanges.delete(queryClient);
+/**
+ * Forgets `change`, which failed, so a later read moves no focus over it. Only that change: a
+ * newer one recorded since, such as a storage check that passed meanwhile, keeps its focus and
+ * its words.
+ */
+function forgetChange(queryClient: QueryClient, change: PendingChange): void {
+  if (pendingChanges.get(queryClient) === change) {
+    pendingChanges.delete(queryClient);
+  }
 }
 
 /** The first control in `line` that is not its Skip or Restore and can take focus. */
@@ -246,8 +252,6 @@ export function useSetupState(refresh: () => void): SetupStateWrite {
       }
       refresh();
     },
-    // A skip or restore that failed shows nothing: no focus moves over it on a later read.
-    onError: () => forgetChange(queryClient),
   });
   const { mutate } = mutation;
   // One change, with what to do once it lands or fails.
@@ -262,8 +266,16 @@ export function useSetupState(refresh: () => void): SetupStateWrite {
   const dismiss = useCallback(() => mutate({ dismissed: true }), [mutate]);
   const setSkipped = useCallback(
     (kind: SkippableSetupStepKind, skipped: boolean) => {
-      expectChange(queryClient, { kind, change: skipped ? "skip" : "restore" });
-      mutate({ skip: { kind, skipped } });
+      const change: PendingChange = {
+        kind,
+        change: skipped ? "skip" : "restore",
+      };
+      expectChange(queryClient, change);
+      mutate(
+        { skip: { kind, skipped } },
+        // A skip or restore that failed shows nothing: no focus moves over it on a later read.
+        { onError: () => forgetChange(queryClient, change) }
+      );
     },
     [mutate, queryClient]
   );
