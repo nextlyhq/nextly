@@ -31,7 +31,11 @@ import {
 import { BuilderFieldSettings } from "../../BuilderFieldSettings";
 import type { BuilderField } from "../../types";
 import { FormPreview } from "../FormPreview";
-import { Outline, type OutlineCallbacks } from "../Outline";
+import {
+  Outline,
+  PreviewBesideContext,
+  type OutlineCallbacks,
+} from "../Outline";
 
 // Under the admin's own storage prefix, as the builder's fold keys are: the
 // device memory keeps interface preferences only under the admin's keys.
@@ -82,29 +86,30 @@ function renderOutline(
   const nodes = options.nodes ?? fixtureOutline(options.readOnly);
   const view = render(
     <DndContext>
-      <Outline
-        kind="collection"
-        nodes={nodes}
-        systemFields={[]}
-        errors={
-          new Map([
-            [
-              "f-cta-kind",
-              {
-                kind: "no-options" as const,
-                message:
-                  'Select/Radio field "kind" must have at least one option',
-              },
-            ],
-          ])
-        }
-        foldKey={FOLD_KEY}
-        selectedId={options.selectedId ?? null}
-        readOnly={options.readOnly ?? false}
-        callbacks={on}
-        renderPreview={() => <p>The preview</p>}
-        previewBeside={options.previewBeside ?? false}
-      />
+      <PreviewBesideContext.Provider value={options.previewBeside ?? false}>
+        <Outline
+          kind="collection"
+          nodes={nodes}
+          systemFields={[]}
+          errors={
+            new Map([
+              [
+                "f-cta-kind",
+                {
+                  kind: "no-options" as const,
+                  message:
+                    'Select/Radio field "kind" must have at least one option',
+                },
+              ],
+            ])
+          }
+          foldKey={FOLD_KEY}
+          selectedId={options.selectedId ?? null}
+          readOnly={options.readOnly ?? false}
+          callbacks={on}
+          renderPreview={() => <p>The preview</p>}
+        />
+      </PreviewBesideContext.Provider>
     </DndContext>
   );
   return { on, nodes, ...view };

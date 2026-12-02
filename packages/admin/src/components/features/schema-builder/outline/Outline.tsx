@@ -17,7 +17,9 @@
  */
 import type { FocusEvent, JSX, ReactNode, RefObject } from "react";
 import {
+  createContext,
   useCallback,
+  useContext,
   useEffect,
   useId,
   useMemo,
@@ -81,12 +83,6 @@ type Props = {
   callbacks: OutlineCallbacks;
   /** The entry form as editors see it, drawn while the preview is on. */
   renderPreview: () => ReactNode;
-  /**
-   * Whether the window has room to show the preview as a column beside the
-   * list (`PREVIEW_COLUMN_PX` wide); without it, the preview takes the list's
-   * place, with a way back.
-   */
-  previewBeside?: boolean;
 };
 
 /** The tab stop: the focused row while drawn, else the selected row, else the first. */
@@ -287,7 +283,6 @@ export function Outline({
   readOnly,
   callbacks,
   renderPreview,
-  previewBeside = false,
 }: Props): JSX.Element {
   const view = useOutlineView(nodes, callbacks, foldKey);
   const { state, rows, finding, setFolded } = view;
@@ -316,10 +311,8 @@ export function Outline({
     />
   );
 
-  const beside = view.preview && previewBeside;
-  // Where the toolbar sits decides where a sticky column starts, as for the
-  // docked drawer.
-  const toolbarInShellBar = useInTopBar();
+  const roomBeside = useContext(PreviewBesideContext);
+  const place = previewPlace(view.preview, roomBeside);
   const list = (
     <div className="min-w-0 flex-1 space-y-4 p-4">
       <SystemFieldsContainer systemFields={systemFields} />
@@ -354,7 +347,7 @@ export function Outline({
       )}
       <OutlineBody
         kind={kind}
-        preview={view.preview && !beside}
+        preview={place === "in-place"}
         renderPreview={renderPreview}
         onLeavePreview={() => view.setPreview(false)}
         empty={nodes.length === 0}
@@ -383,26 +376,62 @@ export function Outline({
   return (
     <div className="flex items-start">
       {list}
-      {beside ? (
-        <section
-          aria-label="What editors see"
-          // The board's preview shows editors' widths side by side, so the
-          // form in this narrow column keeps them rather than stacking.
-          {...ALWAYS_AT_WIDTHS}
-          className={cn(
-            "shrink-0 overflow-y-auto border-l border-border p-4",
-            toolbarInShellBar
-              ? "sticky top-0 h-[var(--editor-scrollport,calc(100vh-var(--admin-bar-height)))]"
-              : "sticky top-16 h-[calc(100vh-4rem)]"
-          )}
-          style={{ width: PREVIEW_COLUMN_PX }}
-        >
-          {renderPreview()}
-        </section>
+      {place === "beside" ? (
+        <PreviewColumn renderPreview={renderPreview} />
       ) : null}
     </div>
   );
 }
+
+/**
+ * Where the form preview is drawn: nowhere while it is off; beside the list
+ * when the window has room for both; otherwise in the list's place.
+ */
+function previewPlace(
+  on: boolean,
+  roomBeside: boolean
+): "off" | "beside" | "in-place" {
+  if (!on) return "off";
+  return roomBeside ? "beside" : "in-place";
+}
+
+/**
+ * The preview as a column beside the list, as wide as the board draws it. It
+ * sits from under the toolbar to the window's bottom edge, as the docked
+ * drawer does, scrolls on its own, and keeps the form's fields at their widths
+ * rather than stacking them in its narrow width.
+ */
+function PreviewColumn({
+  renderPreview,
+}: {
+  renderPreview: () => ReactNode;
+}): JSX.Element {
+  // Where the toolbar sits decides where a sticky column starts.
+  const toolbarInShellBar = useInTopBar();
+  return (
+    <section
+      aria-label="What editors see"
+      {...ALWAYS_AT_WIDTHS}
+      className={cn(
+        "shrink-0 overflow-y-auto border-l border-border p-4",
+        toolbarInShellBar
+          ? "sticky top-0 h-[var(--editor-scrollport,calc(100vh-var(--admin-bar-height)))]"
+          : "sticky top-16 h-[calc(100vh-4rem)]"
+      )}
+      style={{ width: PREVIEW_COLUMN_PX }}
+    >
+      {renderPreview()}
+    </section>
+  );
+}
+
+/**
+ * Whether the window has room to show the form preview as a column beside the
+ * list (`PREVIEW_COLUMN_PX` wide), as the Builder's layout measures it; without
+ * it, the preview takes the list's place, with a way back. Read by the outline
+ * wherever it is drawn, so the layout need not hand it through every level.
+ */
+export const PreviewBesideContext = createContext(false);
 
 /** The preview column's width beside the list, as the board draws it. */
 export const PREVIEW_COLUMN_PX = 360;

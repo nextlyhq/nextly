@@ -76,6 +76,7 @@ import { LazyFormPreview } from "./outline/LazyFormPreview";
 import {
   Outline,
   PREVIEW_COLUMN_PX,
+  PreviewBesideContext,
   type OutlineCallbacks,
 } from "./outline/Outline";
 import { useBuilderOutline } from "./outline/useBuilderOutline";
@@ -335,24 +336,26 @@ function BuilderWorkspace(
   };
   return (
     <div ref={workspace} className="flex flex-1 items-start">
-      <FieldListRegion
-        {...props}
-        renameCallbacks={renameCallbacksOf(
-          builder.fields,
-          {
-            savedFieldIds: props.savedFieldIds,
-            locked: props.locked,
-            namedByHooks,
-          },
-          props.onActiveChange
-        )}
-        moveContext={moveContext}
-        previewBeside={previewBeside}
-        outline={outline}
-        fieldGroups={fieldGroups}
-        fieldGroupsLoad={fieldGroupsLoad}
-        openFieldGroup={openFieldGroup}
-      />
+      {/* Whether the form preview, while on, sits beside the list. */}
+      <PreviewBesideContext.Provider value={previewBeside}>
+        <FieldListRegion
+          {...props}
+          renameCallbacks={renameCallbacksOf(
+            builder.fields,
+            {
+              savedFieldIds: props.savedFieldIds,
+              locked: props.locked,
+              namedByHooks,
+            },
+            props.onActiveChange
+          )}
+          moveContext={moveContext}
+          outline={outline}
+          fieldGroups={fieldGroups}
+          fieldGroupsLoad={fieldGroupsLoad}
+          openFieldGroup={openFieldGroup}
+        />
+      </PreviewBesideContext.Provider>
       <EditedFieldSettings
         {...props}
         namedByHooks={namedByHooks}
@@ -595,7 +598,6 @@ function FieldListRegion({
   moveContext,
   openFieldGroup,
   renameCallbacks,
-  previewBeside,
 }: Pick<
   Props,
   | "config"
@@ -610,8 +612,6 @@ function FieldListRegion({
 > & {
   /** What the move rule needs beyond the fields, for every way of moving one. */
   moveContext: MoveContext;
-  /** Whether the form preview, while on, sits beside the list (`previewFitsBeside`). */
-  previewBeside: boolean;
   /** Each row's Rename… and Change type…: whether its field offers each, and asking for it. */
   renameCallbacks: Pick<
     OutlineCallbacks,
@@ -692,7 +692,6 @@ function FieldListRegion({
           selectedId={selectedId}
           readOnly={locked}
           callbacks={callbacks}
-          previewBeside={previewBeside}
           renderPreview={() => (
             <LazyFormPreview
               kind={config.kind}
