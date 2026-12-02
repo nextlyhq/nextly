@@ -1,177 +1,113 @@
 "use client";
 
-import { closestCenter, DndContext, type DragEndEvent } from "@dnd-kit/core";
-import {
-  arrayMove,
-  SortableContext,
-  useSortable,
-  verticalListSortingStrategy,
-} from "@dnd-kit/sortable";
-import { CSS } from "@dnd-kit/utilities";
+/**
+ * The user fields page, under Builders: the fields every user account has,
+ * drawn as the shared field rows. Built-in fields and fields defined in code
+ * show read-only, saying where they are defined. A field is added through the
+ * shared picker and edited in the shared drawer; fields are reordered,
+ * turned off and deleted from their row's menu. Every change waits in the
+ * page's draft until one Save sends them all, each through its own route,
+ * and says how each went.
+ */
 import {
   Alert,
   AlertDescription,
   AlertTitle,
-  Badge,
   Button,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
   PageHeader,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-  TableSkeleton,
 } from "@nextlyhq/ui";
+import { useQueryClient } from "@tanstack/react-query";
 import { USER_FIELD_TYPE_CATALOG } from "nextly/field-catalog";
-import type React from "react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useMemo, useRef, useState, type JSX } from "react";
 
+import { UnsavedChangesGuard } from "@admin/components/features/entries/EntryForm/UnsavedChangesGuard";
 import {
-  positionInList,
-  sortableAnnouncements,
-  useSortableSensors,
-} from "@admin/components/features/entries/fields/structured/field-array-helpers";
+  DEFAULT_VALUES,
+  afterPanelEdit,
+  panelFieldToValues,
+  problemsIn,
+  userFieldName,
+  usersFieldSurface,
+  valuesToPanelField,
+  withType,
+} from "@admin/components/features/settings/UserFieldForm";
 import { UserBreadcrumbs } from "@admin/components/features/user-management/breadcrumbs";
 import {
-  AlertTriangle,
-  AlignLeft,
-  Link2,
-  Phone,
-  Calendar,
-  CheckSquare,
-  Circle,
-  Edit,
-  Eye,
-  GripVertical,
-  Hash,
-  List,
+  describeFieldTypes,
+  FieldPicker,
+  FieldSettingsPanel,
+  type FieldPickerChoice,
+  type FieldPickerConfig,
+} from "@admin/components/field-ui";
+import { FieldListRow } from "@admin/components/field-ui/field-list-row";
+import {
+  FIELD_DRAWER_OVER_LIST_QUERY,
+  FIELD_DRAWER_WIDE_QUERY,
+  FieldSettingsDrawer,
+  fieldDrawerPlacement,
+  useElementWidth,
+} from "@admin/components/field-ui/field-settings-drawer";
+import {
   Loader2,
-  Lock,
-  Mail,
   MoreHorizontal,
   Plus,
-  Puzzle,
   RefreshCw,
-  Trash2,
-  Type,
-  Users,
-  Columns,
-  type LucideIcon,
 } from "@admin/components/icons";
 import { PageContainer } from "@admin/components/layout/page-container";
 import { PageErrorFallback } from "@admin/components/shared/error-fallbacks";
-import { Pagination } from "@admin/components/shared/pagination";
 import { QueryErrorBoundary } from "@admin/components/shared/query-error-boundary";
-import { SearchBar } from "@admin/components/shared/search-bar";
 import { toast } from "@admin/components/ui";
-import { Link } from "@admin/components/ui/link";
-import { PAGINATION } from "@admin/constants/pagination";
-import { buildRoute, ROUTES } from "@admin/constants/routes";
 import {
-  useDeleteUserField,
-  useReorderUserFields,
+  userFieldKeys,
   useUserFields,
 } from "@admin/hooks/queries/useUserFields";
-import { formatDateWithAdminTimezone } from "@admin/hooks/useAdminDateFormatter";
 import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
-import { usePagination } from "@admin/hooks/usePagination";
-import { navigateTo } from "@admin/lib/navigation";
-import {
-  settingsChangesAllowed,
-  type SettingsChanges,
-} from "@admin/lib/permissions/settings-changes";
+import { useMediaQuery } from "@admin/hooks/useMediaQuery";
+import { getErrorMessage } from "@admin/lib/errors/error-types";
+import { settingsChangesAllowed } from "@admin/lib/permissions/settings-changes";
 import { cn } from "@admin/lib/utils";
-import type {
-  UserFieldDefinitionRecord,
-  UserFieldType,
+import {
+  createField,
+  deleteField,
+  reorderFields,
+  updateField,
+  type UserFieldDefinitionRecord,
 } from "@admin/services/userFieldsApi";
 
+import { userFieldRowBadges } from "./user-field-rows";
+import {
+  addField,
+  changesOf,
+  draftFromSaved,
+  editField,
+  moveField,
+  removeField,
+  saveChanges,
+  type DraftUserField,
+  type UserFieldsDraft,
+  type UserFieldsOutcome,
+} from "./user-fields-draft";
 import { UserFieldsGuard } from "./user-fields-guard";
 
-// ============================================================
-// Field Type Badge Config
-// ============================================================
-
-/**
- * Each built-in user field type's badge colour and icon. Its name is not kept
- * here: it is the catalog's (`USER_FIELD_TYPE_CATALOG`), the one the user-field
- * picker shows, so a type has one name on both screens.
- */
-const FIELD_TYPE_CONFIG: Record<
-  UserFieldType,
-  {
-    variant: "default" | "primary" | "success";
-    icon: LucideIcon;
-  }
-> = {
-  text: { variant: "default", icon: Type },
-  textarea: { variant: "default", icon: AlignLeft },
-  number: { variant: "primary", icon: Hash },
-  email: { variant: "primary", icon: Mail },
-  url: { variant: "primary", icon: Link2 },
-  phone: { variant: "primary", icon: Phone },
-  select: { variant: "success", icon: List },
-  radio: { variant: "success", icon: Circle },
-  checkbox: { variant: "default", icon: CheckSquare },
-  date: { variant: "default", icon: Calendar },
-};
-
-/** Each built-in user field type's name, as the user-field picker shows it. */
+/** Each type's plain name, from the catalog the picker offers. */
 const USER_FIELD_TYPE_NAMES: ReadonlyMap<string, string> = new Map(
   USER_FIELD_TYPE_CATALOG.map(entry => [entry.type, entry.label])
 );
 
-/** Presentation for a plugin-contributed type the built-in map does not cover. */
-const PLUGIN_FIELD_TYPE_CONFIG = {
-  label: "Custom",
-  variant: "default" as const,
-  icon: Puzzle,
-};
+const typeNameOf = (type: string) => USER_FIELD_TYPE_NAMES.get(type) ?? type;
 
-/**
- * The badge name, colour and icon for a field type, falling back to a generic
- * "Custom" presentation for plugin-contributed types outside the built-in
- * scalar set.
- */
-export function fieldTypeConfig(type: string): {
-  label: string;
-  variant: "default" | "primary" | "success";
-  icon: LucideIcon;
-} {
-  const builtIn = (
-    FIELD_TYPE_CONFIG as Record<
-      string,
-      (typeof FIELD_TYPE_CONFIG)[UserFieldType] | undefined
-    >
-  )[type];
-  if (builtIn === undefined) return PLUGIN_FIELD_TYPE_CONFIG;
-  return { ...builtIn, label: USER_FIELD_TYPE_NAMES.get(type) ?? type };
-}
-
-// ============================================================
-// Static User Fields (built-in, read-only)
-// ============================================================
-
-interface StaticField {
+/** The fields every user account has, built in: shown, never changed here. */
+const BUILT_IN_USER_FIELDS: readonly {
   name: string;
   label: string;
-  type: UserFieldType;
+  type: string;
   required: boolean;
-}
-
-const STATIC_USER_FIELDS: StaticField[] = [
+}[] = [
   { name: "id", label: "ID", type: "text", required: true },
   { name: "email", label: "Email", type: "email", required: true },
   { name: "name", label: "Name", type: "text", required: false },
@@ -187,743 +123,539 @@ const STATIC_USER_FIELDS: StaticField[] = [
   { name: "updatedAt", label: "Updated At", type: "date", required: false },
 ];
 
-// ============================================================
-// Helper: Format Date
-// ============================================================
+/** The routes the one save sends its changes through. */
+const ROUTES_OF_THE_SAVE = {
+  createField,
+  updateField,
+  deleteField,
+  reorderFields,
+};
 
-function formatDate(dateValue?: string): string {
-  return formatDateWithAdminTimezone(
-    dateValue,
-    {
-      year: "numeric",
-      month: "short",
-      day: "numeric",
-    },
-    "N/A"
-  );
+/** What the picker is open for: a new field at a place, or a new type. */
+type Picking = { kind: "add"; index: number } | { kind: "retype"; key: string };
+
+/** What blocked a save: a field whose values the server would refuse. */
+interface Refused {
+  key: string;
+  label: string;
+  problems: string[];
 }
 
-// ============================================================
-// Delete Dialog Component
-// ============================================================
-
-function FieldDeleteDialog({
-  open,
-  onOpenChange,
+function RowMenu({
   field,
-  onConfirm,
-  isLoading,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  field: { id: string; name: string; label: string } | null;
-  onConfirm: () => void;
-  isLoading: boolean;
-}) {
-  if (!field) return null;
-
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent
-        className="sm:max-w-md"
-        aria-describedby="delete-field-description"
-        role="alertdialog"
-      >
-        <DialogHeader>
-          <DialogTitle>Delete User Field?</DialogTitle>
-          <DialogDescription id="delete-field-description">
-            Are you sure you want to delete the field{" "}
-            <strong>{field.label}</strong> (<code>{field.name}</code>)? This
-            action cannot be undone.
-          </DialogDescription>
-        </DialogHeader>
-        <DialogFooter>
-          <Button
-            variant="outline"
-            onClick={() => onOpenChange(false)}
-            disabled={isLoading}
-          >
-            Cancel
-          </Button>
-          <Button
-            variant="destructive"
-            onClick={onConfirm}
-            disabled={isLoading}
-          >
-            {isLoading ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" />
-                Deleting...
-              </>
-            ) : (
-              "Delete"
-            )}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-// ============================================================
-// Static Field Row Component (read-only, non-draggable)
-// ============================================================
-
-function StaticFieldRow({ field }: { field: StaticField }) {
-  const typeConfig = fieldTypeConfig(field.type);
-  const TypeIcon = typeConfig.icon;
-
-  return (
-    <TableRow>
-      {/* Lock icon + Name */}
-      <TableCell className="whitespace-nowrap text-base">
-        <div className="flex items-center gap-2">
-          <span
-            className="text-muted-foreground shrink-0"
-            title="Built-in field (read-only)"
-          >
-            <Lock className="h-4 w-4" />
-          </span>
-          <code className="rounded-sm bg-muted px-1.5 py-0.5 font-mono text-sm">
-            {field.name}
-          </code>
-        </div>
-      </TableCell>
-
-      {/* Label */}
-      <TableCell className="whitespace-nowrap text-sm text-muted-foreground">
-        {field.label}
-      </TableCell>
-
-      {/* Type */}
-      <TableCell className="whitespace-nowrap text-base">
-        <Badge variant={typeConfig.variant} className="gap-1 shadow-none">
-          <TypeIcon className="h-3 w-3" />
-          {typeConfig.label}
-        </Badge>
-      </TableCell>
-
-      {/* Required */}
-      <TableCell className="whitespace-nowrap text-sm text-muted-foreground">
-        {field.required ? "Yes" : "No"}
-      </TableCell>
-
-      {/* Source */}
-      <TableCell className="whitespace-nowrap text-base">
-        <Badge variant="default" className="shadow-none">
-          Built-in
-        </Badge>
-      </TableCell>
-
-      {/* Status */}
-      <TableCell className="whitespace-nowrap text-base">
-        <Badge variant="success" className="shadow-none">
-          Active
-        </Badge>
-      </TableCell>
-
-      {/* Created */}
-      <TableCell className="whitespace-nowrap text-sm text-muted-foreground hidden lg:table-cell">
-        —
-      </TableCell>
-
-      {/* Actions */}
-      <TableCell className="whitespace-nowrap text-sm text-muted-foreground">
-        —
-      </TableCell>
-    </TableRow>
-  );
-}
-
-// ============================================================
-// Sortable Row Component
-// ============================================================
-
-function SortableFieldRow({
-  field,
+  index,
+  count,
+  may,
   onEdit,
-  onView,
+  onMove,
+  onToggle,
   onDelete,
-  changes,
 }: {
-  field: UserFieldDefinitionRecord;
-  onEdit: (field: UserFieldDefinitionRecord) => void;
-  onView: (field: UserFieldDefinitionRecord) => void;
-  onDelete: (field: UserFieldDefinitionRecord) => void;
-  /** The settings changes the reader may make; without one, its control is not offered. */
-  changes: SettingsChanges;
-}) {
-  // Reordering and editing a field are offered only to a reader holding
-  // update, and deleting one only to a reader holding delete. Every reader may
-  // open a field to see it: one that may not change it, like anyone opening a
-  // code-defined field, gets View, and the form shows it read-only.
-  const {
-    attributes,
-    listeners,
-    setNodeRef,
-    transform,
-    transition,
-    isDragging,
-  } = useSortable({ id: field.id, disabled: !changes.update });
+  field: DraftUserField;
+  index: number;
+  count: number;
+  may: { update: boolean; delete: boolean };
+  onEdit: () => void;
+  onMove: (to: number) => void;
+  onToggle: () => void;
+  onDelete: () => void;
+}): JSX.Element {
+  const label = field.values.label || field.values.name;
+  const own = field.source === "ui";
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          aria-label={`Actions for ${label}`}
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" aria-label={`Actions for ${label}`}>
+        <DropdownMenuItem onSelect={onEdit}>
+          {own && may.update ? "Edit settings" : "View settings"}
+        </DropdownMenuItem>
+        {may.update && (
+          <>
+            <DropdownMenuItem
+              disabled={index === 0}
+              onSelect={() => onMove(index - 1)}
+            >
+              Move up
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              disabled={index === count - 1}
+              onSelect={() => onMove(index + 1)}
+            >
+              Move down
+            </DropdownMenuItem>
+          </>
+        )}
+        {/* A field defined in code changes only in code. */}
+        {own && may.update && (
+          <DropdownMenuItem onSelect={onToggle}>
+            {field.values.isActive ? "Turn off" : "Turn on"}
+          </DropdownMenuItem>
+        )}
+        {own && may.delete && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem className="text-destructive" onSelect={onDelete}>
+              Delete
+            </DropdownMenuItem>
+          </>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
 
-  const style = {
-    transform: CSS.Transform.toString(transform),
-    transition,
+function UserFieldsList({
+  saved,
+}: {
+  saved: readonly UserFieldDefinitionRecord[];
+}): JSX.Element {
+  const queryClient = useQueryClient();
+  const { hasPermission } = useCurrentUserPermissions();
+  const may = settingsChangesAllowed(hasPermission);
+
+  // The draft, and the saved fields it was last compared with. New saved
+  // fields are taken up while nothing is pending, or right after a save that
+  // did everything, so the draft never drifts from what the server holds.
+  const [draft, setDraft] = useState<UserFieldsDraft>(() =>
+    draftFromSaved(saved)
+  );
+  const [baseline, setBaseline] = useState(saved);
+  const [retake, setRetake] = useState(false);
+  if (saved !== baseline) {
+    if (retake || changesOf(draft, baseline).length === 0) {
+      setDraft(draftFromSaved(saved));
+    }
+    setBaseline(saved);
+    setRetake(false);
+  }
+  const changes = useMemo(() => changesOf(draft, baseline), [draft, baseline]);
+  const dirty = changes.length > 0;
+
+  const [selected, setSelected] = useState<string | null>(null);
+  const [picking, setPicking] = useState<Picking | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [refused, setRefused] = useState<Refused | null>(null);
+  const [failures, setFailures] = useState<UserFieldsOutcome[]>([]);
+  const [schemaChanged, setSchemaChanged] = useState(false);
+
+  const workspace = useRef<HTMLDivElement>(null);
+  const placement = fieldDrawerPlacement(
+    useMediaQuery(FIELD_DRAWER_WIDE_QUERY),
+    useMediaQuery(FIELD_DRAWER_OVER_LIST_QUERY),
+    useElementWidth(workspace)
+  );
+
+  const pickerConfig = useMemo<FieldPickerConfig>(
+    () => ({
+      surface: "users",
+      types: describeFieldTypes(USER_FIELD_TYPE_CATALOG),
+      deriveName: userFieldName,
+    }),
+    []
+  );
+
+  const change = (next: UserFieldsDraft) => {
+    setDraft(next);
+    setRefused(null);
   };
 
-  const typeConfig = fieldTypeConfig(field.type);
-  const TypeIcon = typeConfig.icon;
-  const isCode = field.source === "code";
-  const viewOnly = isCode || !changes.update;
-  const open = () => (viewOnly ? onView(field) : onEdit(field));
+  const pick = (choice: FieldPickerChoice) => {
+    if (picking?.kind === "retype") {
+      const field = draft.find(item => item.key === picking.key);
+      if (field)
+        change(editField(draft, field.key, withType(field.values, choice)));
+    } else if (picking?.kind === "add") {
+      const added = addField(
+        draft,
+        withType(DEFAULT_VALUES, choice),
+        picking.index
+      );
+      change(added.draft);
+      setSelected(added.key);
+    }
+    setPicking(null);
+  };
+
+  const save = async () => {
+    // Checked as the server checks them, before anything is sent: a field it
+    // would refuse is opened, with what is wrong, and nothing is saved.
+    for (const item of changes) {
+      if (item.kind !== "create" && item.kind !== "update") continue;
+      const key = item.kind === "create" ? item.key : item.id;
+      const field = draft.find(entry => entry.key === key);
+      if (!field) continue;
+      const { problems } = problemsIn(
+        item.kind === "create" ? "create" : "edit",
+        field.values
+      );
+      if (problems.length > 0) {
+        setRefused({ key, label: item.label, problems });
+        setSelected(key);
+        return;
+      }
+    }
+    setSaving(true);
+    const result = await saveChanges(draft, changes, ROUTES_OF_THE_SAVE);
+    setDraft(result.draft);
+    const failed = result.outcomes.filter(outcome => !outcome.ok);
+    setFailures(failed);
+    if (
+      result.outcomes.some(
+        outcome =>
+          outcome.ok &&
+          (outcome.change.kind === "create" || outcome.change.kind === "delete")
+      )
+    ) {
+      setSchemaChanged(true);
+    }
+    // Everything done: the saved fields the server now holds become the
+    // draft. Anything failed stays pending against them.
+    setRetake(failed.length === 0);
+    // Taken up afresh, the draft knows a field just created by its new id, so
+    // its drawer, if open, follows it there. Otherwise the draft is kept, and
+    // with it the key the drawer is open on.
+    const created = result.draft.find(field => field.key === selected);
+    if (failed.length === 0 && created?.id !== undefined) {
+      setSelected(created.id);
+    }
+    await queryClient.invalidateQueries({ queryKey: userFieldKeys.all() });
+    setSaving(false);
+    if (failed.length === 0) {
+      toast.success(
+        result.outcomes.length === 1
+          ? "1 change saved"
+          : `${result.outcomes.length} changes saved`
+      );
+    } else {
+      toast.error(
+        `${failed.length} of ${result.outcomes.length} changes could not be saved`
+      );
+    }
+  };
+
+  const discard = () => {
+    change(draftFromSaved(baseline));
+    setFailures([]);
+    setSelected(null);
+  };
+
+  const open = draft.find(field => field.key === selected) ?? null;
+  const panelField = open ? valuesToPanelField(open.values) : null;
+  const openReadOnly =
+    open !== null &&
+    (open.source === "code" ||
+      (open.id === undefined ? !may.create : !may.update));
 
   return (
-    <TableRow
-      ref={setNodeRef}
-      style={style}
-      className={cn(
-        "hover-unified-table-row cursor-pointer",
-        isDragging && "bg-muted opacity-80"
-      )}
-      onClick={open}
+    <UnsavedChangesGuard
+      isDirty={dirty || saving}
+      busy={saving}
+      onDiscard={discard}
     >
-      {/* Drag handle + Name */}
-      <TableCell className="whitespace-nowrap text-base">
-        <div className="flex items-center gap-2">
-          {changes.update && (
-            <span
-              className="shrink-0 cursor-grab touch-none text-muted-foreground hover:text-foreground"
-              {...attributes}
-              {...listeners}
-              tabIndex={0}
-              aria-label={`Drag to reorder ${field.label}`}
-              onClick={e => e.stopPropagation()}
+      <div className="space-y-4">
+        {schemaChanged && (
+          <Alert>
+            <RefreshCw className="h-4 w-4" />
+            <AlertTitle>Schema change detected</AlertTitle>
+            <AlertDescription className="flex items-center justify-between">
+              <span>
+                Restart the server (
+                <code className="rounded-sm bg-muted px-1 py-0.5 text-xs">
+                  next dev
+                </code>
+                ) for new fields to take effect in the database.
+              </span>
+              <Button
+                variant="ghost"
+                size="md"
+                onClick={() => setSchemaChanged(false)}
+              >
+                Dismiss
+              </Button>
+            </AlertDescription>
+          </Alert>
+        )}
+
+        <div className="flex flex-wrap items-center gap-2">
+          <p role="status" className="text-sm text-muted-foreground">
+            {dirty
+              ? `${changes.length} unsaved ${changes.length === 1 ? "change" : "changes"}`
+              : "No unsaved changes"}
+          </p>
+          <div className="ml-auto flex items-center gap-2">
+            {may.create && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setPicking({ kind: "add", index: draft.length })}
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                Add field
+              </Button>
+            )}
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={!dirty || saving}
+              onClick={discard}
             >
-              <GripVertical className="h-4 w-4" />
-            </span>
-          )}
-          <code
-            className="text-sm bg-muted px-1.5 py-0.5 rounded-sm font-mono cursor-pointer hover-unified transition-colors"
-            onClick={e => {
-              e.stopPropagation();
-              open();
-            }}
-            role="button"
-            tabIndex={0}
-            onKeyDown={e => {
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault();
-                open();
-              }
-            }}
-          >
-            {field.name}
-          </code>
-        </div>
-      </TableCell>
-
-      {/* Label */}
-      <TableCell className="whitespace-nowrap text-sm">{field.label}</TableCell>
-
-      {/* Type */}
-      <TableCell className="whitespace-nowrap text-sm">
-        <Badge variant={typeConfig.variant} className="gap-1 shadow-none">
-          <TypeIcon className="h-3 w-3" />
-          {typeConfig.label}
-        </Badge>
-      </TableCell>
-
-      {/* Required */}
-      <TableCell className="whitespace-nowrap text-sm text-muted-foreground">
-        {field.required ? "Yes" : "No"}
-      </TableCell>
-
-      {/* Source */}
-      <TableCell className="whitespace-nowrap text-sm">
-        {isCode ? (
-          <Badge variant="default" className="shadow-none">
-            Code
-          </Badge>
-        ) : (
-          <Badge variant="primary" className="shadow-none">
-            Custom
-          </Badge>
-        )}
-      </TableCell>
-
-      {/* Status */}
-      <TableCell className="whitespace-nowrap text-sm">
-        {field.isActive ? (
-          <Badge variant="success" className="shadow-none">
-            Active
-          </Badge>
-        ) : (
-          <Badge variant="warning" className="shadow-none">
-            Inactive
-          </Badge>
-        )}
-      </TableCell>
-
-      {/* Created */}
-      <TableCell className="whitespace-nowrap text-sm text-muted-foreground hidden lg:table-cell">
-        {formatDate(field.createdAt)}
-      </TableCell>
-
-      {/* Actions */}
-      <TableCell
-        className="whitespace-nowrap text-sm"
-        onClick={e => e.stopPropagation()}
-      >
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon-sm">
-              <MoreHorizontal className="h-4 w-4" />
-              <span className="sr-only">Open menu</span>
+              Discard all
             </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-48">
-            {viewOnly ? (
-              <DropdownMenuItem onClick={() => onView(field)}>
-                <Eye className="h-4 w-4" />
-                View
-              </DropdownMenuItem>
-            ) : (
-              <DropdownMenuItem onClick={() => onEdit(field)}>
-                <Edit className="h-4 w-4" />
-                Edit
-              </DropdownMenuItem>
+            <Button
+              size="sm"
+              disabled={!dirty || saving}
+              onClick={() => void save()}
+            >
+              {saving ? (
+                <>
+                  <Loader2
+                    className="h-4 w-4 animate-spin"
+                    aria-hidden="true"
+                  />
+                  Saving…
+                </>
+              ) : (
+                "Save"
+              )}
+            </Button>
+          </div>
+        </div>
+
+        {refused && (
+          <Alert variant="destructive">
+            <AlertTitle>{`${refused.label} cannot be saved yet`}</AlertTitle>
+            <AlertDescription>
+              <ul className="list-disc pl-4">
+                {refused.problems.map(problem => (
+                  <li key={problem}>{problem}</li>
+                ))}
+              </ul>
+            </AlertDescription>
+          </Alert>
+        )}
+        {failures.length > 0 && (
+          <Alert variant="destructive">
+            <AlertTitle>Some changes were not saved</AlertTitle>
+            <AlertDescription>
+              <ul className="list-disc pl-4">
+                {failures.map(outcome => (
+                  <li key={`${outcome.change.kind}:${outcome.change.label}`}>
+                    {`${outcome.change.label}: ${getErrorMessage(outcome.error)}`}
+                  </li>
+                ))}
+              </ul>
+              They are still waiting to be saved.
+            </AlertDescription>
+          </Alert>
+        )}
+
+        <div ref={workspace} className="flex min-w-0 items-start">
+          <div className="min-w-0 flex-1">
+            <div role="list" aria-label="User fields" className="-mx-2">
+              {BUILT_IN_USER_FIELDS.map(field => (
+                <div role="listitem" key={field.name}>
+                  <FieldListRow
+                    data-testid={`user-field-row-${field.name}`}
+                    type={field.type}
+                    label={field.label}
+                    typeName={typeNameOf(field.type)}
+                    name={field.name}
+                    badges={userFieldRowBadges({
+                      origin: "built-in",
+                      required: field.required,
+                      isActive: true,
+                    })}
+                  />
+                </div>
+              ))}
+              {draft.map((field, index) => (
+                <div role="listitem" key={field.key}>
+                  <FieldListRow
+                    data-testid={`user-field-row-${field.values.name}`}
+                    type={field.values.type}
+                    label={field.values.label || field.values.name}
+                    typeName={typeNameOf(field.values.type)}
+                    name={field.values.name}
+                    selected={field.key === selected}
+                    badges={userFieldRowBadges({
+                      origin: field.source,
+                      required: field.values.required,
+                      isActive: field.values.isActive,
+                    })}
+                    // The row's text opens its settings in the drawer.
+                    renderItem={(content, itemClassName) => (
+                      <button
+                        type="button"
+                        aria-pressed={field.key === selected}
+                        onClick={() => setSelected(field.key)}
+                        className={cn(
+                          itemClassName,
+                          "text-left hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring"
+                        )}
+                      >
+                        {content}
+                      </button>
+                    )}
+                    trailing={
+                      <RowMenu
+                        field={field}
+                        index={index}
+                        count={draft.length}
+                        may={may}
+                        onEdit={() => setSelected(field.key)}
+                        onMove={to => change(moveField(draft, field.key, to))}
+                        onToggle={() =>
+                          change(
+                            editField(draft, field.key, {
+                              ...field.values,
+                              isActive: !field.values.isActive,
+                            })
+                          )
+                        }
+                        onDelete={() => {
+                          change(removeField(draft, field.key));
+                          if (selected === field.key) setSelected(null);
+                        }}
+                      />
+                    }
+                  />
+                </div>
+              ))}
+            </div>
+            {draft.length === 0 && (
+              <p className="mt-4 text-sm text-muted-foreground">
+                No fields of your own yet. Add one to give every user account
+                more to fill in.
+              </p>
             )}
-            {!isCode && changes.delete && (
-              <>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  onClick={() => onDelete(field)}
-                  className="text-destructive focus:text-destructive"
-                >
-                  <Trash2 className="h-4 w-4" />
-                  Delete
-                </DropdownMenuItem>
-              </>
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </TableCell>
-    </TableRow>
+          </div>
+
+          {open && panelField && (
+            <FieldSettingsDrawer
+              placement={placement}
+              fieldTitle={open.values.label || open.values.name}
+              onClose={() => setSelected(null)}
+              footerNote="Changes wait here until you save the page."
+              notice={
+                open.source === "code" ? (
+                  <p className="border-b border-border px-4 py-3 text-xs text-muted-foreground">
+                    Defined in code. Change it in your project&apos;s
+                    configuration.
+                  </p>
+                ) : undefined
+              }
+            >
+              <FieldSettingsPanel
+                // Each field starts its own tab and lists afresh.
+                key={open.key}
+                surface={usersFieldSurface(open.id !== undefined)}
+                field={panelField}
+                ancestors={[]}
+                siblings={[]}
+                saved={open.id !== undefined}
+                readOnly={openReadOnly}
+                onChange={next =>
+                  change(
+                    editField(
+                      draft,
+                      open.key,
+                      panelFieldToValues(
+                        afterPanelEdit(panelField, next),
+                        open.values
+                      )
+                    )
+                  )
+                }
+                // A phone's sheet closes by its back control instead.
+                onClose={
+                  placement === "sheet" ? undefined : () => setSelected(null)
+                }
+                // Before the field is saved its type is still a choice to remake.
+                actions={
+                  open.id === undefined &&
+                  !openReadOnly && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() =>
+                        setPicking({ kind: "retype", key: open.key })
+                      }
+                    >
+                      Change type…
+                    </Button>
+                  )
+                }
+              />
+            </FieldSettingsDrawer>
+          )}
+        </div>
+
+        <FieldPicker
+          open={picking !== null}
+          config={pickerConfig}
+          title={
+            picking?.kind === "retype" ? "Change the field's type" : undefined
+          }
+          initialLabel={
+            picking?.kind === "retype"
+              ? draft.find(field => field.key === picking.key)?.values.label
+              : undefined
+          }
+          offerAddAnother={false}
+          onCancel={() => setPicking(null)}
+          onAdd={choice => pick(choice)}
+        />
+      </div>
+    </UnsavedChangesGuard>
   );
 }
 
-// ============================================================
-// User Fields Table Component
-// ============================================================
-
-function UserFieldsTable() {
-  // The settings changes this reader may make, each offered only to a reader
-  // holding the permission it asks.
-  const { hasPermission } = useCurrentUserPermissions();
-  const changes = settingsChangesAllowed(hasPermission);
-
-  // Pagination state
-  const { page, pageSize, setPage, setPageSize, resetPage } = usePagination();
-
-  // Search state
-  const [search, setSearch] = useState("");
-
-  // Delete dialog state
-  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
-  const [fieldToDelete, setFieldToDelete] = useState<{
-    id: string;
-    name: string;
-    label: string;
-  } | null>(null);
-
-  // Restart banner state
-  const [showRestartBanner, setShowRestartBanner] = useState(false);
-
-  // Local reorder state (optimistic updates)
-  const [localFields, setLocalFields] = useState<
-    UserFieldDefinitionRecord[] | null
-  >(null);
-
-  // Pointer AND keyboard, from the hook every sortable surface shares. The
-  // pointer-only pair this replaced left the table unreachable from the
-  // keyboard.
-  const sensors = useSortableSensors();
-
-  // Fetch fields
-  const { data, isLoading, isError, error } = useUserFields();
-
-  // Sync local fields with server data
-  useEffect(() => {
-    if (data?.fields) {
-      setLocalFields(data.fields);
-    }
-  }, [data]);
-
-  // Delete mutation
-  const { mutate: doDelete, isPending: isDeleting } = useDeleteUserField();
-
-  // Reorder mutation
-  const { mutate: doReorder } = useReorderUserFields();
-
-  // Client-side search filtering (static fields)
-  const filteredStaticFields = useMemo(() => {
-    if (!search.trim()) return STATIC_USER_FIELDS;
-    const q = search.toLowerCase();
-    return STATIC_USER_FIELDS.filter(
-      f =>
-        f.name.toLowerCase().includes(q) ||
-        f.label.toLowerCase().includes(q) ||
-        f.type.toLowerCase().includes(q)
-    );
-  }, [search]);
-
-  // Client-side search filtering (custom fields)
-  const filteredFields = useMemo(() => {
-    const fields = localFields || [];
-    if (!search.trim()) return fields;
-    const q = search.toLowerCase();
-    return fields.filter(
-      f =>
-        f.name.toLowerCase().includes(q) ||
-        f.label.toLowerCase().includes(q) ||
-        f.type.toLowerCase().includes(q)
-    );
-  }, [localFields, search]);
-
-  // Client-side pagination
-  const totalItems = filteredFields.length;
-  const totalPages = Math.ceil(totalItems / pageSize);
-  const paginatedFields = useMemo(() => {
-    const start = page * pageSize;
-    return filteredFields.slice(start, start + pageSize);
-  }, [filteredFields, page, pageSize]);
-
-  // Said about the FIELD, and placed within the PAGE the reader is looking
-  // at -- the same list the sortable context holds -- rather than within every
-  // field the install has, most of which are not on screen.
-  const pageIds = paginatedFields.map(f => f.id);
-  const announcements = sortableAnnouncements({
-    describe: ({ id }) => paginatedFields.find(f => f.id === id)?.label,
-    place: ({ id }) => positionInList(pageIds, id),
-  });
-
-  // Reset page when search changes
-  useEffect(() => {
-    resetPage();
-  }, [search, resetPage]);
-
-  // Action handlers
-  const handleEdit = useCallback((field: UserFieldDefinitionRecord) => {
-    navigateTo(buildRoute(ROUTES.USERS_FIELDS_EDIT, { id: field.id }));
-  }, []);
-
-  const handleView = useCallback((field: UserFieldDefinitionRecord) => {
-    // The edit page, which shows the field read-only to a reader who may not
-    // change it (anyone, for a code-defined field)
-    navigateTo(buildRoute(ROUTES.USERS_FIELDS_EDIT, { id: field.id }));
-  }, []);
-
-  const handleDelete = useCallback((field: UserFieldDefinitionRecord) => {
-    setFieldToDelete({ id: field.id, name: field.name, label: field.label });
-    setDeleteDialogOpen(true);
-  }, []);
-
-  const handleConfirmDelete = useCallback(() => {
-    if (!fieldToDelete) return;
-    doDelete(fieldToDelete.id, {
-      onSuccess: () => {
-        toast.success("Field deleted", {
-          description: `${fieldToDelete.label} has been deleted.`,
-        });
-        setDeleteDialogOpen(false);
-        setFieldToDelete(null);
-        setShowRestartBanner(true);
-      },
-      onError: (err: Error) => {
-        toast.error("Delete failed", {
-          description: err.message || "Failed to delete the field.",
-        });
-      },
-    });
-  }, [fieldToDelete, doDelete]);
-
-  const handleDragEnd = useCallback(
-    (event: DragEndEvent) => {
-      const { active, over } = event;
-      if (!over || active.id === over.id) return;
-
-      const fields = localFields || [];
-      const oldIndex = fields.findIndex(f => f.id === active.id);
-      const newIndex = fields.findIndex(f => f.id === over.id);
-      if (oldIndex === -1 || newIndex === -1 || oldIndex === newIndex) return;
-
-      // Optimistic reorder
-      const reordered = arrayMove(fields, oldIndex, newIndex);
-      setLocalFields(reordered);
-
-      // Send reorder to API
-      doReorder(
-        reordered.map(f => f.id),
-        {
-          onError: () => {
-            // Revert optimistic update on failure
-            if (data?.fields) {
-              setLocalFields(data.fields);
-            }
-            toast.error("Reorder failed", {
-              description: "Failed to update field order. Please try again.",
-            });
-          },
-        }
-      );
-    },
-    [localFields, doReorder, data]
-  );
-
-  // Error state
-  if (isError) {
-    return (
-      <div className="space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          <div className="flex-1 max-w-md w-full">
-            <SearchBar
-              value={search}
-              onChange={setSearch}
-              placeholder="Search fields by name or label..."
-              isLoading={false}
-            />
-          </div>
-        </div>
-        <Alert variant="destructive">
-          <AlertTriangle className="h-4 w-4" />
-          <AlertTitle>Error</AlertTitle>
-          <AlertDescription>
-            {error instanceof Error
-              ? error.message
-              : "Failed to load user fields. Please try again."}
-          </AlertDescription>
-        </Alert>
-      </div>
-    );
-  }
-
-  // Loading state (initial load only)
-  if (isLoading && !data) {
-    return (
-      <div className="space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          <div className="flex-1 max-w-md w-full">
-            <SearchBar
-              value={search}
-              onChange={setSearch}
-              placeholder="Search fields by name or label..."
-              isLoading={true}
-            />
-          </div>
-        </div>
-        <TableSkeleton columns={8} />
-      </div>
-    );
-  }
-
+function UserFieldsPageContent(): JSX.Element {
+  const { data, isLoading, error } = useUserFields();
   return (
-    <div className="space-y-4">
-      {/* Restart banner */}
-      {showRestartBanner && (
-        <Alert>
-          <RefreshCw className="h-4 w-4" />
-          <AlertTitle>Schema change detected</AlertTitle>
-          <AlertDescription className="flex items-center justify-between">
-            <span>
-              Restart the server (
-              <code className="text-xs bg-muted px-1 py-0.5 rounded-sm">
-                next dev
-              </code>
-              ) for new fields to take effect in the database.
-            </span>
-            <Button
-              variant="ghost"
-              size="md"
-              onClick={() => setShowRestartBanner(false)}
-            >
-              Dismiss
-            </Button>
-          </AlertDescription>
-        </Alert>
-      )}
-
-      {/* Toolbar: Search + Action button */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div className="flex flex-col sm:flex-row items-start sm:items-center gap-2 w-full sm:w-auto">
-          <div className="flex-1 max-w-md w-full">
-            <SearchBar
-              value={search}
-              onChange={setSearch}
-              placeholder="Search fields by name or label..."
-              isLoading={isLoading}
-            />
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <Button variant="outline" size="md" className="bg-background">
-            <Columns className="h-4 w-4" />
-            Columns
-          </Button>
-        </div>
+    <div className="space-y-6">
+      {/* Drawn into the admin's top bar where there is one, leaving this
+          box empty. */}
+      <div className="empty:hidden">
+        <UserBreadcrumbs currentPage="fields" />
       </div>
-
-      {/* Table with DnD */}
-      {filteredStaticFields.length === 0 && paginatedFields.length === 0 ? (
-        <div className="border rounded-md p-12 text-center">
-          <div className="flex h-14 w-14 items-center justify-center rounded-md bg-muted mx-auto mb-4">
-            <Users className="h-7 w-7 text-muted-foreground" />
-          </div>
-          <h3 className="text-base font-medium mb-1">
-            No fields match your search
-          </h3>
-          <p className="text-sm text-muted-foreground mb-5 max-w-sm mx-auto">
-            Try a different search term or clear the filter.
-          </p>
-        </div>
-      ) : (
-        <div className="table-wrapper rounded-md  border border-border bg-card overflow-hidden">
-          <DndContext
-            sensors={sensors}
-            collisionDetection={closestCenter}
-            onDragEnd={handleDragEnd}
-            accessibility={{ announcements }}
-          >
-            <Table aria-label="User fields table" className="min-w-max">
-              <TableHeader className="bg-[var(--nx-table-header-bg)]">
-                <TableRow>
-                  <TableHead className="w-50">Name</TableHead>
-                  <TableHead>Label</TableHead>
-                  <TableHead>Type</TableHead>
-                  <TableHead>Required</TableHead>
-                  <TableHead>Source</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead className="hidden lg:table-cell">
-                    Created
-                  </TableHead>
-                  <TableHead className="w-25">Actions</TableHead>
-                </TableRow>
-              </TableHeader>
-              {/* Static fields (read-only, non-draggable) */}
-              {filteredStaticFields.length > 0 && (
-                <TableBody>
-                  {filteredStaticFields.map(field => (
-                    <StaticFieldRow key={field.name} field={field} />
-                  ))}
-                </TableBody>
-              )}
-              {/* Custom fields (draggable) */}
-              <TableBody>
-                <SortableContext
-                  items={pageIds}
-                  strategy={verticalListSortingStrategy}
-                >
-                  {paginatedFields.map(field => (
-                    <SortableFieldRow
-                      key={field.id}
-                      field={field}
-                      onEdit={handleEdit}
-                      onView={handleView}
-                      onDelete={handleDelete}
-                      changes={changes}
-                    />
-                  ))}
-                </SortableContext>
-              </TableBody>
-            </Table>
-          </DndContext>
-
-          {/* Rendered directly rather than handed to a table, because this list
-              is not a DataTableView: the rows are drag-reorderable and drawn by
-              a DndContext over a plain Table, so there is no two-view
-              responsive decision for a table to place a pager for. */}
-          <Pagination
-            currentPage={page}
-            totalPages={Math.max(1, totalPages)}
-            pageSize={pageSize}
-            pageSizeOptions={PAGINATION.TABLE_PAGE_SIZE_OPTIONS}
-            onPageChange={setPage}
-            onPageSizeChange={setPageSize}
-            totalItems={totalItems + filteredStaticFields.length}
-            // Named rather than left as the default "Pagination". A screen
-            // reader announces this control by that name, and the admin renders
-            // several pagers across its pages, so a generic one says nothing
-            // about which list it moves.
-            ariaLabel="User fields pagination"
-          />
-          {/* </div> */}
-        </div>
-      )}
-
-      {/* Delete confirmation dialog */}
-      <FieldDeleteDialog
-        open={deleteDialogOpen}
-        onOpenChange={setDeleteDialogOpen}
-        field={fieldToDelete}
-        onConfirm={handleConfirmDelete}
-        isLoading={isDeleting}
+      <PageHeader
+        title="User fields"
+        description="The fields every user account has. Built-in fields and fields defined in code are shown read-only."
       />
+      {error ? (
+        <Alert variant="destructive">
+          <AlertTitle>The user fields could not be loaded</AlertTitle>
+          <AlertDescription>{getErrorMessage(error)}</AlertDescription>
+        </Alert>
+      ) : isLoading || !data ? (
+        <p role="status" className="text-sm text-muted-foreground">
+          Loading the user fields…
+        </p>
+      ) : (
+        <UserFieldsList saved={data.fields} />
+      )}
     </div>
   );
 }
 
-// ============================================================
-// Page Component
-// ============================================================
-
-const UserFieldsPage: React.FC = () => {
-  const { hasPermission } = useCurrentUserPermissions();
-  const mayCreate = settingsChangesAllowed(hasPermission).create;
-  return (
-    <QueryErrorBoundary fallback={<PageErrorFallback />}>
-      <PageContainer>
-        <div>
-          <div className="mb-6 empty:hidden">
-            <UserBreadcrumbs currentPage="fields" />
-          </div>
-
-          {/* Page Header */}
-          <PageHeader
-            title="User Fields"
-            description="Manage custom attributes for user accounts"
-            actions={
-              <>
-                {mayCreate && (
-                  <div className="flex items-center gap-2">
-                    <Link href={ROUTES.USERS_FIELDS_CREATE}>
-                      <Button
-                        size="md"
-                        className="flex items-center gap-1 shrink-0"
-                      >
-                        <Plus className="h-4 w-4" />
-                        <span>Add Field</span>
-                      </Button>
-                    </Link>
-                  </div>
-                )}
-              </>
-            }
-          />
-
-          <UserFieldsTable />
-        </div>
-      </PageContainer>
-    </QueryErrorBoundary>
-  );
-};
-
-/** The page, opened only to a reader who may also see users (`UserFieldsGuard`). */
-function GuardedUserFieldsPage(): React.JSX.Element {
+export default function GuardedUserFieldsPage(): JSX.Element {
   return (
     <UserFieldsGuard>
-      <UserFieldsPage />
+      <QueryErrorBoundary fallback={<PageErrorFallback />}>
+        <PageContainer>
+          <UserFieldsPageContent />
+        </PageContainer>
+      </QueryErrorBoundary>
     </UserFieldsGuard>
   );
 }
-
-export default GuardedUserFieldsPage;
