@@ -56,10 +56,13 @@ async function topsOf(page: Page, paths: readonly string[]) {
 }
 
 test.describe("the Builder's field rows", () => {
-  const slug = `field_rows_${Date.now()}`;
+  // A name of its own for each test: a collection made again under the name
+  // of one just removed is not what these tests are about.
+  let slug = "";
   const TOP = ["headline", "subtitle", "byline"] as const;
 
-  test.beforeEach(async ({ page }) => {
+  test.beforeEach(async ({ page }, testInfo) => {
+    slug = `field_rows_${Date.now()}_${testInfo.workerIndex}`;
     await createRuntimeCollection(page.request, slug, [
       plain("headline", "Headline"),
       plain("subtitle", "Subtitle", { admin: { width: "50%" } }),

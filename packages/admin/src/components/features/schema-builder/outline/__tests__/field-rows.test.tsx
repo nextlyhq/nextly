@@ -143,7 +143,10 @@ describe("a nested container's Focus button", () => {
   // offers no Focus that would change nothing.
   it("is not drawn inside a container whose delete is pending", () => {
     const fields = nested();
-    const [details] = buildOutline(fields, { entityReadOnly: false });
+    const [details] = buildOutline(fields, {
+      entityReadOnly: false,
+      fieldGroups: new Map(),
+    });
     const deleted: OutlineNode = {
       ...details,
       pending: { marks: ["deleted"] },
@@ -158,7 +161,10 @@ describe("a nested container's Focus button", () => {
 /** The outline drawn straight from `fields`, as the page draws it after any change. */
 function OutlineOf({
   fields,
-  nodes = buildOutline(fields, { entityReadOnly: false }),
+  nodes = buildOutline(fields, {
+    entityReadOnly: false,
+    fieldGroups: new Map(),
+  }),
 }: {
   fields: BuilderField[];
   /** The rows, where a test marks them; by default the fields' own. */
@@ -195,7 +201,8 @@ function OutlineOf({
 
 describe("a row's width badge", () => {
   it("follows a width change at once, and is gone at full width", () => {
-    const withWidth = (width?: string) => [
+    type Width = NonNullable<BuilderField["admin"]>["width"];
+    const withWidth = (width?: Width) => [
       plain("title"),
       plain("subtitle", width ? { admin: { width } } : {}),
     ];
