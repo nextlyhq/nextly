@@ -27,6 +27,7 @@ import { useCallback, useState } from "react";
 
 import { AlertTriangle, Copy, ExternalLink } from "@admin/components/icons";
 import { protectedApi } from "@admin/lib/api/protectedApi";
+import { cn } from "@admin/lib/utils";
 
 import { STEP_BUTTON, STEP_GHOST_BUTTON } from "./step-buttons";
 import { expectChange } from "./useSetupState";
@@ -197,7 +198,7 @@ function StorageGuide({ quiet, label }: { quiet: boolean; label: string }) {
       asChild
       variant={quiet ? "ghost" : "outline"}
       size="sm"
-      className={quiet ? STEP_GHOST_BUTTON : STEP_BUTTON}
+      className={cn(quiet ? STEP_GHOST_BUTTON : STEP_BUTTON, "gap-1.5")}
     >
       <a
         href={STORAGE_GUIDE_URL}
@@ -230,7 +231,7 @@ function CopyNames({ names, label }: { names: string[]; label: string }) {
       type="button"
       variant="ghost"
       size="sm"
-      className={STEP_GHOST_BUTTON}
+      className={cn(STEP_GHOST_BUTTON, "gap-1.5")}
       aria-label={`${words}: ${label}`}
       onClick={() => {
         const clipboard = navigator.clipboard as Clipboard | undefined;
