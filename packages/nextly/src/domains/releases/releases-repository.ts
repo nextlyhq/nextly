@@ -238,6 +238,12 @@ const USERS = "users";
 const USER_ID_CHUNK = 500;
 
 /**
+ * People told per transaction by the publishers' job: each commits on its own,
+ * so the job's writes are never one long transaction.
+ */
+const PUBLISHER_CHUNK = 100;
+
+/**
  * Of these people, the ones whose account still exists, read on `tx` or the
  * pool: one statement per {@link USER_ID_CHUNK} ids rather than one per person.
  */
@@ -1893,10 +1899,11 @@ export class ReleasesRepository {
    * emails it: the work of `release-publisher-alerts`, outside the
    * transaction of the change it reports. A person who has the alert already
    * is left as they are, so a repeat of the job, or two at once, tells nobody
-   * twice: whoever's write lands second finds the row the first made. In one
-   * transaction, which also fixes the alerts if their occurrence was sorted
-   * since ({@link fixIfOccurrenceSorted}), so the publishers' alerts end as
-   * the creator's did.
+   * twice: whoever's write lands second finds the row the first made. Written
+   * a chunk of people per transaction without the release's lock, then judged
+   * in one short transaction that takes it, which fixes the alerts if their
+   * occurrence was sorted since ({@link fixIfOccurrenceSorted}), so the
+   * publishers' alerts end as the creator's did.
    *
    * @returns how many people this call newly told
    */
@@ -1938,35 +1945,64 @@ export class ReleasesRepository {
       userId => !(told.get(input.releaseId)?.has(userId) ?? false)
     );
     if (untold.length === 0) return 0;
-    return this.db.transaction(async tx => {
-      // The release's row first, before any read: a transition that sorts
-      // the release takes the same lock, so it waits for these alerts and then
-      // fixes them, or has committed before this reads anything, and the
-      // check below sees it (on MySQL's repeatable read, a plain read first
-      // would fix the snapshot from before that transition).
+    // The alerts first, a chunk of people per transaction, each committed
+    // and none holding the release's lock: however many publishers a site
+    // has, nothing that schedules, cancels or runs the release waits on this
+    // fan-out, and a job stopped part-way leaves its chunks told, which its
+    // retry then passes over.
+    let newlyTold = 0;
+    for (let at = 0; at < untold.length; at += PUBLISHER_CHUNK) {
+      const chunk = untold.slice(at, at + PUBLISHER_CHUNK);
+      newlyTold += await this.db.transaction(tx =>
+        this.recordPublishers(tx, kind, input, snapshot.data, chunk)
+      );
+    }
+    // Then one short transaction that takes the release's row lock before it
+    // reads anything, and only judges the occurrence. Every chunk committed
+    // before it began, so it sees all their rows; a transition that sorted
+    // the release meanwhile committed before this lock was granted, so this
+    // read sees it too (on MySQL's repeatable read, the snapshot is taken at
+    // this first read after the lock); and one that comes after waits for
+    // this, then fixes every row already committed.
+    await this.db.transaction(async tx => {
       await tx.lockRow(RELEASES, input.releaseId);
-      const people = await existingUsers(tx, untold);
-      let newlyTold = 0;
-      for (const userId of untold) {
-        if (!people.has(userId)) continue;
-        const recorded = await this.notices.record(
-          {
-            kind,
-            userId,
-            subjectId: input.releaseId,
-            occurrence: input.occurrence,
-            data: snapshot.data,
-            onRepeat: input.onRepeat,
-          },
-          tx
-        );
-        if (!recorded.created || recorded.id === null) continue;
-        await enqueueReleaseNoticeEmail(tx, recorded.id, new Date());
-        newlyTold += 1;
-      }
       await this.fixIfOccurrenceSorted(tx, kind, input);
-      return newlyTold;
     });
+    return newlyTold;
+  }
+
+  /**
+   * One chunk of {@link tellPublishersOf}'s fan-out, on `tx`: each person
+   * whose account still exists gets the alert, and, when this created it, its
+   * email job; how many this created.
+   */
+  private async recordPublishers<TData>(
+    tx: ReleasesTxApi,
+    kind: OperationalNoticeKind<TData>,
+    input: ReleasePublisherAlertsInput,
+    data: TData,
+    userIds: readonly string[]
+  ): Promise<number> {
+    const people = await existingUsers(tx, userIds);
+    let created = 0;
+    for (const userId of userIds) {
+      if (!people.has(userId)) continue;
+      const recorded = await this.notices.record(
+        {
+          kind,
+          userId,
+          subjectId: input.releaseId,
+          occurrence: input.occurrence,
+          data,
+          onRepeat: input.onRepeat,
+        },
+        tx
+      );
+      if (!recorded.created || recorded.id === null) continue;
+      await enqueueReleaseNoticeEmail(tx, recorded.id, new Date());
+      created += 1;
+    }
+    return created;
   }
 
   /**
@@ -1978,7 +2014,8 @@ export class ReleasesRepository {
    * alerts their own job judges. Where no other alert of this occurrence
    * stands (a release with no creator to tell), the release's own state is
    * asked instead ({@link fixSortedAlerts}). Read and written on `tx`, which
-   * holds the release's lock, so no transition lands in between.
+   * holds the release's lock, so no transition lands in between, and which
+   * began after every chunk of the publishers' alerts had committed.
    */
   private async fixIfOccurrenceSorted<TData>(
     tx: ReleasesTxApi,
