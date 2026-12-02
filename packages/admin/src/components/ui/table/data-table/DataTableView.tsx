@@ -153,7 +153,9 @@ export interface DataTableViewProps<Row extends object> {
   registryKey?: string;
   /**
    * Whether `registryKey` is a collection's slug and this its entry list,
-   * told to the column providers (`ctx.collection`). Off by default.
+   * told to the column providers (`ctx.collection`): `true` for an entry
+   * list, `false` for a list that is not one. Left out, the list does not
+   * say, and providers treat it as they always have.
    */
   registryCollection?: boolean;
   loading?: boolean;
@@ -655,7 +657,7 @@ export function DataTableView<Row extends object>({
   sort,
   onSortChange,
   registryKey,
-  registryCollection = false,
+  registryCollection,
   loading = false,
   error = null,
   footer,

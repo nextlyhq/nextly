@@ -31,9 +31,11 @@ export interface DataTableContext {
   target: DataTableTarget;
   /**
    * Whether this list is a collection's entry list (its `target` is then the
-   * collection's slug). Absent on every other list (users, media, roles and
-   * the like), so a provider that reads something per collection can leave
-   * those lists alone without asking the server about them.
+   * collection's slug), where the list says: `true` for an entry list,
+   * `false` for a list that is not one (Media, say), so a provider that reads
+   * something per collection can leave it alone without asking the server.
+   * Absent where the list does not say, as on every list drawn before lists
+   * could: a provider should then treat the list as it always has.
    */
   collection?: boolean;
   /**
@@ -166,12 +168,12 @@ function watchDecision(until: Promise<unknown>): void {
  */
 function providerContext(
   target: DataTableTarget,
-  collection: boolean,
+  collection: boolean | undefined,
   onDeciding: () => void
 ): DataTableContext {
   return {
     target,
-    ...(collection ? { collection: true } : {}),
+    ...(collection === undefined ? {} : { collection }),
     deciding: until => {
       onDeciding();
       watchDecision(until);
@@ -213,9 +215,17 @@ const passes = new WeakMap<
   }
 >();
 
-/** One list's key in a pass: its target, and whether it is a collection's. */
-function listKey(target: DataTableTarget, collection: boolean): string {
-  return `${collection ? "c" : "l"}\u0000${target}`;
+/**
+ * One list's key in a pass: its target, and whether it says it is a
+ * collection's (yes, no, or not said).
+ */
+function listKey(
+  target: DataTableTarget,
+  collection: boolean | undefined
+): string {
+  const kind =
+    collection === undefined ? "unsaid" : collection ? "entries" : "other";
+  return `${kind}\u0000${target}`;
 }
 
 /**
@@ -226,7 +236,7 @@ function providedColumns(
   target: DataTableTarget,
   from: DataTablePluginRegistrations,
   pass: PluginColumnsPass | undefined,
-  collection: boolean
+  collection: boolean | undefined
 ): ProvidedColumns {
   let kept = pass === undefined ? undefined : passes.get(pass);
   if (pass !== undefined && kept?.from !== from) {
@@ -264,7 +274,7 @@ export function pluginColumnsDeciding(
   target: DataTableTarget,
   from: DataTablePluginRegistrations = registrations,
   pass?: PluginColumnsPass,
-  collection = false
+  collection?: boolean
 ): boolean {
   return providedColumns(target, from, pass, collection).deciding;
 }
@@ -403,22 +413,22 @@ export function registerBulkAction<
  * Merge plugin columns into a base column set for a target: append the
  * registered providers' columns, then apply the registered transforms in order.
  * With a `pass`, the providers' answer is the one that pass already has.
- * `collection` says the list is a collection's entry list (`ctx.collection`).
+ * `collection` says whether the list is a collection's entry list
+ * (`ctx.collection`); left out, the list does not say.
  */
 export function resolvePluginColumns<Row extends object>(
   target: DataTableTarget,
   base: NextlyColumn<Row>[],
   from: DataTablePluginRegistrations = registrations,
   pass?: PluginColumnsPass,
-  collection = false
+  collection?: boolean
 ): NextlyColumn<Row>[] {
   let columns = [
     ...(base as NextlyColumn[]),
     ...providedColumns(target, from, pass, collection).columns,
   ];
-  const ctx: DataTableContext = collection
-    ? { target, collection: true }
-    : { target };
+  const ctx: DataTableContext =
+    collection === undefined ? { target } : { target, collection };
   for (const transform of collect(from.columnTransforms, target)) {
     try {
       // Transform a copy and only commit an array result, so a transform that

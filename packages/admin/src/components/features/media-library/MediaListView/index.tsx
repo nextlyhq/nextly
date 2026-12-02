@@ -368,6 +368,9 @@ export function MediaListView({
       primaryColumn="originalFilename"
       bordered={false}
       registryKey="media"
+      // Not a collection's entry list: a provider that reads something per
+      // collection (the Page Builder's Design column) asks nothing about it.
+      registryCollection={false}
       ariaLabel="Media files table"
       emptyMessage={emptyStateMessage}
       className={className}

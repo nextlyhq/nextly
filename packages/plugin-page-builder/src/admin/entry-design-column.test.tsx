@@ -111,11 +111,12 @@ const decidingOn = new Map<string, Promise<unknown>>();
 
 /**
  * Every provider registered for `target` or every list, asked once, as a
- * collection's entry list asks unless `collection` is false.
+ * collection's entry list asks: `collection` true unless given (`false` for a
+ * list that says it is not one, `"unsaid"` for one that does not say).
  */
 function columnsOf(
   target: string,
-  collection = true
+  collection: boolean | "unsaid" = true
 ): { name?: string; header?: unknown }[] {
   decidingOn.delete(target);
   return providers
@@ -123,7 +124,7 @@ function columnsOf(
     .flatMap(each =>
       each.provider({
         target,
-        ...(collection ? { collection: true } : {}),
+        ...(collection === "unsaid" ? {} : { collection }),
         deciding: until => {
           decidingOn.set(target, until);
           return [];
@@ -194,7 +195,9 @@ describe("the Design column", () => {
     // The first draw of each list asks; nothing is added yet, and each list
     // is told its columns wait on that read, so it holds its rows for it.
     expect(columnsOf("posts")).toEqual([]);
-    expect(columnsOf("users")).toEqual([]);
+    // A list that does not say whether it is a collection's entry list (one
+    // drawn by code that predates the flag) is asked about as before.
+    expect(columnsOf("users", "unsaid")).toEqual([]);
     expect(decidingOn.has("users")).toBe(true);
     // A redraw asks nothing more, and waits on the same read.
     const waitedOn = decidingOn.get("users");

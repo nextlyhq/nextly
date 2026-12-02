@@ -214,13 +214,17 @@ describe("data-table plugin-registry", () => {
       )
     ).toEqual(["title", "design"]);
     expect(
-      resolvePluginColumns("media", base, undefined, {}).map(c => c.name)
+      resolvePluginColumns("media", base, undefined, {}, false).map(c => c.name)
     ).toEqual(["title"]);
+    // A list that does not say is told nothing, as before the flag.
+    resolvePluginColumns("legacy", base, undefined, {});
     expect(seen).toEqual([
       { target: "posts", collection: true, by: "provider" },
       { target: "posts", collection: true, by: "transform" },
-      { target: "media", collection: undefined, by: "provider" },
-      { target: "media", collection: undefined, by: "transform" },
+      { target: "media", collection: false, by: "provider" },
+      { target: "media", collection: false, by: "transform" },
+      { target: "legacy", collection: undefined, by: "provider" },
+      { target: "legacy", collection: undefined, by: "transform" },
     ]);
     // One pass keeps a separate answer for each kind of list it is asked
     // about, so a list drawn with the flag never reads one given without it.
