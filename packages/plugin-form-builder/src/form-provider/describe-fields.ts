@@ -100,6 +100,57 @@ function browserPattern(pattern: string | undefined): string | undefined {
   }
 }
 
+/**
+ * The field types whose default a page never draws: consent is given by the
+ * visitor, never ticked for them; a hidden field's value is read from the
+ * stored form when it is sent; a file cannot be chosen for anyone.
+ */
+const NO_DEFAULT: ReadonlySet<string> = new Set(["consent", "hidden", "file"]);
+
+/**
+ * A field's default, as the control it is drawn as takes it: an option's
+ * value, several for a dropdown taking several (drawn as checkboxes), `true`
+ * for a lone checkbox ticked, or a text-like field's text. Nothing where
+ * none is set.
+ */
+function defaultOf(
+  field: AnyFormField,
+  raw: Record<string, unknown>,
+  many: boolean
+): Pick<FormFieldDescription, "defaultValue"> {
+  if (NO_DEFAULT.has(field.type)) return {};
+  const value = raw.defaultValue;
+  if (many) return listDefault(value);
+  if (field.type === "checkbox") {
+    return value === true ? { defaultValue: true } : {};
+  }
+  return textDefault(value);
+}
+
+/** A dropdown's several default options: its non-empty values. */
+function listDefault(
+  value: unknown
+): Pick<FormFieldDescription, "defaultValue"> {
+  const values = Array.isArray(value)
+    ? value.filter(
+        (each): each is string => typeof each === "string" && each !== ""
+      )
+    : [];
+  return values.length === 0 ? {} : { defaultValue: values };
+}
+
+/** One default option or a field's text, a number's as text. */
+function textDefault(
+  value: unknown
+): Pick<FormFieldDescription, "defaultValue"> {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return { defaultValue: String(value) };
+  }
+  return typeof value === "string" && value !== ""
+    ? { defaultValue: value }
+    : {};
+}
+
 /** The limits a control states: a number's bounds, a file's types, a pattern. */
 function limitsOf(
   field: AnyFormField,
@@ -161,6 +212,12 @@ export function describeField(
     ...(field.required === true && !conditional(raw) ? { required: true } : {}),
     ...wordingOf(field),
     ...(choices ? { options: optionsOf(raw) } : {}),
+    ...defaultOf(field, raw, many),
+    // Only a single-choice dropdown has an empty first choice to leave out;
+    // absent, it starts empty, as every form saved before this setting does.
+    ...(field.type === "select" && !many && raw.startEmpty === false
+      ? { startEmpty: false }
+      : {}),
     ...limitsOf(field, raw),
     ...fileLimitsOf(field, raw, uploads),
     ...providerData(raw),

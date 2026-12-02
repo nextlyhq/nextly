@@ -518,8 +518,24 @@ export interface FormFieldDescription {
   readonly required?: boolean;
   /** A line of help under the control. */
   readonly help?: string;
-  /** Example text shown in an empty control. */
+  /**
+   * Example text shown in an empty control; for a `select`, the words of its
+   * empty first choice ("Choose…" where it has none).
+   */
   readonly placeholder?: string;
+  /**
+   * What the control starts with, as the form's author set it: an option's
+   * value for a `select` or `radio` field, several for a group of
+   * checkboxes, `true` for a lone checkbox ticked, or the text a text-like
+   * field starts with.
+   */
+  readonly defaultValue?: string | readonly string[] | boolean;
+  /**
+   * Whether a `select` starts on an empty first choice, worded by its
+   * `placeholder`. `false` draws none, so the dropdown starts on its default
+   * option, or its first. Absent, it starts empty.
+   */
+  readonly startEmpty?: boolean;
   /** The choices of a `select`, `radio` or `checkbox` field. */
   readonly options?: readonly FormFieldOption[];
   /** The file types a `file` field takes, as the `accept` attribute. */
@@ -722,6 +738,19 @@ export interface FormProvider {
    * its own.
    */
   accept(ref: string, post: FormPost): Promise<FormAcceptResult>;
+  /**
+   * The cache tags a change to form `ref` expires, such as the entry tag of
+   * the row it is stored in (`entryIdTag`) or a tag of the provider's own
+   * (`ctx.cache.tag`) that it expires when the form changes elsewhere. A
+   * published page keeps the form's description under these, so the form's
+   * next edit, publish, close or delete refreshes every page that draws it,
+   * with no save of the pages. Without it, a page shows a changed form only
+   * once its kept description runs out, about a minute later.
+   *
+   * Asked on every render of a page drawing the form, before anything is
+   * read, so it answers from `ref` alone.
+   */
+  cacheTags?(ref: string): readonly string[];
 }
 
 /**

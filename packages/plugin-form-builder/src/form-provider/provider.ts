@@ -16,6 +16,7 @@
  *
  * @module form-provider/provider
  */
+import { entryIdTag } from "@nextlyhq/plugin-sdk";
 import type {
   FormAcceptResult,
   FormAccess,
@@ -487,6 +488,13 @@ export function formsProvider(parts: FormsProviderParts): FormProvider {
       });
     },
     describe,
+    // The form's own entry tag, which every write to its row expires: an
+    // edit, a publish or unpublish, a close and a delete. A page keeps the
+    // form's description under it, so each of those refreshes the pages
+    // drawing the form at once. A blank reference names no row, and no tag.
+    cacheTags(ref) {
+      return ref.trim() === "" ? [] : [entryIdTag(slugsOf(parts).forms, ref)];
+    },
     async accept(ref, post): Promise<FormAcceptResult> {
       const described = await describe(ref, {
         access: { as: "public" },

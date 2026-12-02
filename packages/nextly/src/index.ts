@@ -818,6 +818,12 @@ export { listPageNumber, listPageOf } from "./runtime/routing/slug-param";
 // @experimental
 export { nextlyTags } from "./runtime/cache/nextly-tags";
 
+// One entry's own tag, without its collection's: what a write to that entry
+// expires, for a read that names one record by its id and should refresh
+// when that record changes, not when any of its siblings do.
+// @experimental
+export { entryIdTag } from "./runtime/cache/nextly-tags";
+
 // The paths every robots.txt of a Nextly site keeps crawlers out of, read
 // by `nextlyRobots` and by a plugin that serves the file.
 // @experimental
