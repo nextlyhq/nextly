@@ -41,6 +41,7 @@ import {
   lockViewOf,
 } from "../inspector";
 
+import { ownStyleProvenance, type OwnStyleAddress } from "./inherited-value";
 import {
   type ProvenanceOf,
   StyleTargetContext,
@@ -195,6 +196,30 @@ function styleWrite(
   return batchStyleWritesOps([current], [{ address, value }, ...also], policy);
 }
 
+/**
+ * Sides a field sets as one value: a border's four widths behind its "Same on
+ * all sides" toggle. Inside it, a field's write sets every side at once, and
+ * its clear (Reset) clears the field holding them (`group`), so the sides
+ * can never come apart through the one value. What the field shows is its
+ * own side's, which the toggle draws only while all of them agree.
+ */
+export interface LinkedPaths {
+  /** Each side's path in the property, the field's own among them. */
+  readonly paths: readonly (readonly string[])[];
+  /** The path holding them all, cleared as one. */
+  readonly group: readonly string[];
+  /**
+   * Where the field reads its one value, where that is not its own path: a
+   * radius drawn as one value over four equal corners reads the first
+   * corner's, its own path holding all four.
+   */
+  readonly shownFrom?: readonly string[];
+}
+
+/** The sides the field inside sets as one, or none. */
+export const LinkedPathsContext: React.Context<LinkedPaths | undefined> =
+  React.createContext<LinkedPaths | undefined>(undefined);
+
 /** A value at one path of a field's property, for {@link useFieldTarget}'s `commitPaths`. */
 export interface PathWrite {
   readonly path: readonly string[];
@@ -210,13 +235,21 @@ export function sharedStyleNamer(
 
 /**
  * The provenance dots for the target: the block's, from the cascade, or none
- * for a shared target, whose values say where they come from in their own line.
+ * for a shared target, whose values say where they come from in their own
+ * line, unless it is edited over a stand-in carrying its values.
  */
 export function targetProvenance(
   target: StyleTarget,
-  block: ProvenanceOf
+  block: ProvenanceOf,
+  editing: OwnStyleAddress
 ): ProvenanceOf {
-  return target.kind === "shared" ? () => undefined : block;
+  if (target.kind !== "shared") return block;
+  if (target.standIn === undefined) return () => undefined;
+  // A style edited over a stand-in: the stand-in's provenance is the
+  // style's, the type's own style's values read as its own.
+  return target.standIn.kind === "own"
+    ? ownStyleProvenance(block, target.standIn.writes, editing)
+    : block;
 }
 
 /**
@@ -328,11 +361,17 @@ export function useFieldTarget({
   moveTo: (shared: Extract<StyleTarget, { kind: "shared" }>) => void;
 } {
   const target = React.useContext(StyleTargetContext);
+  const linked = React.useContext(LinkedPathsContext);
   // Read ONCE and shared by every lookup the field makes, so the control's
   // own value and its contrast partner cannot come from two different reads
   // of the document. A shared target's values are the style's own.
   const { nodeStyles, styles } = fieldStyles(target, editor, nodeId);
-  const stored = readStyleValue(styles, address);
+  const stored = readStyleValue(
+    styles,
+    linked?.shownFrom === undefined
+      ? address
+      : { ...address, path: linked.shownFrom }
+  );
   // Held as a new object each time it is said, so saying the same refusal
   // again still draws, and `saidNow` below is reset by that draw.
   const [said, showIssue] = React.useState<{ message: string | null }>({
@@ -435,6 +474,9 @@ export function useFieldTarget({
     if (first === undefined) return "unchanged";
     return writeTarget(first.value, rest, first.address);
   };
+  // The address a field's whole value is at: its own, or its linked sides'.
+  const groupAddress: StyleAddress =
+    linked === undefined ? address : { ...address, path: linked.group };
   // Paths of this field's own property: the commonest several-value write.
   const commitPaths = (writes: readonly PathWrite[]): CommitOutcome =>
     commitWrites(
@@ -472,15 +514,20 @@ export function useFieldTarget({
     },
     commit: value => {
       quieten();
-      return writeTarget(value);
+      if (linked === undefined) return writeTarget(value);
+      // Linked sides: one value written to each, or all cleared together.
+      if (value === null) return writeTarget(null, [], groupAddress);
+      return commitPaths(linked.paths.map(path => ({ path, value })));
     },
     // The same value at each path: the one write path's commonest case.
     commitSides: (paths, value) =>
       commitPaths(paths.map(path => ({ path, value }))),
     commitPaths,
     commitWrites,
+    // Linked sides reset and move together, as they are written: all four
+    // are the block's own while they are linked, or none are.
     resetBlock: () => {
-      writeBlock(null);
+      writeBlock(null, undefined, groupAddress);
     },
     moveTo: shared =>
       moveToSharedStyle({
@@ -488,7 +535,7 @@ export function useFieldTarget({
         live: () => liveEditor.current,
         nodeId,
         target: shared,
-        address,
+        address: groupAddress,
         policy,
         setIssue,
         report: reportFor(shared),

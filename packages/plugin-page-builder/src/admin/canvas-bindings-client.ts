@@ -476,7 +476,7 @@ async function askRoute(
     ...(signal === undefined ? {} : { signal }),
   });
   if (body === undefined || !Array.isArray(body.singles)) {
-    throw new Error("The canvas's binding sources could not be read.");
+    throw new Error("The canvas's connected fields could not be read.");
   }
   return body;
 }

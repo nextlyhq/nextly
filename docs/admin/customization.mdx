@@ -62,12 +62,11 @@ export default defineCollection({
   labels: { singular: "Post", plural: "Posts" },
   admin: {
     icon: "FileText", // Lucide icon name
-    group: "Content", // Sidebar group label
+    group: "Blog", // The Content menu group, as shown
     hidden: false, // Hide from the sidebar (still reachable by URL)
     order: 10, // Sort position (lower = higher; default 100)
     useAsTitle: "title", // Field used as the entry title in list views
     defaultColumns: ["title", "status", "createdAt"],
-    sidebarGroup: "marketing", // Optional custom group slug — moves the entry out of "Collections" into a custom inner section
   },
   fields: [
     text({ name: "title", required: true }),
@@ -79,12 +78,12 @@ export default defineCollection({
 | Option           | Type       | Default      | Description                                                                               |
 | ---------------- | ---------- | ------------ | ----------------------------------------------------------------------------------------- |
 | `icon`           | `string`   | `"FileText"` | Lucide icon name shown in the sidebar                                                     |
-| `group`          | `string`   | —            | Group label inside the Collections section                                                |
+| `group`          | `string`   | —            | The Content menu group: the heading the entry is listed under in the Content panel, as shown |
 | `hidden`         | `boolean`  | `false`      | Hide from sidebar navigation                                                              |
 | `order`          | `number`   | `100`        | Sort order within the section (lower = higher)                                            |
 | `useAsTitle`     | `string`   | —            | Field name displayed as the entry title in list views                                     |
 | `defaultColumns` | `string[]` | —            | Columns shown by default in the list view                                                 |
-| `sidebarGroup`   | `string`   | —            | Custom group slug — moves this collection out of `Collections` into its own inner section |
+| `sidebarGroup`   | `string`   | —            | Deprecated: use `group`. A custom group's slug, still read as the group when `group` is not set |
 
 Singles accept the same `admin` shape on `defineSingle()`.
 

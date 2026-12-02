@@ -202,7 +202,7 @@ describe("IconChoiceField", () => {
         onCommit={() => "applied"}
       />
     );
-    for (const name of ["Block", "Flex", "Grid", "Hidden"]) {
+    for (const name of ["Block", "Flex", "Grid", "None (hidden)"]) {
       const radio = screen.getByRole("radio", { name });
       expect(radio.querySelector("svg")?.getAttribute("class")).not.toContain(
         "lucide-circle"

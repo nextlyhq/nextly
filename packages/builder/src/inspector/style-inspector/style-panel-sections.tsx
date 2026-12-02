@@ -20,7 +20,8 @@ import * as React from "react";
 
 import type { ParentArrangement } from "../../styles/plain-layout";
 import type { StyleProvenance } from "../../styles/style-provenance";
-import type { InspectorSectionKey } from "../inspector-sections";
+import { ChoiceLineSubject } from "../choice-line";
+import type { BlockFamily, InspectorSectionKey } from "../inspector-sections";
 import { useTabFolds } from "../panel-folds-context";
 import { SectionHeading } from "../panel-section";
 import {
@@ -48,7 +49,11 @@ import {
   type ArrangeReading,
 } from "./plain-layout-controls";
 import {
+  HEIGHT_SLOT_IDS,
+  HeightChoicesOffered,
   InsideParentFields,
+  offersHeightChoices,
+  SizeHeightFields,
   useDrawnChildRows,
   useWidthPlace,
   type WidthPlace,
@@ -67,6 +72,7 @@ import {
   type StyleFieldSurroundings,
 } from "./style-field-surroundings";
 import { fieldStyles } from "./style-field-target";
+import { StyleIconFields } from "./style-icon-fields";
 import type { InspectedStyleProperty, StyleSection } from "./style-inspector";
 import { StylePropertyFields } from "./style-property-fields";
 import type { StyleTarget } from "./style-target";
@@ -96,6 +102,8 @@ export function StyleSections({
     readonly shared: boolean;
     readonly styles: unknown;
     readonly parent: ParentArrangement | undefined;
+    /** The block's family, which decides a line's Width choices. */
+    readonly family?: BlockFamily | undefined;
   };
 }): React.JSX.Element {
   // The picture lent from above, with the fit in force here.
@@ -142,7 +150,8 @@ export function StyleSections({
     arranges,
     added.added,
     kept,
-    widthPlace
+    widthPlace,
+    report.family
   );
   // Drawn wherever the block has any Style section, so the tab always ends
   // the same way.
@@ -153,31 +162,33 @@ export function StyleSections({
   );
   return (
     <RevealedRows.Provider value={revealed}>
-      <FocalFrame.Provider value={{ picture, position, fit }}>
-        <Accordion type="multiple" value={open} onValueChange={onOpenChange}>
-          {placed.map(section => (
-            <StyleSectionItem
-              // Keyed by group alone, so a closed section whose heading reads
-              // the same is kept as it is for the next block. What a field
-              // holds is keyed by node inside it (`SectionBody`).
-              key={section.key}
-              section={section}
-              open={open.includes(section.key)}
-              hidden={!sectionShown(match, "style", section.key)}
-              readOnlyReason={readOnlyReason}
-              {...surroundings}
-            />
-          ))}
-          {css === undefined ? null : (
-            <CssPropertiesSection
-              extras={css}
-              added={added}
-              readOnlyReason={readOnlyReason}
-              surroundings={surroundings}
-            />
-          )}
-        </Accordion>
-      </FocalFrame.Provider>
+      <HeightChoicesOffered.Provider value={offersHeightChoices(placed)}>
+        <FocalFrame.Provider value={{ picture, position, fit }}>
+          <Accordion type="multiple" value={open} onValueChange={onOpenChange}>
+            {placed.map(section => (
+              <StyleSectionItem
+                // Keyed by group alone, so a closed section whose heading reads
+                // the same is kept as it is for the next block. What a field
+                // holds is keyed by node inside it (`SectionBody`).
+                key={section.key}
+                section={section}
+                open={open.includes(section.key)}
+                hidden={!sectionShown(match, "style", section.key)}
+                readOnlyReason={readOnlyReason}
+                {...surroundings}
+              />
+            ))}
+            {css === undefined ? null : (
+              <CssPropertiesSection
+                extras={css}
+                added={added}
+                readOnlyReason={readOnlyReason}
+                surroundings={surroundings}
+              />
+            )}
+          </Accordion>
+        </FocalFrame.Provider>
+      </HeightChoicesOffered.Provider>
     </RevealedRows.Provider>
   );
 }
@@ -258,6 +269,18 @@ export function rendersMedia(
   // figure: a captioned or linked image's root is not the image.
   if (renderedPicture !== undefined) return true;
   return renderedTag !== undefined && REPLACED_ELEMENTS.has(renderedTag);
+}
+
+/**
+ * Whether the block is known to draw a picture: an image, or a picture of
+ * its own inside a link or a figure. Not before the canvas has said what the
+ * block draws, nor where there is no block on it.
+ */
+export function drawsPicture(
+  renderedTag: string | undefined,
+  renderedPicture?: string
+): boolean {
+  return renderedPicture !== undefined || renderedTag === "img";
 }
 
 /** The props one section is drawn from. */
@@ -346,8 +369,14 @@ const CONTENT_WIDTH_IDS: readonly string[] = ["contained", "contentWidth"];
 /** A Section's Padding, which the filter keeps it by. */
 const PADDING_PRESET_IDS: readonly string[] = [PADDING_PRESET_PROP];
 
-/** The Size shortcuts, which the filter keeps them by. */
-const SHORTCUTS: readonly string[] = Object.values(SHORTCUT_IDS);
+/**
+ * The Size shortcuts drawn at the top of the section, which the filter keeps
+ * them by. A Section's Full screen is drawn over Min height, in its row.
+ */
+const SHORTCUTS: readonly string[] = [
+  SHORTCUT_IDS.size,
+  SHORTCUT_IDS.fullWidth,
+];
 
 /**
  * A section's properties drawn: those that show unasked and apply, and those
@@ -651,37 +680,19 @@ function arrangedSection(
 }
 
 /**
- * "Nothing set here yet" for a section showing no row: not under Arrange,
- * whose rows are what a container's Layout shows. Its other properties are
- * added in "CSS properties".
- */
-function NothingSetNote({
-  shown,
-  arrange,
-}: {
-  shown: number;
-  arrange: ArrangedSection["arrange"];
-}): React.JSX.Element | null {
-  if (shown > 0 || arrange !== undefined) return null;
-  return <p className="nx-inspector__note">Nothing set here yet.</p>;
-}
-
-/**
  * What a section draws above its rows: Layout's Content width and Arrange,
- * Inside its parent's Width and Height, a Section's Padding above the spacing
- * box, Size's shortcuts.
+ * Inside its parent's Width, a Section's Padding above the spacing box,
+ * Size's shortcuts.
  */
 function SectionLead({
   sectionKey,
   surroundings,
   arrange,
-  minHeightDrawn,
   widthRow,
 }: {
   sectionKey: InspectorSectionKey;
   surroundings: StyleFieldSurroundings;
   arrange: ArrangedSection["arrange"];
-  minHeightDrawn: boolean;
   /** Size's Width field, where "Inside its parent" draws it under Width. */
   widthRow?: InspectedStyleProperty | undefined;
 }): React.JSX.Element | null {
@@ -704,6 +715,9 @@ function SectionLead({
       />
     );
   }
+  // In a style editor, the style's own icon and its place, above Size and
+  // Gap; nothing on a block's own Style tab, whose icon is content.
+  if (sectionKey === "icon") return <StyleIconFields />;
   // The block's text style first: the whole look its other fields adjust.
   if (sectionKey === "typography") {
     return <TextStylePicker surroundings={surroundings} />;
@@ -718,10 +732,7 @@ function SectionLead({
   if (sectionKey !== "size") return null;
   return (
     <SettingSlot tab="style" ids={SHORTCUTS}>
-      <BlockShortcutsFields
-        surroundings={surroundings}
-        minHeightDrawn={minHeightDrawn}
-      />
+      <BlockShortcutsFields surroundings={surroundings} />
     </SettingSlot>
   );
 }
@@ -812,63 +823,73 @@ function SectionFields({
 
   return (
     <fieldset ref={fields} className="nx-inspector__fields" disabled={readOnly}>
-      <SectionHeld.Provider value={readOnly}>
-        <SectionLead
-          sectionKey={sectionKey}
-          surroundings={surroundings}
-          arrange={arrange}
-          widthRow={widthRow}
-          minHeightDrawn={(rings?.rest ?? shown).some(
-            property => property.property === "minHeight"
-          )}
-        />
-        {rings === undefined ? null : (
-          <SettingSlot tab="style" ids={SPACING_IDS}>
-            <SpacingBox
-              margin={rings.margin}
-              padding={rings.padding}
-              surroundings={surroundings}
-            />
-          </SettingSlot>
-        )}
-        {(rings?.rest ?? shown).map(property => (
-          <SettingSlot
-            key={`${surroundings.nodeId}:${property.property}`}
-            tab="style"
-            // Min height draws a Section's Height presets over it, so the
-            // row is kept for those as well.
-            ids={
-              property.property === "minHeight"
-                ? [property.property, SHORTCUT_IDS.height]
-                : [property.property]
-            }
-          >
-            {waitsBehindButton(
-              property,
-              revealed ?? NONE,
-              surroundings,
-              target
-            ) ? (
-              <BackgroundImageReveal
-                onReveal={() => {
-                  onReveal?.(property.property);
-                  setFocusRow(property.property);
-                }}
-              />
-            ) : (
-              <ShownRow
-                property={property}
-                sectionKey={sectionKey}
+      {/* The block drawn, so a choice's explanation line goes once another
+          block is selected. */}
+      <ChoiceLineSubject.Provider value={surroundings.nodeId}>
+        <SectionHeld.Provider value={readOnly}>
+          <SectionLead
+            sectionKey={sectionKey}
+            surroundings={surroundings}
+            arrange={arrange}
+            widthRow={widthRow}
+          />
+          {rings === undefined ? null : (
+            <SettingSlot tab="style" ids={SPACING_IDS}>
+              <SpacingBox
+                margin={rings.margin}
+                padding={rings.padding}
                 surroundings={surroundings}
-                target={target}
               />
-            )}
-          </SettingSlot>
-        ))}
-        <NothingSetNote shown={shown.length} arrange={arrange} />
-      </SectionHeld.Provider>
+            </SettingSlot>
+          )}
+          {(rings?.rest ?? shown).map(property => (
+            <SettingSlot
+              key={`${surroundings.nodeId}:${property.property}`}
+              tab="style"
+              ids={slotIdsOf(sectionKey, property.property)}
+            >
+              {waitsBehindButton(
+                property,
+                revealed ?? NONE,
+                surroundings,
+                target
+              ) ? (
+                <BackgroundImageReveal
+                  onReveal={() => {
+                    onReveal?.(property.property);
+                    setFocusRow(property.property);
+                  }}
+                />
+              ) : (
+                <ShownRow
+                  property={property}
+                  sectionKey={sectionKey}
+                  surroundings={surroundings}
+                  target={target}
+                />
+              )}
+            </SettingSlot>
+          ))}
+          {/* A section showing no row says nothing more: its header names it,
+            and "Add CSS property" offers what it can hold. */}
+        </SectionHeld.Provider>
+      </ChoiceLineSubject.Provider>
     </fieldset>
   );
+}
+
+/**
+ * The ids the settings search keeps a shown row by: Min height's for a
+ * Section's Full screen too, which is drawn over it, and Size's Height's for
+ * its Fill / Fit / Fixed too, drawn with it as one row.
+ */
+function slotIdsOf(
+  sectionKey: InspectorSectionKey,
+  property: string
+): readonly string[] {
+  if (property === "minHeight") return [property, SHORTCUT_IDS.fullScreen];
+  if (sectionKey === "size" && property === "height") return HEIGHT_SLOT_IDS;
+  return [property];
 }
 
 /** One shown row: the presets a block draws over it, then its fields. */
@@ -895,11 +916,26 @@ function ShownRow({
           stored={property.value}
         />
       ) : null}
-      <StylePropertyFields
-        property={withOverlayOffered(property, surroundings, target)}
-        namesSection={property.property === sectionKey}
-        {...surroundings}
-      />
+      {sectionKey === "size" && property.property === "height" ? (
+        // Size's Height, with Fill / Fit / Fixed over it under a Row or a
+        // Grid.
+        <SizeHeightFields
+          surroundings={surroundings}
+          field={
+            <StylePropertyFields
+              property={property}
+              namesSection={false}
+              {...surroundings}
+            />
+          }
+        />
+      ) : (
+        <StylePropertyFields
+          property={withOverlayOffered(property, surroundings, target)}
+          namesSection={property.property === sectionKey}
+          {...surroundings}
+        />
+      )}
     </>
   );
 }

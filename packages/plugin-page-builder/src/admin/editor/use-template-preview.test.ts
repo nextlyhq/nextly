@@ -195,6 +195,35 @@ describe("the entry a template opens on", () => {
   });
 });
 
+describe("what the list says of the collection", () => {
+  it("carries its rich-text fields, for Entry content's note", async () => {
+    const answer = listed([NEWEST]);
+    listPreviewEntries.mockResolvedValue({
+      ...answer,
+      meta: {
+        ...answer.meta,
+        blocksFields: [],
+        richTextFields: [{ name: "content", label: "Content" }],
+      },
+    });
+    entriesReadable(["p2"]);
+    const { result } = renderHook(() => useTemplatePreview(ARGS));
+    await waitFor(() =>
+      expect(result.current.richTextFields).toEqual([
+        { name: "content", label: "Content" },
+      ])
+    );
+    expect(result.current.blocksFields).toEqual([]);
+  });
+
+  it("carries none while the list has not answered or was refused (the control)", async () => {
+    listPreviewEntries.mockRejectedValue(new Error("Forbidden"));
+    const { result } = renderHook(() => useTemplatePreview(ARGS));
+    await waitFor(() => expect(result.current.list.state).toBe("refused"));
+    expect(result.current.richTextFields).toBeUndefined();
+  });
+});
+
 describe("an entry listed but not readable", () => {
   it("is named as unavailable, and the canvas reads no entry, rather than claiming the listed row", async () => {
     // Listed, then deleted before its read: the read is refused.

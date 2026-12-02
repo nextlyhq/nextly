@@ -170,7 +170,7 @@ export function planTurnInto(
     target,
     converter.carries ?? {}
   );
-  const { turned, trimmed } = turnedNode(
+  const { turned, trimmed } = retypedNode(
     node,
     { type: to, definition: target, props: converted.props, bindings },
     library
@@ -186,8 +186,14 @@ export function planTurnInto(
   };
 }
 
-/** What the turned block is made of, beside the block it was. */
-interface TurnedParts {
+/**
+ * What a retyped block is made of, beside the block it was: its new type and
+ * that type's definition, and its props and bindings as the new type takes
+ * them.
+ *
+ * @experimental Settles with the editor's "Turn into".
+ */
+export interface RetypedParts {
   readonly type: string;
   readonly definition: AnyBlockDefinition;
   readonly props: BlockNode["props"];
@@ -197,11 +203,19 @@ interface TurnedParts {
 /**
  * The turned block: the new type's props and bindings, the block's own
  * styles with its block style folded in (what the new type supports), and
- * the fields it keeps. `trimmed` says part of the block style gave way.
+ * the fields it keeps whatever its type (its name, classes, visibility and
+ * Advanced settings). `trimmed` says part of the block style gave way.
+ *
+ * Published so an edit that puts a block of another type in a block's place
+ * without a converter (an Entry content block's "Replace with Rich text")
+ * makes the block Turn into would make, rather than a second list of what a
+ * block keeps.
+ *
+ * @experimental Settles with the editor's "Turn into".
  */
-function turnedNode(
+export function retypedNode(
   node: BlockNode,
-  parts: TurnedParts,
+  parts: RetypedParts,
   library: readonly NamedClass[]
 ): { readonly turned: BlockNode; readonly trimmed: boolean } {
   const worn = lookOf(node, library);
@@ -523,5 +537,5 @@ function supportedStyles(
   styles: NodeStyles | undefined,
   target: AnyBlockDefinition
 ): NodeStyles | undefined {
-  return supportedStylesOf(styles, target.supports).styles;
+  return supportedStylesOf(styles, target.supports, target).styles;
 }

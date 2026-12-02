@@ -55,7 +55,11 @@ import type {
   ReadKind,
 } from "./context";
 import { listCollections } from "./list-collections";
-import { componentSource, layoutRegions } from "./next-documents";
+import {
+  componentSource,
+  embeddedDraftsFor,
+  layoutRegions,
+} from "./next-documents";
 import type { EntryPathReads } from "./next-entry-paths";
 import type { BlocksLayoutsProvider } from "./next-layouts";
 import {
@@ -723,12 +727,16 @@ export function routeReadSources(args: {
     locale: context.locale,
     window,
   };
+  const drafts = () => embeddedDraftsFor(config, entry, context);
   return {
+    // The drafts of what the page embeds that this render may draw, asked
+    // once between the two reads and only if either has something to read.
     components: componentSource(
       config,
       readerFor(config),
       budget,
-      context.locale
+      context.locale,
+      drafts
     ),
     layout: async () =>
       await layoutRegions({
@@ -737,6 +745,7 @@ export function routeReadSources(args: {
         entry,
         locale: context.locale,
         budget,
+        drafts,
       }),
     bindings: async ask =>
       await readBindingSources({

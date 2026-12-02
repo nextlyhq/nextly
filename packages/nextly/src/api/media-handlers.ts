@@ -72,9 +72,16 @@ import { visitorReadsSystemResource } from "../auth/resource-readable";
 import type { SanitizedNextlyConfig } from "../collections/config/define-config";
 import { getService } from "../di";
 import { SYSTEM_READ_POLICY } from "../domains/auth/system-write-policy";
-import { afterDeleteWindow } from "../domains/media/delete-window-timers";
+import {
+  afterDeleteWindow,
+  servicesReleaseCount,
+} from "../domains/media/delete-window-timers";
 import { MEDIA_DELETE_LIMIT } from "../domains/media/media-delete-limit";
-import type { PendingMediaDeletes } from "../domains/media/pending-delete";
+import {
+  createBackgroundSweep,
+  type PendingMediaDeletes,
+} from "../domains/media/pending-delete";
+import { loadNextAfter } from "../domains/webhooks/after-drain";
 import { NextlyError } from "../errors/nextly-error";
 import { getCachedNextly, getNextly, type GetNextlyOptions } from "../init";
 import { withTimezoneFormatting } from "../lib/date-formatting";
@@ -171,6 +178,8 @@ const MEDIA_ACTION_BY_ROUTE: Partial<
   "media-usage": "read",
   // A copy is read as the item is, so it is never more readable than it.
   "serve-media-copy": "read",
+  // So is an item's own file, past the fonts its route serves to anyone.
+  "serve-media-bytes": "read",
   "upload-media": "create",
   "create-folder": "create",
   "update-media": "update",
@@ -196,6 +205,7 @@ const READ_ROUTE_TYPES = new Set<ParsedMediaRoute["type"]>([
   "get-root-contents",
   "media-counts",
   "serve-media-copy",
+  "serve-media-bytes",
 ]);
 
 /**
@@ -230,10 +240,14 @@ async function gateMediaRoute(
     if (!READ_ROUTE_TYPES.has(route.type)) {
       throwUnmatchedRoute(path, method);
     }
-    // A copy is an image's bytes, which no other read here hands out: it is
-    // served on this mount only while a visitor may read media, as the gated
-    // mount serves a visitor, so a copy is never more readable than its item.
-    if (route.type === "serve-media-copy") {
+    // A copy and an item's own file are its bytes, which no other read here
+    // hands out: they are served on this mount only while a visitor may read
+    // media, as the gated mount serves a visitor, so neither is ever more
+    // readable than its item.
+    if (
+      route.type === "serve-media-copy" ||
+      route.type === "serve-media-bytes"
+    ) {
       await ensureInitialized();
       if (
         !(await visitorReadsSystemResource(
@@ -283,6 +297,27 @@ async function gateMediaRoute(
     actor: actorFromAuthContext(auth),
     auth,
   };
+}
+
+/**
+ * Whether this mount's gate lets the caller read the route: the same gate,
+ * asked as a question rather than answered with its refusal, for a route
+ * that refuses as if the item were absent. Only a refusal is a no; anything
+ * else the gate throws (a database that cannot be reached) stays an error.
+ */
+async function passesReadGate(
+  request: Request,
+  route: ParsedMediaRoute,
+  path: string[] | undefined,
+  requireAuth: boolean
+): Promise<boolean> {
+  try {
+    const gate = await gateMediaRoute(request, route, path, "GET", requireAuth);
+    return !(gate instanceof Response);
+  } catch (error) {
+    if (NextlyError.isAuthRequired(error)) return false;
+    throw error;
+  }
 }
 
 // ============================================================
@@ -890,7 +925,7 @@ const deletionBodySchema = z.object({
   ids: z.array(z.string().min(1)).min(1).max(MEDIA_DELETE_LIMIT),
 });
 
-/** The library reads that finish deletes whose window has ended. */
+/** The library reads that start the background sweep of deletes whose window has ended. */
 const LIBRARY_READS = new Set<ParsedMediaRoute["type"]>([
   "list-media",
   "get-folder-contents",
@@ -937,7 +972,7 @@ function finishDeletesAt(ids: readonly string[], deadline: number): void {
       getNextlyLogger().warn({
         kind: "media-delete-sweep-failed",
         message:
-          "Deleted media items could not be scheduled; the next read finishes them.",
+          "Deleted media items could not be scheduled; the job queued with them, or the library's background sweep, finishes them.",
         error: error instanceof Error ? error.message : String(error),
       });
     }
@@ -948,7 +983,7 @@ function finishDeletesAt(ids: readonly string[], deadline: number): void {
  * Finish the deletes whose window has ended: every one of `ids` when a
  * delete's timer names the items it marked, however many, else one bounded
  * sweep of any that are due. Never fails its caller: what is left is tried
- * again by the next library read. A timer's sweep that fails once the
+ * again by the library's background sweep. A timer's sweep that fails once the
  * services were `released` under it says nothing: the release is what failed
  * it, after the services, and whatever logs them, have gone.
  */
@@ -968,16 +1003,42 @@ async function sweepPendingDeletes(
     getNextlyLogger().warn({
       kind: "media-delete-sweep-failed",
       message:
-        "Deleted media items could not be finished; the next read tries again.",
+        "Deleted media items could not be finished; the library's background sweep tries again.",
       error: error instanceof Error ? error.message : String(error),
     });
   }
 }
 
 /**
+ * The library reads' backstop sweep, started after a read has answered and at
+ * most once a minute on this server (`createBackgroundSweep`).
+ */
+function newLibrarySweep(): ReturnType<typeof createBackgroundSweep> {
+  return createBackgroundSweep({
+    sweep: released => sweepPendingDeletes(undefined, released),
+    loadAfter: loadNextAfter,
+    // It stops with the services, as a delete's own timers do.
+    releases: servicesReleaseCount,
+    warnStale: message =>
+      getNextlyLogger().warn({ kind: "media-delete-sweep-stale", message }),
+  });
+}
+
+let librarySweep = newLibrarySweep();
+
+/**
+ * Start the library reads' backstop sweep afresh, as a new server would, so a
+ * test's read starts one whatever an earlier test's read started a moment ago.
+ */
+export function _resetLibrarySweepForTests(): void {
+  librarySweep = newLibrarySweep();
+}
+
+/**
  * Delete items so that the delete can be undone: each is marked, leaves the
  * library at once, and is deleted with its files once the window ends, by a
- * timer here, by the job queued with the marks, or by the next library read.
+ * timer here, by the job queued with the marks, or by the library reads'
+ * background sweep.
  */
 async function handleDeleteMediaLater(
   request: Request,
@@ -1148,16 +1209,19 @@ export function createMediaHandlers(options?: MediaHandlerOptions) {
         const resolvedParams = await ctx.params;
         const route = parseMediaRoute(resolvedParams.path, "GET");
         /*
-         * Answered BEFORE the gate, and deliberately: a browser fetching a
+         * Answered before the gate, and deliberately: a browser fetching a
          * font carries no session, so on a gated mount this route would
          * otherwise answer 401 and the page would fall back to another face.
-         * What keeps that safe is that the handler serves only the publicly
-         * servable mime types and 404s everything else — the whole of its
-         * access control, stated in one place.
+         * The handler serves a font to anyone and asks this mount's own gate
+         * (`mayRead`) about every other type, refusing as if absent.
          */
         if (route.type === "serve-media-bytes") {
           await ensureInitialized();
-          return await handleServeMediaBytes(route.mediaId!, request);
+          return await handleServeMediaBytes(route.mediaId!, request, {
+            privateCache: requireAuth,
+            mayRead: () =>
+              passesReadGate(request, route, resolvedParams.path, requireAuth),
+          });
         }
         const gate = await gateMediaRoute(
           request,
@@ -1182,9 +1246,10 @@ export function createMediaHandlers(options?: MediaHandlerOptions) {
           );
         }
 
-        // The library's reads finish any delete whose window ended while no
-        // timer was left to finish it.
-        if (LIBRARY_READS.has(route.type)) await sweepPendingDeletes();
+        // The library's reads start the backstop sweep for any delete whose
+        // window ended while no timer or job finished it, in the background:
+        // the read answers with its own statements alone.
+        if (LIBRARY_READS.has(route.type)) librarySweep.offer();
 
         let response: Response;
         switch (route.type) {

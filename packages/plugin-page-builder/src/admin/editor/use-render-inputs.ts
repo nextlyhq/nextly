@@ -49,6 +49,7 @@ import {
   pageStyleTrace,
   previewWidth,
   selectionIsInspectable,
+  stateOfferedAt,
   useCanvasDrag,
   useFormsShownAgain,
   type CanvasDrag,
@@ -86,6 +87,7 @@ import { useStoredSiteStyle } from "../site-style-read";
 
 import {
   useCanvasPageContext,
+  useDrawnCanvasReads,
   useRenewedForForms,
   type VisitorLists,
 } from "./canvas-page-context";
@@ -123,7 +125,7 @@ import { canvasConditionsFor } from "./visitor-lists";
  * clicking back to one block restores the state they were editing. Writing
  * `base` into the state instead would silently discard it.
  */
-function shownStyleStateFor(
+export function shownStyleStateFor(
   editing: StyleState,
   document: BlockDocument,
   selectedIds: readonly string[],
@@ -131,7 +133,13 @@ function shownStyleStateFor(
 ): StyleState {
   const switcherIsOnScreen =
     selectedIds.length <= 1 && selectionIsInspectable(document, selectedId);
-  return switcherIsOnScreen ? editing : "base";
+  // Shown as Normal, too, on a block that doesn't offer the state (Disabled,
+  // chosen on a Button, then a Box selected): its values there would never
+  // match, and saving refuses them. Kept, not reset, as above, so selecting
+  // a Button again brings Disabled back.
+  return switcherIsOnScreen && stateOfferedAt(document, selectedId, editing)
+    ? editing
+    : "base";
 }
 
 /**
@@ -369,10 +377,9 @@ function useCanvasRender({
    * `siteBreakpoints` beside this one returns an equal set today and offers no
    * error on the day the render context grows a tier this does not have.
    *
-   * Memoised, and that also settles a churn problem: `siteBreakpoints` builds a
-   * fresh `{ viewport: [], container: [] }` when no site style is stored, so an
-   * inline call handed the inspector a new object every render and the panel
-   * re-subscribed a media query per breakpoint on every keystroke.
+   * Memoised, and that also settles a churn problem: an inline call could hand
+   * the inspector a new object every render, and the panel re-subscribed a
+   * media query per breakpoint on every keystroke.
    */
   /*
    * The renderer inputs, from the ONE derivation the entry screen's miniature
@@ -1255,13 +1262,19 @@ export function useBoundCanvasRender(
   // in the Layout's header or footer counts, not only the page's own.
   const formsRound = useFormsShownAgain(trees);
   const context = useRenewedForForms(canvasRender.context, formsRound);
+  // Drawn with the reads it last drew whole until new ones have answered, so
+  // a save (which drops the kept reads) blinks nothing on the canvas.
+  const reads = useMemo(() => ({ context, bindings }), [context, bindings]);
+  const drawnReads = useDrawnCanvasReads(reads);
   const bound = useMemo(
     () => ({
       ...canvasRender,
-      ...(context === undefined ? {} : { context }),
-      bindings,
+      ...(drawnReads.context === undefined
+        ? {}
+        : { context: drawnReads.context }),
+      bindings: drawnReads.bindings,
     }),
-    [canvasRender, context, bindings]
+    [canvasRender, drawnReads]
   );
   // Judged on the page's tree as the canvas draws it (repaired, composed and
   // gated by the renderer's own pipeline), so a mark lands on the block that

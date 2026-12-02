@@ -43,7 +43,7 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
     setting: "contentWidth",
     tab: "style",
     section: "Layout",
-    label: "Width for this section",
+    label: "Content width",
   },
   {
     block: "core/section",
@@ -82,6 +82,13 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
   },
   {
     block: "core/box",
+    setting: "linkLabel",
+    tab: "content",
+    section: "Link",
+    label: "Screen reader label",
+  },
+  {
+    block: "core/box",
     setting: "as",
     tab: "advanced",
     section: "HTML",
@@ -92,7 +99,7 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
     setting: "rel",
     tab: "advanced",
     section: "HTML",
-    label: "Link relationship",
+    label: "Tell search engines",
   },
   {
     block: "core/box",
@@ -106,7 +113,7 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
     setting: "contentWidth",
     tab: "style",
     section: "Layout",
-    label: "Width for this section",
+    label: "Content width",
   },
   {
     block: "core/columns",
@@ -127,7 +134,42 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
     setting: "contentWidth",
     tab: "style",
     section: "Layout",
-    label: "Width for this section",
+    label: "Content width",
+  },
+  {
+    block: "core/column",
+    setting: "link",
+    tab: "content",
+    section: "Link",
+    label: "Link",
+  },
+  {
+    block: "core/column",
+    setting: "entryCollection",
+    tab: "content",
+    section: "Link",
+    label: "Linked collection",
+  },
+  {
+    block: "core/column",
+    setting: "entryId",
+    tab: "content",
+    section: "Link",
+    label: "Linked entry",
+  },
+  {
+    block: "core/column",
+    setting: "target",
+    tab: "content",
+    section: "Link",
+    label: "Open in a new tab",
+  },
+  {
+    block: "core/column",
+    setting: "linkLabel",
+    tab: "content",
+    section: "Link",
+    label: "Screen reader label",
   },
   {
     block: "core/column",
@@ -135,6 +177,13 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
     tab: "advanced",
     section: "HTML",
     label: "HTML tag",
+  },
+  {
+    block: "core/column",
+    setting: "rel",
+    tab: "advanced",
+    section: "HTML",
+    label: "Tell search engines",
   },
   {
     block: "core/column",
@@ -148,7 +197,7 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
     setting: "contentWidth",
     tab: "style",
     section: "Layout",
-    label: "Width for this section",
+    label: "Content width",
   },
   {
     block: "core/card",
@@ -180,6 +229,13 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
   },
   {
     block: "core/card",
+    setting: "linkLabel",
+    tab: "content",
+    section: "Link",
+    label: "Screen reader label",
+  },
+  {
+    block: "core/card",
     setting: "as",
     tab: "advanced",
     section: "HTML",
@@ -190,7 +246,7 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
     setting: "rel",
     tab: "advanced",
     section: "HTML",
-    label: "Link relationship",
+    label: "Tell search engines",
   },
   {
     block: "core/card",
@@ -204,7 +260,7 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
     setting: "contentWidth",
     tab: "style",
     section: "Layout",
-    label: "Width for this section",
+    label: "Content width",
   },
   {
     block: "core/accordion",
@@ -246,7 +302,7 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
     setting: "contentWidth",
     tab: "style",
     section: "Layout",
-    label: "Width for this section",
+    label: "Content width",
   },
   {
     block: "core/accordion-item",
@@ -309,7 +365,7 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
     setting: "rel",
     tab: "advanced",
     section: "HTML",
-    label: "Link relationship",
+    label: "Tell search engines",
   },
   {
     block: "core/heading",
@@ -470,7 +526,7 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
     setting: "rel",
     tab: "advanced",
     section: "HTML",
-    label: "Link relationship",
+    label: "Tell search engines",
   },
   {
     block: "core/button",
@@ -514,12 +570,35 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
     section: "Button",
     label: "Screen reader label",
   },
+  // Visitors can't press it: offered while the button has no link.
+  {
+    block: "core/button",
+    setting: "disabled",
+    tab: "content",
+    section: "Button",
+    label: "Disabled",
+  },
+  // A button's icon and where it sits beside the label.
+  {
+    block: "core/button",
+    setting: "icon",
+    tab: "content",
+    section: "Button",
+    label: "Icon",
+  },
+  {
+    block: "core/button",
+    setting: "iconPlace",
+    tab: "content",
+    section: "Button",
+    label: "Place",
+  },
   {
     block: "core/button",
     setting: "rel",
     tab: "advanced",
     section: "HTML",
-    label: "Link relationship",
+    label: "Tell search engines",
   },
   {
     block: "core/button",
@@ -610,7 +689,7 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
     setting: "contentWidth",
     tab: "style",
     section: "Layout",
-    label: "Width for this section",
+    label: "Content width",
   },
   {
     block: "core/quote",
@@ -666,7 +745,7 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
     setting: "rel",
     tab: "advanced",
     section: "HTML",
-    label: "Link relationship",
+    label: "Tell search engines",
   },
   {
     block: "core/embed",
@@ -757,7 +836,7 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
     setting: "rel",
     tab: "advanced",
     section: "HTML",
-    label: "Link relationship",
+    label: "Tell search engines",
   },
   {
     block: "core/collection-loop",
@@ -834,7 +913,7 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
     setting: "contentWidth",
     tab: "style",
     section: "Layout",
-    label: "Width for this section",
+    label: "Content width",
   },
   {
     block: "core/entry-content",
@@ -855,6 +934,50 @@ export const CORE_SETTING_PLACES: readonly SettingPlace[] = [
     setting: "contentWidth",
     tab: "style",
     section: "Layout",
-    label: "Width for this section",
+    label: "Content width",
+  },
+  // A Menu's links, drawn as its rows, and its name for screen readers.
+  {
+    block: "core/menu",
+    setting: "links",
+    tab: "content",
+    section: "Links",
+    label: "Links",
+  },
+  // Where its phone menu shows and opens, and which way its links run.
+  {
+    block: "core/menu",
+    setting: "phoneMenuOn",
+    tab: "content",
+    section: "Phone menu",
+    label: "Show ☰ menu on",
+  },
+  {
+    block: "core/menu",
+    setting: "showMenuWord",
+    tab: "content",
+    section: "Phone menu",
+    label: "Show the word Menu",
+  },
+  {
+    block: "core/menu",
+    setting: "phoneMenuOpens",
+    tab: "content",
+    section: "Phone menu",
+    label: "Phone menu opens",
+  },
+  {
+    block: "core/menu",
+    setting: "direction",
+    tab: "content",
+    section: "Menu",
+    label: "Direction",
+  },
+  {
+    block: "core/menu",
+    setting: "ariaLabel",
+    tab: "advanced",
+    section: "HTML",
+    label: "Screen reader label",
   },
 ];

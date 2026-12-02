@@ -9,6 +9,9 @@ import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
+// The same port probe the admin speed check uses.
+import { portOpen } from "../admin-speed/playground.mjs";
+
 import {
   BASE,
   DB_FILE,
@@ -22,8 +25,6 @@ import {
   flag,
   sleep,
 } from "./config.mjs";
-// The same port probe the admin speed check uses.
-import { portOpen } from "../admin-speed/playground.mjs";
 
 function serverEnv(log) {
   const { NODE_ENV: _inherited, ...base } = process.env;

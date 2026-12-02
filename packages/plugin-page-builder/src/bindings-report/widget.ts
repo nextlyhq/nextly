@@ -45,8 +45,8 @@ export function bindingsToFixAttention(
 ): AttentionItem {
   return defineAttentionItem({
     id: BINDINGS_TO_FIX_ATTENTION_ID,
-    label: "Bindings to fix",
-    reason: "Bindings whose field or block changed after they were saved",
+    label: "Connected fields to fix",
+    reason: "Connections whose field or block changed after they were saved",
     permission: EDIT_PAGES_PERMISSION,
     link: BINDINGS_TO_FIX_ADMIN_PATH,
     count: ({ user }) => visible(user),
@@ -57,9 +57,9 @@ export function bindingsToFixAttention(
 export function bindingsToFixWidget(visible: VisibleBindings): AnyWidget {
   return defineWidget({
     id: "page-builder/bindings-to-fix",
-    title: "Bindings to fix",
+    title: "Connected fields to fix",
     description:
-      "Bindings whose field or block changed after they were saved, each showing its fallback until it is fixed.",
+      "Connections whose field or block changed after they were saved, each showing its fallback until it is fixed.",
     category: "Content",
     size: { default: { w: 6, h: 4 }, min: { w: 6, h: 4 } },
     access: EDIT_PAGES_PERMISSION,

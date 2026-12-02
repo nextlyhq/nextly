@@ -6,7 +6,7 @@
  *
  * @module admin/editor/site-style-history.test
  */
-import { act, renderHook } from "@testing-library/react";
+import { act, render, renderHook, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -54,7 +54,8 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   useTrackedWrite: () => () => {},
 }));
 
-const { useSiteStyleHistory } = await import("./site-style-history");
+const { RemountOnStyleReplay, StyleRevisionContext, useSiteStyleHistory } =
+  await import("./site-style-history");
 const { SiteStyleHistoryContext, useSaveSiteStyle } = await import(
   "../site-style-client"
 );
@@ -348,5 +349,100 @@ describe("a Design writer's save and its undo, through the editor's read", () =>
     expect(history.result.current.replay.revision).toBe(before + 1);
     expect(history.result.current.replay.settling).toBe(false);
     expect(toastError).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * A Design tab inside the remount, as the panel draws one: two colour rows
+ * known by their variable, a button known only by its name, and a control
+ * outside the tab, as the top bar's Undo is.
+ */
+function tabWith(
+  revision: number,
+  settling: boolean,
+  rows: readonly string[] = ["color.sun", "color.sea"]
+) {
+  return createElement(
+    "div",
+    null,
+    createElement("button", { type: "button" }, "Undo"),
+    createElement(
+      StyleRevisionContext.Provider,
+      { value: { revision, settling } },
+      createElement(
+        RemountOnStyleReplay,
+        null,
+        ...rows.map(key =>
+          createElement(
+            "button",
+            { key, type: "button", "data-variable-key": key },
+            key
+          )
+        ),
+        createElement(
+          "button",
+          { key: "paste", type: "button" },
+          "Paste colors…"
+        )
+      )
+    )
+  );
+}
+
+const focusedText = (): string | null =>
+  document.activeElement === document.body
+    ? null
+    : (document.activeElement?.textContent ?? null);
+
+describe("the focus across a style step's undo or redo", () => {
+  it("is put back on the same row, by its variable, once the tab remounts", async () => {
+    const view = render(tabWith(0, false));
+    const sea = view.getByText("color.sea");
+    sea.focus();
+    view.rerender(tabWith(0, true));
+    view.rerender(tabWith(1, false));
+    // A new element: the tab remounted, so the focus had to be put back.
+    expect(view.getByText("color.sea")).not.toBe(sea);
+    await waitFor(() => expect(focusedText()).toBe("color.sea"));
+  });
+
+  it("is put back on a control known only by its role and name", async () => {
+    const view = render(tabWith(0, false));
+    view.getByText("Paste colors…").focus();
+    view.rerender(tabWith(0, true));
+    view.rerender(tabWith(1, false));
+    await waitFor(() => expect(focusedText()).toBe("Paste colors…"));
+  });
+
+  it("goes to the nearest control when the one it was on has gone", async () => {
+    const view = render(tabWith(0, false, ["color.sun", "color.sea"]));
+    view.getByText("color.sea").focus();
+    view.rerender(tabWith(0, true, ["color.sun", "color.sea"]));
+    // The undo took color.sea away: the control in its place has the focus.
+    view.rerender(tabWith(1, false, ["color.sun"]));
+    await waitFor(() => expect(focusedText()).toBe("Paste colors…"));
+  });
+
+  it("is not moved when it was outside the tab as the step replayed", async () => {
+    const view = render(tabWith(0, false));
+    const undo = view.getByText("Undo");
+    undo.focus();
+    view.rerender(tabWith(0, true));
+    view.rerender(tabWith(1, false));
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(document.activeElement).toBe(undo);
+  });
+
+  it("is not taken back from where the author moved it while the step replayed", async () => {
+    const view = render(tabWith(0, false));
+    view.getByText("color.sea").focus();
+    view.rerender(tabWith(0, true));
+    const undo = view.getByText("Undo");
+    undo.focus();
+    view.rerender(tabWith(1, false));
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(document.activeElement).toBe(undo);
   });
 });

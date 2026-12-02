@@ -13,7 +13,10 @@ import {
   type NamedQuerySource,
   type NamedQueryDeclaration,
 } from "@nextlyhq/blocks-engine";
-import type { getCachedNextly } from "@nextlyhq/plugin-sdk";
+import type {
+  getCachedNextly,
+  PluginCollectionTransaction,
+} from "@nextlyhq/plugin-sdk";
 
 import type { ContentAddressService } from "../address-claims/content-addresses";
 import type { RemovalInstall } from "../breakpoint-removal/service";
@@ -46,6 +49,7 @@ import type { VariablesInUseCheck } from "../site-style-storage";
 import type { RegisteredStarterPage } from "../starter-pages/starter-pages";
 import { checkedTemplateAddresses } from "../templates/template-addresses";
 import type { TemplateGuardSetup } from "../templates/template-guard";
+import type { PublishReachReads } from "../templates/template-publish-reach";
 import type { BackfillHost } from "../usage-backfill-wiring";
 
 import type { InitContext } from "./install-context";
@@ -120,6 +124,12 @@ export interface DefinitionState {
   addressStartup: Promise<void> | null;
   // How many of a collection's entries wait for an address, set by `init`.
   waitingEntriesOf: ((collection: string) => Promise<number>) | null;
+  /**
+   * What a template's publish reaches, read on its own transaction, set by
+   * `init`: the ids of `collection`'s entries holding their address, and of
+   * those its template draws (every entry without a published own design).
+   */
+  publishReachOf: PublishReachReads | null;
   /**
    * The templates guard's lookups over the installed plugin: the RESOLVED
    * templates slug, the plugin's own collections, the registry and the
@@ -204,7 +214,7 @@ export interface Definition {
   readonly templateActions: {
     guard: () => TemplateGuardSetup;
     waitingEntries: (collection: string) => Promise<number>;
-  };
+  } & PublishReachReads;
   readonly requireTemplateGuard: () => TemplateGuardSetup;
   readonly defaultLayoutDeps: () => Promise<EnsureDefaultDeps>;
   readonly pageActionBindings: () => BindingJudging | undefined;
@@ -249,6 +259,7 @@ export function createDefinition(opts: PageBuilderOptions): Definition {
     beginAddressStart: null,
     addressStartup: null,
     waitingEntriesOf: null,
+    publishReachOf: null,
     templateGuard: null,
     composition: undefined,
     rewriteInstall: null,
@@ -301,7 +312,19 @@ export function createDefinition(opts: PageBuilderOptions): Definition {
       }
       return state.waitingEntriesOf(collection);
     },
+    servedEntries: (collection: string, tx: PluginCollectionTransaction) =>
+      requirePublishReach().servedEntries(collection, tx),
+    followingEntries: (collection: string, tx: PluginCollectionTransaction) =>
+      requirePublishReach().followingEntries(collection, tx),
   };
+  function requirePublishReach(): PublishReachReads {
+    if (state.publishReachOf === null) {
+      throw new Error(
+        "[page-builder] a template action ran before the plugin was installed"
+      );
+    }
+    return state.publishReachOf;
+  }
 
   const requireTemplateGuard = (): TemplateGuardSetup => {
     if (state.templateGuard === null) {

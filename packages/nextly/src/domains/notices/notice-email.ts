@@ -53,6 +53,7 @@ import {
 } from "./notice-kinds";
 import {
   NoticesService,
+  kindVisibleTo,
   type NoticesDb,
   type StoredNotice,
 } from "./notices-service";
@@ -294,9 +295,8 @@ async function stillShown(
   if (notice === null) return null;
   const kind = registeredNoticeKind(notice.kind);
   if (kind === undefined) return null;
-  if (kind.visible !== undefined && !(await kind.visible(notice.userId))) {
-    return null;
-  }
+  // The same question the list asks: the kind's audience and its `visible`.
+  if (!(await kindVisibleTo(kind, notice.userId))) return null;
   // Their list withholds what a notice says of a subject they may not read, so no email says it.
   if (kind.readable !== undefined) {
     const parsed = kind.data.safeParse(notice.data);

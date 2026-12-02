@@ -9,7 +9,7 @@
  *   page's part, with copy and edit) and its header & footer, then its
  *   search and sharing, as a plugin that edits SEO says it, or the builder's
  *   own preview where none does (`settings-general`).
- * - **Fields**: every other field of the page, drawn by the entry form's own
+ * - **More details**: every other field of the page, drawn by the entry form's own
  *   renderer (`settings-fields`); left out where nothing is left for it.
  * - Then the tabs other plugins add to the Settings place, in their declared
  *   order, lifted into the same row; a tab that says it does not apply to
@@ -19,7 +19,7 @@
  * may change the site's settings: they apply to the live site at once, so
  * they open in their own dialog that says so (`settings-site`). Everything
  * here is saved with the page, as the line at the bottom of every tab says,
- * beside "Open as form".
+ * beside "Open in the content editor".
  *
  * A document that is not a page (a component, a template) keeps its own
  * settings on General, with the place's tabs in the same row.
@@ -31,6 +31,7 @@
  * @module admin/editor/settings-dialog
  */
 import type { DocumentKind } from "@nextlyhq/blocks-engine";
+import { MESSAGE_WORDS, PROPERTY_WORDS } from "@nextlyhq/builder";
 import type { BuilderShellProps } from "@nextlyhq/builder/shell";
 import {
   useDocumentField,
@@ -84,7 +85,10 @@ import {
   type SettingsBreakpoints,
   type SiteSettingsQuery,
 } from "./settings-site";
-import { SettingsTabRequestContext } from "./settings-tab-request";
+import {
+  SettingsTabRequestContext,
+  type SettingsTabRequest,
+} from "./settings-tab-request";
 import {
   CODE_TAB,
   FIELDS_TAB,
@@ -110,7 +114,7 @@ type DialogState = Parameters<
 >[0];
 
 export interface SettingsDialogProps extends DialogState {
-  /** Which document is open: a page gets General, Fields and its address. */
+  /** Which document is open: a page gets General, More details and its address. */
   kind: DocumentKind;
   /** The page's title as the author has it now, for the dialog's heading. */
   pageTitle: string | undefined;
@@ -172,7 +176,7 @@ function headingOf(kind: DocumentKind, title: string | undefined): string {
 /**
  * The tab chosen, and the field "Show me" asked to focus once its tab is
  * drawn. The tab shown is the one chosen while it is offered: one no longer
- * offered (Fields emptied, a plugin's tab gone) gives General back rather
+ * offered (More details emptied, a plugin's tab gone) gives General back rather
  * than a blank dialog.
  */
 function useChosenTab() {
@@ -193,7 +197,7 @@ function useChosenTab() {
 }
 
 /**
- * The dialog's tabs: Fields where a page has anything left for it, the
+ * The dialog's tabs: More details where a page has anything left for it, the
  * place's tabs after it, the Code tab last for someone who may change the
  * site's settings, which one is shown, and "Show me" for a field the page
  * refused to save, which opens the dialog on that field's tab.
@@ -408,9 +412,9 @@ function SettingsBody({
 }
 
 /**
- * Where the page's own content is shown here: on Fields for a page, on
+ * Where the page's own content is shown here: on More details for a page, on
  * General for a document that is not one, and nowhere for a page with
- * nothing left for Fields.
+ * nothing left for More details.
  */
 function contentTabOf(page: boolean, showsFields: boolean): string | null {
   if (!page) return GENERAL_TAB;
@@ -451,12 +455,55 @@ function useSiteSettingsEntry(open: boolean) {
   });
   const [siteOpen, setOpen] = useState(false);
   if (!open && siteOpen) setOpen(false);
+  // Site settings asked for with Page settings (the command search's
+  // "Screen sizes"): opened over it once the read says this author may
+  // change the site's settings. Taken once the read answers either way, so
+  // a later opening of Page settings never brings it back by itself.
+  const request = useContext(SettingsTabRequestContext);
+  const answered = read.data !== undefined || read.error !== null;
+  const mayManage = read.data?.mayManageSite === true;
+  useEffect(() => {
+    if (!open || !answered || request === null) return;
+    if (request.takeSite() && mayManage) setOpen(true);
+  }, [open, answered, mayManage, request]);
+  useSiteAskEnds(open, request);
   return {
     read,
     open: siteOpen,
     setOpen,
     offer: mayOpenSiteSettings(read) ? () => setOpen(true) : undefined,
   };
+}
+
+/**
+ * An ask for Site settings ends with the Page settings it came with: taken,
+ * unanswered, when Page settings closes, or goes away while open, before
+ * its read answers, so a later opening never brings Site settings up by
+ * itself. Going away is read once the effects have settled, so React's
+ * development replay of a mount (the clean-up, then the effect again) ends
+ * nothing.
+ */
+function useSiteAskEnds(
+  open: boolean,
+  request: SettingsTabRequest | null
+): void {
+  const latest = useRef(request);
+  latest.current = request;
+  const wasOpen = useRef(open);
+  useEffect(() => {
+    if (wasOpen.current && !open) latest.current?.takeSite();
+    wasOpen.current = open;
+  }, [open]);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      queueMicrotask(() => {
+        if (!mounted.current && wasOpen.current) latest.current?.takeSite();
+      });
+    };
+  }, []);
 }
 
 /** General: a page's own, or the settings another document keeps. */
@@ -549,7 +596,7 @@ function ReadOnlyNote(): JSX.Element | null {
 }
 
 /**
- * The one row of tabs: General, Fields, then the place's tabs in their
+ * The one row of tabs: General, More details, then the place's tabs in their
  * declared order, and "Site settings ▸" apart at its right. Arrow keys move
  * between the tabs; the Site settings button is not one of them.
  */
@@ -571,7 +618,9 @@ function TabRow({
         <TabsList scrollable className="justify-start">
           <TabsTrigger value={GENERAL_TAB}>General</TabsTrigger>
           {showsFields ? (
-            <TabsTrigger value={FIELDS_TAB}>Fields</TabsTrigger>
+            <TabsTrigger value={FIELDS_TAB}>
+              {PROPERTY_WORDS.moreDetails}
+            </TabsTrigger>
           ) : null}
           {placeTabs.map(tab => (
             <TabsTrigger
@@ -625,7 +674,8 @@ function SavedWithThePage({
           className="ml-auto h-auto px-0"
           onClick={openAsForm}
         >
-          Open as form
+          {/* The ⋯ menu's words for the same move. */}
+          {MESSAGE_WORDS.openInContentEditor}
         </Button>
       )}
     </div>

@@ -46,12 +46,25 @@ Next.js checks `public/` before any route, so it still serves every file it has,
 The route:
 
 - serves only from the local adapter's folder, and only below its `baseUrl`. It answers 404 for a path that leaves the folder, for a link inside it that points outside, and for a name starting with `.`. With S3, Vercel Blob or UploadThing holding media it answers 404 for everything, and their URLs don't change.
-- sets each file's type from its extension, with `X-Content-Type-Options: nosniff`. An SVG gets a `Content-Security-Policy` that blocks scripts, and a type Nextly doesn't accept by default downloads as `application/octet-stream`.
+- sets each file's type from its extension, with `X-Content-Type-Options: nosniff`. An SVG gets the policy `default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox`, so opened directly it runs no script and loads nothing, while `<img>` and CSS backgrounds draw it as before. A type Nextly doesn't accept by default downloads as `application/octet-stream`.
 - streams the file rather than reading it into memory, and answers `Range` requests, so video and audio can seek.
 - sends an `ETag` and `Last-Modified`, and answers `304` to a client whose copy is current. Uploaded files get unique names that are never rewritten, so those are cached as `public, max-age=31536000, immutable`. A file you put in the folder yourself is revalidated on each use.
 - needs no sign-in: uploads are public, as they are when Next.js serves them. It lives outside `/admin`, so the admin's session cookie and the admin API's rate limits don't apply to it.
 
-Files Next.js serves itself, under `next dev` or once a production server restarts, get Next.js's static headers instead: `Cache-Control: public, max-age=0` and no `Content-Security-Policy`. An uploaded SVG is sanitized when it's uploaded, either way.
+Files Next.js serves itself, under `next dev` or once a production server restarts, don't pass through the route. `nextlyUploadHeaders()` from `nextly/next` gives them the same `nosniff` and SVG policy through your `next.config`'s `headers()`. A new project has it, and `withNextly()` adds it. A project created earlier adds it by hand:
+
+```typescript title="next.config.ts"
+import { nextlyUploadHeaders } from "nextly/next";
+
+const nextConfig = {
+  // ...your settings
+  async headers() {
+    return [...nextlyUploadHeaders()];
+  },
+};
+```
+
+If the config already has a `headers()`, add `...nextlyUploadHeaders()` to the list it returns. If you changed the local adapter's `baseUrl`, pass it: `nextlyUploadHeaders({ publicPath: "/media" })`. Those files keep Next.js's own caching (`Cache-Control: public, max-age=0`). An uploaded SVG is sanitized when it's uploaded, either way.
 
 If you change `baseUrl`, move the route folder to match: for `baseUrl: "/media"`, put it at `src/app/media/[...path]/route.ts`. With an absolute `baseUrl` on another host, the route has nothing to serve.
 
@@ -664,6 +677,16 @@ A media URL is where the storage adapter that holds the file serves it.
 
 A URL is never rewritten onto `NEXT_PUBLIC_APP_URL` when it is read, so a project
 whose `.env` still says `http://localhost:3000` shows its images on any other port.
+
+### An item's own file by its id
+
+`/api/media/<id>/raw` serves a media item's own file by its id, wherever it is stored, and keeps working after the file is replaced. A Page Builder font face uses it, since a font must come from your own site, and so can any image or file you give by address.
+
+- **Fonts** are served to anyone, with no sign-in, once their bytes check out as a font.
+- **Every other type** is served to whoever may read the item, as a resized copy is. On the public route that means a visitor gets it while the Public role may read media (`read-media`), which a new site's Public role can. A caller who may not read it gets `404`, the same answer as an item that doesn't exist.
+- **The headers are the uploads route's:** the file's type, `X-Content-Type-Options: nosniff`, and on an SVG the policy that stops it running script or loading anything when opened directly. An SVG is shown, not downloaded.
+- **Local disk** streams the file and answers `Range` requests. **S3, Vercel Blob and UploadThing** have an SVG read through your site, so it gets the same headers. Every other type is redirected to the file's own URL on the storage host.
+- **Caching:** the answer is revalidated on each use (`no-cache`, with an `ETag`), since the address outlives a replaced file. An address that adds the file's current version, `?v=<version>` as a resized copy's address carries it, is kept for a year.
 
 ### An absolute URL, for somewhere outside your app
 

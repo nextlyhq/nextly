@@ -30,9 +30,9 @@ describe("a Spacer's Height presets", () => {
     );
   });
 
-  it("cut a long name short with an ellipsis", () => {
-    expect(ruleFor(".nx-spacer-presets .nx-segment__option")).toMatch(
-      /text-overflow:\s*ellipsis/
-    );
+  it("wrap a long name inside its chip, never cutting it", () => {
+    const option = ruleFor(".nx-spacer-presets .nx-segment__option");
+    expect(option).toMatch(/overflow-wrap:\s*anywhere/);
+    expect(option).not.toMatch(/text-overflow:\s*ellipsis/);
   });
 });

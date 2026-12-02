@@ -46,6 +46,7 @@ import type { UseBulkMutationReturn } from "@admin/types/hooks/bulk-mutation";
 import { useBulkMutation } from "../useBulkMutation";
 
 import { refreshRemovedFromCodeSchema } from "./removed-from-code-refusal";
+import { contentMenuKey } from "./useContentMenu";
 
 /**
  * Default table parameters for Single queries
@@ -352,6 +353,9 @@ function clearSingleIdentityCaches(
 ): void {
   if (slugs.length === 0) return;
   void queryClient.invalidateQueries({ queryKey: singleKeys.lists() });
+  // The Content menu's answer lists the Singles too, under the collections' root, so a Single
+  // created or deleted is added to or taken off it.
+  void queryClient.invalidateQueries({ queryKey: contentMenuKey() });
   for (const slug of slugs) {
     void queryClient.resetQueries({ queryKey: singleKeys.detail(slug) });
     void queryClient.resetQueries({ queryKey: singleKeys.schema(slug) });
@@ -437,8 +441,10 @@ export function useUpdateSingle(): UseMutationResult<
       return await singleApi.update(slug, updates);
     },
     onSuccess: (_, { slug }) => {
-      // Invalidate all Single caches including schema
+      // Invalidate all Single caches including schema, and the Content menu's answer, which
+      // holds the Singles too under the collections' root.
       void queryClient.invalidateQueries({ queryKey: singleKeys.all() });
+      void queryClient.invalidateQueries({ queryKey: contentMenuKey() });
       void queryClient.invalidateQueries({ queryKey: singleKeys.detail(slug) });
       void queryClient.invalidateQueries({ queryKey: singleKeys.schema(slug) });
     },

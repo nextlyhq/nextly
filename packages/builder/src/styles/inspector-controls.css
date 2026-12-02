@@ -454,8 +454,18 @@
   min-width: 0;
 }
 
+/* Wide enough for its range in full, "0 to 100", while nothing is set. */
 .nx-style-inspector__opacity > .nx-style-inspector__numeric {
-  flex: 0 0 3.5rem;
+  flex: 0 0 4.25rem;
+}
+
+/*
+ * A range's number keeps a slimmer inset than a field's, so the range reads
+ * whole and the slider beside it keeps its room.
+ */
+.nx-style-inspector__opacity > .nx-style-inspector__numeric > input,
+.nx-style-inspector__unit-field > .nx-style-inspector__numeric > input {
+  padding-inline: 0.375rem;
 }
 
 .nx-style-inspector__percent {
@@ -472,8 +482,9 @@
   min-width: 0;
 }
 
+/* Wide enough for its range in full, "0 to 10,000", while nothing is set. */
 .nx-style-inspector__unit-field > .nx-style-inspector__numeric {
-  flex: 0 0 4.5rem;
+  flex: 0 0 5.25rem;
 }
 
 .nx-style-inspector__unit {
@@ -691,6 +702,16 @@
 .nx-icon-choice__option + .nx-icon-choice__option,
 .nx-icon-choice .nx-icon-choice__more {
   border-inline-start: 1px solid var(--nx-builder-border);
+}
+
+/* Letter case drawn as the letters it makes: as wide as its letters. */
+.nx-icon-choice__option--letters {
+  inline-size: auto;
+  min-inline-size: 1.5rem;
+  padding-inline: 0.375rem;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  white-space: nowrap;
 }
 
 /* A value from the list, shown by its own spelling, widens the segment. */
@@ -1002,4 +1023,77 @@
   line-height: var(--nx-builder-line-height);
   color: var(--nx-builder-text-muted);
   overflow-wrap: anywhere;
+}
+
+/*
+ * A value set on four sides as one (a border's width, a radius): its field,
+ * or the row that says the sides differ, with the link toggle at its end.
+ * The toggle is a square the height of the controls beside it, outlined like
+ * them, and filled while pressed the way every pressed choice in the panel
+ * is, so "one value for all four" reads at a glance in light and dark.
+ */
+.nx-linked-sides[data-linked=""] {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.375rem;
+}
+
+.nx-linked-sides[data-linked=""] > .nx-inspector__field {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.nx-linked-sides__head {
+  align-items: center;
+}
+
+/* The split row's control column: "Sides differ", then the toggle. */
+.nx-linked-sides__state {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-width: 0;
+}
+
+.nx-linked-sides__differ {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--nx-muted-foreground);
+  font-size: var(--nx-builder-font-size);
+}
+
+.nx-link-toggle {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  inline-size: var(--nx-control-height);
+  block-size: var(--nx-control-height);
+  min-inline-size: 24px;
+  min-block-size: 24px;
+  padding: 0;
+  border: 1px solid var(--nx-border);
+  border-radius: var(--radius-md);
+  background: var(--nx-background);
+  color: var(--nx-muted-foreground);
+  cursor: pointer;
+}
+
+.nx-link-toggle:hover {
+  color: var(--nx-foreground);
+}
+
+.nx-link-toggle:focus-visible {
+  outline: 2px solid var(--nx-ring);
+  outline-offset: 1px;
+}
+
+.nx-link-toggle[aria-pressed="true"] {
+  background: var(--nx-foreground);
+  border-color: var(--nx-foreground);
+  color: var(--nx-background);
+}
+
+.nx-link-toggle:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }

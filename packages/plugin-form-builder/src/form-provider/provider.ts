@@ -16,6 +16,7 @@
  *
  * @module form-provider/provider
  */
+import { entryIdTag } from "@nextlyhq/plugin-sdk";
 import type {
   FormAcceptResult,
   FormAccess,
@@ -32,13 +33,20 @@ import { formAvailability, trustedClientIp, type PluginContext } from "nextly";
 import { publicBotCheck } from "../handlers/bot-check";
 import { publicOneResponse } from "../handlers/one-response";
 import { submitForm } from "../handlers/submit-form";
+import {
+  discardUploads,
+  keepSentFiles,
+  type SentFiles,
+} from "../handlers/visitor-upload";
 import type {
   AnyFormField,
   FormSettings,
   ResolvedFormBuilderConfig,
 } from "../types";
+import { fieldsHiddenByCondition } from "../utils/condition-visibility";
 import { formAvailabilityNow } from "../utils/form-closing";
 import { normalizeFormSettings } from "../utils/form-settings";
+import { transformFormData } from "../utils/generate-schema";
 
 import { BOT_CHECK_SCRIPT_PATH } from "./bot-check-script";
 import { describeField } from "./describe-fields";
@@ -203,7 +211,7 @@ function describedFields(
     ? (row.fields as AnyFormField[])
     : [];
   const fields = stored.flatMap(field => {
-    const described = describeField(field);
+    const described = describeField(field, parts.config.uploads);
     return described === undefined ? [] : [described];
   });
   const oneResponse = publicOneResponse(normalizeFormSettings(row.settings));
@@ -322,6 +330,135 @@ function submittedData(
   return data;
 }
 
+/** What a native post is submitted with, once its form is read as open. */
+interface PostToSubmit {
+  readonly ref: string;
+  readonly row: FormRow;
+  readonly slug: string;
+  readonly described: FormDescription;
+  readonly post: FormPost;
+}
+
+/**
+ * A post's files, kept for its form's file fields. A form with a bot check
+ * sent without its token is kept as spam, and a spam submission keeps no
+ * visitor's files: none is stored for it.
+ */
+async function keepPostFiles(
+  parts: FormsProviderParts,
+  { ref, row, described, post }: PostToSubmit
+): Promise<SentFiles> {
+  const check = publicBotCheck(row.settings, parts.config.spamProtection);
+  const tokenless =
+    check !== undefined &&
+    !(post.answers.get(check.field) ?? []).some(value => value !== "");
+  return keepSentFiles({
+    ctx: parts.context(),
+    config: parts.config,
+    formId: ref,
+    fields: fieldsShown(row, described, post),
+    files: tokenless ? undefined : post.files,
+    request: post.request,
+  });
+}
+
+/**
+ * The form's stored fields the visitor was shown, judged by the post's own
+ * answers as a submission's are (`prepare-submission`): a file field a
+ * condition hides takes no file, as its answer would be ignored. A file
+ * field sent files counts as answered, for a condition that reads it.
+ */
+function fieldsShown(
+  row: FormRow,
+  described: FormDescription,
+  post: FormPost
+): AnyFormField[] {
+  const stored = Array.isArray(row.fields)
+    ? (row.fields as AnyFormField[])
+    : [];
+  const answers = submittedData(
+    described.fields,
+    post.answers,
+    hiddenValuesOf(row)
+  );
+  for (const [name, files] of post.files ?? []) {
+    if (files.length > 0) answers[name] = files.map(file => file.name);
+  }
+  const hidden = fieldsHiddenByCondition(
+    stored,
+    transformFormData(answers, stored)
+  );
+  return stored.filter(field => !hidden.has(field.name));
+}
+
+/**
+ * Submit a native post through the same `submitForm` the JSON address
+ * calls, its kept files named in their fields' answers. The files no stored
+ * submission claimed are taken back now, not left for the nightly pass.
+ */
+async function submitPost(
+  parts: FormsProviderParts,
+  toSubmit: PostToSubmit
+): Promise<FormAcceptResult> {
+  const { row, slug, described, post } = toSubmit;
+  const files = await keepPostFiles(parts, toSubmit);
+  if (files.kind !== "kept") return files;
+  const { request } = post;
+  const context = parts.context();
+  const result = await submitForm(
+    {
+      formSlug: slug,
+      data: {
+        ...submittedData(described.fields, post.answers, hiddenValuesOf(row)),
+        ...files.answers,
+      },
+      request,
+      metadata: {
+        ipAddress: trustedClientIp(request) ?? undefined,
+        userAgent: request.headers.get("user-agent") ?? undefined,
+        page: request.headers.get("referer") ?? undefined,
+      },
+      access: { as: "public" },
+      ...(post.locale === undefined ? {} : { locale: post.locale }),
+    },
+    { pluginContext: context, pluginConfig: installedConfig(parts) }
+  );
+  // Every file the submission did not claim goes: all of them when it was
+  // refused, or turned away by the submission limit while answered as sent;
+  // none when it was stored, as a submission or as spam.
+  await discardUploads(context, files.mediaIds).catch(() => undefined);
+  return acceptResultOf(result);
+}
+
+/** `submitForm`'s outcome, as the receiver shows it. */
+function acceptResultOf(
+  result: Awaited<ReturnType<typeof submitForm>>
+): FormAcceptResult {
+  switch (result.outcome) {
+    case "accepted":
+      return result.redirect === undefined
+        ? { kind: "sent" }
+        : {
+            kind: "sent",
+            afterSending: { kind: "page", href: result.redirect },
+          };
+    case "invalid":
+      return {
+        kind: "invalid",
+        issues: Object.entries(result.validationErrors ?? {}).map(
+          ([field, message]) => ({ field, message })
+        ),
+      };
+    // A second answer to a one-response form: this form takes no more
+    // answers from this visitor.
+    case "closed":
+    case "duplicate":
+      return { kind: "closed" };
+    default:
+      return { kind: "failed" };
+  }
+}
+
 /** The forms plugin's provider, over its own config and its started context. */
 export function formsProvider(parts: FormsProviderParts): FormProvider {
   const describe = async (
@@ -382,6 +519,13 @@ export function formsProvider(parts: FormsProviderParts): FormProvider {
       });
     },
     describe,
+    // The form's own entry tag, which every write to its row expires: an
+    // edit, a publish or unpublish, a close and a delete. A page keeps the
+    // form's description under it, so each of those refreshes the pages
+    // drawing the form at once. A blank reference names no row, and no tag.
+    cacheTags(ref) {
+      return ref.trim() === "" ? [] : [entryIdTag(slugsOf(parts).forms, ref)];
+    },
     async accept(ref, post): Promise<FormAcceptResult> {
       const described = await describe(ref, {
         access: { as: "public" },
@@ -394,50 +538,8 @@ export function formsProvider(parts: FormsProviderParts): FormProvider {
       }
       const row = await formById(parts, ref, { as: "public" }, post.locale);
       const slug = textOf(row?.slug);
-      if (slug === undefined) return { kind: "failed" };
-      const { request } = post;
-      const result = await submitForm(
-        {
-          formSlug: slug,
-          data: submittedData(
-            described.fields,
-            post.answers,
-            hiddenValuesOf(row)
-          ),
-          request,
-          metadata: {
-            ipAddress: trustedClientIp(request) ?? undefined,
-            userAgent: request.headers.get("user-agent") ?? undefined,
-            page: request.headers.get("referer") ?? undefined,
-          },
-          access: { as: "public" },
-          ...(post.locale === undefined ? {} : { locale: post.locale }),
-        },
-        { pluginContext: parts.context(), pluginConfig: installedConfig(parts) }
-      );
-      switch (result.outcome) {
-        case "accepted":
-          return result.redirect === undefined
-            ? { kind: "sent" }
-            : {
-                kind: "sent",
-                afterSending: { kind: "page", href: result.redirect },
-              };
-        case "invalid":
-          return {
-            kind: "invalid",
-            issues: Object.entries(result.validationErrors ?? {}).map(
-              ([field, message]) => ({ field, message })
-            ),
-          };
-        // A second answer to a one-response form: this form takes no more
-        // answers from this visitor.
-        case "closed":
-        case "duplicate":
-          return { kind: "closed" };
-        default:
-          return { kind: "failed" };
-      }
+      if (row === undefined || slug === undefined) return { kind: "failed" };
+      return await submitPost(parts, { ref, row, slug, described, post });
     },
   };
 }

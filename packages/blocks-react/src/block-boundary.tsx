@@ -205,6 +205,7 @@ function slotNodes(node: BlockNode, name: string): BlockNode[] {
 // from `editor-markers`.
 export {
   EDITOR_NAMESPACE,
+  ENTRY_CONTENT_ACTION_ATTRIBUTE,
   ENTRY_CONTENT_DRAWN_ATTRIBUTE,
   ENTRY_CONTENT_NOTE_ATTRIBUTE,
   INSTANCE_ATTRIBUTE,

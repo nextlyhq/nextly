@@ -15,7 +15,7 @@
  */
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 
 import type { MinimalUser } from "@nextly/types/auth";
 
@@ -43,6 +43,9 @@ import { UserQueryService } from "./user-query-service";
  * `.success`/`.data`); failures throw NextlyError.
  */
 export type GetUserResponse = MinimalUser;
+
+/** The signed-in person's own profile: their user, and their roles' names. */
+export type CurrentUserResponse = GetUserResponse & { roleNames: string[] };
 
 /**
  * The width of `users.name` and `users.image` on MySQL, the narrowest of the
@@ -101,12 +104,46 @@ export class UserAccountService extends BaseService {
   // ========================================
 
   /**
-   * Get the current user's profile (delegates to getUserById).
+   * Get the current user's profile: the user as `getUserById` reads them,
+   * plus the names of the roles they hold now, which the admin shows beside
+   * their email. `roles` keeps its ids, so a reader of it sees no change.
    *
    * @throws NextlyError(NOT_FOUND) when the user does not exist.
    */
-  async getCurrentUser(userId: number | string): Promise<GetUserResponse> {
-    return this.queryService.getUserById(userId);
+  async getCurrentUser(userId: number | string): Promise<CurrentUserResponse> {
+    const user = await this.queryService.getUserById(userId);
+    return { ...user, roleNames: await this.roleNamesOf(user.roles ?? []) };
+  }
+
+  /**
+   * The names of the roles with these ids: the ids the profile itself
+   * carries, so its ids and names always describe the same roles, however the
+   * person's assignments change between reads. In alphabetical order, so they
+   * read the same on every request and database, and without an unnamed one.
+   * Empty when they cannot be read: the profile is still answered, only the
+   * role is missing beside the email, and the failure is logged.
+   */
+  private async roleNamesOf(roleIds: readonly string[]): Promise<string[]> {
+    if (roleIds.length === 0) return [];
+    try {
+      const { roles } = this.tables;
+      const rows = (await this.db
+        .select({ name: roles.name })
+        .from(roles)
+        .where(inArray(roles.id, [...roleIds]))) as Array<{
+        name: string | null;
+      }>;
+      return rows
+        .map(row => row.name ?? "")
+        .filter(name => name !== "")
+        .sort();
+    } catch (error) {
+      this.logger.warn("The current user's role names could not be read.", {
+        roleIds: [...roleIds],
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return [];
+    }
   }
 
   /**

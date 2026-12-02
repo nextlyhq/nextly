@@ -121,13 +121,38 @@ async function returnPathOf(input: PageFormsInput): Promise<string> {
 }
 
 /**
- * The longest a kept description lives, in seconds. Nothing tells a page
- * when a provider's form changes (its fields, closing, opening), so a kept
- * description expires on its own, however long the page around it is kept.
+ * The longest a kept description lives, in seconds. A write to a form expires
+ * the tags its provider names ({@link tagsOf}), refreshing every page that
+ * draws it at once; this lifetime is for what changes the form with no write
+ * at all: its closing time passing, its response limit filling, or a
+ * provider that names no tags.
  */
 const DESCRIPTION_LIFETIME = 60;
 
-/** A description read as the public reads it, kept a short while. */
+/**
+ * The tags a change to `form` expires, as the service's provider names them:
+ * only non-blank strings, and none where it names none or fails to. A
+ * provider that cannot name its tags costs its pages the refresh a write
+ * brings, never the page itself.
+ */
+function tagsOf(service: SiteFormsService, form: FormReference): string[] {
+  if (typeof service.cacheTags !== "function") return [];
+  let named: unknown;
+  try {
+    named = service.cacheTags(form);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(named)) return [];
+  return named.filter(
+    (tag): tag is string => typeof tag === "string" && tag.trim() !== ""
+  );
+}
+
+/**
+ * A description read as the public reads it, kept under the tags a change to
+ * its form expires, and no longer than a short while.
+ */
 function cachedDescribe(
   service: SiteFormsService,
   locale: string | undefined,
@@ -139,7 +164,9 @@ function cachedDescribe(
     await cachedFind<FormDrawing | FormUnavailableDrawing>(
       async () => await service.describe(form, locale),
       {
-        tags: [],
+        // Read inside the page's render, so these tags are the page's too:
+        // the form's write refreshes exactly the pages that draw it.
+        tags: tagsOf(service, form),
         keyParts: [
           "nextly-form-description",
           scope ?? "",

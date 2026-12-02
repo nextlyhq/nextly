@@ -49,8 +49,22 @@ export const NEW_LAYOUT_STARTS: readonly NewLayoutStart[] = [
   "empty",
 ];
 
+/**
+ * A start of its own, asked from a page's "Header & footer" menu rather than
+ * the new set dialog: a copy of the site default's header, as a new
+ * component, with the site default's footer, named after the page.
+ */
+export const OWN_HEADER_START = "own-header";
+
 /** What the new set write is sent. */
 export interface NewLayoutBody {
+  /** The set's name; for an own header, the page's title. */
   readonly title: string;
-  readonly start: NewLayoutStart;
+  readonly start: NewLayoutStart | typeof OWN_HEADER_START;
+}
+
+/** A page's own header & footer as made: the set, and its header's copy. */
+export interface MadeOwnHeader extends WrittenLayout {
+  /** The new component the set's header is, a copy of the site header. */
+  readonly header: WrittenLayout;
 }

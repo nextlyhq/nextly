@@ -19,6 +19,7 @@ import {
   type DefinitionsById,
   type DocumentLimits,
   type InlineProblem,
+  type NamedClass,
   type NestingSource,
   type SlotDefaultSource,
 } from "@nextlyhq/blocks-engine";
@@ -54,6 +55,13 @@ export interface ComponentDeleteStepArgs {
   readonly blocks: SlotDefaultSource;
   /** The caps the converted document must stay within. */
   readonly limits: DocumentLimits;
+  /**
+   * The site's styles, so each converted copy keeps the block style its
+   * style property wore; absent, it takes the component's own.
+   *
+   * @experimental Settles with the component style property.
+   */
+  readonly siteClasses?: () => Promise<readonly NamedClass[] | undefined>;
 }
 
 /**
@@ -87,7 +95,8 @@ export function componentDeleteStep(args: ComponentDeleteStepArgs): HostStep {
       definitions.byId,
       args.nesting,
       args.blocks,
-      args.limits
+      args.limits,
+      await args.siteClasses?.()
     );
     if (inlined.problem !== undefined) return refusal(inlined.problem);
     // A value the engine had nothing to convert in: the reference is through
@@ -119,7 +128,7 @@ const REASONS: Partial<Record<InlineProblem, string>> = {
   "picked-by-override":
     "This content uses the component through a variant or an override rather than a copy. Change that by hand first.",
   "exposure-points-inside":
-    "This component exposes a field or slot inside the copy, which turning it into plain blocks would remove.",
+    "This component exposes a property or slot inside the copy, which turning it into plain blocks would remove.",
   "destination-locked":
     "Turning the copy into plain blocks would change a locked slot.",
   "exceeds-limits":

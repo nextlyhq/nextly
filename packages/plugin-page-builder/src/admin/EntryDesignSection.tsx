@@ -5,8 +5,8 @@
  * with on the site, a Preview of it beside the form, and the way to give it a
  * design of its own, edit that design or take it away.
  *
- * Declared as a side panel section at the `collection.edit` place, before
- * Status, and above the form on a phone (`narrow: "above-form"`), where the
+ * Declared as a side panel section at the `collection.edit` place, after
+ * Status and Publishing, and above the form on a phone (`narrow: "above-form"`), where the
  * panel opens only from the document's menu. It is offered on every
  * collection's entries, including a
  * collection the Schema Builder adds later, which no list of slugs could
@@ -19,13 +19,14 @@
  *
  * What it shows, from the one read every own-design surface shares:
  *
- * - **Uses the template**: "Design: <template>", that every entry of the
- *   collection uses it, Preview, and an offer to give the entry its own
- *   design, a copy of the published template.
+ * - **Uses the template**: one line, "Design: <template> · Preview · View
+ *   page" ("View page" where the entry has a page of its own), with
+ *   its ⋯ menu holding the offer to give the entry its own design (a copy of
+ *   the published template, said under the offer) and the template to open.
  * - **No address**: the template is published, but the page builder serves
  *   the collection nowhere (no address in code nor on the template) and the
  *   site declares no page of its own, so no entry is a page yet. The card
- *   says so instead of "every entry uses it", with "Set the address", which
+ *   says so under its line, with "Set the address", which
  *   opens the template's form, to someone who may manage template routing,
  *   and who can set it to anyone else. An own design says the same.
  * - **Own design, not published**: visitors still see the template, said
@@ -64,7 +65,9 @@
  * @module admin/EntryDesignSection
  */
 import {
+  useCurrentUserId,
   useDocumentPreview,
+  useDocumentStatus,
   usePluginRoute,
   type DocumentPanelSectionProps,
 } from "@nextlyhq/plugin-sdk/admin";
@@ -79,18 +82,29 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
   Button,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
   toast,
 } from "@nextlyhq/ui";
 import {
   Brush,
   Eye,
-  Info,
   LayoutTemplate,
   MapPin,
+  MoreHorizontal,
   Plus,
   TriangleAlert,
 } from "lucide-react";
-import { Children, useMemo, useState, type JSX, type ReactNode } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type JSX,
+  type ReactNode,
+} from "react";
 
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 import {
@@ -102,7 +116,12 @@ import {
 import { DESTRUCTIVE_CONFIRM_CLASS } from "./destructive-confirm";
 import { DryRunVerdictWords, useDryRunVerdict } from "./dry-run-verdict";
 import {
+  rememberEntry,
+  templatePreviewStore,
+} from "./editor/template-preview-memory";
+import {
   builderHref,
+  currentEntryPage,
   designOf,
   entryHref,
   OWN_DESIGN_WORDS as WORDS,
@@ -185,6 +204,7 @@ export function EntryDesignSection({
   documentLock,
 }: DocumentPanelSectionProps): JSX.Element | null {
   const read = useEntryDesign(collectionSlug, entryId);
+  useRefreshOnStatus(read.refetch);
   if (read.error !== null && read.data === undefined) {
     return (
       <div role="alert" className="space-y-2 text-sm">
@@ -254,6 +274,28 @@ export function EntryDesignSection({
   }
 }
 
+/**
+ * Reads the card again when the document's saved state changes (published,
+ * unpublished, a draft kept or let go): where the entry's page is can change
+ * with it, and "View page" must not keep an address the site no longer
+ * serves. Not on the first drawing, which has just read.
+ */
+function useRefreshOnStatus(refetch: () => void): void {
+  const status = useDocumentStatus();
+  const stateKey =
+    status === null
+      ? null
+      : `${status.status}|${String(status.hasWorkingDraft)}`;
+  const seen = useRef(stateKey);
+  const latest = useRef(refetch);
+  latest.current = refetch;
+  useEffect(() => {
+    if (seen.current === stateKey) return;
+    seen.current = stateKey;
+    latest.current();
+  }, [stateKey]);
+}
+
 /** The section's card: one frame for every state, an own design's outlined. */
 function DesignCard({
   own = false,
@@ -271,16 +313,6 @@ function DesignCard({
     >
       {children}
     </div>
-  );
-}
-
-/** A small note under the actions: what an act means. */
-function Note({ children }: { children: ReactNode }): JSX.Element {
-  return (
-    <p className="flex items-start gap-2 rounded-md bg-muted px-2.5 py-2 text-xs leading-relaxed text-muted-foreground">
-      <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-      <span>{children}</span>
-    </p>
   );
 }
 
@@ -332,33 +364,21 @@ function PreviewButton({ show }: { show: () => void }): JSX.Element {
 const HELD_REASON = "This document's changes are on hold.";
 
 /**
- * The card's row of actions, drawn only with something in it, so an empty row
- * adds no gap to the card's spacing.
+ * The offer to give the entry its own design, a copy of the template: what
+ * pressing it runs, and whether it is running.
  */
-function ActionsRow({ children }: { children: ReactNode }): JSX.Element | null {
-  const shown = Children.toArray(children);
-  if (shown.length === 0) return null;
-  return <div className="flex flex-wrap gap-2">{shown}</div>;
-}
-
-/** The offer to give the entry its own design, a copy of the template. */
-function GiveOwnDesign({
+function useGiveOwnDesign({
   collection,
   entryId,
-  singular,
   template,
-  held,
   onChanged,
 }: {
   collection: string;
   entryId: string;
-  singular: string;
   template: string;
-  held: boolean;
   onChanged: () => void;
-}): JSX.Element {
+}): { busy: boolean; give: () => void } {
   const [busy, setBusy] = useState(false);
-
   const give = (): void => {
     setBusy(true);
     runTemplateAction({ kind: "give-entry-design", collection, entry: entryId })
@@ -372,21 +392,7 @@ function GiveOwnDesign({
       )
       .finally(() => setBusy(false));
   };
-
-  return (
-    <Button
-      type="button"
-      variant="outline"
-      size="sm"
-      className="flex-1"
-      disabled={busy || held}
-      {...(held ? { title: HELD_REASON } : {})}
-      onClick={give}
-    >
-      <Brush className="h-4 w-4" aria-hidden="true" />
-      {busy ? WORDS.giving : WORDS.give(singular)}
-    </Button>
-  );
+  return { busy, give };
 }
 
 /**
@@ -447,6 +453,40 @@ function NoAddressSays({
   );
 }
 
+/**
+ * "View page" pressed, its tab already open: sent to the entry's page as the
+ * site answers it now, so a slug saved since the card was read is followed.
+ * Where the entry has no page now, the tab closes and the card says so;
+ * where the site could not be asked, it closes and says only that.
+ */
+function followEntryPage(
+  tab: Window,
+  collection: string,
+  entryId: string,
+  singular: string
+): void {
+  // The page must not reach back into the admin, as `rel="noreferrer"` says.
+  tab.opener = null;
+  const fail = (message: string): void => {
+    tab.close();
+    toast.error(message);
+  };
+  currentEntryPage(collection, entryId).then(
+    page => {
+      if (page === null) return fail(WORDS.pageGone(singular));
+      tab.location.href = page;
+    },
+    // A failed read (offline, a server error) says nothing about the page.
+    () => fail(WORDS.pageUnchecked(singular))
+  );
+}
+
+/**
+ * The card while the entry follows its collection's template: one line,
+ * "Design: Post template · Preview · View page", its other actions in its ⋯
+ * menu. "View page" only where the entry has a page of its own.
+ * Without an address it keeps saying no entry is a page yet, under the line.
+ */
 function UsesTemplate({
   answer,
   collection,
@@ -464,49 +504,128 @@ function UsesTemplate({
   noAddress: boolean;
 }): JSX.Element {
   const showPreview = usePreviewOpener();
+  const openTemplate = useTemplateOpener(answer, entryId);
   const { meta } = answer;
   const template = meta.template;
   const title = template?.title ?? "";
-
+  const heading = WORDS.heading(title);
+  const giving = useGiveOwnDesign({
+    collection,
+    entryId,
+    template: title,
+    onChanged,
+  });
+  const offersGive = meta.mayGiveDesign;
   return (
     <DesignCard>
-      <CardHeading>{WORDS.heading(title)}</CardHeading>
-      {noAddress ? (
-        <NoAddressSays answer={answer} />
-      ) : (
-        <p className="text-xs leading-relaxed text-muted-foreground">
-          {WORDS.everyUses(meta.names.singular, meta.names.plural)}
-        </p>
-      )}
-      <ActionsRow>
-        {showPreview === null ? null : <PreviewButton show={showPreview} />}
-        {meta.mayGiveDesign ? (
-          <GiveOwnDesign
-            collection={collection}
-            entryId={entryId}
-            singular={meta.names.singular}
-            template={title}
-            held={held}
-            onChanged={onChanged}
-          />
+      <div className="flex min-w-0 items-center gap-1.5 text-sm">
+        <h4 className="min-w-0 truncate font-semibold" title={heading}>
+          {heading}
+        </h4>
+        {showPreview === null ? null : (
+          <>
+            <span aria-hidden="true" className="text-muted-foreground">
+              ·
+            </span>
+            <Button
+              type="button"
+              variant="link"
+              size="sm"
+              className="h-auto shrink-0 px-0"
+              onClick={showPreview}
+            >
+              {WORDS.preview}
+            </Button>
+          </>
+        )}
+        {/* The entry's own page on the site, where it has one. */}
+        {noAddress || meta.entryPage === null ? null : (
+          <>
+            <span aria-hidden="true" className="text-muted-foreground">
+              ·
+            </span>
+            <a
+              href={meta.entryPage}
+              target="_blank"
+              rel="noreferrer"
+              onClick={event => {
+                // A tab opened now, while the press is the browser's to allow;
+                // where it is refused, the link opens its own address instead.
+                const tab = window.open("", "_blank");
+                if (tab === null) return;
+                event.preventDefault();
+                followEntryPage(tab, collection, entryId, meta.names.singular);
+              }}
+              className="shrink-0 rounded-sm font-medium text-foreground underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {WORDS.viewPage}
+            </a>
+          </>
+        )}
+        {offersGive || template !== null ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="ml-auto h-6 w-6 shrink-0"
+                aria-label={WORDS.moreActions}
+              >
+                <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {offersGive ? (
+                <DropdownMenuItem
+                  disabled={giving.busy || held}
+                  {...(held ? { title: HELD_REASON } : {})}
+                  onSelect={giving.give}
+                >
+                  <Brush className="h-4 w-4 self-start" aria-hidden="true" />
+                  {/* What the copy means, said where it is offered. */}
+                  <span className="flex flex-col gap-0.5">
+                    <span>
+                      {giving.busy
+                        ? WORDS.giving
+                        : WORDS.give(meta.names.singular)}
+                    </span>
+                    <span className="text-xs text-muted-foreground">
+                      {WORDS.givenNote}
+                    </span>
+                  </span>
+                </DropdownMenuItem>
+              ) : null}
+              {template === null ? null : (
+                <DropdownMenuItem onSelect={() => openTemplate(template.id)}>
+                  <LayoutTemplate className="h-4 w-4" aria-hidden="true" />
+                  {WORDS.openTemplate(title)}
+                </DropdownMenuItem>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
         ) : null}
-      </ActionsRow>
-      {meta.mayGiveDesign ? <Note>{WORDS.givenNote}</Note> : null}
-      {template === null ? null : (
-        <Button
-          type="button"
-          variant="link"
-          size="sm"
-          className="h-auto self-start px-0 text-xs"
-          onClick={() =>
-            openInAdmin(builderHref(meta.templatesCollection, template.id))
-          }
-        >
-          {WORDS.openTemplate(title)}
-        </Button>
-      )}
+      </div>
+      {noAddress ? <NoAddressSays answer={answer} /> : null}
     </DesignCard>
   );
+}
+
+/**
+ * Open the collection's template in the builder, previewing the entry the
+ * card is on: remembered as the template's preview, as a choice in its
+ * Previewing picker is, so the builder opens on this entry.
+ */
+function useTemplateOpener(
+  answer: EntryDesignsResponse,
+  entryId: string
+): (templateId: string) => void {
+  const userId = useCurrentUserId();
+  const { templatesCollection } = answer.meta;
+  return templateId => {
+    rememberEntry(templatePreviewStore(userId), templateId, entryId);
+    openInAdmin(builderHref(templatesCollection, templateId));
+  };
 }
 
 /**
@@ -864,6 +983,7 @@ function TemplateOffer({
   primary?: boolean;
 }): JSX.Element | null {
   const [asking, setAsking] = useState(false);
+  const openTemplate = useTemplateOpener(answer, entryId);
   const { meta } = answer;
   const template = meta.template;
 
@@ -874,9 +994,7 @@ function TemplateOffer({
         variant="outline"
         size="sm"
         className={OFFER_BUTTON_CLASS}
-        onClick={() =>
-          openInAdmin(builderHref(meta.templatesCollection, template.id))
-        }
+        onClick={() => openTemplate(template.id)}
       >
         <LayoutTemplate className="h-4 w-4" aria-hidden="true" />
         {WORDS.openTemplate(template.title)}

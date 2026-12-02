@@ -186,7 +186,9 @@ test.describe("a Button's icon", () => {
       page.getByRole("button", { name: "Next page", exact: true })
     ).toBeVisible();
     // Each icon is hidden from screen readers: the label names its button.
-    const icons = page.locator("button svg");
+    // Counted in the page's own content: the site's header and footer (a
+    // starter header's menu) draw icons of their own.
+    const icons = page.locator("button svg:not(header *):not(footer *)");
     await expect(icons).toHaveCount(5);
     for (const svg of await icons.all()) {
       await expect(svg).toHaveAttribute("aria-hidden", "true");

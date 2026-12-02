@@ -468,8 +468,10 @@ inside a list is decided for each entry the list draws, against that entry.
 ```
 
 Two axes: state, then breakpoint. The **state** axis is closed — `base`,
-`hover`, `focus`, `active`. The breakpoint axis is not, because breakpoint ids
-are site configuration.
+`hover`, `focus`, `active`, `disabled`. `disabled` is accepted only on a block
+that declares it may be disabled (a Button), and was added later, additively:
+an older version writes nothing for it, with a warning. The breakpoint axis is
+not closed, because breakpoint ids are site configuration.
 
 A value of `{ "$token": "..." }` is a design-token reference rather than a
 literal.

@@ -78,6 +78,7 @@ import {
 import * as React from "react";
 
 import { ChromeTooltip } from "../../chrome-tooltip";
+import { TEXT_STYLE_CASES } from "../../panels/design/text-style-parts";
 import { CssHint, useFieldDescription } from "../css-hint";
 import { arrowTo } from "../segment-choices";
 
@@ -150,6 +151,37 @@ const ICONS: Readonly<Record<string, LucideIcon>> = {
   WrapText,
 };
 
+/**
+ * Letter case drawn as the letters each choice makes ("Aa", "AA", "aa",
+ * "Aa Bb") and named as a text style's editor names them, so the block's
+ * Text group and a text style read the same.
+ */
+const LETTERED: Readonly<
+  Record<string, ReadonlyMap<string, readonly [drawn: string, name: string]>>
+> = {
+  "text-transform": new Map(
+    TEXT_STYLE_CASES.map(([stored, drawn, name]) => [stored, [drawn, name]])
+  ),
+};
+
+/** A group's options, renamed where they are drawn as letters. */
+function namedOptions(group: AlignmentGroup): readonly AlignmentOption[] {
+  const letters = LETTERED[group.cssProperty];
+  if (letters === undefined) return group.options;
+  return group.options.map(option => {
+    const name = letters.get(option.value)?.[1];
+    return name === undefined ? option : { ...option, label: name };
+  });
+}
+
+/** The letters an option is drawn as, where its group draws letters. */
+function lettersOf(
+  group: AlignmentGroup,
+  option: AlignmentOption
+): string | undefined {
+  return LETTERED[group.cssProperty]?.get(option.value)?.[0];
+}
+
 /** How far each key moves the choice. */
 const STEPS: Readonly<Record<string, number>> = {
   ArrowRight: 1,
@@ -198,7 +230,7 @@ export function IconChoiceField({
   // without claiming this block chose it.
   const inherited = React.useContext(InheritedValue);
   const shownInherited = stored === undefined ? inherited : undefined;
-  const { options } = group;
+  const options = namedOptions(group);
   // Matched as CSS reads a keyword, so an imported `FLEX` chooses Flex.
   const iconFor = (value: string | undefined) =>
     value === undefined
@@ -264,6 +296,7 @@ export function IconChoiceField({
               // The group's one tab stop: the chosen icon, else the first.
               const stop = index === Math.max(chosen, 0);
               const Icon = ICONS[option.icon] ?? Circle;
+              const letters = lettersOf(group, option);
               return (
                 // Below the icons, over the next row: above, it covered the
                 // value of the row before.
@@ -283,18 +316,29 @@ export function IconChoiceField({
                     aria-invalid={invalid}
                     tabIndex={stop ? 0 : -1}
                     data-icon={option.icon}
-                    className="nx-icon-choice__option"
+                    className={
+                      letters === undefined
+                        ? "nx-icon-choice__option"
+                        : "nx-icon-choice__option nx-icon-choice__option--letters"
+                    }
                     onClick={() => onCommit(checked ? null : option.value)}
                     onKeyDown={event => onKeyDown(event, index)}
                   >
-                    <Icon
-                      size={16}
-                      aria-hidden="true"
-                      style={iconStyle(option)}
-                      {...(iconClass(option) === undefined
-                        ? {}
-                        : { className: iconClass(option) })}
-                    />
+                    {letters === undefined ? (
+                      <Icon
+                        size={16}
+                        aria-hidden="true"
+                        style={iconStyle(option)}
+                        {...(iconClass(option) === undefined
+                          ? {}
+                          : { className: iconClass(option) })}
+                      />
+                    ) : (
+                      // Named by its words; the letters show what it does.
+                      <span aria-hidden="true" data-case={option.value}>
+                        {letters}
+                      </span>
+                    )}
                   </button>
                 </ChromeTooltip>
               );

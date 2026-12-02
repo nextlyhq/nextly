@@ -1,7 +1,7 @@
 /**
  * A Single whose main field is the page builder opens in the builder, as a
  * page does: the playground's Homepage (a title and a page layout) from the
- * sidebar, its search and the Content screen's row. In the builder, the ⋯ menu's "Open as form" reaches the Homepage's
+ * sidebar, its search and the Content screen's row. In the builder, the ⋯ menu's "Open in the content editor" reaches the Homepage's
  * form, with its side panel, whose bar and card both lead back. The back
  * arrow reads "Back to content", asks while work is unsaved and opens the
  * Content screen; there is no "Exit editor". Contact details, whose first
@@ -93,7 +93,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 test.describe("where a Single opens", () => {
-  test("the sidebar's Homepage opens the builder; Open as form reaches its form and panel, and Open in builder comes back", async ({
+  test("the sidebar's Homepage opens the builder; Open in the content editor reaches its form and panel, and Open in builder comes back", async ({
     page,
   }) => {
     await seed(page);
@@ -108,7 +108,9 @@ test.describe("where a Single opens", () => {
     await builderOpen(page);
 
     await moreMenu(page);
-    await page.getByRole("menuitem", { name: "Open as form" }).click();
+    await page
+      .getByRole("menuitem", { name: "Open in the content editor" })
+      .click();
     await expect(page).toHaveURL(FORM_URL);
     await expect(page.getByRole("textbox", { name: "Title" })).toBeVisible({
       timeout: 60_000,
@@ -119,7 +121,7 @@ test.describe("where a Single opens", () => {
       "What this is",
       "Last changed",
       "Shown on (from the builder)",
-      "For developers",
+      "Details",
     ]) {
       await expect(page.getByRole("region", { name: section })).toBeVisible();
     }

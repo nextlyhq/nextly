@@ -138,7 +138,7 @@ const editor = (): EditorState => editorRef!;
 /** A site with one size variable, which a width field offers. */
 const TOKENS: SiteTokenSet = {
   tokens: [
-    { name: "size.card", kind: "dimension", values: { light: "580px" } },
+    { name: "content.card", kind: "dimension", values: { light: "580px" } },
   ],
 };
 
@@ -397,16 +397,20 @@ describe("a Fixed width and the site's size variables", () => {
   it("binds the width to a variable picked in its field", () => {
     mountPage(pageOf(STACK, "core/text"));
     choose("Width", "Fixed");
+    // A width offers the site's content widths, from its ◇.
     fireEvent.click(
-      within(widthField()!).getByRole("combobox", { name: "Unit for Width" })
+      within(widthField()!).getByRole("button", {
+        name: /^Saved widths: \d+$/,
+      })
     );
-    const sizes = screen.getByRole("group", { name: "Your sizes" });
-    fireEvent.click(within(sizes).getByRole("option", { name: /^Card/ }));
-    expect(stored().width).toEqual({ $token: "size.card" });
+    fireEvent.click(screen.getByRole("option", { name: /^Content card/ }));
+    expect(stored().width).toEqual({ $token: "content.card" });
   });
 
   it("shows a bound width as its variable, under Width", () => {
-    mountPage(pageOf(STACK, "core/text", { width: { $token: "size.card" } }));
+    mountPage(
+      pageOf(STACK, "core/text", { width: { $token: "content.card" } })
+    );
     expect(chosen("Width")).toBe("Fixed");
     const chip = within(widthField()!).getByRole("group", { name: "Width" });
     expect(chip.classList.contains("nx-variable-chip")).toBe(true);

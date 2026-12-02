@@ -15,7 +15,10 @@
 import {
   BASE_BREAKPOINT,
   findNode,
+  inStoredOrder,
+  isLook,
   isTextStyle,
+  TEXT_STYLE_PROPERTIES,
   textStylesOf,
   type BlockDocument,
   type NamedClass,
@@ -27,8 +30,8 @@ import {
 
 import { DESKTOP_PREVIEW_WIDTH } from "../../canvas/canvas-width";
 import { designReadOnlyReason, type LockView } from "../../inspector/inspector";
-import type { BuilderOp } from "../../op-vocabulary";
-import { nodeHasRoom } from "../../styles/class-library";
+import { sameStyleValue, type BuilderOp } from "../../op-vocabulary";
+import { appliedClasses, nodeHasRoom } from "../../styles/class-library";
 import { previewTextPx, SAMPLE_CURVE } from "../../styles/fluid-size";
 import { sharedStyleName } from "../../styles/shared-style-library";
 
@@ -41,6 +44,8 @@ export interface TextStyleOption {
   readonly name: string;
   /** Its size and line height ("12 / 1.4"), its variables read. */
   readonly pair: string;
+  /** Its size at Desktop ("12"), its variable read; "" where it sets none. */
+  readonly size: string;
   /** What its sample text is drawn with. */
   readonly preview: TextStylePreview;
 }
@@ -74,7 +79,15 @@ export function textStyleOptions(
 ): TextStyleOption[] {
   if (library === undefined) return [];
   const set = tokens ?? { tokens: [] };
-  return textStylesOf(library).map(style => {
+  // In the order the site's authors put them, kept in the site's one stored
+  // order under a key no variable's name can have; display only, as the
+  // class list, each class's orderIndex and so the CSS stay as they are. A
+  // site that never moved one lists them as the library does.
+  return inStoredOrder(
+    textStylesOf(library),
+    style => textStyleOrderKey(style.id),
+    set.order
+  ).map(style => {
     const values = baseValues(style.styles);
     return {
       id: style.id,
@@ -83,9 +96,20 @@ export function textStyleOptions(
         valueText(values.fontSize, set, mode),
         valueText(values.lineHeight, set, mode)
       ),
+      size: pairWords(valueText(values.fontSize, set, mode), undefined),
       preview: textStylePreview(style.styles, set, mode),
     };
   });
+}
+
+/**
+ * What a text style is kept under in the site's stored order: its id behind
+ * a mark no variable's code name can hold (a code name is lowercase letters,
+ * digits, dots and dashes), so a text style whose id reads like a variable's
+ * is never moved by that variable's move, nor the variable by its.
+ */
+export function textStyleOrderKey(id: string): string {
+  return `text-style:${id}`;
 }
 
 /**
@@ -199,6 +223,191 @@ export function planTextStyle(
         : { kind: "update", id: nodeId, patch: {}, unset: ["classes"] },
     ],
   };
+}
+
+/**
+ * The block wearing a text style just made from its own look (`look`): the
+ * pick's class write, with the block's own copies of that look taken off at
+ * rest, so the style draws it, in one page step. A value changed since the
+ * look was read stays, and so does one a shared style the block wears would
+ * otherwise win over (a shared style outranks a text style), and one the
+ * made style can't say as the page drew it (a narrower screen size against
+ * a container size). Every copy of a property one copy of which stays,
+ * stays, so a kept wider value never reaches a narrower screen in place of
+ * the style. Its other values stay, and so do its values in other states.
+ */
+export function planWearMadeTextStyle(
+  document: BlockDocument,
+  nodeId: string,
+  library: readonly NamedClass[],
+  id: string,
+  look: NodeStyles,
+  /** The site's screen sizes, widest first, and its container sizes. */
+  sizes: {
+    readonly order: readonly string[];
+    readonly containers: readonly string[];
+  } = {
+    order: [BASE_BREAKPOINT],
+    containers: [],
+  },
+  view?: LockView
+): TextStylePlan {
+  const worn = planTextStyle(document, nodeId, library, id, view);
+  if (!worn.ok) return worn;
+  const node = findNode(document.nodes, nodeId);
+  const kept = new Set([
+    ...sharedStyleProperties(library, node?.classes ?? []),
+    ...containerOverlaps(node?.styles, look, sizes),
+  ]);
+  const styles =
+    node?.styles === undefined
+      ? undefined
+      : withoutTextLook(node.styles, look, kept);
+  const first = worn.ops[0];
+  const classes = first?.kind === "update" ? first.patch.classes : undefined;
+  const patch = {
+    ...(classes === undefined ? {} : { classes }),
+    ...(styles === undefined ? {} : { styles }),
+  };
+  const unset =
+    node?.styles !== undefined && styles === undefined ? ["styles"] : [];
+  return {
+    ok: true,
+    ops: [
+      {
+        kind: "update",
+        id: nodeId,
+        patch,
+        ...(unset.length === 0 ? {} : { unset }),
+      } as BuilderOp,
+    ],
+  };
+}
+
+/**
+ * The text look's properties a shared style the block wears sets, in any
+ * state and on any device: a shared style outranks a text style, so the
+ * block's own value is what keeps it from winning.
+ */
+function sharedStyleProperties(
+  library: readonly NamedClass[],
+  classIds: readonly string[]
+): ReadonlySet<string> {
+  const shared = appliedClasses(library, classIds)
+    .map(choice => library.find(each => each.id === choice.id))
+    .filter(
+      (entry): entry is NamedClass =>
+        entry !== undefined && !isTextStyle(entry) && !isLook(entry)
+    );
+  return new Set(shared.flatMap(textLookPropertiesOf));
+}
+
+/**
+ * The text look's properties a class sets in any state, on any device: a
+ * shared style's hover value outranks a text style's too.
+ */
+function textLookPropertiesOf(entry: NamedClass): string[] {
+  return Object.values(entry.styles)
+    .flatMap(devices => Object.values(devices ?? {}))
+    .flatMap(values => Object.keys(values ?? {}))
+    .filter(property => TEXT_STYLE_PROPERTIES.has(property));
+}
+
+/**
+ * The properties whose order across devices the made style can't keep as
+ * the page drew it, so the block keeps its own copies:
+ * - those the block sets at a container size: the block's value there
+ *   outranked the worn style's at every
+ *   narrower container size, which the made style would turn round;
+ * - those it sets at a narrower screen size (past the widest) that the
+ *   look also sets at a container size or in another state (hover…): the
+ *   block's value outranked those wherever both applied, and the made style
+ *   writes them after its screen sizes.
+ */
+function containerOverlaps(
+  own: NodeStyles | undefined,
+  look: NodeStyles,
+  sizes: {
+    readonly order: readonly string[];
+    readonly containers: readonly string[];
+  }
+): string[] {
+  const atContainers = (styles: NodeStyles | undefined): Set<string> =>
+    new Set(
+      sizes.containers.flatMap(device =>
+        Object.keys(styles?.base?.[device] ?? {})
+      )
+    );
+  const inLook = new Set([...atContainers(look), ...inOtherStates(look)]);
+  const narrower = sizes.order
+    .slice(1)
+    .flatMap(device => Object.keys(own?.base?.[device] ?? {}))
+    .filter(property => inLook.has(property));
+  return [...atContainers(own), ...narrower];
+}
+
+/** The properties a look sets in a state other than rest, on any device. */
+function inOtherStates(look: NodeStyles): string[] {
+  return Object.entries(look)
+    .filter(([state]) => state !== "base")
+    .flatMap(([, devices]) => Object.values(devices ?? {}))
+    .flatMap(values => Object.keys(values ?? {}));
+}
+
+/** The look's values at rest on one device. */
+function lookAt(look: NodeStyles, device: string): Record<string, unknown> {
+  return look.base?.[device] ?? {};
+}
+
+/**
+ * The text look's properties a block keeps a copy of: those `kept` names,
+ * and those one copy of which differs from the look at its device.
+ */
+function stayingProperties(
+  styles: NodeStyles,
+  look: NodeStyles,
+  kept: ReadonlySet<string>
+): ReadonlySet<string> {
+  const staying = new Set(kept);
+  for (const [device, values] of Object.entries(styles.base ?? {})) {
+    const made = lookAt(look, device);
+    for (const [property, value] of Object.entries(values ?? {})) {
+      if (!TEXT_STYLE_PROPERTIES.has(property)) continue;
+      if (!(property in made) || !sameStyleValue(value, made[property])) {
+        staying.add(property);
+      }
+    }
+  }
+  return staying;
+}
+
+/**
+ * Styles without the text look at rest: every copy of a look property
+ * unless one copy stays ({@link stayingProperties}). A device left with
+ * nothing is taken out; `undefined` where nothing is left.
+ */
+function withoutTextLook(
+  styles: NodeStyles,
+  look: NodeStyles,
+  kept: ReadonlySet<string>
+): NodeStyles | undefined {
+  const staying = stayingProperties(styles, look, kept);
+  const base: Record<string, Record<string, unknown>> = {};
+  for (const [device, values] of Object.entries(styles.base ?? {})) {
+    const left = Object.fromEntries(
+      Object.entries((values ?? {}) as Record<string, unknown>).filter(
+        ([property]) =>
+          !TEXT_STYLE_PROPERTIES.has(property) || staying.has(property)
+      )
+    );
+    if (Object.keys(left).length > 0) base[device] = left;
+  }
+  const { base: _base, ...states } = styles;
+  const next = {
+    ...(Object.keys(base).length === 0 ? {} : { base }),
+    ...states,
+  } as NodeStyles;
+  return Object.keys(next).length === 0 ? undefined : next;
 }
 
 /** Two id lists by value. */
