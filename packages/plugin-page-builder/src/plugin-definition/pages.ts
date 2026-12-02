@@ -312,7 +312,12 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
               sort: { field: "id", direction: "asc" },
               pagination: { limit: 500, page },
               depth: 0,
-            }
+            },
+            // Every entry the template draws, as the system, whoever
+            // publishes: the claims and designs beside it are read the same
+            // way, and what the publisher may read is judged where the
+            // answer is shown.
+            { as: "system" }
           );
         for (const row of data as Readonly<Record<string, unknown>>[]) {
           const id = row.id;
