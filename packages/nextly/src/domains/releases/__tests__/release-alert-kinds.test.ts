@@ -33,8 +33,11 @@ describe.each([
     expect(kind.audience).toBeUndefined();
     expect(kind.visible).toBe(mayReadReleaseNotices);
   });
+});
 
-  it("registers", () => {
-    expect(() => registerNoticeKind(kind)).not.toThrow();
-  });
+// Each on its own: the two kinds carry different snapshots, so they are
+// registered by their own types rather than as one union.
+it("registers both release alerts", () => {
+  expect(() => registerNoticeKind(RELEASE_STOPPED_NOTICE)).not.toThrow();
+  expect(() => registerNoticeKind(RELEASE_OVERDUE_NOTICE)).not.toThrow();
 });

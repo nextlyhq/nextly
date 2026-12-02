@@ -1935,9 +1935,31 @@ export class ReleasesRepository {
         ]),
       ],
     }));
-    // The misses already told, person by person, in a read per chunk, so a
-    // release that stays overdue costs each later pass nothing per release
-    // before the pass runs what is due.
+    // The misses already told, person by person, so a release that stays
+    // overdue costs each later pass nothing per release before the pass runs
+    // what is due.
+    const toldOf = await this.overdueTold(overdue);
+    let newlyTold = 0;
+    for (const release of overdue) {
+      const told = toldOf.get(release.id) ?? new Set<string>();
+      if (release.people.every(userId => told.has(userId))) continue;
+      newlyTold += await this.tellOverdue(release, publishers, told);
+    }
+    return newlyTold;
+  }
+
+  /**
+   * Of these overdue releases, who has been told of each one's miss already,
+   * by release id: one read per {@link USER_ID_CHUNK} people, asked of the
+   * identity `record` writes.
+   */
+  private async overdueTold(
+    overdue: readonly {
+      id: string;
+      occurrence: string;
+      people: readonly string[];
+    }[]
+  ): Promise<Map<string, Set<string>>> {
     const asked = overdue.flatMap(release =>
       release.people.map(userId => ({
         userId,
@@ -1961,47 +1983,55 @@ export class ReleasesRepository {
       told.add(notice.userId);
       toldOf.set(notice.subjectId, told);
     }
-    let newlyTold = 0;
-    for (const release of overdue) {
-      const told = toldOf.get(release.id) ?? new Set<string>();
-      if (release.people.every(userId => told.has(userId))) continue;
-      try {
-        newlyTold += await this.db.transaction(tx =>
-          this.tellAlert(tx, release.id, publishers, {
-            kind: RELEASE_OVERDUE_NOTICE,
-            occurrence: release.occurrence,
-            data: row => ({
-              title: row.title,
-              scheduledAt: release.occurrence,
-              timezone: row.timezone,
-              ranAt: null,
-            }),
-            // Read before the transaction: a release cancelled, run or
-            // moved since has not missed this instant.
-            still: [
-              {
-                column: "state",
-                op: "=",
-                value: "scheduled" satisfies ReleaseState,
-              },
-              { column: "scheduledAt", op: "=", value: release.at },
-            ],
-            told,
-          })
-        );
-      } catch (error) {
-        // One release that cannot be told leaves the others told, rather
-        // than every one after it waiting behind it on every pass.
-        getNextlyLogger().warn({
-          kind: "release-overdue-notice-failed",
-          message:
-            "A release's creator and publishers could not be told it is overdue",
-          releaseId: release.id,
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
+    return toldOf;
+  }
+
+  /**
+   * Tell one overdue release's creator and publishers, in a transaction of
+   * its own, leaving `told` as they are; how many were newly told. A failure
+   * is logged and counts none, so one release that cannot be told leaves the
+   * others told, rather than every one after it waiting behind it on every
+   * pass.
+   */
+  private async tellOverdue(
+    release: { id: string; at: Date; occurrence: string },
+    publishers: readonly string[],
+    told: ReadonlySet<string>
+  ): Promise<number> {
+    try {
+      return await this.db.transaction(tx =>
+        this.tellAlert(tx, release.id, publishers, {
+          kind: RELEASE_OVERDUE_NOTICE,
+          occurrence: release.occurrence,
+          data: row => ({
+            title: row.title,
+            scheduledAt: release.occurrence,
+            timezone: row.timezone,
+            ranAt: null,
+          }),
+          // Read before the transaction: a release cancelled, run or moved
+          // since has not missed this instant.
+          still: [
+            {
+              column: "state",
+              op: "=",
+              value: "scheduled" satisfies ReleaseState,
+            },
+            { column: "scheduledAt", op: "=", value: release.at },
+          ],
+          told,
+        })
+      );
+    } catch (error) {
+      getNextlyLogger().warn({
+        kind: "release-overdue-notice-failed",
+        message:
+          "A release's creator and publishers could not be told it is overdue",
+        releaseId: release.id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return 0;
     }
-    return newlyTold;
   }
 
   /**
