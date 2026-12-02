@@ -777,6 +777,25 @@ async function rowsStillValid(
   return rows.filter(row => !there.has(String(row.id)));
 }
 
+/**
+ * The parent and language of `table`'s rows matching `where`; none where the
+ * table is one this process does not hold, which the put-back then refuses
+ * (`putBackRow`). The refusal comes before any statement, so the
+ * transaction stays usable.
+ */
+async function selectLanguageKeys(
+  tx: TransactionContext,
+  table: string,
+  options: { columns: string[]; where: WhereClause }
+): Promise<Record<string, unknown>[]> {
+  try {
+    return await tx.select<Record<string, unknown>>(table, options);
+  } catch (error) {
+    if (isUnregisteredTable(error)) return [];
+    throw error;
+  }
+}
+
 /** The most parents one statement names. */
 const PARENTS_PER_STATEMENT = 200;
 
@@ -805,7 +824,7 @@ async function languageRowsNotThere(
   ];
   const there = new Set<string>();
   for (let at = 0; at < parents.length; at += PARENTS_PER_STATEMENT) {
-    const found = await tx.select<Record<string, unknown>>(table, {
+    const found = await selectLanguageKeys(tx, table, {
       columns: [COMPANION_PARENT_COLUMN, "_locale"],
       where: {
         and: [
