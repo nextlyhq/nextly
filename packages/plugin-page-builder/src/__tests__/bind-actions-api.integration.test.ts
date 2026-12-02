@@ -452,7 +452,9 @@ describe.each(getConfiguredTestDialects())(
         { kind: "unbind-prop", nodeId: "h", prop: "text" }
       );
       expect(refused.status).toBe(422);
-      expect(JSON.stringify(refused.body)).toContain("not bound");
+      expect(JSON.stringify(refused.body)).toContain(
+        'of block \\"h\\" is not connected to a field.'
+      );
     });
   }
 );
