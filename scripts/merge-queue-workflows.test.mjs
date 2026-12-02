@@ -266,6 +266,20 @@ describe("which runs a pull-request workflow's concurrency group cancels", () =>
     "github.run_id": `run-${pull}-${sha}`,
   });
 
+  /*
+   * The heavy workflows a push to dev starts share one group there, so only the
+   * newest waiting run is kept. Small checks does not: its secret scan reads only
+   * the commits a push brought, so a replaced run would leave them unscanned.
+   */
+  const DEV_PUSH_COALESCED = ["ci.yml", "integration.yml", "admin-speed.yml", "builder-speed.yml", "multi-instance-cache.yml"];
+
+  it("keeps a group per commit for a push to dev in Small checks, whose secret scan reads only the push's commits", () => {
+    const workflow = read(".github/workflows/small-checks.yml");
+    const { group } = workflow.concurrency;
+    const dev = sha => valueOf(group, context(workflow, "push", { sha, ref: "refs/heads/dev" }));
+    expect(dev("s1")).not.toBe(dev("s2"));
+  });
+
   it("finds the pull-request workflows", () => {
     expect(pullRequestWorkflows.map(([file]) => file)).toEqual(expect.arrayContaining(["ci.yml", "integration.yml", "small-checks.yml", "labeler.yml"]));
   });
@@ -301,7 +315,7 @@ describe("which runs a pull-request workflow's concurrency group cancels", () =>
       });
     }
 
-    if (events.includes("push") && (triggersOf(workflow).push?.branches ?? []).includes("dev")) {
+    if (DEV_PUSH_COALESCED.includes(file)) {
       it(`${file}: a push to dev lets its running run finish and keeps only the newest waiting one`, () => {
         const { group, "cancel-in-progress": cancels } = workflow.concurrency;
         const dev = sha => valueOf(group, context(workflow, "push", { sha, ref: "refs/heads/dev" }));
