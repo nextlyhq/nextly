@@ -156,6 +156,31 @@ function httpStatus(value: unknown): number | undefined {
     : undefined;
 }
 
+/** An identifier, or nothing: a name or code a storage filled with prose is left out. */
+function identifier(value: unknown): string | undefined {
+  return typeof value === "string" && IDENTIFIER.test(value)
+    ? value
+    : undefined;
+}
+
+/** The fields of a storage's error an SDK sets as identifiers and numbers. */
+interface ErrorFields {
+  name?: unknown;
+  code?: unknown;
+  status?: unknown;
+  statusCode?: unknown;
+  $metadata?: { httpStatusCode?: unknown };
+}
+
+/** The HTTP status a storage's error carries, wherever its SDK puts it. */
+function statusOf(fields: ErrorFields): number | undefined {
+  return (
+    httpStatus(fields.$metadata?.httpStatusCode) ??
+    httpStatus(fields.status) ??
+    httpStatus(fields.statusCode)
+  );
+}
+
 /**
  * What the server log may hold of a storage's failure: the kind of failure it
  * was, from fields an SDK sets as identifiers and numbers (the error's name, its
@@ -170,27 +195,11 @@ function failureFields(error: unknown): Record<string, string | number> {
   if (typeof error !== "object" || error === null) {
     return { error: typeof error };
   }
-  const fields = error as {
-    name?: unknown;
-    code?: unknown;
-    status?: unknown;
-    statusCode?: unknown;
-    $metadata?: { httpStatusCode?: unknown };
-  };
-  const name =
-    typeof fields.name === "string" && IDENTIFIER.test(fields.name)
-      ? fields.name
-      : "unnamed";
-  const code =
-    typeof fields.code === "string" && IDENTIFIER.test(fields.code)
-      ? fields.code
-      : httpStatus(fields.code);
-  const status =
-    httpStatus(fields.$metadata?.httpStatusCode) ??
-    httpStatus(fields.status) ??
-    httpStatus(fields.statusCode);
+  const fields: ErrorFields = error;
+  const code = identifier(fields.code) ?? httpStatus(fields.code);
+  const status = statusOf(fields);
   return {
-    error: name,
+    error: identifier(fields.name) ?? "unnamed",
     ...(code === undefined ? {} : { code }),
     ...(status === undefined ? {} : { status }),
   };
