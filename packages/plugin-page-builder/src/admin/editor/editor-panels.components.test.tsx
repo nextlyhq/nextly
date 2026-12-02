@@ -81,6 +81,7 @@ function draw(
     mayCreate?: boolean;
     insertInside?: string;
     insertAfter?: string;
+    palette?: readonly { name: string }[];
   } = {}
 ): void {
   const offered = over.offered ?? read();
@@ -95,9 +96,24 @@ function draw(
     requestPanel: () => {},
     insertInside: over.insertInside,
     insertAfter: over.insertAfter,
+    palette: over.palette,
   } as never);
   render(<>{renderer?.(panel, { current: null, choose: () => {} })}</>);
 }
+
+describe("the blocks Add offers in a field naming the blocks it accepts", () => {
+  it("hands Add the field's blocks alone, where it names them", () => {
+    const palette = [{ name: "core/heading" }];
+    draw("add", { palette });
+    expect(seen.add?.definitions).toBe(palette);
+  });
+
+  it("leaves Add its own palette where the field names none", () => {
+    draw("add");
+    expect(seen.add).toBeDefined();
+    expect(seen.add?.definitions).toBeUndefined();
+  });
+});
 
 describe("the Components panel the editor offers", () => {
   it("reads the one catalogue Add is handed, so a component is offered in both or neither", () => {

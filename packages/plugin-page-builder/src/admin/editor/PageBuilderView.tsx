@@ -25,7 +25,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useController } from "react-hook-form";
 
 import { BUILDER_VIEW_PATH } from "../../builder-view";
-import { acceptedKinds } from "../../fields/blocks-options";
+import { acceptedKinds, blocksOptionsOf } from "../../fields/blocks-options";
 import { PageLayoutPicker } from "../page-layout";
 import { PageBuilderCard } from "../PageBuilderCard";
 import { useRestingPageRender } from "../use-resting-page-render";
@@ -108,6 +108,9 @@ function BoundEditor({
         // What an empty document has to be for this field, read from its own
         // declaration: a component store seeded as a page is refused on save.
         kinds={acceptedKinds(declaration)}
+        // What the field accepts, so the editor offers nothing its save
+        // refuses.
+        allow={blocksOptionsOf(declaration).allow}
         onCommit={commit}
         onClose={exit}
         back={back}

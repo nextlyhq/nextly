@@ -73,7 +73,9 @@ export const Posts = defineCollection({
     // marked factory.
     blocks({
       name: "sections",
-      blocks: { allow: ["core/*"] },
+      // The core blocks and the site's placed components: `core/*` is exact
+      // and names no component, whose type is the engine's own.
+      blocks: { allow: ["core/*", "nextly/component-instance"] },
       admin: { condition: { field: "editorMode", equals: "page-builder" } },
     }),
     relationship({

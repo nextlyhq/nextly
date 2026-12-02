@@ -7,7 +7,11 @@
  *
  * @module @nextlyhq/plugin-page-builder/admin/editor/editor-panels
  */
-import type { SiteTokenSet } from "@nextlyhq/blocks-engine";
+import {
+  allBlocks,
+  type AnyBlockDefinition,
+  type SiteTokenSet,
+} from "@nextlyhq/blocks-engine";
 import {
   CORE_CATEGORIES,
   CORE_PALETTE_ORDER,
@@ -78,6 +82,12 @@ import {
   useEmptyRegionBands,
   type EmptyRegionBands,
 } from "./empty-region-bands";
+import {
+  admitsComponents,
+  allowedPalette,
+  patternsAdmitted,
+  useFieldAllow,
+} from "./field-allow";
 import { useLookEditing, type LookEditingState } from "./look-editing";
 import {
   offeredSelfOf,
@@ -240,6 +250,8 @@ function InsertPanelWithLibrary({
   after?: string;
   /** Any other place chosen by position, carried from the in-place picker. */
   at?: React.ComponentProps<typeof InsertPanel>["at"];
+  /** The blocks the field accepts, where it names them. */
+  definitions?: React.ComponentProps<typeof InsertPanel>["definitions"];
   /** A canvas press still to answer, and where to say it was answered. */
   summoned: React.ComponentProps<typeof InsertPanel>["summoned"];
   onSummoned: React.ComponentProps<typeof InsertPanel>["onSummoned"];
@@ -326,6 +338,11 @@ type OfferedLibrary = {
   offerablePatterns: (
     patterns: readonly SavedPattern[]
   ) => readonly SavedPattern[];
+  /**
+   * The blocks the field accepts, where it names them (`blocks.allow`);
+   * undefined offers every registered block.
+   */
+  palette: readonly AnyBlockDefinition[] | undefined;
 };
 
 /** The library the insert panel may offer, for the field being edited. */
@@ -374,7 +391,20 @@ function useOfferedLibrary(
     }),
     [componentLibrary.definitions, componentLibrary.truncated, documentLimits]
   );
+  /*
+   * The field's allow-list, while the page itself is edited: a header or
+   * footer edited in place is a component's own document, which accepts
+   * every block, whatever the page's field accepts.
+   */
+  const fieldAllow = useFieldAllow();
+  const allow = target.kind === "region" ? undefined : fieldAllow;
   const offered = useMemo<ComponentLibraryRead>(() => {
+    // A field that accepts no placed component is offered none.
+    if (!admitsComponents(allow)) {
+      return componentLibrary.components.length === 0
+        ? componentLibrary
+        : { ...componentLibrary, components: [] };
+    }
     const components = withoutSelf(
       componentLibrary.components,
       initialDocument,
@@ -384,18 +414,23 @@ function useOfferedLibrary(
     return components === componentLibrary.components
       ? componentLibrary
       : { ...componentLibrary, components };
-  }, [componentLibrary, initialDocument, identity, componentGraph]);
+  }, [componentLibrary, initialDocument, identity, componentGraph, allow]);
   /*
    * The pattern tier is read inside the panel — it is mounted only while the
    * panel is open — so the RULE comes down and the rows stay there.
    */
   const offerablePatterns = useCallback(
     (patterns: readonly SavedPattern[]): readonly SavedPattern[] =>
-      withoutSelfPatterns(patterns, initialDocument, identity, componentGraph),
-    [initialDocument, identity, componentGraph]
+      patternsAdmitted(
+        allow,
+        withoutSelfPatterns(patterns, initialDocument, identity, componentGraph)
+      ),
+    [initialDocument, identity, componentGraph, allow]
   );
+  // Read once per allow-list, as the panel reads its palette once per mount.
+  const palette = useMemo(() => allowedPalette(allow, allBlocks()), [allow]);
 
-  return { offered, offerablePatterns };
+  return { offered, offerablePatterns, palette };
 }
 
 /** What `usePanelRequests` returns. */
@@ -878,7 +913,7 @@ export function EditorInsertPicker({
 }: {
   panels: Pick<
     EditorPanels,
-    "insertPicker" | "browseAll" | "offered" | "offerablePatterns"
+    "insertPicker" | "browseAll" | "offered" | "offerablePatterns" | "palette"
   >;
   editor: EditorMount["editor"];
   /** Opens a new block's text for typing, as Enter does. */
@@ -901,6 +936,9 @@ export function EditorInsertPicker({
         editor={editor}
         categoryOrder={CORE_CATEGORIES}
         blockOrder={CORE_PALETTE_ORDER}
+        {...(panels.palette === undefined
+          ? {}
+          : { definitions: panels.palette })}
         patterns={patterns}
         components={panels.offered.components}
         componentDefinitions={panels.offered.definitions}
@@ -997,6 +1035,7 @@ export function editorPanelRenderer({
   drag,
   offered,
   offerablePatterns,
+  palette,
   canvasSiteStyle,
   siteStylePending,
   siteStyleError,
@@ -1075,6 +1114,7 @@ export function editorPanelRenderer({
     EditorPanels,
     | "offered"
     | "offerablePatterns"
+    | "palette"
     | "insertInside"
     | "insertAfter"
     | "insertAt"
@@ -1114,6 +1154,7 @@ export function editorPanelRenderer({
           beginInsertDrag={drag.beginInsertDrag}
           components={offered}
           offerablePatterns={offerablePatterns}
+          {...(palette === undefined ? {} : { definitions: palette })}
           // Inside the container a "+" chose, while it is the selection.
           {...(insertInside === undefined ? {} : { inside: insertInside })}
           // In the gap a "+" chose, while the block above it is selected.
