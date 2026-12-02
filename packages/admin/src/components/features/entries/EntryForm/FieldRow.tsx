@@ -56,13 +56,8 @@ export function FieldRow({
   basePath,
   mode,
 }: FieldRowProps): React.ReactElement {
-  const cols = computeGridColumns(fields.map(fieldWeight));
-
   return (
-    <div
-      className="grid gap-6 items-start [&>*]:!w-full [&>*]:min-w-0 empty:hidden"
-      style={{ gridTemplateColumns: cols }}
-    >
+    <FieldRowGrid weights={fields.map(fieldWeight)}>
       {fields.map((field, i) => (
         <FieldRenderer
           key={getFieldKey(field, i)}
@@ -73,6 +68,44 @@ export function FieldRow({
           mode={mode}
         />
       ))}
+    </FieldRowGrid>
+  );
+}
+
+/**
+ * One row of a form's fields, laid out once for every place a form is drawn:
+ * the entry editor, a group, a component and each repeating row.
+ *
+ * Each child is a column as wide as its field's share of the row. Its own
+ * width setting is overridden to fill that column, so a 50% field is half the
+ * row it sits in at any depth, never half of its half. The row is its own
+ * container: while it is drawn narrower than 640 px every field is full width,
+ * one under another, however wide the window is.
+ */
+export function FieldRowGrid({
+  weights,
+  children,
+}: {
+  /** Each field's share of the row, in order (`fieldWeight`). */
+  weights: number[];
+  children: React.ReactNode;
+}): React.ReactElement {
+  return (
+    <div
+      data-slot="field-row"
+      className="@container/field-row has-[>[data-slot=field-row-columns]:empty]:hidden"
+    >
+      <div
+        data-slot="field-row-columns"
+        className="grid grid-cols-1 items-start gap-6 empty:hidden [&>*]:!w-full [&>*]:min-w-0 @min-[640px]/field-row:[grid-template-columns:var(--field-row-columns)]"
+        style={
+          {
+            "--field-row-columns": computeGridColumns(weights),
+          } as React.CSSProperties
+        }
+      >
+        {children}
+      </div>
     </div>
   );
 }

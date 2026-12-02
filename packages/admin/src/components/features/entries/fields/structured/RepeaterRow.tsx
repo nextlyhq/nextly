@@ -19,14 +19,14 @@ import {
   CollapsibleTrigger,
 } from "@nextlyhq/ui";
 import type { RepeaterFieldConfig, FieldConfig } from "nextly/config";
-import type { JSX, ReactNode } from "react";
+import { Fragment, type JSX, type ReactNode } from "react";
 import type { Control, FieldValues } from "react-hook-form";
 
+import { FieldRowGrid } from "@admin/components/features/entries/EntryForm/FieldRow";
 import { ChevronDown, ChevronRight } from "@admin/components/icons";
 import {
   packFieldsIntoRows,
   fieldWeight,
-  computeGridColumns,
 } from "@admin/lib/forms/pack-fields-into-rows";
 import { cn } from "@admin/lib/utils";
 
@@ -281,31 +281,26 @@ function RepeaterRowSubFields<TFieldValues extends FieldValues = FieldValues>({
   const rows = packFieldsIntoRows(field.fields);
   return (
     <>
-      {rows.map((row, rIdx) => {
-        const cols = computeGridColumns(row.map(fieldWeight));
-
-        return (
-          <div
-            key={rIdx}
-            className="grid gap-6 items-start [&>*]:!w-full"
-            style={{ gridTemplateColumns: cols }}
-          >
-            {row.map((subField, idx) => {
-              if (!("name" in subField) || !subField.name) {
-                return null;
-              }
-              return (
-                <div key={(subField as { name: string }).name || idx}>
-                  {renderField(subField as FieldConfig, basePath, control, {
-                    disabled,
-                    readOnly,
-                  })}
-                </div>
-              );
-            })}
-          </div>
-        );
-      })}
+      {rows.map((row, rIdx) => (
+        // The entry form's own row, so a field's width is applied once: each
+        // field is a column of the row itself, with no wrapper between that
+        // would let its own width setting halve it again.
+        <FieldRowGrid key={rIdx} weights={row.map(fieldWeight)}>
+          {row.map((subField, idx) => {
+            if (!("name" in subField) || !subField.name) {
+              return null;
+            }
+            return (
+              <Fragment key={(subField as { name: string }).name || idx}>
+                {renderField(subField as FieldConfig, basePath, control, {
+                  disabled,
+                  readOnly,
+                })}
+              </Fragment>
+            );
+          })}
+        </FieldRowGrid>
+      ))}
     </>
   );
 }
