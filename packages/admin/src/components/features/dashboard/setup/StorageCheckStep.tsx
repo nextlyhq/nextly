@@ -6,10 +6,13 @@
  *
  * - offered: Check, which writes a small file through the storage, reads it back and deletes it
  *   (`PUT /api/dashboard/setup` with `check: "storage"`); a success ticks the step for the site;
- * - checking: "Checking…", and no Skip while it runs;
- * - failed: what is missing in the hint ("BLOB_READ_WRITE_TOKEN is not set"), and a panel with
- *   where to add it, Copy name and Storage guide; Check again on the line. No value is ever shown:
- *   the server answers with names only;
+ * - checking: "Checking…", and no Skip while it runs; the button keeps focus (`aria-disabled`);
+ * - passed: the step is ticked on the card's next read, focus moves to the next open step and
+ *   "Image storage works." is said;
+ * - failed: what is missing in the hint ("BLOB_READ_WRITE_TOKEN is not set"), or where the check
+ *   stopped, said as an alert; a panel with where to add it, Copy name and Storage guide, or, with
+ *   nothing to name, what to check and Storage guide; Check again on the line. No value is ever
+ *   shown: the server answers with names only;
  * - on Vercel with the project's folder: no check, and a warning that images there are lost on
  *   every deploy, with Storage guide.
  *
@@ -17,6 +20,7 @@
  */
 
 import { Button } from "@nextlyhq/ui";
+import { useQueryClient } from "@tanstack/react-query";
 import type { SetupStep } from "nextly/config";
 import type React from "react";
 import { useCallback, useState } from "react";
@@ -25,6 +29,7 @@ import { AlertTriangle, Copy, ExternalLink } from "@admin/components/icons";
 import { protectedApi } from "@admin/lib/api/protectedApi";
 
 import { STEP_BUTTON, STEP_GHOST_BUTTON } from "./step-buttons";
+import { expectChange } from "./useSetupState";
 
 /** The storage guide in the docs. */
 export const STORAGE_GUIDE_URL =
@@ -47,10 +52,14 @@ export type StorageCheck =
   /** The request itself failed: nothing was learnt of the storage. */
   | { kind: "unsent" };
 
-/** What the card holds of the check: where it stands, and how to run it. */
+/** What the card holds of the check: where it stands, how to run it, and what it says. */
 export interface StorageCheckState {
   check: StorageCheck;
   run: () => void;
+  /** What the card's live region says of the check while it runs. */
+  said: string | undefined;
+  /** What a failed check says as an alert. */
+  alert: string | undefined;
 }
 
 /** The route's answer to a check: success, or where it stopped and what is missing. */
@@ -65,6 +74,7 @@ interface CheckAnswer {
  * answers the step ticked; a failure stays on the line until the next check.
  */
 export function useStorageCheck(refresh: () => void): StorageCheckState {
+  const queryClient = useQueryClient();
   const [check, setCheck] = useState<StorageCheck>({ kind: "idle" });
   const run = useCallback(() => {
     setCheck({ kind: "checking" });
@@ -73,6 +83,8 @@ export function useStorageCheck(refresh: () => void): StorageCheckState {
       .then(answer => {
         const outcome = answer?.item?.check;
         if (outcome?.ok === true) {
+          // Focus and "Image storage works." follow once the card's next read ticks the step.
+          expectChange(queryClient, { kind: "storage", change: "check" });
           setCheck({ kind: "idle" });
           refresh();
           return;
@@ -87,8 +99,17 @@ export function useStorageCheck(refresh: () => void): StorageCheckState {
         );
       })
       .catch(() => setCheck({ kind: "unsent" }));
-  }, [refresh]);
-  return { check, run };
+  }, [queryClient, refresh]);
+  const hint = storageHint(check);
+  return {
+    check,
+    run,
+    said: check.kind === "checking" ? "Checking image storage…" : undefined,
+    alert:
+      check.kind === "failed" || check.kind === "unsent"
+        ? `Check image storage: ${hint?.words ?? ""}`
+        : undefined,
+  };
 }
 
 /** `A`, `A and B`, `A, B and C`. */
@@ -157,8 +178,11 @@ export function StorageCheckActions({
       variant="outline"
       size="sm"
       className={STEP_BUTTON}
-      onClick={run}
-      disabled={checking}
+      onClick={() => {
+        // Kept focusable while the check runs, so focus is not dropped: pressing it then does nothing.
+        if (!checking) run();
+      }}
+      aria-disabled={checking}
       aria-label={`${words}: ${label}`}
     >
       {words}
@@ -255,10 +279,21 @@ export function StorageCheckPanel({
     );
   }
   const { check } = storage;
-  if (check.kind !== "failed" || check.failure.missing.length === 0) {
-    return null;
-  }
+  if (check.kind !== "failed") return null;
   const { missing } = check.failure;
+  if (missing.length === 0) {
+    return (
+      <div className={panel} data-setup-storage-panel="fix">
+        <p>
+          Check the storage&apos;s keys and access in the site&apos;s settings,
+          then check again. The reason is in the server log.
+        </p>
+        <span className="flex flex-wrap items-center gap-1.5">
+          <StorageGuide quiet label={label} />
+        </span>
+      </div>
+    );
+  }
   return (
     <div className={panel} data-setup-storage-panel="fix">
       <p>{whereToAdd(step, missing.length)}</p>

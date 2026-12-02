@@ -31,26 +31,29 @@ import { STORAGE_GUIDE_URL } from "./StorageCheckStep";
 
 const retry = vi.fn();
 
-function draw(storage: Extract<SetupStep, { kind: "storage" }>) {
+/** The card over the account, email and `storage`, as the dashboard draws it. */
+function cardOf(storage: Extract<SetupStep, { kind: "storage" }>) {
   const steps: SetupStep[] = [
     { kind: "account", status: "done" },
     { kind: "email", status: "open" },
     storage,
   ];
-  return render(
-    inFrame(
-      <SetupCard
-        widgetId="core/setup"
-        placementId="core/setup"
-        settings={{}}
-        size={{ w: 6, h: 4, tier: "medium" }}
-        data={{ setup: talliedSetup(steps), collapsed: false, allSet: false }}
-        refreshing={false}
-        retry={retry}
-      />,
-      "Set up your project"
-    )
+  return inFrame(
+    <SetupCard
+      widgetId="core/setup"
+      placementId="core/setup"
+      settings={{}}
+      size={{ w: 6, h: 4, tier: "medium" }}
+      data={{ setup: talliedSetup(steps), collapsed: false, allSet: false }}
+      refreshing={false}
+      retry={retry}
+    />,
+    "Set up your project"
   );
+}
+
+function draw(storage: Extract<SetupStep, { kind: "storage" }>) {
+  return render(cardOf(storage));
 }
 
 const line = () =>
@@ -91,11 +94,15 @@ describe("checking image storage", () => {
     );
     expect(put).toHaveBeenCalledWith("/dashboard/setup", { check: "storage" });
     expect(hint()).toBe("Checking…");
+    // Kept focusable while it runs, so focus is not dropped.
     expect(
       within(line()).getByRole("button", {
         name: "Checking…: Check image storage",
       })
-    ).toBeDisabled();
+    ).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Checking image storage…"
+    );
     expect(within(line()).queryByRole("button", { name: /^Skip/ })).toBeNull();
     await act(async () => land({ item: { check: { ok: true } } }));
     expect(retry).toHaveBeenCalledTimes(1);
@@ -145,39 +152,63 @@ describe("checking image storage", () => {
     expect(retry).not.toHaveBeenCalled();
   });
 
-  it("names every variable missing, and where the check stopped when none is", async () => {
+  it("names no variable for S3, whose keys each project names, and says what to check with the storage guide", async () => {
     put.mockResolvedValueOnce({
-      item: {
-        check: {
-          ok: false,
-          stage: "write",
-          missing: ["S3_REGION", "AWS_SECRET_ACCESS_KEY"],
-        },
-      },
+      item: { check: { ok: false, stage: "write", missing: [] } },
     });
     const { unmount } = draw({ ...VERCEL_BLOB, storage: "S3" });
     fireEvent.click(
       within(line()).getByRole("button", { name: "Check: Check image storage" })
     );
-    await waitFor(() =>
-      expect(hint()).toBe("S3_REGION and AWS_SECRET_ACCESS_KEY are not set")
+    await waitFor(() => expect(hint()).toBe("Couldn't write a test file"));
+    const panel = line().querySelector<HTMLElement>(
+      '[data-setup-storage-panel="fix"]'
+    )!;
+    expect(panel).toHaveTextContent(
+      "Check the storage's keys and access in the site's settings, then check again. The reason is in the server log."
     );
-    expect(line()).toHaveTextContent(
-      "Add them to the site's environment variables, then restart or redeploy the site. Their values are never shown here."
+    expect(
+      within(panel).getByRole("link", {
+        name: "Storage guide: Check image storage",
+      })
+    ).toHaveAttribute("href", STORAGE_GUIDE_URL);
+    expect(within(panel).queryByRole("button", { name: /^Copy/ })).toBeNull();
+    // Said as an alert, as the hint shows it.
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Check image storage: Couldn't write a test file"
     );
     unmount();
 
     put.mockResolvedValueOnce({
-      item: { check: { ok: false, stage: "read", missing: [] } },
+      item: {
+        check: { ok: false, stage: "write", missing: ["UPLOADTHING_TOKEN"] },
+      },
     });
-    draw({ ...VERCEL_BLOB, storage: "S3" });
+    draw({ ...VERCEL_BLOB, storage: "UploadThing" });
+    fireEvent.click(
+      within(line()).getByRole("button", { name: "Check: Check image storage" })
+    );
+    await waitFor(() => expect(hint()).toBe("UPLOADTHING_TOKEN is not set"));
+    expect(line()).toHaveTextContent(
+      "Add it to the site's environment variables, then restart or redeploy the site. Its value is never shown here."
+    );
+  });
+
+  it("says when the check could not be run at all, with Check again", async () => {
+    put.mockRejectedValueOnce(new Error("offline"));
+    draw(VERCEL_BLOB);
     fireEvent.click(
       within(line()).getByRole("button", { name: "Check: Check image storage" })
     );
     await waitFor(() =>
-      expect(hint()).toBe("Couldn't read the test file back")
+      expect(hint()).toBe("The check could not be run. Try again.")
     );
-    expect(line().querySelector("[data-setup-storage-panel]")).toBeNull();
+    expect(
+      within(line()).getByRole("button", {
+        name: "Check again: Check image storage",
+      })
+    ).toBeVisible();
+    expect(retry).not.toHaveBeenCalled();
   });
 
   it("warns that images in the project folder are lost on every Vercel deploy, links the storage guide, and offers no check", () => {
@@ -205,6 +236,24 @@ describe("checking image storage", () => {
     expect(
       within(line()).getByRole("button", { name: "Skip: Check image storage" })
     ).toBeVisible();
+  });
+
+  it("says the storage works once the card reads the step ticked, and moves focus to the next open step", async () => {
+    put.mockResolvedValueOnce({ item: { check: { ok: true } } });
+    const { rerender } = draw(VERCEL_BLOB);
+    fireEvent.click(
+      within(line()).getByRole("button", { name: "Check: Check image storage" })
+    );
+    await waitFor(() => expect(retry).toHaveBeenCalledTimes(1));
+    rerender(cardOf({ ...VERCEL_BLOB, status: "done" }));
+    await waitFor(() =>
+      expect(screen.getByRole("status")).toHaveTextContent(
+        "Image storage works. Next: Set up email."
+      )
+    );
+    expect(document.activeElement).toHaveAccessibleName(
+      "Open email settings: Set up email"
+    );
   });
 
   it("says Done once a check through the storage in use succeeded", () => {

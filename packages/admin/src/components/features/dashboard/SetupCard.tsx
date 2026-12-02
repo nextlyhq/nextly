@@ -35,7 +35,6 @@ import {
   drawnSetup,
   isSkippableKind,
   setupAllSet,
-  stepCounted,
   talliedSetup,
   type SetupAnswer,
   type SetupCardData,
@@ -59,7 +58,7 @@ import { useDocumentAddress } from "@admin/lib/navigation/useDocumentAddress";
 import { cn } from "@admin/lib/utils";
 
 import { FrameState } from "../widgets/frame/card-state";
-import { useCardTitleCount } from "../widgets/frame/title-count";
+import { useCardTitleCountAction } from "../widgets/frame/title-count";
 
 import { useRetirementRefusals } from "./setup/retirement-refusals";
 import {
@@ -83,7 +82,7 @@ import {
 } from "./setup/StorageCheckStep";
 import { useSampleRun, type SampleRunState } from "./setup/useSampleRun";
 import {
-  useFocusAfterSkip,
+  useFocusAfterChange,
   useSetupState,
   type SetupStateWrite,
 } from "./setup/useSetupState";
@@ -238,10 +237,18 @@ function retirementSignature(
   return JSON.stringify([steps, sampleRefused]);
 }
 
-/** "N of M done", and "· K skipped" while any counted step is skipped. */
-function progressText(done: number, total: number, skipped: number): string {
-  const progress = `${done} of ${total} done`;
-  return skipped === 0 ? progress : `${progress} · ${skipped} skipped`;
+/** "N of M done", from a counted answer; "· K skipped" follows it as the header's action. */
+function progressText(done: number, total: number): string {
+  return `${done} of ${total} done`;
+}
+
+/** Moves focus to the first skipped step's Restore, as "· K skipped" in the header does. */
+function focusFirstSkipped(): void {
+  document
+    .querySelector<HTMLElement>(
+      '[data-setup-checklist] [data-status="skipped"] button[aria-label^="Restore:"]'
+    )
+    ?.focus();
 }
 
 /** Whether the Singles' list is open, and what opens it, as the Singles' line needs. */
@@ -359,8 +366,11 @@ function SkipToggle({
       variant="ghost"
       size="sm"
       className={STEP_GHOST_BUTTON}
-      disabled={write.isWriting}
-      onClick={() => write.setSkipped(kind, skip)}
+      aria-disabled={write.isWriting}
+      onClick={() => {
+        // Kept focusable while a write runs, so focus is not dropped: pressing it then does nothing.
+        if (!write.isWriting) write.setSkipped(kind, skip);
+      }}
       aria-label={`${skip ? "Skip" : "Restore"}: ${label}`}
     >
       {skip ? "Skip" : "Restore"}
@@ -480,7 +490,9 @@ function StepLine({
             busy={
               (step.kind === "storage" && storageBusy(storage.check)) ||
               // A load on show, or its outcome, waits on the person: Skip only where it is offered.
-              (step.kind === "sample" && sample.view.kind !== "offer")
+              (step.kind === "sample" &&
+                sample.view.kind !== "offer" &&
+                sample.view.kind !== "unreadable")
             }
           />
         </>
@@ -533,13 +545,25 @@ function AllSet({
   write: SetupStateWrite;
   setup: SetupAnswer;
 }) {
+  // Every step skipped is listed with its Restore, "Pick a style" too; the summary counts only
+  // the counted ones, as "N of M done" does.
   const skipped = setup.known
-    ? setup.steps.filter(step => step.status === "skipped" && stepCounted(step))
+    ? setup.steps.filter(step => step.status === "skipped")
     : [];
   const done = setup.known ? setup.done : 0;
-  const container = useFocusAfterSkip(setup.known ? setup.steps : []);
+  const counted = setup.known ? setup.skipped : 0;
+  const { container, announcement } = useFocusAfterChange(
+    setup.known ? setup.steps : []
+  );
   return (
-    <div ref={container} className="grid min-w-0 grid-cols-[minmax(0,1fr)]">
+    <div
+      ref={container}
+      className="grid min-w-0 grid-cols-[minmax(0,1fr)]"
+      data-setup-checklist=""
+    >
+      <p role="status" className="sr-only">
+        {announcement}
+      </p>
       <div
         className="flex flex-wrap items-center gap-x-3.5 gap-y-2"
         data-testid="setup-all-set"
@@ -554,7 +578,7 @@ function AllSet({
             You&apos;re all set
           </p>
           <p className="text-[12.5px] text-muted-foreground">
-            {allSetSummary(done, skipped.length)}
+            {allSetSummary(done, counted)}
           </p>
         </div>
         <Button
@@ -663,13 +687,22 @@ function SetupChecklist({
   storage: StorageCheckState;
   samplePanel: React.ReactNode;
 }) {
-  const list = useFocusAfterSkip(listed.steps);
+  const { container, announcement } = useFocusAfterChange(listed.steps);
   return (
     <div
-      ref={list}
+      ref={container}
       className="grid min-w-0 grid-cols-[minmax(0,1fr)]"
       data-testid="setup-card"
+      data-setup-checklist=""
     >
+      <p role="status" className="sr-only">
+        {storage.said ?? announcement}
+      </p>
+      {storage.alert !== undefined && (
+        <p role="alert" className="sr-only">
+          {storage.alert}
+        </p>
+      )}
       <Checklist label="Setup steps" done={listed.done} total={listed.total}>
         {listed.steps.map(step => (
           <StepLine
@@ -689,18 +722,23 @@ function SetupChecklist({
 }
 
 /**
- * "N of M done · K skipped" in the frame's header beside the title, or the words of a change that
- * could not be saved, where they are seen; answers the count's words while steps are listed.
+ * "N of M done" in the frame's header beside the title, with "· K skipped" after it as a button to
+ * the first skipped step while any is, or the words of a change that could not be saved, where
+ * they are seen; answers the count's words while steps are listed.
  */
 function useSetupInFrame(
   listed: CountedSetup | undefined,
   failed: string | undefined
 ): string | undefined {
   const progress =
-    listed === undefined
-      ? undefined
-      : progressText(listed.done, listed.total, listed.skipped);
-  useCardTitleCount(failed ?? progress);
+    listed === undefined ? undefined : progressText(listed.done, listed.total);
+  const skipped = listed?.skipped ?? 0;
+  useCardTitleCountAction(
+    failed ?? progress,
+    failed === undefined && skipped > 0
+      ? { words: `${skipped} skipped`, activate: focusFirstSkipped }
+      : undefined
+  );
   return progress;
 }
 

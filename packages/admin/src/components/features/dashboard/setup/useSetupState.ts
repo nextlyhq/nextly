@@ -22,13 +22,21 @@ import {
 import type {
   SampleRoute,
   SetupStep,
+  SetupStepKind,
   SkippableSetupStepKind,
 } from "nextly/config";
-import { useCallback, useEffect, useRef, type RefObject } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 
 import { DASHBOARD_LAYOUT_KEY } from "@admin/hooks/queries/useDashboardLayout";
 import { protectedApi } from "@admin/lib/api/protectedApi";
 
+import { stepPresentation } from "./step-presentation";
 import { DASHBOARD_SETUP_KEY } from "./useSetupResume";
 
 const SETUP_PATH = "/dashboard/setup";
@@ -70,11 +78,29 @@ export interface SetupStateWrite {
 }
 
 /**
- * The step each admin session last skipped, until focus has moved on from it. Kept outside the
- * card: the card is drawn again once its data is read after the skip, and the card that asked is
- * gone by then.
+ * What a change the reader made is waiting to be shown as: the step it was made to, and whether it
+ * was skipped, restored or checked. Kept per admin session, outside the card: the card is drawn
+ * again once its data is read after the change, and the card that made it is gone by then.
  */
-const skippedLast = new WeakMap<QueryClient, SkippableSetupStepKind>();
+interface PendingChange {
+  kind: SetupStepKind;
+  change: "skip" | "restore" | "check";
+}
+
+const pendingChanges = new WeakMap<QueryClient, PendingChange>();
+
+/** Records a change to show once the card's next data shows it. */
+export function expectChange(
+  queryClient: QueryClient,
+  change: PendingChange
+): void {
+  pendingChanges.set(queryClient, change);
+}
+
+/** Forgets a change that failed, so a later read moves no focus over it. */
+export function forgetChange(queryClient: QueryClient): void {
+  pendingChanges.delete(queryClient);
+}
 
 /** The first control in `line` that is not its Skip or Restore and can take focus. */
 function ownControl(line: Element | null): HTMLElement | null {
@@ -82,43 +108,124 @@ function ownControl(line: Element | null): HTMLElement | null {
   for (const control of line.querySelectorAll<HTMLElement>("button, a[href]")) {
     const name = control.getAttribute("aria-label") ?? "";
     if (/^(Skip|Restore):/.test(name)) continue;
-    if (control.hasAttribute("disabled")) continue;
+    if (
+      control.hasAttribute("disabled") ||
+      control.getAttribute("aria-disabled") === "true"
+    ) {
+      continue;
+    }
     return control;
   }
   return null;
 }
 
+/** The control in `line` named `word` ("Skip" or "Restore"). */
+function namedControl(line: Element | null, word: string): HTMLElement | null {
+  return (
+    line?.querySelector<HTMLElement>(`button[aria-label^="${word}:"]`) ?? null
+  );
+}
+
+/** Whether the steps drawn now show `pending` as done. */
+function shows(step: SetupStep | undefined, pending: PendingChange): boolean {
+  if (step === undefined) return pending.change !== "restore";
+  switch (pending.change) {
+    case "skip":
+      return step.status === "skipped";
+    case "restore":
+      return step.status === "open";
+    case "check":
+      return step.status === "done";
+  }
+}
+
+/** What focus and the card's live region are given once a change shows. */
+interface Shown {
+  focus: HTMLElement | null;
+  announce: string;
+}
+
+/** The next open step after `at`, round from the start, with its own control. */
+function nextOpen(
+  root: HTMLElement,
+  steps: readonly SetupStep[],
+  at: number
+): { step: SetupStep; control: HTMLElement } | undefined {
+  const after = [...steps.slice(at + 1), ...steps.slice(0, Math.max(at, 0))];
+  for (const step of after) {
+    if (step.status !== "open") continue;
+    const control = ownControl(
+      root.querySelector(`[data-setup-step="${step.kind}"]`)
+    );
+    if (control !== null) return { step, control };
+  }
+  return undefined;
+}
+
+/** Where focus goes and what is said, once `pending` shows in `steps`. */
+function shownChange(
+  root: HTMLElement,
+  steps: readonly SetupStep[],
+  pending: PendingChange
+): Shown {
+  const at = steps.findIndex(step => step.kind === pending.kind);
+  const { label } = stepPresentation(
+    steps[at] ?? ({ kind: pending.kind, status: "open" } as SetupStep)
+  );
+  const line = root.querySelector(`[data-setup-step="${pending.kind}"]`);
+  const allSet = root.querySelector<HTMLElement>("[data-setup-all-set-title]");
+  if (pending.change === "restore") {
+    return {
+      focus: ownControl(line) ?? namedControl(line, "Skip"),
+      announce: `${label} restored.`,
+    };
+  }
+  const said =
+    pending.change === "skip" ? `${label} skipped.` : "Image storage works.";
+  // "Pick a style" has no button of its own: focus stays on its line, on its Restore.
+  if (pending.change === "skip" && pending.kind === "style") {
+    return { focus: namedControl(line, "Restore") ?? allSet, announce: said };
+  }
+  const next = nextOpen(root, steps, at);
+  if (next === undefined) return { focus: allSet, announce: said };
+  const nextLabel = stepPresentation(next.step).label;
+  return { focus: next.control, announce: `${said} Next: ${nextLabel}.` };
+}
+
 /**
- * After a Skip, moves focus to the next open step's own button, or to "You're all set" when none
- * is left: never onto another Skip, so a second Enter cannot skip a second step. Waits until the
- * steps drawn show the skip, and moves focus once.
+ * Once the steps drawn show the reader's last change, moves focus and says it, once:
+ * - after a Skip, or a storage check that passed, to the next open step's own button, or to
+ *   "You're all set" when none is left: never onto another Skip, so a second Enter cannot skip a
+ *   second step ("Pick a style", with no button of its own, keeps focus on its Restore);
+ * - after a Restore, to the restored step's own button.
+ *
+ * Answers the ref the card's root takes, and the words its live region says.
  */
-export function useFocusAfterSkip(
-  steps: readonly SetupStep[]
-): RefObject<HTMLDivElement | null> {
+export function useFocusAfterChange(steps: readonly SetupStep[]): {
+  container: RefObject<HTMLDivElement | null>;
+  announcement: string;
+} {
   const queryClient = useQueryClient();
   const container = useRef<HTMLDivElement | null>(null);
+  const [announcement, setAnnouncement] = useState("");
   useEffect(() => {
-    const kind = skippedLast.get(queryClient);
+    const pending = pendingChanges.get(queryClient);
     const root = container.current;
-    if (kind === undefined || root === null) return;
-    const at = steps.findIndex(step => step.kind === kind);
-    if (at === -1 || steps[at]?.status !== "skipped") return;
-    skippedLast.delete(queryClient);
-    const after = [...steps.slice(at + 1), ...steps.slice(0, at)];
-    for (const step of after) {
-      if (step.status !== "open") continue;
-      const control = ownControl(
-        root.querySelector(`[data-setup-step="${step.kind}"]`)
-      );
-      if (control !== null) {
-        control.focus();
-        return;
-      }
-    }
-    root.querySelector<HTMLElement>("[data-setup-all-set-title]")?.focus();
+    if (pending === undefined || root === null) return;
+    if (
+      !shows(
+        steps.find(step => step.kind === pending.kind),
+        pending
+      )
+    )
+      return;
+    pendingChanges.delete(queryClient);
+    const { focus, announce } = shownChange(root, steps, pending);
+    focus?.focus();
+    // Said after the card is drawn, so the live region already exists when its words change.
+    setAnnouncement(announce);
   }, [queryClient, steps]);
-  return container;
+  return { container, announcement };
 }
 
 /**
@@ -139,6 +246,8 @@ export function useSetupState(refresh: () => void): SetupStateWrite {
       }
       refresh();
     },
+    // A skip or restore that failed shows nothing: no focus moves over it on a later read.
+    onError: () => forgetChange(queryClient),
   });
   const { mutate } = mutation;
   // One change, with what to do once it lands or fails.
@@ -153,7 +262,7 @@ export function useSetupState(refresh: () => void): SetupStateWrite {
   const dismiss = useCallback(() => mutate({ dismissed: true }), [mutate]);
   const setSkipped = useCallback(
     (kind: SkippableSetupStepKind, skipped: boolean) => {
-      if (skipped) skippedLast.set(queryClient, kind);
+      expectChange(queryClient, { kind, change: skipped ? "skip" : "restore" });
       mutate({ skip: { kind, skipped } });
     },
     [mutate, queryClient]
