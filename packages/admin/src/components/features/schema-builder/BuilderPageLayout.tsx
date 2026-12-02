@@ -73,7 +73,11 @@ import {
 } from "./field-errors-context";
 import { crumbsByPointer } from "./outline/FocusCrumbs";
 import { LazyFormPreview } from "./outline/LazyFormPreview";
-import { Outline, type OutlineCallbacks } from "./outline/Outline";
+import {
+  Outline,
+  PREVIEW_COLUMN_PX,
+  type OutlineCallbacks,
+} from "./outline/Outline";
 import { useBuilderOutline } from "./outline/useBuilderOutline";
 import type { BuilderField, BuilderFieldsApi } from "./types";
 import { useMoveContext } from "./useMoveContext";
@@ -308,6 +312,11 @@ function BuilderWorkspace(
   // own columns beside them take: the room the docking rule judges.
   const workspace = useRef<HTMLDivElement>(null);
   const workspaceWidth = useElementWidth(workspace);
+  // Whether the preview, while on, sits beside the list or in its place.
+  const previewBeside = previewFitsBeside(
+    useMediaQuery(WIDE_QUERY),
+    workspaceWidth
+  );
   // What the move rule needs beyond the fields, for every way of moving one.
   const moveContext = useMoveContext({
     config: props.config,
@@ -338,6 +347,7 @@ function BuilderWorkspace(
           props.onActiveChange
         )}
         moveContext={moveContext}
+        previewBeside={previewBeside}
         outline={outline}
         fieldGroups={fieldGroups}
         fieldGroupsLoad={fieldGroupsLoad}
@@ -382,6 +392,24 @@ const WIDE_QUERY = "(min-width: 1280px)";
 const OVER_LIST_QUERY = "(min-width: 640px)";
 /** The narrowest the outline may be left beside a docked drawer, and still read its labels. */
 const MIN_LIST_WIDTH_PX = 480;
+
+/**
+ * Whether the form preview fits as a column beside the list: on a window wide
+ * enough to dock the drawer, with room left for the list beside both the
+ * preview column and a docked drawer, so opening a field does not push the
+ * preview away. Read from the docking rule's own measures; a workspace that
+ * cannot be measured counts as roomy, as it does there.
+ */
+export function previewFitsBeside(
+  wide: boolean,
+  workspaceWidth: number | null
+): boolean {
+  if (!wide) return false;
+  return (
+    workspaceWidth === null ||
+    workspaceWidth - DRAWER_WIDTH_PX - PREVIEW_COLUMN_PX >= MIN_LIST_WIDTH_PX
+  );
+}
 
 /**
  * Where the drawer opens: docked at the right edge on a wide window, while the
@@ -567,6 +595,7 @@ function FieldListRegion({
   moveContext,
   openFieldGroup,
   renameCallbacks,
+  previewBeside,
 }: Pick<
   Props,
   | "config"
@@ -581,6 +610,8 @@ function FieldListRegion({
 > & {
   /** What the move rule needs beyond the fields, for every way of moving one. */
   moveContext: MoveContext;
+  /** Whether the form preview, while on, sits beside the list (`previewFitsBeside`). */
+  previewBeside: boolean;
   /** Each row's Rename… and Change type…: whether its field offers each, and asking for it. */
   renameCallbacks: Pick<
     OutlineCallbacks,
@@ -661,6 +692,7 @@ function FieldListRegion({
           selectedId={selectedId}
           readOnly={locked}
           callbacks={callbacks}
+          previewBeside={previewBeside}
           renderPreview={() => (
             <LazyFormPreview
               kind={config.kind}
