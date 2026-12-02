@@ -736,11 +736,17 @@ export function useCurrentUserPermissions(): CurrentUserPermissions {
     if (asked === pathname) return;
     permissionsScreenOf.set(queryClient, pathname);
     if (asked === undefined) return;
-    void queryClient.refetchQueries({
-      queryKey: CURRENT_USER_PERMISSIONS_KEY,
-      exact: true,
-      type: "active",
-    });
+    // An ask already on its way (the first, or one on focus) is the new
+    // screen's: it is kept rather than cancelled and sent again, so a screen
+    // never asks twice.
+    void queryClient.refetchQueries(
+      {
+        queryKey: CURRENT_USER_PERMISSIONS_KEY,
+        exact: true,
+        type: "active",
+      },
+      { cancelRefetch: false }
+    );
   }, [isPrivateRoute, pathname, queryClient]);
 
   // What the server decides the user may do with each collection and Single,

@@ -1562,6 +1562,41 @@ describe("one screen's callers", () => {
     expect(shell.result.current.hasPermission("read-posts")).toBe(true);
   });
 
+  it("keep an ask already on its way for the next screen rather than asking twice", async () => {
+    // 🔴 The next screen's re-ask replaced an ask still on its way (one on
+    // focus, or a screen left before its own answered): the first was
+    // cancelled and the list asked for again, two requests for one screen.
+    const client = newClient();
+    const shell = renderHook(() => useCurrentUserPermissions(), {
+      wrapper: wrapperFor(client),
+    });
+    await waitFor(() => expect(shell.result.current.hasAnswer).toBe(true));
+    const asked = permissionAsks();
+
+    let release = () => {};
+    server.permissionsGate = new Promise<void>(done => {
+      release = done;
+    });
+    // One screen's re-ask is on its way, held, when the reader moves on.
+    onScreen.pathname = "/admin/collections/posts";
+    shell.rerender();
+    await waitFor(() => expect(permissionAsks()).toBe(asked + 1));
+    onScreen.pathname = "/admin/media";
+    shell.rerender();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    // The ask on its way answers the new screen: nothing more is asked.
+    expect(permissionAsks()).toBe(asked + 1);
+    await act(async () => {
+      release();
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(permissionAsks()).toBe(asked + 1);
+    expect(shell.result.current.hasPermission("read-posts")).toBe(true);
+  });
+
   it("ask again when the admin regains focus, on the same screen", async () => {
     // An answer kept for the screen is never stale, so a focus refetch that
     // waits for staleness would keep a role granted or revoked elsewhere until

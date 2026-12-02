@@ -30,6 +30,13 @@ export interface DataTableContext {
   /** The list key the columns are being resolved for. */
   target: DataTableTarget;
   /**
+   * Whether this list is a collection's entry list (its `target` is then the
+   * collection's slug). Absent on every other list (users, media, roles and
+   * the like), so a provider that reads something per collection can leave
+   * those lists alone without asking the server about them.
+   */
+  collection?: boolean;
+  /**
    * Answers, from a column provider, that its columns for this list rest on
    * something still on its way (a read of the plugin's own, say): no columns
    * now, and `until` settling is when they are known. A list that has its
@@ -159,10 +166,12 @@ function watchDecision(until: Promise<unknown>): void {
  */
 function providerContext(
   target: DataTableTarget,
+  collection: boolean,
   onDeciding: () => void
 ): DataTableContext {
   return {
     target,
+    ...(collection ? { collection: true } : {}),
     deciding: until => {
       onDeciding();
       watchDecision(until);
@@ -199,9 +208,15 @@ const passes = new WeakMap<
   PluginColumnsPass,
   {
     from: DataTablePluginRegistrations;
-    byTarget: Map<DataTableTarget, ProvidedColumns>;
+    /** By list: its key, and whether it is a collection's (`listKey`). */
+    byList: Map<string, ProvidedColumns>;
   }
 >();
+
+/** One list's key in a pass: its target, and whether it is a collection's. */
+function listKey(target: DataTableTarget, collection: boolean): string {
+  return `${collection ? "c" : "l"}\u0000${target}`;
+}
 
 /**
  * The providers' answer for `target` in `from`: once per `pass`, or afresh
@@ -210,17 +225,19 @@ const passes = new WeakMap<
 function providedColumns(
   target: DataTableTarget,
   from: DataTablePluginRegistrations,
-  pass: PluginColumnsPass | undefined
+  pass: PluginColumnsPass | undefined,
+  collection: boolean
 ): ProvidedColumns {
   let kept = pass === undefined ? undefined : passes.get(pass);
   if (pass !== undefined && kept?.from !== from) {
-    kept = { from, byTarget: new Map() };
+    kept = { from, byList: new Map() };
     passes.set(pass, kept);
   }
-  const known = kept?.byTarget.get(target);
+  const key = listKey(target, collection);
+  const known = kept?.byList.get(key);
   if (known !== undefined) return known;
   let deciding = false;
-  const ctx = providerContext(target, () => {
+  const ctx = providerContext(target, collection, () => {
     deciding = true;
   });
   const columns: NextlyColumn[] = [];
@@ -232,7 +249,7 @@ function providedColumns(
     }
   }
   const answer = { columns, deciding };
-  kept?.byTarget.set(target, answer);
+  kept?.byList.set(key, answer);
   return answer;
 }
 
@@ -240,14 +257,16 @@ function providedColumns(
  * Whether any provider registered for `target` (or every list) says its
  * columns there are still being decided (`ctx.deciding`), so a list can hold
  * its rows for a column on its way. From the same pass as the list's columns
- * (`resolvePluginColumns`). A provider that throws is not deciding.
+ * (`resolvePluginColumns`), with the same `collection`. A provider that
+ * throws is not deciding.
  */
 export function pluginColumnsDeciding(
   target: DataTableTarget,
   from: DataTablePluginRegistrations = registrations,
-  pass?: PluginColumnsPass
+  pass?: PluginColumnsPass,
+  collection = false
 ): boolean {
-  return providedColumns(target, from, pass).deciding;
+  return providedColumns(target, from, pass, collection).deciding;
 }
 
 /** The registrations as they stand, for `useSyncExternalStore`. */
@@ -384,18 +403,22 @@ export function registerBulkAction<
  * Merge plugin columns into a base column set for a target: append the
  * registered providers' columns, then apply the registered transforms in order.
  * With a `pass`, the providers' answer is the one that pass already has.
+ * `collection` says the list is a collection's entry list (`ctx.collection`).
  */
 export function resolvePluginColumns<Row extends object>(
   target: DataTableTarget,
   base: NextlyColumn<Row>[],
   from: DataTablePluginRegistrations = registrations,
-  pass?: PluginColumnsPass
+  pass?: PluginColumnsPass,
+  collection = false
 ): NextlyColumn<Row>[] {
   let columns = [
     ...(base as NextlyColumn[]),
-    ...providedColumns(target, from, pass).columns,
+    ...providedColumns(target, from, pass, collection).columns,
   ];
-  const ctx: DataTableContext = { target };
+  const ctx: DataTableContext = collection
+    ? { target, collection: true }
+    : { target };
   for (const transform of collect(from.columnTransforms, target)) {
     try {
       // Transform a copy and only commit an array result, so a transform that

@@ -151,6 +151,11 @@ export interface DataTableViewProps<Row extends object> {
    * merged in. Examples: a collection slug, `"users"`, `"media"`.
    */
   registryKey?: string;
+  /**
+   * Whether `registryKey` is a collection's slug and this its entry list,
+   * told to the column providers (`ctx.collection`). Off by default.
+   */
+  registryCollection?: boolean;
   loading?: boolean;
   error?: string | null;
   /**
@@ -650,6 +655,7 @@ export function DataTableView<Row extends object>({
   sort,
   onSortChange,
   registryKey,
+  registryCollection = false,
   loading = false,
   error = null,
   footer,
@@ -667,9 +673,15 @@ export function DataTableView<Row extends object>({
   const resolvedColumns = useMemo(
     () =>
       registryKey
-        ? resolvePluginColumns(registryKey, columns, registered, pass)
+        ? resolvePluginColumns(
+            registryKey,
+            columns,
+            registered,
+            pass,
+            registryCollection
+          )
         : columns,
-    [registryKey, columns, registered, pass]
+    [registryKey, registryCollection, columns, registered, pass]
   );
   const pluginRowActions = useMemo(
     () =>

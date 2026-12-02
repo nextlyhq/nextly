@@ -23,6 +23,7 @@ import type { EntryDesignsResponse } from "../templates/entry-designs-contract";
 
 type Provider = (ctx: {
   target: string;
+  collection?: boolean;
   deciding?: (until: Promise<unknown>) => unknown[];
 }) => unknown[];
 type Transform = (columns: { name: string }[]) => { name: string }[];
@@ -108,14 +109,21 @@ function answer(
 /** What the providers said their columns wait on, by list, as last asked. */
 const decidingOn = new Map<string, Promise<unknown>>();
 
-/** Every provider registered for `target` or every list, asked once. */
-function columnsOf(target: string): { name?: string; header?: unknown }[] {
+/**
+ * Every provider registered for `target` or every list, asked once, as a
+ * collection's entry list asks unless `collection` is false.
+ */
+function columnsOf(
+  target: string,
+  collection = true
+): { name?: string; header?: unknown }[] {
   decidingOn.delete(target);
   return providers
     .filter(each => each.target === target || each.target === "*")
     .flatMap(each =>
       each.provider({
         target,
+        ...(collection ? { collection: true } : {}),
         deciding: until => {
           decidingOn.set(target, until);
           return [];
@@ -163,6 +171,17 @@ function page(ids: string[]) {
 }
 
 describe("the Design column", () => {
+  it("asks nothing about a list that is not a collection's entry list", () => {
+    registerEntryDesignColumn();
+    // Media, users, roles: no read, no column, and nothing to wait on.
+    for (const list of ["media", "users", "roles"]) {
+      expect(columnsOf(list, false)).toEqual([]);
+      expect(decidingOn.has(list)).toBe(false);
+    }
+    expect(reads).toEqual([]);
+    expect(providers.map(each => each.target)).toEqual(["*"]);
+  });
+
   it("is added only to a collection with a template, after one read of it", async () => {
     answers = {
       posts: answer({ id: "t1", title: "Blog post", status: "published" }),

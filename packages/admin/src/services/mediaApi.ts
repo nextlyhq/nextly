@@ -28,6 +28,7 @@
  * @see nextly/api/media-handlers - Backend API handlers
  */
 
+import { QUERY_STALE_TIME } from "../constants/query";
 import { parseApiError } from "../lib/api/parseApiError";
 import {
   authFetch,
@@ -210,12 +211,8 @@ export async function uploadMedia(
 // Media CRUD
 // ============================================================
 
-/**
- * Fetch paginated list of media items
- */
-export async function fetchMedia(
-  params: MediaParams = {}
-): Promise<MediaListResponse> {
+/** The address a list read of `params` asks. */
+function mediaListAddress(params: MediaParams): string {
   const queryParams = new URLSearchParams();
 
   if (params.page) queryParams.set("page", String(params.page));
@@ -228,7 +225,108 @@ export async function fetchMedia(
     queryParams.set("folderId", params.folderId);
   }
   if (params.view) queryParams.set("view", params.view);
+  return `${MEDIA_BASE}?${queryParams.toString()}`;
+}
 
+/**
+ * A list read started before the screen that shows it is mounted (Media's
+ * route starts its first page while the screen's code loads), which that
+ * screen's own read of the same address takes instead of asking again.
+ */
+interface EarlyMediaListRead {
+  readonly address: string;
+  readonly answer: Promise<MediaListResponse>;
+  readonly startedAt: number;
+}
+
+let earlyListRead: EarlyMediaListRead | null = null;
+
+/**
+ * How long an early read waits to be taken. Long enough for a screen's code
+ * on a slow connection, and well inside the time a list answer is kept as
+ * fresh, so the screen never draws an answer older than its cache would.
+ */
+const EARLY_LIST_READ_KEPT_MS = 30_000;
+
+/**
+ * When each list address last answered, by this module's reads: the latest
+ * few, oldest first, since a search asks a new address for every term.
+ */
+const listAnsweredAt = new Map<string, number>();
+const LIST_ANSWERS_NOTED = 32;
+
+/** Note that `address` answered now, keeping only the latest few. */
+function noteListAnswered(address: string): void {
+  listAnsweredAt.delete(address);
+  listAnsweredAt.set(address, Date.now());
+  if (listAnsweredAt.size <= LIST_ANSWERS_NOTED) return;
+  const oldest = listAnsweredAt.keys().next();
+  if (oldest.done !== true) listAnsweredAt.delete(oldest.value);
+}
+
+/**
+ * Start reading the list `params` names ahead of the screen that will ask for
+ * it, which takes the answer once (`fetchMedia`). Nothing is started where
+ * that address answered within `freshFor` (the screen's cache still holds it
+ * and asks nothing), or where the same read is already on its way. Never
+ * throws: a read that fails is asked again by the screen.
+ */
+export function startMediaListRead(
+  params: MediaParams,
+  freshFor: number = QUERY_STALE_TIME
+): void {
+  const address = mediaListAddress(params);
+  const now = Date.now();
+  const answeredAt = listAnsweredAt.get(address);
+  if (answeredAt !== undefined && now - answeredAt < freshFor) return;
+  if (
+    earlyListRead?.address === address &&
+    now - earlyListRead.startedAt < EARLY_LIST_READ_KEPT_MS
+  ) {
+    return;
+  }
+  const answer = readMediaList(address, params);
+  // Handled here so a read nothing takes never reports an unhandled failure;
+  // the screen that takes it sees the failure and asks again.
+  answer.catch(() => undefined);
+  earlyListRead = { address, answer, startedAt: now };
+}
+
+/** The early read of `address`, once, while it is kept; else nothing. */
+function takeEarlyListRead(address: string): Promise<MediaListResponse> | null {
+  const early = earlyListRead;
+  if (early === null || early.address !== address) return null;
+  earlyListRead = null;
+  return Date.now() - early.startedAt < EARLY_LIST_READ_KEPT_MS
+    ? early.answer
+    : null;
+}
+
+/**
+ * Fetch paginated list of media items. A read of the same address started
+ * ahead of the screen (`startMediaListRead`) is taken instead, once; if it
+ * failed, the list is asked for again.
+ */
+export async function fetchMedia(
+  params: MediaParams = {}
+): Promise<MediaListResponse> {
+  const address = mediaListAddress(params);
+  const early = takeEarlyListRead(address);
+  if (early !== null) {
+    try {
+      return await early;
+    } catch {
+      // Asked again below, as if nothing had been started.
+    }
+  }
+  return readMediaList(address, params);
+}
+
+/** Read the list at `address` (`params`'s), and note when it answered. */
+async function readMediaList(
+  address: string,
+  params: MediaParams
+): Promise<MediaListResponse> {
   // Canonical respondList wire shape (spec §5.1):
   // { items, meta: { total, page, limit, totalPages, hasNext, hasPrev } }.
   const result = await mediaFetchJson<{
@@ -241,7 +339,8 @@ export async function fetchMedia(
       hasNext: boolean;
       hasPrev: boolean;
     };
-  }>(`${MEDIA_BASE}?${queryParams.toString()}`);
+  }>(address);
+  noteListAnswered(address);
 
   return {
     data: result.items || [],
