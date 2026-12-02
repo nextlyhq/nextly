@@ -81,6 +81,21 @@ test.describe("the Builder's field rows", () => {
     await removeRuntimeCollection(page.request, slug);
   });
 
+  // No empty bar above the toolbar: it is drawn in the shell's one top bar,
+  // at the top of the page.
+  test("the toolbar sits in the page's top bar, at the top of the frame", async ({
+    page,
+  }) => {
+    const bar = await page.getByRole("banner").boundingBox();
+    const toolbar = await page.getByTestId("builder-toolbar").boundingBox();
+    expect(bar).not.toBeNull();
+    expect(toolbar).not.toBeNull();
+    if (!bar || !toolbar) return;
+    expect(bar.y).toBe(0);
+    expect(toolbar.y).toBeGreaterThanOrEqual(bar.y);
+    expect(toolbar.y + toolbar.height).toBeLessThanOrEqual(bar.y + bar.height);
+  });
+
   test("rows sit 46 px apart, top to top", async ({ page }) => {
     const tops = await topsOf(page, TOP);
     for (let i = 1; i < tops.length; i++) {
