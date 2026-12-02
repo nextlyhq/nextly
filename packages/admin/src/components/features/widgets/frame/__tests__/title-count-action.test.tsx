@@ -5,6 +5,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { inFrame } from "@admin/components/features/widgets/__tests__/in-frame";
+import { WidgetCard } from "@admin/components/features/widgets/WidgetCard";
 import { fireEvent, render, screen } from "@admin/__tests__/utils";
 
 import {
@@ -72,6 +73,22 @@ describe("a title count with an action", () => {
     fireEvent.click(screen.getByRole("button", { name: "1 skipped" }));
     expect(last).toHaveBeenCalledTimes(1);
     expect(first).not.toHaveBeenCalled();
+  });
+
+  it("keeps the action out of reach in customise mode, with the card's other controls", () => {
+    // While arranging, the body is inert: an action that leads into it would be a live control
+    // that cannot do what it says.
+    render(
+      <WidgetCard title="Set up your project" customizing>
+        <WithAction
+          text="2 of 7 done"
+          action={{ words: "1 skipped", activate: () => undefined }}
+        />
+      </WidgetCard>
+    );
+    const action = screen.getByTestId("widget-card-title-count-action");
+    expect(action.closest("[inert]")).not.toBeNull();
+    expect(action.closest("[aria-disabled]")).not.toBeNull();
   });
 
   it("draws the phrase alone when there is no action", () => {

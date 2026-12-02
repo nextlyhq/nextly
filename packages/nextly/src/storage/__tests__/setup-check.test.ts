@@ -173,6 +173,15 @@ describe("where and how long the check writes", () => {
     expect(upload.mock.calls[0]?.[1].folder).toBe("site-a/");
   });
 
+  it("names the media collection on its write, as every image upload does", async () => {
+    // A storage may choose its namespace or policy by the collection it is told: the check takes
+    // the path an image takes.
+    const bucket = new Bucket("s3");
+    const upload = vi.spyOn(bucket, "upload");
+    await checkStorage(bucket, {});
+    expect(upload.mock.calls[0]?.[1].collection).toBe("media");
+  });
+
   it.each(["upload", "delete", "exists"] as const)(
     "gives up on a storage whose %s does not answer within the deadline",
     async call => {

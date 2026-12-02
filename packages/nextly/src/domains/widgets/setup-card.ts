@@ -158,11 +158,18 @@ export async function changeSetupState(
     // Its own key, written alone: no read of the other step's skip, so a skip
     // of the other step written at the same moment is never overwritten.
     const { kind, skipped } = change.skip;
-    writes.push(repository.set(userId, skipKey(kind), skipped ? YES : NO));
+    const skip = repository.set(userId, skipKey(kind), skipped ? YES : NO);
     // A step restored, "You're all set" among others, is open again: the
     // retirement is undone, so the card is shown with it. The next load that
-    // finds every step done or skipped records it again.
-    if (!skipped) writes.push(repository.set(userId, "setup-retired", ""));
+    // finds every step done or skipped records it again. Undone only once the
+    // skip has landed: a load that records the retirement before then reads
+    // the skip still there, and this clear comes after its record; one that
+    // records it after reads the step open and undoes its own record.
+    writes.push(
+      skipped
+        ? skip
+        : skip.then(() => repository.set(userId, "setup-retired", ""))
+    );
   }
   await Promise.all(writes);
   return readSetupState(userId, repository);

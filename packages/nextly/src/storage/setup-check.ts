@@ -210,6 +210,9 @@ export async function checkStorage(
   const uploading = adapter.upload(body, {
     filename: `nextly-storage-check-${id}.txt`,
     mimeType: "text/plain",
+    // Named as every image upload names it, so a storage that picks its
+    // namespace or policy by collection is checked on the path images take.
+    collection: "media",
     ...(folder === undefined ? {} : { folder }),
   });
   try {

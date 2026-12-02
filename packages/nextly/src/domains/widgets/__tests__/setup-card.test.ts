@@ -5,9 +5,12 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { superAdmin, stored, steps } = vi.hoisted(() => ({
+const { superAdmin, stored, held, steps } = vi.hoisted(() => ({
   superAdmin: vi.fn(),
   stored: new Map<string, string>(),
+  // A write to one of these keys lands only once its promise settles: a slow write, to order
+  // two writers' steps.
+  held: new Map<string, Promise<void>>(),
   steps: vi.fn(),
 }));
 vi.mock("../../../services/lib/permissions", async importOriginal => ({
@@ -35,8 +38,11 @@ vi.mock("../../dashboard/dashboard-preferences", () => ({
       return Promise.resolve(values);
     }
     set(userId: string, key: string, value: string): Promise<void> {
-      stored.set(`${userId}:${key}`, value);
-      return Promise.resolve();
+      const at = `${userId}:${key}`;
+      const hold = held.get(at) ?? Promise.resolve();
+      return hold.then(() => {
+        stored.set(at, value);
+      });
     }
   },
 }));
@@ -94,6 +100,7 @@ const finished: SetupAnswer = {
 beforeEach(() => {
   vi.clearAllMocks();
   stored.clear();
+  held.clear();
   superAdmin.mockResolvedValue(true);
   steps.mockResolvedValue(open);
 });
@@ -274,6 +281,29 @@ describe('"You\'re all set", once', () => {
     const card = await setupCardData(person, now);
     expect(card.allSet).toBe(false);
     expect(await setupShownTo(person)).toBe(true);
+  });
+
+  it("does not stay retired when a load records it while a restore's skip is still being written", async () => {
+    // The restore's skip write is slow. A load that records "all set" in the meantime reads the
+    // skip still there; the restore's clear of the retirement must come after its skip lands,
+    // so it undoes that record rather than racing ahead of it.
+    await changeSetupState("ana", { skip: { kind: "invite", skipped: true } });
+    let land: () => void = () => undefined;
+    held.set(
+      "ana:setup-skipped-invite",
+      new Promise<void>(resolve => {
+        land = resolve;
+      })
+    );
+    const restore = changeSetupState("ana", {
+      skip: { kind: "invite", skipped: false },
+    });
+    await new Promise(resolve => setTimeout(resolve, 5));
+    expect((await setupCardData(person, now)).allSet).toBe(true);
+    land();
+    await restore;
+    expect(await setupShownTo(person)).toBe(true);
+    expect((await setupCardData(person, now)).allSet).toBe(false);
   });
 
   it("keeps the card retired when a step is skipped rather than restored", async () => {
