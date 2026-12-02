@@ -59,7 +59,11 @@ async function needsAttention(
   const result = await resolve(DIGEST, caller);
   if (result.op !== "list") throw new Error(result.op);
   const items = result.items as unknown as AttentionDigestItem[];
-  return items.find(item => item.kind === reason)?.count ?? 0;
+  const item = items.find(entry => entry.kind === reason);
+  // A count it could not take is not a zero: refused, so a failure never
+  // passes for "no longer needs attention".
+  expect(item?.failed ?? false).toBe(false);
+  return item?.count ?? 0;
 }
 
 /** Whether this person's alert about this release is open, straight from the table. */

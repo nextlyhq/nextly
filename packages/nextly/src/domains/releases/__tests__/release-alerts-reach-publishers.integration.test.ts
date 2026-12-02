@@ -1,10 +1,12 @@
 /**
  * Who a stopped or overdue release alerts, and the change that marks it fixed.
  *
- * The alert goes to the release's creator and to every person who may publish
- * releases, each their own row with its email handed on in the same
- * transaction, and to nobody who may only read releases. Once per occurrence:
- * the same stop or miss seen again adds nothing for anyone.
+ * The alert goes to the release's creator at once, in the transaction of the
+ * change that reports it, and to every person who may publish releases
+ * through the job that change queues (`release-publisher-alerts`), each their
+ * own row with its email job, and to nobody who may only read releases. Once
+ * per occurrence: the same stop or miss seen again, or the job run twice or
+ * twice at once, adds nothing for anyone.
  *
  * Each change that sorts the release marks its alert fixed in its own
  * transaction, for everyone who received it: a stopped release resumed,
@@ -26,6 +28,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { grantTo } from "../../../__tests__/fixtures/permission-holders";
 import { defineCollection } from "../../../collections/config/define-collection";
 import { text } from "../../../collections/fields";
+import { container } from "../../../di/container";
+import { wiredReleasesRepository } from "../../../di/registrations/register-releases";
 import {
   createTestNextly,
   getConfiguredTestDialects,
@@ -35,8 +39,15 @@ import {
 import { NOTICES_TABLE } from "../../../schemas/notices/table-name";
 import { RELEASE_SCHEDULABLE_FROM } from "../../../schemas/releases/types";
 import type { CollectionsHandler } from "../../../services/collections-handler";
+import { JobRegistry } from "../../jobs/job-registry";
+import { runJobsPass } from "../../jobs/jobs-runner";
+import type { NoticesService } from "../../notices/notices-service";
 import { RELEASE_NOTICE_EMAIL_JOB } from "../release-notice-email";
-import { ReleasesRepository } from "../releases-repository";
+import {
+  RELEASE_PUBLISHER_ALERTS_JOB,
+  type ReleasePublisherAlertsInput,
+} from "../release-publisher-alerts";
+import type { ReleasesRepository } from "../releases-repository";
 import { RELEASES_RESOURCE } from "../releases-resource";
 
 import { seedLiveAuthor } from "./helpers/live-author";
@@ -74,6 +85,11 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
   return current;
 }
 
+/** The repository as the install wires it, with its publisher lookup. */
+function repoOf(t: TestNextly): ReleasesRepository {
+  return wiredReleasesRepository(t.adapter);
+}
+
 /**
  * The people of one site: its super-admin (the first account, who may do
  * anything, publishing releases included), a creator who may read releases
@@ -106,7 +122,7 @@ async function scheduledRelease(
   );
   const entryId = (created.data as { id?: string } | undefined)?.id;
   if (typeof entryId !== "string") throw new Error("no id from create");
-  const repo = new ReleasesRepository(t.adapter);
+  const repo = repoOf(t);
   const release = await repo.createRelease({ title, createdBy: owner });
   await repo.addMember(
     {
@@ -134,6 +150,43 @@ async function asItStands(repo: ReleasesRepository, id: string) {
 /** Stop a release as the drain stops a due one. */
 async function stop(repo: ReleasesRepository, id: string): Promise<void> {
   expect(await repo.blockReleases([await asItStands(repo, id)])).toEqual([id]);
+}
+
+/**
+ * Run the queued publisher-alert jobs as the site's jobs pass runs them,
+ * through the job the install registered, and nothing else: a pass with
+ * every job would also run the releases that are due.
+ */
+async function runPublisherAlerts(t: TestNextly): Promise<void> {
+  const job = container
+    .get<JobRegistry>("jobRegistry")
+    .get(RELEASE_PUBLISHER_ALERTS_JOB);
+  if (job === undefined) throw new Error("the publisher job is not registered");
+  const only = new JobRegistry();
+  only.register(job);
+  await runJobsPass(t.adapter, only, { retentionMs: null });
+}
+
+/** A stored JSON value: text on SQLite, a value elsewhere. */
+function parsed(value: unknown): unknown {
+  return typeof value === "string" ? JSON.parse(value) : value;
+}
+
+/** The publisher-alert jobs queued, with their inputs as stored. */
+async function publisherJobs(t: TestNextly) {
+  const rows = await t.adapter.select<{ input: unknown; state: string }>(
+    "nextly_jobs",
+    {
+      columns: ["input", "state"],
+      where: {
+        and: [{ column: "slug", op: "=", value: RELEASE_PUBLISHER_ALERTS_JOB }],
+      },
+    }
+  );
+  return rows.map(row => ({
+    state: row.state,
+    input: parsed(row.input) as ReleasePublisherAlertsInput,
+  }));
 }
 
 /** This release's alerts of one kind, straight from the table. */
@@ -182,27 +235,27 @@ async function emailed(t: TestNextly): Promise<string[]> {
     },
   });
   return rows
-    .map(row => {
-      const input = (
-        typeof row.input === "string" ? JSON.parse(row.input) : row.input
-      ) as { noticeId: string };
-      return input.noticeId;
-    })
+    .map(row => (parsed(row.input) as { noticeId: string }).noticeId)
     .sort();
 }
 
 describe.each(getConfiguredTestDialects())(
   "a release's alerts reach its creator and its publishers (%s)",
   dialect => {
-    it("alerts the creator and each publisher when a release stops, each emailed, once per stop, and no reader", async () => {
+    it("alerts the creator at once and each publisher by the next jobs pass when a release stops, each emailed, once per stop, and no reader", async () => {
       const t = await boot(dialect);
       const { admin, creator, publisher } = await people(t);
       const id = await scheduledRelease(t, creator, "Launch", PAST);
-      const repo = new ReleasesRepository(t.adapter);
+      const repo = repoOf(t);
 
       await stop(repo, id);
-      // The same stop seen again, as a later pass would see it.
+      // The creator at once, in the stop's own transaction.
+      expect(await recipients(t, "releases.stopped", id)).toEqual([creator]);
+
+      await runPublisherAlerts(t);
+      // The same stop seen again, and its job run again.
       await repo.blockReleases([await asItStands(repo, id)]);
+      await runPublisherAlerts(t);
 
       expect(await recipients(t, "releases.stopped", id)).toEqual(
         [admin, creator, publisher].sort()
@@ -211,13 +264,16 @@ describe.each(getConfiguredTestDialects())(
       expect(await emailed(t)).toEqual(rows.map(row => row.id).sort());
     });
 
-    it("alerts the creator and each publisher when a release misses its time, each emailed, once per miss, and no reader", async () => {
+    it("alerts the creator at once and each publisher by the next jobs pass when a release misses its time, once per miss, and no reader", async () => {
       const t = await boot(dialect);
       const { admin, creator, publisher } = await people(t);
       const id = await scheduledRelease(t, creator, "Launch", PAST);
-      const repo = new ReleasesRepository(t.adapter);
+      const repo = repoOf(t);
 
-      expect(await repo.recordOverdueReleases(new Date())).toBe(3);
+      expect(await repo.recordOverdueReleases(new Date())).toBe(1);
+      expect(await recipients(t, "releases.overdue", id)).toEqual([creator]);
+      await runPublisherAlerts(t);
+      // Everyone told: a later pass passes the release over.
       expect(await repo.recordOverdueReleases(new Date())).toBe(0);
 
       expect(await recipients(t, "releases.overdue", id)).toEqual(
@@ -230,26 +286,74 @@ describe.each(getConfiguredTestDialects())(
       expect(await emailed(t)).toEqual(rows.map(row => row.id).sort());
     });
 
-    it("tells a publisher given the permission after the creator was told, on the next pass", async () => {
+    it("tells a publisher given the permission after the others were told, on the next pass", async () => {
       const t = await boot(dialect);
       const { admin, creator, publisher, reader } = await people(t);
       const id = await scheduledRelease(t, creator, "Launch", PAST);
-      const repo = new ReleasesRepository(t.adapter);
-      expect(await repo.recordOverdueReleases(new Date())).toBe(3);
+      const repo = repoOf(t);
+      await repo.recordOverdueReleases(new Date());
+      await runPublisherAlerts(t);
 
       await grantTo(t, reader, "publish", [RELEASES_RESOURCE]);
 
       expect(await repo.recordOverdueReleases(new Date())).toBe(1);
+      await runPublisherAlerts(t);
       expect(await recipients(t, "releases.overdue", id)).toEqual(
         [admin, creator, publisher, reader].sort()
       );
     });
 
-    it("alerts the creator and each publisher when a runner catches up late, fixed at once as it ran", async () => {
+    it("shows a person who may only publish releases their alert", async () => {
+      const t = await boot(dialect);
+      const { creator } = await people(t);
+      const publishOnly = await seedLiveAuthor(t);
+      await grantTo(t, publishOnly, "publish", [RELEASES_RESOURCE]);
+      const id = await scheduledRelease(t, creator, "Launch", PAST);
+      const repo = repoOf(t);
+
+      await stop(repo, id);
+      await runPublisherAlerts(t);
+
+      // Publishing releases lets a person read them, so the alert shows.
+      const notices = t.getService("noticesService") as NoticesService;
+      const shown = await notices.find({
+        userId: publishOnly,
+        tab: "alerts",
+        open: true,
+      });
+      expect(shown.rows.map(row => row.subject.id)).toEqual([id]);
+    });
+
+    it("tells each publisher once when the job runs twice at the same time", async () => {
       const t = await boot(dialect);
       const { admin, creator, publisher } = await people(t);
       const id = await scheduledRelease(t, creator, "Launch", PAST);
-      const repo = new ReleasesRepository(t.adapter);
+      const repo = repoOf(t);
+      await stop(repo, id);
+      const [job] = await publisherJobs(t);
+      if (job === undefined) throw new Error("no publisher job queued");
+
+      // Two runs of the job at once, as two jobs passes could make them.
+      const told = await Promise.all([
+        repoOf(t).tellPublishers(job.input),
+        repoOf(t).tellPublishers(job.input),
+      ]);
+      // And the queued job after both.
+      await runPublisherAlerts(t);
+
+      expect(told[0] + told[1]).toBe(2);
+      expect(await recipients(t, "releases.stopped", id)).toEqual(
+        [admin, creator, publisher].sort()
+      );
+      const rows = await alerts(t, "releases.stopped", id);
+      expect(await emailed(t)).toEqual(rows.map(row => row.id).sort());
+    });
+
+    it("alerts everyone when a runner catches up late, fixed at once as it ran", async () => {
+      const t = await boot(dialect);
+      const { admin, creator, publisher } = await people(t);
+      const id = await scheduledRelease(t, creator, "Launch", PAST);
+      const repo = repoOf(t);
 
       expect(
         await repo.markReleasesPublished(
@@ -257,6 +361,7 @@ describe.each(getConfiguredTestDialects())(
           new Date()
         )
       ).toEqual([id]);
+      await runPublisherAlerts(t);
 
       expect(await recipients(t, "releases.overdue", id)).toEqual(
         [admin, creator, publisher].sort()
@@ -266,14 +371,47 @@ describe.each(getConfiguredTestDialects())(
       expect(await emailed(t)).toEqual(rows.map(row => row.id).sort());
     });
 
+    it("gives the publishers a fixed alert when the release was sorted before the job ran", async () => {
+      const t = await boot(dialect);
+      const { admin, creator, publisher } = await people(t);
+      const id = await scheduledRelease(t, creator, "Launch", PAST);
+      const repo = repoOf(t);
+      await stop(repo, id);
+
+      expect(await scheduleAsItStands(repo, id, FUTURE, ZONE)).toBe(true);
+      await runPublisherAlerts(t);
+
+      expect(await recipients(t, "releases.stopped", id)).toEqual(
+        [admin, creator, publisher].sort()
+      );
+      expect(await fixed(t, "releases.stopped", id)).toBe(true);
+    });
+
+    it("fixes an overdue alert when the release then stops, leaving the stopped one open", async () => {
+      const t = await boot(dialect);
+      const { creator } = await people(t);
+      const id = await scheduledRelease(t, creator, "Launch", PAST);
+      const repo = repoOf(t);
+      await repo.recordOverdueReleases(new Date());
+      await runPublisherAlerts(t);
+      expect(await open(t, "releases.overdue", id)).toBe(true);
+
+      await stop(repo, id);
+      await runPublisherAlerts(t);
+
+      expect(await fixed(t, "releases.overdue", id)).toBe(true);
+      expect(await open(t, "releases.stopped", id)).toBe(true);
+    });
+
     describe("a stopped release's alert is fixed by the change that sorts it", () => {
       async function stoppedPair(t: TestNextly) {
         const { creator } = await people(t);
         const id = await scheduledRelease(t, creator, "Launch", PAST);
         const other = await scheduledRelease(t, creator, "Sale", PAST);
-        const repo = new ReleasesRepository(t.adapter);
+        const repo = repoOf(t);
         await stop(repo, id);
         await stop(repo, other);
+        await runPublisherAlerts(t);
         expect(await open(t, "releases.stopped", id)).toBe(true);
         return { repo, id, other };
       }
@@ -337,9 +475,10 @@ describe.each(getConfiguredTestDialects())(
         const { creator } = await people(t);
         const id = await scheduledRelease(t, creator, "Launch", PAST);
         const other = await scheduledRelease(t, creator, "Sale", PAST);
-        const repo = new ReleasesRepository(t.adapter);
+        const repo = repoOf(t);
         // Who is told is the tests above; here, that both are told at all.
         expect(await repo.recordOverdueReleases(new Date())).toBeGreaterThan(0);
+        await runPublisherAlerts(t);
         expect(await open(t, "releases.overdue", id)).toBe(true);
         expect(await open(t, "releases.overdue", other)).toBe(true);
         return { repo, id, other };

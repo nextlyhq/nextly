@@ -71,6 +71,8 @@ function overdue(
     transaction: async <T>(work: (tx: unknown) => Promise<T>) => {
       let releaseId = "";
       const tx = {
+        // The pass holds the release's row from its read to its commit.
+        lockRow: async () => {},
         select: async (
           table: string,
           query?: {

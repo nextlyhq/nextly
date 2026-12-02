@@ -49,22 +49,24 @@ that missed its time are critical.
 ### Who a release alert reaches
 
 When a release stops, or misses its time, its creator and every person who may publish releases
-get an alert, each their own, with its email sent at once. Someone who may only read releases gets
-none. Each person is told once per occurrence: the same stop seen twice tells nobody again, and a
-release stopped again after it was rescheduled tells everyone again. A person given the publish
-permission while a release is still overdue is told on the next run of the site's jobs.
+get an alert, each their own, with its email queued straight away for the site's next run of its
+jobs. The creator is told at once; the people who may publish releases are told on that next run.
+Someone who may only read releases gets none, unless they created the release. Each person is told
+once per occurrence: the same stop seen twice tells nobody again, and a release stopped again after
+it was rescheduled tells everyone again. A person given the publish permission while a release is
+still overdue is told on the next run of the site's jobs.
 
 The alert is fixed by the change that sorts the release, for everyone at once:
 
-| Alert                    | Fixed when the release is           |
-| ------------------------ | ----------------------------------- |
-| Release stopped          | scheduled again, cancelled or run   |
-| Release missed its time  | run, rescheduled later or cancelled |
+| Alert                   | Fixed when the release is                                 |
+| ----------------------- | --------------------------------------------------------- |
+| Release stopped         | scheduled again, cancelled or run                         |
+| Release missed its time | run, rescheduled so it is no longer overdue, or cancelled |
 
-A release that runs late still sends its "ran late" email, but since it has run, that alert is fixed
-straight away and doesn't stay in Alerts. Whether a release stopped or is overdue is decided by the
-same rule as the Releases page's and the dashboard's Needs attention, so an alert and Needs attention
-never disagree.
+A release that runs late tells everyone who hadn't yet been told that it missed its time, with a
+"ran late" email; since it has run, that alert is fixed straight away and doesn't stay in Alerts.
+Whether a release stopped or is overdue is decided by the same rule as the Releases page's and the
+dashboard's Needs attention, so an alert and Needs attention never disagree.
 
 ### Done
 

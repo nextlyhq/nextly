@@ -23,6 +23,7 @@ import {
 } from "../../domains/collections/release-links";
 import type { JobRegistry } from "../../domains/jobs/job-registry";
 import { runSweepNow } from "../../domains/jobs/jobs-runner";
+import { audienceHolders } from "../../domains/notices/notice-audience";
 import { registerNoticeKind } from "../../domains/notices/notice-kinds";
 import { registerCoreReleaseCheckSources } from "../../domains/releases/readiness/core-sources";
 import { recordReleaseActivity } from "../../domains/releases/release-activity";
@@ -77,7 +78,15 @@ export function wiredReleasesRepository(
     async () =>
       languageChangeContentCache().revalidator()
         ? registryRevalidateConfigs()
-        : { collections: [], singles: [] }
+        : { collections: [], singles: [] },
+    // Who a stopped or overdue release alerts beside its creator: everyone
+    // who may publish releases, read on this same adapter as every notice
+    // audience is found.
+    () =>
+      audienceHolders(adapter, {
+        action: "publish",
+        resource: RELEASES_RESOURCE,
+      })
   );
 }
 
