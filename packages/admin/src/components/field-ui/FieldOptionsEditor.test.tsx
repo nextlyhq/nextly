@@ -354,8 +354,13 @@ describe("FieldOptionsEditor's option descriptions (opt-in)", () => {
     );
     // Must-be-found: the row is drawn.
     expect(screen.getByDisplayValue("Draft")).toBeInTheDocument();
+    // By the name the affordance has where it is offered, and no description
+    // box either.
     expect(
-      screen.queryByRole("button", { name: /Add description/ })
+      screen.queryByRole("button", { name: "Add a description to Draft" })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("textbox", { name: /Description of/ })
     ).not.toBeInTheDocument();
   });
 
