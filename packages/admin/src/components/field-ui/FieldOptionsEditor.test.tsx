@@ -33,6 +33,27 @@ describe("FieldOptionsEditor", () => {
     expect(screen.getByDisplayValue("published")).toBeInTheDocument();
   });
 
+  it("puts the columns' captions above the option inputs, not after them", () => {
+    render(
+      <FieldOptionsEditor
+        options={optionsOf(["Draft", "draft"], ["Published", "published"])}
+        onOptionsChange={() => {}}
+      />
+    );
+    const captions = screen.getByTestId("field-options-captions");
+    expect(captions).toHaveTextContent("Label (displayed)");
+    expect(captions).toHaveTextContent("Value (stored)");
+    for (const input of [
+      screen.getByDisplayValue("Draft"),
+      screen.getByDisplayValue("published"),
+    ]) {
+      expect(
+        captions.compareDocumentPosition(input) &
+          Node.DOCUMENT_POSITION_FOLLOWING
+      ).toBeTruthy();
+    }
+  });
+
   it("adds an empty option", () => {
     const onOptionsChange = vi.fn();
     render(

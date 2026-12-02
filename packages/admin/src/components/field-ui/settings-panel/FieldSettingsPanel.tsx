@@ -25,7 +25,9 @@ import { useId, useState } from "react";
 import { X } from "@admin/components/icons";
 import { useFieldTypeLabel } from "@admin/lib/builder/field-type-label";
 
-import { fieldApiPath } from "./field-api-path";
+import { FieldTypeMark } from "../field-list-row";
+
+import { fieldPath } from "./field-api-path";
 import { ConditionsTab } from "./tabs/ConditionsTab";
 import { DisplayTab } from "./tabs/DisplayTab";
 import { GeneralTab } from "./tabs/GeneralTab";
@@ -36,8 +38,10 @@ import type {
   FieldSettingsSurface,
   FieldSettingsSurfaceControlProps,
   FieldSettingsTab,
+  FieldSettingsWords,
   FixedFieldSetting,
 } from "./types";
+import { NEUTRAL_FIELD_SETTINGS_WORDS } from "./types";
 import {
   useFieldTypeSettings,
   type FieldTypeSettingsLookup,
@@ -91,6 +95,7 @@ export function FieldSettingsPanel({
   onChange,
   onClose,
   actions,
+  nameAction,
 }: FieldSettingsPanelProps): JSX.Element {
   const [tab, setTab] = useState<FieldSettingsTab>("general");
   const headingId = useId();
@@ -124,23 +129,50 @@ export function FieldSettingsPanel({
   const openTab = (value: string) => {
     if (isSettingsTab(value)) setTab(value);
   };
+  // The surface's words for who fills the field in, and where; the neutral
+  // ones for any it leaves out.
+  // Word by word, so one the surface gives as undefined keeps the neutral one.
+  const words: FieldSettingsWords = {
+    labelHelp:
+      surface.words?.labelHelp ?? NEUTRAL_FIELD_SETTINGS_WORDS.labelHelp,
+    requiredHelp:
+      surface.words?.requiredHelp ?? NEUTRAL_FIELD_SETTINGS_WORDS.requiredHelp,
+    defaultValueHelp:
+      surface.words?.defaultValueHelp ??
+      NEUTRAL_FIELD_SETTINGS_WORDS.defaultValueHelp,
+    hiddenHelp:
+      surface.words?.hiddenHelp ?? NEUTRAL_FIELD_SETTINGS_WORDS.hiddenHelp,
+  };
+  const path = fieldPath(ancestors, field);
 
   return (
     <section
       aria-labelledby={headingId}
       className="flex h-full min-h-0 flex-col bg-background"
     >
+      {/* As the board heads it: the type's box, the label, and under it the
+          plain type name and the field's path in the database and API. */}
       <header className="flex items-start justify-between gap-2 border-b border-border p-4">
-        <div className="min-w-0">
-          <h2 id={headingId} className="truncate text-base font-semibold">
-            {field.label || "Untitled field"}
-          </h2>
-          <p className="text-xs text-muted-foreground">
-            <span>Type:</span> {typeLabel}
-          </p>
-          {typeFixedReason && (
-            <p className="text-xs text-muted-foreground">{typeFixedReason}</p>
-          )}
+        <div className="flex min-w-0 items-center gap-2.5">
+          <FieldTypeMark type={field.type} />
+          <div className="min-w-0">
+            <h2 id={headingId} className="truncate text-base font-semibold">
+              {field.label || "Untitled field"}
+            </h2>
+            <p className="truncate text-xs text-muted-foreground">
+              {typeLabel}
+              {/* A field with no name anywhere yet has no path to show. */}
+              {path !== "" && (
+                <>
+                  {" · "}
+                  <code className="font-mono">{path}</code>
+                </>
+              )}
+            </p>
+            {typeFixedReason && (
+              <p className="text-xs text-muted-foreground">{typeFixedReason}</p>
+            )}
+          </div>
         </div>
         <div className="flex shrink-0 items-center gap-1">
           {actions}
@@ -196,7 +228,8 @@ export function FieldSettingsPanel({
               checkName={surface.checkName}
               deriveName={surface.deriveName}
               nameFixedReason={fixedReason(surface.fixed, "name", saved)}
-              apiPath={fieldApiPath(ancestors, field)}
+              words={words}
+              nameAction={nameAction}
               width={surface.widthSetting !== false}
               defining={
                 Defining && (
@@ -234,6 +267,7 @@ export function FieldSettingsPanel({
                 readOnly={readOnly}
                 onChange={onChange}
                 switches={surface.displaySwitches !== false}
+                hiddenHelp={words.hiddenHelp}
               >
                 {additions("display")}
               </DisplayTab>

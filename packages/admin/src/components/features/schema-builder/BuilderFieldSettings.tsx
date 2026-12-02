@@ -34,7 +34,7 @@ import {
 } from "@nextlyhq/ui";
 import { fieldProducesColumn } from "nextly/config";
 import type { JSX } from "react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import {
   FieldSettingsPanel,
@@ -67,7 +67,11 @@ import {
   renameUnavailableReason,
 } from "@admin/lib/builder/rename-field";
 
-import { BUILDER_KIND_NOUN, type BuilderKind } from "./builder-config";
+import {
+  BUILDER_FIELD_WORDS,
+  BUILDER_KIND_NOUN,
+  type BuilderKind,
+} from "./builder-config";
 import { AdvancedTab } from "./builder-field-settings/AdvancedTab";
 import { RenameFieldAction } from "./builder-field-settings/RenameFieldAction";
 import { useOpenChangeType } from "./change-type-context";
@@ -100,6 +104,7 @@ function builderSurface(kind: BuilderKind): FieldSettingsSurface {
     deriveName: toSnakeName,
     conditions: "sibling",
     extraSettings: { advanced: builderAdvancedSettings(kind) },
+    words: BUILDER_FIELD_WORDS,
   };
 }
 
@@ -279,25 +284,17 @@ function panelStateOf(
 }
 
 /**
- * The panel's header actions: Change type… for a field whose type can change here, Rename… for a
- * field it can rename, and Delete.
+ * The panel's header actions: Change type… for a field whose type can change here, and Delete.
+ * Rename… sits beside the name it changes, in General.
  */
 function FieldActions({
   field,
   typeChangeable,
-  renamable,
-  startRenaming,
-  checkName,
-  onRename,
   canDelete,
   onDelete,
 }: {
   field: BuilderField;
   typeChangeable: boolean;
-  renamable: boolean;
-  startRenaming: boolean;
-  checkName: (name: string) => string | null;
-  onRename: (name: string) => void;
   canDelete: boolean;
   onDelete: () => void;
 }): JSX.Element {
@@ -315,14 +312,6 @@ function FieldActions({
         >
           Change type…
         </Button>
-      )}
-      {renamable && (
-        <RenameFieldAction
-          field={field}
-          initiallyOpen={startRenaming}
-          checkName={checkName}
-          onRename={onRename}
-        />
       )}
       {canDelete && (
         <Button
@@ -398,6 +387,13 @@ export function BuilderFieldSettings({
   rename,
 }: Props): JSX.Element | null {
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  // A row's Rename… opens the dialog once, as the panel opens for it. Rename…
+  // sits in General, which unmounts while another tab is open, so coming back
+  // to General must not ask again; a new request remounts the whole panel.
+  const [renameAsked, setRenameAsked] = useState(rename?.asked === true);
+  useEffect(() => {
+    if (renameAsked) setRenameAsked(false);
+  }, [renameAsked]);
   // Whether the Builder's toolbar is drawn in the shell's bar, as the toolbar
   // itself asks: then the scroll area starts under that bar and the drawer
   // fills it; otherwise the toolbar is a 4rem row of its own above the list.
@@ -454,13 +450,19 @@ export function BuilderFieldSettings({
         <FieldActions
           field={field}
           typeChangeable={state.typeChangeable}
-          renamable={state.renamable}
-          startRenaming={rename?.asked === true}
-          checkName={checkName}
-          onRename={name => onFieldChange({ ...field, name })}
           canDelete={canDelete}
           onDelete={() => setConfirmDeleteOpen(true)}
         />
+      }
+      nameAction={
+        state.renamable ? (
+          <RenameFieldAction
+            field={field}
+            initiallyOpen={renameAsked}
+            checkName={checkName}
+            onRename={name => onFieldChange({ ...field, name })}
+          />
+        ) : undefined
       }
     />
   );

@@ -8,6 +8,7 @@ export {
   FIELD_LIST_INDENT,
   FieldListBadge,
   FieldListRow,
+  FieldTypeMark,
 } from "./FieldListRow";
 export type { FieldListRowBadge } from "./FieldListRow";
 export { widthBadge } from "./width-badge";
