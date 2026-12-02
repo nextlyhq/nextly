@@ -140,10 +140,15 @@ describe("a stored file", () => {
       )
     );
     expect(response.headers.get("content-type")).toBe("image/svg+xml");
-    expect(response.headers.get("content-security-policy")).toContain(
-      "script-src 'none'"
+    // Every load refused and the document given an origin of its own, so an
+    // SVG opened directly runs nothing, fetches nothing and reaches nothing
+    // of the site's, while its inline styling still draws.
+    expect(response.headers.get("content-security-policy")).toBe(
+      "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox"
     );
     expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+    // Shown, not downloaded: the policy is what keeps it safe.
+    expect(response.headers.get("content-disposition")).toBeNull();
   });
 
   it("of a type no accepted format names downloads as unknown bytes, never rendered", async () => {
