@@ -88,12 +88,18 @@ export function packFieldsIntoRows<
 }
 
 /**
- * Returns the field's `admin.width` parsed to a number 0-100, or 100 when absent/malformed.
+ * A field's share of its row, 0-100, as the row draws it: its `admin.width`,
+ * 100 when absent or unreadable, and 100 for a whole-row type whatever width
+ * it sets, so a field the rule places alone is drawn across the row it has.
  */
 export function fieldWeight(field: unknown): number {
   if (!field || typeof field !== "object") return 100;
-  const w = (field as { admin?: { width?: string } }).admin?.width;
-  return parseWidth(w);
+  const { type, admin } = field as {
+    type?: unknown;
+    admin?: { width?: string };
+  };
+  if (typeof type === "string" && WHOLE_ROW_FIELD_TYPES.has(type)) return 100;
+  return parseWidth(admin?.width);
 }
 
 /**

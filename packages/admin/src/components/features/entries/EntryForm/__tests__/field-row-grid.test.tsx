@@ -116,4 +116,22 @@ describe("FieldRowGrid", () => {
       "[[data-form-widths=always]_&]:[grid-template-columns:var(--field-row-columns)]"
     );
   });
+
+  it("takes an empty column out of a stacked row, so it leaves no gap, and keeps it while side by side", () => {
+    const { container } = render(
+      <FieldRowGrid weights={[50, 50]}>
+        <DrawsNothing />
+        <Field name="shown" />
+      </FieldRowGrid>
+    );
+    const empty = columnsOf(container).querySelector(
+      '[data-slot="field-row-column"]:empty'
+    );
+    expect(empty).not.toBeNull();
+    expect(empty?.className).toContain("empty:hidden");
+    expect(empty?.className).toContain("@min-[640px]/entry-form:empty:block");
+    expect(empty?.className).toContain(
+      "[[data-form-widths=always]_&]:empty:block"
+    );
+  });
 });

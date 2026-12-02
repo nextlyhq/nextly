@@ -110,7 +110,12 @@ export function FieldRowGrid({
       }
     >
       {Children.map(children, child => (
-        <div data-slot="field-row-column" className="min-w-0 [&>*]:!w-full">
+        <div
+          data-slot="field-row-column"
+          // An empty column holds its place while fields sit side by side,
+          // and takes no room, nor a gap, once they stack.
+          className="min-w-0 empty:hidden @min-[640px]/entry-form:empty:block [[data-form-widths=always]_&]:empty:block [&>*]:!w-full"
+        >
           {child}
         </div>
       ))}
