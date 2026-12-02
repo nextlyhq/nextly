@@ -10,18 +10,20 @@
  *
  * @module components/layout/sidebar/BuildersPanel
  */
+import { useQueryClient } from "@tanstack/react-query";
 import { useId, useMemo, useState, type JSX } from "react";
 
 import { PluginMenuItems } from "@admin/components/features/dashboard/PluginMenuItems";
 import { ChevronRight, Lock, Plus } from "@admin/components/icons";
+import { SectionErrorFallback } from "@admin/components/shared/error-fallbacks/SectionErrorFallback";
 import { Link } from "@admin/components/ui/link";
 import { ROUTES } from "@admin/constants/routes";
 import { useBranding } from "@admin/context/providers/BrandingProvider";
 import { useEveryNavCollection } from "@admin/hooks/queries/useCollections";
+import { fieldGroupKeys } from "@admin/hooks/queries/useFieldGroups";
 import { useEverySingle } from "@admin/hooks/queries/useSingles";
 import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
 import { useOutlineFieldGroups } from "@admin/hooks/useOutlineFieldGroups";
-import { READ_SETTINGS } from "@admin/lib/permissions/system-policy";
 import { cn } from "@admin/lib/utils";
 import { routeConfig } from "@admin/pages/registry";
 
@@ -103,7 +105,11 @@ function PluginEntries({
   finding: boolean;
   isOpen: (href: string) => boolean;
 }): JSX.Element {
-  const [open, setOpen] = useState(false);
+  // Folded, unless it holds the entity open in the editor, whose mark would
+  // otherwise be hidden.
+  const [open, setOpen] = useState(() =>
+    group.entries.some(entry => isOpen(entry.href))
+  );
   const listId = useId();
   const shown = open || finding;
   return (
@@ -192,9 +198,12 @@ export function BuildersPanel({
   const [search, setSearch] = useState("");
   const plugins = useBranding()?.plugins;
   const { isSuperAdmin } = useCurrentUserPermissions();
-  const collections = useEveryNavCollection().data;
-  const singles = useEverySingle().data;
-  const { fieldGroups } = useOutlineFieldGroups();
+  const queryClient = useQueryClient();
+  const collectionsRead = useEveryNavCollection();
+  const singlesRead = useEverySingle();
+  const collections = collectionsRead.data;
+  const singles = singlesRead.data;
+  const { fieldGroups, load: fieldGroupsLoad } = useOutlineFieldGroups();
 
   const groups = useMemo(
     () =>
@@ -212,19 +221,54 @@ export function BuildersPanel({
     [collections, singles, fieldGroups, plugins, search]
   );
 
-  const finding = search.trim() !== "";
+  const needle = search.trim().toLowerCase();
+  const finding = needle !== "";
   // The page open in the editor: that entity's own address, not its list's.
   const isOpen = (href: string) => isActive(href, true);
-  // User fields are offered only where the Builder is, to whoever may read
-  // them, and named by the find box like any entity.
+  // User fields are offered as their route admits a reader: where the Builder
+  // is, if the route asks for it, and to whoever holds its grant. Named by
+  // the find box like any entity.
+  const userFieldsRoute = routeConfig[ROUTES.USERS_FIELDS];
+  const grants = userFieldsRoute?.requiredPermission ?? [];
   const userFieldsShown =
-    showBuilder &&
-    hasPermission(READ_SETTINGS) &&
-    (!finding || "user fields".includes(search.trim().toLowerCase()));
+    userFieldsRoute !== undefined &&
+    (userFieldsRoute.requiresBuilder !== true || showBuilder) &&
+    (Array.isArray(grants) ? grants : [grants]).every(hasPermission) &&
+    (!finding || "user fields".includes(needle));
   // Drawn only once a page answers at the address, so no release links to
-  // nothing.
+  // nothing; named by the find box too.
   const schemaChangesShown =
-    isSuperAdmin && routeConfig[ROUTES.BUILDER_SCHEMA_CHANGES] !== undefined;
+    isSuperAdmin &&
+    routeConfig[ROUTES.BUILDER_SCHEMA_CHANGES] !== undefined &&
+    (!finding || "schema changes".includes(needle));
+
+  // Which entity a plugin provides is known from the plugins' metadata, so
+  // nothing is listed until it has arrived: before then a plugin's entities
+  // would be drawn as the site's own.
+  const loading =
+    plugins === undefined ||
+    collectionsRead.isPending ||
+    singlesRead.isPending ||
+    fieldGroupsLoad === "loading";
+  const failed =
+    collectionsRead.isError ||
+    singlesRead.isError ||
+    fieldGroupsLoad === "failed";
+  const retry = () => {
+    if (collectionsRead.isError) void collectionsRead.refetch();
+    if (singlesRead.isError) void singlesRead.refetch();
+    if (fieldGroupsLoad === "failed") {
+      void queryClient.invalidateQueries({ queryKey: fieldGroupKeys.lists() });
+    }
+  };
+  const nothingFound =
+    finding &&
+    !loading &&
+    !userFieldsShown &&
+    !schemaChangesShown &&
+    groups.every(
+      group => group.entries.length === 0 && group.plugins.length === 0
+    );
 
   return (
     <nav aria-label="Builders" className="flex flex-col gap-3.5 px-2 py-3.5">
@@ -234,14 +278,32 @@ export function BuildersPanel({
         value={search}
         onChange={setSearch}
       />
-      {groups.map(group => (
-        <EntityGroup
-          key={group.kind}
-          group={group}
-          finding={finding}
-          isOpen={isOpen}
+      {failed && (
+        <SectionErrorFallback
+          title="Couldn't load what can be built"
+          description="The list of collections, Singles and field groups didn't load."
+          reset={retry}
         />
-      ))}
+      )}
+      {loading && !failed && (
+        <p role="status" className="px-2.5 text-xs text-muted-foreground">
+          Loading…
+        </p>
+      )}
+      {!loading &&
+        groups.map(group => (
+          <EntityGroup
+            key={group.kind}
+            group={group}
+            finding={finding}
+            isOpen={isOpen}
+          />
+        ))}
+      {nothingFound && (
+        <p role="status" className="px-2.5 text-xs text-muted-foreground">
+          Nothing matches “{search.trim()}”.
+        </p>
+      )}
       {userFieldsShown && (
         <section aria-labelledby="builders-panel-user-fields">
           <h2 id="builders-panel-user-fields" className={HEADING}>
@@ -258,7 +320,12 @@ export function BuildersPanel({
         </section>
       )}
       {/* The plugin menu items placed in the builders. */}
-      <PluginMenuItems isActive={isActive} section="builders" />
+      <PluginMenuItems
+        isActive={isActive}
+        section="builders"
+        search={search}
+        asMenu
+      />
       {schemaChangesShown && (
         <div className="mt-auto border-t border-border pt-2">
           <EntryLink

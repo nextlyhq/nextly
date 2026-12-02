@@ -12,6 +12,7 @@ import {
   screen,
   within,
 } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AdminBranding } from "@admin/types/branding";
@@ -74,10 +75,19 @@ vi.mock("@admin/hooks/useOutlineFieldGroups", () => ({
 
 import { BuildersPanel } from "../BuildersPanel";
 
+const PLUGINS = branding.plugins;
+
 afterEach(cleanup);
 beforeEach(() => {
+  branding.plugins = PLUGINS;
   who.isSuperAdmin = false;
   for (const key of Object.keys(routes)) delete routes[key];
+  // The user fields route as the table declares it: a Builder route, opened
+  // with the settings read grant.
+  routes["/admin/builder/user-fields"] = {
+    requiresBuilder: true,
+    requiredPermission: "read-settings",
+  };
 });
 
 function renderPanel({
@@ -86,13 +96,15 @@ function renderPanel({
   canReadSettings = true,
 }: { open?: string; showBuilder?: boolean; canReadSettings?: boolean } = {}) {
   return render(
-    <BuildersPanel
-      isActive={(href, exact) =>
-        exact ? href === open : open !== "" && open.startsWith(href ?? "\0")
-      }
-      hasPermission={() => canReadSettings}
-      showBuilder={showBuilder}
-    />
+    <QueryClientProvider client={new QueryClient()}>
+      <BuildersPanel
+        isActive={(href, exact) =>
+          exact ? href === open : open !== "" && open.startsWith(href ?? "\0")
+        }
+        hasPermission={() => canReadSettings}
+        showBuilder={showBuilder}
+      />
+    </QueryClientProvider>
   );
 }
 
@@ -180,6 +192,40 @@ describe("the Builders panel", () => {
     expect(screen.queryByRole("region", { name: "User fields" })).toBeNull();
   });
 
+  it("says when the find box finds nothing", () => {
+    renderPanel();
+    fireEvent.change(
+      screen.getByRole("textbox", {
+        name: "Find a collection, Single or field group",
+      }),
+      { target: { value: "zzz" } }
+    );
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Nothing matches “zzz”."
+    );
+  });
+
+  // Which entities a plugin provides is known from its metadata: before it
+  // arrives a plugin's entities would be drawn as the site's own.
+  it("lists nothing until the plugins' metadata has arrived", () => {
+    branding.plugins = undefined as unknown as typeof PLUGINS;
+    renderPanel();
+    expect(screen.getByRole("status")).toHaveTextContent("Loading…");
+    expect(screen.queryByRole("region", { name: "Collections" })).toBeNull();
+    expect(screen.queryByText("Submissions")).toBeNull();
+  });
+
+  it("opens a plugin's group when it holds the entity open in the editor", () => {
+    renderPanel({ open: "/admin/builder/collections/form_submissions" });
+    const collections = group("Collections");
+    expect(
+      within(collections).getByRole("button", { name: "Forms" })
+    ).toHaveAttribute("aria-expanded", "true");
+    expect(
+      within(collections).getByRole("link", { name: /Submissions/ })
+    ).toHaveAttribute("aria-current", "page");
+  });
+
   it("marks the entity open in the editor, and only that one", () => {
     renderPanel({ open: "/admin/builder/collections/posts" });
     const collections = group("Collections");
@@ -221,6 +267,19 @@ describe("the panel's Schema changes link", () => {
     routes["/admin/builder/schema-changes"] = {};
     renderPanel();
     expect(screen.queryByRole("link", { name: "Schema changes" })).toBeNull();
+  });
+
+  it("is named by the find box like any entity", () => {
+    who.isSuperAdmin = true;
+    routes["/admin/builder/schema-changes"] = {};
+    renderPanel();
+    const find = screen.getByRole("textbox", {
+      name: "Find a collection, Single or field group",
+    });
+    fireEvent.change(find, { target: { value: "posts" } });
+    expect(screen.queryByRole("link", { name: "Schema changes" })).toBeNull();
+    fireEvent.change(find, { target: { value: "schema" } });
+    expect(screen.getByRole("link", { name: "Schema changes" })).toBeTruthy();
   });
 
   it("is not drawn while no page answers at its address", () => {

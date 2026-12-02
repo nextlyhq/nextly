@@ -31,7 +31,10 @@ export default function UserFieldsRedirect(): JSX.Element {
   const rawId = route?.params?.id;
   const id = typeof rawId === "string" ? rawId : undefined;
   useEffect(() => {
-    replaceTo(userFieldsAddress(window.location.pathname, id));
+    // The query and hash go along, so a `from` the rail reads, or a link's
+    // place in the page, arrive as they were sent.
+    const { pathname, search, hash } = window.location;
+    replaceTo(`${userFieldsAddress(pathname, id)}${search}${hash}`);
   }, [id]);
   return <div className="h-32" aria-hidden="true" />;
 }
