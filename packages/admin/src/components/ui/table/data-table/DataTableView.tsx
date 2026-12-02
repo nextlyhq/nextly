@@ -36,6 +36,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@nextlyhq/ui";
 import { MoreHorizontal } from "lucide-react";
@@ -618,17 +619,45 @@ function RowActionsMenu<Row extends object>({
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent ref={contentRef} align="end">
-        {actions.map(a => (
-          <DropdownMenuItem
-            key={a.id}
-            disabled={a.isDisabled?.(row) ?? false}
-            onSelect={() => a.onSelect(row)}
-            className={cn(a.destructive && "text-destructive")}
-          >
-            {a.icon}
-            {a.label}
-          </DropdownMenuItem>
-        ))}
+        {actions.map((a, index) => {
+          const reason = a.disabledReason?.(row);
+          // A destructive action after others is set apart by a divider, so
+          // it is not chosen in passing on the way down the menu.
+          const apart =
+            a.destructive === true &&
+            index > 0 &&
+            actions[index - 1]?.destructive !== true;
+          return (
+            <Fragment key={a.id}>
+              {apart ? <DropdownMenuSeparator /> : null}
+              <DropdownMenuItem
+                disabled={
+                  reason !== undefined || (a.isDisabled?.(row) ?? false)
+                }
+                onSelect={() => a.onSelect(row)}
+                className={cn(
+                  a.destructive && "text-destructive",
+                  reason !== undefined && "items-start"
+                )}
+              >
+                {a.icon}
+                {reason === undefined ? (
+                  a.label
+                ) : (
+                  // The reason under the action, in the menu's muted text, so
+                  // the author reads why it can't run rather than meeting a
+                  // dimmed item with nothing to say.
+                  <span className="flex flex-col gap-0.5">
+                    <span>{a.label}</span>
+                    <span className="text-xs text-muted-foreground">
+                      {reason}
+                    </span>
+                  </span>
+                )}
+              </DropdownMenuItem>
+            </Fragment>
+          );
+        })}
       </DropdownMenuContent>
     </DropdownMenu>
   );

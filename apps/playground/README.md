@@ -22,13 +22,13 @@ On a fresh clone the wrapper will:
 - **Auto-create `.env`** by copying `apps/playground/.env.example` (safe defaults: SQLite, dev secrets — edit afterward if you want to customize).
 - **Auto-build workspace packages** with `pnpm turbo build --filter='./packages/*'` if no `dist/` outputs exist yet. This adds ~30s on first boot only; turbo's cache makes subsequent boots a no-op. Without this step the seed sub-process can't import the framework runtime and `/admin` returns HTTP 500.
 
-Visit [http://localhost:3000](http://localhost:3000) - `/` redirects to `/admin`.
+Visit [http://localhost:3000](http://localhost:3000) - `/` shows the site's homepage: the seeded "Home" page, or the Homepage Single while no page is set as the homepage. The admin is at `/admin`.
 
 ## The demo site
 
 The seed publishes a welcome page built from the page builder's shared parts, so there is a real page to look at on a fresh clone:
 
-- [`/site/welcome`](http://localhost:3000/site/welcome) - the page as a public, cached site serves it (`app/(frontend)/site`). [`/welcome`](http://localhost:3000/welcome) serves the same page per request (`app/(frontend)/[...slug]`), which is the route a preview link opens.
+- [`/site/welcome`](http://localhost:3000/site/welcome) - the page as a public, cached site serves it (`app/(frontend)/site`). [`/welcome`](http://localhost:3000/welcome) serves the same page per request (`app/(frontend)/[[...slug]]`), which is the route a preview link opens.
 - **A pattern**, "Hero": copied into the top of the page, which owns its copy.
 - **A component with exposed fields**, "Feature card": placed three times, each placement with its own title, description and link.
 - **A Layout with a locked header**, "Site": its header and footer components are drawn around the page, read-only there, and the header's own blocks carry the Layers lock.

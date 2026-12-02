@@ -5,7 +5,7 @@
  * one: there is exactly one landing page and its address is fixed, so nothing
  * about it is looked up by slug.
  *
- * What it adds beside `(frontend)/page.tsx` is a publish lifecycle, which is
+ * What it adds beside the Homepage Single (`lib/homepage-single.ts`) is a publish lifecycle, which is
  * what makes it the route where draft preview is demonstrable — the home page
  * has no Draft/Published split, so it has no pending state to show a reviewer.
  *

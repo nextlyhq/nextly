@@ -363,27 +363,27 @@ in `optionalDependsOn`.
 
 ## Configuration
 
-| Option            | Type                                                                        | Default            | What it does                                                                                                                         |
-| ----------------- | --------------------------------------------------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `collections`     | `string[]`                                                                  | every type         | The collections that get the `seo` group, where the site names its types                                                             |
-| `singles`         | `string[]`                                                                  | none               | The Singles that get the `seo` group, such as a homepage, where the site names its types                                             |
-| `exclude`         | `string[]`                                                                  | none               | Experimental. Types left without SEO, where no list is named                                                                         |
-| `include`         | `string[]`                                                                  | none               | Experimental. Plugin collections given SEO as well, where no list is named                                                           |
-| `fields`          | `FieldConfig[]`                                                             | the nine above     | The fields placed inside the group                                                                                                   |
-| `baseUrl`         | `string`                                                                    | the request origin | The site's production origin, for every address the sitemap, robots.txt, llms.txt and copies name                                    |
-| `sitemap`         | `boolean`, or `{ collections, maxUrlsPerFile, maxBytesPerFile }`            | `true`             | Controls the sitemap at `/sitemap.xml`                                                                                               |
-| `robots`          | `boolean`                                                                   | `true`             | Controls `/robots.txt`                                                                                                               |
-| `aiCrawlers`      | `"all"`, `"search"` or `"block"`                                            | `"all"`            | What robots.txt asks AI crawlers, until the SEO settings choose                                                                      |
-| `hiddenTypes`     | `string[]`                                                                  | none               | Content types hidden from search as a whole, until the SEO settings name some                                                        |
-| `structuredData`  | `{ brand, people, types, defaultAuthor, breadcrumbs }`                      | none               | Brand facts, [People](#people-one-person-on-every-page), and each content type's [structured data](#structured-data) type and fields |
-| `socialCard`      | `{ siteName, language, xAccount }`                                          | none               | The site's name, language and X account on every page's [social card](#social-cards)                                                 |
-| `pagePermissions` | `boolean`                                                                   | `false`            | Gives a page's SEO a [permission of its own](#who-may-change-seo), per content type                                                  |
-| `nextBuildDir`    | `string`                                                                    | `".next"`          | Where `next build` writes, if `next.config` sets `distDir`: read for [pages built in code](#pages-built-in-code)                     |
-| `codeAddresses`   | `{ [route]: params function, or { params, markdown } }`                     | none               | Experimental. [Pages built in code no build names](#pages-a-build-cant-name), and the Markdown of their copies                       |
-| `gonePage`        | `string`                                                                    | none               | Experimental. The site's own page shown with a [Gone (410)](#redirects) answer, such as `"/gone"`                                    |
-| `feeds`           | `{ [name]: { path, sources, title, description, link, limit, everyPage } }` | none               | Experimental. The site's [RSS feeds](#rss-feeds)                                                                                     |
-| `urlFor`          | `(entry, collection) => string \| null \| undefined`                        | none               | Deprecated: no longer shapes the sitemap. Declare `publicAddress` instead                                                            |
-| `basePath`        | `string`, or a function                                                     | none               | Deprecated, as `urlFor`                                                                                                              |
+| Option            | Type                                                                              | Default            | What it does                                                                                                                         |
+| ----------------- | --------------------------------------------------------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `collections`     | `string[]`                                                                        | every type         | The collections that get the `seo` group, where the site names its types                                                             |
+| `singles`         | `string[]`                                                                        | none               | The Singles that get the `seo` group, such as a homepage, where the site names its types                                             |
+| `exclude`         | `string[]`                                                                        | none               | Experimental. Types left without SEO, where no list is named                                                                         |
+| `include`         | `string[]`                                                                        | none               | Experimental. Plugin collections given SEO as well, where no list is named                                                           |
+| `fields`          | `FieldConfig[]`                                                                   | the nine above     | The fields placed inside the group                                                                                                   |
+| `baseUrl`         | `string`                                                                          | the request origin | The site's production origin, for every address the sitemap, robots.txt, llms.txt and copies name                                    |
+| `sitemap`         | `boolean`, or `{ collections, maxUrlsPerFile, maxBytesPerFile }`                  | `true`             | Controls the sitemap at `/sitemap.xml`                                                                                               |
+| `robots`          | `boolean`                                                                         | `true`             | Controls `/robots.txt`                                                                                                               |
+| `aiCrawlers`      | `"all"`, `"search"` or `"block"`                                                  | `"all"`            | What robots.txt asks AI crawlers, until the SEO settings choose                                                                      |
+| `hiddenTypes`     | `string[]`                                                                        | none               | Content types hidden from search as a whole, until the SEO settings name some                                                        |
+| `structuredData`  | `{ brand, people, types, defaultAuthor, breadcrumbs }`                            | none               | Brand facts, [People](#people-one-person-on-every-page), and each content type's [structured data](#structured-data) type and fields |
+| `socialCard`      | `{ siteName, language, xAccount }`                                                | none               | The site's name, language and X account on every page's [social card](#social-cards)                                                 |
+| `pagePermissions` | `boolean`                                                                         | `false`            | Gives a page's SEO a [permission of its own](#who-may-change-seo), per content type                                                  |
+| `nextBuildDir`    | `string`                                                                          | `".next"`          | Where `next build` writes, if `next.config` sets `distDir`: read for [pages built in code](#pages-built-in-code)                     |
+| `codeAddresses`   | `{ [route]: params function, or { params, markdown } }`                           | none               | Experimental. [Pages built in code no build names](#pages-a-build-cant-name), and the Markdown of their copies                       |
+| `gonePage`        | `string`                                                                          | none               | Experimental. The site's own page shown with a [Gone (410)](#redirects) answer, such as `"/gone"`                                    |
+| `feeds`           | `{ [name]: { path, sources, title, description, link, limit, everyPage, guid } }` | none               | Experimental. The site's [RSS feeds](#rss-feeds)                                                                                     |
+| `urlFor`          | `(entry, collection) => string \| null \| undefined`                              | none               | Deprecated: no longer shapes the sitemap. Declare `publicAddress` instead                                                            |
+| `basePath`        | `string`, or a function                                                           | none               | Deprecated, as `urlFor`                                                                                                              |
 
 ## The sitemap and robots.txt
 
@@ -1141,11 +1141,12 @@ seoPlugin({
 | `link`        | `string`                   | its folder (`/blog` for `/blog/feed.xml`) | The page that lists what it holds, from the site's root      |
 | `limit`       | `number`, 10 to 50         | `20`                                      | How many of the newest items it holds                        |
 | `everyPage`   | `boolean`                  | `true` for `/feed.xml`, else `false`      | Whether every page's head links it                           |
+| `guid`        | `"stable"` or `"link"`     | `"stable"`                                | What each item's guid is: a stable id, or its address        |
 
 The options are checked when the site starts: an address of another shape (`/blog/rss.xml`,
-`/a/b/feed.xml`), a source that is neither a slug nor a function, a limit out of range, or two
-feeds at one address is refused, so a mistake fails at boot rather than as a feed that never
-answers.
+`/a/b/feed.xml`), a source that is neither a slug nor a function, a limit out of range, a
+`guid` other than `"stable"` or `"link"`, or two feeds at one address is refused, so a mistake
+fails at boot rather than as a feed that never answers.
 
 ### What a feed holds
 
@@ -1163,7 +1164,8 @@ Each item has:
 - **`link`**: its canonical address, whole.
 - **`guid`**: `https://example.com#posts:<id>`, the site's origin, the collection and the
   entry's id, marked `isPermaLink="false"`. It stays the same when the page's slug changes, so
-  a reader never shows the page twice.
+  a reader never shows the page twice. With `guid: "link"`, it is the page's canonical address
+  instead (the same as its `link`), marked `isPermaLink="true"`.
 - **`pubDate`**: the date the type maps to `datePublished` in its
   [structured data](#structured-data), else the first field named like it (`publishedAt`),
   else when the page was first published, else when it was made.
@@ -1182,9 +1184,10 @@ first or in any order, as plain objects (`FeedItem`): `id`, `title`, `url` (from
 root or whole) and `published` (a `Date` or ISO 8601 text), with `updated`, `description`,
 `author`, `categories` and `image` (a picture from the site's root or whole, written as its
 `enclosure`) where it has them. Its guid is the site's origin and its `id`, so
-give an id that never changes, such as `release:1.4.0`. An item without an id, a title, an
-address or a published date is left out and logged, and a source that throws gives no items
-and is logged, so one broken source never takes the feed down.
+give an id that never changes, such as `release:1.4.0`; with `guid: "link"`, it is the item's
+`url`, made whole. An item without an id, a title, an address or a published date is left out
+and logged, and a source that throws gives no items and is logged, so one broken source never
+takes the feed down.
 
 A feed's items from all its sources are put together, newest first, and the newest up to its
 limit are held. An item with no date comes after every dated one.
@@ -1253,8 +1256,30 @@ it. With [llms.txt](#llmstxt-and-plain-text-copies) on, its head names each feed
 
 A site that already serves a feed names it in `feeds`, at the same address so subscribers keep
 it, then deletes its own route file: while that file is there, it is what the address serves.
-Readers know an item by its guid, and the plugin's guids are its own, so a reader that followed
-the old feed may show its latest items once more as new after the switch.
+
+Readers know an item by its guid. By default the plugin's guids are its own, so a reader that
+followed the old feed may show its latest items once more as new after the switch. Many feeds
+use each item's address as its guid. If yours did, set `guid: "link"` and the plugin writes the
+same guids, so readers see nothing new:
+
+```ts
+import { seoPlugin } from "@nextlyhq/plugin-seo";
+
+seoPlugin({
+  collections: ["posts"],
+  baseUrl: "https://example.com",
+  feeds: {
+    blog: { path: "/blog/feed.xml", sources: ["posts"], guid: "link" },
+  },
+});
+```
+
+To check, open the old feed and look at a `<guid>`. If it holds the item's full address (and
+has `isPermaLink="true"`, or no `isPermaLink` at all), use `"link"`. It must also be the address
+the plugin writes: the page's canonical address, with the same `baseUrl`, the same `https` and
+the same trailing slash. If it holds anything else, such as an id or a number, keep the default
+and expect the latest items to show once more. With `"link"`, an item whose address changes
+later is a new item to readers, so keep each page's address.
 
 ## Languages
 

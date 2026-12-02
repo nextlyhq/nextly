@@ -369,7 +369,8 @@ describe("the outline of the nested fixture", () => {
 describe("a read-only row", () => {
   const CHANGING = [
     "Add a field inside",
-    "Add a field after",
+    "Add field above",
+    "Add field below",
     "Move up",
     "Move down",
     "Duplicate",
@@ -428,7 +429,7 @@ describe("a read-only row", () => {
     renderOutline({ readOnly: true });
     const items = await menuOf("title");
     for (const action of CHANGING) expect(items).not.toContain(action);
-    expect(screen.queryByRole("button", { name: "+ Add field" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add field here" })).toBeNull();
   });
 
   it("shows its settings in the panel without letting them change", () => {

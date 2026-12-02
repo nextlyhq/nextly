@@ -655,6 +655,14 @@ export interface ContentAddressHolder {
    * rather than its own address. Absent means its own address.
    */
   readonly kind?: "address" | "space";
+  /**
+   * Set where the holder is the site's homepage and the path is its own
+   * address: the route answers it with a permanent redirect to the home
+   * root of the request's language.
+   *
+   * @experimental Settles with the homepage.
+   */
+  readonly home?: boolean;
 }
 
 /**
@@ -807,4 +815,35 @@ export interface ContentPageConfig {
    * @experimental Its name and shape may change before 1.0.
    */
   readonly notFound?: () => never | Promise<never>;
+  /**
+   * What the site's home root (`/`, and `/<locale>` under a `[locale]`
+   * segment) shows while no page is the home page, or while the home page is
+   * unpublished: a welcome page, say, rather than "Page not found".
+   *
+   * The home page itself needs no option: it is whichever page holds the
+   * site's root in the address store (the page builder's "Set as home
+   * page"), drawn as the pages route draws a page, at the root.
+   *
+   * ```tsx
+   * createPublicContentPage({
+   *   ...pageBuilderContent(),
+   *   pages,
+   *   home: { fallback: () => <Welcome />, metadata: { title: "Welcome" } },
+   * });
+   * ```
+   *
+   * Asked only of a route at the site's root (no `pages.mountPath`).
+   *
+   * @experimental Settles with the home page.
+   */
+  readonly home?: {
+    /** What the home root draws while there is no home page to draw. */
+    readonly fallback?: () => ReactElement | Promise<ReactElement>;
+    /**
+     * Its head, where the fallback is drawn: the head itself, or a function
+     * answering it, such as a Single route's `generateMetadata` where the
+     * fallback is that Single's page.
+     */
+    readonly metadata?: Metadata | (() => Metadata | Promise<Metadata>);
+  };
 }

@@ -10,7 +10,9 @@
  *
  * @module address-claims/page-claims-hook
  */
-import { readableTitleText } from "@nextlyhq/plugin-sdk";
+import { NextlyError, readableTitleText } from "@nextlyhq/plugin-sdk";
+
+import { HOME_PAGE_DELETE_REFUSAL } from "../home-page/words";
 
 import { addressesInSpaces, claimKey, type ServedAddress } from "./claim-key";
 import {
@@ -18,13 +20,15 @@ import {
   lockHolder,
   reconcileHolder,
   releaseClaims,
+  rootLocalesHeld,
+  rootLocalesOf,
   type Claims,
   sharePending,
   type DescribeHolder,
   type Holder,
   type Tx,
 } from "./claim-store";
-import { pageClaims } from "./page-claims";
+import { pageClaims, withRoot } from "./page-claims";
 
 /** What the page claims need, resolved per save. */
 export interface PageClaimsDeps {
@@ -54,6 +58,12 @@ export interface PageClaimsDeps {
   readonly publishedPages: (
     tx: Tx
   ) => AsyncIterable<readonly Readonly<Record<string, unknown>>[]>;
+  /**
+   * Whether the site's own code serves `/` (`siteHomePage: "code"`), so a
+   * root a page still holds from before is served by nothing and keeps
+   * nothing from being deleted.
+   */
+  readonly homeInCode?: boolean;
 }
 
 /** The slice of the in-transaction write the hook reads. */
@@ -106,30 +116,49 @@ async function holdPageClaims(
   // turns, so the pass reads what this save leaves.
   if (backfilling) await lockHolder(deps.claims, write.transaction, holder);
   if (write.operation === "delete") {
+    // The home page holds the site's root, and deleting it would leave `/`
+    // with nothing to serve, so the delete is refused in its own
+    // transaction, whichever way it was made: the admin, REST, the Direct
+    // API or a batch. Another page is chosen first, which gives the root up.
+    const root = await rootLocalesHeld(deps.claims, write.transaction, holder);
+    if (root.length > 0 && deps.homeInCode !== true) {
+      throw NextlyError.conflict({
+        reason: "state",
+        message: HOME_PAGE_DELETE_REFUSAL,
+        logContext: { reason: "home-page-delete", page: holder.id },
+      });
+    }
     await releaseClaims(deps.claims, write.transaction, holder);
     return;
   }
-  const wanted = savedClaims(write.data, deps);
-  if (wanted === null) return;
+  const saved = savedClaims(write.data, deps);
+  if (saved === null) return;
   const describe = describeFor(deps, write.transaction);
   // Until the start-up pass has claimed every existing page, a list's later
   // pages could be taken over a page published among them that holds no
   // claim yet. So the pages already there are claimed first, in this save's
-  // transaction, and the list's claim is then refused naming them.
-  if (backfilling && wanted.spaces.length > 0) {
+  // transaction, and the list's claim is then refused naming them. The root
+  // adds no space, so the page's own fields name every list it splits.
+  if (backfilling && saved.spaces.length > 0) {
     await claimPagesIn(
       write.transaction,
-      wanted.spaces,
+      saved.spaces,
       holder,
       deps,
       describe
     );
   }
+  // The home page keeps the root, and takes it in a language the site has
+  // added since it was chosen, as the start-up pass gives it to a published
+  // home page: so a home page unpublished when the language was added holds
+  // that language's root once it is saved again. Read from the claims the
+  // reconcile reads anyway, so a save pays no read of its own for it.
+  const locales = deps.locales();
   await reconcileHolder(
     deps.claims,
     write.transaction,
     holder,
-    wanted,
+    held => withRoot(saved, rootLocalesOf(held), locales),
     describe
   );
 }

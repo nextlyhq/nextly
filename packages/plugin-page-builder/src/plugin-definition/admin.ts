@@ -13,10 +13,12 @@ import {
   COMPONENT_STORE_DELETE_HOST_COMPONENT,
   COPY_MARK_CELL_COMPONENT,
   ENTRY_DESIGN_SECTION_COMPONENT,
+  HOMEPAGE_BADGE_CELL_COMPONENT,
   LINKED_MARK_CELL_COMPONENT,
   NEW_PAGE_DIALOG_COMPONENT,
   OPEN_IN_BUILDER,
   REMOVE_LAYOUT_ACTION_COMPONENT,
+  SET_HOMEPAGE_ROW_ACTION_COMPONENT,
   SET_BUILDER_VIEW_COMPONENT,
   SET_BUILDER_VIEW_PATH,
   SINGLE_SHOWN_ON_SECTION_COMPONENT,
@@ -26,9 +28,12 @@ import {
 } from "../builder-view";
 import { COMPONENTS_SLUG } from "../collections/components";
 import { LAYOUTS_SLUG } from "../collections/layouts";
+import { PAGES_SLUG } from "../collections/pages";
 import { PATTERNS_SLUG } from "../collections/patterns";
 import { TEMPLATES_SLUG } from "../collections/templates";
 import { BLOCKS_TYPE } from "../fields/blocksField";
+import { HOME_PAGE_HOLDS_PATH } from "../home-page/contract";
+import { HOMEPAGE_BADGE, SET_AS_HOMEPAGE } from "../home-page/words";
 import {
   PAGE_BUILDER_MENU,
   PAGE_BUILDER_PAGES,
@@ -52,6 +57,11 @@ import type { Definition } from "./state";
  * server, where the editor is not loaded; its test holds the two together.
  */
 export const REUSE_COLUMN_LABEL = "Reuse";
+
+/** One contribution to an admin place, as the contributions list holds it. */
+type AdminContribution = NonNullable<
+  PluginAdminContributions["contributions"]
+>[number];
 
 /** The plugin's admin contributions, from its options. */
 export function adminContributions(def: Definition): PluginAdminContributions {
@@ -206,6 +216,9 @@ export function adminContributions(def: Definition): PluginAdminContributions {
         label: REUSE_COLUMN_LABEL,
         component: COPY_MARK_CELL_COMPONENT,
       },
+      // The homepage on the Pages list: its badge, and "Set as homepage…"
+      // on every row. None on a site whose code serves `/`.
+      ...(def.siteHomePage === "code" ? [] : homePageListContributions()),
     ],
     // Delete component on the component store, wherever it is: the
     // plugin's own collection (followed through a rename, as every view
@@ -253,6 +266,12 @@ export function adminContributions(def: Definition): PluginAdminContributions {
           },
         ],
       },
+      // Why the homepage's Delete can't run, and the question before its
+      // Unpublish, read for the pages the admin shows. None on a site whose
+      // code serves `/`, where no page is the homepage.
+      ...(def.siteHomePage === "code"
+        ? {}
+        : { [PAGES_SLUG]: { actionHolds: { path: HOME_PAGE_HOLDS_PATH } } }),
     },
     // A host's own store's list gets Delete component on each row through
     // tools drawn in the header, which is on every page: the slot above a
@@ -273,4 +292,30 @@ export function adminContributions(def: Definition): PluginAdminContributions {
     // nothing at render time. The toolbar slot above names one this entry
     // registers (`admin/index.ts`).
   };
+}
+
+/**
+ * The Pages list's homepage: a "Homepage" badge beside the homepage's title,
+ * and "Set as homepage…" on every row, which asks first.
+ */
+function homePageListContributions(): AdminContribution[] {
+  return [
+    {
+      id: "nextlyhq-plugin-page-builder.homepage-badge",
+      kind: "column",
+      place: "collection.list",
+      collections: [PAGES_SLUG],
+      label: HOMEPAGE_BADGE,
+      component: HOMEPAGE_BADGE_CELL_COMPONENT,
+      beside: "title",
+    },
+    {
+      id: "nextlyhq-plugin-page-builder.set-homepage",
+      kind: "rowAction",
+      place: "collection.list",
+      collections: [PAGES_SLUG],
+      label: SET_AS_HOMEPAGE,
+      action: { open: SET_HOMEPAGE_ROW_ACTION_COMPONENT },
+    },
+  ];
 }
