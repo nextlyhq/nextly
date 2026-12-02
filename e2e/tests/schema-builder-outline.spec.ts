@@ -82,12 +82,17 @@ async function openMenu(page: Page, path: string) {
 }
 
 test.describe("the Builder outline", () => {
-  const stamp = Date.now();
-  const slug = `outline_${stamp}`;
-  const social = `social_${stamp}`;
-  const seo = `seo_${stamp}`;
+  // Names of their own for each test: a collection made again under the name
+  // of one just removed is not what these tests are about.
+  let slug = "";
+  let social = "";
+  let seo = "";
 
-  test.beforeEach(async ({ page }) => {
+  test.beforeEach(async ({ page }, testInfo) => {
+    const stamp = `${Date.now()}_${testInfo.workerIndex}`;
+    slug = `outline_${stamp}`;
+    social = `social_${stamp}`;
+    seo = `seo_${stamp}`;
     await createFieldGroup(page.request, social, "Social", [
       plain("handle", "Handle"),
     ]);
