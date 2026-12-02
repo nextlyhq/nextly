@@ -487,7 +487,7 @@ describe("a file", () => {
 
 describe("access the codemod cannot be sure of", () => {
   /** The reasons a run lists, in order. */
-  const reasons = (source: string): string[] =>
+  const reasons = (source: string): (string | undefined)[] =>
     run(source).unrewritable.map(site => site.reason);
 
   it("lists an access option whose value may be undefined, and leaves a literal one", () => {

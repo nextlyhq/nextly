@@ -373,6 +373,50 @@ function declaredNames(node: SyntaxNode): string[] {
 }
 
 /**
+ * `name = value` or `const name = value`: bound to the Direct API where the
+ * value is one, else a declaration of something else (`elsewhere`).
+ */
+function readAssignment(
+  node: SyntaxNode,
+  bound: Bound,
+  constructed: Set<string>,
+  elsewhere: Set<string>
+): void {
+  const declarator = node.type === "VariableDeclarator";
+  if (!declarator && node.type !== "AssignmentExpression") return;
+  const target = declarator ? node.id : node.left;
+  if (!isNode(target) || target.type !== "Identifier") return;
+  const name = target.name as string;
+  const value = declarator ? node.init : node.right;
+  if (!bindName(name, value, bound, constructed)) elsewhere.add(name);
+}
+
+/**
+ * An import's names: `import { nextly as cms } from "nextly"` binds the Direct
+ * API, from Nextly's own package only; any other name it brings in, another
+ * package's `nextly` among them, is something else (`elsewhere`).
+ */
+function readImport(
+  node: SyntaxNode,
+  bound: Bound,
+  elsewhere: Set<string>
+): void {
+  if (node.type !== "ImportDeclaration") return;
+  const fromNextly =
+    isNode(node.source) && node.source.value === NEXTLY_PACKAGE;
+  for (const specifier of (node.specifiers as unknown[]) ?? []) {
+    if (!isNode(specifier) || !isNode(specifier.local)) continue;
+    const local = specifier.local.name as string;
+    if (fromNextly && importsNextly(specifier)) {
+      bound.nextly.add(local);
+      continue;
+    }
+    elsewhere.add(local);
+    if (local === "nextly") bound.nextly.delete(local);
+  }
+}
+
+/**
  * The names a file binds to the Direct API or to a plugin service. Read for
  * the whole file, not per scope: a name bound to one anywhere is read as one
  * everywhere in it, unless the file also declares it as something else, when
@@ -393,35 +437,9 @@ function boundNames(root: SyntaxNode): Bound {
   // on the shared one's; the construction itself is rewritten instead.
   const constructed = new Set<string>();
   walk(root, node => {
-    const target =
-      node.type === "VariableDeclarator"
-        ? node.id
-        : node.type === "AssignmentExpression"
-          ? node.left
-          : undefined;
-    const value = node.type === "VariableDeclarator" ? node.init : node.right;
-    if (isNode(target) && target.type === "Identifier") {
-      const name = target.name as string;
-      if (!bindName(name, value, bound, constructed)) {
-        declaredElsewhere.add(name);
-      }
-    }
+    readAssignment(node, bound, constructed, declaredElsewhere);
     for (const name of declaredNames(node)) declaredElsewhere.add(name);
-    // `import { nextly as cms } from "nextly"`, from Nextly's own package
-    // only: another package's `nextly` is not the Direct API.
-    if (node.type === "ImportDeclaration") {
-      const from = isNode(node.source) ? node.source.value : undefined;
-      for (const specifier of (node.specifiers as unknown[]) ?? []) {
-        if (!isNode(specifier) || !isNode(specifier.local)) continue;
-        const local = specifier.local.name as string;
-        if (from === NEXTLY_PACKAGE && importsNextly(specifier)) {
-          bound.nextly.add(local);
-        } else {
-          declaredElsewhere.add(local);
-          if (local === "nextly") bound.nextly.delete(local);
-        }
-      }
-    }
+    readImport(node, bound, declaredElsewhere);
     // A parameter, or any other name, declared `Nextly`.
     if (node.type === "Identifier" && typedNextly(node)) {
       bound.typed.add(node.name as string);
@@ -518,21 +536,22 @@ function keysOf(object: SyntaxNode): {
       spreads = true;
       continue;
     }
-    const key = property.key;
-    if (property.computed !== true && isNode(key)) {
-      const name =
-        key.type === "Identifier"
-          ? (key.name as string)
-          : key.type === "StringLiteral"
-            ? (key.value as string)
-            : undefined;
-      if (name !== undefined) {
-        keys.add(name);
-        values.set(name, property.value);
-      }
+    const name = propertyName(property);
+    if (name !== undefined) {
+      keys.add(name);
+      values.set(name, property.value);
     }
   }
   return { keys, spreads, values };
+}
+
+/** A property's written name: `{ key: … }` or `{ "key": … }`; none for a computed one. */
+function propertyName(property: SyntaxNode): string | undefined {
+  const key = property.key;
+  if (property.computed === true || !isNode(key)) return undefined;
+  if (key.type === "Identifier") return key.name as string;
+  if (key.type === "StringLiteral") return key.value as string;
+  return undefined;
 }
 
 /**
