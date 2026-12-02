@@ -3,7 +3,9 @@
 /**
  * One row of the Builder's outline: a tree item naming the field (its label,
  * its type's plain name, its name), its badges, and, for a read-only row,
- * where it is defined.
+ * where it is defined. Drawn as every list of fields draws a field
+ * (`FieldListRow`): a box with the type's mark, the label over the type and
+ * the name, and the badges as pills, the field's width among them.
  *
  * The tree item holds text only. Its handle and its "⋯" sit beside it, for a
  * pointer, outside the tree's semantics and its tab order: a control inside a
@@ -12,9 +14,16 @@
  */
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import type { JSX, ReactNode } from "react";
+import type { JSX } from "react";
 import { memo } from "react";
 
+import {
+  FIELD_LIST_INDENT,
+  FieldListBadge,
+  FieldListRow,
+  widthBadge,
+  type FieldListRowBadge,
+} from "@admin/components/field-ui/field-list-row";
 import { ChevronDown, ChevronRight } from "@admin/components/icons";
 import { fieldSubject } from "@admin/lib/builder/builder-announcements";
 import {
@@ -30,8 +39,11 @@ import type { OutlineActions } from "./outline-types";
 import { OutlineRowMenu } from "./OutlineRowMenu";
 import { ROW_ID_PREFIX } from "./useTreeKeyDown";
 
-/** The width of one level of indent, in pixels; a drag sideways by it changes level. */
-export const INDENT = 20;
+/**
+ * The width of one level of indent, in pixels, as every list of fields draws
+ * it; a drag sideways by it changes level.
+ */
+export const INDENT = FIELD_LIST_INDENT;
 
 type Props = {
   row: VisibleRow;
@@ -61,37 +73,17 @@ type Props = {
   actions: OutlineActions;
 };
 
-function Badge({
-  children,
-  tone = "neutral",
-}: {
-  children: ReactNode;
-  tone?: "neutral" | "danger";
-}): JSX.Element {
-  return (
-    <span
-      className={cn(
-        "rounded-sm border px-1.5 py-0.5 text-xs leading-none",
-        tone === "danger"
-          ? "border-destructive text-destructive"
-          : "border-border text-muted-foreground"
-      )}
-    >
-      {children}
-    </span>
-  );
+/** That a field has an error, with the error itself on hover. */
+function errorBadge(error: string): FieldListRowBadge {
+  return { key: "error", text: "Has an error", title: error, tone: "danger" };
 }
 
 /**
- * That a field has an error, with the error itself on hover: on its row, and on the breadcrumb's
+ * That a field has an error, drawn as its row draws it: on the breadcrumb's
  * crumb while the field is the focused container and its row is not drawn.
  */
 export function ErrorBadge({ error }: { error: string }): JSX.Element {
-  return (
-    <Badge tone="danger">
-      <span title={error}>Has an error</span>
-    </Badge>
-  );
+  return <FieldListBadge badge={errorBadge(error)} />;
 }
 
 /**
@@ -169,17 +161,20 @@ function sharedText(node: OutlineNode): string {
   return `Shared · used in ${usedIn} ${usedIn === 1 ? "place" : "places"}`;
 }
 
-/** The badges a row carries, in a fixed order; told in words, not colour. */
-function RowBadges({
-  node,
-  error,
-}: {
-  node: OutlineNode;
-  error: string | undefined;
-}): JSX.Element {
+/**
+ * The badges a row carries, in a fixed order; told in words, not colour. The
+ * width is the field as the builder holds it, so a width set in the drawer
+ * shows at once, before the save.
+ */
+function rowBadges(
+  node: OutlineNode,
+  error: string | undefined
+): FieldListRowBadge[] {
   const { field } = node;
-  const marks: { show: unknown; text: string }[] = [
+  const width = widthBadge(field.admin?.width);
+  const marks: { show: unknown; text: string; spoken?: string }[] = [
     { show: field.validation?.required, text: "Required" },
+    { show: width, text: width?.text ?? "", spoken: width?.spoken },
     { show: node.translatable, text: "Translatable" },
     { show: field.admin?.hidden, text: "Hidden" },
     { show: field.admin?.condition, text: "Has a condition" },
@@ -201,16 +196,11 @@ function RowBadges({
       text: sharedText(node),
     },
   ];
-  return (
-    <span className="ml-auto flex flex-wrap items-center justify-end gap-1">
-      {marks
-        .filter(mark => Boolean(mark.show))
-        .map(mark => (
-          <Badge key={mark.text}>{mark.text}</Badge>
-        ))}
-      {error && <ErrorBadge error={error} />}
-    </span>
-  );
+  const badges: FieldListRowBadge[] = marks
+    .filter(mark => Boolean(mark.show))
+    .map(mark => ({ key: mark.text, text: mark.text, spoken: mark.spoken }));
+  if (error) badges.push(errorBadge(error));
+  return badges;
 }
 
 /** A pending mark's words: a deleted container says how many go with it. */
@@ -277,118 +267,132 @@ function DragHandle({
   );
 }
 
-/** The row as a tree item: text and badges only, no control inside it. */
-function RowItem({
-  row,
-  typeName,
-  error,
-  selected,
-  tabStop,
-  onSelect,
-  onToggle,
-  registerRow,
-  draggable,
-  movesDescribedBy,
-}: Pick<
-  Props,
-  | "row"
-  | "typeName"
-  | "error"
-  | "selected"
-  | "tabStop"
-  | "onSelect"
-  | "onToggle"
-  | "registerRow"
-  | "draggable"
-  | "movesDescribedBy"
->): JSX.Element {
-  const { node, level, expanded, match } = row;
-  const { field } = node;
-  const what = rowNote(node);
+/**
+ * The "Focus" button of a container row, shown without hover as the board
+ * draws it: for a pointer, beside the tree item and out of the tree's tab
+ * order, as the row's "⋯" is. The keyboard focuses a container through the
+ * row's menu.
+ */
+function FocusButton({
+  node,
+  actions,
+}: {
+  node: OutlineNode;
+  actions: OutlineActions;
+}): JSX.Element | null {
+  const focus = actions.focusContainer;
+  if (!focus || !actions.canFocusContainer?.(node.id)) return null;
   return (
-    <div
-      role="treeitem"
-      ref={element => registerRow(node.id, element)}
-      id={`${ROW_ID_PREFIX}${node.id}`}
-      data-testid={`field-row-${field.name}`}
-      data-path={node.path}
-      aria-level={level}
-      aria-posinset={row.posinset}
-      aria-setsize={row.setsize}
-      aria-expanded={expanded}
-      aria-selected={selected}
-      // The keys that move a field are named only where they move it: a field group's own field
-      // may be dragged, to be told why it stays, but no key moves it.
-      aria-describedby={draggable && node.own ? movesDescribedBy : undefined}
-      tabIndex={tabStop ? 0 : -1}
-      onClick={() => onSelect(node.id)}
-      className={cn(
-        "flex min-h-9 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md border border-transparent py-1 pr-2 outline-none",
-        "focus-visible:ring-2 focus-visible:ring-ring",
-        "hover:bg-accent/50",
-        // Selected is told by a thick bar at its start as well as the fill,
-        // so it does not rest on colour alone. A hidden row is told by its
-        // Hidden badge, not by fading it, which would take its text below the
-        // contrast it needs.
-        selected && "border-l-4 border-l-primary bg-accent"
-      )}
-      style={{ paddingLeft: (level - 1) * INDENT + 4 }}
+    <button
+      type="button"
+      tabIndex={-1}
+      aria-hidden="true"
+      data-testid={`focus-${node.field.name}`}
+      onClick={event => {
+        // Focusing is the button's only job: it neither selects the row nor
+        // opens the panel.
+        event.stopPropagation();
+        focus(node.id);
+      }}
+      className="h-7 shrink-0 rounded-md border border-border bg-background px-2.5 text-xs font-medium text-foreground hover:bg-accent"
     >
-      <FoldChevron expanded={expanded} onToggle={() => onToggle(node.path)} />
-      <span
-        className={cn(
-          "truncate font-medium",
-          match && "underline decoration-2 underline-offset-4"
-        )}
-      >
-        {field.label || field.name || "Untitled field"}
-      </span>
-      <span className="shrink-0 text-xs text-muted-foreground">{typeName}</span>
-      {field.name && (
-        <code className="shrink-0 text-xs text-muted-foreground">
-          {field.name}
-        </code>
-      )}
-      {what && <span className="text-xs text-muted-foreground">{what}</span>}
-      <RowBadges node={node} error={error} />
-    </div>
+      Focus
+    </button>
   );
 }
 
 function OutlineRowView(props: Props): JSX.Element {
-  const { row, draggable, menuOpen, menuMoveRefusal, actions } = props;
+  const {
+    row,
+    typeName,
+    error,
+    selected,
+    tabStop,
+    onSelect,
+    onToggle,
+    registerRow,
+    draggable,
+    movesDescribedBy,
+    menuOpen,
+    menuMoveRefusal,
+    actions,
+  } = props;
+  const { node, level, expanded, match } = row;
+  const { field } = node;
   // What a drag of the row says it is called: a field group's own field is no field of the
   // entity's, which is where the drag's sentences look a field up, so it carries its own words.
   const sortable = useSortable({
-    id: row.node.id,
+    id: node.id,
     disabled: !draggable,
-    data: { spoken: fieldSubject(row.node.field) },
+    data: { spoken: fieldSubject(field) },
   });
   return (
-    <div
-      role="none"
-      ref={sortable.setNodeRef}
-      style={{
+    <FieldListRow
+      type={field.type}
+      label={field.label || field.name || "Untitled field"}
+      typeName={typeName}
+      name={field.name || undefined}
+      note={rowNote(node)}
+      badges={rowBadges(node, error)}
+      match={match}
+      level={level}
+      selected={selected}
+      frameRef={sortable.setNodeRef}
+      frameStyle={{
         transform: CSS.Translate.toString(sortable.transform),
         transition: sortable.transition,
       }}
-      className={cn(
-        "group flex items-center gap-1 rounded-md",
-        sortable.isDragging && "opacity-60"
+      frameClassName={cn(sortable.isDragging && "opacity-60")}
+      leading={<DragHandle draggable={draggable} sortable={sortable} />}
+      // The tree item holds the fold chevron and the row's text, as the tree
+      // has always drawn it: the drag handle stays the item's sibling.
+      renderItem={(content, itemClassName) => (
+        <div
+          role="treeitem"
+          ref={element => registerRow(node.id, element)}
+          id={`${ROW_ID_PREFIX}${node.id}`}
+          data-testid={`field-row-${field.name}`}
+          data-path={node.path}
+          aria-level={level}
+          aria-posinset={row.posinset}
+          aria-setsize={row.setsize}
+          aria-expanded={expanded}
+          aria-selected={selected}
+          // The keys that move a field are named only where they move it: a field group's own
+          // field may be dragged, to be told why it stays, but no key moves it.
+          aria-describedby={
+            draggable && node.own ? movesDescribedBy : undefined
+          }
+          tabIndex={tabStop ? 0 : -1}
+          onClick={() => onSelect(node.id)}
+          className={cn(
+            itemClassName,
+            "cursor-pointer focus-visible:ring-2 focus-visible:ring-ring",
+            !selected && "hover:bg-accent/50"
+          )}
+        >
+          <FoldChevron
+            expanded={expanded}
+            onToggle={() => onToggle(node.path)}
+          />
+          {content}
+        </div>
       )}
-    >
-      <DragHandle draggable={draggable} sortable={sortable} />
-      <RowItem {...props} />
-      {/* A deleted row offers nothing to do to it until it is back. */}
-      {!isPendingDelete(row.node) && (
-        <OutlineRowMenu
-          node={row.node}
-          open={menuOpen}
-          moveRefusal={menuMoveRefusal}
-          actions={actions}
-        />
-      )}
-    </div>
+      trailing={
+        <>
+          <FocusButton node={node} actions={actions} />
+          {/* A deleted row offers nothing to do to it until it is back. */}
+          {!isPendingDelete(node) && (
+            <OutlineRowMenu
+              node={node}
+              open={menuOpen}
+              moveRefusal={menuMoveRefusal}
+              actions={actions}
+            />
+          )}
+        </>
+      }
+    />
   );
 }
 

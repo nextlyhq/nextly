@@ -352,6 +352,7 @@ expectTypeOf<adminEntry.FieldSettingsSurface>().toEqualTypeOf<{
     | "sibling"
     | "none"
     | ComponentType<adminEntry.FieldSettingsConditionsProps>;
+  tabs?: readonly adminEntry.FieldSettingsTab[];
   validationRules?: (
     type: string,
     allowed: readonly FieldValidationRule[]

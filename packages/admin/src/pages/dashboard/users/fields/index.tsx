@@ -34,6 +34,7 @@ import {
   TableRow,
   TableSkeleton,
 } from "@nextlyhq/ui";
+import { USER_FIELD_TYPE_CATALOG } from "nextly/field-catalog";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
@@ -103,25 +104,34 @@ import { UserFieldsGuard } from "./user-fields-guard";
 // Field Type Badge Config
 // ============================================================
 
+/**
+ * Each built-in user field type's badge colour and icon. Its name is not kept
+ * here: it is the catalog's (`USER_FIELD_TYPE_CATALOG`), the one the user-field
+ * picker shows, so a type has one name on both screens.
+ */
 const FIELD_TYPE_CONFIG: Record<
   UserFieldType,
   {
-    label: string;
     variant: "default" | "primary" | "success";
     icon: LucideIcon;
   }
 > = {
-  text: { label: "Text", variant: "default", icon: Type },
-  textarea: { label: "Textarea", variant: "default", icon: AlignLeft },
-  number: { label: "Number", variant: "primary", icon: Hash },
-  email: { label: "Email", variant: "primary", icon: Mail },
-  url: { label: "URL", variant: "primary", icon: Link2 },
-  phone: { label: "Phone", variant: "primary", icon: Phone },
-  select: { label: "Select", variant: "success", icon: List },
-  radio: { label: "Radio", variant: "success", icon: Circle },
-  checkbox: { label: "Checkbox", variant: "default", icon: CheckSquare },
-  date: { label: "Date", variant: "default", icon: Calendar },
+  text: { variant: "default", icon: Type },
+  textarea: { variant: "default", icon: AlignLeft },
+  number: { variant: "primary", icon: Hash },
+  email: { variant: "primary", icon: Mail },
+  url: { variant: "primary", icon: Link2 },
+  phone: { variant: "primary", icon: Phone },
+  select: { variant: "success", icon: List },
+  radio: { variant: "success", icon: Circle },
+  checkbox: { variant: "default", icon: CheckSquare },
+  date: { variant: "default", icon: Calendar },
 };
+
+/** Each built-in user field type's name, as the user-field picker shows it. */
+const USER_FIELD_TYPE_NAMES: ReadonlyMap<string, string> = new Map(
+  USER_FIELD_TYPE_CATALOG.map(entry => [entry.type, entry.label])
+);
 
 /** Presentation for a plugin-contributed type the built-in map does not cover. */
 const PLUGIN_FIELD_TYPE_CONFIG = {
@@ -131,18 +141,23 @@ const PLUGIN_FIELD_TYPE_CONFIG = {
 };
 
 /**
- * The badge/icon config for a field type, falling back to a generic "Custom"
- * presentation for plugin-contributed types outside the built-in scalar set.
+ * The badge name, colour and icon for a field type, falling back to a generic
+ * "Custom" presentation for plugin-contributed types outside the built-in
+ * scalar set.
  */
-function fieldTypeConfig(type: string) {
-  return (
-    (
-      FIELD_TYPE_CONFIG as Record<
-        string,
-        (typeof FIELD_TYPE_CONFIG)[UserFieldType]
-      >
-    )[type] ?? PLUGIN_FIELD_TYPE_CONFIG
-  );
+export function fieldTypeConfig(type: string): {
+  label: string;
+  variant: "default" | "primary" | "success";
+  icon: LucideIcon;
+} {
+  const builtIn = (
+    FIELD_TYPE_CONFIG as Record<
+      string,
+      (typeof FIELD_TYPE_CONFIG)[UserFieldType] | undefined
+    >
+  )[type];
+  if (builtIn === undefined) return PLUGIN_FIELD_TYPE_CONFIG;
+  return { ...builtIn, label: USER_FIELD_TYPE_NAMES.get(type) ?? type };
 }
 
 // ============================================================
