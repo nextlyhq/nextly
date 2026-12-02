@@ -3274,6 +3274,7 @@ export function createPluginContext(
       onTeardown: undo => {
         if (pluginName) recordPluginSubscription(pluginName, undo);
       },
+      config,
     }),
     filters: pluginFilters,
     actions: pluginActions,

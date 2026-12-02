@@ -834,6 +834,7 @@ export { FRAMEWORK_CRAWL_EXCLUSIONS } from "./shared/crawl-exclusions";
 // @experimental
 export {
   publicAddressOf,
+  publicAddressesOf,
   typesWithoutAddress,
   type PublicAddress,
   type PublicAddressType,
@@ -863,7 +864,9 @@ export type {
   ParticipantTransaction,
   PluginPublicAddresses,
   PublicAddressParticipant,
+  RecheckedDocument,
   RefusedAddressUpdate,
+  SiteRootProvider,
 } from "./plugins/plugin-public-addresses";
 
 // The plugin limiter: `contributes.limits` rules and `ctx.limits`.

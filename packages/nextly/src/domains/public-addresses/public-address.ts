@@ -10,6 +10,13 @@
  * judged by the same rule a declared one is. A type with neither is not
  * public yet, and is answered as having no address, never a guessed one.
  *
+ * A plugin's own collection is no page of the site, unless the plugin marks
+ * it as holding the site's content (`siteContent`) and declares its address
+ * in its configuration as a site declares one: it is then answered as a
+ * type declared in code. Where that plugin chooses one of its entries to be
+ * served at the site's home root (`ctx.publicAddresses.siteRoot`), that
+ * entry's address is the root, in each language.
+ *
  * @module domains/public-addresses/public-address
  * @experimental
  */
@@ -30,6 +37,7 @@ import {
   publicAddressProblem,
   type PublicAddressKind,
 } from "./public-address-template";
+import { siteRootIn } from "./site-root";
 
 /**
  * The running Nextly, started first if it is not yet. The boot entry is
@@ -79,6 +87,8 @@ export interface TypeRecord {
   status?: boolean;
   /** Whether it is translated. */
   localized?: boolean;
+  /** On a plugin's collection: whether it holds the site's content. */
+  siteContent?: boolean;
 }
 
 /** The type `type` names in the configuration, where it is declared in code. */
@@ -154,8 +164,9 @@ async function supplied(
 
 /**
  * What `type` declares: from its configuration where it is declared in code,
- * from a plugin where it was made in the Schema Builder, and nothing for a
- * plugin's own or a system type, which are never pages of the site.
+ * a plugin's collection holding the site's content among them, from a plugin
+ * where it was made in the Schema Builder, and nothing for a plugin's other
+ * types or a system type, which are never pages of the site.
  *
  * `row` is the type's registry row where the caller has read it already, so
  * a list of types costs no lookup per type; without it, the row is read, on
@@ -206,25 +217,73 @@ export async function publicAddressOf(
   entry?: Readonly<Record<string, unknown>>,
   locale?: string
 ): Promise<PublicAddress> {
+  if (entry === undefined) {
+    await startedNextly();
+    return addressFrom(type, await declaredFor(type, locale), entry);
+  }
+  // One entry is a batch of one, so the two answers never differ.
+  const [address] = await publicAddressesOf(type, [entry], locale);
+  return address ?? { status: "unavailable" };
+}
+
+/**
+ * @experimental The public addresses of `entries`, entries of `type`, in
+ * `locale`, in their order: each as {@link publicAddressOf} answers it, with
+ * the type's declaration and the entry served at the home root read once for
+ * them all, so a reader of many entries (a sitemap) makes no read per entry.
+ *
+ * @throws NextlyError `NOT_FOUND` when `type` names no content type
+ */
+export async function publicAddressesOf(
+  type: PublicAddressType,
+  entries: readonly Readonly<Record<string, unknown>>[],
+  locale?: string
+): Promise<PublicAddress[]> {
   await startedNextly();
-  return addressFrom(type, await declaredFor(type, locale), entry);
+  const declared = await declaredFor(type, locale);
+  const root = await rootFor(type, declared, locale);
+  return entries.map(entry => addressFrom(type, declared, entry, root));
+}
+
+/**
+ * The id of the entry `type` serves at the home root of `locale`, read on
+ * `tx` where given; null for a type with no address, a Single, or a
+ * collection no plugin chooses a root entry for.
+ */
+export async function rootFor(
+  type: PublicAddressType,
+  declared: Declared | undefined,
+  locale: string | undefined,
+  tx?: Parameters<typeof siteRootIn>[2]
+): Promise<string | null> {
+  if (declared === undefined || type.kind !== "collection") return null;
+  return siteRootIn(type.slug, locale, tx);
 }
 
 /**
  * The address `declared` gives `entry`, an entry of `type`: what
  * {@link publicAddressOf} answers once it knows the declaration, for a
- * caller that read the declaration itself (on a transaction).
+ * caller that read the declaration itself (on a transaction). `root` is the
+ * id of the entry served at the home root (`rootFor`), whose address is the
+ * root whatever its fields say.
  */
 export function addressFrom(
   type: PublicAddressType,
   declared: Declared | undefined,
-  entry?: Readonly<Record<string, unknown>>
+  entry?: Readonly<Record<string, unknown>>,
+  root?: string | null
 ): PublicAddress {
   if (declared === undefined) return { status: "none" };
   if (type.kind === "single") {
     return { status: "resolved", path: declared.template };
   }
   if (entry === undefined) return { status: "unavailable" };
+  // The entry chosen for the home root is served there, in the language the
+  // root was read in, which the site's language rule forms into `/<locale>`
+  // where needed.
+  if (root != null && idText(entry.id) === root) {
+    return { status: "resolved", path: "/" };
+  }
   if (declared.entryField !== undefined) {
     // The entry's own address wins where it has one; one no visitor could
     // be served at (stored before the rule refused it) is no address, never
@@ -241,12 +300,31 @@ export function addressFrom(
     : { status: "resolved", path };
 }
 
+/** An entry's id as text, or undefined where it has none. */
+function idText(id: unknown): string | undefined {
+  return typeof id === "string" || typeof id === "number"
+    ? String(id)
+    : undefined;
+}
+
+/**
+ * Whether `type` is a plugin's collection that holds the site's content and
+ * declares where it is served, as its configuration says: one of the site's
+ * types, though a plugin contributes it.
+ */
+function isServedSiteContent(type: PublicAddressType): boolean {
+  if (type.kind !== "collection") return false;
+  const code = configured(type);
+  return code?.siteContent === true && code.publicAddress !== undefined;
+}
+
 /**
  * @experimental The site's content types with no public address yet: those
  * declared in code with none, and those made in the Schema Builder that no
  * plugin supplies one for. A plugin's Singles are judged as the site's; its
  * collections and the system's types are never listed, since they are not
- * pages of the site.
+ * pages of the site, except a collection it marks as the site's content that
+ * declares its address.
  */
 export async function typesWithoutAddress(): Promise<PublicAddressType[]> {
   const without: PublicAddressType[] = [];
@@ -260,9 +338,10 @@ export async function typesWithoutAddress(): Promise<PublicAddressType[]> {
 
 /**
  * The site's content types with their registry rows: those declared in code,
- * those made in the Schema Builder, and the Singles a plugin contributes; never
- * a plugin's collection or the system's types. One list for every reader that
- * walks the site's types.
+ * those made in the Schema Builder, the Singles a plugin contributes, and a
+ * plugin's collection that holds the site's content and declares where it is
+ * served; never a plugin's other collections or the system's types. One list
+ * for every reader that walks the site's types.
  */
 export async function siteTypes(): Promise<
   { type: PublicAddressType; row: TypeRecord }[]
@@ -287,6 +366,7 @@ export async function siteTypes(): Promise<
       row.source === "ui" ||
       (type.kind === "single"
         ? isConfigOwnedSource(row.source)
-        : row.source === "code")
+        : row.source === "code" ||
+          (isConfigOwnedSource(row.source) && isServedSiteContent(type)))
   );
 }

@@ -54,8 +54,19 @@ export function pagesOptions(
     ...(opts.pagePreviewPath === undefined
       ? {}
       : { previewPath: opts.pagePreviewPath }),
+    publicAddress: pagesPublicAddress(opts),
     ...(pagePreviewBreakpoints(opts, configStyle) ?? {}),
   };
+}
+
+/**
+ * Where the site serves its pages: the host's `pagePreviewPath`, or each
+ * page's slug at the site root where it names none. The same address a
+ * page's claims hold (`pageClaims`) and the content route serves, so the
+ * address every reader names is the one a visitor is answered at.
+ */
+function pagesPublicAddress(opts: PageBuilderOptions): string {
+  return opts.pagePreviewPath ?? "/{slug}";
 }
 
 /**

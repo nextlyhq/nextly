@@ -673,12 +673,17 @@ export type { ExtensionSwitch } from "nextly";
  * one entry's public address, from the address its type declares in code
  * (`publicAddress`) or, for a type made in the Schema Builder, from the
  * `publicAddress.template` seam a plugin answers; a type with neither has no
- * address, never a guessed one. `typesWithoutAddress` lists the site's types
- * that have none yet.
+ * address, never a guessed one. `publicAddressesOf` answers many entries of
+ * one type at once, reading what they share once, for a reader such as a
+ * sitemap. `typesWithoutAddress` lists the site's types that have none yet.
  *
  * @experimental
  */
-export { publicAddressOf, typesWithoutAddress } from "nextly";
+export {
+  publicAddressOf,
+  publicAddressesOf,
+  typesWithoutAddress,
+} from "nextly";
 export type { PublicAddress, PublicAddressType } from "nextly";
 
 /**
@@ -721,7 +726,9 @@ export type { KeptAddress } from "nextly";
  * with a `PublicAddressParticipant`: core asks every participant, inside each
  * save, whether another page holds an address the saved document now holds,
  * refuses the save where one does, and otherwise tells every participant what
- * the document holds. Core keeps no record of its own.
+ * the document holds. Core keeps no record of its own. A plugin whose
+ * collection holds the site's pages chooses which of them is served at the
+ * site's home root with `ctx.publicAddresses.siteRoot` (`SiteRootProvider`).
  *
  * Intended to become stable: experimental until the SEO plugin and Page
  * Builder both ship on it, then changed only with a major version.
@@ -736,7 +743,9 @@ export type {
   ParticipantTransaction,
   PluginPublicAddresses,
   PublicAddressParticipant,
+  RecheckedDocument,
   RefusedAddressUpdate,
+  SiteRootProvider,
 } from "nextly";
 
 /**
