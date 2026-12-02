@@ -867,10 +867,16 @@ same validation, storage, emails, honeypot, rate limit, bot check and one-respon
   draw it, which renders the Turnstile or reCAPTCHA widget, and holds a send until its
   token is made. Without JavaScript no token is
   sent, and the submission is kept as spam, as at the JSON address.
-- A form with a **file** field says "This form needs JavaScript to send a file." beside the
-  field on a page builder page, and the page builder refuses a plain post to it with that
-  sentence, so a file is never dropped without a word. Files still go through this plugin's
-  own upload route (`POST /api/forms/:slug/upload`) and JSON address, as before.
+- A form with a **file** field is sent with its files in one plain post, with or without
+  JavaScript. Each file goes through the same checks as this plugin's upload route
+  (`POST /api/forms/:slug/upload`): uploads switched on, the visitor's upload limit, the
+  field's size limit, and its accepted types, judged by the file's name, its type and the
+  media library's check of its contents. A field takes one file, or up to five where it
+  takes several. The submission then claims the files as one sent to the JSON address
+  claims its uploads. If a file or the submission is refused, every file stored for it is
+  deleted at once, and a post kept as spam for a missing bot-check token stores none.
+  Files are stored in the media library, as the upload route stores them. On Vercel a
+  request's body is capped at 4.5 MB, on this path and the upload route alike.
 - A form taking **one response per browser** gets its browser token from the same script.
 - The script's address, like the page builder's form route, assumes Nextly's handler is
   mounted at `/admin/api`, as a scaffolded project mounts it.
