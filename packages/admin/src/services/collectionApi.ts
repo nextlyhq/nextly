@@ -97,18 +97,22 @@ export interface ContentMenu {
   groups: ContentMenuGroup[];
 }
 
-/** A collection or Single a Content menu heading lists. */
-export interface ContentMenuItem {
+/** A collection or Single a Content menu heading lists, by kind and slug. */
+export type ContentMenuItem = Readonly<{
   kind: "collection" | "single";
   slug: string;
-}
+}>;
 
-/** One heading of the Content menu, as the server answers it. */
-export type ContentMenuGroup =
-  | { kind: "group"; key: string; name: string; items: ContentMenuItem[] }
-  | { kind: "collections"; items: ContentMenuItem[] }
-  | { kind: "singles"; items: ContentMenuItem[] }
-  | { kind: "plugin"; plugin: string; items: ContentMenuItem[] };
+/**
+ * One heading of the Content menu as the server answers it: the items under
+ * it, and what names it (a group's key and name, a plugin, or one of the two
+ * fallback headings).
+ */
+export type ContentMenuGroup = { items: ContentMenuItem[] } & (
+  | { kind: "group"; key: string; name: string }
+  | { kind: "collections" | "singles" }
+  | { kind: "plugin"; plugin: string }
+);
 
 /** Reads the reader's content types (`GET /api/admin-meta/content-menu`). */
 export const fetchContentMenu = async (
