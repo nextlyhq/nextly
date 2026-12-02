@@ -16,19 +16,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AdminBranding } from "@admin/types/branding";
 
-const branding = {
-  plugins: [
-    {
-      name: "@acme/plugin-forms",
-      appearance: { label: "Forms" },
-      collections: ["form_submissions"],
-      fieldGroups: ["consent"],
-    },
-  ],
-} as unknown as AdminBranding;
-
-const who = { isSuperAdmin: false };
-const routes: Record<string, unknown> = {};
+const { branding, who, routes } = vi.hoisted(() => ({
+  branding: {
+    plugins: [
+      {
+        name: "@acme/plugin-forms",
+        appearance: { label: "Forms" },
+        collections: ["form_submissions"],
+        fieldGroups: ["consent"],
+      },
+    ],
+  } as unknown as AdminBranding,
+  who: { isSuperAdmin: false },
+  routes: {} as Record<string, unknown>,
+}));
 
 vi.mock("@admin/context/providers/BrandingProvider", () => ({
   useBranding: () => branding,
