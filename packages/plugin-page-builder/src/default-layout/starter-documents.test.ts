@@ -224,6 +224,48 @@ describe("the starter header", () => {
   });
 });
 
+describe("the starter footer without its Pages column", () => {
+  const without = starterDocument("footer", "pages", [], {
+    withPagesColumn: false,
+  });
+
+  it("is the footer as designed with only its Pages column left out", () => {
+    // The designed footer with its Pages column taken out of its columns.
+    const designed = JSON.parse(
+      JSON.stringify(starterDocument("footer", "pages", [])),
+      (_key, value: unknown) =>
+        Array.isArray(value)
+          ? value.filter(
+              item =>
+                (item as Json | null)?.id !== "starter-footer-pages-column"
+            )
+          : value
+    ) as unknown;
+    expect(without).toEqual(designed);
+    // The control: the designed footer does hold the column.
+    expect(
+      nodesOf(starterDocument("footer", "pages", [])).some(
+        node => node.id === "starter-footer-pages-column"
+      )
+    ).toBe(true);
+  });
+
+  it("names no list and no field a visitor may not read", () => {
+    const nodes = nodesOf(without);
+    expect(nodes.some(node => node.type === "core/collection-loop")).toBe(
+      false
+    );
+    expect(JSON.stringify(without)).not.toContain("createdAt");
+    expect(JSON.stringify(without)).toContain('"text":"©"');
+  });
+
+  it("leaves the header as it is", () => {
+    expect(
+      starterDocument("header", "pages", ["p1"], { withPagesColumn: false })
+    ).toEqual(starterDocument("header", "pages", ["p1"]));
+  });
+});
+
 describe("what sites seeded before the header held a Menu store", () => {
   const hash = (document: unknown) =>
     createHash("sha256").update(JSON.stringify(document)).digest("hex");
