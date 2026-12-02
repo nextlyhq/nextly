@@ -108,6 +108,13 @@ export interface FieldSettingsSurface {
    */
   conditions: "sibling" | "none" | ComponentType<FieldSettingsConditionsProps>;
   /**
+   * @experimental The tabs this surface fills. The panel shows these, always
+   * in its own order (General, Validation, Display, Conditions, Advanced), and
+   * leaves the rest out rather than opening a tab onto a placeholder. General
+   * is always shown. Absent, all five.
+   */
+  tabs?: readonly FieldSettingsTab[];
+  /**
    * @experimental Narrows the validation rules the Validation tab offers for a
    * type to those this surface enforces. Given the rules core allows for the
    * type; absent, all of them are offered. A rule the surface's runtime ignores

@@ -183,6 +183,9 @@ export function usersFieldSurface(saved: boolean): FieldSettingsSurface {
     ],
     extraSettings: { general: TextDefault },
     conditions: "none",
+    // A user field takes no conditions and has no advanced settings, so those
+    // two tabs would open onto nothing but a line saying so.
+    tabs: ["general", "validation", "display"],
     // The bounds a user field stores for its type, and no other rule: a rule
     // it does not keep would be set and never applied.
     validationRules: (type, allowed) => {

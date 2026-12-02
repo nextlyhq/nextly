@@ -6,8 +6,8 @@
  * The form builder's fields as one outline: a row per field showing its
  * label, type and name, with badges for what it would otherwise take opening
  * it to see (required, width, a condition, a default). Selecting a row opens
- * the shared settings panel (`FieldInspector`): docked at the window's edge
- * where the window is wide enough, and under the row where it is not.
+ * the shared settings panel (`FieldInspector`), which places it by the window:
+ * docked at its edge, over the list, or as a full-screen sheet on a phone.
  *
  * A field is added through the shared field picker, from the toolbar, from
  * between two rows, or with "/" on a row, which adds below it.
@@ -77,7 +77,7 @@ import {
 } from "../../context/FormBuilderContext";
 
 import { fieldBadges, type FieldBadge } from "./field-badges";
-import { DOCKED_PANEL_ID, useDocked, useFieldPanel } from "./FieldInspector";
+import { DOCKED_PANEL_ID, useFieldPanel } from "./FieldInspector";
 import { formFieldName } from "./forms-field-surface";
 
 // ---------------------------------------------------------------------------
@@ -249,14 +249,8 @@ function AddHere({
 
 interface OutlineRowProps extends Omit<FieldActionsProps, "label"> {
   field: AnyFormField;
-  /** Its key while edited: React's, and the inline panel's id. */
-  rowKey: string;
   badges: readonly FieldBadge[];
   selected: boolean;
-  /** The panel under the row, where the window is too narrow to dock it. */
-  settings: ReactNode;
-  /** Where a selected row's settings open, for `aria-controls`. */
-  settingsId: string | undefined;
   onSelect: () => void;
   /** "/" on the row: add a field below it. */
   onAddBelow: () => void;
@@ -267,11 +261,8 @@ interface OutlineRowProps extends Omit<FieldActionsProps, "label"> {
 
 function OutlineRow({
   field,
-  rowKey,
   badges,
   selected,
-  settings,
-  settingsId,
   onSelect,
   onAddBelow,
   onAddAbove,
@@ -327,7 +318,8 @@ function OutlineRow({
           onClick={onSelect}
           onKeyDown={onKeyDown}
           aria-expanded={selected}
-          aria-controls={selected ? settingsId : undefined}
+          // The one settings panel, wherever `FieldInspector` places it.
+          aria-controls={selected ? DOCKED_PANEL_ID : undefined}
           aria-keyshortcuts="/"
           className="flex min-w-0 flex-1 items-center gap-2.5 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
@@ -348,16 +340,6 @@ function OutlineRow({
         </button>
         <FieldActions label={label} {...actions} />
       </div>
-      {selected && settings ? (
-        <div
-          id={`field-settings-${rowKey}`}
-          role="region"
-          aria-label={`${label} settings`}
-          className="border-t border-border"
-        >
-          {settings}
-        </div>
-      ) : null}
     </li>
   );
 }
@@ -393,10 +375,9 @@ export interface FieldCardsProps {
     index?: number
   ) => void;
   /**
-   * Where the selected field's settings dock from 1024px: `"beside"` the list
-   * (the default, for a list drawn on its own), or by the `"host"` page,
-   * which draws `FieldInspector` against the window's edge itself. Below
-   * 1024px they open under the row either way.
+   * Where the selected field's settings are drawn: `"beside"` the list (the
+   * default, for a list drawn on its own), or by the `"host"` page, which
+   * draws `FieldInspector` and lets it place the panel by the window.
    */
   dockedSettings?: "beside" | "host";
 }
@@ -457,8 +438,6 @@ export function FieldCards({
 
   // Where the picker adds, while it is open: an index, or the end.
   const [addAt, setAddAt] = useState<number | "end" | null>(null);
-  const docked = useDocked();
-  const inlinePanel = useFieldPanel(false);
   const besidePanel = useFieldPanel(true);
 
   const sensors = useSensors(
@@ -574,7 +553,6 @@ export function FieldCards({
                 return (
                   <OutlineRow
                     key={key}
-                    rowKey={key}
                     field={field}
                     index={index}
                     total={fields.length}
@@ -583,10 +561,6 @@ export function FieldCards({
                       name => labels.get(name) ?? name
                     )}
                     selected={selected}
-                    settings={!docked && selected ? inlinePanel : null}
-                    settingsId={
-                      docked ? DOCKED_PANEL_ID : `field-settings-${key}`
-                    }
                     onSelect={() => selectField(selected ? null : field.name)}
                     onAddBelow={() => canAdd && setAddAt(index + 1)}
                     onAddAbove={
@@ -634,7 +608,7 @@ export function FieldCards({
       )}
     </div>
   );
-  return docked && dockedSettings === "beside" ? (
+  return dockedSettings === "beside" ? (
     <BesideSettings list={list} panel={besidePanel} />
   ) : (
     list

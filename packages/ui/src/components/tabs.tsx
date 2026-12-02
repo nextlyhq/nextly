@@ -2,11 +2,18 @@
 
 import { Root, List, Trigger, Content } from "@radix-ui/react-tabs";
 import { cva, type VariantProps } from "class-variance-authority";
+import { ChevronDown } from "lucide-react";
 import {
+  Children,
   forwardRef,
+  isValidElement,
+  useLayoutEffect,
+  useRef,
+  useState,
   type ComponentPropsWithoutRef,
   type ForwardRefExoticComponent,
   type PropsWithoutRef,
+  type ReactNode,
   type RefAttributes,
 } from "react";
 
@@ -20,6 +27,14 @@ import type {
   TabsContentProps,
   TabsContentRef,
 } from "../types/tabs";
+
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "./dropdown-menu";
 
 /**
  * Tabs Component - Design System Specification
@@ -185,7 +200,37 @@ type TabsListOwnProps = TabsListBaseProps &
      * than stopping where the triggers do.
      */
     scrollable?: boolean;
+    /**
+     * Keep every tab on one row with nothing scrolling sideways, and where
+     * even that is too wide, show one menu button naming the open tab instead.
+     *
+     * The triggers sit closer together than in a plain list (a small inset
+     * and a fixed gap rather than each trigger's own wide padding), so a row
+     * that would scroll in `scrollable` mode fits. Whether it still overflows
+     * is measured, not guessed from the window: the row's width depends on
+     * the labels and on the container, so a breakpoint would be wrong for
+     * either. While it overflows the row stays in place but hidden, so it can
+     * be measured again as the container grows, and the menu lists every tab
+     * in order.
+     *
+     * The menu needs the open tab and a way to open another, which a list
+     * cannot read from the Radix root, so the caller hands them in. Takes
+     * precedence over `scrollable`.
+     *
+     * @experimental
+     */
+    fit?: TabsListFit;
   };
+
+/** What a fitting `TabsList` needs for its narrow menu (`fit`). */
+interface TabsListFit {
+  /** The open tab's value, as given to `Tabs`. */
+  value: string;
+  /** Opens another tab, as `Tabs`' `onValueChange` does. */
+  onValueChange: (value: string) => void;
+  /** What the tabs are, for the menu button's accessible name. */
+  label: string;
+}
 
 /**
  * TabsList - Container for tab triggers
@@ -200,7 +245,18 @@ type TabsListOwnProps = TabsListBaseProps &
 const TabsList: ForwardRefExoticComponent<
   PropsWithoutRef<TabsListOwnProps> & RefAttributes<TabsListRef>
 > = forwardRef<TabsListRef, TabsListOwnProps>(
-  ({ className, variant, scrollable = false, ...props }, ref) => {
+  ({ className, variant, scrollable = false, fit, ...props }, ref) => {
+    if (fit) {
+      return (
+        <FittingTabsList
+          ref={ref}
+          fit={fit}
+          className={cn(tabsListVariants({ variant }), className)}
+          {...props}
+        />
+      );
+    }
+
     const list = (
       <List
         ref={ref}
@@ -308,6 +364,122 @@ const TabsTrigger: ForwardRefExoticComponent<
   )
 );
 TabsTrigger.displayName = Trigger.displayName;
+
+/** One tab as the narrow menu lists it, read from the list's triggers. */
+interface FittingTab {
+  value: string;
+  label: ReactNode;
+  disabled: boolean;
+}
+
+/** The triggers among a list's children, in order: what the menu offers. */
+function fittingTabsOf(children: ReactNode): FittingTab[] {
+  return Children.toArray(children).flatMap(child =>
+    isValidElement<TabsTriggerOwnProps>(child) &&
+    typeof child.props.value === "string"
+      ? [
+          {
+            value: child.props.value,
+            label: child.props.children,
+            disabled: child.props.disabled === true,
+          },
+        ]
+      : []
+  );
+}
+
+/**
+ * Whether the list inside `row` is wider than the row, measured before paint
+ * and again whenever either changes size. Without `ResizeObserver` (a server
+ * render, a test) it is measured once, and a row that cannot be measured
+ * reads as fitting.
+ */
+function useListOverflows(row: { current: HTMLDivElement | null }): boolean {
+  const [overflows, setOverflows] = useState(false);
+  useLayoutEffect(() => {
+    const element = row.current;
+    const list = element?.querySelector<HTMLElement>("[data-slot='tabs-list']");
+    if (!element || !list) return;
+    const measure = () => setOverflows(list.scrollWidth > element.clientWidth);
+    measure();
+    if (typeof ResizeObserver !== "function") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [row]);
+  return overflows;
+}
+
+/**
+ * The `fit` mode of `TabsList`: every trigger on one row at a compact spacing,
+ * or, where the row would still overflow, a menu button naming the open tab.
+ *
+ * The row is never removed, only hidden (`invisible`, which also takes it out
+ * of the tab order and the accessibility tree) and lifted out of the flow, so
+ * its width can be measured again as its container grows and each panel keeps
+ * the trigger its `aria-labelledby` names. The menu is drawn on the same rail,
+ * with the caller's layout classes, so the content below does not move.
+ */
+const FittingTabsList = forwardRef<
+  TabsListRef,
+  TabsListBaseProps & { fit: TabsListFit }
+>(({ fit, className, children, ...props }, ref) => {
+  const row = useRef<HTMLDivElement>(null);
+  const overflows = useListOverflows(row);
+  const tabs = fittingTabsOf(children);
+  const open = tabs.find(tab => tab.value === fit.value);
+  return (
+    <div ref={row} data-slot="tabs-list-fit" className="relative w-full">
+      <List
+        ref={ref}
+        data-slot="tabs-list"
+        className={cn(
+          className,
+          // A fixed gap and a small inset in place of each trigger's own wide
+          // padding: five settings tabs need about 370px this way, not 500.
+          "w-max min-w-full justify-start gap-4 [&>[data-slot=tabs-trigger]]:px-0.5",
+          overflows && "invisible absolute inset-x-0 top-0"
+        )}
+        {...props}
+      >
+        {children}
+      </List>
+      {overflows && (
+        <div
+          data-slot="tabs-list-menu"
+          className={cn(className, "flex w-full justify-start")}
+        >
+          <DropdownMenu>
+            <DropdownMenuTrigger className="relative -mb-0.5 inline-flex items-center gap-1 self-stretch border-b-2 border-b-primary px-0.5 text-sm font-medium text-foreground cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
+              {/* The space sits outside the hidden label: one at the end of
+                  an element is dropped when the name is put together. */}
+              <span className="sr-only">{`${fit.label}:`}</span> {open?.label}
+              <ChevronDown className="h-4 w-4" aria-hidden="true" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start">
+              <DropdownMenuRadioGroup
+                value={fit.value}
+                onValueChange={fit.onValueChange}
+              >
+                {tabs.map(tab => (
+                  <DropdownMenuRadioItem
+                    key={tab.value}
+                    value={tab.value}
+                    disabled={tab.disabled}
+                  >
+                    {tab.label}
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      )}
+    </div>
+  );
+});
+FittingTabsList.displayName = "FittingTabsList";
 
 /**
  * TabsContent - Content panel for each tab

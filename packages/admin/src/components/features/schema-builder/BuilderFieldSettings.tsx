@@ -10,9 +10,11 @@
  * about its database columns) join the Advanced tab through the surface
  * configuration. Deleting a field asks first, naming it.
  *
- * On a wide screen the panel is docked beside the field list; on a narrow one,
- * where there is no room beside it, it opens as a sheet over the list. Only
- * one of the two is rendered, so its inputs are never announced twice.
+ * Where the drawer goes is the page's to decide (`DrawerPlacement`): docked at
+ * the window's right edge, full height, on a wide window; over the list, which
+ * keeps its full width underneath, on a narrower one; and as a full-screen
+ * sheet with a back control on a phone. Only one is rendered, so its inputs
+ * are never announced twice.
  */
 import {
   AlertDialog,
@@ -27,7 +29,6 @@ import {
   Sheet,
   SheetContent,
   SheetDescription,
-  SheetFooter,
   SheetTitle,
 } from "@nextlyhq/ui";
 import { fieldProducesColumn } from "nextly/config";
@@ -39,7 +40,7 @@ import {
   type FieldSettingsSurface,
   type FieldSettingsSurfaceControlProps,
 } from "@admin/components/field-ui/settings-panel";
-import { Trash2 } from "@admin/components/icons";
+import { ArrowLeft, Trash2 } from "@admin/components/icons";
 import { toSnakeName } from "@admin/lib/builder";
 import { changeTypeOffered } from "@admin/lib/builder/change-type";
 import {
@@ -110,6 +111,16 @@ const BUILDER_SURFACES: Readonly<Record<BuilderKind, FieldSettingsSurface>> = {
   "field-group": builderSurface("field-group"),
 };
 
+/** The drawer's width wherever it is not full-screen: docked, or over the list. */
+export const DRAWER_WIDTH_PX = 480;
+
+/**
+ * Where the drawer opens: `docked` at the window's right edge beside the list,
+ * `over` the list (which keeps its full width underneath), or a full-screen
+ * `sheet` on a phone.
+ */
+export type DrawerPlacement = "docked" | "over" | "sheet";
+
 type Props = {
   kind: BuilderKind;
   fields: readonly BuilderField[];
@@ -119,12 +130,11 @@ type Props = {
   /** A code-first entity: every setting shown, none changeable. */
   readOnly: boolean;
   /**
-   * Docked beside the list (a wide screen) rather than opened as a sheet.
-   * Decided by the page, which stays mounted: asked here, the answer would
-   * start out "no" for every field opened, and a sheet would cover the list
-   * for a moment each time.
+   * Where the drawer opens. Decided by the page, which stays mounted: asked
+   * here, the answer would start out wrong for every field opened, and the
+   * drawer would jump on its first frame.
    */
-  docked: boolean;
+  opensAs: DrawerPlacement;
   onFieldChange: (next: BuilderField) => void;
   onFieldDelete: (fieldId: string) => void;
   onClose: () => void;
@@ -374,7 +384,7 @@ export function BuilderFieldSettings({
   fieldId,
   savedFieldIds,
   readOnly,
-  docked,
+  opensAs,
   onFieldChange,
   onFieldDelete,
   onClose,
@@ -432,7 +442,8 @@ export function BuilderFieldSettings({
       saved={saved}
       readOnly={fieldReadOnly}
       onChange={onFieldChange}
-      onClose={onClose}
+      // A phone's sheet closes by its back control instead of a second ✕.
+      onClose={opensAs === "sheet" ? undefined : onClose}
       actions={
         <FieldActions
           field={field}
@@ -450,8 +461,14 @@ export function BuilderFieldSettings({
 
   return (
     <>
-      {docked ? (
-        <aside className="sticky top-16 flex max-h-[calc(100vh-4rem)] w-[420px] shrink-0 flex-col border-l border-border">
+      {opensAs === "docked" ? (
+        // From under the toolbar to the window's bottom edge, whatever the
+        // open tab holds; the panel scrolls its own body.
+        <aside
+          aria-label="Field settings"
+          className="sticky top-16 flex h-[calc(100vh-4rem)] shrink-0 flex-col border-l border-border bg-background"
+          style={{ width: DRAWER_WIDTH_PX }}
+        >
           {definedAt}
           {panel}
         </aside>
@@ -459,27 +476,35 @@ export function BuilderFieldSettings({
         <Sheet open onOpenChange={open => !open && onClose()}>
           <SheetContent
             side="right"
-            // Full width on a phone, so the sheet's edge never clips; the cap
-            // is re-stated in the sm variant group so it wins over the
-            // sheet's own default there.
-            className="w-full sm:max-w-[560px] p-0 flex flex-col [&>button]:hidden"
+            // Over the list: 480px, or the window less 48px, so a strip of the
+            // list stays in sight. On a phone: the whole screen. The sheet's
+            // own cap is lifted in its sm variant group, where it is set.
+            className="flex w-full flex-col p-0 sm:max-w-none [&>button]:hidden"
+            style={
+              opensAs === "over"
+                ? { width: `min(${DRAWER_WIDTH_PX}px, calc(100vw - 3rem))` }
+                : undefined
+            }
           >
             <SheetTitle className="sr-only">Field settings</SheetTitle>
             <SheetDescription className="sr-only">
               {`Settings of the ${fieldTitle} field.`}
             </SheetDescription>
+            {opensAs === "sheet" && (
+              <div className="border-b border-border px-2 py-2">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={onClose}
+                >
+                  <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                  Back to fields
+                </Button>
+              </div>
+            )}
             {definedAt}
             <div className="flex min-h-0 flex-1 flex-col">{panel}</div>
-            {/* Within thumb reach on a phone, and saying why there is no
-                Apply: every change is already in the draft. */}
-            <SheetFooter className="items-center gap-2 border-t border-border p-4 sm:justify-between">
-              <p className="text-xs text-muted-foreground">
-                Each change is kept as you make it.
-              </p>
-              <Button type="button" variant="outline" onClick={onClose}>
-                Close
-              </Button>
-            </SheetFooter>
           </SheetContent>
         </Sheet>
       )}
