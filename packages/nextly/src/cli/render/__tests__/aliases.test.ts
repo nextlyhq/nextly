@@ -13,7 +13,7 @@
  * singular spelling; a lasting form that warns like an old name; and an old name that quietly
  * takes the words of a command registered by hand.
  */
-import { Command } from "commander";
+import { Command, CommanderError } from "commander";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { NextlyError } from "../../../errors/nextly-error";
@@ -292,5 +292,64 @@ describe("a lasting form", () => {
       ["sync", "db sync"],
       ["types", "types generate"],
     ]);
+  });
+});
+
+/** How `program` refused `words`: Commander's code, exit code and message. */
+async function refusedWords(program: Command, words: string[]) {
+  try {
+    await program.parseAsync(words, { from: "user" });
+  } catch (error) {
+    expect(error).toBeInstanceOf(CommanderError);
+    const { code, exitCode, message } = error as CommanderError;
+    return { code, exitCode, message };
+  }
+  throw new Error(`"${words.join(" ")}" was not refused`);
+}
+
+describe("a word a group does not know", () => {
+  // `nextly types` runs `types generate` when typed alone, so the group has an action. A word
+  // after it that names no subcommand is still refused as an unknown command, while Commander
+  // parses, before any hook runs or the runner loads.
+  it("is refused under a group typed alone as a command, before any hook or the runner", async () => {
+    const program = bareProgram();
+    const beforeEachRun = vi.fn();
+    program.hook("preAction", beforeEachRun);
+    const { load } = built([TYPES_GENERATE, TYPES_CHECK], program);
+
+    expect(await refusedWords(program, ["types", "chek"])).toEqual({
+      code: "commander.unknownCommand",
+      exitCode: 1,
+      message: "error: unknown command 'chek'\n(Did you mean check?)",
+    });
+    expect(beforeEachRun).not.toHaveBeenCalled();
+    expect(load).not.toHaveBeenCalled();
+  });
+
+  it("never suggests an old name hidden under the group", async () => {
+    const generateOnce = op(["types", "generate"], {
+      command: ["types", "gen"],
+    });
+    const { program } = built([generateOnce, TYPES_CHECK]);
+    const refused = await refusedWords(program, ["types", "ge"]);
+    expect(refused.code).toBe("commander.unknownCommand");
+    expect(refused.message).toBe("error: unknown command 'ge'");
+  });
+
+  it("is refused with no suggestion where no subcommand is near", async () => {
+    const { program } = built([TYPES_GENERATE, TYPES_CHECK]);
+    expect((await refusedWords(program, ["types", "zzzzzz"])).message).toBe(
+      "error: unknown command 'zzzzzz'"
+    );
+  });
+
+  it("never brings an old name up as a suggestion", async () => {
+    const { program } = built([MIGRATIONS_CREATE, PLUGINS_SYNC]);
+    const top = await refusedWords(program, ["migrate:creat"]);
+    expect(top.code).toBe("commander.unknownCommand");
+    expect(top.message).not.toContain("migrate:create");
+    const grouped = await refusedWords(program, ["plugins", "instal"]);
+    expect(grouped.code).toBe("commander.unknownCommand");
+    expect(grouped.message).not.toContain("install");
   });
 });
