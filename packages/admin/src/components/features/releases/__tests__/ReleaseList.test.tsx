@@ -201,19 +201,37 @@ beforeEach(() => {
 describe("the release list's tabs", () => {
   it("shows the four tabs, each with its count", () => {
     render(<ListOnPage />);
-    expect(screen.getByRole("tab", { name: "Upcoming (3)" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Upcoming, 3" })).toBeTruthy();
     expect(
-      screen.getByRole("tab", { name: "Needs attention (1)" })
+      screen.getByRole("tab", { name: "Needs attention, 1" })
     ).toBeTruthy();
-    expect(screen.getByRole("tab", { name: "Drafts (2)" })).toBeTruthy();
-    expect(screen.getByRole("tab", { name: "Done (12)" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Drafts, 2" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Done, 12" })).toBeTruthy();
+  });
+
+  it("names each tab with words that hold what it shows", () => {
+    render(<ListOnPage />);
+    // A tab's spoken name must contain its visible words, in order (WCAG
+    // 2.5.3), so a person saying what they see reaches it. Read as axe reads
+    // them: words only, and anything in brackets in the name set aside, as
+    // a reader may not say it.
+    const words = (text: string | null, name = false) =>
+      (name ? (text ?? "").replace(/\([^()]*\)/g, " ") : (text ?? ""))
+        .replace(/[^\p{L}\p{N}]+/gu, " ")
+        .trim()
+        .toLowerCase();
+    for (const tab of screen.getAllByRole("tab")) {
+      expect(words(tab.getAttribute("aria-label"), true)).toContain(
+        words(tab.textContent)
+      );
+    }
   });
 
   it("opens on Upcoming and asks for its first page of twenty", () => {
     render(<ListOnPage />);
     expect(
       screen
-        .getByRole("tab", { name: "Upcoming (3)" })
+        .getByRole("tab", { name: "Upcoming, 3" })
         .getAttribute("aria-selected")
     ).toBe("true");
     expect(mocks.listPage).toHaveBeenLastCalledWith({
@@ -248,7 +266,7 @@ describe("the release list's tabs", () => {
   it("moves to another tab through the address, dropping the narrowing", async () => {
     const user = userEvent.setup();
     render(<ListOnPage />);
-    await user.click(screen.getByRole("tab", { name: "Drafts (2)" }));
+    await user.click(screen.getByRole("tab", { name: "Drafts, 2" }));
     expect(mocks.setSearchParams).toHaveBeenCalledWith({
       tab: "drafts",
       reason: null,
@@ -322,6 +340,10 @@ describe("a release's row", () => {
     // One document with two problems is one document to fix.
     expect(row.getByText("5 of 6 ready")).toBeTruthy();
     expect(row.getByText("1 needs a fix")).toBeTruthy();
+    // In the text red, which holds 4.5:1 on the row in both themes; the
+    // brighter red is for fills and marks, and as small text it falls short.
+    expect(row.getByText("1 needs a fix")).toHaveClass("text-danger-text");
+    expect(row.getByText("1 needs a fix")).not.toHaveClass("text-destructive");
     expect(row.getByText("Scheduled")).toBeTruthy();
     expect(row.getByText("You")).toBeTruthy();
   });

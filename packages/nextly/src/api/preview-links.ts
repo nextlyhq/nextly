@@ -111,6 +111,12 @@ const MAX_TTL_SECONDS = MAX_PREVIEW_TTL_SECONDS;
  * would mint a credential for a document the caller may not have meant.
  *
  * The entry variant is unchanged, so every existing caller keeps working.
+ *
+ * `embeddedDrafts` asks for a link that also shows the latest saved drafts of
+ * what the entry embeds, each judged as the sharer where it is drawn
+ * (`SignPreviewTokenOptions.embeddedDrafts`). Asked for, never assumed: a link
+ * made without it, a shared one included, reads them published. Refused for a
+ * Single, whose route never honours it.
  */
 const mintSchema = z.union([
   z.object({
@@ -119,6 +125,7 @@ const mintSchema = z.union([
     single: z.undefined().optional(),
     locale: z.string().min(1).optional(),
     ttlSeconds: z.number().int().positive().max(MAX_TTL_SECONDS).optional(),
+    embeddedDrafts: z.boolean().optional(),
   }),
   z.object({
     single: z.string().min(1),
@@ -126,6 +133,7 @@ const mintSchema = z.union([
     entryId: z.undefined().optional(),
     locale: z.string().min(1).optional(),
     ttlSeconds: z.number().int().positive().max(MAX_TTL_SECONDS).optional(),
+    embeddedDrafts: z.literal(false).optional(),
   }),
 ]);
 
@@ -506,7 +514,9 @@ async function respondWithPreviewLink(
    * link and the viewports it offers come from two different reads.
    */
   declaration: PreviewDeclaration | undefined,
-  ttlSeconds?: number
+  ttlSeconds?: number,
+  /** Whether the link also shows the drafts of what the entry embeds. */
+  embeddedDrafts = false
 ): Promise<Response> {
   const generation = await (
     await settingsService()
@@ -541,6 +551,7 @@ async function respondWithPreviewLink(
       // revoked on its own.
       recorded: true,
       ...(ttlSeconds === undefined ? {} : { ttlSeconds }),
+      ...(embeddedDrafts ? { embeddedDrafts: true } : {}),
     }
   );
 
@@ -907,7 +918,8 @@ export const mintPreviewLink = withErrorHandler(async (req: Request) => {
     auth.userId,
     new URL(req.url).origin,
     declaration,
-    ttlSeconds
+    ttlSeconds,
+    parsed.data.embeddedDrafts === true
   );
 });
 

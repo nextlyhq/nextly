@@ -705,6 +705,36 @@ describe("the shared style target", () => {
     ]);
   });
 
+  it("moves a border's four linked widths to Card together, as its one value", async () => {
+    const host = queuedHost();
+    const width = {
+      blockStart: "2px",
+      blockEnd: "2px",
+      inlineStart: "2px",
+      inlineEnd: "2px",
+    };
+    mountTarget({
+      classes: ["c-card"],
+      supports: { border: true },
+      styles: { base: { [BASE_BREAKPOINT]: { border: { width } } } },
+      writeStyles: host.writeStyles as never,
+    });
+    chooseTarget("Card");
+    openSection(/^Border/);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Move Border width to Card" })
+    );
+    await host.settle();
+    expect(
+      (
+        host.stored() as Record<
+          string,
+          Record<string, { border?: { width?: unknown } }>
+        >
+      ).base?.[BASE_BREAKPOINT]?.border?.width
+    ).toEqual(width);
+  });
+
   it("keeps a new value the author gives the same control while Move to is on its way", async () => {
     let store: (refused: string | undefined) => void = () => {};
     const { withStyles } = mountTarget({
@@ -769,7 +799,7 @@ describe("the shared style target", () => {
     const item = screen.getByRole("menuitem", { name: /^Detach\s*Card/ });
     expect(item.getAttribute("aria-disabled")).toBe("true");
     expect(item.textContent).toContain(
-      "This look depends on screen and container width together, so it can't be detached yet."
+      "This style depends on screen and container width together, so it can't be detached yet."
     );
     fireEvent.click(item);
     expect(editor.applyAll).not.toHaveBeenCalled();
@@ -819,12 +849,12 @@ describe("the shared style target", () => {
       ).toEqual(["Default", "Soft"]);
     });
 
-    it("keeps a hidden look on the block already wearing it, saying Hidden", () => {
+    it("keeps a hidden look on the block already wearing it, saying Not offered", () => {
       const hidden = { ...outline, hidden: true as const };
       mountTarget({ classes: [hidden.id], library: [card, hidden] });
       const worn = within(looks()).getByRole("radio", { checked: true });
       expect(worn.querySelector(".nx-look-tile__name")?.textContent).toBe(
-        "OutlineHidden"
+        "OutlineNot offered"
       );
     });
 
@@ -1186,7 +1216,7 @@ describe("the shared style target", () => {
     openTargetMenu();
     fireEvent.click(
       screen.getByRole("menuitem", {
-        name: /^Detach\s*Card.*Keep the look on this block only/,
+        name: /^Detach\s*Card.*Keep its styles on this block only/,
       })
     );
     expect(editor.applyAll.mock.calls[0]?.[0]?.[0]).toEqual({
@@ -1519,10 +1549,9 @@ describe("controls", () => {
     ).toBeDefined();
   });
 
-  it("clears the stored value when the form changes under it", () => {
-    // One radius is not four corners, so there is nothing to carry across — and
-    // leaving the value would snap the panel straight back, because a stored
-    // value decides its own arm.
+  it("keeps a radius's value on every corner when the form changes to Corners", () => {
+    // One radius is the same radius on four corners, so it is carried
+    // across, as a border's width is across "Same on all sides".
     const styles = {
       base: { [BASE_BREAKPOINT]: { borderRadius: "4px" } },
     } as NodeStyles;
@@ -1531,11 +1560,23 @@ describe("controls", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Corners" }));
 
     expect(editor.applyAll).toHaveBeenCalledTimes(1);
-    expect(editor.applyAll.mock.calls[0]?.[0]?.[0]).toEqual({
+    expect(editor.applyAll.mock.calls[0]?.[0]?.[0]).toMatchObject({
       kind: "update",
       id: "a",
-      patch: {},
-      unset: ["styles"],
+      patch: {
+        styles: {
+          base: {
+            [BASE_BREAKPOINT]: {
+              borderRadius: {
+                startStart: "4px",
+                startEnd: "4px",
+                endStart: "4px",
+                endEnd: "4px",
+              },
+            },
+          },
+        },
+      },
     });
   });
 
@@ -1804,13 +1845,13 @@ describe("controls", () => {
   it("hints at a value in words short enough to read inside the field", () => {
     // A hint cut off mid-word ("16px or 50%, or xx-sm…") tells the author
     // less than a short one. Keywords stay valid to type; the hint shows the
-    // form a value takes, not every value it may take. A length shows its
-    // unit beside the field, so its hint is the number alone.
+    // form a value takes, not every value it may take. An empty length shows
+    // nothing: an example number ("16") read as a size it holds.
     mount({ typography: true, color: true });
 
     expect(
       (screen.getByLabelText("Font size") as HTMLInputElement).placeholder
-    ).toBe("16");
+    ).toBe("");
     expect(fieldsOf("color").getByPlaceholderText("Name or hex")).toBeDefined();
   });
 
@@ -1830,7 +1871,7 @@ describe("controls", () => {
     // "Justify", its CSS name in the label's tooltip: "Justify content" was cut
     // short in the 7rem label column.
     const group = screen.getByRole("radiogroup", { name: "Justify" });
-    expect(await hintOf("Justify")).toMatch(/^Justify content/);
+    expect(await hintOf("Justify")).toMatch(/^How .*justify-content$/);
     const start = within(group).getByRole("radio", { name: "Start" });
     expect(start.getAttribute("data-icon")).toBe("AlignVerticalJustifyStart");
 
@@ -3370,6 +3411,10 @@ describe("a side or a corner, in plain words", () => {
         {...(orientation === undefined ? {} : { sideOrientation: orientation })}
       />
     );
+    // A border's width is one value until "Same on all sides" is turned off.
+    const linked = screen.queryByRole("button", { name: "Same on all sides" });
+    if (linked?.getAttribute("aria-pressed") === "true")
+      fireEvent.click(linked);
     return Array.from(
       document.querySelectorAll(
         `[data-property="${property}"] .nx-style-inspector__field-label-text`
@@ -3377,15 +3422,15 @@ describe("a side or a corner, in plain words", () => {
     ).map(label => label.textContent);
   }
 
-  it("names a border's sides Top, Bottom, Left and Right", () => {
-    // "Top" and "Right" are CSS's logical words, not an
+  it("names a border's sides Top, Right, Bottom and Left", () => {
+    // "Block start" and "Inline end" are CSS's logical words, not an
     // author's. Named for a left-to-right horizontal element unless the
-    // canvas says otherwise.
+    // canvas says otherwise, going round the box.
     const labels = sideLabels("border", { border: true }, LTR);
-    expect(labels.slice(0, 4)).toEqual(["Top", "Bottom", "Left", "Right"]);
+    expect(labels.slice(0, 4)).toEqual(["Top", "Right", "Bottom", "Left"]);
   });
 
-  it("names them from the element's direction, Right first on a right-to-left page", () => {
+  it("names them from the element's direction, its inline start Right on a right-to-left page", () => {
     const labels = sideLabels(
       "border",
       { border: true },
@@ -3394,28 +3439,28 @@ describe("a side or a corner, in plain words", () => {
         direction: "rtl",
       }
     );
-    expect(labels.slice(0, 4)).toEqual(["Top", "Bottom", "Right", "Left"]);
+    expect(labels.slice(0, 4)).toEqual(["Top", "Right", "Bottom", "Left"]);
   });
 
   it("keeps the logical words until the canvas has said which way the element runs", () => {
     // A guessed "Left" is wrong on a right-to-left or vertical page; the
-    // logical word is true on every page.
+    // logical word is true on every page. In the shorthand's order.
     const labels = sideLabels("border", { border: true }, undefined);
     expect(labels.slice(0, 4)).toEqual([
       "Block start",
+      "Inline end",
       "Block end",
       "Inline start",
-      "Inline end",
     ]);
   });
 
-  it("hints at a border's width as a border is drawn, not as a length in general", () => {
-    // "16px" read as a heavy frame where a border is usually a hairline.
+  it("shows an empty border width as empty, never an example width", () => {
+    // An example ("1", or "16px" before it) reads as a width the border has.
     mount({ border: true });
     const top = document.querySelector<HTMLInputElement>(
       '[data-property="border"] input'
     );
-    expect(top?.placeholder).toBe("1");
+    expect(top?.placeholder).toBe("");
   });
 
   it("names a radius's corners Top left and the rest", () => {
@@ -3470,9 +3515,10 @@ describe("a property named like its section", () => {
 
 describe("where a control's value came from", () => {
   /** The dot for one property's single control. */
+  /** The field's provenance mark: the dot, or the tag an inherited value wears. */
   const dotIn = (property: string) =>
     document.querySelector(
-      `[data-property="${property}"] .nx-style-inspector__provenance`
+      `[data-property="${property}"] :is(.nx-style-inspector__provenance, [data-source-tag])`
     );
 
   /**
@@ -3548,9 +3594,8 @@ describe("where a control's value came from", () => {
   const fromCard = (over: Record<string, unknown>) =>
     entry({ origin: { kind: "class", id: "cls-1", slug: "card" }, ...over });
   const sourceIn = (property: string) =>
-    document.querySelector(
-      `[data-property="${property}"] .nx-style-inspector__provenance-source`
-    )?.textContent;
+    document.querySelector(`[data-property="${property}"] [data-source-tag]`)
+      ?.textContent;
 
   it("lays out a shared target's controls by its own display, not the block's", () => {
     // Card stores `display: flex`; this block overrides it to `block`. While
@@ -3814,7 +3859,7 @@ describe("where a control's value came from", () => {
     );
     expect(input?.getAttribute("placeholder")).toBe("#123456");
     expect(input?.value).toBe("");
-    expect(sourceIn("color")).toBe("From .card");
+    expect(sourceIn("color")).toBe(".card");
   });
 
   it("shows an inherited opacity in percent, however small its number is written", () => {
@@ -3863,9 +3908,11 @@ describe("where a control's value came from", () => {
     const unset = within(
       screen.getByRole("listbox", { name: "Site colors" })
     ).getByRole("option", { name: /^Not set/ });
-    // The caption's own words, beside the colour it paints.
-    expect(unset.textContent).toBe(`Not set${sourceIn("color")}`);
-    expect(unset.textContent).toContain("From .card");
+    // The tag's whole source, beside the colour it paints.
+    expect(unset.textContent).toBe(
+      `Not set${dotIn("color")?.getAttribute("aria-label")}`
+    );
+    expect(unset.textContent).toContain("Comes from .card");
     expect(
       unset
         .querySelector<HTMLElement>('[data-row="unset"]')
@@ -3893,7 +3940,7 @@ describe("where a control's value came from", () => {
     );
     const flex = screen.getByRole("radio", { name: "Flex, inherited" });
     expect(flex.getAttribute("aria-checked")).toBe("false");
-    expect(sourceIn("display")).toBe("From .card");
+    expect(sourceIn("display")).toBe(".card");
   });
 
   it("shows an inherited weight by its name, not Not set", () => {
@@ -3902,7 +3949,7 @@ describe("where a control's value came from", () => {
       typography: true,
     });
     expect(screen.getByLabelText(/^Font weight/).textContent).toBe("Bold 700");
-    expect(sourceIn("fontWeight")).toBe("From .card");
+    expect(sourceIn("fontWeight")).toBe(".card");
   });
 
   it("names the enclosing block an inherited colour comes from, as Layers does", () => {
@@ -3942,10 +3989,8 @@ describe("where a control's value came from", () => {
         }
       />
     );
-    expect(sourceIn("color")).toBe("From Hero");
-    expect(dotIn("color")?.getAttribute("aria-label")).toBe(
-      "Inherited from Hero"
-    );
+    expect(sourceIn("color")).toBe("Hero");
+    expect(dotIn("color")?.getAttribute("aria-label")).toBe("Comes from Hero");
     expect(
       document
         .querySelector('[data-property="color"] input')
@@ -4004,7 +4049,7 @@ describe("where a control's value came from", () => {
     );
     const dot = dotIn("color");
     expect(dot?.getAttribute("data-provenance")).toBe("inherited");
-    expect(dot?.getAttribute("aria-label")).toBe("From .card");
+    expect(dot?.getAttribute("aria-label")).toBe("Comes from .card");
   });
 
   it("refuses to style a block whose id another block also uses", () => {
@@ -4096,7 +4141,7 @@ describe("where a control's value came from", () => {
       />
     );
 
-    expect(dotIn("color")?.getAttribute("aria-label")).toBe("From .card");
+    expect(dotIn("color")?.getAttribute("aria-label")).toBe("Comes from .card");
   });
 
   it("puts the same sentence in TEXT, for someone who tabs rather than points", () => {
@@ -4145,28 +4190,20 @@ describe("where a control's value came from", () => {
       />
     );
 
-    // An inherited value's source is shown without focus, in brief, with the
-    // dot's whole sentence on the caption for a pointer.
-    const source = document.querySelector(
-      '[data-property="color"] .nx-style-inspector__provenance-source'
-    );
-
-    // The POPULATION first. Both sides of the comparison below read through
-    // `?.`, so a query that found nothing would compare `undefined` with
-    // `undefined` and pass while nothing was rendered at all.
-    expect(dotIn("color")).not.toBeNull();
-    expect(source).not.toBeNull();
-    expect(source?.getAttribute("title")).toBe(
-      dotIn("color")?.getAttribute("aria-label")
-    );
-    expect(source?.textContent).toBe("From .card");
-    expect(source?.getAttribute("aria-hidden")).toBe("true");
-    // And the whole sentence in text for a keyboard user, as for "Set here":
-    // the caption is brief and may be cut short.
+    // An inherited value's source is shown without focus, in brief, as a
+    // tag named by the whole source: one element carries both, so there is
+    // no second copy to announce or to drift.
+    const tag = dotIn("color");
+    expect(tag).not.toBeNull();
+    expect(tag?.textContent).toBe(".card");
+    expect(tag?.getAttribute("aria-label")).toBe("Comes from .card");
+    // And the whole source in text for a keyboard user, shown on focus: the
+    // tag takes no focus of its own. Hidden from assistive technology, which
+    // has it as the tag's name already.
     const text = document.querySelector(
       '[data-property="color"] .nx-style-inspector__provenance-text'
     );
-    expect(text?.textContent).toBe(dotIn("color")?.getAttribute("aria-label"));
+    expect(text?.textContent).toBe(tag?.getAttribute("aria-label"));
     expect(text?.getAttribute("aria-hidden")).toBe("true");
   });
 
@@ -4752,7 +4789,7 @@ describe("naming the place a value came from", () => {
     expect(describeProvenance(undefined, editing as never)).toBeNull();
   });
 
-  describe("in brief, as the caption shown beside an inherited value", () => {
+  describe("in brief, as the tag beside an inherited value says it", () => {
     const sourceFor = (
       origin: unknown,
       entry = at(),
@@ -4771,52 +4808,50 @@ describe("naming the place a value came from", () => {
       // already knows: they selected this block.
       expect(
         sourceFor({ kind: "node", id: "a" }, at({ breakpoint: "md" }))
-      ).toBe("From Medium");
+      ).toBe("Medium");
       expect(sourceFor({ kind: "node", id: "a" }, at({ state: "hover" }))).toBe(
-        "From Hover"
+        "Hover"
       );
       expect(
         sourceFor(
           { kind: "node", id: "a" },
           at({ breakpoint: "md", state: "hover" })
         )
-      ).toBe("From Medium · Hover");
+      ).toBe("Medium · Hover");
     });
 
     it("names the tier it came from, with what differs after it", () => {
       expect(sourceFor({ kind: "class", id: "cls-1", slug: "card" })).toBe(
-        "From .card"
+        ".card"
       );
       expect(
         sourceFor(
           { kind: "class", id: "cls-1", slug: "card" },
           at({ breakpoint: "md" })
         )
-      ).toBe("From .card · Medium");
-      expect(sourceFor({ kind: "page" })).toBe("From the page");
+      ).toBe(".card · Medium");
+      expect(sourceFor({ kind: "page" })).toBe("the page");
       expect(sourceFor({ kind: "node", id: "outer" })).toBe(
-        "From an enclosing block"
+        "an enclosing block"
       );
     });
 
     it("calls a block's defaults and the typography baseline defaults", () => {
       expect(sourceFor({ kind: "blockType", type: "acme/box" })).toBe(
-        "From block defaults"
+        "Block defaults"
       );
       expect(sourceFor({ kind: "blockType", type: "acme/section" })).toBe(
-        "From enclosing block defaults"
+        "Enclosing block defaults"
       );
       // A heading's weight from the h2 baseline: the element an author sees
       // in the HTML tag control, not the tier's internal name.
-      expect(sourceFor({ kind: "element", tag: "h2" })).toBe(
-        "From H2 defaults"
-      );
+      expect(sourceFor({ kind: "element", tag: "h2" })).toBe("H2 defaults");
     });
 
     it("names the Site text row a heading's size or the page's text came from", () => {
       expect(
         sourceFor({ kind: "element", tag: "h2" }, at({ property: "font-size" }))
-      ).toBe("From Site text: Heading 2");
+      ).toBe("H2 · default text");
       const text = describeProvenance(
         {
           kind: "inherited",
@@ -4825,14 +4860,14 @@ describe("naming the place a value came from", () => {
         } as never,
         editing as never
       )?.text;
-      expect(text).toBe("From Site text: Body");
+      expect(text).toBe("From Default text: Body");
       // A heading's weight is the element's own default, not a row's.
       expect(
         sourceFor(
           { kind: "element", tag: "h2" },
           at({ property: "font-weight" })
         )
-      ).toBe("From H2 defaults");
+      ).toBe("H2 defaults");
     });
 
     it("names no breakpoint after defaults, which no breakpoint edits", () => {
@@ -4840,13 +4875,13 @@ describe("naming the place a value came from", () => {
       // is not, since defaults are no tier's to edit.
       expect(
         sourceFor({ kind: "element", tag: "h2" }, at({ breakpoint: "md" }))
-      ).toBe("From H2 defaults");
+      ).toBe("H2 defaults");
       expect(
         sourceFor(
           { kind: "blockType", type: "acme/box" },
           at({ breakpoint: "md" })
         )
-      ).toBe("From block defaults");
+      ).toBe("Block defaults");
     });
 
     it("names the control a descendant rule came from by its label alone", () => {
@@ -4856,7 +4891,7 @@ describe("naming the place a value came from", () => {
           at({ property: "color", descendant: " a" }),
           "a:hover"
         )
-      ).toBe("From Link color");
+      ).toBe("Link color");
     });
   });
 });
@@ -6107,22 +6142,26 @@ describe("an image's focal point", () => {
 });
 
 describe("an image's fit", () => {
-  it("is named Fit, its CSS name in the label's tooltip", async () => {
-    // "Object fit" is how CSS names it. Plain "Fit", since the same row fits
-    // a video, an embed or a canvas as well as an image.
-    mount(
-      { dimensions: true },
-      { base: { [BASE_BREAKPOINT]: { objectFit: "cover" } } }
+  it("is named Image fit, its CSS name in the label's tooltip", async () => {
+    // "Object fit" is how CSS names it; the panel's word is "Image fit".
+    register({ dimensions: true });
+    render(
+      <StyleInspectorPanel
+        editor={editorFor(
+          documentOf({ base: { [BASE_BREAKPOINT]: { objectFit: "cover" } } })
+        )}
+        renderedTag="img"
+      />
     );
     openSection(/^Size/);
-    expect(screen.getByRole("radiogroup", { name: "Fit" })).toBeDefined();
+    expect(screen.getByRole("radiogroup", { name: "Image fit" })).toBeDefined();
     // Size's own Fit, not Inside its parent's Fill / Fit / Fixed choice.
     const row = document.querySelector<HTMLElement>(
       '[data-property="objectFit"]'
     )!;
     fireEvent.pointerMove(row.querySelector(".nx-inspector__field")!);
     const tip = await screen.findByRole("tooltip", {}, { timeout: 2000 });
-    expect(tip.textContent).toMatch(/^Object fit/);
+    expect(tip.textContent).toMatch(/^How the picture fills .*object-fit/);
   });
 });
 
@@ -6217,15 +6256,15 @@ describe("text decoration", () => {
 });
 
 describe("letter case", () => {
-  it("is named by its CSS name in CSS properties, its plain words in the tooltip", async () => {
-    // Added in "CSS properties", where the CSS name is what a developer
-    // looks for; "Letter case" says what it is.
+  it("is up front in Text as Letter case, its plain words in the tooltip", async () => {
+    // Drawn in Text without being added, named as a text style's editor
+    // names its choices.
     mount(
       { typography: true },
       { base: { [BASE_BREAKPOINT]: { textTransform: "uppercase" } } }
     );
-    const group = screen.getByRole("radiogroup", { name: "text-transform" });
-    expect(await hintOf("text-transform")).toMatch(/^Letter case/);
+    const group = screen.getByRole("radiogroup", { name: /^Letter case/ });
+    expect(await hintOf("Letter case")).toMatch(/^Show the text in capitals/);
     expect(
       within(group).getByRole("radio", { name: "Uppercase" })
     ).toBeDefined();
@@ -6412,6 +6451,43 @@ describe("which elements count as media for the fit controls", () => {
     // A `<picture>` only chooses a source; the image inside it is what fits.
     expect(fitShown("picture")).toBe(false);
     expect(fitShown("div")).toBe(false);
+  });
+
+  it("names the fit Image fit on an image, and plainly Fit on a frame or a video", () => {
+    const fitName = (renderedTag: string) => {
+      register({ dimensions: true });
+      const editor = editorFor(documentOf());
+      const { unmount } = render(
+        <StyleInspectorPanel
+          editor={editor}
+          renderedTag={renderedTag}
+          cascade={{ nodes: editor.document.nodes, entries: [] } as never}
+        />
+      );
+      openSection(/^Size/);
+      // The fit's choices, by the name an assistive reader hears.
+      const name = ["Image fit", "Fit"].find(
+        each => screen.queryByRole("radiogroup", { name: each }) !== null
+      );
+      unmount();
+      clearBlocks();
+      return name;
+    };
+    // An Embed draws a frame, which may hold a video, a map or a page.
+    expect(fitName("iframe")).toBe("Fit");
+    expect(fitName("video")).toBe("Fit");
+    // The control: a picture keeps its own word.
+    expect(fitName("img")).toBe("Image fit");
+  });
+
+  it("names the fit plainly Fit where nothing says the block draws a picture", () => {
+    // As a block style is edited from Design: no block on the canvas, so
+    // nothing says what it draws, and an Embed's style is no picture's.
+    register({ dimensions: true });
+    render(<StyleInspectorPanel editor={editorFor(documentOf())} />);
+    openSection(/^Size/);
+    expect(screen.queryByRole("radiogroup", { name: "Fit" })).not.toBeNull();
+    expect(screen.queryByRole("radiogroup", { name: "Image fit" })).toBeNull();
   });
 
   it("shows them before the canvas has said what the block draws", () => {

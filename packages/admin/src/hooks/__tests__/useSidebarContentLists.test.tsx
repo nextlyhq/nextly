@@ -1,31 +1,35 @@
 /**
- * The sidebar's Singles list says it is complete only once every page of
- * Singles has arrived.
+ * The sidebar's lists, which the Content panel, the Content page, the command
+ * palette and the dashboard's Content card all read, come from the one
+ * content-menu read and nothing else.
  *
- * The list walks a paged endpoint, a hundred at a time. The Content panel reads
- * "complete" as "a search that matched nothing found nothing", so a list
- * that called itself complete after its first page would tell a reader with more
- * than a hundred Singles that the one they searched for doesn't exist while
- * the page holding it is still on its way.
+ * The read answers the reader's content types whole, with the types a site or
+ * plugin declares internal already left out. So a type the general
+ * collections list still answers, such as a plugin's internal collection, is
+ * never listed here, and a list is complete as soon as the read has arrived:
+ * a search that matched nothing may then say so.
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderHook, waitFor } from "@testing-library/react";
 import type React from "react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const fetchSingles = vi.hoisted(() => vi.fn());
-vi.mock("@admin/services/singleApi", () => ({ singleApi: { fetchSingles } }));
-const collectionsResult = vi.hoisted(() => ({
-  current: {
-    data: { items: [] as unknown[], meta: { hasNext: false } },
-    isLoading: false,
-  },
+const fetchContentMenu = vi.hoisted(() => vi.fn());
+vi.mock("@admin/services/collectionApi", async importOriginal => ({
+  ...(await importOriginal<typeof import("@admin/services/collectionApi")>()),
+  fetchContentMenu,
 }));
+// The general collections list, which still answers a plugin's internal
+// collection: the lists must not read it.
 vi.mock("@admin/hooks/queries/useCollections", async importOriginal => ({
   ...(await importOriginal<
     typeof import("@admin/hooks/queries/useCollections")
   >()),
-  useCollections: () => ({ ...collectionsResult.current, error: null }),
+  useCollections: () => ({
+    data: { items: [collection("form-uploads")], meta: { hasNext: false } },
+    isLoading: false,
+    error: null,
+  }),
 }));
 vi.mock("@admin/context/providers/BrandingProvider", () => ({
   useBranding: () => ({}),
@@ -34,14 +38,25 @@ vi.mock("@admin/hooks/useCurrentUserPermissions", () => ({
   useCurrentUserPermissions: () => ({
     // A Single's read permission sits in the same per-slug map as a
     // collection's.
-    capabilities: { collections: { "single-1": { canRead: true } } },
+    capabilities: {
+      collections: {
+        posts: { canRead: true },
+        "form-uploads": { canRead: true },
+        homepage: { canRead: true },
+      },
+    },
   }),
 }));
 
 import {
+  useEveryListedCollection,
   useSidebarCollectionList,
   useSidebarSingleList,
 } from "../useSidebarContentLists";
+
+function collection(name: string) {
+  return { id: name, name, label: name, admin: {} };
+}
 
 function wrapper({ children }: { children: React.ReactNode }) {
   const client = new QueryClient({
@@ -50,92 +65,78 @@ function wrapper({ children }: { children: React.ReactNode }) {
   return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
 }
 
-describe("the sidebar's Singles list", () => {
-  it("isn't complete while later pages are on their way", async () => {
-    fetchSingles
-      .mockResolvedValueOnce({
-        items: [{ id: "s1", slug: "single-1", label: "Single 1" }],
-        meta: { hasNext: true },
-      })
-      .mockReturnValueOnce(new Promise(() => {}));
+beforeEach(() => {
+  fetchContentMenu.mockReset();
+});
 
-    const { result } = renderHook(() => useSidebarSingleList(), { wrapper });
-
-    // POPULATION CONTROL: the first page has arrived and the walk has asked
-    // for the second.
-    await waitFor(() => expect(fetchSingles).toHaveBeenCalledTimes(2));
-    expect(result.current.items).toHaveLength(1);
-    expect(result.current.isComplete).toBe(false);
-  });
-
-  it("is complete once the last page has arrived", async () => {
-    fetchSingles.mockResolvedValueOnce({
-      items: [{ id: "s1", slug: "single-1", label: "Single 1" }],
-      meta: { hasNext: false },
+describe("the sidebar's lists", () => {
+  it("list what the content-menu read answers, never the general list's internal collection", async () => {
+    fetchContentMenu.mockResolvedValue({
+      collections: [collection("posts")],
+      singles: [{ id: "homepage", slug: "homepage", label: "Homepage" }],
     });
 
-    const { result } = renderHook(() => useSidebarSingleList(), { wrapper });
-
-    await waitFor(() => expect(result.current.isComplete).toBe(true));
-    expect(result.current.items).toHaveLength(1);
-  });
-
-  it("asks for each page once when two parts of the sidebar read it", async () => {
-    fetchSingles
-      .mockResolvedValueOnce({
-        items: [{ id: "s1", slug: "single-1", label: "Single 1" }],
-        meta: { hasNext: true },
-      })
-      .mockResolvedValueOnce({ items: [], meta: { hasNext: false } });
-
-    // The Content panel and the Singles list each read the list.
     const { result } = renderHook(
-      () => [useSidebarSingleList(), useSidebarSingleList()] as const,
+      () => ({
+        panel: useSidebarCollectionList(),
+        everywhere: useEveryListedCollection(),
+        singles: useSidebarSingleList(),
+      }),
       { wrapper }
     );
 
-    await waitFor(() => expect(result.current[0].isComplete).toBe(true));
-    const pagesAsked = fetchSingles.mock.calls.map(
-      ([q]) => (q as { pagination: { page: number } }).pagination.page
-    );
-    expect(pagesAsked).toEqual([0, 1]);
+    await waitFor(() => expect(result.current.panel.isComplete).toBe(true));
+    await waitFor(() => expect(result.current.singles.isComplete).toBe(true));
+    expect(result.current.panel.items.map(item => item.name)).toEqual([
+      "posts",
+    ]);
+    // The Content page and the palette read the same list as the panel.
+    expect(result.current.everywhere.items.map(item => item.name)).toEqual([
+      "posts",
+    ]);
+    expect(result.current.singles.items.map(item => item.slug)).toEqual([
+      "homepage",
+    ]);
   });
 
-  it("isn't complete when a later page fails", async () => {
-    fetchSingles
-      .mockResolvedValueOnce({
-        items: [{ id: "s1", slug: "single-1", label: "Single 1" }],
-        meta: { hasNext: true },
-      })
-      .mockRejectedValueOnce(new Error("offline"));
+  it("aren't complete before the read arrives, and are once it has", async () => {
+    // Each kind reads the menu under its own key, so every pending read is held.
+    const pending: ((menu: unknown) => void)[] = [];
+    const answer = (menu: unknown) => pending.forEach(resolve => resolve(menu));
+    fetchContentMenu.mockImplementation(
+      () => new Promise(resolve => pending.push(resolve))
+    );
+
+    const { result } = renderHook(
+      () => ({
+        collections: useSidebarCollectionList(),
+        singles: useSidebarSingleList(),
+      }),
+      { wrapper }
+    );
+
+    expect(result.current.collections.isComplete).toBe(false);
+    expect(result.current.singles.isComplete).toBe(false);
+    answer({ collections: [], singles: [] });
+    await waitFor(() =>
+      expect(result.current.collections.isComplete).toBe(true)
+    );
+    await waitFor(() => expect(result.current.singles.isComplete).toBe(true));
+  });
+
+  it("isn't complete when the read fails, and says so", async () => {
+    fetchContentMenu.mockRejectedValue(new Error("unreachable"));
 
     const { result } = renderHook(() => useSidebarSingleList(), { wrapper });
 
-    await waitFor(() => expect(fetchSingles).toHaveBeenCalledTimes(2));
-    // Settled on the failure: no further page is being asked for.
-    await new Promise(resolve => setTimeout(resolve, 20));
-    expect(fetchSingles).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(result.current.error).not.toBeNull());
     expect(result.current.isComplete).toBe(false);
+    expect(result.current.items).toEqual([]);
   });
-});
 
-describe("the sidebar's collections list", () => {
-  it("isn't complete while the server says more collections exist", () => {
-    collectionsResult.current = {
-      data: { items: [], meta: { hasNext: true } },
-      isLoading: false,
-    };
-    const { result } = renderHook(() => useSidebarCollectionList(), {
-      wrapper,
-    });
-    expect(result.current.isComplete).toBe(false);
+  it("asks for nothing while the Singles list is off", () => {
+    renderHook(() => useSidebarSingleList({ enabled: false }), { wrapper });
 
-    // POPULATION CONTROL: with every collection in one page, it is.
-    collectionsResult.current = {
-      data: { items: [], meta: { hasNext: false } },
-      isLoading: false,
-    };
-    const second = renderHook(() => useSidebarCollectionList(), { wrapper });
-    expect(second.result.current.isComplete).toBe(true);
+    expect(fetchContentMenu).not.toHaveBeenCalled();
   });
 });

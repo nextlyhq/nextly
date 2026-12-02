@@ -1,0 +1,246 @@
+// @vitest-environment jsdom
+
+/**
+ * A choice field's own settings in the Form Builder, beside its choices: a
+ * dropdown's placeholder and whether it starts empty, and a description line
+ * under a radio list's or a several-choice dropdown's options. Run against
+ * the real view, so each setting is read from the SAVED fields, through the
+ * panel and the mapping between a form field and the panel's.
+ *
+ * @module admin/components/builder/__tests__/choice-settings.test
+ */
+import { TooltipProvider } from "@nextlyhq/ui";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+
+import type { AnyFormField } from "../../../../types";
+import { FormBuilderView } from "../../../FormBuilderView";
+
+beforeAll(() => {
+  Element.prototype.hasPointerCapture = () => false;
+  Element.prototype.setPointerCapture = () => undefined;
+  Element.prototype.releasePointerCapture = () => undefined;
+  Element.prototype.scrollIntoView = () => undefined;
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+const LOCATION: AnyFormField = {
+  type: "select",
+  name: "location",
+  label: "Location",
+  options: [
+    { label: "North", value: "north" },
+    { label: "South", value: "south" },
+  ],
+};
+
+const PLAN: AnyFormField = {
+  type: "radio",
+  name: "plan",
+  label: "Plan",
+  options: [
+    { label: "Pay by the hour", value: "hourly" },
+    {
+      label: "Fixed price",
+      value: "fixed",
+      description: "One price for the whole job",
+    },
+  ],
+} as AnyFormField;
+
+/** The builder over a form with these fields, recording each save. */
+function view(fields: AnyFormField[]) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() =>
+      Promise.resolve(
+        new Response("{}", {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        })
+      )
+    )
+  );
+  const save = vi.fn();
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <TooltipProvider>
+        <FormBuilderView
+          entryId="form-1"
+          initialData={{ name: "Quote", slug: "quote", fields }}
+          onSave={save}
+        />
+      </TooltipProvider>
+    </QueryClientProvider>
+  );
+  return {
+    user: userEvent.setup(),
+    saved: () => (save.mock.lastCall?.[0] as { fields: AnyFormField[] }).fields,
+  };
+}
+
+/** Opens a field's settings by its card's header. */
+async function open(user: ReturnType<typeof userEvent.setup>, label: string) {
+  const toggle = (
+    await screen.findAllByRole("button", {
+      name: new RegExp(label),
+    })
+  ).find(
+    button =>
+      button.hasAttribute("aria-expanded") &&
+      !button.hasAttribute("aria-haspopup")
+  );
+  if (!toggle) throw new Error(`no card for ${label}`);
+  await user.click(toggle);
+}
+
+async function save(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole("button", { name: "Save" }));
+}
+
+describe("a dropdown's placeholder and empty first choice", () => {
+  it("saves the placeholder typed under its choices", async () => {
+    const { user, saved } = view([LOCATION]);
+    await open(user, "Location");
+    const placeholder = screen.getByRole("textbox", { name: "Placeholder" });
+    expect(placeholder).toHaveAttribute("placeholder", "Choose…");
+    expect(
+      screen.getByText(
+        "Shown until a choice is made. Not sent with the answer."
+      )
+    ).toBeInTheDocument();
+    await user.type(placeholder, "Select a location");
+
+    await save(user);
+    expect(saved()[0]).toStrictEqual({
+      ...LOCATION,
+      placeholder: "Select a location",
+    });
+  });
+
+  it("starts empty until switched off, which turns the placeholder off with it", async () => {
+    const { user, saved } = view([
+      { ...LOCATION, placeholder: "Select a location" } as AnyFormField,
+    ]);
+    await open(user, "Location");
+    const startEmpty = screen.getByRole("switch", { name: "Start empty" });
+    expect(startEmpty).toBeChecked();
+    expect(
+      screen.getByText(
+        "Visitors must pick. Off: it opens on the default choice, or the first one."
+      )
+    ).toBeInTheDocument();
+    await user.click(startEmpty);
+    expect(screen.getByRole("textbox", { name: "Placeholder" })).toBeDisabled();
+
+    await save(user);
+    expect(saved()[0]).toMatchObject({
+      placeholder: "Select a location",
+      startEmpty: false,
+    });
+
+    // On again: absent, as a dropdown saved before the setting is.
+    await user.click(screen.getByRole("switch", { name: "Start empty" }));
+    expect(screen.getByRole("textbox", { name: "Placeholder" })).toBeEnabled();
+    await save(user);
+    expect(saved()[0]).not.toHaveProperty("startEmpty");
+  });
+
+  it("offers no description on a one-choice dropdown's options", async () => {
+    const { user } = view([LOCATION]);
+    await open(user, "Location");
+    // Must-be-found: its options are drawn.
+    expect(screen.getByDisplayValue("North")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Add description/ })
+    ).not.toBeInTheDocument();
+  });
+
+  it("offers descriptions and no placeholder once it takes several choices", async () => {
+    const { user } = view([LOCATION]);
+    await open(user, "Location");
+    await user.click(
+      screen.getByRole("checkbox", { name: "Allow several choices" })
+    );
+    expect(
+      screen.getByRole("button", { name: "Add description to North" })
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("textbox", { name: "Placeholder" })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("switch", { name: "Start empty" })
+    ).not.toBeInTheDocument();
+  });
+});
+
+describe("a radio list's option descriptions", () => {
+  it("adds a description under an option, and saves it with the option", async () => {
+    const { user, saved } = view([PLAN]);
+    await open(user, "Plan");
+    expect(
+      screen.queryByRole("textbox", { name: "Placeholder" })
+    ).not.toBeInTheDocument();
+    await user.click(
+      screen.getByRole("button", {
+        name: "Add description to Pay by the hour",
+      })
+    );
+    await user.type(
+      screen.getByRole("textbox", {
+        name: "Description of Pay by the hour",
+      }),
+      "Billed in 15-minute steps"
+    );
+
+    await save(user);
+    expect(saved()[0]).toStrictEqual({
+      ...PLAN,
+      options: [
+        {
+          label: "Pay by the hour",
+          value: "hourly",
+          description: "Billed in 15-minute steps",
+        },
+        {
+          label: "Fixed price",
+          value: "fixed",
+          description: "One price for the whole job",
+        },
+      ],
+    });
+  });
+
+  it("removes a description, leaving the option as it was", async () => {
+    const { user, saved } = view([PLAN]);
+    await open(user, "Plan");
+    await user.click(
+      screen.getByRole("button", {
+        name: "Remove the description of Fixed price",
+      })
+    );
+
+    await save(user);
+    expect((saved()[0] as { options: unknown[] }).options[1]).toStrictEqual({
+      label: "Fixed price",
+      value: "fixed",
+    });
+  });
+
+  it("keeps a stored description through an edit of something else", async () => {
+    const { user, saved } = view([PLAN]);
+    await open(user, "Plan");
+    const label = screen.getByRole("textbox", { name: "Label" });
+    await user.clear(label);
+    await user.type(label, "Pricing");
+
+    await save(user);
+    expect(saved()[0]).toStrictEqual({ ...PLAN, label: "Pricing" });
+  });
+});

@@ -115,8 +115,8 @@ function rowsOf(groups: readonly ShownGroup[]): string[] {
 describe("the standard Style groups of the core blocks", () => {
   beforeEach(() => registerBlocks(coreBlocks as never, { source: "core" }));
 
-  it("cover all 23 core blocks, each given a family", () => {
-    expect(coreBlocks).toHaveLength(23);
+  it("cover all 24 core blocks, each given a family", () => {
+    expect(coreBlocks).toHaveLength(24);
     expect(coreBlocks.map(block => block.name)).toEqual(
       Object.keys(CORE_BLOCK_FAMILIES)
     );
@@ -171,7 +171,7 @@ describe("the standard Style groups of the core blocks", () => {
       .filter(name => CORE_BLOCK_FAMILIES[name] !== "divider")
       .filter(name => rowsOf(onCanvas(name)).includes("border"));
     // Every block but the Divider and the Spacer has a Border.
-    expect(boxes).toHaveLength(21);
+    expect(boxes).toHaveLength(22);
     const withoutShadow = boxes.filter(
       name => !rowsOf(onCanvas(name)).includes("boxShadow")
     );
@@ -194,6 +194,22 @@ describe("the standard Style groups of the core blocks", () => {
       expect(groups).not.toContain("Text");
       expect(groups).not.toContain("Background");
     }
+  });
+
+  it("reads a Divider as a line, whose Width offers Fill and Fixed, Fill by default", () => {
+    // The family "Inside its parent" draws a line's Width by: no Fit, and
+    // Fill while its block defaults draw it across its parent.
+    const familyOf = (type: string, tag?: string) =>
+      inspectStyle(pageWith(type), "a", {
+        ...(tag === undefined
+          ? {}
+          : { cascade: { trace: [], subject: { nodeId: "a", tag } } }),
+      })?.family;
+    expect(familyOf("core/divider", "hr")).toBe("line");
+    // Not a line before the canvas reads what it draws, nor any other block.
+    expect(familyOf("core/divider")).toBeUndefined();
+    expect(familyOf("core/button", "a")).toBe("content");
+    expect(familyOf("core/spacer", "div")).toBe("space");
   });
 
   it("gives a Divider no outline even while its Focus state is edited", () => {

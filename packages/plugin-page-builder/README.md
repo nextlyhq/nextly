@@ -97,8 +97,8 @@ const { ContentPage, generateMetadata } = createBlocksPage({
   collections: ["pages"],
   field: "content",
   nextly: reader,
-  // Without a breakpoint set the renderer emits class names with no CSS behind
-  // them, and the page comes out structurally correct and visually bare.
+  // Optional: a site stating no breakpoints anywhere is drawn at the built-in
+  // Tablet (1024px) and Mobile (640px) sizes. A set stated here replaces them.
   styleContext: {
     breakpoints: {
       viewport: [

@@ -28,6 +28,7 @@ import {
 import { Input } from "@nextlyhq/ui";
 import * as React from "react";
 
+import { changeForThis, SIZE_WORDS } from "../../glossary/words";
 import {
   focusAfterUnlink,
   VariableChip,
@@ -35,6 +36,7 @@ import {
 } from "../../panels/design/variable-choice";
 import { variablesFor, type SiteVariable } from "../../styles/style-colour";
 import { variableValueText } from "../../styles/style-variables";
+import { useChoiceLine } from "../choice-line";
 import { commitOnEnter } from "../commit-on-enter";
 import { CssHint } from "../css-hint";
 import { arrowTo } from "../segment-choices";
@@ -47,7 +49,7 @@ export const CONTENT_WIDTH_HELD = "Part of this block, not of its style";
 
 /**
  * The leaf a width is offered variables for: a maximum width's, which takes
- * every length the site names.
+ * the site's content widths.
  */
 const WIDTH_LEAF: StyleLeaf = (() => {
   const shape = STYLE_CATALOG.find(
@@ -116,6 +118,11 @@ export interface ContentWidthControlProps {
   readonly variables: readonly SiteVariable[];
   /** Why it can't be changed here, when it can't. */
   readonly held: string | undefined;
+  /**
+   * The block's name, as the line under the choices names it: "this box",
+   * "Change for this box", and on a Section "this section".
+   */
+  readonly blockName: string;
   readonly onContained: (contained: boolean) => void;
   /** A width of its own, or `undefined` to use the site's. */
   readonly onWidth: (width: StoredWidth | undefined) => void;
@@ -128,6 +135,12 @@ export const CONTENT_WIDTH_CHOICES = [
 ] as const;
 
 const CHOICES = CONTENT_WIDTH_CHOICES;
+
+/**
+ * What Full width does, in its tooltip, and under the buttons right after
+ * the author chooses it. Boxed's line says the width in force instead.
+ */
+const EDGE_TO_EDGE = "Content runs edge to edge.";
 
 /** Boxed and Full width, as a radio group of picture buttons. */
 function WidthChoices({
@@ -156,6 +169,7 @@ function WidthChoices({
           writes={
             choice.contained ? `class="${CONTENT_WIDTH_CLASS}"` : undefined
           }
+          summary={choice.contained ? undefined : EDGE_TO_EDGE}
         >
           <button
             type="button"
@@ -292,6 +306,36 @@ function OwnWidthField({
 }
 
 /**
+ * Whether a container's own width field shows: while Boxed, once it holds a
+ * width of its own or the author asked to give it one.
+ */
+function ownFieldShown(
+  contained: boolean,
+  own: boolean,
+  changing: boolean
+): boolean {
+  return contained && (own || changing);
+}
+
+/**
+ * Full width's line: shown once the author chooses a width, until another
+ * block is selected, and the choice that shows it.
+ */
+function useFullWidthLine(onContained: (contained: boolean) => void): {
+  choose: (contained: boolean) => void;
+  fullWidthLine: string | null;
+} {
+  const line = useChoiceLine();
+  return {
+    choose: contained => {
+      line.chose();
+      onContained(contained);
+    },
+    fullWidthLine: line.shown ? EDGE_TO_EDGE : null,
+  };
+}
+
+/**
  * Content width: Boxed or Full width, what is in force, and a width of the
  * container's own.
  */
@@ -301,6 +345,7 @@ export function ContentWidthControl({
   tokens,
   variables,
   held,
+  blockName,
   onContained,
   onWidth,
 }: ContentWidthControlProps): React.JSX.Element {
@@ -311,6 +356,7 @@ export function ContentWidthControl({
   const siteWords = siteWidthWords(variables);
   const own = width !== undefined;
   const isHeld = held !== undefined;
+  const { choose, fullWidthLine } = useFullWidthLine(onContained);
   return (
     // A fieldset, so a hold disables every control inside it at once: the
     // buttons, the field, and a held variable's chip and its list.
@@ -321,22 +367,24 @@ export function ContentWidthControl({
     >
       <div className="nx-inspector__field">
         <span className="nx-inspector__field-name" id={labelId}>
-          Content width
+          {SIZE_WORDS.contentWidth}
         </span>
         <WidthChoices
           contained={contained}
           labelId={labelId}
           held={isHeld}
-          onContained={onContained}
+          onContained={choose}
         />
       </div>
       <p className="nx-content-width__line" aria-live="polite">
         {!contained ? (
-          "Content runs edge to edge."
+          fullWidthLine
         ) : (
           <>
             Boxed to <b>{own ? widthWords(width, variables) : siteWords}</b>
-            {own ? " · this section · " : " · site default · "}
+            {own
+              ? ` · this ${blockName.toLowerCase()} · `
+              : " · site default · "}
             <button
               type="button"
               className="nx-content-width__action"
@@ -350,12 +398,12 @@ export function ContentWidthControl({
                 }
               }}
             >
-              {own ? "Use site default" : "Change for this section"}
+              {own ? "Use site default" : changeForThis(blockName)}
             </button>
           </>
         )}
       </p>
-      {contained && (own || changing) ? (
+      {ownFieldShown(contained, own, changing) ? (
         <OwnWidthField
           width={width}
           siteWords={siteWords}

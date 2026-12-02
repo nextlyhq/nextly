@@ -106,11 +106,11 @@ export interface StripRetiredStepArgs {
 
 /** Said for a stored value that is not a blocks document. */
 const UNREADABLE =
-  "This content could not be read as blocks, so the values of the component's removed fields could not be taken out of it.";
+  "This content could not be read as blocks, so the values of the component's removed properties could not be taken out of it.";
 
 /** Said for a document too large to read to the end. */
 const TOO_LARGE =
-  "This content is too large to read to the end, so the values of the component's removed fields could not all be taken out of it.";
+  "This content is too large to read to the end, so the values of the component's removed properties could not all be taken out of it.";
 
 /**
  * The step a `strip-retired` run walks with: the component's retired values

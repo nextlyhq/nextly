@@ -21,6 +21,8 @@ import {
   INDUSTRY_KEYWORDS,
   LINK_WORDS,
   MESSAGE_WORDS,
+  ONE_HEADER_WORDS,
+  PAGE_LOADS_WORDS,
   PANEL_TOGGLE_WORDS,
   POSITION_WORDS,
   PROPERTY_WORDS,
@@ -33,19 +35,37 @@ import {
   VERB_WORDS,
   changeForThis,
   connectedTo,
+  connectionNoLongerFits,
+  connectToAField,
   contentThisPageLoads,
+  pageLoadsParts,
+  disconnectKeeping,
+  disconnectNamed,
   headerAndFooterLabel,
   headerAndFooterNamed,
   letEachPageChange,
+  offerAsTheLink,
+  ownHeaderDeleteUnfinished,
+  ownHeaderKeptInUse,
+  ownHeaderKeptUnchecked,
+  ownHeaderMade,
+  overTheLoadLimit,
   propertiesCount,
   propertyCount,
   savedACopy,
+  settingConnectedTo,
   turnedIntoComponent,
 } from "./index";
 import {
+  MENU_WORDS,
+  menuLinkCount,
   parentIsNowItsFrame,
   parentLockedNotFrame,
   parentOffersNoPosition,
+  STYLE_PROPERTY_WORDS,
+  styleCannotBeWornHere,
+  styleNoLongerOffered,
+  styleShownInstead,
 } from "./words";
 
 /** The groups of words the glossary sets, by name. */
@@ -57,7 +77,10 @@ const GROUPS = {
   HEADER_FOOTER_WORDS,
   IMAGE_FIT_WORDS,
   LINK_WORDS,
+  MENU_WORDS,
   MESSAGE_WORDS,
+  ONE_HEADER_WORDS,
+  PAGE_LOADS_WORDS,
   PANEL_TOGGLE_WORDS,
   POSITION_WORDS,
   PROPERTY_WORDS,
@@ -65,6 +88,7 @@ const GROUPS = {
   SAVED_SECTION_SIZE_WORDS,
   SCREEN_SIZE_WORDS,
   SIZE_WORDS,
+  STYLE_PROPERTY_WORDS,
   VARIABLE_WORDS,
   VERB_WORDS,
 };
@@ -76,7 +100,15 @@ function glossaryTexts(): string[] {
     BOX_DESCRIPTION,
     changeForThis("Box"),
     connectedTo("Title"),
+    connectToAField("Title"),
+    disconnectNamed("Title"),
+    disconnectKeeping("Title"),
+    settingConnectedTo("Title", "Post › Title"),
+    connectionNoLongerFits("Heading › Text"),
+    offerAsTheLink("https://example.com"),
     contentThisPageLoads(430, 500),
+    contentThisPageLoads(12),
+    overTheLoadLimit("Its list doesn't load"),
     headerAndFooterNamed("Landing"),
     headerAndFooterLabel("Main", true),
     letEachPageChange("Title"),
@@ -87,6 +119,11 @@ function glossaryTexts(): string[] {
     parentIsNowItsFrame("Section"),
     parentLockedNotFrame("Section"),
     parentOffersNoPosition("Section"),
+    styleNoLongerOffered("Dark"),
+    styleCannotBeWornHere("Yellow", "Dark"),
+    styleShownInstead("Dark"),
+    menuLinkCount(5),
+    menuLinkCount(1),
   ];
 }
 
@@ -185,6 +222,22 @@ describe("the glossary", () => {
     expect(letEachPageChange("Title")).toBe("Let each page change Title");
   });
 
+  it("says Style for a component's block style property, and what a copy shows when its style is gone", () => {
+    expect(letEachPageChange(STYLE_PROPERTY_WORDS.style)).toBe(
+      "Let each page change Style"
+    );
+    expect(STYLE_PROPERTY_WORDS.noVariants).toBe(
+      "No variants yet · Add one in the component"
+    );
+    expect(styleNoLongerOffered("Dark")).toBe(
+      "This style no longer exists for this block, so it shows the component’s style, Dark."
+    );
+    // The line under the row; the sentence above is its detail.
+    expect(styleShownInstead("Dark")).toBe(
+      "Shows the component’s style, Dark."
+    );
+  });
+
   it("says whether a reusable thing is linked or a copy, in one word and one line", () => {
     expect(REUSE_FAMILY_WORDS).toEqual({
       linked: "Linked",
@@ -226,6 +279,8 @@ describe("the glossary", () => {
       width: "Width",
       insideItsParent: "Inside its parent",
       contentWidth: "Content width",
+      givesWayFirst: "Gives way first",
+      size: "Size",
     });
     expect(changeForThis("Box")).toBe("Change for this box");
     expect(HEADER_FOOTER_WORDS).toEqual({
@@ -244,6 +299,9 @@ describe("the glossary", () => {
       connect: "Connect to a field",
       disconnect: "Disconnect",
       toFix: "Connected fields to fix",
+      disconnected: "Disconnected.",
+      reconnectOrDisconnect: "Reconnect it, or disconnect it.",
+      imageFallbackShown: "Shown when the connected field has no image.",
     });
     expect(connectedTo("Title")).toBe("Connected to Title");
     expect(VARIABLE_WORDS).toEqual({
@@ -254,6 +312,7 @@ describe("the glossary", () => {
     expect(DESIGN_ACTION_WORDS.copyCss).toBe("Copy CSS variables");
     expect(IMAGE_FIT_WORDS).toEqual({
       imageFit: "Image fit",
+      mediaFit: "Fit",
       cover: "Cover",
       contain: "Contain",
       stretch: "Stretch",
@@ -263,8 +322,24 @@ describe("the glossary", () => {
     expect(LINK_WORDS).toEqual({
       link: "Link",
       linkPlaceholder: "Search pages or paste a link",
+      pasteLink: "Paste a link",
+      noPagesPasteLink: "No pages yet. Paste a link.",
       address: "Address",
       tellSearchEngines: "Tell search engines",
+      dontFollow: "Don't follow (nofollow)",
+      dontFollowHint:
+        "Search engines don't count this link toward the page it points to.",
+      paidLink: "Paid link (sponsored)",
+      paidLinkHint: "For ads and other links you were paid for.",
+      postedByVisitors: "Posted by visitors (UGC)",
+      postedByVisitorsHint:
+        "For links in comments and posts other people wrote.",
+      alsoTells: "Also tells search engines",
+      imageLink: "Link",
+      enterImageLink:
+        "Enter an image link: one starting https:// or http://, or a path on this site such as /media/spring.jpg.",
+      findImageOrPasteLink: "Find an image, or paste a link",
+      useThisLink: "Use this link",
     });
     expect(VERB_WORDS).toEqual({
       saveDraft: "Save draft",
@@ -290,6 +365,72 @@ describe("the glossary", () => {
     });
     expect(contentThisPageLoads(430, 500)).toBe(
       "Content this page loads: 430 of 500"
+    );
+  });
+
+  it("says connected fields, links and the content a page loads in whole phrases", () => {
+    expect(connectToAField("Title")).toBe("Connect Title to a field");
+    expect(disconnectNamed("Title")).toBe("Disconnect Title");
+    expect(disconnectKeeping("Title")).toBe("Disconnect, keep the title");
+    expect(settingConnectedTo("Title", "Post › Title")).toBe(
+      "Title: connected to Post › Title"
+    );
+    expect(connectionNoLongerFits("Heading › Text")).toBe(
+      "Connected field no longer fits: Heading › Text"
+    );
+    expect(offerAsTheLink("https://example.com")).toBe(
+      "Use “https://example.com” as the link"
+    );
+    expect(PAGE_LOADS_WORDS).toEqual({
+      name: "Content this page loads",
+      counting: "Content this page loads: counting…",
+      countFailed: "Content this page loads: couldn’t count",
+      overLimit: "This page loads more content than the site allows",
+    });
+    expect(contentThisPageLoads("1,200", "1,500")).toBe(
+      "Content this page loads: 1,200 of 1,500"
+    );
+    expect(contentThisPageLoads(12)).toBe(
+      "Content this page loads: 12 (no limit)"
+    );
+    // One phrase in two parts, so a place drawing the count alone reads it
+    // from the same words.
+    expect(pageLoadsParts(430, 500)).toEqual({
+      prefix: "Content this page loads: ",
+      count: "430 of 500",
+    });
+    expect(pageLoadsParts(12)).toEqual({
+      prefix: "Content this page loads: ",
+      count: "12 (no limit)",
+    });
+    expect(overTheLoadLimit("Its list doesn't load")).toBe(
+      "Over the limit of content this page loads: Its list doesn't load"
+    );
+    expect(overTheLoadLimit("Gallery", "Site header · Main")).toBe(
+      "Over the limit of content this page loads, in Site header · Main: Gallery"
+    );
+  });
+
+  it("says a one-header site's words as decided", () => {
+    expect(ONE_HEADER_WORDS).toEqual({
+      siteHeaderAndFooter: "Site header & footer",
+      sameOnEveryPage: "The same on every page",
+      noneOnThisPage: "No header or footer on this page",
+      differentHeader: "Use a different header on this page",
+      startsAsCopy: "Starts as a copy of the site header",
+      notSavedYet: "Not saved yet",
+    });
+    expect(ownHeaderMade("Pricing")).toBe(
+      "Pricing now has its own header, a copy of the site header."
+    );
+    expect(ownHeaderKeptInUse("Pricing")).toBe(
+      "The Pricing header stays in Components because another page uses it now."
+    );
+    expect(ownHeaderKeptUnchecked("Pricing")).toBe(
+      "The Pricing header stays in Components because its other uses couldn't be checked."
+    );
+    expect(ownHeaderDeleteUnfinished("Pricing")).toBe(
+      "The Pricing header's delete stopped part-way. Delete it from Components to finish."
     );
   });
 

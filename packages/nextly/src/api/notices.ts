@@ -1,15 +1,20 @@
 /**
  * `/api/notices` — the signed-in person's own notices.
  *
- *   GET  /api/notices?tab=&unread=&page=&limit=   a page, newest first
- *   GET  /api/notices/count?unread=   `{ total, alerts }`: how many, or how
- *                                     many unread, in all and in Alerts
+ *   GET  /api/notices?tab=&unread=&open=&done=&page=&limit=
+ *                               a page, the most recently written first
+ *   GET  /api/notices/count     `{ total, forYou, alerts, critical }`
  *   POST /api/notices/read      mark `{ ids }` or `{ all: true, tab? }` read
  *   POST /api/notices/unread    mark `{ ids }` unread again
+ *   POST /api/notices/done      file `{ ids }` away as Done
+ *   POST /api/notices/undone    bring `{ ids }` back from Done
  *
  * `tab` is `for-you` or `alerts`, the Inbox's two tabs; absent means both.
- * It, the count's `alerts` and `/unread` are experimental until the Inbox is
- * complete.
+ * `open=true` keeps only alerts still open; `done=true` lists the Done items
+ * in place of the tabs. A group of a kind's live items is one row, with its
+ * count. Everything added since the notices list first shipped (the tabs, the
+ * counts' fields, `open`, `done`, `/unread`, `/done`, `/undone`) is
+ * experimental until the Inbox is complete.
  *
  * The person is ALWAYS the signed-in user, never a parameter, so nobody can
  * read or mark another person's notices however the request is written. An API
@@ -46,24 +51,21 @@ const markIdsBody = z
 const tabName = z.enum(NOTICE_TABS);
 
 /** The ids a mark-read names, or every unread notice, in both tabs or one. */
+// `open` (experimental) is the view shown, the open alerts: a row of it reads
+// only the open members it stands for, and "Mark all read" only open alerts.
 const markReadBody = z.union([
-  markIdsBody,
-  z.object({ all: z.literal(true), tab: tabName.optional() }).strict(),
+  markIdsBody.extend({ open: z.boolean().optional() }).strict(),
+  z
+    .object({
+      all: z.literal(true),
+      tab: tabName.optional(),
+      open: z.boolean().optional(),
+    })
+    .strict(),
 ]);
 
 function service(): NoticesService {
   return container.get<NoticesService>("noticesService");
-}
-
-/** `unread=true` or `unread=false`, or a refusal; absent means all. */
-function unreadParam(params: URLSearchParams): boolean | undefined {
-  const value = params.get("unread");
-  if (value === null) return undefined;
-  if (value === "true") return true;
-  if (value === "false") return false;
-  throw NextlyError.invalidInput({
-    message: "`unread` must be true or false.",
-  });
 }
 
 /** One of the Inbox's tabs, or a refusal; absent means both. */
@@ -77,6 +79,17 @@ function tabParam(params: URLSearchParams): NoticeTab | undefined {
     });
   }
   return tab.data;
+}
+
+/** `name=true` or `name=false`, or a refusal; absent means not asked. */
+function flagParam(params: URLSearchParams, name: string): boolean | undefined {
+  const value = params.get(name);
+  if (value === null) return undefined;
+  if (value === "true") return true;
+  if (value === "false") return false;
+  throw NextlyError.invalidInput({
+    message: `\`${name}\` must be true or false.`,
+  });
 }
 
 /** A whole number from a query string, or a refusal naming it. */
@@ -98,7 +111,9 @@ export const getNotices = withErrorHandler(async (req: Request) => {
   const page = await service().find({
     userId: auth.userId,
     tab: tabParam(params),
-    unread: unreadParam(params),
+    unread: flagParam(params, "unread"),
+    open: flagParam(params, "open"),
+    done: flagParam(params, "done"),
     page: wholeParam(params, "page"),
     limit: wholeParam(params, "limit"),
   });
@@ -118,19 +133,20 @@ export const getNotices = withErrorHandler(async (req: Request) => {
 });
 
 /**
- * The Inbox's counts in one answer: `total` across both tabs, and `alerts`,
- * the part of it in Alerts. The Inbox button and both tab counts read this one
- * response, so they cannot disagree; "For you" is `total - alerts`.
+ * The Inbox's counts in one answer, each collapsed group once: `total`, the
+ * unread items in both tabs (the Inbox button's number); `forYou`, the unread
+ * part of it in For you; `alerts`, the alerts still open, read or not (the
+ * Alerts tab's number); and `critical`, the open alerts of a critical kind,
+ * which mark the Inbox button. The button and both tabs read this one
+ * response, so they cannot disagree.
+ *
+ * @experimental `forYou`, `alerts` and `critical`.
  */
 export const getNoticeCount = withErrorHandler(async (req: Request) => {
   const auth = await signedInPerson(req, "have notices");
-  const params = new URL(req.url).searchParams;
-  const query = { userId: auth.userId, unread: unreadParam(params) };
-  const [total, alerts] = await Promise.all([
-    service().count(query),
-    service().count({ ...query, tab: "alerts" }),
-  ]);
-  return respondData({ total, alerts }, { headers: PRIVATE_NO_STORE_HEADERS });
+  const counts = await service().counts(auth.userId);
+  // Spread into a plain record, the shape the response helper takes.
+  return respondData({ ...counts }, { headers: PRIVATE_NO_STORE_HEADERS });
 });
 
 export const markNoticesRead = withErrorHandler(async (req: Request) => {
@@ -141,7 +157,7 @@ export const markNoticesRead = withErrorHandler(async (req: Request) => {
   if (!parsed.success) {
     throw NextlyError.invalidInput({
       message:
-        "The body must be `{ ids: string[] }` or `{ all: true, tab? }`, with `tab` one of: " +
+        "The body must be `{ ids: string[], open? }` or `{ all: true, tab?, open? }`, with `tab` one of: " +
         `${NOTICE_TABS.join(", ")}.`,
     });
   }
@@ -161,6 +177,13 @@ export const markNoticesRead = withErrorHandler(async (req: Request) => {
  */
 export const markNoticesUnread = withErrorHandler(async (req: Request) => {
   const auth = await signedInPerson(req, "have notices");
+  const ids = await markIdsOf(req);
+  const marked = await service().markUnread({ userId: auth.userId, ids });
+  return respondAction("Notices marked unread.", { marked });
+});
+
+/** A body naming the notices a mark covers by id, or a refusal. */
+async function markIdsOf(req: Request): Promise<string[]> {
   const parsed = markIdsBody.safeParse(
     await readBoundedJsonBody(req, MAX_MARK_READ_BYTES, { route: "notices" })
   );
@@ -169,9 +192,32 @@ export const markNoticesUnread = withErrorHandler(async (req: Request) => {
       message: "The body must be `{ ids: string[] }`.",
     });
   }
-  const marked = await service().markUnread({
-    userId: auth.userId,
-    ids: parsed.data.ids,
-  });
-  return respondAction("Notices marked unread.", { marked });
+  return parsed.data.ids;
+}
+
+/**
+ * "Done": the named notices of the signed-in person are filed away. An alert
+ * still open is refused, and the whole request with it: it stays until it is
+ * fixed.
+ *
+ * @experimental
+ */
+export const markNoticesDone = withErrorHandler(async (req: Request) => {
+  const auth = await signedInPerson(req, "have notices");
+  const ids = await markIdsOf(req);
+  const marked = await service().markDone({ userId: auth.userId, ids });
+  return respondAction("Notices marked done.", { marked });
+});
+
+/**
+ * "Move back to Inbox": the named Done notices of the signed-in person go
+ * back to their tab.
+ *
+ * @experimental
+ */
+export const markNoticesUndone = withErrorHandler(async (req: Request) => {
+  const auth = await signedInPerson(req, "have notices");
+  const ids = await markIdsOf(req);
+  const marked = await service().markUndone({ userId: auth.userId, ids });
+  return respondAction("Notices moved back to the Inbox.", { marked });
 });

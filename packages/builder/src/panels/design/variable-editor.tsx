@@ -29,10 +29,16 @@ import { Button, ColorPicker, Input } from "@nextlyhq/ui";
 import { Undo2 } from "lucide-react";
 import * as React from "react";
 
+import { FLUID_WORDS } from "../../editor-words";
 import { useCssNames } from "../../inspector/css-names-context";
 import { colourHexOf } from "../../styles/style-colour";
 
-import { FluidButton, type FluidHook } from "./fluid-popover";
+import {
+  ColourContrastTable,
+  contrastPartnersOf,
+} from "./colour-contrast-table";
+import { ColourLargeSwatch, useLightDraft } from "./colour-large-swatch";
+import type { FluidHook } from "./fluid-popover";
 import { useRecentColours } from "./recent-colours";
 import { siteTextUseWords } from "./site-text-rows";
 import {
@@ -42,6 +48,7 @@ import {
   setFluidRange,
   setFluidSize,
   relabelToken,
+  typeScaleProperty,
   variableLabelIssue,
   writeTokenValue,
   type TokenValueWrite,
@@ -49,7 +56,6 @@ import {
 } from "./tokens-studio";
 import {
   CodeName,
-  ColourContrast,
   ModeIcon,
   UsageLine,
   VariableDescription,
@@ -69,6 +75,7 @@ import {
   LineHeightHint,
   LineHeightInput,
   SizeInput,
+  SizeModes,
   useDraft,
   unwritableValue,
   valueFieldFor,
@@ -141,6 +148,8 @@ export function VariableEditor({
     tokens,
     onChange
   );
+  // The light value under way, which the large swatch paints as typed.
+  const { lightDraft, preview } = useLightDraft(row.at, token, previewValue);
 
   const commitName = (value: string): void => {
     if (readOnly || value.trim() === entry.label) {
@@ -171,20 +180,30 @@ export function VariableEditor({
         <label className="nx-vars-editor__label" htmlFor={`${id}-name`}>
           Name
         </label>
-        <Input
-          id={`${id}-name`}
-          // No list of earlier entries over a name being typed.
-          autoComplete="off"
-          value={name}
-          onChange={event => setName(event.currentTarget.value)}
-          readOnly={readOnly}
-          aria-invalid={nameIssue === undefined ? undefined : true}
-          aria-describedby={nameDescribedBy}
-          onBlur={event => commitName(event.currentTarget.value)}
-          onKeyDown={event => {
-            if (event.key === "Enter") commitName(event.currentTarget.value);
-          }}
-        />
+        <div className="nx-vars-editor__named">
+          {token?.kind === "color" ? (
+            // A colour leads with a large swatch of itself, for sight: the
+            // field beside it names the colour, and its values are below.
+            <ColourLargeSwatch
+              value={lightDraft ?? token.values.light}
+              tokens={tokens}
+            />
+          ) : null}
+          <Input
+            id={`${id}-name`}
+            // No list of earlier entries over a name being typed.
+            autoComplete="off"
+            value={name}
+            onChange={event => setName(event.currentTarget.value)}
+            readOnly={readOnly}
+            aria-invalid={nameIssue === undefined ? undefined : true}
+            aria-describedby={nameDescribedBy}
+            onBlur={event => commitName(event.currentTarget.value)}
+            onKeyDown={event => {
+              if (event.key === "Enter") commitName(event.currentTarget.value);
+            }}
+          />
+        </div>
         <CodeName
           id={`${id}-code`}
           property={codeNameOf(tokens, row.at, name, isNew)}
@@ -200,7 +219,7 @@ export function VariableEditor({
           readOnly={readOnly}
           onChange={onChange}
           write={writeValue}
-          preview={previewValue}
+          preview={preview}
           refused={refused}
         />
       )}
@@ -286,7 +305,10 @@ function EditorDetails({
         />
       )}
       {token?.kind === "color" ? (
-        <ColourContrast token={token} tokens={tokens} suppliedOf={suppliedOf} />
+        <ColourContrastTable
+          colour={token.values}
+          partners={contrastPartnersOf(token, tokens, suppliedOf)}
+        />
       ) : null}
     </>
   );
@@ -392,7 +414,7 @@ function useValueWrites(
  * stylesheet would not write it, a value that would load a file among them,
  * rather than at the save. The one judgement a write and a preview share.
  */
-function valueWritten(
+export function valueWritten(
   tokens: SiteTokenSet,
   at: number,
   mode: TokenMode,
@@ -535,7 +557,7 @@ function Values({
         onPreview={(mode, text) => preview(at, mode, text)}
         onClear={() => onChange(clearDarkValue(tokens, at))}
         refusedIn={mode => refusalAt(refused, at, mode)}
-        fluid={fluidHookOf({ token: held, tokens, at, onChange, readOnly })}
+        size={sizeHookOf({ token: held, tokens, at, onChange })}
       />
     </ShadowVariables.Provider>
   );
@@ -560,35 +582,10 @@ function Values({
   );
 }
 
-/** "Fluid…" for a type size's size, where it can be changed. */
-function TypeSizeFluid({
-  size,
-  sizeAt,
-  tokens,
-  onChange,
-  readOnly,
-}: {
-  size: SiteToken;
-  sizeAt: number;
-  tokens: SiteTokenSet;
-  onChange: (tokens: SiteTokenSet) => void;
-  readOnly: boolean;
-}): React.JSX.Element | null {
-  const hook = fluidHookOf({
-    token: size,
-    tokens,
-    at: sizeAt,
-    onChange,
-    readOnly,
-  });
-  return hook === undefined ? null : <FluidButton hook={hook} />;
-}
-
 /**
- * A type size and its line height, laid out as one pair so the editor stays
- * short: the two Light values side by side, then either one "Same as light"
- * line with one action for both, or the two Dark values side by side with one
- * action to drop both.
+ * A type size and its line height: the size, Fixed or Fluid, then its line
+ * height. A dark value kept from before sizes stopped offering one shows
+ * under them, the two side by side, with one action to drop both.
  */
 function TypePair({
   size,
@@ -619,8 +616,96 @@ function TypePair({
     { name: "Size", at: sizeAt, token: size },
     { name: "Line height", at: lineAt, token: line },
   ];
+  const sizeHook = sizeHookOf({ token: size, tokens, at: sizeAt, onChange });
+  const sizeField = {
+    label: "Size, light",
+    value: size.values.light,
+    readOnly,
+    refusedBy: refusalAt(refused, sizeAt, "light"),
+    onCommit: (value: string) => write(sizeAt, "light", value),
+    onPreview: (text: string | null) => preview(sizeAt, "light", text),
+    css: variableCss(tokens, size, size.values.light),
+  };
   return (
     <div className="nx-vars-editor__field">
+      {/* The size, Fixed or Fluid; "Light" only while a dark value is there
+          to tell it from. A size kept as a plain number has no unit to
+          grow in, so it is the number alone. */}
+      {sizeHook === undefined ? (
+        <SizeInput {...sizeField} />
+      ) : (
+        <SizeModes
+          {...sizeField}
+          heading={hasDark ? "Light" : FLUID_WORDS.size}
+          fluid={sizeHook}
+        />
+      )}
+      <div className="nx-vars-editor__field">
+        <span className="nx-vars-editor__label" aria-hidden="true">
+          Line height
+        </span>
+        <LineHeightInput
+          label="Line height, light"
+          value={line.values.light}
+          readOnly={readOnly}
+          refusedBy={refusalAt(refused, lineAt, "light")}
+          onCommit={value => write(lineAt, "light", value)}
+          onPreview={text => preview(lineAt, "light", text)}
+        />
+      </div>
+      <LineHeightHint
+        value={line.values.light}
+        mode="light"
+        readOnly={readOnly}
+        onCommit={value => write(lineAt, "light", value)}
+      />
+      {hasDark ? (
+        <TypePairDark
+          halves={halves}
+          line={line}
+          sizeAt={sizeAt}
+          lineAt={lineAt}
+          tokens={tokens}
+          readOnly={readOnly}
+          onChange={onChange}
+          write={write}
+          preview={preview}
+          refused={refused}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * A type size's dark values, kept from before sizes stopped offering one:
+ * both halves side by side, each able to follow light again.
+ */
+function TypePairDark({
+  halves,
+  line,
+  sizeAt,
+  lineAt,
+  tokens,
+  readOnly,
+  onChange,
+  write,
+  preview,
+  refused,
+}: {
+  halves: readonly { name: string; at: number; token: SiteToken }[];
+  line: SiteToken;
+  sizeAt: number;
+  lineAt: number;
+  tokens: SiteTokenSet;
+  readOnly: boolean;
+  onChange: (tokens: SiteTokenSet) => void;
+  write: ValueWrite;
+  preview: ValuePreview;
+  refused: Refused;
+}): React.JSX.Element {
+  return (
+    <>
       <div className="nx-vars-editor__pair">
         <span aria-hidden="true" />
         {halves.map(half => (
@@ -633,76 +718,41 @@ function TypePair({
           </span>
         ))}
         <span className="nx-vars-editor__label" aria-hidden="true">
-          Light
+          Dark
         </span>
         {halves.map(half => (
-          <HalfInput
-            key={half.name}
-            half={half.name}
-            label={`${half.name}, light`}
-            value={half.token.values.light}
-            readOnly={readOnly}
-            refusedBy={refusalAt(refused, half.at, "light")}
-            onCommit={value => write(half.at, "light", value)}
-            onPreview={text => preview(half.at, "light", text)}
-            css={variableCss(tokens, half.token, half.token.values.light)}
-          />
+          <div key={half.name} className="nx-vars-editor__cell">
+            <HalfInput
+              half={half.name}
+              label={`${half.name}, dark`}
+              value={half.token.values.dark ?? ""}
+              placeholder={half.token.values.light}
+              css={variableCss(
+                tokens,
+                half.token,
+                half.token.values.dark ?? half.token.values.light
+              )}
+              readOnly={readOnly}
+              refusedBy={refusalAt(refused, half.at, "dark")}
+              onCommit={value => write(half.at, "dark", value)}
+              onPreview={text => preview(half.at, "dark", text)}
+            />
+            {/* Each half returns to following light on its own; the
+                action for both is below. */}
+            {readOnly || half.token.values.dark === undefined ? null : (
+              <button
+                type="button"
+                className="nx-vars__icon-button nx-vars-editor__cell-action"
+                aria-label={`Use light ${half.name.toLowerCase()}`}
+                title={`Use light ${half.name.toLowerCase()}`}
+                onClick={() => onChange(clearDarkValue(tokens, half.at))}
+              >
+                <Undo2 aria-hidden="true" size={14} />
+              </button>
+            )}
+          </div>
         ))}
-        {hasDark ? (
-          <>
-            <span className="nx-vars-editor__label" aria-hidden="true">
-              Dark
-            </span>
-            {halves.map(half => (
-              <div key={half.name} className="nx-vars-editor__cell">
-                <HalfInput
-                  half={half.name}
-                  label={`${half.name}, dark`}
-                  value={half.token.values.dark ?? ""}
-                  placeholder={half.token.values.light}
-                  css={variableCss(
-                    tokens,
-                    half.token,
-                    half.token.values.dark ?? half.token.values.light
-                  )}
-                  readOnly={readOnly}
-                  refusedBy={refusalAt(refused, half.at, "dark")}
-                  onCommit={value => write(half.at, "dark", value)}
-                  onPreview={text => preview(half.at, "dark", text)}
-                />
-                {/* Each half returns to following light on its own; the
-                    action for both is below. */}
-                {readOnly || half.token.values.dark === undefined ? null : (
-                  <button
-                    type="button"
-                    className="nx-vars__icon-button nx-vars-editor__cell-action"
-                    aria-label={`Use light ${half.name.toLowerCase()}`}
-                    title={`Use light ${half.name.toLowerCase()}`}
-                    onClick={() => onChange(clearDarkValue(tokens, half.at))}
-                  >
-                    <Undo2 aria-hidden="true" size={14} />
-                  </button>
-                )}
-              </div>
-            ))}
-          </>
-        ) : null}
       </div>
-      <LineHeightHint
-        value={line.values.light}
-        mode="light"
-        readOnly={readOnly}
-        onCommit={value => write(lineAt, "light", value)}
-      />
-      {/* "Fluid…" for the size: a type size is where a fluid size is most
-          wanted. */}
-      <TypeSizeFluid
-        size={size}
-        sizeAt={sizeAt}
-        tokens={tokens}
-        onChange={onChange}
-        readOnly={readOnly}
-      />
       {line.values.dark === undefined ? null : (
         <LineHeightHint
           value={line.values.dark}
@@ -711,23 +761,21 @@ function TypePair({
           onCommit={value => write(lineAt, "dark", value)}
         />
       )}
-      {hasDark ? (
-        readOnly ||
-        halves.some(half => half.token.values.dark === undefined) ? null : (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="nx-vars-editor__button nx-vars-editor__inline-action"
-            onClick={() =>
-              onChange(clearDarkValue(clearDarkValue(tokens, sizeAt), lineAt))
-            }
-          >
-            Remove dark value
-          </Button>
-        )
-      ) : null}
-    </div>
+      {readOnly ||
+      halves.some(half => half.token.values.dark === undefined) ? null : (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="nx-vars-editor__button nx-vars-editor__inline-action"
+          onClick={() =>
+            onChange(clearDarkValue(clearDarkValue(tokens, sizeAt), lineAt))
+          }
+        >
+          Remove dark value
+        </Button>
+      )}
+    </>
   );
 }
 
@@ -758,24 +806,24 @@ function HalfInput({
 }
 
 /**
- * "Fluid…" for a size that can be changed: what it needs to read the
- * value's sizes and to store a size made fluid from two. Nothing for any
- * other kind, or where the variables are read-only.
+ * What a size's Fixed / Fluid switch needs: the sizes it was made from, the
+ * site's fluid range, and the writes that make it fluid or change the range.
+ * Nothing for any other kind, or for a line height kept as a length, which
+ * is a line height all the same.
  */
-function fluidHookOf({
+function sizeHookOf({
   token,
   tokens,
   at,
   onChange,
-  readOnly,
 }: {
   token: SiteToken;
   tokens: SiteTokenSet;
   at: number;
   onChange: (tokens: SiteTokenSet) => void;
-  readOnly: boolean;
 }): FluidHook | undefined {
-  if (readOnly || token.kind !== "dimension") return undefined;
+  if (token.kind !== "dimension") return undefined;
+  if (typeScaleProperty(token) === "line-height") return undefined;
   const range = fluidRangeOf(tokens);
   return {
     sizes: token.fluid,
@@ -798,7 +846,7 @@ function ModeValues({
   onPreview,
   onClear,
   refusedIn,
-  fluid,
+  size,
 }: {
   token: SiteToken;
   /** The CSS a value of this variable writes. */
@@ -810,23 +858,34 @@ function ModeValues({
   onClear: () => void;
   /** The reason's element while a mode's field holds a refused value. */
   refusedIn: (mode: TokenMode) => string | undefined;
-  /** "Fluid…" on a size's light value, where it can be changed. */
-  fluid: FluidHook | undefined;
+  /** A size's Fixed / Fluid switch, for a size. */
+  size: FluidHook | undefined;
 }): React.JSX.Element {
   const Field = fieldFor(token);
+  // "Light" is drawn only where "Dark" can be beside it: a kind that offers
+  // a dark value, or one that still holds one.
+  const modesShown =
+    DARK_KINDS.has(token.kind) || token.values.dark !== undefined;
+  const light = {
+    label: "Light",
+    value: token.values.light,
+    readOnly,
+    refusedBy: refusedIn("light"),
+    onCommit: (value: string) => onCommit("light", value),
+    onPreview: (text: string | null) => onPreview("light", text),
+    css: cssOf(token.values.light),
+  };
   return (
     <>
-      <Field
-        label="Light"
-        value={token.values.light}
-        readOnly={readOnly}
-        refusedBy={refusedIn("light")}
-        onCommit={value => onCommit("light", value)}
-        onPreview={text => onPreview("light", text)}
-        css={cssOf(token.values.light)}
-        mode="light"
-      />
-      {fluid === undefined ? null : <FluidButton hook={fluid} />}
+      {size === undefined ? (
+        <Field {...light} mode="light" labelHidden={!modesShown} />
+      ) : (
+        <SizeModes
+          {...light}
+          heading={modesShown ? "Light" : FLUID_WORDS.size}
+          fluid={size}
+        />
+      )}
       <DarkValue
         token={token}
         cssOf={cssOf}

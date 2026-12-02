@@ -132,6 +132,16 @@ describe("the regions of a set's own screen", () => {
     ]);
   });
 
+  it("says each card is not the site's own where the set is not the site default", () => {
+    // In place, a card's set says whose header is edited: "the site header"
+    // only for the site default's.
+    const { result } = renderHook(() => useHarness({ id: "main" }));
+    expect(result.current.regions?.cards.map(card => card.isDefault)).toEqual([
+      false,
+      false,
+    ]);
+  });
+
   it("reads the chosen component's definitions, not every component's", () => {
     renderHook(() => useHarness({ id: "main" }));
     const asked = routeReads

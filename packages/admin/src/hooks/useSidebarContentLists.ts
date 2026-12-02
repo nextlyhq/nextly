@@ -9,27 +9,21 @@
  *
  * @module hooks/useSidebarContentLists
  */
-import { useInfiniteQuery } from "@tanstack/react-query";
-import { useEffect, useMemo } from "react";
-
 import { useBranding } from "@admin/context/providers/BrandingProvider";
 import {
-  NAV_COLLECTIONS_PARAMS,
-  useCollections,
-  useEveryNavCollection,
-} from "@admin/hooks/queries/useCollections";
+  useContentMenuCollections,
+  useContentMenuSingles,
+} from "@admin/hooks/queries/useContentMenu";
 import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
 import { useSidebarPins } from "@admin/hooks/useSidebarPins";
 import {
   getSidebarCollectionsForLanding,
   getSidebarSinglesForLanding,
 } from "@admin/lib/sidebar-landing";
-import { singleApi } from "@admin/services/singleApi";
-import type { ApiCollection, ApiSingle } from "@admin/types/entities";
+import type { ApiCollection } from "@admin/types/entities";
 
 const PINNED_COLLECTIONS_STORAGE_KEY = "nextly:sidebar:pinned-collections";
 const PINNED_SINGLES_STORAGE_KEY = "nextly:sidebar:pinned-singles";
-const SIDEBAR_PAGE_SIZE = 100;
 
 /**
  * The collections the reader pinned to the top of the sidebar's Collections
@@ -45,15 +39,16 @@ export function useSidebarCollectionPins(): ReturnType<typeof useSidebarPins> {
 export function useSidebarCollectionList() {
   const { capabilities } = useCurrentUserPermissions();
   const branding = useBranding();
-  const query = useCollections(NAV_COLLECTIONS_PARAMS, {
-    staleTime: 5 * 60 * 1000,
-  });
+  // The reader's content types, whole, from the one read every listing place
+  // shares, so the panel never lists a type the Content page or the palette
+  // leaves out.
+  const query = useContentMenuCollections();
   const pins = useSidebarCollectionPins();
 
   // The filter and sort the Content overview's tables read too, so the
   // panel and the overview list the same collections in the same order.
   const items: ApiCollection[] = getSidebarCollectionsForLanding(
-    query.data?.items ?? [],
+    query.data ?? [],
     { branding, capabilities, pinnedCollections: pins.pinned }
   );
 
@@ -61,24 +56,25 @@ export function useSidebarCollectionList() {
     items,
     data: query.data,
     isLoading: query.isLoading,
-    // The sidebar reads one page of collections; a search can only say
-    // nothing matched when that page is all there is.
-    isComplete: !query.isLoading && query.data?.meta?.hasNext !== true,
+    // The read answers every collection at once, so once it has arrived a
+    // search that matched nothing may say so.
+    isComplete: query.data !== undefined,
     error: query.error,
+    retry: () => void query.refetch(),
     isPinned: pins.isPinned,
     togglePin: pins.togglePin,
   };
 }
 
 /**
- * Every collection the Content panel lists, past the one page the panel reads:
- * for the Content overview, which lists them all. The same filter and order as
- * the panel's list, over every page of the navigation's collections.
+ * Every collection the Content panel lists: for the Content overview and the
+ * palette, which list them all. The same read, filter and order as the
+ * panel's list.
  */
 export function useEveryListedCollection() {
   const { capabilities } = useCurrentUserPermissions();
   const branding = useBranding();
-  const query = useEveryNavCollection();
+  const query = useContentMenuCollections();
   const pins = useSidebarCollectionPins();
   return {
     items: getSidebarCollectionsForLanding(query.data ?? [], {
@@ -86,7 +82,7 @@ export function useEveryListedCollection() {
       capabilities,
       pinnedCollections: pins.pinned,
     }),
-    // One read of every page: once it settles the list is whole.
+    // One read of every collection: once it settles the list is whole.
     isLoading: query.isLoading,
     error: query.error,
     retry: () => void query.refetch(),
@@ -98,94 +94,37 @@ export function useSidebarSingleList({
   enabled = true,
 }: {
   /**
-   * Whether to walk the pages at all. A reader that only needs Singles once a
-   * search asks for them leaves this off until then, so opening Collections
-   * doesn't page through every Single.
+   * Whether to ask for them at all. A reader that only needs Singles once a
+   * search asks for them leaves this off until then; an answer another reader
+   * already asked for is still read from the cache.
    */
   enabled?: boolean;
 } = {}) {
-  // Walk the paginated singles endpoint until `meta.hasNext` is false so the
-  // sidebar can render every single regardless of count.
-  const {
-    data: singlesPages,
-    isLoading,
-    hasNextPage,
-    isFetchingNextPage,
-    isFetchNextPageError,
-    fetchNextPage,
-    error,
-    refetch,
-  } = useInfiniteQuery({
-    queryKey: [
-      "singles",
-      "sidebar-all",
-      { pageSize: SIDEBAR_PAGE_SIZE },
-    ] as const,
-    queryFn: ({ pageParam }) =>
-      singleApi.fetchSingles({
-        pagination: { page: pageParam, pageSize: SIDEBAR_PAGE_SIZE },
-        sorting: [],
-        filters: {},
-      }),
-    initialPageParam: 0,
-    getNextPageParam: (lastPage, allPages) =>
-      lastPage.meta.hasNext ? allPages.length : undefined,
-    enabled,
-  });
-
-  // Guard against a persistent-error retry loop: when `fetchNextPage` fails,
-  // React Query exhausts its retry policy and flips `isFetchingNextPage` back
-  // to false, but `hasNextPage` stays true (it's computed from the last
-  // successful page). Without the `isFetchNextPageError` check the effect
-  // would immediately re-fire and hammer the endpoint forever.
-  useEffect(() => {
-    if (
-      enabled &&
-      hasNextPage &&
-      !isFetchingNextPage &&
-      !isFetchNextPageError
-    ) {
-      // Joins a request already on its way rather than restarting it: the
-      // Content panel and the Singles list each read this list, and both
-      // effects can ask for the same next page in one commit.
-      void fetchNextPage({ cancelRefetch: false });
-    }
-  }, [
-    enabled,
-    hasNextPage,
-    isFetchingNextPage,
-    isFetchNextPageError,
-    fetchNextPage,
-  ]);
-
-  const allSingles: ApiSingle[] = useMemo(
-    () => singlesPages?.pages.flatMap(p => p.items) ?? [],
-    [singlesPages?.pages]
-  );
+  // The reader's Singles, whole, from the same read as the collections.
+  const query = useContentMenuSingles({ enabled });
 
   const { capabilities } = useCurrentUserPermissions();
   const pins = useSidebarPins({ storageKey: PINNED_SINGLES_STORAGE_KEY });
 
   // The filter and sort the Content overview's Singles table reads too.
-  const items = getSidebarSinglesForLanding(allSingles, {
+  const items = getSidebarSinglesForLanding(query.data ?? [], {
     capabilities,
     pinnedSingles: pins.pinned,
   });
 
   return {
     items,
-    isLoading,
-    // Whether every page has arrived. The list draws from the first page on,
-    // but a search that matched nothing may only say so once this is true: the
-    // match may be on a page still on its way, or on one that failed.
-    isComplete: enabled && !isLoading && !hasNextPage,
-    // Whether every page is in this tab's cache, asked for by this reader or
+    isLoading: query.isLoading,
+    // Whether the whole list has arrived: a search that matched nothing may
+    // only say so once it has.
+    isComplete: enabled && query.data !== undefined,
+    // Whether the list is in this tab's cache, asked for by this reader or
     // another: what the device remembers of the list waits for this.
-    hasArrived: singlesPages !== undefined && !hasNextPage,
-    // A page that could not be read, the first or a later one: until it is,
-    // the list is not whole, and a reader must not take it as everything.
-    error,
-    retry: () => void refetch(),
+    hasArrived: query.data !== undefined,
+    // A read that failed: until it is retried, the list is not whole, and a
+    // reader must not take it as everything.
+    error: query.error,
+    retry: () => void query.refetch(),
     isPinned: pins.isPinned,
     togglePin: pins.togglePin,
   };

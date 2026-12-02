@@ -1032,6 +1032,15 @@ export { pluginCacheTag } from "nextly";
 export { nextlyTags } from "nextly";
 
 /**
+ * @experimental One entry's own cache tag, `nextly:{collection}:id:{id}`,
+ * without its collection's: what a write to that entry expires. For a plugin
+ * naming the tag of one record a cached read is built from, such as a form a
+ * page draws, so the record's write refreshes only what read it. Intended to
+ * be stable with the form provider contract.
+ */
+export { entryIdTag } from "nextly";
+
+/**
  * @experimental How the content routes read a later page of a paginated list
  * (`news/page/2`): `listPageOf` splits a path into the address it is a page
  * of and the page's segment, and `listPageNumber` reads the one spelling of

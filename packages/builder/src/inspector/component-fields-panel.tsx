@@ -45,6 +45,7 @@ import {
   Image as ImageIcon,
   Link2,
   List,
+  Palette,
   SquareDashed,
   Trash2,
   Type,
@@ -54,7 +55,13 @@ import * as React from "react";
 
 import { ChromeTooltip } from "../chrome-tooltip";
 import type { EditorState } from "../editor-state";
-import { PROPERTY_WORDS, propertyCount } from "../glossary/words";
+import {
+  letEachPageChange,
+  MESSAGE_WORDS,
+  PROPERTY_WORDS,
+  propertyCount,
+  STYLE_PROPERTY_WORDS,
+} from "../glossary/words";
 import {
   editedComponent,
   EXPOSURE_TYPE_LABEL,
@@ -62,6 +69,7 @@ import {
   exposedSlotIds,
   exposeOffer,
   exposeProp,
+  exposeStyle,
   exposeVisibility,
   fieldSource,
   idsIn,
@@ -71,6 +79,7 @@ import {
   renameField,
   reservedIds,
   slotSource,
+  styleExposure,
   visibilityExposure,
   applyFieldEdit,
   type ComponentFieldsHost,
@@ -214,6 +223,7 @@ const TYPE_ICON: Readonly<Record<ExposedProperty["type"], LucideIcon>> = {
   link: Link2,
   visibility: Eye,
   select: List,
+  style: Palette,
 };
 
 /**
@@ -484,6 +494,76 @@ export function VisibilityExposeControl({
           </p>
         )}
       </div>
+    </div>
+  );
+}
+
+/**
+ * Under a block's style tiles while a component is edited: its Style row,
+ * with the same icon, letting each page choose the block's block style among
+ * its type's. The style the block wears now is the component's own, which a
+ * page shows until it or its variant chooses another.
+ */
+export function StyleExposeControl({
+  binding,
+  nodeId,
+}: {
+  binding: ComponentFieldsBinding;
+  nodeId: string;
+}): React.JSX.Element {
+  const { context, requestRemoval } = binding;
+  const field = styleExposure(context.component, nodeId);
+  const [problem, setProblem] = useEditProblem();
+  const reasonId = React.useId();
+  const name = STYLE_PROPERTY_WORDS.style;
+
+  const press = () => {
+    if (field !== undefined) {
+      requestRemoval({ kind: "field", id: field.id, label: field.label });
+      return;
+    }
+    const outcome = exposeStyle(context, nodeId, name);
+    setProblem(outcome.applied ? undefined : outcome.reason);
+  };
+
+  return (
+    <div
+      className="nx-expose"
+      data-exposed={field === undefined ? undefined : ""}
+      data-expose-style=""
+      aria-describedby={problem === undefined ? undefined : reasonId}
+    >
+      <p className="nx-expose__shown">
+        <span className="nx-expose__shown-label">{name}</span>
+        <span className="nx-expose__shown-value">
+          {field === undefined
+            ? STYLE_PROPERTY_WORDS.sameOnEveryPage
+            : STYLE_PROPERTY_WORDS.eachUseChooses}
+        </span>
+      </p>
+      <ExposeToggle
+        label={letEachPageChange(name)}
+        pressed={field !== undefined}
+        held={undefined}
+        title={
+          field === undefined
+            ? STYLE_PROPERTY_WORDS.turnOnTip
+            : STYLE_PROPERTY_WORDS.turnOffTip
+        }
+        onPress={press}
+      />
+      {field === undefined ? null : (
+        <ExposedFieldName
+          binding={binding}
+          field={field}
+          label={`Name pages see for ${name}`}
+        />
+      )}
+      {problem === undefined ? null : (
+        <p id={reasonId} className="nx-expose__reason" role="alert">
+          {problem}
+        </p>
+      )}
     </div>
   );
 }
@@ -778,8 +858,8 @@ function ExposedSlotRow({
       <span
         className="nx-component-field__type"
         role="img"
-        aria-label="Blocks each use adds"
-        title="Blocks each use adds"
+        aria-label={MESSAGE_WORDS.slotWhereEachPageAdds}
+        title={MESSAGE_WORDS.slotWhereEachPageAdds}
       >
         <SquareDashed size={15} aria-hidden="true" />
       </span>

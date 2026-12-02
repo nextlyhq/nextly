@@ -23,6 +23,8 @@ import { withSchemaChangeExcluded } from "../../domains/schema/services/schema-c
 import { NextlyError } from "../../errors";
 import type { UserExtSchemaService } from "../../services/users/user-ext-schema-service";
 import type { UserFieldDefinitionService } from "../../services/users/user-field-definition-service";
+import { isBuilderRoute } from "../../shared/builder-access";
+import { refuseSchemaChangeInProduction } from "../../shared/builder-refusal";
 import { consoleLogger } from "../../shared/types";
 import {
   getAdapterFromDI,
@@ -89,12 +91,9 @@ function withUserFieldChangeExcluded<T>(
       // console.
       logger: getLoggerFromDI() ?? consoleLogger,
       label,
-      // May create the lock table only in development, as a collection save may. In production
-      // the application's role can hold data rights and no DDL rights, so the save never creates
-      // the lock table: it takes the lock wherever that table exists, and runs its best-effort
-      // `user_ext` DDL (a statement the role may not run is skipped, as before) under it. On a
-      // database that has not run `nextly migrate` since the lock table was added, the table is
-      // absent and that DDL runs unlocked, the residual `withMigrationExcluded` documents.
+      // May create the lock table only in development, as a collection save may. Elsewhere the
+      // save never creates it: it takes the lock wherever that table exists. Production never
+      // reaches here: `dispatchUserFields` refuses a user field's change there before it starts.
       issuesDdl: process.env.NODE_ENV === "development",
     },
     async () => {
@@ -267,9 +266,10 @@ const USER_FIELDS_METHODS: Record<string, MethodHandler<UserFieldsServices>> = {
  * services from DI. The config is required (the listFields fallback
  * path still needs it to look up `users.fields`), but the field
  * definition service may be absent if the app is running without the
- * user-extension feature enabled.
+ * user-extension feature enabled. Async, so every refusal reaches the
+ * caller as a rejected promise, never as a throw.
  */
-export function dispatchUserFields(
+export async function dispatchUserFields(
   method: string,
   params: Params,
   body: unknown
@@ -290,5 +290,12 @@ export function dispatchUserFields(
 
   const handler = USER_FIELDS_METHODS[method];
   if (!handler) throw new Error(`Unknown method: ${method}`);
-  return handler.execute(services, params, body);
+  // A user field's definition is schema, which reaches production only through migrations: a
+  // write is refused there before any row or `user_ext` column changes, as the builder's own
+  // changes are, whoever calls. The REST handler refuses these first, `showBuilder: false`
+  // included; this keeps any other caller of the dispatcher to the production rule.
+  if (isBuilderRoute("userFields", method)) {
+    refuseSchemaChangeInProduction(`userFields.${method}`);
+  }
+  return await handler.execute(services, params, body);
 }

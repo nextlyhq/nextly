@@ -1102,3 +1102,86 @@ describe("an Entry content block's row", () => {
     expect(row?.querySelector(".nx-layer-row__tag")).toBeNull();
   });
 });
+
+describe("a Menu's row in Layers", () => {
+  /** A link to a page, as a Menu stores it. */
+  const link = (id: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    label: "",
+    entryCollection: "pages",
+    entryId: id,
+    ...extra,
+  });
+
+  function menuDocument(links: unknown[], name?: string): BlockDocument {
+    return {
+      formatVersion: 1,
+      kind: "page",
+      nodes: [
+        node("nav", "core/menu", {
+          props: { links },
+          ...(name === undefined ? {} : { name }),
+        }),
+      ],
+    } as BlockDocument;
+  }
+
+  function registerMenu() {
+    register();
+    if (hasBlock("core/menu")) return;
+    registerBlocks(
+      [{ ...base, name: "core/menu", editor: { label: "Menu", icon: "link" } }] as never,
+      { source: "layers-panel-test-menu" }
+    );
+  }
+
+  const label = (id: string) =>
+    window.document.querySelector(`[data-nx-layer="${id}"]`)?.textContent;
+
+  it("is one row, \"Menu · 5 links\", whatever its links hold", () => {
+    registerMenu();
+    render(
+      <Host
+        document={menuDocument([
+          link("home"),
+          link("about"),
+          // A link with sub-links is still one link of the menu's row, and
+          // its sub-links are no rows of their own.
+          link("services", {
+            children: [link("repairs"), link("parts")],
+          }),
+          link("blog"),
+          { id: "contact", label: "Contact", href: "/contact" },
+        ])}
+      />
+    );
+    expect(screen.getAllByRole("treeitem")).toHaveLength(1);
+    expect(label("nav")).toBe("Menu · 5 links");
+    // Nothing to open under it: the links are the menu's, not blocks.
+    expect(
+      screen.getByRole("treeitem").getAttribute("aria-expanded")
+    ).toBeNull();
+  });
+
+  it("counts one link as one, and says a menu with none has none", () => {
+    registerMenu();
+    const { unmount } = render(<Host document={menuDocument([link("home")])} />);
+    expect(label("nav")).toBe("Menu · 1 link");
+    unmount();
+    render(<Host document={menuDocument([])} />);
+    expect(label("nav")).toBe("Menu · No links");
+  });
+
+  it("keeps a name the author gave it, with its count after", () => {
+    registerMenu();
+    render(
+      <Host document={menuDocument([link("home"), link("about")], "Main nav")} />
+    );
+    expect(label("nav")).toBe("Main nav · 2 links");
+    // Cut where the count starts, so a narrow row keeps the count in view.
+    expect(
+      window.document.querySelector('[data-nx-layer="nav"] .nx-layer-row__label-end')
+        ?.textContent
+    ).toBe(" · 2 links");
+  });
+});

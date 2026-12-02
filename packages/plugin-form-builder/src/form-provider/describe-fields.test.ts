@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 
+import { FILES_PER_FIELD } from "../handlers/visitor-upload";
 import { BUILT_IN_FORM_FIELD_TYPES, type AnyFormField } from "../types";
 
 import { describeField, FIELD_KINDS } from "./describe-fields";
@@ -82,8 +83,9 @@ describe("the plugin's field types, described", () => {
     // value, compiled as `^(?:pattern)$` with the `v` flag, so the stated
     // pattern must accept the same answers.
     const browserAccepts = (pattern: string, answer: string): boolean => {
-      const stated = describeField(field("text", { validation: { pattern } }))
-        ?.pattern;
+      const stated = describeField(
+        field("text", { validation: { pattern } })
+      )?.pattern;
       if (stated === undefined) return true;
       return new RegExp(`^(?:${stated})$`, "v").test(answer);
     };
@@ -169,5 +171,156 @@ describe("the plugin's field types, described", () => {
 
   it("describes no type another plugin added, which no plain control draws", () => {
     expect(describeField(field("signature"))).toBeUndefined();
+  });
+});
+
+describe("a file field's limits, described", () => {
+  const UPLOADS = {
+    maxFileSize: 10 * 1024 * 1024,
+    allowedMimeTypes: ["application/pdf"],
+  };
+
+  it("states the largest file it takes: its own limit, never above the plugin's", () => {
+    expect(
+      describeField(field("file", { maxFileSize: 2048 }), UPLOADS)?.maxSize
+    ).toBe(2048);
+    expect(
+      describeField(field("file", { maxFileSize: 50 * 1024 * 1024 }), UPLOADS)
+        ?.maxSize
+    ).toBe(UPLOADS.maxFileSize);
+    expect(describeField(field("file"), UPLOADS)?.maxSize).toBe(
+      UPLOADS.maxFileSize
+    );
+  });
+
+  it("takes several files only where the field takes several", () => {
+    expect(
+      describeField(field("file", { multiple: true }), UPLOADS)?.maxFiles
+    ).toBe(FILES_PER_FIELD);
+    expect(describeField(field("file"), UPLOADS)).not.toHaveProperty(
+      "maxFiles"
+    );
+  });
+
+  it("states no file limits for any other field", () => {
+    const text = describeField(field("text"), UPLOADS);
+    expect(text).not.toHaveProperty("maxSize");
+    expect(text).not.toHaveProperty("maxFiles");
+  });
+});
+
+describe("a field's default, and a dropdown's empty choice, described", () => {
+  const OPTIONS = [
+    { value: "north", label: "North" },
+    { value: "south", label: "South" },
+  ];
+
+  it("carries a choice field's default option as the author set it", () => {
+    expect(
+      describeField(
+        field("select", { options: OPTIONS, defaultValue: "south" })
+      )?.defaultValue
+    ).toBe("south");
+    expect(
+      describeField(field("radio", { options: OPTIONS, defaultValue: "north" }))
+        ?.defaultValue
+    ).toBe("north");
+    expect(
+      describeField(
+        field("select", {
+          options: OPTIONS,
+          allowMultiple: true,
+          defaultValue: ["north", "south"],
+        })
+      )?.defaultValue
+    ).toEqual(["north", "south"]);
+  });
+
+  it("carries every other field's default too, as the control takes it", () => {
+    expect(
+      describeField(field("text", { defaultValue: "Springfield" }))
+        ?.defaultValue
+    ).toBe("Springfield");
+    expect(
+      describeField(field("number", { defaultValue: 3 }))?.defaultValue
+    ).toBe("3");
+    expect(
+      describeField(field("checkbox", { defaultValue: true }))?.defaultValue
+    ).toBe(true);
+  });
+
+  it("carries no default for a consent box, a hidden field or a file", () => {
+    // Consent is given by the visitor, never ticked for them; a hidden
+    // field's value is read from the stored form when it is sent.
+    for (const type of ["consent", "hidden", "file"]) {
+      expect(
+        describeField(field(type, { defaultValue: true })),
+        type
+      ).not.toHaveProperty("defaultValue");
+    }
+  });
+
+  it("carries no default where none is set, or an empty one", () => {
+    expect(
+      describeField(field("select", { options: OPTIONS }))
+    ).not.toHaveProperty("defaultValue");
+    expect(
+      describeField(field("text", { defaultValue: "" }))
+    ).not.toHaveProperty("defaultValue");
+  });
+
+  it("carries a dropdown's placeholder, and says so only where it does not start empty", () => {
+    const placed = describeField(
+      field("select", { options: OPTIONS, placeholder: "Select a location" })
+    );
+    expect(placed?.placeholder).toBe("Select a location");
+    expect(placed).not.toHaveProperty("startEmpty");
+    expect(
+      describeField(field("select", { options: OPTIONS, startEmpty: false }))
+        ?.startEmpty
+    ).toBe(false);
+    // Only a single-choice dropdown has an empty first choice to leave out.
+    expect(
+      describeField(field("radio", { options: OPTIONS, startEmpty: false }))
+    ).not.toHaveProperty("startEmpty");
+  });
+});
+
+describe("a choice's description, described", () => {
+  const PLANS = [
+    {
+      value: "hourly",
+      label: "Pay by the hour",
+      description: "Billed in 15-minute steps",
+    },
+    { value: "fixed", label: "Fixed price", description: "" },
+  ];
+
+  it("carries a radio list's and a several-choice dropdown's descriptions", () => {
+    const expected = [
+      {
+        value: "hourly",
+        label: "Pay by the hour",
+        description: "Billed in 15-minute steps",
+      },
+      // An empty description is none.
+      { value: "fixed", label: "Fixed price" },
+    ];
+    expect(describeField(field("radio", { options: PLANS }))?.options).toEqual(
+      expected
+    );
+    expect(
+      describeField(field("select", { options: PLANS, allowMultiple: true }))
+        ?.options
+    ).toEqual(expected);
+  });
+
+  it("carries none for a one-choice dropdown, whose options show one line", () => {
+    expect(describeField(field("select", { options: PLANS }))?.options).toEqual(
+      [
+        { value: "hourly", label: "Pay by the hour" },
+        { value: "fixed", label: "Fixed price" },
+      ]
+    );
   });
 });

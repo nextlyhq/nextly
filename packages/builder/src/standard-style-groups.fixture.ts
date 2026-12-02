@@ -63,6 +63,9 @@ export const CORE_BLOCK_FAMILIES: Readonly<Record<string, StandardFamily>> = {
   "core/icon": "controls",
   "core/collection-loop": "containers",
   "core/entry-content": "containers",
+  // Links styled as text: no Layout group of its own, Text, Background and
+  // a box with Border and Shadow, as the text family has.
+  "core/menu": "text",
 };
 
 /** One group as a block shows it. */
@@ -96,14 +99,15 @@ const INSIDE_PARENT = [
   "order",
 ];
 const SIZE = ["width", "height", "minWidth", "maxWidth"];
-// Image fit and Focal point first, Aspect ratio after the sizes.
+// Image fit and Focal point first, Aspect ratio after the sizes and their
+// limits.
 const MEDIA_SIZE = [
   "objectFit",
   "objectPosition",
   ...SIZE,
-  "aspectRatio",
   "minHeight",
   "maxHeight",
+  "aspectRatio",
 ];
 const TEXT = [
   "fontFamily",
@@ -136,6 +140,55 @@ const colorBackground: ShownGroup = {
 };
 /** A fold icon's place, on the blocks that draw one (beside the family). */
 const icon: ShownGroup = { group: "Icon", rows: ["disclosurePosition"] };
+
+/**
+ * A Menu's parts, a group each, after its family's: their own Style values,
+ * a link's states among them.
+ */
+const MENU_GROUPS: readonly ShownGroup[] = [
+  { group: "Menu", rows: ["menuGap", "menuAlign"] },
+  {
+    group: "Links",
+    rows: [
+      "menuLinkColor",
+      "menuLinkBackground",
+      "menuLinkHoverColor",
+      "menuLinkHoverBackground",
+      "menuLinkFocusColor",
+      "menuLinkFocusBackground",
+      "menuLinkPressedColor",
+      "menuLinkPressedBackground",
+      "menuFocusRing",
+    ],
+  },
+  {
+    group: "Current link",
+    rows: ["menuCurrentColor", "menuCurrentBackground", "menuCurrentWeight"],
+  },
+  { group: "Current area", rows: ["menuAreaColor", "menuAreaBackground"] },
+  {
+    group: "Dropdown",
+    rows: [
+      "menuDropdownBackground",
+      "menuDropdownCorners",
+      "menuDropdownShadow",
+      "menuDropdownPadding",
+    ],
+  },
+  {
+    group: "☰ button",
+    rows: [
+      "menuButtonColor",
+      "menuButtonBackground",
+      "menuButtonCorners",
+      "menuButtonPadding",
+    ],
+  },
+  {
+    group: "Phone menu",
+    rows: ["menuPanelColor", "menuPanelBackground", "menuPanelPadding"],
+  },
+];
 
 /** The agreed groups of each family, in the panel's order. */
 const FAMILY_GROUPS: Readonly<Record<StandardFamily, readonly ShownGroup[]>> = {
@@ -184,6 +237,8 @@ const FAMILY_GROUPS: Readonly<Record<StandardFamily, readonly ShownGroup[]>> = {
     effects,
   ],
   // The line's words, and no corner radius or outline up front; no Shadow.
+  // Inside its parent's Width offers Fill and Fixed, Fill by default: a line
+  // has no content to fit (`divider-width.test.tsx` draws it).
   divider: [
     inside,
     spacing,
@@ -213,6 +268,7 @@ export function standardGroupsOf(block: string): readonly ShownGroup[] {
   if (block === "core/accordion" || block === "core/table-of-contents") {
     return [...groups, icon];
   }
+  if (block === "core/menu") return [...groups, ...MENU_GROUPS];
   return groups;
 }
 
@@ -228,38 +284,8 @@ export interface NotBuiltYet {
   readonly behindButtonUntilThen?: readonly string[];
 }
 
-/** Every core block, in registration order. */
-const ALL = Object.keys(CORE_BLOCK_FAMILIES);
-
-/** The blocks that have a group in the agreed table. */
-function blocksWith(group: string): string[] {
-  return ALL.filter(block =>
-    standardGroupsOf(block).some(each => each.group === group)
-  );
-}
-
-/** What isn't built yet, each in one place. */
-export const NOT_BUILT_YET: readonly NotBuiltYet[] = [
-  {
-    change: "Min height up front in Size on every block",
-    // A Section's Height presets already draw it.
-    blocks: blocksWith("Size").filter(block => block !== "core/section"),
-    group: "Size",
-    rows: ["minHeight"],
-  },
-  {
-    change: "Max height up front in Size on every block",
-    blocks: blocksWith("Size"),
-    group: "Size",
-    rows: ["maxHeight"],
-  },
-  {
-    change: "Letter case and Letter spacing up front in Text",
-    blocks: blocksWith("Text"),
-    group: "Text",
-    rows: ["letterSpacing", "textTransform"],
-  },
-];
+/** What isn't built yet, each in one place: everything agreed is built. */
+export const NOT_BUILT_YET: readonly NotBuiltYet[] = [];
 
 /** The groups one core block shows today: the agreed ones less what isn't built. */
 export function groupsToday(

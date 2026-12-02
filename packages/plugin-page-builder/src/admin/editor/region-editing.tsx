@@ -51,6 +51,8 @@ import {
   useBeforeDocumentAction,
   useDocumentLocale,
   useDocumentSession,
+  type DocumentLifecycle,
+  type DocumentSaveState,
   type DocumentSession,
   type DocumentSessionOutcome,
 } from "@nextlyhq/plugin-sdk/admin";
@@ -67,7 +69,13 @@ import {
 
 import { FACTS_PENDING, useComponentFacts } from "../component-facts-client";
 import { sayFillNotices, type BuilderSets } from "../filled-default-notice";
-import { siteRegionName, type RegionCardFacts } from "../page-layout";
+import {
+  madeHeaderOf,
+  siteRegionName,
+  unsavedChoiceJoins,
+  useUnsavedPageChoice,
+  type RegionCardFacts,
+} from "../page-layout";
 import { useComponentEditing } from "../pattern-capability-client";
 import { usePublishQuestion, type PublishQuestion } from "../publish-offer";
 import {
@@ -79,18 +87,26 @@ import {
   RegionDoneDialog,
   RegionPublishDialog,
   type DoneAnswer,
+  type RegionBar,
 } from "./region-done-dialog";
+import {
+  clearRegionAsk,
+  setEditedRegionSet,
+  useRegionAsk,
+} from "./region-edit-asks";
 import {
   BACK_TO_THE_PAGE,
   couldNotOpen,
   DONE,
   editingWords,
+  heldSettingRefused,
   lockedBy,
   publishLabel,
   saveFailed,
   saveLabel,
   savedElsewhere,
   storedWords,
+  storeRefused,
   TRY_AGAIN,
   type RegionReach,
 } from "./region-editing-words";
@@ -161,27 +177,86 @@ export function useRegionsAsEdited<
   }, [regions, area, document, definitions]);
 }
 
-/** The region an author asked to edit: its area and the component filling it. */
+/**
+ * Carry out what is asked of in-place editing from outside: an edit starts
+ * once a region of that header & footer is drawn and nothing is edited; an
+ * end leaves the region (asking first, as Done does, when work is unsaved)
+ * when the region edited is that header & footer's.
+ */
+export function useRegionAsks({
+  cards,
+  area,
+  requestEdit,
+  done,
+}: {
+  cards: readonly RegionCardFacts[];
+  /** The region edited, or `undefined` while the page is. */
+  area: RegionArea | undefined;
+  requestEdit: ((area: RegionArea) => void) | undefined;
+  done: () => void;
+}): void {
+  const ask = useRegionAsk();
+  // The header & footer of the region being edited, as it was when the
+  // editing started: a deleted one is no longer drawn, so its cards are gone.
+  const editedSet = useRef<string | undefined>(undefined);
+  const drawnSet = cards.find(card => card.area === area)?.setId;
+  useEffect(() => {
+    if (area === undefined) editedSet.current = undefined;
+    else editedSet.current ??= drawnSet;
+    setEditedRegionSet(editedSet.current);
+  }, [area, drawnSet]);
+  useEffect(() => () => setEditedRegionSet(undefined), []);
+  useEffect(() => {
+    if (ask === null) return;
+    if (ask.kind === "edit") {
+      if (area !== undefined || requestEdit === undefined) return;
+      const card = cards.find(
+        each => each.setId === ask.setId && each.area === ask.area
+      );
+      if (card === undefined) return;
+      clearRegionAsk();
+      requestEdit(card.area);
+      return;
+    }
+    clearRegionAsk();
+    if (area !== undefined && editedSet.current === ask.setId) done();
+  }, [ask, area, cards, requestEdit, done]);
+}
+
+/**
+ * The region an author asked to edit: its area, the component filling it,
+ * and the header & footer it comes from.
+ */
 interface Opening {
   readonly area: RegionArea;
   readonly componentId: string;
+  readonly source: Pick<RegionCardFacts, "setId" | "setTitle" | "isDefault">;
 }
 
-/** What the top bar draws while a region is edited. */
-export interface RegionTopBar {
-  readonly area: RegionArea;
-  readonly saveLabel: string;
-  readonly publishLabel: string;
-  readonly mayPublish: boolean;
-  /** Whether a draft can be saved without changing what is live. */
+/**
+ * What the top bar draws while a region is edited: the buttons' own shape,
+ * so what is handed and what is drawn are one type.
+ */
+export type RegionTopBar = RegionBar;
+
+/**
+ * Preview while a region is edited: the page's own save waits for Done, so
+ * Preview saves the region's draft instead, before the preview opens with it.
+ */
+export interface RegionPreview {
+  /** Whether the region keeps drafts, so a save of it never publishes it. */
   readonly draftable: boolean;
-  /** Whether there are changes to save. */
-  readonly dirty: boolean;
-  /** A save or publish is under way. */
+  /**
+   * Whether a save or publish of the region is under way: Preview waits, as
+   * it does while the page is saved, so a second store never races it.
+   */
   readonly busy: boolean;
-  readonly save: () => void;
-  /** Ask "Publish the header to N pages?", publishing on yes. */
-  readonly publish: () => void;
+  /**
+   * Saves the region's draft, never publishing it, and answers whether the
+   * preview may open; a failure is said by the region's own Save. Absent
+   * with nothing unsaved, and where the region keeps no drafts.
+   */
+  readonly saveFirst: (() => Promise<boolean>) | undefined;
 }
 
 /** The editor's side of editing a region in place. */
@@ -200,6 +275,8 @@ export interface RegionEditingHost {
   readonly leaveThen: (next: () => void) => void;
   /** The top bar's Save and Publish while a region is edited. */
   readonly topBar: RegionTopBar | undefined;
+  /** The top bar's Preview while a region is edited; absent while the page is. */
+  readonly preview: RegionPreview | undefined;
   /** Whether the region edited holds work not saved. */
   readonly dirty: boolean;
   /** The questions, to be drawn anywhere inside the editor. */
@@ -214,8 +291,15 @@ export interface RegionEditingHost {
   readonly componentId: string | undefined;
 }
 
-/** The pages the component reaches, once its facts have answered. */
-function reachOf(facts: ReturnType<typeof useComponentFacts>): {
+/**
+ * The pages the component reaches, once its facts have answered; and the
+ * open page among them while its unsaved choice is what puts it there (a
+ * header made for this page reaches it, though no saved page names it yet).
+ */
+function reachOf(
+  facts: ReturnType<typeof useComponentFacts>,
+  addsOpenPage: boolean
+): {
   known: boolean;
   reach: RegionReach;
 } {
@@ -225,7 +309,14 @@ function reachOf(facts: ReturnType<typeof useComponentFacts>): {
     reserved !== undefined &&
     "unavailable" in reserved &&
     reserved.unavailable === FACTS_PENDING;
-  return { known: !pending, reach: facts.pages };
+  const pages = facts.pages;
+  return {
+    known: !pending,
+    reach:
+      pages === undefined || !addsOpenPage
+        ? pages
+        : { ...pages, count: pages.count + 1 },
+  };
 }
 
 /** The region edited in place, or nothing while the page is edited. */
@@ -403,6 +494,17 @@ export function inspectedVariantsOf(
   };
 }
 
+/** Why a store was refused, alone: what the button says after "Not saved:". */
+function refusalReason(
+  area: RegionArea,
+  outcome: Extract<DocumentSessionOutcome, { ok: false }>
+): string {
+  if (outcome.reason === "stale") {
+    return savedElsewhere(area, outcome.changedBy);
+  }
+  return outcome.message ?? storeRefused(area);
+}
+
 /** A refusal of a save or publish, in the author's words. */
 function refusalWords(
   area: RegionArea,
@@ -467,7 +569,10 @@ function useRegionOpening({
       definitions,
       label: siteRegionName(area),
       words: {
-        ...editingWords(area, reach.reach, unpublishedFrom),
+        ...editingWords(area, reach.reach, unpublishedFrom, {
+          title: opening.source.setTitle,
+          isDefault: opening.source.isDefault !== false,
+        }),
         done: DONE,
         left: BACK_TO_THE_PAGE,
       },
@@ -491,7 +596,15 @@ function useRegionOpening({
       if (inRegion) return;
       const card = cards.find(facts => facts.area === area);
       if (card !== undefined) {
-        setOpening({ area, componentId: card.componentId });
+        setOpening({
+          area,
+          componentId: card.componentId,
+          source: {
+            setId: card.setId,
+            setTitle: card.setTitle,
+            isDefault: card.isDefault,
+          },
+        });
       }
     };
   }, [field, inRegion, cards, setOpening]);
@@ -499,10 +612,44 @@ function useRegionOpening({
   return requestEdit;
 }
 
+/** Something that happened while one opening of a region was edited. */
+interface OfOpening<T> {
+  readonly opening: Opening | null;
+  readonly value: T;
+}
+
+/**
+ * What happened in the opening edited now, or `null` for one that happened
+ * in another: the buttons say the region open now, not the last one.
+ */
+export function ofOpening<T>(
+  held: OfOpening<T> | null,
+  opening: Opening | null
+): T | null {
+  return held !== null && opening !== null && held.opening === opening
+    ? held.value
+    : null;
+}
+
 /** A save or publish of the region, carried out and said. */
-interface RegionStore {
+export interface RegionStore {
   /** A save or publish is under way. */
   readonly busy: boolean;
+  /** Which store is under way, for the buttons to say: a save or a publish. */
+  readonly storing: "save" | "publish" | null;
+  /**
+   * The last store's refusal until another store has an outcome: its reason
+   * alone, which the button says after its own "Not saved:".
+   */
+  readonly failure: {
+    readonly intent: "save" | "publish";
+    readonly reason: string;
+  } | null;
+  /** The last store that went through this time, and when. */
+  readonly lastStored: {
+    readonly intent: "save" | "publish";
+    readonly at: Date;
+  } | null;
   /** Store the region's document; answers whether it was stored. */
   readonly store: (intent: "save" | "publish") => Promise<boolean>;
 }
@@ -547,7 +694,22 @@ function useRegionStore({
    */
   writeHeldSettings: HeldSettingsWrite;
 }): RegionStore {
-  const [busy, setBusy] = useState(false);
+  // Which store is under way; busy while either is.
+  const [storing, setStoring] = useState<RegionStore["storing"]>(null);
+  const busy = storing !== null;
+  const setBusy = useCallback(
+    (on: boolean, intent: "save" | "publish" = "save") =>
+      setStoring(on ? intent : null),
+    []
+  );
+  // Each kept with the opening it happened in: another opening (the footer
+  // after the header, the header opened again) starts from its own version.
+  const [failure, setFailure] = useState<OfOpening<
+    NonNullable<RegionStore["failure"]>
+  > | null>(null);
+  const [lastStored, setLastStored] = useState<OfOpening<
+    NonNullable<RegionStore["lastStored"]>
+  > | null>(null);
   // "Try again" stores the header as it is when it is clicked, through the
   // latest store, not the one whose attempt failed; only while the opening
   // it failed in is still the one edited.
@@ -566,19 +728,39 @@ function useRegionStore({
       // refusal is said where it happened, with the binding taken off, and
       // the header stays unsaved. Busy from here, so the bar's Save and
       // Publish and Done's Discard wait for the write as for the store.
-      setBusy(true);
+      // The last refusal stays said until this store has an outcome of its
+      // own: a publish whose question is dismissed changes nothing.
+      setBusy(true, intent);
       if (!(await writeHeldSettings())) {
         setBusy(false);
+        // Its reason is said where the setting is; the button says the save
+        // didn't happen, as for any refusal. A save's failure whichever
+        // button asked: a write the region depends on, which reads as
+        // "Retry save" under a Publish too, as a page's does.
+        setFailure({
+          opening: removal.opening,
+          value: { intent: "save", reason: heldSettingRefused(area) },
+        });
         return false;
       }
       // Said with "Try again", which stores the header as it is then, only
       // while the opening it failed in is still the one edited.
+      // `failedAs` is the store the button reads as failed: a write the
+      // region depends on reads as a save's failure under a Publish too.
       const refuse = (
-        outcome: Extract<DocumentSessionOutcome, { ok: false }>
+        outcome: Extract<DocumentSessionOutcome, { ok: false }>,
+        failedAs: "save" | "publish" = intent
       ): false => {
         setBusy(false);
         const origin = removal.opening;
-        toast.error(refusalWords(area, intent, outcome), {
+        const message = refusalWords(area, intent, outcome);
+        // Said on the button too, until the next store: "Retry save", with
+        // the reason alone after its own "Not saved:".
+        setFailure({
+          opening: origin,
+          value: { intent: failedAs, reason: refusalReason(area, outcome) },
+        });
+        toast.error(message, {
           action: {
             label: TRY_AGAIN,
             onClick: () => {
@@ -594,7 +776,7 @@ function useRegionStore({
       // still on its way, or failed, would leave what is stored unlike what
       // is edited, so it is waited for, before any part is published with it.
       const blocked = await session.writesSettled();
-      if (blocked !== null) return refuse(blocked);
+      if (blocked !== null) return refuse(blocked, "save");
       const ready =
         intent !== "publish" ||
         (await readyToPublish(removal, finished.document, {
@@ -611,6 +793,12 @@ function useRegionStore({
         : session.saveDraft(changes));
       if (!outcome.ok) return refuse(outcome);
       setBusy(false);
+      // An outcome of its own: the last refusal is no longer the news.
+      setFailure(null);
+      setLastStored({
+        opening: removal.opening,
+        value: { intent, at: new Date() },
+      });
       stored(finished.document);
       toast.success(storedWords(area, intent));
       // The regions are drawn from the published set and components: a
@@ -630,10 +818,17 @@ function useRegionStore({
       rereadRegions,
       sets,
       writeHeldSettings,
+      setBusy,
     ]
   );
   latest.current = store;
-  return { busy, store };
+  return {
+    busy,
+    storing,
+    failure: ofOpening(failure, removal.opening),
+    lastStored: ofOpening(lastStored, removal.opening),
+    store,
+  };
 }
 
 /**
@@ -785,7 +980,8 @@ function regionTopBar(
     dirty: boolean;
     busy: boolean;
   },
-  store: RegionStore["store"],
+  store: RegionStore,
+  opened: DocumentSession["open"],
   ask: RegionLeaving["ask"]
 ): RegionTopBar | undefined {
   if (area === undefined) return undefined;
@@ -794,8 +990,60 @@ function regionTopBar(
     saveLabel: saveLabel(area),
     publishLabel: publishLabel(area),
     ...facts,
-    save: () => void store("save"),
+    ...regionStanding(facts.dirty, store, opened),
+    save: () => void store.store("save"),
     publish: () => ask("publish"),
+  };
+}
+
+/**
+ * Where the region stands, for its buttons to say as a page's do: saving,
+ * a failed save with its reason, or saved with when (the last store this
+ * time, else the stored version's own time); a publish under way; and its
+ * lifecycle, which a document's Publish is read from: whether a version is
+ * live, and whether saved changes wait beside it. A store this time decides
+ * that (a publish puts it live with nothing beside it, a draft leaves
+ * changes beside it); before one, the opened version says it.
+ */
+export function regionStanding(
+  dirty: boolean,
+  store: RegionStore,
+  opened: DocumentSession["open"]
+): Pick<RegionTopBar, "saveState" | "publishing" | "lifecycle"> {
+  const ready = opened.status === "ready" ? opened : null;
+  const at =
+    store.lastStored?.at ??
+    (ready?.changedAt == null ? null : new Date(ready.changedAt));
+  const saveState: DocumentSaveState =
+    store.storing === "save"
+      ? { kind: "saving" }
+      : store.failure?.intent === "save"
+        ? { kind: "failed", message: store.failure.reason }
+        : dirty
+          ? { kind: "unsaved" }
+          : { kind: "saved", at };
+  const stored = store.lastStored?.intent ?? null;
+  const live = stored === "publish" || (ready?.published ?? false);
+  const lifecycle: DocumentLifecycle = {
+    hasStatus: true,
+    // A component keeps a draft beside its live version unless the session
+    // says it can't be stored as one.
+    draftsEnabled: ready?.draftable ?? true,
+    // Publish is drawn only for someone who may publish (`mayPublish`).
+    canPublish: true,
+    status: live ? "published" : "draft",
+    everPublished: live,
+    hasWorkingDraft:
+      stored === null
+        ? (ready?.unpublishedChanges ?? false)
+        : stored === "save",
+    // Not said: the region's Published reads its own words, without when.
+    liveSince: null,
+  };
+  return {
+    saveState,
+    publishing: store.storing === "publish",
+    lifecycle,
   };
 }
 
@@ -941,6 +1189,19 @@ function usePageStoreWaits(
 }
 
 /**
+ * What is asked of the region from around it while it is edited: a store
+ * of the page saves the header instead, and an edit or an end asked from
+ * the Pages panel is carried out.
+ */
+function useAsksOfTheRegion(
+  asks: Parameters<typeof useRegionAsks>[0],
+  store: RegionStore
+): void {
+  usePageStoreWaits(asks.area, store.store);
+  useRegionAsks(asks);
+}
+
+/**
  * The session on the component a region asked for, and how far it reaches:
  * in the language the page is edited in, as its regions are drawn.
  */
@@ -963,7 +1224,22 @@ function useOpenedComponent(opening: Opening | null): {
         }
   );
   const facts = useComponentFacts(opening?.componentId);
-  const reach = useMemo(() => reachOf(facts), [facts]);
+  const unsaved = useUnsavedPageChoice();
+  const source = opening?.source;
+  // Only a header made for this page: a part the page's saved header &
+  // footer shares (the same footer) already counts it.
+  const addsOpenPage =
+    source !== undefined &&
+    madeHeaderOf(source.setId) === opening?.componentId &&
+    unsavedChoiceJoins(
+      unsaved,
+      source.setId,
+      source.isDefault === true ? source.setId : null
+    );
+  const reach = useMemo(
+    () => reachOf(facts, addsOpenPage),
+    [facts, addsOpenPage]
+  );
   return { store, session, facts, reach, locale: locale ?? undefined };
 }
 
@@ -973,6 +1249,35 @@ function whileEdited<T>(
   value: T | undefined
 ): T | undefined {
   return area === undefined ? undefined : value;
+}
+
+/**
+ * Preview while the region is edited: its draft saved first where it holds
+ * unsaved work and keeps drafts, so the save never publishes it.
+ */
+function regionPreviewOf(
+  draftable: boolean,
+  dirty: boolean,
+  store: RegionStore
+): RegionPreview {
+  return {
+    draftable,
+    busy: store.busy,
+    saveFirst: draftable && dirty ? () => savedForPreview(store) : undefined,
+  };
+}
+
+/**
+ * The region's draft saved for a preview: whether the preview may open. A
+ * store that throws rather than answering closes the preview's tab, as a
+ * failed one does, instead of leaving the press on an unhandled rejection.
+ */
+async function savedForPreview(store: RegionStore): Promise<boolean> {
+  try {
+    return await store.store("save");
+  } catch {
+    return false;
+  }
 }
 
 /** The component a region's publish asks about first, and its checks. */
@@ -1117,7 +1422,7 @@ export function useRegionEditing({
     canvas,
     rereadRegions,
   });
-  usePageStoreWaits(area, store.store);
+  useAsksOfTheRegion({ cards, area, requestEdit, done: leaving.done }, store);
 
   const draftable = draftableOf(session);
   const facts = {
@@ -1131,7 +1436,11 @@ export function useRegionEditing({
     requestEdit,
     done: leaving.done,
     leaveThen: leaving.leaveThen,
-    topBar: regionTopBar(area, facts, store.store, leaving.ask),
+    topBar: regionTopBar(area, facts, store, session.open, leaving.ask),
+    preview: whileEdited(
+      area,
+      regionPreviewOf(draftable, savePoint.dirty, store)
+    ),
     dirty: savePoint.dirty,
     componentFacts: whileEdited(area, componentFacts),
     // The opened component, for the inspector's way to its own view.

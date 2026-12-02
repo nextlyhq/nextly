@@ -45,6 +45,8 @@ import {
 } from "../site-style-client";
 import { useStoredSiteStyle } from "../site-style-read";
 
+import { useFocusKeptAcrossReplay } from "./style-replay-focus";
+
 /**
  * How many style steps have been replayed and their values read back (the
  * key the surfaces holding a copy remount on), and whether one is replaying
@@ -83,10 +85,14 @@ export function RemountOnStyleReplay({
   children: ReactNode;
 }): JSX.Element {
   const { revision, settling } = useContext(StyleRevisionContext);
+  // Inert while settling and then remounted, the surface would leave a
+  // keyboard author's focus on the page itself: it is put back.
+  const keepFocus = useFocusKeptAcrossReplay(revision, settling);
   return createElement(
     "div",
     {
       key: revision,
+      ref: keepFocus,
       className: "contents",
       inert: settling,
       "aria-busy": settling || undefined,

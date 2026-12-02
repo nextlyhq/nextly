@@ -13,9 +13,16 @@ import {
   type BlockNode,
 } from "@nextlyhq/blocks-engine";
 
+import {
+  CONNECT_WORDS,
+  PAGE_LOADS_WORDS,
+  connectionNoLongerFits,
+  overTheLoadLimit,
+} from "../glossary/words";
 import { blockNameOf } from "../panels/layers/layers";
 import {
   pageDataCount,
+  pageDataParts,
   readBudgetStanding,
   READ_KIND_WORDS,
   unreadBlocks,
@@ -35,9 +42,9 @@ export const BINDINGS_TO_FIX_CHECK: PageCheck = {
     (page.facts.bindingsToFix ?? []).map(binding => ({
       nodeId: binding.nodeId,
       part: binding.prop,
-      what: `Binding no longer fits: ${binding.where}`,
+      what: connectionNoLongerFits(binding.where),
       why: binding.change,
-      todo: "Bind it to a field again, or unbind it.",
+      todo: CONNECT_WORDS.reconnectOrDisconnect,
     })),
 };
 
@@ -45,8 +52,8 @@ export const BINDINGS_TO_FIX_CHECK: PageCheck = {
 function pageDataNote(page: ResolvedPage): string | undefined {
   const fact = page.facts.pageData;
   if (fact === undefined) return undefined;
-  if (fact.state === "counting") return "Page data: counting…";
-  if (fact.state === "failed") return "Page data: couldn’t count";
+  if (fact.state === "counting") return PAGE_LOADS_WORDS.counting;
+  if (fact.state === "failed") return PAGE_LOADS_WORDS.countFailed;
   return pageDataCount(fact.report);
 }
 
@@ -70,7 +77,7 @@ function overLimitItem(
   if (blockNameOf(page.document, row.nodeId) !== undefined) {
     return {
       nodeId: row.nodeId,
-      what: `Over the page data limit: ${missed}`,
+      what: overTheLoadLimit(missed),
       ...words,
     };
   }
@@ -78,7 +85,7 @@ function overLimitItem(
   if (held === undefined) {
     return {
       part: row.nodeId,
-      what: `Over the page data limit: ${missed}`,
+      what: overTheLoadLimit(missed),
       ...words,
     };
   }
@@ -86,7 +93,7 @@ function overLimitItem(
   const where = region.label ?? `the site ${region.area}`;
   return {
     part: row.nodeId,
-    what: `Over the page data limit in ${where}: ${name}`,
+    what: overTheLoadLimit(name, where),
     why: `${missed}. ${words.why}`,
     todo: `Show fewer entries in ${where}, or move some blocks to another page.`,
     ...(region.edit === undefined ? {} : { opens: region.edit }),
@@ -98,13 +105,13 @@ function overLimit(
   page: ResolvedPage,
   report: PageReadReport
 ): PageCheckResult[] {
-  const why = `The page reads more data than the site allows (${pageDataCount(report)}), so on the live page this block shows empty.`;
+  const why = `${PAGE_LOADS_WORDS.overLimit} (${pageDataParts(report).count}), so on the live page this block shows empty.`;
   const todo =
     "Show fewer entries in a list, or move some blocks to another page.";
   const rows = unreadBlocks(report);
   // Refused reads with no block to name: the page as a whole is over.
   if (rows.length === 0) {
-    return [{ what: "Page data over the limit", why, todo }];
+    return [{ what: PAGE_LOADS_WORDS.overLimit, why, todo }];
   }
   return rows.map(row => overLimitItem(page, row, { why, todo }));
 }

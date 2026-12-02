@@ -62,6 +62,7 @@
 import {
   checkContrast,
   emitTokenBlocks,
+  inStoredOrder,
   isPlainRecord,
   isStyleLeaf,
   isTokenRef,
@@ -92,8 +93,9 @@ import { parseColour, toHex } from "@nextlyhq/ui/color";
 import { colourOrder } from "../panels/design/colour-groups";
 import {
   lengthFamilyOf,
-  type LengthFamily,
+  variableGroupOf,
 } from "../panels/design/tokens-studio";
+import { listedOrder } from "../panels/design/tokens-studio-order";
 
 import { CSS_NUMBER } from "./style-numeric";
 
@@ -224,11 +226,13 @@ export function variablesFor(
   return offeredTokens(tokens, mode).filter(
     token =>
       leaf.tokenKinds.includes(token.kind) &&
-      // Each field its own family: a font size the type sizes, a line height
-      // the line heights, margin, padding and gap the spacing steps, a radius
-      // the radii. A type size and its line height share a name, and a
-      // spacing step and a radius often do ("Md"), so a list of every length
-      // named one variable twice; any other length takes every length.
+      // Each field the values made for it: a font size the type sizes, a
+      // line height the line heights, margin, padding, gap and offsets the
+      // spacing, a width the content widths, a corner the corner sizes. A
+      // type size and its line height share a name, and a spacing step and
+      // a radius often do ("Md"), so a list of every length named one
+      // variable twice; any other length (a height, a letter spacing)
+      // offers none.
       madeFor(token, leaf) &&
       // A variable whose value the field would refuse, such as a negative
       // length for a padding or 1.5 for an opacity, is not offered: picked,
@@ -357,31 +361,98 @@ export function foldedLeaf(
   return leaf;
 }
 
-/** Whether a variable belongs to the family this leaf's field offers. */
-function madeFor(token: SiteVariable, leaf: StyleLeaf): boolean {
-  const family = fieldFamilyOf(leaf.cssProperty);
-  const own = lengthFamilyOf(token);
-  // A line height that is a plain number is made for line height alone:
-  // offered on an opacity field, H1's line height says nothing true there.
-  if (own === "line-height" && token.kind === "number") return own === family;
-  return family === undefined || own === family;
+/**
+ * What a size field is for, and so which saved lengths it offers: spacing on
+ * margins, paddings, gaps and position offsets; content widths on widths;
+ * corner sizes on corners; type sizes on a font size and line heights on a
+ * line height.
+ */
+type FieldOffer =
+  | "font-size"
+  | "line-height"
+  | "spacing"
+  | "content"
+  | "radius";
+
+/**
+ * The leaves a caller marked as spacing fields whatever they write: a
+ * Spacer's height, whose space is the spacing scale's though it writes a
+ * height. Kept beside the leaf, as {@link foldedLeaf} keeps its forms.
+ */
+const SPACING_FIELDS = new WeakSet<StyleLeaf>();
+
+/**
+ * The same leaf, read as a spacing field: offered the spacing values. For
+ * a Spacer's height, which stands for space between blocks.
+ */
+export function spacingFieldLeaf(leaf: StyleLeaf): StyleLeaf {
+  const marked: StyleLeaf = { ...leaf };
+  SPACING_FIELDS.add(marked);
+  return marked;
 }
 
 /**
- * The family of length variables a CSS property's field offers, or
- * `undefined` for a field that offers every variable of its kinds.
- *
- * By the property the leaf writes, so every side of a margin or a padding and
- * every corner of a radius is answered by one rule.
+ * The saved lengths a field offers, by the property it writes, so every side
+ * of a margin or a padding and every corner of a radius is answered by one
+ * rule. `undefined` for any other length (a height, a letter spacing, a
+ * border width), which offers none until saved values of its kind exist.
  */
-function fieldFamilyOf(cssProperty: string): LengthFamily | undefined {
-  if (cssProperty === "font-size" || cssProperty === "line-height") {
-    return cssProperty;
-  }
-  if (/^(margin|padding)(-|$)/.test(cssProperty)) return "spacing";
-  if (/(^|-)gap$/.test(cssProperty)) return "spacing";
-  if (/radius$/.test(cssProperty)) return "radius";
+function fieldOfferOf(leaf: StyleLeaf): FieldOffer | undefined {
+  if (SPACING_FIELDS.has(leaf)) return "spacing";
+  const css = leaf.cssProperty;
+  if (css === "font-size" || css === "line-height") return css;
+  // A block's own spacing written as a custom property ("--…-padding")
+  // is a padding too.
+  if (/(^|-)(margin|padding)(-|$)/.test(css)) return "spacing";
+  if (/(^|-)gap$/.test(css)) return "spacing";
+  if (/^(top|right|bottom|left|inset)(-|$)/.test(css)) return "spacing";
+  if (/^(min-|max-)?width$/.test(css)) return "content";
+  if (/radius$/.test(css)) return "radius";
   return undefined;
+}
+
+/**
+ * What a saved length is made for, in the same terms: a content width, or
+ * the family Design reads from its code name (a type size, a line height, a
+ * spacing step, a radius), so a field and Design call one variable the same
+ * thing.
+ */
+function variableOfferOf(token: SiteVariable): FieldOffer | undefined {
+  if (isContentWidth(token)) return "content";
+  return lengthFamilyOf(token);
+}
+
+/**
+ * Whether a variable is a content width: the built-in one Design lists under
+ * Content width, and a site's own named for it ("content.wide"), which
+ * Design lists under its other values.
+ */
+export function isContentWidth(token: {
+  name: string;
+  kind: TokenKind;
+}): boolean {
+  return (
+    variableGroupOf(token) === "content" ||
+    (token.kind === "dimension" && token.name.startsWith("content."))
+  );
+}
+
+/** Whether a variable is made for what this leaf's field is for. */
+function madeFor(token: SiteVariable, leaf: StyleLeaf): boolean {
+  // A line height field offers the line heights alone, numbers or lengths;
+  // and a line height that is a plain number is made for line height alone:
+  // offered on an opacity field, H1's line height says nothing true there.
+  if (fieldOfferOf(leaf) === "line-height") {
+    return lengthFamilyOf(token) === "line-height";
+  }
+  if (lengthFamilyOf(token) === "line-height" && token.kind === "number") {
+    return false;
+  }
+  // Only lengths are offered by what the field is for: a colour, a shadow
+  // or a weight goes by its kind alone.
+  if (token.kind !== "dimension") return true;
+  const offer = fieldOfferOf(leaf);
+  return offer !== undefined && variableOfferOf(token) === offer;
 }
 
 /**
@@ -414,8 +485,9 @@ function offeredTokens(
   const hit = byMode.get(mode);
   if (hit !== undefined) return hit;
   const resolved = resolveSiteTokens(tokens);
-  const built = inColourOrder(
+  const built = inListedOrder(
     emittableTokens(resolved, mode).map(token => siteVariableOf(token, mode)),
+    listedOrder(resolved, mode),
     colourOrder(resolved)
   );
   byMode.set(mode, built);
@@ -424,25 +496,44 @@ function offeredTokens(
 }
 
 /**
- * The variables with their colours in the site's colour order, the one the
- * Design panel lists them in; every other variable keeps its place.
+ * The variables with each of Design's lists in the order Design lists it
+ * (`listedOrder`): colours in the site's colour order, every other kind in
+ * the site's stored order. Each list is ordered within the places its
+ * variables already hold, so a field offering several kinds of length lists
+ * them interleaved as stored, as it always did, while each family keeps its
+ * own order.
  */
-function inColourOrder(
+function inListedOrder(
   variables: readonly SiteVariable[],
-  order: readonly string[]
+  order: readonly string[],
+  /** The colours' own order, which every colour is ranked by. */
+  colours: readonly string[]
 ): SiteVariable[] {
-  const rank = new Map(order.map((identity, at) => [identity, at]));
-  const colours = variables
-    .filter(variable => variable.kind === "color")
-    .sort(
-      (a, b) =>
-        (rank.get(a.identity) ?? order.length) -
-        (rank.get(b.identity) ?? order.length)
+  const listOf = (variable: SiteVariable): string => variableGroupOf(variable);
+  const lists = new Map<string, SiteVariable[]>();
+  for (const variable of variables) {
+    const key = listOf(variable);
+    const list = lists.get(key);
+    if (list === undefined) lists.set(key, [variable]);
+    else list.push(variable);
+  }
+  for (const [key, list] of lists) {
+    lists.set(
+      key,
+      inStoredOrder(
+        list,
+        variable => variable.identity,
+        key === "colours" ? colours : order
+      )
     );
-  let next = 0;
-  return variables.map(variable =>
-    variable.kind === "color" ? (colours[next++] ?? variable) : variable
-  );
+  }
+  const taken = new Map<string, number>();
+  return variables.map(variable => {
+    const key = listOf(variable);
+    const at = taken.get(key) ?? 0;
+    taken.set(key, at + 1);
+    return lists.get(key)?.[at] ?? variable;
+  });
 }
 
 /**

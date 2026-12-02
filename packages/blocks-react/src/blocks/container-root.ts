@@ -6,18 +6,33 @@
  *
  * @module blocks/container-root
  */
-import { rootTagOf } from "./container";
+import type { AnyBlockDefinition } from "@nextlyhq/blocks-engine";
+
+import { isStretchedLinkContainer, rootTagOf } from "./container";
 
 /**
  * The element a container preset renders its root as, from its stored props:
- * `"a"` while a linkable preset is linked, else its tag, and `"div"` for a
- * tag it may not render.
+ * its tag, and `"div"` for a tag it may not render. A linked Box, Card or
+ * Column keeps its tag too, with its link drawn inside it.
  *
  * @experimental
  */
 export function containerRootTag(
-  props: Readonly<Record<string, unknown>>,
-  linkable: boolean
+  props: Readonly<Record<string, unknown>>
 ): string {
-  return rootTagOf(props, linkable);
+  return rootTagOf(props);
+}
+
+/**
+ * Whether a block, by its definition and stored props, draws a stretched
+ * link: a linked Box, Card or Column. The page's compile draws its Default
+ * Position as Relative, and an editor asks this to say so, of the same rule.
+ *
+ * @experimental
+ */
+export function drawsStretchedLink(
+  definition: AnyBlockDefinition | undefined,
+  props: Readonly<Record<string, unknown>>
+): boolean {
+  return isStretchedLinkContainer(definition, props);
 }

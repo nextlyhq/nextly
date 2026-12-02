@@ -16,9 +16,14 @@
  *
  * @module blocks/heading
  */
-import { type BlockDefinition, defineBlock } from "@nextlyhq/blocks-engine";
+import {
+  type BlockDefinition,
+  defineBlock,
+  LINE_BREAKS_OPTION,
+  textLines,
+} from "@nextlyhq/blocks-engine";
 import { createElement } from "react";
-import type { ReactElement } from "react";
+import type { ReactElement, ReactNode } from "react";
 
 import type { BlockRenderArgs, PageContext } from "../context";
 import { headingAnchors } from "../outline";
@@ -102,8 +107,12 @@ function drawHeading(
   // and the boundary draws it on the same element.
   const [anchor] = headingAnchors(ctx, node, text(props.text));
   // A bound date keeps its machine-readable value, inside the anchor or the
-  // heading itself.
-  const label = boundText(text(props.text), bound?.text);
+  // heading itself. Each line break the author typed is drawn as one; a bound
+  // field's words are drawn as they always were, a newline in them a space.
+  const label =
+    bound?.text === undefined
+      ? withBreaks(text(props.text))
+      : boundText(text(props.text), bound.text);
 
   // The text moves between two elements, which is why the block marks it rather
   // than an editor inferring it: linked, the words live inside the anchor;
@@ -127,6 +136,29 @@ function drawHeading(
       ...(link === undefined ? mark : {}),
     },
     content
+  );
+}
+
+/**
+ * A heading's words with each newline drawn as a line break: a heading holds
+ * a break as a newline in its one string of text (Shift+Enter as it is
+ * typed). Words with no newline are drawn as they are, so a heading stored
+ * without breaks is published exactly as before.
+ */
+function withBreaks(label: string): ReactNode {
+  const lines = textLines(label);
+  if (lines.length === 1) return label;
+  // Drawn by a component of their own, so the block returns one element
+  // however many lines its text holds: the block's output is inspected only
+  // so far, and spread into one call, its lines could pass how many
+  // arguments a call takes.
+  return createElement(HeadingLines, { lines });
+}
+
+/** A heading's lines with a line break between each two. */
+function HeadingLines({ lines }: { lines: readonly string[] }): ReactNode {
+  return lines.flatMap((line, at) =>
+    at === 0 ? [line] : [createElement("br", { key: at }), line]
   );
 }
 
@@ -158,6 +190,11 @@ export const heading: BlockDefinition<HeadingProps, PageContext> = defineBlock({
       role: "content",
       type: "text",
       inline: true,
+      // Shift+Enter breaks the heading's line, on the canvas and in the
+      // panel, kept as a newline in its one string; Enter still ends the
+      // edit. Drawn as a line break, read as a space wherever the heading
+      // is read as one line.
+      [LINE_BREAKS_OPTION]: true,
       placeholder: "Type a heading…",
     },
     level: {
@@ -209,9 +246,12 @@ export const heading: BlockDefinition<HeadingProps, PageContext> = defineBlock({
     position: true,
   },
   // A heading with a destination renders an `<a>` inside it, so it is
-  // interactive while linked, to an address or an entry.
+  // interactive while linked, to an address or an entry, and a linked
+  // heading, which a linked Box, Card or Column refuses inside it.
   contentModel: props =>
-    canLink(props) ? { is: ["flow", "interactive"] } : { is: ["flow"] },
+    canLink(props)
+      ? { is: ["flow", "interactive", "linked-heading"] }
+      : { is: ["flow"] },
   // "Turn into" Text or Rich text: the words, and a link to an address.
   converters: HEADING_CONVERTERS,
   render: renderHeading,

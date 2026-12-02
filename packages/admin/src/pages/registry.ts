@@ -933,10 +933,13 @@ export const routeConfig: Record<string, RouteConfig> = {
     section: "plugins",
   },
 
+  // Custom user fields change the database's schema, so their pages are the
+  // builder's: never offered in production, nor where `showBuilder` is false.
   [ROUTES.USERS_FIELDS]: {
     component: UserFieldsPage,
     screenName: USER_FIELDS_NAME,
     type: "private",
+    requiresBuilder: true,
     requiredPermission: READ_SETTINGS,
     section: overridableBy("settings"),
   },
@@ -944,6 +947,7 @@ export const routeConfig: Record<string, RouteConfig> = {
     component: CreateUserFieldPage,
     screenName: USER_FIELDS_NAME,
     type: "private",
+    requiresBuilder: true,
     requiredPermission: CREATE_SETTINGS,
     section: overridableBy("settings"),
   },
@@ -953,6 +957,7 @@ export const routeConfig: Record<string, RouteConfig> = {
     component: EditUserFieldPage,
     screenName: USER_FIELDS_NAME,
     type: "private",
+    requiresBuilder: true,
     requiredPermission: READ_SETTINGS,
     section: overridableBy("settings"),
   },

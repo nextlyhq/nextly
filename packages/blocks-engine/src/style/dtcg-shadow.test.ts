@@ -309,3 +309,137 @@ describe("a shadow in the design-token file", () => {
     );
   });
 });
+
+describe("a shadow whose colour is drawn at an opacity", () => {
+  const soft = shadow(
+    "shadow.soft",
+    "0 4px 12px color-mix(in srgb, var(--site-color-brand) 10%, transparent)"
+  );
+
+  it("writes a colour variable at 10% as its colour, with the opacity in its alpha", () => {
+    const { document, issues } = tokensToDtcg({ tokens: [brand, soft] });
+    expect(issues).toEqual([]);
+    const written = at(document, "shadow.soft");
+    expect(written?.$type).toBe("shadow");
+    expect(written?.$value).toMatchObject({
+      color: {
+        colorSpace: "srgb",
+        components: [0.2, 0.4, 0.6],
+        hex: "#336699",
+        alpha: 0.1,
+      },
+      offsetY: px(4),
+      blur: px(12),
+    });
+    // Typed, so not carried apart; the exact CSS travels beside its value.
+    expect(carried(document)).toEqual([]);
+    expect(
+      ((written?.$extensions as DtcgNode)[NEXTLY_EXTENSION] as DtcgNode).css
+    ).toEqual({ light: soft.values.light });
+  });
+
+  it("writes a variable spelled VAR() at 10% the same way", () => {
+    // CSS function names ignore case; the reader takes VAR(), so the export
+    // finds its colour too rather than carrying the shadow only as CSS.
+    const upper = shadow(
+      "shadow.upper",
+      "0 4px 12px color-mix(in srgb, VAR(--site-color-brand) 10%, transparent)"
+    );
+    const { document } = tokensToDtcg({ tokens: [brand, upper] });
+    expect(at(document, "shadow.upper")?.$value).toMatchObject({
+      color: { hex: "#336699", alpha: 0.1 },
+    });
+  });
+
+  it("names no colour for a property an earlier variable of another kind holds", () => {
+    // `dimension.a-b` and `dimension-a.b` both become `--site-dimension-a-b`.
+    // The stylesheet declares the first, the dimension, so a `var()` of it
+    // reads the dimension: the shadow names no colour and is kept as CSS.
+    const tokens: SiteToken[] = [
+      { name: "dimension.a-b", kind: "dimension", values: { light: "16px" } },
+      { name: "dimension-a.b", kind: "color", values: { light: "#336699" } },
+      shadow(
+        "shadow.mixed",
+        "0 4px 12px color-mix(in srgb, var(--site-dimension-a-b) 10%, transparent)"
+      ),
+      shadow("shadow.plain", "0 1px 2px var(--site-dimension-a-b)"),
+    ];
+    const { document } = tokensToDtcg({ tokens });
+    expect(at(document, "shadow.mixed")).toBeUndefined();
+    expect(at(document, "shadow.plain")).toBeUndefined();
+    expect(carried(document)).toEqual(
+      expect.arrayContaining(["shadow.mixed", "shadow.plain"])
+    );
+  });
+
+  it("comes back exactly, the variable and its opacity included", () => {
+    const { document } = tokensToDtcg({ tokens: [brand, soft] });
+    const { tokens } = dtcgToTokens(document);
+    expect(tokens.find(token => token.name === "shadow.soft")?.values).toEqual(
+      soft.values
+    );
+  });
+
+  it("writes a colour of its own at an opacity with that alpha too", () => {
+    const { document } = tokensToDtcg({
+      tokens: [
+        shadow(
+          "shadow.ink",
+          "0 2px 6px color-mix(in srgb, rgb(0 0 0 / 0.5) 40%, transparent)"
+        ),
+      ],
+    });
+    expect(at(document, "shadow.ink")?.$value).toMatchObject({
+      color: { hex: "#000000", alpha: 0.2 },
+    });
+  });
+
+  it("multiplies a colour's own alpha by the opacity, to four decimals", () => {
+    const { document } = tokensToDtcg({
+      tokens: [
+        shadow(
+          "shadow.half",
+          "0 2px 6px color-mix(in srgb, rgba(0, 0, 0, 0.5) 33%, transparent)"
+        ),
+      ],
+    });
+    // 0.5 x 33% = 0.165: a truncation to two decimals would write 0.16.
+    expect(at(document, "shadow.half")?.$value).toMatchObject({
+      color: { hex: "#000000", alpha: 0.165 },
+    });
+  });
+
+  it("follows the colour that owns the property, never a later one on the same property", () => {
+    // Both names declare --site-color-a-b, and the stylesheet keeps the first,
+    // which the file can't write as a colour: the shadow is kept apart rather
+    // than written in the second colour's white.
+    const { document } = tokensToDtcg({
+      tokens: [
+        {
+          name: "color.a-b",
+          kind: "color",
+          values: { light: "hsl(0 100% 50%)" },
+        },
+        { name: "color.a.b", kind: "color", values: { light: "#ffffff" } },
+        shadow(
+          "shadow.owned",
+          "0 4px 12px color-mix(in srgb, var(--site-color-a-b) 10%, transparent)"
+        ),
+      ],
+    });
+    expect(at(document, "shadow.owned")?.$value).toBe(undefined);
+  });
+
+  it("is kept apart, as before, where its variable is no colour the file names", () => {
+    const { document } = tokensToDtcg({
+      tokens: [
+        shadow(
+          "shadow.lost",
+          "0 4px 12px color-mix(in srgb, var(--site-color-gone) 10%, transparent)"
+        ),
+      ],
+    });
+    expect(at(document, "shadow.lost")).toBe(undefined);
+    expect(carried(document)).toEqual(["shadow.lost"]);
+  });
+});

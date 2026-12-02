@@ -6,10 +6,12 @@ import { describe, expect, it } from "vitest";
 
 import {
   fluidRange,
+  fluidReading,
   fluidValue,
   nearestFluidSizes,
   previewTextPx,
   pxAtWidth,
+  readableNumber,
   SAMPLE_CURVE,
   SPECIMEN_CURVE,
 } from "./fluid-size";
@@ -121,5 +123,66 @@ describe("a text preview's size", () => {
 
   it("is nothing for a value it cannot measure", () => {
     expect(previewTextPx("var(--x)", 1280, SAMPLE_CURVE)).toBeUndefined();
+  });
+});
+
+describe("a number as people say it", () => {
+  it("is a whole number from 10 up, with one decimal below 10", () => {
+    expect(readableNumber(47.9997)).toBe("48");
+    expect(readableNumber(56.1596)).toBe("56");
+    expect(readableNumber(6.48)).toBe("6.5");
+  });
+
+  it("drops a decimal that rounds to nothing, and never says minus zero", () => {
+    expect(readableNumber(6.02)).toBe("6");
+    expect(readableNumber(9.96)).toBe("10");
+    expect(readableNumber(0.04)).toBe("0");
+    expect(readableNumber(-0.04)).toBe("0");
+    expect(readableNumber(-6.48)).toBe("-6.5");
+    expect(readableNumber(1200)).toBe("1200");
+  });
+});
+
+describe("a fluid value read the way people say it", () => {
+  it("reads a fluid type size by its two ends, the sentence in full", () => {
+    const h1 = fluidValue({ small: 32, large: 48 }, { min: 360, max: 1280 });
+    expect(fluidReading(h1)).toEqual({
+      short: "32 → 48 px",
+      full: "32 px on small screens, growing to 48 px on large ones",
+    });
+  });
+
+  it("reads a fluid spacing value, rounded as a measured number is", () => {
+    // The built-in spacing's step: 1rem to 1.25rem.
+    expect(fluidReading("clamp(1rem, 0.875rem + 0.5vw, 1.25rem)")).toEqual({
+      short: "16 → 20 px",
+      full: "16 px on small screens, growing to 20 px on large ones",
+    });
+    expect(fluidReading("clamp(0.405rem, 1vw, 0.6rem)")?.short).toBe(
+      "6.5 → 9.6 px"
+    );
+  });
+
+  it("reads the sizes the clamp reaches, not bounds it never comes to", () => {
+    // Never below 32px at any page width: its preferred term starts at 2rem.
+    expect(fluidReading("clamp(1rem, 2rem + 1vw, 3rem)")).toEqual({
+      short: "32 → 48 px",
+      full: "32 px on small screens, growing to 48 px on large ones",
+    });
+  });
+
+  it("says a size that shrinks as shrinking", () => {
+    const shrinking = fluidValue(
+      { small: 48, large: 32 },
+      { min: 360, max: 1280 }
+    );
+    expect(fluidReading(shrinking)?.full).toBe(
+      "48 px on small screens, shrinking to 32 px on large ones"
+    );
+  });
+
+  it("says nothing for a plain length or what it cannot read", () => {
+    expect(fluidReading("16px")).toBeUndefined();
+    expect(fluidReading("clamp(1rem, 4vw, 50%)")).toBeUndefined();
   });
 });
