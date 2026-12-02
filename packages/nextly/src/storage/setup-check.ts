@@ -207,14 +207,18 @@ export async function checkStorage(
     `Nextly checked this storage with this file (${id}). It is deleted at once; if it is still here, it is safe to delete.`
   );
   let path: string;
-  const uploading = adapter.upload(body, {
-    filename: `nextly-storage-check-${id}.txt`,
-    mimeType: "text/plain",
-    // Named as every image upload names it, so a storage that picks its
-    // namespace or policy by collection is checked on the path images take.
-    collection: "media",
-    ...(folder === undefined ? {} : { folder }),
-  });
+  // Called inside an async function, so a storage that throws before it
+  // returns a promise (checking its keys first, say) fails as a rejection
+  // does: through `failed`, its reason scrubbed, never past the check.
+  const uploading = (async () =>
+    adapter.upload(body, {
+      filename: `nextly-storage-check-${id}.txt`,
+      mimeType: "text/plain",
+      // Named as every image upload names it, so a storage that picks its
+      // namespace or policy by collection is checked on the path images take.
+      collection: "media",
+      ...(folder === undefined ? {} : { folder }),
+    }))();
   try {
     ({ path } = await bounded(uploading));
   } catch (error) {

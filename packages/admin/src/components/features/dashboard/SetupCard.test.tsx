@@ -1125,6 +1125,28 @@ describe("after a skip or a restore", () => {
     );
   });
 
+  it("says a skip whose step the next read no longer has, without inventing the step", async () => {
+    // The Singles skip landed, then the site's last Single went: the step is gone from the read.
+    // It is still named by its words, and the card neither throws nor loses its live region.
+    const { rerender } = draw(dataOf(stepsOf(FRESH_WEBSITE)));
+    fireEvent.click(
+      within(lineOf("singles")).getByRole("button", {
+        name: "Skip: Fill in your Singles",
+      })
+    );
+    await waitFor(() => expect(retry).toHaveBeenCalled());
+    rerender(
+      tree(
+        dataOf(stepsOf(FRESH_WEBSITE.filter(step => step.kind !== "singles")))
+      )
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("status")).toHaveTextContent(
+        /^Fill in your Singles skipped\./
+      )
+    );
+  });
+
   it("moves focus after a Restore to the restored step's own button, and says so", async () => {
     const skipped = withStatus(FRESH_WEBSITE, "invite", "skipped");
     const { rerender } = draw(dataOf(stepsOf(skipped)));

@@ -274,6 +274,21 @@ describe("what the server log is told of a failure", () => {
     expect(logged()).toContain("does not match");
   });
 
+  it("answers, and scrubs, a storage whose upload throws before it returns a promise", async () => {
+    // A storage checking its keys before it starts: the throw is the check's write failure, its
+    // value scrubbed, never an error that leaves the check unscrubbed.
+    const bucket = new Bucket("vercel-blob");
+    bucket.upload = () => {
+      throw new Error(`Bad token ${SECRET}`);
+    };
+    expect(
+      await checkStorage(bucket, { BLOB_READ_WRITE_TOKEN: SECRET })
+    ).toEqual({ ok: false, stage: "write", missing: [] });
+    expect(warn).toHaveBeenCalled();
+    expect(logged()).not.toContain(SECRET);
+    expect(logged()).toContain("Bad token");
+  });
+
   it("keeps a logged reason short", async () => {
     const bucket = new Bucket("s3");
     bucket.upload = async () => {

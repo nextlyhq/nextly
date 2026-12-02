@@ -36,7 +36,7 @@ import {
 import { DASHBOARD_LAYOUT_KEY } from "@admin/hooks/queries/useDashboardLayout";
 import { protectedApi } from "@admin/lib/api/protectedApi";
 
-import { stepPresentation } from "./step-presentation";
+import { stepLabel } from "./step-presentation";
 import { DASHBOARD_SETUP_KEY } from "./useSetupResume";
 
 const SETUP_PATH = "/dashboard/setup";
@@ -175,9 +175,8 @@ function shownChange(
   pending: PendingChange
 ): Shown {
   const at = steps.findIndex(step => step.kind === pending.kind);
-  const { label } = stepPresentation(
-    steps[at] ?? ({ kind: pending.kind, status: "open" } as SetupStep)
-  );
+  // Named by its kind: the step may be gone from the read that shows the change.
+  const label = stepLabel(pending.kind);
   const line = root.querySelector(`[data-setup-step="${pending.kind}"]`);
   const allSet = root.querySelector<HTMLElement>("[data-setup-all-set-title]");
   if (pending.change === "restore") {
@@ -194,7 +193,7 @@ function shownChange(
   }
   const next = nextOpen(root, steps, at);
   if (next === undefined) return { focus: allSet, announce: said };
-  const nextLabel = stepPresentation(next.step).label;
+  const nextLabel = stepLabel(next.step.kind);
   return { focus: next.control, announce: `${said} Next: ${nextLabel}.` };
 }
 
