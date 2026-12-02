@@ -131,7 +131,7 @@ const REQUIRE_DECLARATION = requireDeclaration("createRequire");
  * and the files its deployed routes need beyond their traces.
  */
 const HTML_LIMITED_BOTS_IMPORT =
-  'import { nextlyHtmlLimitedBots, nextlyTracingIncludes } from "nextly/next";';
+  'import {\n  nextlyHtmlLimitedBots,\n  nextlyTracingIncludes,\n  nextlyUploadHeaders,\n} from "nextly/next";';
 /**
  * The crawlers answered with each page's whole head in the first HTML rather
  * than streamed it: Next.js's own list, the main Googlebot and the AI
@@ -151,6 +151,17 @@ const TRACING_INCLUDES_LINE = `  // Files Nextly loads at request time that the 
   outputFileTracingIncludes: { "/**": nextlyTracingIncludes() },`;
 
 /**
+ * The headers Nextly's uploads route sends, for uploads Next.js serves as
+ * static files from `public/uploads` (`nextlyUploadHeaders`): nosniff, and
+ * on an SVG the policy that stops it running script when opened directly.
+ */
+const UPLOAD_HEADERS_LINES = `  // Uploads served as static files carry the headers Nextly sends for them:
+  // nosniff, and on an SVG the policy that stops it running script.
+  async headers() {
+    return nextlyUploadHeaders();
+  },`;
+
+/**
  * Render a complete next.config.ts file for the selected database.
  */
 export function buildNextConfigTemplate(database: DatabaseConfig): string {
@@ -162,6 +173,7 @@ ${CACHE_COMPONENTS_ON}
   serverExternalPackages: ${packageListLiteral(database)},
 ${HTML_LIMITED_BOTS_LINE}
 ${TRACING_INCLUDES_LINE}
+${UPLOAD_HEADERS_LINES}
 };
 
 export default nextConfig;
@@ -181,6 +193,7 @@ ${CACHE_COMPONENTS_ON}
   serverExternalPackages: ${packageListLiteral(database)},
 ${HTML_LIMITED_BOTS_LINE}
 ${TRACING_INCLUDES_LINE}
+${UPLOAD_HEADERS_LINES}
 };
 
 export default nextConfig;

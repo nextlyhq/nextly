@@ -178,6 +178,8 @@ const MEDIA_ACTION_BY_ROUTE: Partial<
   "media-usage": "read",
   // A copy is read as the item is, so it is never more readable than it.
   "serve-media-copy": "read",
+  // So is an item's own file, past the fonts its route serves to anyone.
+  "serve-media-bytes": "read",
   "upload-media": "create",
   "create-folder": "create",
   "update-media": "update",
@@ -203,6 +205,7 @@ const READ_ROUTE_TYPES = new Set<ParsedMediaRoute["type"]>([
   "get-root-contents",
   "media-counts",
   "serve-media-copy",
+  "serve-media-bytes",
 ]);
 
 /**
@@ -237,10 +240,14 @@ async function gateMediaRoute(
     if (!READ_ROUTE_TYPES.has(route.type)) {
       throwUnmatchedRoute(path, method);
     }
-    // A copy is an image's bytes, which no other read here hands out: it is
-    // served on this mount only while a visitor may read media, as the gated
-    // mount serves a visitor, so a copy is never more readable than its item.
-    if (route.type === "serve-media-copy") {
+    // A copy and an item's own file are its bytes, which no other read here
+    // hands out: they are served on this mount only while a visitor may read
+    // media, as the gated mount serves a visitor, so neither is ever more
+    // readable than its item.
+    if (
+      route.type === "serve-media-copy" ||
+      route.type === "serve-media-bytes"
+    ) {
       await ensureInitialized();
       if (
         !(await visitorReadsSystemResource(
@@ -290,6 +297,27 @@ async function gateMediaRoute(
     actor: actorFromAuthContext(auth),
     auth,
   };
+}
+
+/**
+ * Whether this mount's gate lets the caller read the route: the same gate,
+ * asked as a question rather than answered with its refusal, for a route
+ * that refuses as if the item were absent. Only a refusal is a no; anything
+ * else the gate throws (a database that cannot be reached) stays an error.
+ */
+async function passesReadGate(
+  request: Request,
+  route: ParsedMediaRoute,
+  path: string[] | undefined,
+  requireAuth: boolean
+): Promise<boolean> {
+  try {
+    const gate = await gateMediaRoute(request, route, path, "GET", requireAuth);
+    return !(gate instanceof Response);
+  } catch (error) {
+    if (NextlyError.isAuthRequired(error)) return false;
+    throw error;
+  }
 }
 
 // ============================================================
@@ -1181,16 +1209,19 @@ export function createMediaHandlers(options?: MediaHandlerOptions) {
         const resolvedParams = await ctx.params;
         const route = parseMediaRoute(resolvedParams.path, "GET");
         /*
-         * Answered BEFORE the gate, and deliberately: a browser fetching a
+         * Answered before the gate, and deliberately: a browser fetching a
          * font carries no session, so on a gated mount this route would
          * otherwise answer 401 and the page would fall back to another face.
-         * What keeps that safe is that the handler serves only the publicly
-         * servable mime types and 404s everything else — the whole of its
-         * access control, stated in one place.
+         * The handler serves a font to anyone and asks this mount's own gate
+         * (`mayRead`) about every other type, refusing as if absent.
          */
         if (route.type === "serve-media-bytes") {
           await ensureInitialized();
-          return await handleServeMediaBytes(route.mediaId!, request);
+          return await handleServeMediaBytes(route.mediaId!, request, {
+            privateCache: requireAuth,
+            mayRead: () =>
+              passesReadGate(request, route, resolvedParams.path, requireAuth),
+          });
         }
         const gate = await gateMediaRoute(
           request,
