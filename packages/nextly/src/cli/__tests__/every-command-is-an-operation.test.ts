@@ -30,7 +30,52 @@ import { addOperationCommands, builtOperationOf } from "../render/build";
  * alias on a line of its own. A task that moves a command onto the operation
  * list removes its lines.
  */
-const REGISTERED_BY_HAND: readonly string[] = [];
+const REGISTERED_BY_HAND: readonly string[] = [
+  "add",
+  "build",
+  "db:sync",
+  "events abandon",
+  "events report",
+  "generate:manifest",
+  "generate:schema",
+  "generate:types",
+  "generate:widget",
+  "i18n:convert-zoned-dates",
+  "i18n:restore",
+  "init",
+  "media orphans",
+  "media reindex-usage",
+  "media remove-sizes",
+  "migrate",
+  "migrate:baseline",
+  "migrate:check",
+  "migrate:create",
+  "migrate:down",
+  "migrate:field-groups",
+  "migrate:fresh",
+  "migrate:resolve",
+  "migrate:status",
+  "permissions:cleanup",
+  "plugins add",
+  "plugins info",
+  "plugins install",
+  "plugins list",
+  "plugins uninstall",
+  "prune",
+  "repair-columns",
+  "setup-token",
+  "sync",
+  "telemetry disable",
+  "telemetry enable",
+  "telemetry reset",
+  "telemetry status",
+  "upgrade",
+  "users:clear-plaintext-passwords",
+  "users:create-admin",
+  "webhooks:prune",
+  "workflow:move-stranded",
+  "workflow:stranded",
+];
 
 /** A runner no walk may load: the walk only reads the program. */
 const neverRun = () => Promise.reject(new Error("the walk ran a command"));
