@@ -11,12 +11,15 @@
  * @module components/features/releases/__tests__/AddDocumentsDialog.test
  */
 import userEvent from "@testing-library/user-event";
+import type { ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { render, screen, waitFor } from "@admin/__tests__/utils";
 
 import type { PickerDocument } from "../add-documents";
 import { AddDocumentsDialog } from "../AddDocumentsDialog";
+import { releaseWhenLine } from "../release-page";
+import { readerZone } from "../release-timezone";
 
 const { state } = vi.hoisted(() => ({
   state: {
@@ -164,13 +167,27 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function open(inRelease: string[] = []) {
+/** A release not yet scheduled, as its page holds it. */
+const AUTUMN = {
+  id: "r1",
+  title: "Autumn",
+  state: "draft",
+  scheduledAt: null,
+  timezone: null,
+  publishedAt: null,
+  updatedAt: "2026-11-20T09:00:00.000Z",
+} as const;
+
+function open(
+  inRelease: string[] = [],
+  release: ComponentProps<typeof AddDocumentsDialog>["release"] = AUTUMN
+) {
   const onOpenChange = vi.fn();
   render(
     <AddDocumentsDialog
       open
       onOpenChange={onOpenChange}
-      release={{ id: "r1", title: "Autumn" }}
+      release={release}
       inRelease={new Set(inRelease)}
     />
   );
@@ -314,6 +331,24 @@ describe("the sheet", () => {
       "to “Autumn”"
     );
     expect(screen.getByLabelText("Find a document")).toHaveFocus();
+  });
+
+  it("says when a scheduled release runs, as the release page beside it says it", () => {
+    const release = {
+      ...AUTUMN,
+      state: "scheduled",
+      scheduledAt: "2026-12-04T09:00:00.000Z",
+      timezone: "Europe/London",
+    } as const;
+    open([], release);
+    const { lead, time } = releaseWhenLine(release, {
+      readerZone: readerZone(),
+      now: Date.now(),
+    });
+    expect(lead).toBe("Goes live");
+    expect(screen.getByRole("dialog")).toHaveAccessibleDescription(
+      `to “Autumn” · Goes live ${time?.local}`
+    );
   });
 
   it("closes on Escape", async () => {

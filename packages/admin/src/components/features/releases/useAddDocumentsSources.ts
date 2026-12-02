@@ -190,6 +190,8 @@ export function useAddDocumentsSources(
         queryFn: () =>
           entryApi.find(scope.slug, {
             where: { _pendingChange: true, id: { in: ids } },
+            // Only which rows answer is used, so only their ids are read.
+            select: { id: true },
             limit: ids.length,
             depth: 0,
           }),

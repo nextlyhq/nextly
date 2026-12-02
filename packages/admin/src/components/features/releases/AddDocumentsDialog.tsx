@@ -68,7 +68,7 @@ import {
 } from "./add-documents";
 import { useReturnFocusOnClose } from "./dialog-opener";
 import { isDefiniteRefusal, releaseErrorMessage } from "./release-error";
-import { releaseTimeText } from "./release-time";
+import { releaseWhenLine } from "./release-page";
 import { readerZone } from "./release-timezone";
 import { ReleaseActionChoice } from "./ReleaseActionChoice";
 import { useAddDocumentsSources } from "./useAddDocumentsSources";
@@ -76,9 +76,17 @@ import { useAddDocumentsSources } from "./useAddDocumentsSources";
 export interface AddDocumentsDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** The release, and its time where it has one, which the sheet names. */
-  release: Pick<Release, "id" | "title"> &
-    Partial<Pick<Release, "state" | "scheduledAt" | "timezone">>;
+  /** The release, and what its page says of when it runs, which the sheet names. */
+  release: Pick<
+    Release,
+    | "id"
+    | "title"
+    | "state"
+    | "scheduledAt"
+    | "timezone"
+    | "publishedAt"
+    | "updatedAt"
+  >;
   /** The documents the release holds that the reader can see, by key. */
   inRelease: ReadonlySet<string>;
   /**
@@ -96,21 +104,17 @@ function documentsCount(count: number): string {
 }
 
 /**
- * The release as the sheet's header names it: its title, and its time where
- * it is still to run, read on the reader's clock as the release page reads it.
+ * The release as the sheet's header names it: its title, then the release
+ * page's own line about when it runs ("Goes live …"), where that line has a
+ * time, so the sheet and the page beside it never say it two ways.
  */
 function releaseLine(release: AddDocumentsDialogProps["release"]): string {
-  const ahead = release.state === "scheduled" || release.state === "blocked";
-  const time = ahead
-    ? releaseTimeText(release.scheduledAt, {
-        readerZone: readerZone(),
-        now: Date.now(),
-        scheduledZone: release.timezone ?? null,
-      })
-    : null;
-  return time
-    ? `to “${release.title}” · ${time.local}`
-    : `to “${release.title}”`;
+  const named = `to “${release.title}”`;
+  const { lead, time } = releaseWhenLine(release, {
+    readerZone: readerZone(),
+    now: Date.now(),
+  });
+  return time ? `${named} · ${lead} ${time.local}` : named;
 }
 
 export function AddDocumentsDialog({

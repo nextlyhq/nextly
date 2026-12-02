@@ -170,6 +170,7 @@ describe("which listed documents hold unpublished changes", () => {
     );
     expect(check?.[1]).toMatchObject({
       where: { _pendingChange: true, id: { in: ["p1", "p2", "p3"] } },
+      select: { id: true },
     });
     const byId = Object.fromEntries(
       result.current.documents.map(doc => [doc.entryId, doc.pendingChange])

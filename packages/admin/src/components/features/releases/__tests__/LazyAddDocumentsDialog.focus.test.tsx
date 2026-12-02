@@ -73,7 +73,15 @@ function ReleasePage(): JSX.Element {
       <LazyAddDocumentsDialog
         open={open}
         onOpenChange={setOpen}
-        release={{ id: "r1", title: "Autumn" }}
+        release={{
+          id: "r1",
+          title: "Autumn",
+          state: "draft",
+          scheduledAt: null,
+          timezone: null,
+          publishedAt: null,
+          updatedAt: "2026-11-20T09:00:00.000Z",
+        }}
         inRelease={new Set()}
       />
     </>
