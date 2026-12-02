@@ -164,10 +164,8 @@ import { readWithoutDatabase } from "../utils/project-dialect";
 // Types
 // ============================================================================
 
-// F11 PR 4: no command-specific options today. Global options
-// (--config, --cwd, --verbose, --quiet) are inherited from the program.
-// `Record<string, never>` is the idiomatic "intentionally empty" shape;
-// avoids the `_placeholder?: never` workaround the first draft used.
+// The check's own options; the global ones (--config, --cwd, --verbose,
+// --quiet) are inherited from the program.
 export interface MigrateCheckCommandOptions {
   /** The dialect the migrations are for, where nothing else says (`projectDialect`). */
   dialect?: SupportedDialect;
@@ -513,9 +511,9 @@ function groupFileOf(sqlName: string): string {
 }
 
 /**
- * F11 PR 4: pure-input check pipeline. Extracted so unit tests can call
- * it with a tmp `migrationsDir` + a hand-built desired snapshot, without
- * spinning up the loadConfig + validateDatabaseEnv plumbing.
+ * The check pipeline over its inputs alone, so a test can call it with a
+ * temporary `migrationsDir` and a hand-built desired snapshot, without
+ * loading a configuration or a database environment.
  *
  * The CLI entry point (`runMigrateCheck`) loads config + dialect, builds
  * the desired snapshot, then delegates here. Every exit happens inside this
@@ -646,8 +644,8 @@ export async function runChecks(args: {
   try {
     latest = await loadLatestSnapshot(metaDir, args.templateStart);
   } catch (err) {
-    // F11 PR 4 review fix #3: see INVALID_SNAPSHOT comment above. The checks below compare
-    // against the newest snapshot, so with none readable they have nothing to compare with.
+    // An unreadable newest snapshot is a finding (INVALID_SNAPSHOT, above). The checks below
+    // compare against the newest snapshot, so with none readable they have nothing to compare with.
     if (!(err instanceof SnapshotFileError)) throw err;
     findings.push({
       error: migrationSnapshotInvalid(err.message),
