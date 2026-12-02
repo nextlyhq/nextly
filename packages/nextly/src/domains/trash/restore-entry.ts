@@ -14,6 +14,7 @@
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type {
   SqlParam,
+  SupportedDialect,
   TransactionContext,
   WhereClause,
 } from "@nextlyhq/adapter-drizzle/types";
@@ -37,11 +38,16 @@ import { VERSIONS_TABLE } from "../../schemas/versions/types";
 import { reopenEndedLife } from "../content-events/reopen-life";
 import { recordWriteEvent } from "../content-events/write-event";
 import { COMPANION_PARENT_COLUMN } from "../i18n/companion-columns";
+import { isTextKind } from "../i18n/migration/companion-unique-indexes";
+import { fieldToLocalizedColumnSpec } from "../i18n/migration/field-to-column-spec";
 import {
   builderColumnIsUnique,
   fieldProducesColumn,
 } from "../schema/field-rules";
-import { fieldsStoredOnRow } from "../schema/services/field-column-descriptor";
+import {
+  type ColumnOrigin,
+  fieldsStoredOnRow,
+} from "../schema/services/field-column-descriptor";
 import { expandComponentFields } from "../webhooks/expand-component-fields";
 import { recordMutationEvent } from "../webhooks/record-mutation-event";
 import {
@@ -453,11 +459,12 @@ async function conflictsOf(
   tx: TransactionContext,
   record: TrashRecord,
   collection: RestoreCollection,
-  groups: readonly RestoreFieldGroup[]
+  groups: readonly RestoreFieldGroup[],
+  dialect: SupportedDialect
 ): Promise<TrashConflict[]> {
   const conflicts: TrashConflict[] = [];
   for (const place of placesOf(record, collection, groups)) {
-    for (const { name, value } of uniqueValuesAt(place, collection)) {
+    for (const { name, value } of uniqueValuesAt(place, collection, dialect)) {
       const conflict = await conflictAt(tx, place, name, value, record.itemId);
       if (conflict !== undefined) conflicts.push(conflict);
     }
@@ -472,15 +479,48 @@ async function conflictsOf(
  */
 function uniqueValuesAt(
   place: UniquePlace,
-  collection: RestoreCollection
+  collection: RestoreCollection,
+  dialect: SupportedDialect
 ): { name: string; value: unknown }[] {
+  const fields = place.group?.fields ?? collection.fields;
   const names =
     place.group === undefined
       ? uniqueFieldNames(collection.fields, place.locale === undefined)
       : uniqueFieldNames(place.group.fields, false);
   return names
     .filter(name => name in place.row)
-    .map(name => ({ name, value: keptColumn(place.row, name) }));
+    .map(name => ({ name, value: keptColumn(place.row, name) }))
+    .filter(
+      ({ name, value }) =>
+        place.locale === undefined ||
+        !blankInLanguageIndex(
+          fields.find(field => field.name === name),
+          value,
+          dialect,
+          place.group === undefined ? "collection" : "fieldGroup"
+        )
+    );
+}
+
+/**
+ * Whether `value`, kept on a row per language, is a blank its unique index
+ * leaves out: a text column's `''`, which is never a duplicate of another
+ * (`companion-unique-indexes.ts`). Which columns store text is read off the
+ * same column spec that index is built from.
+ */
+function blankInLanguageIndex(
+  field: RestoreField | undefined,
+  value: unknown,
+  dialect: SupportedDialect,
+  builtBy: ColumnOrigin
+): boolean {
+  if (value !== "" || typeof field?.type !== "string") return false;
+  const spec = fieldToLocalizedColumnSpec(
+    { ...field, type: field.type },
+    dialect,
+    builtBy
+  );
+  return spec !== null && isTextKind(spec.kind);
 }
 
 /**
@@ -625,6 +665,24 @@ function refusePublishedWithPendingEdits(
       "This entry was published and has unpublished edits. Restoring it is not available yet; it stays in the trash.",
     logContext: { trashId, reason: "published-with-pending-edits" },
   });
+}
+
+/**
+ * A select that answers no rows where the table is one this process does not
+ * hold. That is known before any statement runs, so the transaction stays
+ * usable.
+ */
+async function selectTolerantly<T>(
+  tx: TransactionContext,
+  table: string,
+  options: Parameters<TransactionContext["select"]>[1]
+): Promise<T[]> {
+  try {
+    return await tx.select<T>(table, options);
+  } catch (error) {
+    if (isUnregisteredTable(error)) return [];
+    throw error;
+  }
 }
 
 /**
@@ -780,25 +838,6 @@ async function rowsStillValid(
   return rows.filter(row => !there.has(String(row.id)));
 }
 
-/**
- * The parent and language of `table`'s rows matching `where`; none where the
- * table is one this process does not hold, which the put-back then refuses
- * (`putBackRow`). The refusal comes before any statement, so the
- * transaction stays usable.
- */
-async function selectLanguageKeys(
-  tx: TransactionContext,
-  table: string,
-  options: { columns: string[]; where: WhereClause }
-): Promise<Record<string, unknown>[]> {
-  try {
-    return await tx.select<Record<string, unknown>>(table, options);
-  } catch (error) {
-    if (isUnregisteredTable(error)) return [];
-    throw error;
-  }
-}
-
 /** The most parents one statement names. */
 const PARENTS_PER_STATEMENT = 200;
 
@@ -827,7 +866,10 @@ async function languageRowsNotThere(
   ];
   const there = new Set<string>();
   for (let at = 0; at < parents.length; at += PARENTS_PER_STATEMENT) {
-    const found = await selectLanguageKeys(tx, table, {
+    // None where the table is one this process does not hold, which the
+    // put-back then refuses (`putBackRow`): the refusal comes before any
+    // statement, so the transaction stays usable.
+    const found = await selectTolerantly<Record<string, unknown>>(tx, table, {
       columns: [COMPANION_PARENT_COLUMN, "_locale"],
       where: {
         and: [
@@ -1140,7 +1182,13 @@ export async function restoreTrashedEntry(
     }
     // A value it held that another entry holds now is answered, and nothing
     // is written: the restore is asked again once the value is free.
-    const conflicts = await conflictsOf(tx, record, collection, groups);
+    const conflicts = await conflictsOf(
+      tx,
+      record,
+      collection,
+      groups,
+      deps.adapter.getCapabilities().dialect
+    );
     if (conflicts.length > 0) {
       return {
         restored: false,

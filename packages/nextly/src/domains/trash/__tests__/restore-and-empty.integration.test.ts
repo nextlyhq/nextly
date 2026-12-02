@@ -421,6 +421,33 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     }
   });
 
+  it("restores an entry whose translated unique value is blank in a language another entry leaves blank too", async () => {
+    const t = await boot(dialect);
+    const first = await post(t, "blank-one");
+    const second = await post(t, "blank-two");
+    // Each blank in German, kept as '' (a write through the API stores a
+    // blank as null; '' is what values brought into the language table keep,
+    // and what its unique index and the check adding it leave out).
+    await t.adapter.update(
+      `dc_${POSTS}_locales`,
+      { slug: "" },
+      { and: [{ column: "_locale", op: "=", value: "de" }] }
+    );
+    const blanks = await t.adapter.select<{ slug: unknown }>(
+      `dc_${POSTS}_locales`,
+      { where: { and: [{ column: "_locale", op: "=", value: "de" }] } }
+    );
+    // What the restore meets: a blank kept as '' on both rows.
+    expect(blanks.map(row => row.slug)).toEqual(["", ""]);
+    await t.nextly.delete({ collection: POSTS, id: first });
+
+    expect(await restoreOf(t, { id: first })).toMatchObject({
+      restored: true,
+      id: first,
+    });
+    expect(await stored(t, first)).toMatchObject({ slug: "blank-one" });
+  });
+
   it("a slug taken since is asked for again, writing nothing, and restores once it is free", async () => {
     const t = await boot(dialect);
     const first = await post(t, "taken");
