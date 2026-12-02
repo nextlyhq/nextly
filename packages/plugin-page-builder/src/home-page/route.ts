@@ -46,7 +46,7 @@ import type { SiteHomePage } from "./option";
 import { homePageId, homePageService, type HomePageDeps } from "./service";
 import {
   HOME_PAGE_CHOSEN,
-  HOME_PAGE_DELETE_REFUSAL,
+  HOME_PAGE_DELETE_HINT,
   HOME_PAGE_UNPUBLISH_TEXT,
   HOME_PAGE_UNPUBLISH_TITLE,
   HOME_PAGE_CLEARED,
@@ -177,7 +177,10 @@ async function holdsAnswer(
     home === null || !ids.includes(home)
       ? []
       : [
-          { id: home, action: "delete", reason: HOME_PAGE_DELETE_REFUSAL },
+          // The admin draws Delete held with this beside it, as the
+          // builder's Pages panel does; a delete sent anyway is refused with
+          // the full sentence (`page-claims-hook`).
+          { id: home, action: "delete", reason: HOME_PAGE_DELETE_HINT },
           {
             id: home,
             action: "unpublish",

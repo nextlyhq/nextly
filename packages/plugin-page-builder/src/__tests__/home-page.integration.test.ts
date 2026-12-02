@@ -61,6 +61,7 @@ import {
 import { HOME_PAGE_SERVICE } from "../home-page/service";
 import {
   HOME_IN_CODE_REFUSAL,
+  HOME_PAGE_DELETE_HINT,
   HOME_PAGE_DELETE_REFUSAL,
   HOME_PAGE_NOT_PUBLISHED,
 } from "../home-page/words";
@@ -485,7 +486,7 @@ describe.each(getConfiguredTestDialects())(
       expect(response.status).toBe(200);
       const body = (await response.json()) as { items: unknown[] };
       expect(body.items).toEqual([
-        { id: homeId, action: "delete", reason: HOME_PAGE_DELETE_REFUSAL },
+        { id: homeId, action: "delete", reason: HOME_PAGE_DELETE_HINT },
         {
           id: homeId,
           action: "unpublish",
