@@ -285,6 +285,13 @@ interface Bound {
   configured: Set<string>;
   /** Names of a plugin service, by which: `const { collections } = ctx.services`. */
   services: Map<string, string>;
+  /**
+   * Names bound to the Direct API somewhere in the file that also name
+   * something else in it (a parameter, another value, another import). The
+   * file is read as a whole, not scope by scope, so which one a call reaches
+   * is not known here: its calls are listed, never rewritten.
+   */
+  ambiguous: Set<string>;
 }
 
 /** Whether `node` is `new Nextly(…)`: an instance whose default its own options set. */
@@ -337,10 +344,39 @@ function serviceBindings(
   }
 }
 
+/** The package whose `nextly` export is the Direct API. */
+const NEXTLY_PACKAGE = "nextly";
+
+/**
+ * The names a parameter, a catch clause, a function or a class declares in
+ * `node`: names that may be something other than the Direct API.
+ */
+function declaredNames(node: SyntaxNode): string[] {
+  const named = (value: unknown): string[] => {
+    const plain =
+      isNode(value) && value.type === "AssignmentPattern"
+        ? value.left
+        : isNode(value) && value.type === "TSParameterProperty"
+          ? value.parameter
+          : value;
+    return isNode(plain) && plain.type === "Identifier"
+      ? [plain.name as string]
+      : [];
+  };
+  const own =
+    node.type === "FunctionDeclaration" || node.type === "ClassDeclaration"
+      ? named(node.id)
+      : [];
+  const params = Array.isArray(node.params) ? node.params.flatMap(named) : [];
+  const caught = node.type === "CatchClause" ? named(node.param) : [];
+  return [...own, ...params, ...caught];
+}
+
 /**
  * The names a file binds to the Direct API or to a plugin service. Read for
  * the whole file, not per scope: a name bound to one anywhere is read as one
- * everywhere in it.
+ * everywhere in it, unless the file also declares it as something else, when
+ * it is ambiguous and its calls are listed (`Bound.ambiguous`).
  */
 function boundNames(root: SyntaxNode): Bound {
   const bound: Bound = {
@@ -348,7 +384,10 @@ function boundNames(root: SyntaxNode): Bound {
     typed: new Set(),
     configured: new Set(),
     services: new Map(),
+    ambiguous: new Set(),
   };
+  // Every name the file also declares as something else.
+  const declaredElsewhere = new Set<string>();
   // A name ever given an instance of its own (`api = new Nextly(…)`): that
   // instance's options set its default, so its calls are not read as relying
   // on the shared one's; the construction itself is rewritten instead.
@@ -362,11 +401,26 @@ function boundNames(root: SyntaxNode): Bound {
           : undefined;
     const value = node.type === "VariableDeclarator" ? node.init : node.right;
     if (isNode(target) && target.type === "Identifier") {
-      bindName(target.name as string, value, bound, constructed);
+      const name = target.name as string;
+      if (!bindName(name, value, bound, constructed)) {
+        declaredElsewhere.add(name);
+      }
     }
-    // `import { nextly as cms } from "nextly"`.
-    if (node.type === "ImportSpecifier" && importsNextly(node)) {
-      bound.nextly.add((node.local as SyntaxNode).name as string);
+    for (const name of declaredNames(node)) declaredElsewhere.add(name);
+    // `import { nextly as cms } from "nextly"`, from Nextly's own package
+    // only: another package's `nextly` is not the Direct API.
+    if (node.type === "ImportDeclaration") {
+      const from = isNode(node.source) ? node.source.value : undefined;
+      for (const specifier of (node.specifiers as unknown[]) ?? []) {
+        if (!isNode(specifier) || !isNode(specifier.local)) continue;
+        const local = specifier.local.name as string;
+        if (from === NEXTLY_PACKAGE && importsNextly(specifier)) {
+          bound.nextly.add(local);
+        } else {
+          declaredElsewhere.add(local);
+          if (local === "nextly") bound.nextly.delete(local);
+        }
+      }
     }
     // A parameter, or any other name, declared `Nextly`.
     if (node.type === "Identifier" && typedNextly(node)) {
@@ -379,6 +433,15 @@ function boundNames(root: SyntaxNode): Bound {
   });
   for (const name of constructed) bound.nextly.delete(name);
   for (const name of bound.configured) bound.nextly.delete(name);
+  // A name given the Direct API that the file also declares as something
+  // else: which a call reaches is not known here. `nextly` itself keeps its
+  // meaning, as the package's own name for it.
+  for (const name of bound.nextly) {
+    if (name !== "nextly" && declaredElsewhere.has(name)) {
+      bound.nextly.delete(name);
+      bound.ambiguous.add(name);
+    }
+  }
   for (const name of bound.nextly) bound.typed.delete(name);
   return bound;
 }
@@ -404,15 +467,15 @@ function bindName(
   value: unknown,
   bound: Bound,
   constructed: Set<string>
-): void {
+): boolean {
   if (isNewNextly(value)) {
     constructed.add(name);
-    return;
+    return true;
   }
   const getter = getterCall(value);
   if (getter === "configured") {
     bound.configured.add(name);
-    return;
+    return true;
   }
   const plain = unwrapped(value);
   const alias =
@@ -421,7 +484,10 @@ function bindName(
     bound.nextly.has(plain.name as string);
   if (getter === "shared" || alias || memberName(plain) === "nextly") {
     bound.nextly.add(name);
+    return true;
   }
+  // `let api;` binds nothing yet: a later assignment says what it holds.
+  return value === null || value === undefined;
 }
 
 /** Every node under `root`, depth first. */
@@ -438,8 +504,13 @@ function walk(root: SyntaxNode, visit: (node: SyntaxNode) => void): void {
 }
 
 /** The property names an object literal writes itself, and whether it spreads anything in. */
-function keysOf(object: SyntaxNode): { keys: Set<string>; spreads: boolean } {
+function keysOf(object: SyntaxNode): {
+  keys: Set<string>;
+  spreads: boolean;
+  values: Map<string, unknown>;
+} {
   const keys = new Set<string>();
+  const values = new Map<string, unknown>();
   let spreads = false;
   for (const property of (object.properties as unknown[]) ?? []) {
     if (!isNode(property)) continue;
@@ -449,11 +520,93 @@ function keysOf(object: SyntaxNode): { keys: Set<string>; spreads: boolean } {
     }
     const key = property.key;
     if (property.computed !== true && isNode(key)) {
-      if (key.type === "Identifier") keys.add(key.name as string);
-      if (key.type === "StringLiteral") keys.add(key.value as string);
+      const name =
+        key.type === "Identifier"
+          ? (key.name as string)
+          : key.type === "StringLiteral"
+            ? (key.value as string)
+            : undefined;
+      if (name !== undefined) {
+        keys.add(name);
+        values.set(name, property.value);
+      }
     }
   }
-  return { keys, spreads };
+  return { keys, spreads, values };
+}
+
+/**
+ * Whether a value may be undefined when the call runs: a name, a member read,
+ * or a choice between values. Such a value followed the old trusted default
+ * when it was undefined, and is checked now, so it does not say who the call
+ * is made as.
+ */
+function mayBeUndefined(value: unknown): boolean {
+  const plain = unwrapped(value);
+  if (!isNode(plain)) return true;
+  return [
+    "Identifier",
+    "MemberExpression",
+    "OptionalMemberExpression",
+    "OptionalCallExpression",
+    "ConditionalExpression",
+    "LogicalExpression",
+  ].includes(plain.type);
+}
+
+/** Whether a value is the literal `kind` (`BooleanLiteral`, `StringLiteral`). */
+const literal =
+  (kind: string) =>
+  (value: unknown): boolean => {
+    const plain = unwrapped(value);
+    return isNode(plain) && plain.type === kind;
+  };
+
+/** The keys that say who a call is made as, each with what a sure value is. */
+type AccessKeys = Readonly<Record<string, (value: unknown) => boolean>>;
+
+/** A Direct API call's: `overrideAccess` as a literal, or a person it names. */
+const DIRECT_ACCESS: AccessKeys = {
+  overrideAccess: literal("BooleanLiteral"),
+  principal: value => !mayBeUndefined(value),
+};
+/** A plugin service call's: `as` as a literal, or a person it names. */
+const SERVICE_ACCESS: AccessKeys = {
+  as: literal("StringLiteral"),
+  principal: value => !mayBeUndefined(value),
+};
+/** An instance of one's own: its default, as a literal. */
+const CONSTRUCTION_ACCESS: AccessKeys = {
+  overrideAccess: literal("BooleanLiteral"),
+};
+
+/**
+ * What an options object says about who the call is made as: `stated` by a
+ * key whose value cannot be undefined, `unsure` where such a key's value may
+ * be (its name), or `absent`.
+ */
+function accessSaid(
+  object: SyntaxNode,
+  rules: AccessKeys
+): { said: "stated" } | { said: "unsure"; key: string } | { said: "absent" } {
+  const { values } = keysOf(object);
+  let unsure: string | undefined;
+  for (const [key, sure] of Object.entries(rules)) {
+    if (!values.has(key)) continue;
+    if (sure(values.get(key))) return { said: "stated" };
+    unsure ??= key;
+  }
+  return unsure === undefined
+    ? { said: "absent" }
+    : { said: "unsure", key: unsure };
+}
+
+/** The listing for an access option whose value may be undefined. */
+function unsureListing(key: string): Decision {
+  return {
+    kind: "list",
+    reason: `its \`${key}\` is a value that may be undefined: an undefined one was trusted before and is checked now, so give it one that cannot be`,
+  };
 }
 
 /** The object literal an argument is, past `as` and `satisfies`, or undefined. */
@@ -530,10 +683,10 @@ function directDecision(source: string, call: SyntaxNode): Decision {
   }
   const object = objectLiteral(options);
   if (object) {
-    const { keys } = keysOf(object);
     // Already says, or is made as a plugin's person, which is never trusted.
-    if (keys.has("overrideAccess") || keys.has("principal"))
-      return { kind: "leave" };
+    const access = accessSaid(object, DIRECT_ACCESS);
+    if (access.said === "stated") return { kind: "leave" };
+    if (access.said === "unsure") return unsureListing(access.key);
     return {
       kind: "edit",
       edits: [firstEntry(source, object, "overrideAccess: true")],
@@ -603,7 +756,9 @@ function serviceDecision(
     };
   }
   const { keys, spreads } = keysOf(object);
-  if (keys.has("as") || keys.has("principal")) return { kind: "leave" };
+  const access = accessSaid(object, SERVICE_ACCESS);
+  if (access.said === "stated") return { kind: "leave" };
+  if (access.said === "unsure") return unsureListing(access.key);
   if (keys.has("user")) {
     // Checked as the user when one is there, as before; but a user that is
     // absent at run time ran as the system, and is now a visitor.
@@ -683,8 +838,7 @@ function serviceReached(
 function hasAccessOption(call: SyntaxNode): boolean {
   const object = objectLiteral(((call.arguments as SyntaxNode[]) ?? [])[0]);
   if (!object) return false;
-  const { keys } = keysOf(object);
-  return keys.has("overrideAccess") || keys.has("principal");
+  return accessSaid(object, DIRECT_ACCESS).said === "stated";
 }
 
 /**
@@ -721,7 +875,9 @@ function constructionDecision(source: string, node: SyntaxNode): Decision {
         "its options are held in a variable: if they do not say `overrideAccess`, its calls are now checked",
     };
   }
-  if (keysOf(object).keys.has("overrideAccess")) return { kind: "leave" };
+  const access = accessSaid(object, CONSTRUCTION_ACCESS);
+  if (access.said === "stated") return { kind: "leave" };
+  if (access.said === "unsure") return unsureListing(access.key);
   return {
     kind: "edit",
     edits: [firstEntry(source, object, "overrideAccess: true")],
@@ -810,6 +966,18 @@ function handleListing(
 ): Decision | undefined {
   if (hasAccessOption(call)) return undefined;
   const handles = [ofNamespace, top];
+  const ambiguous = handles.find(
+    handle =>
+      isNode(handle) &&
+      handle.type === "Identifier" &&
+      bound.ambiguous.has(handle.name as string)
+  );
+  if (ambiguous !== undefined) {
+    return {
+      kind: "list",
+      reason: `the name \`${(ambiguous as SyntaxNode).name as string}\` also names something else in this file: if this one is the shared instance, add \`overrideAccess: true\``,
+    };
+  }
   if (handles.some(handle => isTypedHandle(handle, bound))) {
     return {
       kind: "list",
@@ -851,8 +1019,9 @@ function serviceCallDecision(
     service.at === undefined
       ? undefined
       : objectLiteral(((call.arguments as SyntaxNode[]) ?? [])[service.at]);
-  const keys = named ? keysOf(named).keys : undefined;
-  if (keys?.has("as") || keys?.has("principal")) return { kind: "leave" };
+  if (named && accessSaid(named, SERVICE_ACCESS).said === "stated") {
+    return { kind: "leave" };
+  }
   return { kind: "list", reason: service.list };
 }
 

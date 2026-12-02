@@ -484,3 +484,68 @@ describe("a file", () => {
     );
   });
 });
+
+describe("access the codemod cannot be sure of", () => {
+  /** The reasons a run lists, in order. */
+  const reasons = (source: string): string[] =>
+    run(source).unrewritable.map(site => site.reason);
+
+  it("lists an access option whose value may be undefined, and leaves a literal one", () => {
+    // An undefined value followed the old trusted default and is checked now,
+    // so only a value that cannot be undefined says who the call is made as.
+    for (const source of [
+      `await nextly.find({ collection: "posts", overrideAccess: maybe });`,
+      `await nextly.find({ collection: "posts", overrideAccess: undefined });`,
+      `await nextly.find({ collection: "posts", principal: maybe });`,
+      `await ctx.services.collections.createEntry(slug, data, { as: role });`,
+      `await ctx.services.collections.createEntry(slug, data, { principal: who });`,
+      `const api = new Nextly({ overrideAccess: flag });`,
+    ]) {
+      const { output, rewritten } = run(source);
+      expect(output, source).toBe(source);
+      expect(rewritten, source).toEqual([]);
+      expect(reasons(source), source).toEqual([
+        expect.stringContaining("may be undefined"),
+      ]);
+    }
+    for (const source of [
+      `await nextly.find({ collection: "posts", overrideAccess: false });`,
+      `await ctx.services.collections.createEntry(slug, data, { as: "user", user });`,
+      `const api = new Nextly({ overrideAccess: true });`,
+    ]) {
+      expect(run(source).output, source).toBe(source);
+      expect(reasons(source), source).toEqual([]);
+    }
+  });
+
+  it("reads an import of `nextly` as the Direct API only from Nextly's own package", () => {
+    const elsewhere = [
+      `import { nextly as cms } from "other-library";`,
+      `await cms.find({ collection: "posts" });`,
+    ].join("\n");
+    expect(run(elsewhere).output).toBe(elsewhere);
+    expect(run(elsewhere).rewritten).toEqual([]);
+    const own = [
+      `import { nextly as cms } from "nextly";`,
+      `await cms.find({ collection: "posts" });`,
+    ].join("\n");
+    expect(run(own).output).toContain(
+      `cms.find({ overrideAccess: true, collection: "posts" })`
+    );
+  });
+
+  it("lists, rather than rewrites, calls on a name that also names something else in the file", () => {
+    const source = [
+      `const api = nextly;`,
+      `await api.find({ collection: "posts" });`,
+      `function elsewhere(api: Store) {`,
+      `  return api.find({ where: 1 });`,
+      `}`,
+    ].join("\n");
+    const { output, rewritten, unrewritable } = run(source);
+    expect(output).toBe(source);
+    expect(rewritten).toEqual([]);
+    expect(unrewritable.map(site => site.line)).toEqual([2, 4]);
+    expect(unrewritable[0]?.reason).toContain("also names something else");
+  });
+});
