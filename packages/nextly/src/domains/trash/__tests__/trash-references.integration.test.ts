@@ -1380,6 +1380,77 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     expect((await trashed(t, id)).stored.tables.length).toBeGreaterThan(0);
   });
 
+  it("counts, rather than fails on, a reference whose column moved since", async () => {
+    const t = await boot(dialect);
+    const id = await make(t, PAGES, { title: "Moved", slug: "moved" });
+    const note = await make(t, NOTES, { title: "Points", page: id });
+    await t.nextly.delete({ collection: PAGES, id });
+    const [row] = await t.adapter.select<{ id: string; stored: unknown }>(
+      TRASH_TABLE,
+      { where: { and: [{ column: "itemId", op: "=", value: id }] } }
+    );
+    const stored = (
+      typeof row.stored === "string" ? JSON.parse(row.stored) : row.stored
+    ) as TrashedEntry;
+    // As kept when the relation was translated, and made shared since: the
+    // rows per language no longer have its column.
+    await t.adapter.update(
+      TRASH_TABLE,
+      {
+        stored: {
+          ...stored,
+          incoming: (stored.incoming ?? []).map(kept =>
+            kept.kind === "column" && kept.column === "page"
+              ? {
+                  ...kept,
+                  ids: [],
+                  languageRows: [{ parent: note, locale: "en" }],
+                }
+              : kept
+          ),
+        },
+      },
+      { and: [{ column: "id", op: "=", value: row.id }] }
+    );
+
+    expect(await restoreOf(t, { id })).toMatchObject({
+      restored: true,
+      notPutBack: { links: 1 },
+    });
+  });
+
+  it("restores where a field group's rows per language were left behind by the delete", async () => {
+    const t = await boot(dialect);
+    const id = await make(t, PAGES, {
+      title: "Left behind",
+      slug: "left-behind",
+      meta: { note: "kept" },
+    });
+    await t.nextly.delete({ collection: PAGES, id });
+    const { stored } = await trashed(t, id);
+    // What a group cleanup that failed at the delete leaves: the group's row
+    // and its rows per language, still there.
+    const plain = (kept: Record<string, { t: string; v: unknown }>) =>
+      Object.fromEntries(
+        Object.entries(kept).map(([key, value]) => [
+          key,
+          value.t === "date" ? new Date(String(value.v)) : value.v,
+        ])
+      );
+    for (const kept of stored.tables) {
+      if (!kept.table.startsWith("fg_")) continue;
+      for (const keptRow of kept.rows) {
+        await t.adapter.insert(
+          kept.table,
+          plain(keptRow as Record<string, { t: string; v: unknown }>)
+        );
+      }
+    }
+
+    expect(await restoreOf(t, { id })).toMatchObject({ restored: true });
+    expect((await read(t, PAGES, id)).meta).toMatchObject({ note: "kept" });
+  });
+
   it("never shows a title or a taken value behind a field read rule", async () => {
     const t = await boot(dialect);
     const id = await make(t, PRIVATE, { title: "Secret title", slug: "hid" });

@@ -760,17 +760,72 @@ async function rowsStillValid(
     );
     return [...rows.filter(row => !owns(row)), ...theirs];
   }
+  if (table.startsWith("nextly_")) return rows;
+  // Rows per language are keyed by their parent and language: one the
+  // delete left in place (a field group's, where its cleanup failed) is
+  // there still, and is not written twice.
+  if (rows.some(row => !("id" in row))) {
+    return languageRowsNotThere(tx, table, rows);
+  }
   // A field-group row the delete left in place, under a field the
   // collection has since dropped, is there still: it is not written twice.
-  if (table.startsWith("nextly_") || rows.some(row => !("id" in row))) {
-    return rows;
-  }
   const there = await idsPresent(
     tx,
     table,
     rows.map(row => String(row.id))
   );
   return rows.filter(row => !there.has(String(row.id)));
+}
+
+/** The most parents one statement names. */
+const PARENTS_PER_STATEMENT = 200;
+
+/**
+ * `rows` of a table of rows per language whose parent and language are not
+ * held by a row there now; a row without both is kept as it is.
+ */
+async function languageRowsNotThere(
+  tx: TransactionContext,
+  table: string,
+  rows: Record<string, unknown>[]
+): Promise<Record<string, unknown>[]> {
+  const keyOf = (row: Record<string, unknown>): string | undefined => {
+    const parent = row[COMPANION_PARENT_COLUMN];
+    const locale = row._locale;
+    return typeof parent === "string" && typeof locale === "string"
+      ? `${parent}\u0000${locale}`
+      : undefined;
+  };
+  const parents = [
+    ...new Set(
+      rows
+        .map(row => row[COMPANION_PARENT_COLUMN])
+        .filter((parent): parent is string => typeof parent === "string")
+    ),
+  ];
+  const there = new Set<string>();
+  for (let at = 0; at < parents.length; at += PARENTS_PER_STATEMENT) {
+    const found = await tx.select<Record<string, unknown>>(table, {
+      columns: [COMPANION_PARENT_COLUMN, "_locale"],
+      where: {
+        and: [
+          {
+            column: COMPANION_PARENT_COLUMN,
+            op: "IN",
+            value: parents.slice(at, at + PARENTS_PER_STATEMENT),
+          },
+        ],
+      },
+    });
+    for (const row of found) {
+      const key = keyOf(row);
+      if (key !== undefined) there.add(key);
+    }
+  }
+  return rows.filter(row => {
+    const key = keyOf(row);
+    return key === undefined || !there.has(key);
+  });
 }
 
 /**

@@ -22,7 +22,7 @@ import { COMPANION_PARENT_COLUMN } from "../i18n/companion-columns";
 import { fieldsStoredOnRow } from "../schema/services/field-column-descriptor";
 
 import type { CapturedField } from "./capture-entry";
-import { singleRelationTarget } from "./capture-incoming";
+import { singleRelationTarget, tolerantly } from "./capture-incoming";
 
 /** What putting references back needs of the database. */
 export type ReferencesDb = Pick<
@@ -189,34 +189,45 @@ async function putBackColumn(
     )})`;
     // Those still there and holding nothing are written, and those still
     // holding the entry (a relation with no foreign key to clear it) hold it
-    // already; the rest were deleted or set to something else since.
-    leftOut +=
-      ids.length -
-      (await counted(
+    // already; the rest were deleted or set to something else since. Under a
+    // savepoint: a column moved since (made translated, or shared again) is
+    // not there to write, and its references are counted, not the restore's
+    // failure.
+    const holding = await tolerantly(tx, async () => {
+      const n = await counted(
         tx,
         sql`SELECT COUNT(*) AS n FROM ${sql.identifier(incoming.table)} WHERE ${rows} AND (${column} IS NULL OR ${column} = ${entryId})`
-      ));
-    await tx.runStatement(
-      sql`UPDATE ${sql.identifier(incoming.table)} SET ${column} = ${entryId} WHERE ${rows} AND ${column} IS NULL`
-    );
+      );
+      await tx.runStatement(
+        sql`UPDATE ${sql.identifier(incoming.table)} SET ${column} = ${entryId} WHERE ${rows} AND ${column} IS NULL`
+      );
+      return n;
+    });
+    leftOut += ids.length - (holding ?? 0);
   }
   const companion = sql.identifier(
     `${incoming.table}${STORAGE_FORMAT.companionSuffix}`
   );
   for (const row of incoming.languageRows ?? []) {
     const language = sql`${sql.identifier(COMPANION_PARENT_COLUMN)} = ${row.parent} AND ${sql.identifier("_locale")} = ${row.locale}`;
-    if (
-      (await counted(
-        tx,
-        sql`SELECT COUNT(*) AS n FROM ${companion} WHERE ${language} AND (${column} IS NULL OR ${column} = ${entryId})`
-      )) === 0
-    ) {
-      leftOut += 1;
-      continue;
-    }
-    await tx.runStatement(
-      sql`UPDATE ${companion} SET ${column} = ${entryId} WHERE ${language} AND ${column} IS NULL`
-    );
+    // Under a savepoint, as above: a translated column made shared since,
+    // or its table gone, leaves the reference counted, not the restore
+    // failed.
+    const written = await tolerantly(tx, async () => {
+      if (
+        (await counted(
+          tx,
+          sql`SELECT COUNT(*) AS n FROM ${companion} WHERE ${language} AND (${column} IS NULL OR ${column} = ${entryId})`
+        )) === 0
+      ) {
+        return false;
+      }
+      await tx.runStatement(
+        sql`UPDATE ${companion} SET ${column} = ${entryId} WHERE ${language} AND ${column} IS NULL`
+      );
+      return true;
+    });
+    if (written !== true) leftOut += 1;
   }
   return leftOut;
 }
