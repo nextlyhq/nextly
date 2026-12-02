@@ -50,6 +50,11 @@ function removedMarkOf(
     : null;
 }
 
+/** The id of a Single's "Single" mark, which its link is described by. */
+function kindMarkId(slug: string): string {
+  return `content-menu-single-mark-${slug}`;
+}
+
 interface DynamicSingleNavProps {
   isActive: (href?: string) => boolean;
   /** Search query to filter singles */
@@ -141,9 +146,14 @@ export function DynamicSingleNav({
                   <Link
                     href={href}
                     aria-describedby={
-                      removed
-                        ? removedFromCodeMarkId(removed.entity)
-                        : undefined
+                      [
+                        removed ? removedFromCodeMarkId(removed.entity) : null,
+                        !isCollapsed && markKind
+                          ? kindMarkId(single.slug)
+                          : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" ") || undefined
                     }
                   >
                     {/* The icon it names, else the framed page that marks a
@@ -164,13 +174,19 @@ export function DynamicSingleNav({
                       <span className="min-w-0 truncate">{displayName}</span>
                     )}
                     {/* In words, so a Single is told from the collections
-                        beside it without its icon. The space keeps its name
-                        "Homepage Single" rather than one run-together word;
-                        the row is a flex row, so it draws no gap of its own. */}
+                        beside it without its icon. Its description rather
+                        than part of its name, so the link is still named
+                        "Homepage" wherever it is looked for by name. The
+                        space keeps the text "Homepage Single" apart; the row
+                        is a flex row, so it draws no gap of its own. */}
                     {!isCollapsed && markKind ? (
                       <>
                         {" "}
-                        <span className="shrink-0 text-xs text-muted-foreground">
+                        <span
+                          id={kindMarkId(single.slug)}
+                          aria-hidden
+                          className="shrink-0 text-xs text-muted-foreground"
+                        >
                           Single
                         </span>
                       </>

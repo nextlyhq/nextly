@@ -91,7 +91,7 @@ test("lists Collections then Singles, each heading with its count", async ({
   ).toBeVisible();
   await expect(
     contentList(page).getByRole("link", {
-      name: "Homepage Single",
+      name: "Homepage",
       exact: true,
     })
   ).toBeVisible();
@@ -118,7 +118,7 @@ test("one search filters both headings", async ({ page }) => {
   ).toBeVisible();
   await expect(
     contentList(page).getByRole("link", {
-      name: "Homepage Single",
+      name: "Homepage",
       exact: true,
     })
   ).toBeVisible();
@@ -148,7 +148,7 @@ test("a Single opens straight into its editor, with no list page first", async (
   page,
 }) => {
   const link = contentList(page).getByRole("link", {
-    name: "Site Settings Single",
+    name: "Site Settings",
     exact: true,
   });
   await expect(link).toBeVisible();

@@ -324,7 +324,7 @@ describe("ContentPanel", () => {
     expect(heading("Singles")).toHaveAttribute("aria-expanded", "true");
     // The links are the panel's navigation; no switch picks a kind.
     expect(
-      within(contentNav()).getByRole("link", { name: "Homepage Single" })
+      within(contentNav()).getByRole("link", { name: "Homepage" })
     ).toHaveAttribute("href", "/admin/singles/homepage");
     expect(
       screen.queryByRole("navigation", { name: "Content type" })
@@ -378,10 +378,13 @@ describe("ContentPanel", () => {
       "Singles 1",
       "Footer Single",
     ]);
-    // A Single opens its editor directly.
-    expect(
-      within(contentNav()).getByRole("link", { name: "Homepage Single" })
-    ).toHaveAttribute("href", "/admin/singles/homepage");
+    // A Single opens its editor directly, named as before and described by
+    // its mark, so a screen reader hears it is a Single.
+    const homepage = within(contentNav()).getByRole("link", {
+      name: "Homepage",
+    });
+    expect(homepage).toHaveAttribute("href", "/admin/singles/homepage");
+    expect(homepage).toHaveAccessibleDescription("Single");
   });
 
   it("draws a plugin's group folded, named as the rail names the plugin, with its count", async () => {
@@ -577,7 +580,7 @@ describe("ContentPanel", () => {
     expect(region).not.toBeVisible();
     expect(screen.queryByRole("link", { name: "Posts" })).toBeNull();
     // The other heading is its own fold.
-    expect(screen.getByRole("link", { name: "Homepage Single" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "Homepage" })).toBeVisible();
 
     collections.focus();
     await user.keyboard("{Enter}");
@@ -648,7 +651,7 @@ describe("ContentPanel", () => {
       "w-4",
       "text-muted-foreground"
     );
-    expect(iconOf("Homepage Single")).toHaveClass(
+    expect(iconOf("Homepage")).toHaveClass(
       "lucide-panels-top-left",
       "h-4",
       "w-4",
@@ -658,8 +661,8 @@ describe("ContentPanel", () => {
     // A set icon is kept.
     expect(iconOf("Archive")).toHaveClass("lucide-archive");
     expect(iconOf("Archive")).not.toHaveClass("lucide-list");
-    expect(iconOf("Alerts Single")).toHaveClass("lucide-bell");
-    expect(iconOf("Alerts Single")).not.toHaveClass("lucide-panels-top-left");
+    expect(iconOf("Alerts")).toHaveClass("lucide-bell");
+    expect(iconOf("Alerts")).not.toHaveClass("lucide-panels-top-left");
   });
 
   it("shows a reader of Singles alone no Collections heading", () => {
