@@ -5,7 +5,12 @@
  * unfinished-run message, Try again's confirmation, recording on its own, a sibling check failing
  * mid-run, and Continue drawing the steps as they are now.
  */
-import type { SampleRun, SetupCardData, SetupStep } from "nextly/config";
+import {
+  talliedSetup,
+  type SampleRun,
+  type SetupCardData,
+  type SetupStep,
+} from "nextly/config";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -717,7 +722,7 @@ describe("a load and its outcome", () => {
     rerender(
       card({
         ...now,
-        setup: { known: true, steps, done: 3, total: 4 },
+        setup: talliedSetup(steps),
       })
     );
     await waitFor(() => expect(panel()).toBeNull());

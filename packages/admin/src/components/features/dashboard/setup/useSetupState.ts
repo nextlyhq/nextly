@@ -98,7 +98,7 @@ export function expectChange(
 }
 
 /** Forgets a change that failed, so a later read moves no focus over it. */
-export function forgetChange(queryClient: QueryClient): void {
+function forgetChange(queryClient: QueryClient): void {
   pendingChanges.delete(queryClient);
 }
 

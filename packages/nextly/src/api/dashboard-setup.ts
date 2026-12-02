@@ -59,7 +59,10 @@ import {
   readSetupState,
   type SetupState,
 } from "../domains/widgets/setup-reader";
-import { SETUP_SKIPPABLE_KINDS } from "../domains/widgets/setup-steps";
+import {
+  SETUP_SKIPPABLE_KINDS,
+  type SampleRoute,
+} from "../domains/widgets/setup-steps";
 import { NextlyError } from "../errors/nextly-error";
 import type { ReadCaller } from "../services/dashboard/readable-resources";
 import {
@@ -242,25 +245,55 @@ export const getDashboardSetup = withErrorHandler(async (req: Request) => {
   });
 });
 
-export const putDashboardSetup = withErrorHandler(async (req: Request) => {
-  const caller = await setupReader(req);
+/** The change a PUT names, or a refusal saying what a body may name. */
+type SetupChangeBody = z.infer<typeof setupChange>;
+
+/** Reads and judges the body, refusing one that names nothing it may, or mixes a lone change. */
+async function readSetupChange(req: Request): Promise<SetupChangeBody> {
   const parsed = setupChange.safeParse(
     await readBoundedJsonBody(req, MAX_SETUP_BODY_BYTES, {
       route: "dashboard-setup",
     })
   );
-  if (!parsed.success) {
-    for (const alone of [ALONE, CHECK_ALONE]) {
-      if (parsed.error.issues.some(issue => issue.message === alone)) {
-        throw NextlyError.invalidInput({ message: alone });
-      }
-    }
-    throw NextlyError.invalidInput({
+  if (parsed.success) return parsed.data;
+  const alone = [ALONE, CHECK_ALONE].find(message =>
+    parsed.error.issues.some(issue => issue.message === message)
+  );
+  throw NextlyError.invalidInput({
+    message:
+      alone ??
+      'The body must name at least one of `collapsed` or `dismissed` (true or false), `skip: { kind, skipped }` with a kind that may be skipped, `retire: { sampleRefused }`, `sample` as `"decline"` or `{ record }`, or `check: "storage"`.',
+  });
+}
+
+/**
+ * Records "You're all set" for `caller` if every step the card draws is done,
+ * judged after any change sent with it, and answers what their card now
+ * remembers. Not recorded: a step the card draws is open as the host sees it
+ * now (the site changed since the card was read), or the record could not be
+ * written. Refused, so the card neither keeps saying it will not show again
+ * nor takes the request as done.
+ */
+async function retireSetup(
+  caller: ReadCaller,
+  route: SampleRoute
+): Promise<SetupState> {
+  await setupCardData(caller, new Date(), route);
+  const state = await readSetupState(caller.user.id);
+  if (state.retiredAt === undefined) {
+    throw NextlyError.conflict({
+      reason: "state",
       message:
-        'The body must name at least one of `collapsed` or `dismissed` (true or false), `skip: { kind, skipped }` with a kind that may be skipped, `retire: { sampleRefused }`, `sample` as `"decline"` or `{ record }`, or `check: "storage"`.',
+        "Setup is not all set: a step is still open. Reload the dashboard to see it.",
     });
   }
-  const { collapsed, dismissed, skip, retire, sample, check } = parsed.data;
+  return state;
+}
+
+export const putDashboardSetup = withErrorHandler(async (req: Request) => {
+  const caller = await setupReader(req);
+  const { collapsed, dismissed, skip, retire, sample, check } =
+    await readSetupChange(req);
   if (check !== undefined) {
     const outcome = await checkImageStorage(new Date());
     return respondMutation(outcome.ok ? "Checked." : "The check failed.", {
@@ -273,28 +306,14 @@ export const putDashboardSetup = withErrorHandler(async (req: Request) => {
     sample === undefined
       ? undefined
       : await answerSample(sample, caller.user.id);
-  let state = await changeSetupState(caller.user.id, {
+  const changed = await changeSetupState(caller.user.id, {
     ...(collapsed === undefined ? {} : { collapsed }),
     ...(dismissed === undefined ? {} : { dismissed }),
     ...(skip === undefined ? {} : { skip }),
   });
-  if (retire !== undefined) {
-    // After the change, so a skip sent with it counts; read again, as the
-    // retirement may now be recorded.
-    await setupCardData(caller, new Date(), retire);
-    state = await readSetupState(caller.user.id);
-    // Not recorded: a step the card draws is open as the host sees it now (the
-    // site changed since the card was read), or the record could not be
-    // written. Refused, so the card neither keeps saying it will not show
-    // again nor takes the request as done.
-    if (state.retiredAt === undefined) {
-      throw NextlyError.conflict({
-        reason: "state",
-        message:
-          "Setup is not all set: a step is still open. Reload the dashboard to see it.",
-      });
-    }
-  }
+  // After the change, so a skip sent with it counts.
+  const state =
+    retire === undefined ? changed : await retireSetup(caller, retire);
   return respondMutation("Saved.", {
     ...stateView(state),
     ...(answered === undefined ? {} : { sample: answered }),

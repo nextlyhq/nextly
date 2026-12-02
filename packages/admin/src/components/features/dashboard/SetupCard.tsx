@@ -278,56 +278,31 @@ function hintOf(
   return { words: detail, failed: false };
 }
 
-/**
- * A step's own button while it is open: its link, the Singles' Show or Hide, or the sample load.
- * Each is named with its step ("Show: Fill in your Singles"), its visible word first, so a list of
- * the page's controls says which step each belongs to.
- */
-function OwnAction({
-  step,
-  presentation: { label, href, action },
-  singles,
-  sample,
-  storage,
-}: {
+/** What a step's own button is drawn from. */
+interface OwnActionProps {
   step: SetupStep;
   presentation: StepPresentation;
   singles: SinglesListControl;
   sample: SampleRunState;
   storage: StorageCheckState;
-}): React.ReactNode {
-  if (step.status !== "open") return null;
-  if (step.kind === "sample") return <SampleContentActions sample={sample} />;
-  if (step.kind === "storage") {
-    return <StorageCheckActions step={step} storage={storage} label={label} />;
-  }
-  if (step.kind === "style" && step.later) {
-    // In place of a button until the style presets exist.
-    return (
-      <span
-        className="inline-flex h-[22px] shrink-0 items-center rounded-[4px] border border-border bg-muted px-2.5 text-xs font-medium text-foreground"
-        data-setup-later=""
-      >
-        Later
-      </span>
-    );
-  }
-  if (step.kind === "singles") {
-    return (
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        className={STEP_BUTTON}
-        aria-expanded={singles.open}
-        aria-controls={singles.listId}
-        onClick={singles.onToggle}
-        aria-label={`${singles.open ? "Hide" : "Show"}: ${label}`}
-      >
-        {singles.open ? "Hide" : "Show"}
-      </Button>
-    );
-  }
+}
+
+/** "Later", in place of a button, on a step that waits for something to come. */
+function LaterBadge() {
+  return (
+    <span
+      className="inline-flex h-[22px] shrink-0 items-center rounded-[4px] border border-border bg-muted px-2.5 text-xs font-medium text-foreground"
+      data-setup-later=""
+    >
+      Later
+    </span>
+  );
+}
+
+/** A step's link, where it is done on another page: Create, Add entry, Invite, Open email settings. */
+function LinkAction({
+  presentation: { label, href, action },
+}: Pick<OwnActionProps, "presentation">): React.ReactNode {
   if (href === undefined || action === undefined) return null;
   return (
     <Button asChild variant="outline" size="sm" className={STEP_BUTTON}>
@@ -336,6 +311,61 @@ function OwnAction({
       </Link>
     </Button>
   );
+}
+
+/** The Singles' Show or Hide, which opens their list inside the step's line. */
+function SinglesToggle({
+  singles,
+  presentation: { label },
+}: Pick<OwnActionProps, "singles" | "presentation">) {
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      className={STEP_BUTTON}
+      aria-expanded={singles.open}
+      aria-controls={singles.listId}
+      onClick={singles.onToggle}
+      aria-label={`${singles.open ? "Hide" : "Show"}: ${label}`}
+    >
+      {singles.open ? "Hide" : "Show"}
+    </Button>
+  );
+}
+
+/** The steps whose own button is not a link, by kind; every other step's is its link. */
+const OWN_ACTIONS: Partial<
+  Record<SetupStep["kind"], (props: OwnActionProps) => React.ReactNode>
+> = {
+  sample: ({ sample }) => <SampleContentActions sample={sample} />,
+  storage: ({ step, storage, presentation }) =>
+    step.kind === "storage" ? (
+      <StorageCheckActions
+        step={step}
+        storage={storage}
+        label={presentation.label}
+      />
+    ) : null,
+  // "Later" until the style presets exist.
+  style: ({ step, presentation }) =>
+    step.kind === "style" && step.later ? (
+      <LaterBadge />
+    ) : (
+      <LinkAction presentation={presentation} />
+    ),
+  singles: SinglesToggle,
+};
+
+/**
+ * A step's own button while it is open: its link, the Singles' Show or Hide, the sample load, the
+ * storage check, or "Later". Each is named with its step ("Show: Fill in your Singles"), its
+ * visible word first, so a list of the page's controls says which step each belongs to.
+ */
+function OwnAction(props: OwnActionProps): React.ReactNode {
+  if (props.step.status !== "open") return null;
+  const own = OWN_ACTIONS[props.step.kind] ?? LinkAction;
+  return own(props);
 }
 
 /**

@@ -26,7 +26,7 @@ import type { IStorageAdapter } from "./types";
 export const STORAGE_CHECK_KEY = "setup.storage-check";
 
 /** What the last successful check recorded: which storage it went through, and when. */
-export interface StorageCheckRecord {
+interface StorageCheckRecord {
   storage: string;
   at: string;
 }
@@ -39,9 +39,7 @@ export interface StorageCheckRecord {
  * names no variable rather than one the site may not use. A plugin's own
  * storage names none either.
  */
-export const STORAGE_KEY_VARIABLES: Readonly<
-  Record<string, readonly string[]>
-> = {
+const STORAGE_KEY_VARIABLES: Readonly<Record<string, readonly string[]>> = {
   "vercel-blob": ["BLOB_READ_WRITE_TOKEN"],
   uploadthing: ["UPLOADTHING_TOKEN"],
 };

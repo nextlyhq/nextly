@@ -602,15 +602,10 @@ describe("the setup card's checklist", () => {
     rerender(
       tree(
         dataOf({
-          setup: {
-            known: true,
-            steps: [
-              { kind: "sample", status: "open" },
-              { kind: "invite", status: "done" },
-            ],
-            done: 1,
-            total: 2,
-          },
+          setup: talliedSetup([
+            { kind: "sample", status: "open" },
+            { kind: "invite", status: "done" },
+          ]),
         })
       )
     );
@@ -640,15 +635,10 @@ describe("the setup card's checklist", () => {
     rerender(
       tree(
         dataOf({
-          setup: {
-            known: true,
-            steps: [
-              { kind: "sample", status: "open" },
-              { kind: "invite", status: "open" },
-            ],
-            done: 0,
-            total: 2,
-          },
+          setup: talliedSetup([
+            { kind: "sample", status: "open" },
+            { kind: "invite", status: "open" },
+          ]),
         })
       )
     );

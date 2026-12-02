@@ -223,12 +223,15 @@ export function storageStepOf(
   };
 }
 
-/** Whether the site runs on Vercel: Vercel sets `VERCEL` on every build and function it runs. */
-function runsOnVercel(): boolean {
-  // Vercel's own variable, read to know the host: never set by the project.
-  // eslint-disable-next-line turbo/no-undeclared-env-vars
-  const vercel = process.env.VERCEL;
-  return vercel !== undefined && vercel !== "" && vercel !== "0";
+/**
+ * Whether the site runs on Vercel, from the host's own signal: Vercel sets
+ * `VERCEL=1` on every build and function it runs, as the proxy posture reads
+ * it (`auth/handlers/proxy-posture`).
+ */
+function runsOnVercel(
+  env: Readonly<Record<string, string | undefined>> = process.env
+): boolean {
+  return env.VERCEL === "1";
 }
 
 /**
