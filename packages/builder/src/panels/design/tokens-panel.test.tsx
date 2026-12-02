@@ -31,6 +31,14 @@ import {
 } from "./tokens-panel";
 import { DESIGN_TAB_GROUPS, type VariableGroup } from "./tokens-studio";
 
+/** The last colour group's own add row, which adds at the end of its list. */
+function lastAddRow(): HTMLElement {
+  const rows = screen.getAllByRole("button", { name: /^Add color to / });
+  const row = rows[rows.length - 1];
+  if (row === undefined) throw new Error("no colour add row");
+  return row;
+}
+
 /**
  * An element's accessible name, as a screen reader hears it: from its content
  * where it has no label of its own. Read through the role query, which
@@ -130,10 +138,12 @@ describe("the rows", () => {
       .map(h => h.textContent);
     // Site text leads the type groups, in a view of every group.
     expect(headings).toEqual([
-      "Site text",
+      "Default text",
+      "Screen sizes for fluid text",
       "Colors",
       "Type scale",
       "Spacing",
+      "Spacing steps",
       "Radius",
       "Shadows",
     ]);
@@ -279,7 +289,13 @@ describe("the rows", () => {
     );
     // A type size and its line height are one row, written "16 / 26".
     expect(row(/^Body/).textContent).toContain("16 / 26");
-    expect(screen.queryByText(/used by|uses/i)).toBeNull();
+    // No row says how widely it is used. The screen sizes' own line ("Fluid
+    // spacing uses the same screen sizes.") is about the range, not a row.
+    expect(
+      screen.queryByText(/used by|uses/i, {
+        ignore: "script, style, .nx-fluid-box__line",
+      })
+    ).toBeNull();
   });
 
   it("shows a length that changes with the page as Fluid, its whole value on hover", () => {
@@ -687,7 +703,7 @@ describe("the read-only view", () => {
     expect(screen.queryByRole("menuitem", { name: /Import/ })).toBeNull();
     expect(
       screen.getByRole("menuitem", {
-        name: "Export design tokens (.json), DTCG 2025.10",
+        name: "Export variables (.json), DTCG 2025.10",
       })
     ).toBeDefined();
   });
@@ -783,7 +799,7 @@ describe("the add menu and the rest of the editor", () => {
 });
 
 describe("import and export", () => {
-  it("lists the four design actions, Copy CSS variables last", async () => {
+  it("lists the design actions, Paste colors…, then Style guide", async () => {
     render(<Hosted tokens={SITE} />);
     fireEvent.keyDown(
       screen.getByRole("button", { name: "More design actions" }),
@@ -795,10 +811,12 @@ describe("import and export", () => {
         .getAllByRole("menuitem")
         .map(item => item.getAttribute("aria-label") ?? item.textContent)
     ).toEqual([
-      "Import design tokens\u2026",
-      "Export design tokens (.json), DTCG 2025.10",
+      "Import variables\u2026",
+      "Export variables (.json), DTCG 2025.10",
       "Export for Figma",
       "Copy CSS variables",
+      "Paste colors\u2026",
+      "Style guide",
     ]);
   });
 
@@ -827,7 +845,7 @@ describe("import and export", () => {
       value: () => Promise.resolve(contents),
     });
     const input = screen.getByLabelText("Choose variable files to import");
-    // Reached only through the menu's "Import design tokens…": a reader browsing
+    // Reached only through the menu's "Import variables…": a reader browsing
     // the panel meets one way to import, not a second bare file control.
     expect(input.getAttribute("aria-hidden")).toBe("true");
     expect(input.tabIndex).toBe(-1);
@@ -1125,7 +1143,7 @@ describe("a variable added past the first page", () => {
       })),
     };
     render(<Hosted tokens={many} />);
-    fireEvent.click(screen.getByRole("button", { name: "Add color" }));
+    fireEvent.click(lastAddRow());
     const editor = await screen.findByRole("dialog");
     expect(editor.getAttribute("aria-label")).toBe("Edit New colour");
     // Its row is mounted too (the open editor hides the rest of the page
@@ -1304,7 +1322,7 @@ describe("an export after an import's refusal", () => {
       </>
     );
     await chooseFile("broken.json", "{");
-    const refusal = await screen.findByText(/not valid JSON/);
+    const refusal = await screen.findByText(/can't be read/);
     fireEvent.keyDown(
       screen.getByRole("button", { name: "More design actions" }),
       { key: "Enter" }
@@ -1597,7 +1615,7 @@ describe("a new variable's code name follows its name", () => {
     // the rename was lost for good.
     const onChange = vi.fn();
     render(<Hosted tokens={SITE} onChange={onChange} />);
-    fireEvent.click(screen.getByRole("button", { name: "Add color" }));
+    fireEvent.click(lastAddRow());
     const editor = await screen.findByRole("dialog");
     const name = within(editor).getByLabelText("Name");
     name.focus();
@@ -1681,17 +1699,58 @@ describe("a Design tab's view of the variables", () => {
     expect(screen.queryByRole("button", { name: /^Space 4/ })).toBeNull();
   });
 
-  it("links How text works from the Type tab, opening the docs page in a new tab", () => {
+  it("links How text works from Default text's header, opening the docs page in a new tab", () => {
     render(<Folding groups={DESIGN_TAB_GROUPS.type} />);
     const link = screen.getByRole("link", { name: "How text works" });
     expect(link.getAttribute("href")).toBe(HOW_TEXT_WORKS_DOCS_HREF);
     expect(link.getAttribute("target")).toBe("_blank");
     expect(link.getAttribute("rel")).toBe("noreferrer");
-    // First in the tab's own part, before Site text.
-    const siteText = screen.getByRole("region", { name: "Site text" });
+    // On the section's header row, after its heading: not a line of its own.
+    const head = link.parentElement;
+    expect(head?.classList.contains("nx-vars__group-head")).toBe(true);
+    expect(head?.closest("section")?.getAttribute("data-group")).toBe(
+      "site-text"
+    );
+    expect(head?.lastElementChild).toBe(link);
+  });
+
+  it("lists the Text tab's sections in order: Default text, the screen sizes, then the type sizes", () => {
+    render(<Folding groups={DESIGN_TAB_GROUPS.type} />);
     expect(
-      link.compareDocumentPosition(siteText) & Node.DOCUMENT_POSITION_FOLLOWING
-    ).toBeTruthy();
+      [...document.querySelectorAll("section[data-group]")].map(section =>
+        section.getAttribute("data-group")
+      )
+    ).toEqual(["site-text", "fluid-range", "type"]);
+  });
+
+  it("folds Default text and the screen sizes, which say what they hold while folded", () => {
+    render(
+      <Folding
+        groups={DESIGN_TAB_GROUPS.type}
+        initiallyFolded={["site-text", "fluid-range"]}
+      />
+    );
+    const siteText = screen.getByRole("button", {
+      name: /^Default text, \d+$/,
+    });
+    expect(siteText.getAttribute("aria-expanded")).toBe("false");
+    expect(
+      screen.queryByRole("button", { name: /^Default text: Body/ })
+    ).toBeNull();
+    // "How text works" stays on the header, in the summary's place.
+    expect(screen.getByRole("link", { name: "How text works" })).toBeTruthy();
+    const range = screen.getByRole("button", {
+      name: "Screen sizes for fluid text, 2",
+    });
+    expect(range.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByLabelText("Starts growing at")).toBeNull();
+    const box = range.closest("section")!;
+    expect(box.querySelector(".nx-vars__group-summary")?.textContent).toBe(
+      "360 → 1280px"
+    );
+    fireEvent.click(range);
+    expect(screen.getByLabelText("Starts growing at")).toBeTruthy();
+    expect(box.querySelector(".nx-vars__group-summary")).toBeNull();
   });
 
   it("links How text works from no other tab", () => {
@@ -1817,26 +1876,39 @@ describe("a Design tab's view of the variables", () => {
     const toggle = screen.getByRole("button", { name: /^Spacing, \d+$/ });
     fireEvent.click(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    expect(screen.queryByRole("button", { name: "Add spacing" })).toBeNull();
+    // Spacing's own list; the Spacing steps keep their own add row.
+    const spacing = (): HTMLElement => {
+      const found = document.querySelector<HTMLElement>(
+        '[data-fold="spacing"]'
+      );
+      if (found === null) throw new Error("no Spacing group");
+      return found;
+    };
+    expect(
+      within(spacing()).queryByRole("button", { name: "Add spacing" })
+    ).toBeNull();
     fireEvent.click(toggle);
-    expect(screen.getByRole("button", { name: "Add spacing" })).toBeTruthy();
+    expect(
+      within(spacing()).getByRole("button", { name: "Add spacing" })
+    ).toBeTruthy();
   });
 
-  it("keeps Add color and New group at the colours' end while the last group is folded", () => {
+  it("keeps the foot's Add color and New group while the last group is folded", () => {
     render(<Folding />);
     const toggle = screen.getByRole("button", { name: "Colors, 2" });
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     fireEvent.click(toggle);
-    // Folded: its rows are gone, its end stays.
+    // Folded: its rows and its own add row are gone; the tab's foot stays.
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(screen.queryByRole("button", { name: /^Brand/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Add color to / })).toBeNull();
     expect(screen.getByRole("button", { name: "Add color" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "New group" })).toBeTruthy();
   });
 
   it("keeps the host's search when a variable is added, its row held in view", async () => {
     render(<Folding search="brand" />);
-    fireEvent.click(screen.getByRole("button", { name: "Add color" }));
+    fireEvent.click(lastAddRow());
     expect(await screen.findByRole("dialog")).toBeTruthy();
     // Still narrowed: Text, which the search hides, is not drawn.
     expect(
@@ -1867,7 +1939,7 @@ describe("a Design tab's view of the variables", () => {
   it("opens a folded group for what is added during a search, once the search is cleared", () => {
     const { rerender } = render(<Folding initiallyFolded={["colours"]} />);
     rerender(<Folding initiallyFolded={["colours"]} search="brand" />);
-    fireEvent.click(screen.getByRole("button", { name: "Add color" }));
+    fireEvent.click(lastAddRow());
     // The search is the host's to clear; cleared, the group stays open.
     rerender(<Folding initiallyFolded={["colours"]} search="" />);
     expect(

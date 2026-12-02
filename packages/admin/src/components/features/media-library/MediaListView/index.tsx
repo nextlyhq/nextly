@@ -17,7 +17,7 @@ import {
   Button,
 } from "@nextlyhq/ui";
 import type { JSX } from "react";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 
 import {
   AlertTriangle,
@@ -39,7 +39,6 @@ import type {
   NextlyColumn,
   RowAction,
 } from "@admin/components/ui/table/data-table";
-import { DEFAULT_MEDIA_SKELETON_COUNT } from "@admin/constants/media";
 import {
   formatFileSize,
   formatUploadedDate,
@@ -48,6 +47,38 @@ import {
 } from "@admin/lib/media-utils";
 import { cn } from "@admin/lib/utils";
 import type { Media } from "@admin/types/media";
+
+import { isOnFirstScreen, MediaPicture } from "../MediaCard/MediaPicture";
+
+import { MediaListLoading } from "./MediaListLoading";
+
+/**
+ * A row's picture, as the grid's tiles draw theirs: it arrives as
+ * `MediaPicture` shows it, and a picture that cannot be loaded gives way to
+ * its type's icon, so the box is never left empty.
+ */
+function RowPicture({
+  item,
+  eager,
+}: {
+  item: Media;
+  eager: boolean;
+}): JSX.Element {
+  const src = mediaImageSrc(item, { purpose: "tile" });
+  // The address that failed, not a flag: a replaced file comes back under a
+  // new address, which is tried afresh.
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  if (failedSrc === src) return <MediaTypeIcon mimeType={item.mimeType} />;
+  return (
+    <MediaPicture
+      src={src}
+      alt={item.altText || item.originalFilename}
+      eager={eager}
+      onError={() => setFailedSrc(src)}
+      className="block max-h-full max-w-full object-contain"
+    />
+  );
+}
 
 // Re-use the same props interface as MediaGrid for easy swap
 interface MediaListViewProps {
@@ -127,6 +158,16 @@ export function MediaListView({
   emptyStateMessage,
   pagination,
 }: MediaListViewProps): JSX.Element {
+  // The rows on the first screen, whose pictures load at once; the rest
+  // load lazily, as the grid's tiles do.
+  const firstScreenIds = useMemo(
+    () =>
+      new Set(
+        media.filter((_, index) => isOnFirstScreen(index)).map(item => item.id)
+      ),
+    [media]
+  );
+
   const columns = useMemo<NextlyColumn<Media>[]>(() => {
     const allColumns: NextlyColumn<Media>[] = [
       {
@@ -137,15 +178,13 @@ export function MediaListView({
           const isImage = type === "image";
           return (
             <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-md border border-border bg-card/50">
-                {/* The grid's tiles choose their image the same way. */}
+              {/* The tile's backdrop, at the box's final size, holds the
+                  place while the picture downloads. */}
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-md border border-border bg-muted">
+                {/* The grid's tiles choose their image, and show it as it
+                    arrives, the same way. */}
                 {isImage && (item.thumbnailUrl || item.url) ? (
-                  <img
-                    src={mediaImageSrc(item, { purpose: "tile" })}
-                    alt={item.altText || item.originalFilename}
-                    className="block max-h-full max-w-full object-contain"
-                    loading="lazy"
-                  />
+                  <RowPicture item={item} eager={firstScreenIds.has(item.id)} />
                 ) : (
                   <MediaTypeIcon mimeType={item.mimeType} />
                 )}
@@ -215,7 +254,7 @@ export function MediaListView({
       ...col,
       hidden: hiddenColumns.has(col.name),
     }));
-  }, [hiddenColumns]);
+  }, [hiddenColumns, firstScreenIds]);
 
   const selection = useMemo<DataTableSelection<Media> | undefined>(() => {
     if (!onSelectionChange) return undefined;
@@ -272,30 +311,9 @@ export function MediaListView({
     };
   }, [onEdit, onCopyUrl, onDownload, onDelete]);
 
-  // Loading state
+  // Loading state: the rows Media's loading outline draws too.
   if (isLoading) {
-    return (
-      <div
-        className={cn("space-y-2", className)}
-        aria-busy="true"
-        aria-label="Loading media files"
-      >
-        {Array.from({ length: DEFAULT_MEDIA_SKELETON_COUNT }).map((_, i) => (
-          <div
-            key={i}
-            className="flex items-center gap-4 p-3 rounded-md  border border-border animate-pulse"
-          >
-            <div className="w-10 h-10 rounded-md bg-muted" />
-            <div className="flex-1 space-y-1.5">
-              <div className="h-3.5 w-48 bg-muted rounded-sm" />
-              <div className="h-3 w-24 bg-muted rounded-sm" />
-            </div>
-            <div className="h-3 w-16 bg-muted rounded-sm" />
-            <div className="h-3 w-20 bg-muted rounded-sm" />
-          </div>
-        ))}
-      </div>
-    );
+    return <MediaListLoading className={className} />;
   }
 
   // Error state (same as MediaGrid for consistency)

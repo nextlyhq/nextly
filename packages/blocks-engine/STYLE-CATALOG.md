@@ -346,3 +346,45 @@ and the gap to half of it.
 | ---------- | ---- | --------- | --------- | -------------------------- | ------------ |
 | `iconSize` |      | dimension | dimension | `--nx-pb-button-icon-size` | always       |
 | `iconGap`  |      | dimension | dimension | `--nx-pb-button-icon-gap`  | always       |
+
+### menu
+
+Offered by a block that draws a menu (a Menu). Each value is a custom property
+on the block, which the menu's own rules read on the element it is for: each
+link, the link to the page being read, the link to the part of the site the
+page is in, a dropdown, the ☰ button and the phone menu. A custom property
+inherits down the page, so it reaches a dropdown or a phone menu drawn over the
+page too. A link's states are rows of their own (`menuLinkHoverColor`…), not
+the block's states: a state on the block is the whole menu hovered or pressed,
+which would restyle every link at once. The defaults are the Menu's own, taken
+from the site's variables.
+
+| Property                    | Flag | Value                                              | Tokens             | Emits                                  | Applies when |
+| --------------------------- | ---- | -------------------------------------------------- | ------------------ | -------------------------------------- | ------------ |
+| `menuGap`                   |      | dimension                                          | dimension          | `--nx-pb-menu-gap`                     | always       |
+| `menuAlign`                 |      | keyword: `start`, `center`, `end`, `space-between` |                    | `--nx-pb-menu-align`                   | always       |
+| `menuLinkColor`             |      | color                                              | color              | `--nx-pb-menu-link-color`              | always       |
+| `menuLinkBackground`        |      | color                                              | color              | `--nx-pb-menu-link-background`         | always       |
+| `menuLinkHoverColor`        |      | color                                              | color              | `--nx-pb-menu-link-hover-color`        | always       |
+| `menuLinkHoverBackground`   |      | color                                              | color              | `--nx-pb-menu-link-hover-background`   | always       |
+| `menuLinkFocusColor`        |      | color                                              | color              | `--nx-pb-menu-link-focus-color`        | always       |
+| `menuLinkFocusBackground`   |      | color                                              | color              | `--nx-pb-menu-link-focus-background`   | always       |
+| `menuLinkPressedColor`      |      | color                                              | color              | `--nx-pb-menu-link-pressed-color`      | always       |
+| `menuLinkPressedBackground` |      | color                                              | color              | `--nx-pb-menu-link-pressed-background` | always       |
+| `menuFocusRing`             |      | color                                              | color              | `--nx-pb-menu-focus-ring`              | always       |
+| `menuCurrentColor`          |      | color                                              | color              | `--nx-pb-menu-current-color`           | always       |
+| `menuCurrentBackground`     |      | color                                              | color              | `--nx-pb-menu-current-background`      | always       |
+| `menuCurrentWeight`         |      | keyword or number 1–1000                           | fontWeight, number | `--nx-pb-menu-current-weight`          | always       |
+| `menuAreaColor`             |      | color                                              | color              | `--nx-pb-menu-area-color`              | always       |
+| `menuAreaBackground`        |      | color                                              | color              | `--nx-pb-menu-area-background`         | always       |
+| `menuDropdownBackground`    |      | color                                              | color              | `--nx-pb-menu-dropdown-background`     | always       |
+| `menuDropdownCorners`       |      | dimension                                          | dimension          | `--nx-pb-menu-dropdown-radius`         | always       |
+| `menuDropdownShadow`        |      | css value                                          | shadow             | `--nx-pb-menu-dropdown-shadow`         | always       |
+| `menuDropdownPadding`       |      | one to four dimensions                             | dimension          | `--nx-pb-menu-dropdown-padding`        | always       |
+| `menuButtonColor`           |      | color                                              | color              | `--nx-pb-menu-button-color`            | always       |
+| `menuButtonBackground`      |      | color                                              | color              | `--nx-pb-menu-button-background`       | always       |
+| `menuButtonCorners`         |      | dimension                                          | dimension          | `--nx-pb-menu-button-radius`           | always       |
+| `menuButtonPadding`         |      | one to four dimensions                             | dimension          | `--nx-pb-menu-button-padding`          | always       |
+| `menuPanelColor`            |      | color                                              | color              | `--nx-pb-menu-panel-color`             | always       |
+| `menuPanelBackground`       |      | color                                              | color              | `--nx-pb-menu-panel-background`        | always       |
+| `menuPanelPadding`          |      | one to four dimensions                             | dimension          | `--nx-pb-menu-panel-padding`           | always       |

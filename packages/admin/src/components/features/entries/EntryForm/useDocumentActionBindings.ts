@@ -42,6 +42,7 @@ import {
   type ActionRecovery,
   type ContributedAction,
 } from "./DocumentActionBar";
+import { useCopyIdAction } from "./DocumentIdCopy";
 import { effectiveEntryStatus, everPublishedOnRecord } from "./entry-address";
 import type {
   DeleteOutcome,
@@ -61,6 +62,7 @@ type BuiltInActionId =
   | "save"
   | "publish"
   | "duplicate"
+  | "copy-id"
   | "view-api"
   | "discard-draft"
   | "discard-changes"
@@ -658,6 +660,8 @@ export function useDocumentActionBindings({
   // document in this language.
   const gate = useStoringGate(storingScope(collectionSlug, entry, locale));
   const { storing } = gate;
+  // "Copy ID" in the title's menu: the panel button's own copy.
+  const copyId = useCopyIdAction(entry?.id);
 
   const unpublishConfirmation = useActionConfirmation(
     () => stored(onUnpublish),
@@ -778,6 +782,7 @@ export function useDocumentActionBindings({
     storing,
     onDuplicate,
     onViewApi,
+    onCopyId: copyId,
     discardDraft: offeredIf(showDiscardDraft, discardDraftConfirmation.request),
     onCancel: leavingDeliberately(onCancel, leaveWithoutWarning),
     unpublish: offeredIf(
@@ -1287,6 +1292,7 @@ function builtInPerformers(host: {
   storing: StoringGate["storing"];
   onDuplicate: (() => void) | undefined;
   onViewApi: (() => void) | undefined;
+  onCopyId: () => void;
   discardDraft: (() => Promise<DocumentActionOutcome>) | undefined;
   onCancel: (() => void) | undefined;
   unpublish: (() => Promise<DocumentActionOutcome>) | undefined;
@@ -1319,6 +1325,7 @@ function builtInPerformers(host: {
         : storing("publish", () => stored(onPublish)),
     ],
     ["duplicate", doneAfter(host.onDuplicate)],
+    ["copy-id", doneAfter(host.onCopyId)],
     ["view-api", doneAfter(host.onViewApi)],
     ["discard-draft", host.discardDraft],
     ["discard-changes", doneAfter(host.onCancel)],
@@ -1386,6 +1393,8 @@ export function refusalReasons({
       publish: writeReason ?? invalidReason,
       // Duplicating WRITES a new document, so it is withheld too.
       duplicate: writeReason,
+      // Copying the id reads it, as viewing the API response does.
+      "copy-id": undefined,
       "view-api": undefined,
       "discard-draft": writeReason,
       "discard-changes": busyReason,

@@ -106,7 +106,7 @@ const template = (
   collectionLabel: label,
   published: true,
   document: { formatVersion: 1, kind: "template", nodes: [] },
-  use: { entries: 10 },
+  use: { entries: 10, total: 10, own: 0 },
   address: "/blog",
   ...extra,
 });
@@ -128,7 +128,7 @@ beforeEach(() => {
       items: [
         template("t1", "posts", "Blog post"),
         template("t2", "events", "Event", {
-          use: { entries: 1 },
+          use: { entries: 1, total: 1, own: 0 },
           published: false,
         }),
       ],
@@ -203,7 +203,7 @@ describe("the Collection templates group", () => {
         items: [
           template("t1", "posts", "Blog post", { address: null }),
           template("t2", "events", "Event", {
-            use: { entries: 1 },
+            use: { entries: 1, total: 1, own: 0 },
             published: false,
           }),
         ],

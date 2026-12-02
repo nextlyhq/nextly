@@ -31,7 +31,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 import * as React from "react";
 
-import { FontChoicesContext } from "./font-family-field";
+import { FontChoicesContext } from "./font-choices";
 import { readStack } from "./font-library";
 
 /** The start of every preview-only family name. */

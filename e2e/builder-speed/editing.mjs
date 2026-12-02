@@ -322,15 +322,18 @@ export async function addInsertUndo(page, watcher, count) {
 }
 
 /**
- * The heading's text field in the sidebar's Content tab: a plain text input,
- * the kind of field that writes as it is typed. The lead is a Text, whose
- * words are edited in a rich field (bold, italic, links), so typing is timed
- * on the heading.
+ * The heading's text field in the sidebar's Content tab: a plain text box,
+ * the kind of field that writes as it is typed. A heading's text takes line
+ * breaks, so its box is a textarea; a one-line text field is an input. The
+ * lead is a Text, whose words are edited in a rich field (bold, italic,
+ * links), so typing is timed on the heading.
  */
 function headingField(page) {
   return page
     .getByTestId("inspector")
-    .locator('[data-content-control="text"] input')
+    .locator(
+      '[data-content-control="text"] input, [data-content-control="text"] textarea'
+    )
     .first();
 }
 

@@ -26,6 +26,8 @@ import { isErrorResponse, requireAuthentication } from "../auth/middleware";
 import { toNextlyAuthError } from "../auth/middleware/to-nextly-error";
 import { container } from "../di";
 import {
+  holdsControlCharacter,
+  isAttributionDoor,
   isAttributionId,
   storedId,
   storedName,
@@ -181,16 +183,38 @@ const AGENT_FILTER_QUERY = z.object({
     .refine(value => value === undefined || isAttributionId(value), {
       message: "Not an agent session's id.",
     }),
+  agents: z.literal("only").optional(),
+  // A user's id as the users table holds it: any non-empty text, since an
+  // install may bring ids from another sign-in system, and PostgreSQL and
+  // SQLite keep ids of any length.
+  for: z
+    .string()
+    .min(1, "Not a user's id.")
+    // PostgreSQL cannot hold a NUL, so one would fail the query: refused here.
+    .refine(value => !holdsControlCharacter(value), "Not a user's id.")
+    .optional(),
+  door: z
+    .string()
+    .optional()
+    .refine(value => value === undefined || isAttributionDoor(value), {
+      message: "Not a door the activity log records.",
+    }),
 });
 
 function askedAgentFilters(req: Request): {
   agentName?: string;
   agentSessionId?: string;
+  agentsOnly?: boolean;
+  agentsFor?: string;
+  door?: string;
 } {
   const params = new URL(req.url).searchParams;
   const parsed = AGENT_FILTER_QUERY.safeParse({
     agent: params.get("agent") ?? undefined,
     session: params.get("session") ?? undefined,
+    agents: params.get("agents") ?? undefined,
+    for: params.get("for") ?? undefined,
+    door: params.get("door") ?? undefined,
   });
   if (!parsed.success) {
     throw NextlyError.validation({
@@ -201,8 +225,14 @@ function askedAgentFilters(req: Request): {
       })),
     });
   }
-  const { agent, session } = parsed.data;
+  const { agent, session, agents, door } = parsed.data;
+  const person = parsed.data.for;
   return {
+    ...(agents === undefined ? {} : { agentsOnly: true }),
+    // A user's id as given: the rows store it as given, and the feed's own
+    // user filter matches it the same way.
+    ...(person === undefined ? {} : { agentsFor: person }),
+    ...(door === undefined ? {} : { door }),
     ...(agent === undefined ? {} : { agentName: agent }),
     // In the one spelling the rows store it in, so every database answers
     // the same rows.
@@ -218,6 +248,9 @@ function askedAgentFilters(req: Request): {
  * Query params:
  *   - limit: number (default: 5, max: 50)
  *   - agent: an agent's name, to show only what that agent did
+ *   - agents=only: to show only what agents did, whichever agent
+ *   - for: a user's id, to show only what agents did for that person
+ *   - door: local, command, chat-app, rest-key or deploy
  *   - session: an agent session's id, to show only that session's work
  *
  * Body shape: `{ activities, hasMore }`. The activity feed is cursor-style

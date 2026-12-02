@@ -17,6 +17,7 @@ import { SAMPLE_CURVE } from "../../styles/fluid-size";
 import {
   planTextStyle,
   textStyleOptions,
+  textStyleOrderKey,
   textStylePreview,
   wornTextStyle,
 } from "./text-style-choice";
@@ -107,10 +108,56 @@ describe("the site's text styles, as the picker lists them", () => {
     ).toEqual(["Display", "Eyebrow"]);
   });
 
+  it("lists them in the site's stored order once an author moved one, reading only their ids from it", () => {
+    const ids = textStyleOptions(library, tokens, "light").map(o => o.id);
+    const moved: SiteTokenSet = {
+      ...tokens,
+      order: [
+        "color.brand",
+        ...[...ids].reverse().map(textStyleOrderKey),
+        "space.card",
+      ],
+    };
+    expect(
+      textStyleOptions(library, moved, "light").map(option => option.name)
+    ).toEqual(["Eyebrow", "Display"]);
+    // An order naming no text style, as every older site's, changes nothing.
+    expect(
+      textStyleOptions(
+        library,
+        { ...tokens, order: ["color.brand", "space.card"] },
+        "light"
+      ).map(option => option.name)
+    ).toEqual(["Display", "Eyebrow"]);
+  });
+
+  it("is never moved by a variable's move, even where a text style's id reads like a variable's", () => {
+    // A text style's id can be any string, a variable's code name too: a
+    // radius moved writes its names to the order, which must not reach a
+    // text style that happens to share one.
+    const like = { ...eyebrow, id: "radius.small", slug: "like" };
+    const lead = { ...display, id: "lead" };
+    expect(
+      textStyleOptions(
+        [lead, like],
+        { ...tokens, order: ["radius.large", "radius.small"] },
+        "light"
+      ).map(option => option.id)
+    ).toEqual(
+      textStyleOptions([lead, like], tokens, "light").map(option => option.id)
+    );
+  });
+
   it("says each one's size and line height, read through its variables", () => {
     const [first, second] = textStyleOptions(library, tokens, "light");
     expect(first?.pair).toBe("40");
     expect(second?.pair).toBe("12 / 1.4");
+  });
+
+  it("says each one's Desktop size alone, read through its variables", () => {
+    const [first, second] = textStyleOptions(library, tokens, "light");
+    expect(first?.size).toBe("40");
+    expect(second?.size).toBe("12");
   });
 
   it("lists nothing for a site with no text styles", () => {

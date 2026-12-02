@@ -1,6 +1,7 @@
 /**
  * The link text check: a link or button with no words, or with only vague
- * ones ("click here", "read more"), and a linked icon with no label.
+ * ones ("click here", "read more"), a linked icon with no label, and a
+ * linked Box, Card or Column that only its address would name.
  *
  * Screen reader users often list a page's links and buttons on their own, so
  * each one's words must say where it goes or what it does without the text
@@ -10,8 +11,15 @@
  *
  * @module page-checks/link-text-check
  */
-import { walkNodes, type BlockNode } from "@nextlyhq/blocks-engine";
+import {
+  getBlock,
+  walkNodes,
+  type BlockNode,
+  type NamedClass,
+} from "@nextlyhq/blocks-engine";
+import { drawsStretchedLink, writtenLinkName } from "@nextlyhq/blocks-react";
 
+import { LINK_NAME_WORDS } from "../editor-words";
 import { iconChosen } from "../inspector/style-inspector/icon-chosen";
 
 import type { PageCheck, PageCheckResult } from "./page-checks";
@@ -91,7 +99,10 @@ const ICON_UNLABELLED = {
 } as const;
 
 /** A Button with no words, or only vague ones. */
-function buttonFindings(node: BlockNode): PageCheckResult[] {
+function buttonFindings(
+  node: BlockNode,
+  classes: readonly NamedClass[] | undefined
+): PageCheckResult[] {
   if (bound(node, "ariaLabel")) return [];
   // A Screen reader label is what screen readers say in place of the words,
   // so it is the one judged where it is set.
@@ -115,7 +126,7 @@ function buttonFindings(node: BlockNode): PageCheckResult[] {
   // A Button showing only an icon, chosen or bound to a field: the icon is
   // hidden from screen readers, so only a Screen reader label can name it,
   // and that is where it opens.
-  if (label === "" && iconChosen(node)) {
+  if (label === "" && iconChosen(node, classes)) {
     return [
       {
         nodeId: node.id,
@@ -256,6 +267,39 @@ function linkFindings(node: BlockNode): PageCheckResult[] {
   return found;
 }
 
+/**
+ * What a linked container is called in its finding ("box"), where it draws a
+ * stretched link: asked of its definition as the page's compile asks it
+ * (`drawsStretchedLink`), so the blocks checked are the ones the page draws
+ * that way. `undefined` for any other block, or a container with no link it
+ * would draw.
+ */
+function linkedContainerName(node: BlockNode): string | undefined {
+  const definition = getBlock(node.type);
+  if (!drawsStretchedLink(definition, node.props)) return undefined;
+  return (definition?.editor?.label ?? "block").toLowerCase();
+}
+
+/**
+ * A linked Box, Card or Column that neither a "Screen reader label" nor a
+ * heading inside names: a screen reader would read its entry's title or its
+ * address. Judged by the order the page names it by (`writtenLinkName`), so
+ * the block listed is the one the page names by its address.
+ */
+function containerFindings(node: BlockNode, block: string): PageCheckResult[] {
+  if (bound(node, "linkLabel")) return [];
+  if (writtenLinkName(node, node.props.linkLabel) !== undefined) return [];
+  return [
+    {
+      nodeId: node.id,
+      what: `Linked ${block} has no link text`,
+      why: "Screen readers can only name it by its address or the linked page’s title, so people may not tell what it is.",
+      todo: LINK_NAME_WORDS.addLinkText,
+      fix: { tab: "content", id: "linkLabel" },
+    },
+  ];
+}
+
 /** Every link and button on the page with no words, or only vague ones. */
 export const LINK_TEXT_CHECK: PageCheck = {
   id: "link-text",
@@ -263,9 +307,17 @@ export const LINK_TEXT_CHECK: PageCheck = {
   run: page => {
     const found: PageCheckResult[] = [];
     walkNodes(page.drawn as BlockNode[], node => {
-      if (node.type === "core/button") found.push(...buttonFindings(node));
-      else if (node.type === "core/icon") found.push(...iconFindings(node));
-      else found.push(...linkFindings(node));
+      if (node.type === "core/button") {
+        found.push(...buttonFindings(node, page.classes));
+      } else if (node.type === "core/icon") found.push(...iconFindings(node));
+      else {
+        const container = linkedContainerName(node);
+        found.push(
+          ...(container === undefined
+            ? linkFindings(node)
+            : containerFindings(node, container))
+        );
+      }
     });
     return found;
   },

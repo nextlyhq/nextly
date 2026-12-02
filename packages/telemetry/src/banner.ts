@@ -15,12 +15,23 @@ export function maybeShowBanner(opts: MaybeShowBannerOptions): void {
   if (opts.disabled) return;
   if (opts.notifiedAt !== null) return;
 
+  // The never-sent list and its one exception are the docs page's own
+  // sentences (docs/telemetry.mdx), wrapped for a terminal; banner.test.ts
+  // checks that this notice contains both sentences as the page has them.
   const lines = [
     "",
     pc.bold("Anonymous telemetry"),
     "",
-    "Nextly collects anonymous usage data to improve the tool.",
-    "No project names, paths, code, env vars, or secrets are ever collected.",
+    "Nextly sends anonymous usage data to improve the tool.",
+    "",
+    "Never sent: your name or email, file paths or folder names, project or site",
+    "names, URLs or host names, the names you give collections, fields or plugins,",
+    "content of any kind, environment values, connection strings, keys, or error",
+    "messages and stack traces.",
+    "",
+    "Releases up to now have one exception: when a nextly command fails, they send",
+    "the first word typed after nextly, and that word can be an option with its",
+    "value, such as a folder path given as --cwd=….",
     "",
     `Learn what we collect: ${pc.cyan("https://nextlyhq.com/docs/telemetry")}`,
     `Opt out now: ${pc.bold("nextly telemetry disable")}`,

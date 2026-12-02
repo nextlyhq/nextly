@@ -23,6 +23,8 @@ import {
   type NamedClass,
 } from "@nextlyhq/blocks-engine";
 
+import { STYLE_COPY_WORDS } from "../editor-words";
+
 import { sharedStyleName, sharedStyleSlug } from "./shared-style-library";
 
 /** A block style action's answer: the classes to store and the style it made, or why not. */
@@ -270,26 +272,82 @@ export function firstCopyName(
   name: string,
   free: (candidate: string) => boolean
 ): string | undefined {
-  const room = MAX_TOKEN_LABEL_LENGTH - ` copy ${MAX_COPIES}`.length;
+  const copy = STYLE_COPY_WORDS.copy;
+  const room = MAX_TOKEN_LABEL_LENGTH - ` ${copy} ${MAX_COPIES}`.length;
   const base = name.slice(0, room).trimEnd();
   for (let count = 1; count <= MAX_COPIES; count += 1) {
-    const candidate = count === 1 ? `${base} copy` : `${base} copy ${count}`;
+    const candidate =
+      count === 1 ? `${base} ${copy}` : `${base} ${copy} ${count}`;
     if (free(candidate)) return candidate;
   }
   return undefined;
 }
 
 /**
- * A copy of a block style, built-in or the site's own, as a style the site
- * made: its values, under the next free "copy" name, with none of its marks
- * (★, hidden, locked).
+ * Whether another shared style has this name, in any case: the shared
+ * styles' names are one list, as block styles' are one per type.
  */
-export function duplicateBlockStylePlan(
+function sharedNameHeld(
+  library: readonly NamedClass[],
+  label: string
+): boolean {
+  return library.some(
+    entry =>
+      !isLook(entry) &&
+      entry.role !== "text" &&
+      sharedStyleName(entry).toLowerCase() === label.toLowerCase()
+  );
+}
+
+/** A copy of a shared style: its values, under the next free "copy" name. */
+function sharedStyleCopy(
+  library: readonly NamedClass[],
+  source: NamedClass,
+  mintId: () => string
+): BlockStylePlan {
+  const name = sharedStyleName(source);
+  const label = firstCopyName(
+    name,
+    candidate =>
+      tokenLabelIssue(candidate) === undefined &&
+      sharedStyleSlug(candidate) !== "" &&
+      !sharedNameHeld(library, candidate)
+  );
+  if (label === undefined) {
+    return {
+      ok: false,
+      reason: `There are as many copies of “${name}” as a name can count. Rename one first.`,
+    };
+  }
+  const entry: NamedClass = {
+    id: mintId(),
+    slug: unusedSlug(library, sharedStyleSlug(label)),
+    label,
+    orderIndex: nextOrderIndex(library),
+    // A copy, so an edit to the new style never edits the one it came from.
+    styles: structuredClone(source.styles),
+  };
+  return { ok: true, classes: [...library, entry], id: entry.id };
+}
+
+/**
+ * A copy of a style, as a style the site made, under the next free "copy"
+ * name and a class name of its own, with none of its marks (★, hidden,
+ * locked): a block style, built-in or the site's own, stays a style of its
+ * block type; a shared style stays a shared style. The one copy both the
+ * Block styles and the Shared styles menus make. `title` names the list a
+ * refusal speaks of: the block type ("Button"), or the shared styles.
+ */
+export function duplicateStylePlan(
   library: readonly NamedClass[],
   id: string,
-  blockTitle: string,
+  title: string,
   mintId: () => string = newId
 ): BlockStylePlan {
+  const shared = library.find(
+    entry => entry.id === id && !isLook(entry) && entry.role !== "text"
+  );
+  if (shared !== undefined) return sharedStyleCopy(library, shared, mintId);
   const source = wornStyleOf(library, id);
   if (source === undefined) return { ok: false, reason: BLOCK_STYLE_GONE };
   const blockType = source.blockType as string;
@@ -297,10 +355,15 @@ export function duplicateBlockStylePlan(
   if (label === undefined) {
     return {
       ok: false,
-      reason: `${blockTitle} has as many copies of “${sharedStyleName(source)}” as a name can count. Rename one first.`,
+      reason: `${title} has as many copies of “${sharedStyleName(source)}” as a name can count. Rename one first.`,
     };
   }
-  const entry = siteStyle(library, blockType, label, source.styles, mintId);
+  // With its icon and place, which a copy keeps as it keeps the values.
+  const entry = {
+    ...siteStyle(library, blockType, label, source.styles, mintId),
+    ...(source.icon === undefined ? {} : { icon: source.icon }),
+    ...(source.iconPlace === undefined ? {} : { iconPlace: source.iconPlace }),
+  };
   return { ok: true, classes: [...library, entry], id: entry.id };
 }
 

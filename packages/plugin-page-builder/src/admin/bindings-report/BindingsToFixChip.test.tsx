@@ -95,7 +95,7 @@ describe("the bindings to fix chip", () => {
   it("asks only the open document's bindings until its list is opened", () => {
     chip();
     expect(
-      screen.getByRole("button", { name: /1 binding to fix/ })
+      screen.getByRole("button", { name: /1 connected field to fix/ })
     ).toBeTruthy();
     expect(
       asked.some(read => read.path.includes("document=") && read.enabled)
@@ -106,9 +106,25 @@ describe("the bindings to fix chip", () => {
   it("asks the whole report when its list opens, for the count elsewhere", async () => {
     chip();
     await userEvent.click(
-      screen.getByRole("button", { name: /1 binding to fix/ })
+      screen.getByRole("button", { name: /1 connected field to fix/ })
     );
     expect(wholeAsked().length).toBeGreaterThan(0);
     expect(await screen.findByText("2 more elsewhere")).toBeTruthy();
+  });
+
+  it("says connected fields, never bindings, in its list", async () => {
+    chip();
+    await userEvent.click(
+      screen.getByRole("button", { name: /1 connected field to fix/ })
+    );
+    const list = await screen.findByRole("dialog", {
+      name: "Connected fields to fix on this page",
+    });
+    expect(list.textContent).toContain("1 connected field no longer fits");
+    expect(list.textContent).toContain(
+      "Until you reconnect or disconnect each one"
+    );
+    expect(list.textContent).toContain("All connected fields to fix");
+    expect(list.textContent).not.toMatch(/\b(un)?bind|\bbound\b/i);
   });
 });

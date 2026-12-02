@@ -439,17 +439,17 @@ describe("the regions of a page's Layout on the canvas", () => {
     expect(rules).toMatch(/\.nx-canvas-region\[data-selected\]::after/);
   });
 
-  it("takes the select hue for the page's ground, as the block marks do", () => {
+  it("takes the component purple for the page's ground, a region being a shared component", () => {
     renderCanvas([regionOf("header", "Top")]);
     const header = regionNamed("Site header, from the Main header & footer");
     // jsdom paints no ground, so the page reads as light.
     expect(header.getAttribute("data-nx-page-scheme")).toBe("light");
     const rules = regionRules();
     expect(rules).toMatch(
-      /\.nx-canvas-region\s*\{[^}]*--nx-region-mark:\s*var\(--nx-builder-select-on-light\);[^}]*--nx-region-mark-text:\s*var\(--nx-builder-select-text-on-light\);/
+      /\.nx-canvas-region\s*\{[^}]*--nx-region-mark:\s*var\(--nx-builder-component-on-light\);[^}]*--nx-region-mark-text:\s*var\(--nx-builder-component-text-on-light\);/
     );
     expect(rules).toMatch(
-      /\.nx-canvas-region\[data-nx-page-scheme="dark"\]\s*\{[^}]*--nx-region-mark:\s*var\(--nx-builder-select-on-dark\);[^}]*--nx-region-mark-text:\s*var\(--nx-builder-select-text-on-dark\);/
+      /\.nx-canvas-region\[data-nx-page-scheme="dark"\]\s*\{[^}]*--nx-region-mark:\s*var\(--nx-builder-component-on-dark\);[^}]*--nx-region-mark-text:\s*var\(--nx-builder-component-text-on-dark\);/
     );
   });
 

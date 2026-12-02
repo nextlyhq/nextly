@@ -29,13 +29,14 @@ import {
   Select,
   SelectContent,
   SelectItem,
-  SelectSeparator,
   SelectTrigger,
   SelectValue,
 } from "@nextlyhq/ui";
 import * as React from "react";
 
 import { isInput } from "../../canvas/dom-kind";
+import { customFluidSizes, FLUID_WORDS } from "../../editor-words";
+import { SegmentChoices } from "../../inspector/segment-choices";
 import { InheritedValue } from "../../inspector/style-inspector/inherited-value";
 import {
   TypesLiveContext,
@@ -43,11 +44,24 @@ import {
 } from "../../inspector/style-inspector/style-field-surroundings";
 import { NumericField } from "../../inspector/style-inspector/style-numeric-field";
 import {
+  DEFAULT_FLUID_RANGE,
+  fluidRange,
+  nearestFluidSizes,
+  type FluidRangeWidths,
+  type FluidSizes,
+} from "../../styles/fluid-size";
+import {
   styleControlsFor,
   type StyleControl,
 } from "../../styles/style-controls";
 import { CSS_NUMBER, lineHeightAsPixels } from "../../styles/style-numeric";
 
+import {
+  FluidSizeFields,
+  startingSizes,
+  type FluidHook,
+} from "./fluid-popover";
+import { FontWeightItems } from "./font-choice-menu";
 import { FontChoicesContext, FontFamilyField } from "./font-family-field";
 import { NAMED_WEIGHTS, weightName, weightsDrawn } from "./font-library";
 import { typeScaleProperty } from "./tokens-studio";
@@ -75,6 +89,16 @@ export interface ValueFieldProps {
   mode?: "light" | "dark";
   /** What an empty field shows: what CSS draws with nothing set. */
   placeholder?: string | undefined;
+  /**
+   * The label is said to assistive technology but not drawn: a value of a
+   * kind with no dark value needs no "Light" beside it.
+   */
+  labelHidden?: boolean | undefined;
+}
+
+/** A field label's class: drawn, or said only to assistive technology. */
+function labelClass(hidden: boolean | undefined): string {
+  return hidden === true ? "nx-sr-only" : "nx-vars-editor__label";
 }
 
 /**
@@ -138,11 +162,12 @@ function TextValue({
   refusedBy,
   onCommit,
   onPreview,
+  labelHidden,
 }: ValueFieldProps): React.JSX.Element {
   const id = React.useId();
   return (
     <div className="nx-vars-editor__field">
-      <label className="nx-vars-editor__label" htmlFor={id}>
+      <label className={labelClass(labelHidden)} htmlFor={id}>
         {label}
       </label>
       <CommitInput
@@ -287,7 +312,7 @@ export function unwritableValue(
 
 /**
  * Whether a field's text is the stored value again, as a field shows a value
- * it cannot split into a number and a unit (`clamp(…)`). The numeric field
+ * it cannot split into a number and a unit (`calc(…)`). The numeric field
  * writes nothing for that, since nothing changed, so a refusal standing over
  * the field is answered here instead.
  */
@@ -393,6 +418,133 @@ export function SizeValue(props: ValueFieldProps): React.JSX.Element {
   return <NumericValue {...props} control={SIZE_CONTROL} />;
 }
 
+/**
+ * How a size is stored, as its editor opens on it: one length ("fixed"), two
+ * sizes grown between the site's screen sizes by the editor ("fluid"), or a
+ * fluid value no editor made, such as the built-in spacing's ("custom").
+ */
+type SizeMode = "fixed" | "fluid" | "custom";
+
+/** Which of the three a stored size is. */
+function sizeModeOf(value: string, sizes: FluidSizes | undefined): SizeMode {
+  if (sizes !== undefined) return "fluid";
+  return /^\s*clamp\(/i.test(value) ? "custom" : "fixed";
+}
+
+/**
+ * A fluid value no editor made, by its smallest and largest sizes in px:
+ * its clamp's two bounds, else what it comes to at the range's two ends.
+ */
+function customSizes(
+  value: string,
+  range: FluidRangeWidths
+): FluidSizes | undefined {
+  const bounds = fluidRange(value);
+  if (bounds !== undefined) {
+    return {
+      small: Math.round(bounds.minPx),
+      large: Math.round(bounds.maxPx),
+    };
+  }
+  return nearestFluidSizes(value, range);
+}
+
+/** The switch's two choices. */
+const SIZE_CHOICES = ["fixed", "fluid"] as const;
+
+/**
+ * A size's editor: a "Fixed / Fluid" switch over what it is. Fixed is the
+ * number and its unit menu. Fluid is two sizes, "On small screens" and "On
+ * large screens", the sentence they make, and "Change range". A fluid value
+ * no editor made reads "Custom fluid size" with its smallest and largest
+ * sizes, never its code, and neither choice is on until one is picked.
+ *
+ * A choice is written at once. Fluid starts from a length as it is, the
+ * same at both ends, so nothing on the page moves until a size is changed;
+ * a custom value becomes its nearest two sizes; a value no fluid size can
+ * grow from (a zero, a negative, a percentage) starts at 16px, the sizes
+ * then on screen to change. Fixed keeps the size on small screens, in px,
+ * the unit the two sizes are in.
+ */
+export function SizeModes({
+  heading,
+  fluid,
+  ...field
+}: ValueFieldProps & {
+  /** The words over the switch: "Size", or "Light" beside a dark value. */
+  heading: string;
+  fluid: FluidHook;
+}): React.JSX.Element {
+  const headingId = React.useId();
+  const range = fluid.range ?? DEFAULT_FLUID_RANGE;
+  const mode = sizeModeOf(field.value, fluid.sizes);
+  const custom =
+    mode === "custom" ? customSizes(field.value, range) : undefined;
+  const choose = (next: (typeof SIZE_CHOICES)[number]): void => {
+    if (field.readOnly || next === mode) return;
+    if (next === "fluid") {
+      // A custom value becomes what it comes to at the range's two ends.
+      fluid.onFluid(startingSizes(fluid, range));
+      return;
+    }
+    // What it is on the smallest screen, which a custom value's lowest
+    // bound need not be.
+    const small = startingSizes(fluid, range).small;
+    field.onCommit(`${String(small)}px`);
+  };
+  return (
+    <div className="nx-vars-editor__field nx-size-modes">
+      <div className="nx-size-modes__head">
+        <span className="nx-vars-editor__label" id={headingId}>
+          {heading}
+        </span>
+        {/* Read-only, the switch still says what the size is, and can't
+            be pressed. */}
+        <fieldset
+          className="nx-size-modes__switch"
+          // Only for disabling the two buttons at once: the radio group
+          // inside is the one named group.
+          role="presentation"
+          disabled={field.readOnly}
+        >
+          <SegmentChoices
+            options={SIZE_CHOICES}
+            on={mode === "custom" ? undefined : mode}
+            labels={{ fixed: FLUID_WORDS.fixed, fluid: FLUID_WORDS.fluid }}
+            labelId={headingId}
+            onChoose={choose}
+          />
+        </fieldset>
+      </div>
+      {mode === "fixed" ? (
+        <SizeInput
+          label={field.label}
+          value={field.value}
+          placeholder={field.placeholder}
+          readOnly={field.readOnly}
+          refusedBy={field.refusedBy}
+          onCommit={field.onCommit}
+          onPreview={field.onPreview}
+          css={field.css}
+        />
+      ) : null}
+      {mode === "fluid" ? (
+        <FluidSizeFields hook={fluid} readOnly={field.readOnly} />
+      ) : null}
+      {mode === "custom" ? (
+        <p className="nx-size-modes__custom">
+          <span>{FLUID_WORDS.custom}</span>
+          {custom === undefined ? null : (
+            <span className="nx-size-modes__range">
+              {customFluidSizes(custom.small, custom.large)}
+            </span>
+          )}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 /** A number under its own label: the numeric field, with no unit to choose. */
 function NumberValue(props: ValueFieldProps): React.JSX.Element {
   return <NumericValue {...props} control={NUMBER_CONTROL} />;
@@ -412,6 +564,7 @@ function NumericValue({
   css,
   control,
   placeholder,
+  labelHidden,
 }: ValueFieldProps & { control: StyleControl | undefined }): React.JSX.Element {
   const id = React.useId();
   if (readOnly || control === undefined) {
@@ -422,12 +575,13 @@ function NumericValue({
         readOnly={readOnly}
         refusedBy={refusedBy}
         onCommit={onCommit}
+        labelHidden={labelHidden}
       />
     );
   }
   return (
     <div className="nx-vars-editor__field">
-      <label className="nx-vars-editor__label" htmlFor={id}>
+      <label className={labelClass(labelHidden)} htmlFor={id}>
         {label}
       </label>
       <SizeField
@@ -495,6 +649,7 @@ function useDurationDraft(
  */
 function DurationValue(props: ValueFieldProps): React.JSX.Element {
   const { label, value, readOnly, refusedBy, onCommit, onPreview } = props;
+  const { labelHidden } = props;
   const id = React.useId();
   const parts = DURATION.exec(value);
   const number = parts?.[1] ?? "";
@@ -510,7 +665,7 @@ function DurationValue(props: ValueFieldProps): React.JSX.Element {
   };
   return (
     <div className="nx-vars-editor__field">
-      <label className="nx-vars-editor__label" htmlFor={id}>
+      <label className={labelClass(labelHidden)} htmlFor={id}>
         {label}
       </label>
       <div className="nx-vars-editor__duration">
@@ -773,6 +928,7 @@ function FontValue({
   refusedBy,
   onCommit,
   onPreview,
+  labelHidden,
 }: ValueFieldProps): React.JSX.Element {
   const fonts = React.useContext(FontChoicesContext);
   const id = React.useId();
@@ -785,12 +941,13 @@ function FontValue({
         readOnly
         refusedBy={refusedBy}
         onCommit={onCommit}
+        labelHidden={labelHidden}
       />
     );
   }
   return (
     <div className="nx-vars-editor__field">
-      <span className="nx-vars-editor__label" id={`${id}-label`}>
+      <span className={labelClass(labelHidden)} id={`${id}-label`}>
         {label}
       </span>
       <FontFamilyField
@@ -834,22 +991,6 @@ function useManageFonts(
   };
 }
 
-/**
- * The named weights in the order a weight menu lists them: those some face on
- * the site draws, then the rest, each list lightest first. All of them, in
- * order, while the site's fonts are not known.
- */
-function weightOrder(drawn: ReadonlySet<number> | undefined): {
-  ours: readonly number[];
-  others: readonly number[];
-} {
-  if (drawn === undefined) return { ours: NAMED_WEIGHTS, others: [] };
-  return {
-    ours: NAMED_WEIGHTS.filter(weight => drawn.has(weight)),
-    others: NAMED_WEIGHTS.filter(weight => !drawn.has(weight)),
-  };
-}
-
 /** A stored weight in words: `Bold 700`, or the value itself when unnamed. */
 function shownWeight(value: string): string {
   const weight = Number(value);
@@ -858,9 +999,11 @@ function shownWeight(value: string): string {
 
 /**
  * A weight variable, by name: "Thin 100" to "Black 900", the weights the
- * site's fonts have first and the others marked, since text set at one of
- * them is drawn by the browser from the nearest weight it has. A stored
- * weight with no name (`450`) still shows, and stays chosen.
+ * site's fonts have first and the others under "Not in this font", each
+ * marked as faked, since text set at one of them is drawn by the browser
+ * from the nearest weight it has. A weight variable names no font, so its
+ * fonts are the site's: a weight none of them has is in none of them. A
+ * stored weight with no name (`450`) still shows, and stays chosen.
  */
 function WeightValue({
   label,
@@ -869,6 +1012,7 @@ function WeightValue({
   refusedBy,
   onCommit,
   onPreview,
+  labelHidden,
 }: ValueFieldProps): React.JSX.Element {
   const fonts = React.useContext(FontChoicesContext);
   const id = React.useId();
@@ -880,6 +1024,7 @@ function WeightValue({
         readOnly
         refusedBy={refusedBy}
         onCommit={onCommit}
+        labelHidden={labelHidden}
       />
     );
   }
@@ -887,11 +1032,10 @@ function WeightValue({
     fonts?.faces === undefined
       ? undefined
       : weightsDrawn([...fonts.faces, ...fonts.fromCode]);
-  const { ours, others } = weightOrder(drawn);
   const unnamed = value !== "" && !NAMED_WEIGHTS.includes(Number(value));
   return (
     <div className="nx-vars-editor__field">
-      <label className="nx-vars-editor__label" htmlFor={id}>
+      <label className={labelClass(labelHidden)} htmlFor={id}>
         {label}
       </label>
       <Select
@@ -915,30 +1059,12 @@ function WeightValue({
         </SelectTrigger>
         <SelectContent>
           {unnamed ? <SelectItem value={value}>{value}</SelectItem> : null}
-          {ours.map(weight => (
-            <SelectItem
-              key={weight}
-              value={String(weight)}
-              // The weight the keyboard or the pointer is on is drawn on
-              // the canvas, as the list moves.
-              onFocus={() => onPreview?.(String(weight))}
-            >
-              {weightName(weight)}
-            </SelectItem>
-          ))}
-          {ours.length > 0 && others.length > 0 ? <SelectSeparator /> : null}
-          {others.map(weight => (
-            <SelectItem
-              key={weight}
-              value={String(weight)}
-              onFocus={() => onPreview?.(String(weight))}
-            >
-              {weightName(weight)}
-              <span className="nx-vars-editor__weight-note">
-                No font on this site has this weight
-              </span>
-            </SelectItem>
-          ))}
+          {/* The weight the keyboard or the pointer is on is drawn on the
+              canvas, as the list moves. */}
+          <FontWeightItems
+            own={drawn}
+            {...(onPreview === undefined ? {} : { onActive: onPreview })}
+          />
         </SelectContent>
       </Select>
     </div>
@@ -954,11 +1080,12 @@ function LineHeightValue({
   onCommit,
   onPreview,
   mode = "light",
+  labelHidden,
 }: ValueFieldProps): React.JSX.Element {
   const id = React.useId();
   return (
     <div className="nx-vars-editor__field">
-      <label className="nx-vars-editor__label" htmlFor={id}>
+      <label className={labelClass(labelHidden)} htmlFor={id}>
         {label}
       </label>
       <LineHeightInput

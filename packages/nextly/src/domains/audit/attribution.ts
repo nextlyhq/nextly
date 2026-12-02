@@ -16,6 +16,7 @@
  * @module domains/audit/attribution
  */
 
+import { CREDENTIAL_ID_PATTERN } from "../../auth/cli-credentials/refresh-token";
 import { looksLikeSecret } from "../../observability/credential-shapes";
 import { getNextlyLogger } from "../../observability/logger";
 import { redactCredentialsInText } from "../../observability/mask-emails";
@@ -40,10 +41,23 @@ const ATTRIBUTION_DOORS = [
 
 export type AttributionDoor = (typeof ATTRIBUTION_DOORS)[number];
 
-/** Where a person said yes to an approval request. */
+/**
+ * Whether `value` is a door the rows record. Exported so a reader filtering by
+ * one refuses exactly what no row could hold.
+ */
+export function isAttributionDoor(value: unknown): value is AttributionDoor {
+  return (ATTRIBUTION_DOORS as readonly unknown[]).includes(value);
+}
+
+/** Where a person decided an approval request. */
 const APPROVAL_PLACES = ["phone", "browser", "admin"] as const;
 
 export type ApprovalPlace = (typeof APPROVAL_PLACES)[number];
+
+/** What a person decided. */
+const APPROVAL_DECISIONS = ["approved", "refused"] as const;
+
+export type ApprovalDecision = (typeof APPROVAL_DECISIONS)[number];
 
 /**
  * The deployment that ran a command: a pipeline, named by its host and the
@@ -73,12 +87,17 @@ export interface ActorAttribution {
   };
   /** The pass, chat-app connection or key the call used, by its own id. */
   credentialId?: string;
-  /** The approval request this call ran under, and who said yes, where. */
+  /** The approval request this call ran under, and who decided it, where. */
   approval?: {
     requestId: string;
-    /** The user who approved, by id. */
+    /** The user who decided the request, by id. */
     approvedBy: string;
     via: ApprovalPlace;
+    /**
+     * What they decided. Omitted, the row records no decision, which reads as
+     * approved, as every row written before decisions were recorded does.
+     */
+    decision?: ApprovalDecision;
   };
   /** The standing grant ("always allow") that let this call run unasked. */
   grantId?: string;
@@ -97,6 +116,7 @@ export interface AttributionColumns {
   approvalRequestId: string | null;
   approvedByUserId: string | null;
   approvedVia: ApprovalPlace | null;
+  approvalDecision: ApprovalDecision | null;
   grantId: string | null;
   undoesSessionId: string | null;
   deploymentHost: string | null;
@@ -113,6 +133,7 @@ export const EMPTY_ATTRIBUTION_COLUMNS: Readonly<AttributionColumns> =
     approvalRequestId: null,
     approvedByUserId: null,
     approvedVia: null,
+    approvalDecision: null,
     grantId: null,
     undoesSessionId: null,
     deploymentHost: null,
@@ -154,9 +175,11 @@ export function isAttributionId(value: unknown): value is string {
   // The shape first, then the repository's own catalogue of credential
   // shapes: a short token (`glpat-` and twenty characters) fits an id's
   // length and alphabet, and only its known shape tells it apart.
+  // A command-line sign-in or agent pass is named by the one id shape its
+  // own module issues (`ncc_` and 32 hex digits), taken from there.
   return (
     typeof value === "string" &&
-    ID_PATTERN.test(value) &&
+    (ID_PATTERN.test(value) || CREDENTIAL_ID_PATTERN.test(value)) &&
     !looksLikeSecret(value)
   );
 }
@@ -215,9 +238,10 @@ const LONG_UNBROKEN_RUN = /[^\s.]{64,}/;
 /**
  * Whether `value` holds a control character, NUL among them: PostgreSQL
  * cannot store a NUL, so a name holding one would fail the write being
- * recorded, and no name a person reads holds one.
+ * recorded, and no name a person reads holds one. Exported so a reader's
+ * filter refuses such a value before it reaches a query.
  */
-function holdsControlCharacter(value: string): boolean {
+export function holdsControlCharacter(value: string): boolean {
   for (const character of value) {
     const code = character.codePointAt(0) ?? 0;
     if (code < 0x20 || code === 0x7f) return true;
@@ -274,10 +298,21 @@ function approvalColumns(
   approval: ActorAttribution["approval"]
 ): Partial<AttributionColumns> {
   if (!approval) return {};
+  // A decision given but unreadable refuses the whole approval: a row naming
+  // a decider and a place with no decision reads as approved, so keeping the
+  // rest would claim an approval nobody recorded.
+  const decision: unknown = approval.decision;
+  if (
+    decision !== undefined &&
+    !(APPROVAL_DECISIONS as readonly unknown[]).includes(decision)
+  ) {
+    refused.push("approval.decision");
+    return {};
+  }
   return {
     approvalRequestId: idOf(refused, "approval.requestId", approval.requestId),
     approvedByUserId: idOf(refused, "approval.approvedBy", approval.approvedBy),
-    // Required whenever an approval is named: where the yes was given is
+    // Required whenever an approval is named: where the decision was made is
     // half of what the row says about it.
     approvedVia: wordOf(
       refused,
@@ -285,6 +320,7 @@ function approvalColumns(
       APPROVAL_PLACES,
       approval.via ?? ""
     ),
+    approvalDecision: (decision as ApprovalDecision | undefined) ?? null,
   };
 }
 
@@ -314,8 +350,10 @@ function deploymentColumns(
       deploymentHost: nameOf(refused, "deployment.host", deployment.machine),
     };
   }
-  const { commit } = deployment;
-  const valid = commit !== null && COMMIT_PATTERN.test(commit);
+  // Read as unknown: a caller past the types may hand anything, and the
+  // mapping refuses what it cannot read rather than throwing.
+  const commit: unknown = deployment.commit;
+  const valid = typeof commit === "string" && COMMIT_PATTERN.test(commit);
   if (commit !== null && !valid) refused.push("deployment.commit");
   return {
     deploymentHost: nameOf(refused, "deployment.host", deployment.pipeline),
@@ -327,6 +365,12 @@ function deploymentColumns(
 export interface AttributionOptions {
   /** Whether the row's actor is a person, whose erasure reaches the row. */
   actorIsPerson?: boolean;
+  /**
+   * Whether the row records an operation that ran (an activity row). A
+   * refused request runs nothing, so such a row cannot carry a refusal: one
+   * is refused there, and kept for the decision's own record (an audit row).
+   */
+  recordsAnOperationThatRan?: boolean;
 }
 
 /**
@@ -350,9 +394,21 @@ export function attributionColumns(
   // is erased with that person, and a machine's name can name them, so such a
   // row stores no deployment at all rather than one their erasure misses.
   let attribution = given;
-  if (options.actorIsPerson && given.deployment) {
+  // A deployment this mapping cannot read (not an object, from a caller past
+  // the types) is refused, never read into a throw.
+  const unreadable =
+    given.deployment !== undefined &&
+    (typeof given.deployment !== "object" || given.deployment === null);
+  if (unreadable || (options.actorIsPerson && given.deployment)) {
     refused.push("deployment");
-    attribution = { ...given, deployment: undefined };
+    attribution = { ...attribution, deployment: undefined };
+  }
+  if (
+    options.recordsAnOperationThatRan &&
+    given.approval?.decision === "refused"
+  ) {
+    refused.push("approval.decision");
+    attribution = { ...attribution, approval: undefined };
   }
   const columns: AttributionColumns = {
     ...EMPTY_ATTRIBUTION_COLUMNS,

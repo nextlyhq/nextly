@@ -130,7 +130,7 @@ test.describe("the Block style section", () => {
     await styleTabOf(page, FIRST);
     const line = inspector(page).locator(".nx-block-style__line");
     await expect(line).toHaveText(
-      "A saved style for every Section. Edit block styles"
+      "A block style for every Section. Edit block styles"
     );
     await line.getByRole("button", { name: "Edit block styles" }).click();
 

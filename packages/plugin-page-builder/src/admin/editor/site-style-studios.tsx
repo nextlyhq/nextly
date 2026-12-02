@@ -31,9 +31,10 @@ export { useBreakpointWriter } from "./site-style-breakpoints";
 export { useClassSurface, type ClassSurface } from "./site-style-class-surface";
 export { SharedStylesStudio } from "./site-style-shared-styles";
 export {
-  ColoursTab,
+  PageVariablesTab,
   TokensStudio,
   VariablesTab,
+  type OpenPage,
 } from "./site-style-tokens-studio";
 // Part of this module's exported names; no importer in the package reads it.
 // fallow-ignore-next-line unused-type

@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  actorPhraseParts,
   actorSubject,
   attributedActorName,
 } from "../history-story-attribution";
@@ -98,6 +99,45 @@ describe("who acted, with who stood behind them", () => {
     ).toBe("Deployment (this machine, studio-mac)");
   });
 
+  it("says a request was refused, and where, beside who asked", () => {
+    expect(
+      attributedActorName("Sara Malik", {
+        agentName: "Claude Code",
+        approvedVia: "phone",
+        approvalDecision: "refused",
+      })
+    ).toBe("Claude Code, for Sara Malik, refused on phone");
+    expect(
+      attributedActorName("Sara Malik", {
+        agentName: "Claude Code",
+        approvedVia: "browser",
+        approvalDecision: "approved",
+      })
+    ).toBe("Claude Code, for Sara Malik, approved in the browser");
+  });
+
+  it("reads a decision a row does not record as approved, as every row before it did", () => {
+    for (const approvalDecision of [undefined, null]) {
+      expect(
+        attributedActorName("Sara Malik", {
+          agentName: "Claude Code",
+          approvedVia: "phone",
+          approvalDecision,
+        })
+      ).toBe("Claude Code, for Sara Malik, approved on phone");
+    }
+  });
+
+  it("says nothing of a decision it has no word for, rather than calling it approved", () => {
+    expect(
+      attributedActorName("Sara Malik", {
+        agentName: "Claude Code",
+        approvedVia: "phone",
+        approvalDecision: "pending",
+      })
+    ).toBe("Claude Code, for Sara Malik");
+  });
+
   it("says an agent acted with a key, not for it", () => {
     // A key is not a person an agent acts on behalf of: the agent used it.
     expect(
@@ -143,5 +183,44 @@ describe("an actor as a sentence's subject", () => {
         deploymentCommit: "3f2a1c9",
       })
     ).toBe("Deployment (Vercel build, commit 3f2a1c9)");
+  });
+});
+
+describe("the phrase in parts, for a row that shows them apart", () => {
+  const agentOnPhone = {
+    agentName: "Claude Code",
+    door: "local",
+    approvedVia: "phone",
+  };
+  const deploymentInAdmin = {
+    door: "deploy",
+    deploymentHost: "Vercel build",
+    deploymentCommit: "3f2a1c9d8e7b",
+    approvedVia: "admin",
+    approvalDecision: "refused",
+  };
+
+  it("leads with the agent, then who it acted for, where it ran and the approval", () => {
+    expect(actorPhraseParts("Ana", agentOnPhone)).toEqual({
+      lead: "Claude Code",
+      clauses: ["for Ana", "from the command line", "approved on phone"],
+    });
+    expect(
+      actorPhraseParts("Ana", { agentName: "Claude Code", actorIsKey: true })
+    ).toEqual({ lead: "Claude Code", clauses: ["with Ana"] });
+  });
+
+  it("leads with the person alone when no agent acted, their own commas included", () => {
+    expect(actorPhraseParts("Malik, Sara", {})).toEqual({
+      lead: "Malik, Sara",
+      clauses: [],
+    });
+  });
+
+  it("leads with a deployment in the actor's place, then the decision", () => {
+    expect(actorPhraseParts("Ana", deploymentInAdmin)).toEqual({
+      lead: "Deployment (Vercel build, commit 3f2a1c9)",
+      clauses: ["refused in the admin"],
+    });
   });
 });

@@ -14,7 +14,11 @@ import {
   type PagesInTransactionRead,
   type PagesReader,
 } from "../address-claims/backfill";
-import { committedClaims, type Tx } from "../address-claims/claim-store";
+import {
+  committedClaims,
+  holdersIn,
+  type Tx,
+} from "../address-claims/claim-store";
 import { contentAddressService } from "../address-claims/content-addresses";
 import { entryDesignReads } from "../address-claims/design-reads";
 import { ENTRY_SLUG_FIELD } from "../address-claims/entry-claims";
@@ -273,6 +277,51 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
       }
       if (rows.length === 0 || page * 500 >= total) return waiting.size;
     }
+  };
+  // What a template's publish reaches, read on the publish's own
+  // transaction, so a dry run's answer is what its write made happen.
+  state.publishReachOf = {
+    // Held through the template: an entry its own published design serves
+    // holds its address whatever the template does, so it is left out.
+    servedEntries: async (collection, tx) => {
+      const designed = await claimsDeps.publishedDesigns(collection, tx);
+      return (
+        await holdersIn(
+          claimsStore,
+          tx,
+          {
+            kind: { equals: "address" },
+            holderCollection: { equals: collection },
+          },
+          holder => holder.collection === collection
+        )
+      )
+        .map(holder => holder.id)
+        .filter(id => !designed.has(id));
+    },
+    followingEntries: async (collection, tx) => {
+      const designed = await claimsDeps.publishedDesigns(collection, tx);
+      const following: string[] = [];
+      for (let page = 1; ; page += 1) {
+        const { data } =
+          await ctx.services.collections.listEntriesInTransaction(
+            tx,
+            collection,
+            {
+              select: { id: true },
+              sort: { field: "id", direction: "asc" },
+              pagination: { limit: 500, page },
+              depth: 0,
+            }
+          );
+        for (const row of data as Readonly<Record<string, unknown>>[]) {
+          const id = row.id;
+          if (typeof id !== "string" && typeof id !== "number") continue;
+          if (!designed.has(String(id))) following.push(String(id));
+        }
+        if (data.length < 500) return following;
+      }
+    },
   };
   // Each published page among `rows`, with the claims it holds.
   const pageHoldings = (rows: readonly unknown[]) =>

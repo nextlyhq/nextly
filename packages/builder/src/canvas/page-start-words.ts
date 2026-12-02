@@ -11,16 +11,18 @@
 
 import type { BlockDocument } from "@nextlyhq/blocks-engine";
 
+import { VERB_WORDS } from "../glossary";
+
 /** The start area's words, the same in every kind of document. */
 const START_AREA = {
   /** The primary button, after its "＋" icon. */
   start: "Add a block",
-  /** The secondary button. */
-  savedSection: "Insert a saved section",
+  /** The secondary button: adding is "Add", never "Insert". */
+  savedSection: VERB_WORDS.addSavedSection,
   /** The line under the buttons. */
   drag: "or drag a block here",
-  /** The heading over the row of starter pages, where there are any. */
-  starters: "or start from a page",
+  /** The line the starter pages fold behind, once they are open. */
+  hideStarters: "Hide ready-made pages",
   /** Under a starter page the site can't use, above the host's reason. */
   notAvailable: "Not available on this site",
 } as const;
@@ -31,7 +33,9 @@ export interface StartWords {
   readonly start: string;
   readonly savedSection: string;
   readonly drag: string;
-  readonly starters: string;
+  /** The line the starter pages fold behind, with how many there are. */
+  readonly showStarters: (count: number) => string;
+  readonly hideStarters: string;
   readonly notAvailable: string;
 }
 
@@ -61,7 +65,11 @@ export function startWords(
   kind: BlockDocument["kind"],
   pageTitle?: string
 ): StartWords {
-  return { ...START_AREA, title: titleOf(kind, pageTitle) };
+  return {
+    ...START_AREA,
+    title: titleOf(kind, pageTitle),
+    showStarters: count => `Or start from a ready-made page (${String(count)})`,
+  };
 }
 
 /**

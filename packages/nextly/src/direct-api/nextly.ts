@@ -54,6 +54,7 @@ import type { CredentialDeps } from "../auth/credentials/verify-credentials";
 import { readSessionRoles } from "../auth/session/read-session-roles";
 import { container } from "../di/container";
 import { isServicesRegistered } from "../di/service-access";
+import { onAIUsage } from "../domains/ai/ai-usage-events";
 import { buildAuditLogWriter } from "../domains/audit/audit-log-writer";
 import type { ApiKeyService } from "../domains/auth/services/api-key-service";
 import { AuthService } from "../domains/auth/services/auth-service";
@@ -98,6 +99,7 @@ import * as collectionsNs from "./namespaces/collections";
 import type { DirectLoginDeps, NextlyContext } from "./namespaces/context";
 import { runAsCaller, withLanguagesPinned } from "./namespaces/helpers";
 import {
+  createAINamespace,
   createAccessNamespace,
   createApiKeysNamespace,
   createFilesNamespace,
@@ -120,6 +122,7 @@ import {
   createRolesNamespace,
   createUserFieldsNamespace,
   createUsersNamespace,
+  type AINamespace,
   type AccessNamespace,
   type ApiKeysNamespace,
   type FilesNamespace,
@@ -326,6 +329,8 @@ export class Nextly implements NextlyContext {
   public readonly releases: ReleasesNamespace;
   /** A person's own notices. */
   public readonly notices: NoticesNamespace;
+  /** @experimental AI: run, stream, embed, status, and the usage hook. */
+  public readonly ai: AINamespace;
   /** @experimental A translated field and its source. */
   public readonly translations: TranslationsNamespace;
   /** A document's history: list, read, compare, name, restore. */
@@ -379,6 +384,13 @@ export class Nextly implements NextlyContext {
     this.jobs = withLanguagesPinned(createJobsNamespace());
     this.releases = withLanguagesPinned(createReleasesNamespace(this));
     this.notices = withLanguagesPinned(createNoticesNamespace());
+    // `onUsage` kept as it is: the pinning wraps a method's answer in a
+    // promise, and this one answers with the function that stops listening.
+    const ai = createAINamespace(this);
+    this.ai = {
+      ...withLanguagesPinned(ai),
+      onUsage: listener => ai.onUsage(listener),
+    };
     this.translations = withLanguagesPinned(createTranslationsNamespace(this));
     this.versions = withLanguagesPinned(createVersionsNamespace(this));
     this.contentEvents = withLanguagesPinned(
@@ -1202,6 +1214,19 @@ export const nextly = {
       (await requireNextlyOnceStarted()).principals.byId(kind, id),
   },
 
+  // Checked against the namespace's own type, like releases. Listening needs
+  // no started instance: the hook is process-wide.
+  ai: {
+    status: async (args?) => (await requireNextlyOnceStarted()).ai.status(args),
+    tasks: async (args?) => (await requireNextlyOnceStarted()).ai.tasks(args),
+    run: async args => (await requireNextlyOnceStarted()).ai.run(args),
+    stream: async args => (await requireNextlyOnceStarted()).ai.stream(args),
+    embed: async args => (await requireNextlyOnceStarted()).ai.embed(args),
+    checkBulkJob: async (args?) =>
+      (await requireNextlyOnceStarted()).ai.checkBulkJob(args),
+    onUsage: listener => onAIUsage(listener),
+  } satisfies AINamespace,
+
   notices: {
     find: async (args: Parameters<NoticesNamespace["find"]>[0]) =>
       (await requireNextlyOnceStarted()).notices.find(args),
@@ -1211,6 +1236,12 @@ export const nextly = {
       (await requireNextlyOnceStarted()).notices.markRead(args),
     markUnread: async (args: Parameters<NoticesNamespace["markUnread"]>[0]) =>
       (await requireNextlyOnceStarted()).notices.markUnread(args),
+    counts: async (args: Parameters<NoticesNamespace["counts"]>[0]) =>
+      (await requireNextlyOnceStarted()).notices.counts(args),
+    markDone: async (args: Parameters<NoticesNamespace["markDone"]>[0]) =>
+      (await requireNextlyOnceStarted()).notices.markDone(args),
+    markUndone: async (args: Parameters<NoticesNamespace["markUndone"]>[0]) =>
+      (await requireNextlyOnceStarted()).notices.markUndone(args),
     // `satisfies`, as the other namespaces here: a call the namespace adds
     // fails to compile until it is delegated too.
   } satisfies NoticesNamespace,

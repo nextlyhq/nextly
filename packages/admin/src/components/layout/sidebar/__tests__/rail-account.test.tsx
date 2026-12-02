@@ -1,14 +1,15 @@
 // @vitest-environment jsdom
 /**
- * The rail's foot holds the reader's Inbox and their account menu, which
- * used to sit at the right end of the top bar.
+ * The rail's foot holds the reader's Inbox, the Help item and their account
+ * menu, which used to sit at the right end of the top bar, in that order, so
+ * Help stands directly above the avatar.
  *
  * A plugin's header powers carry over: `header.hide` and `hideDefaults` hide
- * the same items in their new places (the Inbox here, the help links in the
- * menu). A plugin's own header item stays in the top bar. The Inbox is
+ * the same items in their new places (the Inbox here, the help links in
+ * Help). A plugin's own header item stays in the top bar. The Inbox is
  * offered whether or not the builder runs. Nothing here is drawn until the
- * answers deciding it are in, so the foot never changes after its first
- * paint.
+ * workspace answer deciding it is in, so the foot never changes after its
+ * first paint; nothing in it waits on the reader's permissions.
  */
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -45,18 +46,39 @@ vi.mock("@admin/components/features/notifications", () => ({
     />
   ),
 }));
-/** The menu as RailAccount hands it its props, read back by the tests. */
-vi.mock("../UserProfileDropdown", () => ({
-  UserProfileDropdown: ({
+/** Help as RailAccount hands it its props, read back by the tests. */
+vi.mock("../RailHelp", () => ({
+  RailHelp: ({
     hidden,
+    pluginItems,
     side,
   }: {
     hidden: ReadonlySet<string>;
+    pluginItems: readonly { label: string }[];
+    side?: string;
+  }) => (
+    <button
+      type="button"
+      data-testid="help"
+      aria-label="Help"
+      data-hidden={[...hidden].sort().join(",")}
+      data-items={pluginItems.map(item => item.label).join(",")}
+      data-side={side}
+    />
+  ),
+}));
+/** The menu as RailAccount hands it its props, read back by the tests. */
+vi.mock("../UserProfileDropdown", () => ({
+  UserProfileDropdown: ({
+    pluginItems,
+    side,
+  }: {
+    pluginItems: readonly { label: string }[];
     side?: string;
   }) => (
     <div
       data-testid="account-menu"
-      data-hidden={[...hidden].sort().join(",")}
+      data-items={pluginItems.map(item => item.label).join(",")}
       data-side={side}
     />
   ),
@@ -82,9 +104,43 @@ describe("the rail's account foot", () => {
       "data-side",
       "right"
     );
+    expect(screen.getByTestId("help")).toHaveAttribute("data-side", "right");
+  });
+
+  it("stands the Inbox, then Help, then the avatar, so Help is directly above the avatar", () => {
+    mockBranding = { plugins: [], showBuilder: true } as AdminBranding;
+    render(<RailAccount />);
+    const foot = screen.getByTestId("rail-account");
+    const order = Array.from(foot.querySelectorAll("[data-testid]"), node =>
+      node.getAttribute("data-testid")
+    ).filter(id => ["inbox", "help", "account-menu"].includes(id ?? ""));
+    expect(order).toEqual(["inbox", "help", "account-menu"]);
+  });
+
+  it("hands Help and the menu every plugin's menu item, in plugin order", () => {
+    const menuItem = (name: string, label: string) => ({
+      name,
+      collections: [],
+      header: {
+        place: "menu",
+        item: { id: `${name}.user-menu`, label, icon: "Puzzle", to: "/x" },
+      },
+    });
+    mockBranding = {
+      plugins: [
+        menuItem("@acme/a", "One"),
+        menuItem("@acme/b", "Two"),
+        menuItem("@acme/c", "Three"),
+      ],
+    } as AdminBranding;
+    render(<RailAccount />);
+    expect(screen.getByTestId("help")).toHaveAttribute(
+      "data-items",
+      "One,Two,Three"
+    );
     expect(screen.getByTestId("account-menu")).toHaveAttribute(
-      "data-hidden",
-      ""
+      "data-items",
+      "One,Two,Three"
     );
   });
 
@@ -100,7 +156,7 @@ describe("the rail's account foot", () => {
     } as AdminBranding;
     render(<RailAccount />);
     expect(screen.queryByTestId("inbox")).not.toBeInTheDocument();
-    expect(screen.getByTestId("account-menu")).toHaveAttribute(
+    expect(screen.getByTestId("help")).toHaveAttribute(
       "data-hidden",
       "github,notifications"
     );
@@ -114,7 +170,7 @@ describe("the rail's account foot", () => {
     } as AdminBranding;
     render(<RailAccount />);
     expect(screen.queryByTestId("inbox")).not.toBeInTheDocument();
-    expect(screen.getByTestId("account-menu")).toHaveAttribute(
+    expect(screen.getByTestId("help")).toHaveAttribute(
       "data-hidden",
       "discord,docs,github,notifications"
     );
@@ -162,31 +218,19 @@ describe("the rail's account foot while its answers arrive", () => {
     expect(marker()).toBe("pending");
   });
 
-  it("waits on the permissions the Inbox's place waits on", () => {
+  it("draws the Inbox, Help and the menu without waiting on the reader's permissions", () => {
+    // Nothing at the foot reads them: the Inbox counts the reader's own
+    // notices, and Help and the menu are every reader's.
     mockBranding = { plugins: [], showBuilder: true } as AdminBranding;
     mockPermissionsLoading = true;
     render(<RailAccount />);
-    expect(screen.getByTestId("account-menu")).not.toBeVisible();
-    expect(marker()).toBe("pending");
-  });
-
-  it("does not wait on permissions where no Inbox can be offered", () => {
-    mockBranding = {
-      plugins: [
-        {
-          name: "@acme/p",
-          collections: [],
-          header: { hide: ["notifications"] },
-        },
-      ],
-    } as AdminBranding;
-    mockPermissionsLoading = true;
-    render(<RailAccount />);
+    expect(screen.getByTestId("inbox")).toBeVisible();
+    expect(screen.getByTestId("help")).toBeVisible();
     expect(screen.getByTestId("account-menu")).toBeVisible();
     expect(marker()).toBe("settled");
   });
 
-  it("draws the Inbox and the menu once both answers are in", () => {
+  it("draws the Inbox and the menu once the workspace answer is in", () => {
     mockBranding = { plugins: [], showBuilder: true } as AdminBranding;
     render(<RailAccount />);
     expect(screen.getByTestId("inbox")).toBeVisible();

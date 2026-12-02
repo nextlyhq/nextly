@@ -10,6 +10,7 @@ import { hasPermission } from "../../services/lib/permissions";
 import type { VersionsDbApi } from "../versions/db-api";
 
 import { RELEASES_TABLE } from "./release-tables";
+import { releaseTabQuery, type ReleaseAttentionReason } from "./release-tabs";
 import { RELEASES_RESOURCE } from "./releases-resource";
 
 /** A release's page in the admin, as a path. */
@@ -40,4 +41,31 @@ export async function releaseNoticeLinks(
  */
 export function mayReadReleaseNotices(userId: string): Promise<boolean> {
   return hasPermission(userId, "read", RELEASES_RESOURCE);
+}
+
+/**
+ * Of these releases, the ones no longer in Needs attention for `reason`: a
+ * stopped release resumed, cancelled or published, an overdue one run, moved
+ * or cancelled, or one deleted since. Asked by the Inbox of a page of open
+ * release alerts, so an alert is fixed by the very rule the Releases page's
+ * Needs attention reads (`releaseTabQuery`), and the two never disagree.
+ * Without a database to ask, none: an alert is never closed on a guess.
+ */
+export async function releasesNoLongerNeedingAttention(
+  ids: readonly string[],
+  reason: ReleaseAttentionReason
+): Promise<Set<string>> {
+  if (ids.length === 0 || !container.has("adapter")) return new Set();
+  const attention = releaseTabQuery("attention", new Date(), "soonest", reason);
+  const still = await container
+    .get<Pick<VersionsDbApi, "select">>("adapter")
+    .select<{ id: string }>(RELEASES_TABLE, {
+      columns: ["id"],
+      where: {
+        and: [{ column: "id", op: "IN", value: [...ids] }, ...attention.where],
+      },
+    });
+  // Every release not still in the tab: one sorted since, or one gone.
+  const needing = new Set(still.map(row => row.id));
+  return new Set(ids.filter(id => !needing.has(id)));
 }

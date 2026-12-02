@@ -74,21 +74,44 @@ vi.mock("../release-timezone", async importOriginal => ({
   readerZone: () => "America/New_York",
 }));
 
+import {
+  useReleaseZoneChoice,
+  type ReleaseZoneChoice,
+} from "../release-calendar-zones";
 import { ReleaseList } from "../ReleaseList";
 
 /**
  * The list as the Releases page holds it: the page keeps "Hide single
  * documents", so the switch outlives the list while another view is shown.
  */
-function ListOnPage(props: { onCreate?: () => void }) {
+function ListOnPage({
+  zoneChoice,
+  ...props
+}: {
+  onCreate?: () => void;
+  /** A fixed choice from the page, in place of one that follows the control. */
+  zoneChoice?: ReleaseZoneChoice;
+}) {
   const [hideSingles, setHideSingles] = useState(false);
+  const own = useReleaseZoneChoice();
   return (
     <ReleaseList
       {...props}
       hideSingles={hideSingles}
       onHideSinglesChange={setHideSingles}
+      zoneChoice={zoneChoice ?? own}
     />
   );
+}
+
+/** Choose `zone` in the zone control above the list. */
+async function chooseZone(search: string, name: RegExp) {
+  await userEvent.click(screen.getByRole("button", { name: /^Times in/ }));
+  await userEvent.type(
+    await screen.findByPlaceholderText("Search time zones"),
+    search
+  );
+  await userEvent.click(await screen.findByRole("option", { name }));
 }
 
 const NO_CAPABILITIES = {
@@ -178,19 +201,37 @@ beforeEach(() => {
 describe("the release list's tabs", () => {
   it("shows the four tabs, each with its count", () => {
     render(<ListOnPage />);
-    expect(screen.getByRole("tab", { name: "Upcoming (3)" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Upcoming, 3" })).toBeTruthy();
     expect(
-      screen.getByRole("tab", { name: "Needs attention (1)" })
+      screen.getByRole("tab", { name: "Needs attention, 1" })
     ).toBeTruthy();
-    expect(screen.getByRole("tab", { name: "Drafts (2)" })).toBeTruthy();
-    expect(screen.getByRole("tab", { name: "Done (12)" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Drafts, 2" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Done, 12" })).toBeTruthy();
+  });
+
+  it("names each tab with words that hold what it shows", () => {
+    render(<ListOnPage />);
+    // A tab's spoken name must contain its visible words, in order (WCAG
+    // 2.5.3), so a person saying what they see reaches it. Read as axe reads
+    // them: words only, and anything in brackets in the name set aside, as
+    // a reader may not say it.
+    const words = (text: string | null, name = false) =>
+      (name ? (text ?? "").replace(/\([^()]*\)/g, " ") : (text ?? ""))
+        .replace(/[^\p{L}\p{N}]+/gu, " ")
+        .trim()
+        .toLowerCase();
+    for (const tab of screen.getAllByRole("tab")) {
+      expect(words(tab.getAttribute("aria-label"), true)).toContain(
+        words(tab.textContent)
+      );
+    }
   });
 
   it("opens on Upcoming and asks for its first page of twenty", () => {
     render(<ListOnPage />);
     expect(
       screen
-        .getByRole("tab", { name: "Upcoming (3)" })
+        .getByRole("tab", { name: "Upcoming, 3" })
         .getAttribute("aria-selected")
     ).toBe("true");
     expect(mocks.listPage).toHaveBeenLastCalledWith({
@@ -225,7 +266,7 @@ describe("the release list's tabs", () => {
   it("moves to another tab through the address, dropping the narrowing", async () => {
     const user = userEvent.setup();
     render(<ListOnPage />);
-    await user.click(screen.getByRole("tab", { name: "Drafts (2)" }));
+    await user.click(screen.getByRole("tab", { name: "Drafts, 2" }));
     expect(mocks.setSearchParams).toHaveBeenCalledWith({
       tab: "drafts",
       reason: null,
@@ -244,6 +285,53 @@ describe("a release's row", () => {
     ).toBeTruthy();
   });
 
+  it("names the zone its times are in above the list, starting at the reader's own", () => {
+    render(<ListOnPage />);
+    expect(
+      screen.getByRole("button", { name: /^Times in/ })
+    ).toHaveAccessibleName(/^Times in America\/New York \(your time zone\)/);
+  });
+
+  it("reads every time in the zone chosen above it, with the release's own zone only where it differs", async () => {
+    render(<ListOnPage />);
+    // In the zone it was scheduled in, the one time is the scheduled one.
+    await chooseZone("Karachi", /Asia\/Karachi/);
+    let row = table();
+    expect(row.getByText(/Sat, Oct 17, 2026 7:00\sAM/)).toBeTruthy();
+    expect(row.queryByText(/as scheduled/)).toBeNull();
+    expect(row.queryByText(/your time/)).toBeNull();
+
+    // In a third zone, the time is read there and named, and the release's
+    // own zone stands beside it; "your time" would no longer be true.
+    await chooseZone("London", /Europe\/London/);
+    row = table();
+    expect(row.getByText(/Sat, Oct 17, 2026 3:00\sAM/)).toBeTruthy();
+    expect(row.getByText(/Europe\/London/)).toBeTruthy();
+    expect(row.getByText(/7:00\sAM Asia\/Karachi/)).toBeTruthy();
+    expect(row.queryByText(/your time/)).toBeNull();
+  });
+
+  it("is read in the zone the page hands it, and hands a change back rather than keeping its own", async () => {
+    const onChange = vi.fn();
+    render(
+      <ListOnPage
+        zoneChoice={{
+          zone: "Asia/Karachi",
+          reader: "America/New_York",
+          onChange,
+        }}
+      />
+    );
+    expect(table().getByText(/Sat, Oct 17, 2026 7:00\sAM/)).toBeTruthy();
+    await chooseZone("London", /Europe\/London/);
+    expect(onChange).toHaveBeenCalledWith("Europe/London");
+    // The page decides: until it hands the new zone back, the list stays.
+    expect(
+      screen.getByRole("button", { name: /^Times in/ })
+    ).toHaveAccessibleName(/^Times in Asia\/Karachi/);
+    expect(table().getByText(/Sat, Oct 17, 2026 7:00\sAM/)).toBeTruthy();
+  });
+
   it("says what it does, how many documents are ready, its state and its owner", () => {
     render(<ListOnPage />);
     const row = table();
@@ -252,6 +340,10 @@ describe("a release's row", () => {
     // One document with two problems is one document to fix.
     expect(row.getByText("5 of 6 ready")).toBeTruthy();
     expect(row.getByText("1 needs a fix")).toBeTruthy();
+    // In the text red, which holds 4.5:1 on the row in both themes; the
+    // brighter red is for fills and marks, and as small text it falls short.
+    expect(row.getByText("1 needs a fix")).toHaveClass("text-danger-text");
+    expect(row.getByText("1 needs a fix")).not.toHaveClass("text-destructive");
     expect(row.getByText("Scheduled")).toBeTruthy();
     expect(row.getByText("You")).toBeTruthy();
   });

@@ -65,8 +65,8 @@ import {
 } from "../TemplateCreateDialog";
 import { TemplateIntro } from "../TemplateIntro";
 
-/** The group's key in the panel's fold memory. */
-const TEMPLATES_GROUP = "collection-templates";
+/** The group's key in the panel's fold memory, and where a reveal finds it. */
+export const TEMPLATES_GROUP = "collection-templates";
 
 /**
  * How many entries a template draws, said as an author reads it, and that
@@ -127,7 +127,11 @@ export function CollectionTemplatesGroup({
   );
   const open = !folds.folded.has(TEMPLATES_GROUP);
   return (
-    <section aria-label="Collection templates" className="grid gap-1.5">
+    <section
+      aria-label="Collection templates"
+      className="grid gap-1.5"
+      data-pages-group={TEMPLATES_GROUP}
+    >
       <GroupToggle
         heading="Collection templates"
         count={items.length}

@@ -109,3 +109,17 @@ export function insertCountsStoreFor(
     ? undefined
     : devicePreferenceStore(`nx-pb-insert-counts:${userId}`);
 }
+
+/**
+ * Where it is kept that the author has seen the one-time hint on text typed
+ * into a collection template: under their own key on this device, so it is
+ * shown to them once and still shows for another author of the browser.
+ * With no author known there is none, and the hint is not shown.
+ */
+export function repeatedTextHintStoreFor(
+  userId: string | null
+): PreferenceStore | undefined {
+  return userId === null
+    ? undefined
+    : devicePreferenceStore(`nx-pb-repeated-text-hint:${userId}`);
+}

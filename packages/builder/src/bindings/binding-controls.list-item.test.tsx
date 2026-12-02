@@ -201,7 +201,9 @@ function mount(
 
 /** Open the picker from the bind button, once the fields are read. */
 async function openPicker(): Promise<HTMLElement> {
-  fireEvent.click(screen.getByRole("button", { name: "Bind Text to a field" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: "Connect Text to a field" })
+  );
   return screen.findByRole("listbox", { name: "Fields for Text" });
 }
 
@@ -280,7 +282,7 @@ describe("the field picker inside a collection list's item", () => {
   it("marks the field bound now: the item's Title, not the page's", async () => {
     mount({ text: { $bind: "title", source: "item" } });
     const chip = await screen.findByRole("button", {
-      name: /^Text: bound to Title of each post/,
+      name: /^Text: connected to Title of each post/,
     });
     fireEvent.keyDown(chip, { key: "Enter" });
     fireEvent.click(
@@ -326,7 +328,7 @@ describe("the field picker inside a collection list's item", () => {
       { inCategories: true }
     );
     const chip = await screen.findByRole("button", {
-      name: /^Text: bound to Name of each category/,
+      name: /^Text: connected to Name of each category/,
     });
     fireEvent.keyDown(chip, { key: "Enter" });
     fireEvent.click(

@@ -35,7 +35,6 @@ import {
   type TokenMode,
   type NamedClass,
   STYLE_CATALOG,
-  textStylesOf,
 } from "@nextlyhq/blocks-engine";
 import { Button, Popover, PopoverTrigger } from "@nextlyhq/ui";
 import * as React from "react";
@@ -44,14 +43,20 @@ import {
   useCanvasFrame,
   useCanvasWidth,
 } from "../../canvas/canvas-frame-context";
-import { EDITOR_WORDS, TEXT_PREVIEW_WORDS } from "../../editor-words";
+import {
+  EDITOR_WORDS,
+  FLUID_WORDS,
+  TEXT_PREVIEW_WORDS,
+} from "../../editor-words";
 import { CssHint, CssNamesLine } from "../../inspector/css-hint";
+import { HOW_TEXT_WORKS_DOCS_HREF } from "../../shell/docs-links";
+import { useStyleGuideRow } from "../../style-guide/style-guide-state";
 import { previewTextPx, SAMPLE_CURVE } from "../../styles/fluid-size";
-import { sharedStyleName } from "../../styles/shared-style-library";
 import { lineHeightFromText } from "../../styles/style-folded";
 
+import { SectionHeading, type SectionFold } from "./design-group-toggle";
 import { commitFocusedField } from "./editor-field-commit";
-import { FluidButton, type FluidHook } from "./fluid-popover";
+import type { FluidHook } from "./fluid-popover";
 import { usePanelFont } from "./panel-fonts";
 import {
   measureSiteText,
@@ -70,6 +75,7 @@ import {
   type SiteTextRowView,
   type TypeSizeChoice,
 } from "./site-text-rows";
+import { textStyleOptions } from "./text-style-choice";
 import { fluidRangeOf, setFluidRange } from "./tokens-studio";
 import { VariableChoice } from "./variable-choice";
 import { ColourValue } from "./variable-editor";
@@ -77,7 +83,7 @@ import { BesidePanelAnchor, BesidePanelContent } from "./variable-popup-parts";
 import {
   CloseVariableEditor,
   LineHeightInput,
-  SizeInput,
+  SizeModes,
 } from "./variable-value-controls";
 
 /** What the section is handed: the set, how to change it, and the mode shown. */
@@ -93,7 +99,12 @@ export interface SiteTextSectionProps {
    * ("Heading 1 uses Display"). Absent: none is offered.
    */
   readonly classes?: readonly NamedClass[] | undefined;
+  /** The section's fold in the panel. Absent: it doesn't fold. */
+  readonly fold?: SectionFold | undefined;
 }
+
+/** What the section's fold is kept under in the author's folds. */
+export const SITE_TEXT_FOLD = "site-text";
 
 /** The words each underline is offered by. */
 const UNDERLINE_WORDS: Readonly<Record<SiteTextUnderline, string>> = {
@@ -226,6 +237,7 @@ export function SiteTextSection({
   mode,
   supplied,
   classes,
+  fold,
 }: SiteTextSectionProps): React.JSX.Element {
   const id = React.useId();
   const rows = siteTextRowViews(tokens, mode, classes);
@@ -236,28 +248,58 @@ export function SiteTextSection({
     classes,
   });
   return (
-    <section className="nx-vars__group nx-site-text" aria-labelledby={id}>
+    <section
+      className="nx-vars__group nx-site-text"
+      aria-labelledby={id}
+      // Which group this is, for the panel finding the tab's first group.
+      data-group={SITE_TEXT_FOLD}
+      data-folded={fold?.folded === true ? "" : undefined}
+    >
       <div className="nx-vars__group-head">
-        <h3 className="nx-vars__group-name" id={id}>
-          {EDITOR_WORDS.siteText}
-        </h3>
+        <SectionHeading
+          id={id}
+          heading={EDITOR_WORDS.siteText}
+          count={rows.length}
+          fold={fold}
+        />
+        <HowTextWorks />
       </div>
-      <ul className="nx-vars__list">
-        {rows.map(row => (
-          <SiteTextRow
-            key={row.role}
-            row={row}
-            tokens={tokens}
-            onChange={onChange}
-            readOnly={readOnly}
-            mode={mode}
-            resetTo={supplied?.[row.role]}
-            classes={classes}
-            measured={measured?.[row.role]}
-          />
-        ))}
-      </ul>
+      {fold?.folded === true ? null : (
+        <ul className="nx-vars__list">
+          {rows.map(row => (
+            <SiteTextRow
+              key={row.role}
+              row={row}
+              tokens={tokens}
+              onChange={onChange}
+              readOnly={readOnly}
+              mode={mode}
+              resetTo={supplied?.[row.role]}
+              classes={classes}
+              measured={measured?.[row.role]}
+            />
+          ))}
+        </ul>
+      )}
     </section>
+  );
+}
+
+/**
+ * "How text works", on the section's header: the docs page on how the
+ * Text tab's parts fit together, in a new tab so the panel stays as it was.
+ * It stands in the summary's place while the section is folded.
+ */
+function HowTextWorks(): React.JSX.Element {
+  return (
+    <a
+      className="nx-vars__link nx-site-text__help"
+      href={HOW_TEXT_WORKS_DOCS_HREF}
+      target="_blank"
+      rel="noreferrer"
+    >
+      How text works
+    </a>
   );
 }
 
@@ -283,6 +325,8 @@ function SiteTextRow({
   measured: MeasuredText | undefined;
 }): React.JSX.Element {
   const [open, setOpen] = React.useState(false);
+  // The style guide's click on this row opens its popup, as the row's own does.
+  useStyleGuideRow("site-text", row.role, setOpen);
   const line = React.useRef<HTMLDivElement>(null);
   const namesId = React.useId();
   const words = rowWords(row, measured);
@@ -520,8 +564,9 @@ function SizeFields({
 }): React.JSX.Element {
   const name = React.useId();
   const choices = typeSizeChoices(tokens, mode);
-  // The text styles the row may follow in place of a size of its own.
-  const followable = textStylesOf(classes);
+  // The text styles the row may follow in place of a size of its own, in
+  // the order Design lists them: the one rule every text style picker reads.
+  const followable = textStyleOptions(classes, tokens, mode);
   const stored = wayOf(row);
   // "Custom size" chosen shows its fields before anything is typed.
   const [typing, setTyping] = React.useState(false);
@@ -550,7 +595,7 @@ function SizeFields({
     { value: "custom", label: "Custom size" },
     ...followable.map(style => ({
       value: `${TEXT_STYLE_WAY}${style.id}`,
-      label: `Text style: ${sharedStyleName(style)}`,
+      label: `Text style: ${style.name}`,
     })),
   ];
   return (
@@ -620,8 +665,11 @@ function TypedSize({
     onRange: next => onChange(setFluidRange(tokens, next)),
   };
   return (
-    <div className="nx-vars-editor__field nx-site-text__typed">
-      <SizeInput
+    <div className="nx-site-text__typed">
+      {/* Fixed or Fluid, as every size editor reads: a fluid size is its
+          two sizes and the sentence they make, never its code. */}
+      <SizeModes
+        heading={FLUID_WORDS.size}
         label="Size"
         value={size}
         readOnly={readOnly}
@@ -632,8 +680,8 @@ function TypedSize({
         css={`
           font-size: ${size};
         `}
+        fluid={fluid}
       />
-      {readOnly ? null : <FluidButton hook={fluid} />}
       <LineHeightInput
         label="Line height"
         value={plain(entry.lineHeight)}

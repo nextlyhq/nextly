@@ -145,7 +145,15 @@ function sizeAndChild(
 
 // A box's Size rows: its aspect ratio is one to add, as on any block that
 // draws no replaced element.
-const SIZE = ["width", "height", "minWidth", "maxWidth"];
+// Min height and Max height are up front beside Min width and Max width.
+const SIZE = [
+  "width",
+  "height",
+  "minWidth",
+  "maxWidth",
+  "minHeight",
+  "maxHeight",
+];
 
 describe("a container's own rows", () => {
   it("shows a Stack (block flow) only what a block box uses", () => {
@@ -411,6 +419,8 @@ describe("what the block renders", () => {
       "height",
       "minWidth",
       "maxWidth",
+      "minHeight",
+      "maxHeight",
       "aspectRatio",
     ]);
     const box = sizeAndChild(nested(), "outer", {

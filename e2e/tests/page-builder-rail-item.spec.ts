@@ -122,7 +122,7 @@ test("sits right after Forms, and opens the overview and its panel", async ({
   await expect(
     panel
       .getByRole("group", { name: "Checks" })
-      .getByRole("link", { name: /^Bindings to fix(: \d+.*)?$/ })
+      .getByRole("link", { name: /^Connected fields to fix(: \d+.*)?$/ })
   ).toBeVisible();
 });
 
@@ -170,7 +170,7 @@ test("leaves the Plugins panel without the Page Builder's items", async ({
   await expect(panel.getByText("Plugins", { exact: true })).toBeVisible();
   // The control: the panel lists something besides its heading.
   await expect(panel.getByRole("link").first()).toBeVisible();
-  for (const label of [...LIBRARIES, "Bindings to fix"]) {
+  for (const label of [...LIBRARIES, "Connected fields to fix"]) {
     await expect(
       panel.getByRole("link", { name: new RegExp(`^${label}\\b`) })
     ).toHaveCount(0);

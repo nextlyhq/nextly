@@ -30,5 +30,6 @@ export const AUTHORING_SUPPORTS: {
   list: [],
   disclosure: [],
   icon: [],
+  menu: [],
   customCss: [],
 };

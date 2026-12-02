@@ -2,6 +2,7 @@ import type { JSX } from "react";
 
 import { Breadcrumbs, type BreadcrumbItem } from "@admin/components/shared";
 import { ROUTES } from "@admin/constants/routes";
+import { useBranding } from "@admin/context/providers/BrandingProvider";
 import { useSettingsLanding } from "@admin/hooks/useSettingsLanding";
 
 interface UserBreadcrumbsProps {
@@ -46,6 +47,9 @@ export function UserBreadcrumbs({
   // first Settings page this reader can open, as the rail's Settings entry
   // does.
   const settingsHref = useSettingsLanding();
+  // Linked only once the server has said the schema builder is on, as the
+  // page's guard opens it on that answer alone.
+  const builderOn = useBranding()?.showBuilder === true;
   const items: BreadcrumbItem[] = [
     { label: "Dashboard", href: ROUTES.DASHBOARD, isDashboard: true },
     { label: "Settings", href: settingsHref },
@@ -59,8 +63,13 @@ export function UserBreadcrumbs({
     // The user fields screens are reached from the Users page, so their
     // trail runs Settings › Users › Fields; the create and edit screens add
     // their own crumb under Fields.
+    // Fields links to its page only where the schema builder is on, as that
+    // page is offered; elsewhere it is a plain label.
     if (["fields-create", "fields-edit"].includes(currentPage)) {
-      items.push({ label: PAGE_LABELS.fields, href: ROUTES.USERS_FIELDS });
+      items.push({
+        label: PAGE_LABELS.fields,
+        href: builderOn ? ROUTES.USERS_FIELDS : undefined,
+      });
     }
 
     items.push({ label: currentLabel });

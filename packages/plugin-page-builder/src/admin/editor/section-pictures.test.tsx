@@ -58,7 +58,21 @@ vi.mock("../entry-block-resolver", async () => {
     render: ({ className, props }) =>
       createElement("p", { className, "data-testid": "drawn" }, props.text),
   });
-  const resolver = createBlockResolver([text] as never);
+  // A section's button: a link, as the published Button block draws one.
+  const button = defineBlock<{ text: string }>({
+    name: "acme/button",
+    version: 1,
+    description: "A link styled as a button.",
+    example: { props: { text: "" } },
+    defaultProps: { text: "" },
+    render: ({ className, props }) =>
+      createElement(
+        "a",
+        { className, href: "/book", "data-testid": "drawn" },
+        props.text
+      ),
+  });
+  const resolver = createBlockResolver([text, button] as never);
   return { entryBlockResolver: () => resolver };
 });
 
@@ -168,6 +182,18 @@ afterEach(() => {
 });
 
 describe("a saved section's picture", () => {
+  it("draws the section's links as plain text, so a tile holds no link or button", () => {
+    const linked = sectionOf({
+      id: "00000000-0000-4000-8000-0000000000b9",
+      type: "acme/button",
+      version: 1,
+      props: { text: "Book a visit" },
+    });
+    const container = draw(linked, null);
+    expect(drawnText(container)).toEqual(["Book a visit"]);
+    expect(container.querySelectorAll("a, button")).toHaveLength(0);
+  });
+
   it.each(["light", "dark"] as const)(
     "draws the section in the canvas's %s preview",
     mode => {
@@ -181,8 +207,13 @@ describe("a saved section's picture", () => {
       expect(frame?.style.colorScheme).toBe(mode);
       // The site's own sheet is drawn with it, with the dark value keyed on
       // the marker the page carries: the canvas's rule, not one of the
-      // picture's.
-      const sheets = [...container.querySelectorAll("style")]
+      // picture's. It is the picture's drawing that holds the sheet, kept
+      // off screen and found by the picture's id; the copy shown uses it.
+      const id = frame?.getAttribute("data-nx-picture");
+      const drawing = document.querySelector(
+        `[data-nx-picture-source="${id ?? ""}"]`
+      );
+      const sheets = [...(drawing?.querySelectorAll("style") ?? [])]
         .map(style => style.textContent ?? "")
         .join("\n");
       expect(sheets).toContain(`[${DARK_MODE_ATTRIBUTE}="dark"]`);

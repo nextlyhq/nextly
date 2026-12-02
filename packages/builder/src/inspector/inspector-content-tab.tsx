@@ -41,6 +41,7 @@ import { formSectionBodies, formSourceSections } from "./content/form-sections";
 import { useFormSources } from "./content/form-source-control";
 import { galleryContentSections } from "./content/gallery-fields";
 import { commitLinkChanges } from "./content/link-control";
+import { MenuPanelContext } from "./content/menu-phone-control";
 import { PropRefusalContext, type PropRefusal } from "./content/prop-refusal";
 import {
   blockIsReadOnly,
@@ -101,22 +102,29 @@ function DrawnContentTab({
 }): React.JSX.Element {
   // Why a write was refused, for a field that says so (`prop-refusal.ts`).
   const refusal = usePropRefusal(editor);
+  // The block shown and the site's screen sizes, for a Menu's controls.
+  const menuPanel = React.useMemo(
+    () => ({ nodeId: block.nodeId, sizes: around?.breakpoints }),
+    [block.nodeId, around?.breakpoints]
+  );
   return (
-    <PropRefusalContext.Provider value={refusal}>
-      <ContentSurface
-        // Keyed by node, so a custom inspector holding local state does not
-        // carry one block's draft to the next, as the generated fields do not.
-        key={`${block.nodeId}:content`}
-        inspection={block}
-        editor={editor}
-        onCommit={commit}
-        inspectors={inspectors}
-        services={services}
-        reasonId={reasonId}
-        fields={fields}
-        around={around}
-      />
-    </PropRefusalContext.Provider>
+    <MenuPanelContext.Provider value={menuPanel}>
+      <PropRefusalContext.Provider value={refusal}>
+        <ContentSurface
+          // Keyed by node, so a custom inspector holding local state does not
+          // carry one block's draft to the next, as the generated fields do not.
+          key={`${block.nodeId}:content`}
+          inspection={block}
+          editor={editor}
+          onCommit={commit}
+          inspectors={inspectors}
+          services={services}
+          reasonId={reasonId}
+          fields={fields}
+          around={around}
+        />
+      </PropRefusalContext.Provider>
+    </MenuPanelContext.Provider>
   );
 }
 
@@ -371,6 +379,8 @@ function ContentSurface({
       // A binding's edits, applied as any other edit of the block.
       // Whether the editor took it: a refused edit is said, not assumed.
       onApply={op => editor.apply(op) !== null}
+      // "Show me" under a linked container's Link selects the block it names.
+      onShow={editor.select}
       document={editor.document}
       listView={listViewOf(editor, inspection.nodeId)}
     />

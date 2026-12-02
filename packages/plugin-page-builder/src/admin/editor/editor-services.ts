@@ -25,12 +25,14 @@ import {
 import { canvasNamedQueriesIn } from "../named-queries-client";
 
 import { bindingSourcePath } from "./builder-address";
+import type { EditorView } from "./editor-view";
 import type {
   ReadMediaSummary,
   SearchMediaSummaries,
 } from "./media-summary-reader";
 import { pickerPreviewServices } from "./picker-previews";
 import { recentIconsStore } from "./recent-icons-store";
+import { findSitePagesIn } from "./site-pages-client";
 
 export type ContentServices = NonNullable<
   ComponentProps<typeof InspectorPanel>["contentServices"]
@@ -74,7 +76,7 @@ const servicesByPassages = new WeakMap<
   Map<string, ContentServices>
 >();
 
-export function servicesFor(
+function servicesFor(
   passages: OpenPassages,
   locale: string | undefined,
   readMedia: ReadMediaSummary,
@@ -123,6 +125,8 @@ export function servicesFor(
       // The same language for a link's search, so a page is found and named
       // as the author reads it.
       findLinkTargets: findLinkTargetsIn(locale),
+      // A Menu's pages, and where its picked pages stand, in this language.
+      findSitePages: findSitePagesIn(locale),
       // The fields a list may name, as a save in this language judges them.
       listLoopCollections: loopCollectionsIn(locale, userId),
       // The site's named queries, a list's custom sources, as judged in
@@ -173,6 +177,43 @@ export function servicesFor(
     byLocale.set(key, services);
   }
   return services;
+}
+
+/**
+ * The right panel's services for the editor as its view stands: one call,
+ * made by the inspector and by the canvas's repeated-text hint alike, so the
+ * hint's field picker lists the fields the bind button does.
+ */
+export function viewServices(
+  view: Pick<
+    EditorView,
+    | "passages"
+    | "locale"
+    | "readMedia"
+    | "searchMedia"
+    | "entryCollection"
+    | "userId"
+    | "bindingEntry"
+    | "editedDocument"
+    | "canvasEntry"
+  >,
+  /** The language the canvas's render formats bound values in. */
+  formatLocale: string | undefined
+): ContentServices {
+  return servicesFor(
+    view.passages,
+    view.locale,
+    view.readMedia,
+    view.searchMedia,
+    view.entryCollection,
+    view.userId,
+    {
+      entry: view.bindingEntry,
+      page: view.editedDocument,
+      canvas: view.canvasEntry,
+    },
+    formatLocale
+  );
 }
 
 /** The unbind planner as a service member, absent where none can be planned. */

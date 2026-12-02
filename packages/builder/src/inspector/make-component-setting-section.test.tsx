@@ -201,7 +201,7 @@ function mount(
 async function pickTitleForKicker(): Promise<void> {
   fireEvent.click(
     screen.getByRole("button", {
-      name: "Make Kicker · Text a setting, bound to a field",
+      name: "Let each page change Kicker · Text",
     })
   );
   const list = await screen.findByRole("listbox", {
@@ -224,7 +224,7 @@ describe("making a component's prop a setting, from a placement", () => {
       within(section)
         .getAllByRole("button")
         .map(button => button.getAttribute("aria-label"))
-    ).toEqual(["Make Kicker · Text a setting, bound to a field"]);
+    ).toEqual(["Let each page change Kicker · Text"]);
     // Said once: the change reaches every page placing the component.
     expect(section.textContent).toContain("Used on 3 pages.");
   });

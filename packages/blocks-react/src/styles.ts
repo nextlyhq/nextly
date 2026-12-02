@@ -18,6 +18,7 @@ import { type PageStyles, toPageStyles } from "./styles-artifact";
 import { compileContextFor, drawlessTestFor } from "./styles-block-inputs";
 import { storedUnderAnotherPolicy } from "./styles-effective-compile";
 import { withGatedRules } from "./styles-gated-rules";
+import { withLinkedContainersPositioned } from "./styles-linked-position";
 import {
   documentNodeIds,
   artifactDescribesUnaccountedNodes,
@@ -350,7 +351,8 @@ export function resolvePageStylesWithTrace(
       compileContext,
       options,
       sharedInputsId,
-      drawsNothing
+      drawsNothing,
+      blocks
     );
   }
   return {
@@ -424,7 +426,8 @@ function untrustedWithoutContext(
     context,
     options,
     sharedStyleInputsId(context),
-    drawsNothing
+    drawsNothing,
+    blocks
   );
 }
 
@@ -442,15 +445,21 @@ function compileToStyles(
   compileContext: StyleCompileContext,
   options: ResolveStyleOptions,
   sharedInputsId: string | undefined,
-  drawsNothing: (node: BlockNode) => boolean
+  drawsNothing: (node: BlockNode) => boolean,
+  blocks: BlockResolver
 ): ResolvedPageStyles {
-  const compiled = compilePageCss(document, {
-    ...compileContext,
-    // Asked for only when a caller wants it. The compiler builds the array
-    // lazily, so an ordinary render pays nothing for a facility the editor is
-    // the only consumer of.
-    ...(options.trace === true ? { trace: true } : {}),
-  });
+  // A linked container's Default Position is compiled as Relative, so its
+  // stretched link fills it; what is stored is left as stored.
+  const compiled = compilePageCss(
+    withLinkedContainersPositioned(document, blocks),
+    {
+      ...compileContext,
+      // Asked for only when a caller wants it. The compiler builds the array
+      // lazily, so an ordinary render pays nothing for a facility the editor is
+      // the only consumer of.
+      ...(options.trace === true ? { trace: true } : {}),
+    }
+  );
   const packaged = toPageStyles(
     compiled,
     compileContext.scope,

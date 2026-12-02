@@ -179,8 +179,8 @@ function judgedByRules(
       typeof args.field.label === "string" ? args.field.label : args.path,
       policyOf(args.field),
       siteBlocksOf(blocks),
-      // The set this factory was built with; the empty set otherwise,
-      // which the engine treats permissively (a breakpoint reference warns).
+      // The set this factory was built with; the built-in screen sizes
+      // otherwise, as the canvas draws them (a breakpoint reference warns).
       breakpoints ?? siteBreakpoints(),
       stored,
       // The caps the site's pages are drawn under, as the other checks of

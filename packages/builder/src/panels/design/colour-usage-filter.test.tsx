@@ -21,6 +21,14 @@ import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { TokensPanel } from "./tokens-panel";
 import type { VariableReach, VariablesAccess } from "./variable-usage";
 
+/** The last colour group's own add row, which adds at the end of its list. */
+function lastAddRow(): HTMLElement {
+  const rows = screen.getAllByRole("button", { name: /^Add color to / });
+  const row = rows[rows.length - 1];
+  if (row === undefined) throw new Error("no colour add row");
+  return row;
+}
+
 afterEach(cleanup);
 
 beforeAll(() => {
@@ -195,7 +203,7 @@ describe("the Colours tab's usage filter", () => {
     render(<Panel usage={access()} />);
     fireEvent.click(option("Unused"));
     await waitFor(() => expect(listed()).toEqual(["Spare", "Button"]));
-    fireEvent.click(screen.getByRole("button", { name: "Add color" }));
+    fireEvent.click(lastAddRow());
     expect(
       await screen.findByRole("dialog", { name: "Edit New colour" })
     ).toBeDefined();

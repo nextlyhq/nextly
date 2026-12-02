@@ -207,6 +207,8 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
   // A saved page around the view, as the admin draws it at that page's own
   // address.
   useDocumentIdentity: () => identity,
+  // The template's live address, read by the publish question: none here.
+  useDocumentValues: () => null,
   navigateTo: vi.fn(),
   // Where the page's collection opens, as each case sets it.
   useDocumentOpensIn: () => null,

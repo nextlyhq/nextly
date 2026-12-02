@@ -54,7 +54,7 @@ import * as React from "react";
 import { layersLockFacts } from "../lock-refusal";
 import { lockBlockingMove } from "../locking";
 import type { OpPosition } from "../op-vocabulary";
-import { placementTypesOf } from "../panels/add/inserter";
+import { placementTypesOf, startingForPlace } from "../panels/add/inserter";
 
 import { numberedForPlace } from "./accordion-questions";
 import {
@@ -687,8 +687,13 @@ export function useCanvasDrag({
       // the same node the locks were asked about while the pointer aimed.
       const made = subject.makeNode();
       if (made === null) return;
-      // A Question dropped into an Accordion takes the next number there.
-      const node = numberedForPlace(made, at, current.document);
+      // A Question dropped into an Accordion takes the next number there, and
+      // a Box dropped inside a row starts as Fill there, as a click adds it.
+      const node = startingForPlace(
+        numberedForPlace(made, at, current.document),
+        at,
+        current.document
+      );
       // The position and the nesting verdict were both computed for the type
       // the gesture ADVERTISED. A node of some other type was never asked
       // about, so inserting it here would place a block into a parent or slot

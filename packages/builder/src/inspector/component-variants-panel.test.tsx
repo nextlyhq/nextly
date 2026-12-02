@@ -378,7 +378,7 @@ describe("a component's variants in its own view", () => {
         variants: { a: { label: "Night", overrides: {} } },
       })
     );
-    expect(section().textContent).toContain("Add a field first");
+    expect(section().textContent).toContain("Add a property first");
     expect(
       within(section()).getByRole("button", { name: "Add variant" })
     ).toHaveProperty("disabled", true);

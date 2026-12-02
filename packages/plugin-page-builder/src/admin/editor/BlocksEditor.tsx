@@ -73,6 +73,7 @@ import {
   useAppliedConditionsSwitch,
   useConditionServices,
 } from "./editor-conditions";
+import { useGoToPlaces } from "./editor-go-to";
 import { editorInspector } from "./editor-inspector";
 import {
   EditorInsertPicker,
@@ -522,6 +523,9 @@ function EditorBody<TFieldValues extends FieldValues>({
     // Said by the banner's Back in the view a placement here opens.
     here: page.title,
     inline,
+    // The site's styles as the inspector reads them, which the canvas's
+    // compile context does not carry: it draws them through the site sheet.
+    library: style.classes.library,
   });
   // The canvas's render inputs with the sources its bindings read, asked of
   // the tree the canvas draws (in a component's view, the open variant's)
@@ -748,6 +752,12 @@ function EditorBody<TFieldValues extends FieldValues>({
   } = view;
   // Page settings opened at a plugin check's tab, and heard closing.
   const settingsTabs = useSettingsTabRequestState(view.pages.openSettings);
+  // The command search's "Go to" places, Site settings among them where
+  // the editor draws Settings: a set's own screen draws none (below).
+  const goTo = useGoToPlaces(
+    view,
+    set === undefined ? settingsTabs.askSite : undefined
+  );
   // The stored entry this field's document is, which Save as section and
   // Turn into component name, so the CSS it holds is no change to either.
   const copySource = useCopySource(place.address);
@@ -951,6 +961,7 @@ function EditorBody<TFieldValues extends FieldValues>({
                 // The Add panel's own sources, so search offers what it offers.
                 insert={searchInsertSources(panels)}
                 componentTitle={componentLibrary.titleOf}
+                goTo={goTo}
                 open={panels.search.open}
                 onOpenChange={panels.search.setOpen}
               />
@@ -1122,6 +1133,11 @@ function usePageChecking<TFieldValues extends FieldValues>({
     currentPage: view.pages.currentPage,
     pageData,
     layout,
+    // The header's and footer's menus are checked with the page's.
+    regions: view.canvasRegions,
+    // A Menu inside a component the page places is read as the checks draw it.
+    definitions: view.canvasRender.definitions,
+    locale: mount.locale,
   });
   return { pageChecks, twoRegions, pageFacts };
 }

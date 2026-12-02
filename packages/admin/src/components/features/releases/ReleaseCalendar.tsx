@@ -19,10 +19,11 @@
  *
  * A release carries an instant, and which day that is has no answer until a
  * zone is named: 23:30 in New York is the next morning in London. The grid
- * starts in the reader's own zone, as the list reads times, and the zone
- * control above it offers the zones the releases on screen were scheduled
- * in, and any other. The chosen zone decides which day each release is on,
- * which day is today, and every count.
+ * starts in the reader's own zone, and the zone control above it offers the
+ * zones the releases on screen were scheduled in, and any other. The choice
+ * is the page's, shared with the List and the Board, so it holds as the
+ * reader switches view. The chosen zone decides which day each release is
+ * on, which day is today, and every count.
  *
  * ## Keyboard
  *
@@ -74,10 +75,13 @@ import {
   shiftMonth,
   type DayKey,
 } from "./release-calendar";
-import { zoneDisplayName } from "./release-calendar-zones";
+import {
+  zoneDisplayName,
+  type ReleaseZoneChoice,
+} from "./release-calendar-zones";
 import type { ReleaseRowStatus } from "./release-list";
 import { releaseTimeOfDay } from "./release-time";
-import { dayKeyIn, readerZone } from "./release-timezone";
+import { dayKeyIn } from "./release-timezone";
 import { ReleaseCalendarDaySheet } from "./ReleaseCalendarDaySheet";
 import { ReleaseCalendarZoneControl } from "./ReleaseCalendarZoneControl";
 import {
@@ -289,6 +293,11 @@ function CalendarReadFailures({
 
 export interface ReleaseCalendarProps {
   /**
+   * The zone the grid is drawn in: the page's one choice, shared with the
+   * List and the Board, so switching view keeps it.
+   */
+  zoneChoice: ReleaseZoneChoice;
+  /**
    * Only releases of this kind, as the list is filtered: `release` while
    * "Hide single documents" is on. Asked of the server, so a day's chips,
    * its count and its "+N more" all leave the same releases out.
@@ -298,9 +307,9 @@ export interface ReleaseCalendarProps {
 
 export function ReleaseCalendar({
   kind,
-}: ReleaseCalendarProps = {}): JSX.Element {
-  const reader = useMemo(() => readerZone(), []);
-  const [zone, setZone] = useState(reader);
+  zoneChoice,
+}: ReleaseCalendarProps): JSX.Element {
+  const { zone, reader, onChange: setZone } = zoneChoice;
   const now = useMinuteClock();
   // Read on every render rather than memoised: a page left open across
   // midnight must move today to the new day, and the minute clock is what
