@@ -35,6 +35,7 @@ import {
   drawnSetup,
   isSkippableKind,
   setupAllSet,
+  stepCounted,
   talliedSetup,
   type SetupAnswer,
   type SetupCardData,
@@ -575,10 +576,11 @@ function AllSet({
   write: SetupStateWrite;
   setup: SetupAnswer;
 }) {
-  // Every step skipped is listed with its Restore, "Pick a style" too; the summary counts only
-  // the counted ones, as "N of M done" does.
+  // Each counted step skipped is listed with its Restore, which brings the card back with it
+  // open. A step not counted ("Pick a style" while it is Later) is not: "all set" is judged over
+  // the counted steps, so restoring it could not bring the card back.
   const skipped = setup.known
-    ? setup.steps.filter(step => step.status === "skipped")
+    ? setup.steps.filter(step => step.status === "skipped" && stepCounted(step))
     : [];
   const done = setup.known ? setup.done : 0;
   const counted = setup.known ? setup.skipped : 0;

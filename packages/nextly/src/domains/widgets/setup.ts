@@ -153,14 +153,16 @@ function emailReasons(): string[] {
 }
 
 /**
- * Whether this reader can finish the site's own setup, email and image
- * storage: a person who holds super-admin, as Settings › Email, the storage
- * check and every skip are theirs alone. An API key never is. A role read that
- * fails rejects, which the steps' deadline wrapper takes as not known, so the
- * whole answer is not known and the card says it could not check setup: never
- * the two steps left out, nor offered, on a guess.
+ * Whether this reader can finish the site's own setup: a person who holds
+ * super-admin, as the setup card, Settings › Email, the storage check and every
+ * skip are theirs alone. An API key never is. The one decision: the email and
+ * storage steps are offered by it, and the setup route (`PUT
+ * /api/dashboard/setup`) is guarded by it, so what the card offers and what the
+ * route allows cannot drift apart. A role read that fails rejects: the steps'
+ * deadline wrapper takes that as not known, so the card says it could not
+ * check setup, and the route refuses.
  */
-async function finishesSiteSetup(caller: ReadCaller): Promise<boolean> {
+export async function isSetupReader(caller: ReadCaller): Promise<boolean> {
   if (caller.authenticatedScope?.actorType === "apiKey") return false;
   return isSuperAdminOrRefuse(caller.user.id);
 }
@@ -572,7 +574,7 @@ export async function setupSteps(
   const bounded = (work: Promise<StepAnswer>): Promise<StepAnswer> =>
     Promise.race([work.catch((): NotKnown => NOT_KNOWN), deadline]);
   // Asked once for the two steps that are the site's own setup.
-  const siteSetup = finishesSiteSetup(probe.caller);
+  const siteSetup = isSetupReader(probe.caller);
   try {
     // In the card's order: the six first steps, then the content steps.
     const answers = await Promise.all([

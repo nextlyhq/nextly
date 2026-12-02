@@ -1296,7 +1296,9 @@ describe("after a skip or a restore", () => {
     );
   });
 
-  it("lists a skipped Pick a style under You're all set with its Restore, counting only the counted steps", () => {
+  it("lists only the counted steps skipped under You're all set: Pick a style, still Later, has no Restore there", () => {
+    // Restoring a step that is not counted could not open the card again: "all set" is judged
+    // over the counted steps, so the next load would record it at once.
     const steps = WEBSITE_AFTER_SAMPLE.map(step =>
       step.kind === "email" ||
       step.kind === "style" ||
@@ -1314,10 +1316,10 @@ describe("after a skip or a restore", () => {
       within(skipped)
         .getAllByRole("listitem")
         .map(item => item.getAttribute("data-setup-step"))
-    ).toEqual(["email", "storage", "style", "invite"]);
+    ).toEqual(["email", "storage", "invite"]);
     expect(
-      within(skipped).getByRole("button", { name: "Restore: Pick a style" })
-    ).toBeVisible();
+      screen.queryByRole("button", { name: "Restore: Pick a style" })
+    ).toBeNull();
   });
 
   it("offers Skip on sample content whose answer could not be read, so setup can still finish", async () => {

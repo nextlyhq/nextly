@@ -113,6 +113,13 @@ beforeEach(() => {
   steps.mockResolvedValue(open);
 });
 
+describe("who may finish the site's setup", () => {
+  it("is one decision: the route's guard is the steps' own, never a copy that could drift", async () => {
+    const steps = await import("../setup");
+    expect(isSetupReader).toBe(steps.isSetupReader);
+  });
+});
+
 describe("who the card shows to", () => {
   it("shows to a person, and asks no role: who is a super-admin is the audience's to decide", async () => {
     superAdmin.mockResolvedValue(false);

@@ -15,7 +15,6 @@
 
 import { getNextlyLogger } from "../../observability/logger";
 import type { ReadCaller } from "../../services/dashboard/readable-resources";
-import { isSuperAdminOrRefuse } from "../../services/lib/permissions";
 import type { DashboardPreferences } from "../dashboard/dashboard-preferences";
 
 import { conditionProbe } from "./condition-probe";
@@ -39,15 +38,8 @@ import {
   type SkippableSetupStepKind,
 } from "./setup-steps";
 
-/**
- * Whether this caller is a person who holds super-admin. An API key is not:
- * the card is a person's own, as their preferences are. A role read that
- * fails refuses, so the card is left out rather than offered on a guess.
- */
-export async function isSetupReader(caller: ReadCaller): Promise<boolean> {
-  if (caller.authenticatedScope?.actorType === "apiKey") return false;
-  return isSuperAdminOrRefuse(caller.user.id);
-}
+// Who may finish the site's setup is decided once, beside the steps it offers.
+export { isSetupReader } from "./setup";
 
 /**
  * Whether the card shows for this reader: a person, as the card is a person's

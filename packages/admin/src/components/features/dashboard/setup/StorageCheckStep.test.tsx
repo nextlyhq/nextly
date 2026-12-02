@@ -285,9 +285,8 @@ describe("checking image storage", () => {
       storage: "the project folder",
       lostOnDeploy: true,
     });
-    expect(hint()).toBe(
-      "Images are stored in the project folder (public/uploads)"
-    );
+    // No folder named: a site may keep its uploads elsewhere (`storage.local.uploadDir`).
+    expect(hint()).toBe("Images are stored in the project folder");
     const warning = line().querySelector<HTMLElement>(
       '[data-setup-storage-panel="warning"]'
     )!;

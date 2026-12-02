@@ -82,11 +82,10 @@ const BY_KIND: {
     action: "Open email settings",
   }),
   // The check, its failure and the Vercel warning are drawn by the step's own controls
-  // (`setup/StorageCheckStep`), so the presentation holds only the words.
+  // (`setup/StorageCheckStep`), so the presentation holds only the words. No folder is named
+  // for the project folder: a site may keep its uploads elsewhere (`storage.local.uploadDir`).
   storage: step => ({
-    detail: step.lostOnDeploy
-      ? `Images are stored in ${step.storage} (public/uploads)`
-      : `Images are stored in ${step.storage}`,
+    detail: `Images are stored in ${step.storage}`,
   }),
   // The run itself, its outcome and its failures are drawn by the step's own
   // sample-content controls, so the presentation holds only the words.
