@@ -109,6 +109,7 @@ import {
   EMPTY_SNAPSHOT,
   isOlderFormatSnapshot,
   loadLatestSnapshot,
+  newestSnapshotName,
   parseSnapshotFile,
   SnapshotFileError,
   type TemplateStart,
@@ -501,6 +502,26 @@ function pairingOutcome(
 }
 
 /**
+ * The finding for `sqlName`'s failed pairing. A migration with no snapshot that is newer than the
+ * newest recorded one (`newestRecorded`, its migration's name) also withholds the pending
+ * changes: they are planned against that older snapshot, so the changes this migration already
+ * holds would be listed as not yet in one. Names order as the snapshots do, by their timestamp.
+ */
+function pairingFinding(
+  error: CliError,
+  sqlName: string,
+  newestRecorded: string | undefined
+): CheckFinding {
+  const name = migrationNameOf(sqlName);
+  const newer = newestRecorded === undefined || name > newestRecorded;
+  if (error.code !== "MISSING_SNAPSHOT" || !newer) return { error };
+  return {
+    error,
+    withholdsPending: `The changes not yet in a migration are not listed: the newest migration, \`${name}\`, has no snapshot, so the configuration would be compared with an older one and the changes that migration holds listed as not yet in one.`,
+  };
+}
+
+/**
  * The `.sql` name of the migration `sqlName` is a file of: a dialect's variant (`<base>.mysql.sql`)
  * is its group's (`<base>.sql`), as the runner groups the folder, so its snapshot is the group's
  * `meta/<base>.snapshot.json`; any other file is its own. `migrate:create` writes no snapshot per
@@ -596,6 +617,12 @@ export async function runChecks(args: {
     migrationsDir,
     new Set(snapshotFiles.map(name => name.replace(/\.snapshot\.json$/, "")))
   );
+  // The migration the newest recorded snapshot belongs to, which the pending changes are planned
+  // against (`loadLatestSnapshot` reads the same one).
+  const newestRecorded = (await newestSnapshotName(metaDir))?.replace(
+    /\.snapshot\.json$/,
+    ""
+  );
   for (const sqlName of sqlFiles) {
     if (templateFiles.has(sqlName)) continue;
     const unpaired = await snapshotPairingError(
@@ -604,7 +631,9 @@ export async function runChecks(args: {
       sqlName,
       blankNames.has(migrationNameOf(sqlName))
     );
-    if (unpaired !== undefined) findings.push({ error: unpaired });
+    if (unpaired !== undefined) {
+      findings.push(pairingFinding(unpaired, sqlName, newestRecorded));
+    }
   }
 
   // Check 3: missing migration per snapshot. A dialect's variant is a file of

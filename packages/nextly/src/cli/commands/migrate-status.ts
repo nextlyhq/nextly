@@ -90,7 +90,10 @@ import type {
 } from "../../schemas/dynamic-collections/types";
 import { databaseEnvError, exitWithError, exitWithJsonError } from "../errors";
 import { connectionFailure } from "../errors/areas/database";
-import { migrationInProgress } from "../errors/areas/migrations";
+import {
+  migrationInProgress,
+  migrationLockUnreadable,
+} from "../errors/areas/migrations";
 import type { CommandContext } from "../program";
 import {
   cameAfterConnecting,
@@ -450,7 +453,13 @@ export async function runMigrateStatus(
     );
 
     const outOfStep =
-      options.check === true ? outOfStepMigrations(migrationStatuses) : [];
+      options.check === true
+        ? outOfStepMigrations(
+            migrationStatuses,
+            failedRollbacks,
+            ledger.changedOldBuilderFiles ?? []
+          )
+        : [];
 
     printReport(options, context, {
       migrations: migrationStatuses,
@@ -545,7 +554,9 @@ interface OutOfStep {
     | "failed"
     | "failed: its last attempt recorded no outcome"
     | "applied here but missing from the folder"
-    | "edited since it was applied (checksum differs)";
+    | "edited since it was applied (checksum differs)"
+    | "a rollback of it failed or stopped part-way, so the schema may not match it"
+    | "changed since it was recognised as a file an earlier Schema Builder wrote";
 }
 
 /**
@@ -553,9 +564,16 @@ interface OutOfStep {
  * the folder not applied here, one whose run failed or stopped with no outcome, one applied here
  * whose file the folder lacks, and one whose file changed since it ran. A file removed on purpose
  * (`migrate:resolve --removed`) is in step, as `nextly migrate` takes it.
+ *
+ * Two more, read beside the statuses: an applied migration whose newest rollback failed or stopped
+ * part-way (`possiblyPartial`), since part of its DOWN may have committed and the schema may no
+ * longer be what it applied; a rollback rolled back whole leaves it applied and is only listed.
+ * And a marked old Builder file changed since it was recognised, which `nextly migrate` refuses.
  */
 function outOfStepMigrations(
-  statuses: readonly MigrationStatus[]
+  statuses: readonly MigrationStatus[],
+  failedRollbacks: readonly FailedRollback[],
+  changedOldBuilderFiles: readonly ChangedOldBuilderFile[]
 ): OutOfStep[] {
   const reasons: Record<MigrationStatus["status"], OutOfStep["reason"] | null> =
     {
@@ -567,10 +585,24 @@ function outOfStepMigrations(
       "applied (file missing)": "applied here but missing from the folder",
       "applied (modified)": "edited since it was applied (checksum differs)",
     };
-  return statuses.flatMap(({ filename, status }) => {
-    const reason = reasons[status];
-    return reason === null ? [] : [{ filename, reason }];
-  });
+  return [
+    ...statuses.flatMap(({ filename, status }) => {
+      const reason = reasons[status];
+      return reason === null ? [] : [{ filename, reason }];
+    }),
+    ...failedRollbacks
+      .filter(rollback => rollback.possiblyPartial)
+      .map(({ filename }) => ({
+        filename,
+        reason:
+          "a rollback of it failed or stopped part-way, so the schema may not match it" as const,
+      })),
+    ...changedOldBuilderFiles.map(({ file }) => ({
+      filename: file,
+      reason:
+        "changed since it was recognised as a file an earlier Schema Builder wrote" as const,
+    })),
+  ];
 }
 
 /** `--check`'s verdict under the listing: in step, or each migration out of step with its reason. */
@@ -595,7 +627,9 @@ function displayVerdict(
  * held. With `--check` a held lock ends the run as could-not-run (exit 1): a migration is in
  * progress, so the ledger may be part-written, and "out of step" read from it would be wrong.
  * Without it the listing goes on under a warning naming the holder. A lock that could not be read
- * is warned about; the ledger is still the best answer there is.
+ * also ends a `--check` run with 1, since the check cannot tell whether a run is writing the
+ * ledger; the listing is warned about it once and goes on, the ledger being the best answer there
+ * is.
  */
 function runInProgress(
   reading: SchemaLockReading,
@@ -605,6 +639,14 @@ function runInProgress(
   told: { unknown: boolean }
 ): string | undefined {
   if (reading.state === "unknown") {
+    if (options.check === true) {
+      endWithError(
+        options,
+        logger,
+        `Could not tell whether a migration is in progress: ${reading.reason}.`,
+        migrationLockUnreadable(reading.reason)
+      );
+    }
     if (told.unknown) return undefined;
     told.unknown = true;
     statusNotice(

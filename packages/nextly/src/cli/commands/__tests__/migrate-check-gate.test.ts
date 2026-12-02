@@ -141,6 +141,28 @@ describe("every check runs", () => {
     expect(said).toContain("dc_posts.body");
   });
 
+  it("the newest migration with no snapshot: exit 2, and its own changes not listed as pending", async () => {
+    expect((await create(project("title"))).code).toBeUndefined();
+    expect((await create(project("title", "summary"))).code).toBeUndefined();
+    const meta = join(dir, "migrations", "meta");
+    const snapshots = readdirSync(meta)
+      .filter(name => name.endsWith(".snapshot.json"))
+      .sort();
+    // The newest, so the only snapshot left to compare with predates `summary`.
+    rmSync(join(meta, snapshots[1]));
+
+    const ran = await check(project("title", "summary"));
+    const said = ran.said.join("\n");
+
+    expect(ran.code).toBe(2);
+    expect(said).toContain("(MISSING_SNAPSHOT)");
+    // Compared with the older snapshot, the newest migration's own column would read as pending.
+    // (The statement check's warning names that column too, as its DOWN drops it.)
+    expect(said).toContain("The changes not yet in a migration are not listed");
+    expect(said).not.toContain("(SCHEMA_DRIFT)");
+    expect(said).not.toContain("not in a migration yet");
+  });
+
   it("a newest snapshot that cannot be read: exit 2, named once, and no pending list read from nothing", async () => {
     expect((await create(project("title"))).code).toBeUndefined();
     const meta = join(dir, "migrations", "meta");

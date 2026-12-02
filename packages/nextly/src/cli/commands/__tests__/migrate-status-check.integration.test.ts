@@ -5,7 +5,9 @@
  *
  * Out of step is each of: a migration in the folder that is not applied here; an applied one whose
  * run failed; one applied here whose file is gone from the folder; one whose file was edited since
- * it ran. A run that is still going (the schema lock held while the check reads the ledger) is
+ * it ran; one whose rollback failed part-way, so the schema may no longer be what it applied (a
+ * rollback undone whole, on PostgreSQL and SQLite in a transaction, is listed and leaves it in
+ * step). A run that is still going (the schema lock held while the check reads the ledger) is
  * "could not tell": the check names the holder and exits 1, never waiting for the lock and never
  * taking it, so a deploy that meets a running migration is not told the database is behind.
  *
@@ -54,6 +56,7 @@ import type { CommandContext } from "../../program";
 import { createLogger } from "../../utils/logger";
 import { migrateCore } from "../migrate";
 import { runMigrateStatus } from "../migrate-status";
+import { recordRollbackFailed } from "../plugin-module-rollback";
 
 /** The configuration the loader hands the command: the migrations folder alone. */
 const loaded = vi.hoisted(() => ({ migrationsDir: "" }));
@@ -313,6 +316,45 @@ describe.each(LOCK_DIALECTS)("migrate:status --check on %s", dialect => {
     expect(checked.code).toBe(2);
     expect(checked.said).toContain("20261127_000001_first");
     expect(checked.said).toContain("edited since it was applied");
+  });
+
+  /** A failed rollback of `file`, recorded as `nextly migrate:down` records one. */
+  function rollbackFailed(file: string, transaction?: false): Promise<void> {
+    return recordRollbackFailed({
+      repo: new SchemaEventsRepository(adapter.getDrizzle(), dialect),
+      filename: file,
+      dialect,
+      ...(transaction === false ? { transaction } : {}),
+      note: "migrate:down failed: the DOWN stopped on a statement",
+    });
+  }
+
+  it("an applied migration whose rollback failed part-way: exit 2, naming it", async () => {
+    writeMigration("20261127_000001_first.sql", `${P}_first`);
+    await migrate();
+    // Outside a transaction the statements before the failing one stayed applied, on any dialect.
+    await rollbackFailed("20261127_000001_first.sql", false);
+
+    const checked = await checkChangingNothing();
+
+    expect(checked.code).toBe(2);
+    expect(checked.said).toContain(
+      "20261127_000001_first.sql: a rollback of it failed or stopped part-way, so the schema may not match it"
+    );
+  });
+
+  it("a rollback that failed in a transaction: listed, and out of step only on MySQL", async () => {
+    writeMigration("20261127_000001_first.sql", `${P}_first`);
+    await migrate();
+    await rollbackFailed("20261127_000001_first.sql");
+
+    const checked = await checkChangingNothing();
+
+    // PostgreSQL and SQLite rolled the DOWN back whole, so the migration is applied as it was; MySQL
+    // commits each DDL statement as it runs, so part of it may have stayed.
+    expect(checked.code).toBe(dialect === "mysql" ? 2 : 0);
+    expect(checked.said).toContain("a rollback failed at");
+    expect(checked.said.includes("may not match it")).toBe(dialect === "mysql");
   });
 
   it("records every statement and finds no write", async () => {

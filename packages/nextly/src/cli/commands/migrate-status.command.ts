@@ -24,7 +24,7 @@ export function registerMigrateStatusCommand(program: Command): void {
       )
       .option(
         "--check",
-        "Exit 0 when every migration is applied and none changed since, 2 when out of step, 1 when it could not tell (a migration in progress, no database)",
+        "Exit 0 when every migration is applied and none changed since, 2 when out of step, 1 when it could not tell (a migration in progress, a lock it cannot read, no database)",
         false
       )
       .action(

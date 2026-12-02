@@ -9,6 +9,10 @@
  * answers free and then held, over a real SQLite database. What would separate a correct check
  * from a broken one: a lock read only once, before the ledger, so a run that starts while the
  * ledger is read goes unseen and its half-written record is reported as the database's state.
+ *
+ * A lock that cannot be read is the same question unanswered: with `--check` it ends 1 at
+ * whichever read meets it, since a check that cannot tell must not pass; the listing warns once
+ * and goes on.
  */
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -186,16 +190,43 @@ describe("a lock taken while migrate:status reads the ledger", () => {
     expect(ran.said).toContain("nextly migrate");
   });
 
-  it("unreadable at both reads: warned about once, and read on", async () => {
+  it("without --check, unreadable at both reads: warned about once, and listed", async () => {
     readings.queue = [UNKNOWN, UNKNOWN];
 
-    const ran = await status(true);
+    const ran = await status(false);
 
     expect(readings.order).toEqual(["lock", "ledger", "lock"]);
     expect(
       ran.said.split("Could not tell whether a migration is in progress")
     ).toHaveLength(2);
     expect(ran.code).toBe(0);
+  });
+
+  it("with --check, unreadable before the ledger: exit 1, and the ledger is not judged", async () => {
+    readings.queue = [UNKNOWN];
+
+    const ran = await status(true);
+
+    expect(readings.order).toEqual(["lock"]);
+    expect(ran.code).toBe(1);
+    expect(ran.said).toContain(
+      "Could not tell whether a migration is in progress"
+    );
+    expect(ran.said).toContain("the lock table could not be read");
+    expect(ran.said).toContain("(SCHEMA_LOCK_UNAVAILABLE)");
+  });
+
+  it("with --check, unreadable after the ledger: exit 1, not the ledger's 0", async () => {
+    readings.queue = [FREE, UNKNOWN];
+
+    const ran = await status(true);
+
+    expect(readings.order).toEqual(["lock", "ledger", "lock"]);
+    expect(ran.code).toBe(1);
+    expect(ran.said).toContain("(SCHEMA_LOCK_UNAVAILABLE)");
+    expect(ran.said).not.toContain(
+      "Every migration in the folder is applied here"
+    );
   });
 
   it("free at both reads: in step, exit 0 (the control)", async () => {

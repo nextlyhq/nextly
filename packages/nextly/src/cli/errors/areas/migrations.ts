@@ -1669,6 +1669,19 @@ export function migrationInProgress(holder: string): CliError {
   });
 }
 
+/**
+ * `migrate:status --check` could not read the schema lock, so it cannot tell whether a run is
+ * writing the ledger: the check ends as could-not-run rather than judge a ledger that may be
+ * part-written. `reason` is the reading's, naming each lock that could not be read.
+ */
+export function migrationLockUnreadable(reason: string): CliError {
+  return new CliError("SCHEMA_LOCK_UNAVAILABLE", {
+    what: "Could not tell whether a migration is in progress.",
+    why: `The lock's state could not be read: ${reason}. A run this check cannot see may be writing the ledger.`,
+    next: "Check that the database user can read `nextly_schema_lock`, then run this check again; `--verbose` shows the details.",
+  });
+}
+
 /** A snapshot whose migration file is gone. */
 export function snapshotWithoutMigration(
   snapName: string,
