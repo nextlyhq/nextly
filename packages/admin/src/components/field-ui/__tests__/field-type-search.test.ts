@@ -97,10 +97,14 @@ describe("searchFieldTypes", () => {
 
   it("lists types that share a search word in catalog order", () => {
     // "list" is a search word of both Tags and Repeating rows, as on the
-    // agreed picker; Tags comes first in the catalog.
+    // agreed picker, so both come first, Tags first as in the catalog; then
+    // the types whose lines hold the word ("Headings, links and lists", "Pick
+    // one from a list you set"), in catalog order too.
     expect(typesOf(searchFieldTypes(CATALOG, "list"))).toEqual([
       "chips",
       "repeater",
+      "richText",
+      "select",
     ]);
   });
 
