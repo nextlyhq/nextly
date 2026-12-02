@@ -158,7 +158,7 @@ describe("a dropdown's placeholder and empty first choice", () => {
     // Must-be-found: its options are drawn.
     expect(screen.getByDisplayValue("North")).toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: /Add a description/ })
+      screen.queryByRole("button", { name: /Add description/ })
     ).not.toBeInTheDocument();
   });
 
@@ -169,7 +169,7 @@ describe("a dropdown's placeholder and empty first choice", () => {
       screen.getByRole("checkbox", { name: "Allow several choices" })
     );
     expect(
-      screen.getByRole("button", { name: "Add a description to North" })
+      screen.getByRole("button", { name: "Add description to North" })
     ).toBeInTheDocument();
     expect(
       screen.queryByRole("textbox", { name: "Placeholder" })
@@ -189,7 +189,7 @@ describe("a radio list's option descriptions", () => {
     ).not.toBeInTheDocument();
     await user.click(
       screen.getByRole("button", {
-        name: "Add a description to Pay by the hour",
+        name: "Add description to Pay by the hour",
       })
     );
     await user.type(

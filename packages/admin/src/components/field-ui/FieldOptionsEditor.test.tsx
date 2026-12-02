@@ -357,7 +357,7 @@ describe("FieldOptionsEditor's option descriptions (opt-in)", () => {
     // By the name the affordance has where it is offered, and no description
     // box either.
     expect(
-      screen.queryByRole("button", { name: "Add a description to Draft" })
+      screen.queryByRole("button", { name: "Add description to Draft" })
     ).not.toBeInTheDocument();
     expect(
       screen.queryByRole("textbox", { name: /Description of/ })
@@ -375,7 +375,7 @@ describe("FieldOptionsEditor's option descriptions (opt-in)", () => {
     );
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Add a description to Pay by the hour",
+        name: "Add description to Pay by the hour",
       })
     );
     const opened = onOptionsChange.mock.calls[0][0] as FieldOption[];

@@ -260,11 +260,14 @@ function OptionDescription({
       <button
         type="button"
         disabled={disabled}
-        aria-label={`Add a description to ${name}`}
+        // The visible words begin its name, so a person speaking "Add
+        // description" reaches it; the option's name tells the rows apart.
+        aria-label={`Add description to ${name}`}
         onClick={() => onChange(option.id, "")}
         className="self-start rounded-sm text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
       >
-        + Add description
+        <span aria-hidden="true">+ </span>
+        Add description
       </button>
     );
   }

@@ -51,7 +51,7 @@ test("saves a radio option's description and a dropdown's placeholder", async ({
   await addField(page, "radio", "Plan");
   await addOption(page, "Pay by the hour");
   await page
-    .getByRole("button", { name: "Add a description to Pay by the hour" })
+    .getByRole("button", { name: "Add description to Pay by the hour" })
     .click();
   await page
     .getByRole("textbox", { name: "Description of Pay by the hour" })
@@ -61,7 +61,7 @@ test("saves a radio option's description and a dropdown's placeholder", async ({
   await addOption(page, "North");
   // A one-choice dropdown's options show one line: no description here.
   await expect(
-    page.getByRole("button", { name: "Add a description to North" })
+    page.getByRole("button", { name: "Add description to North" })
   ).toHaveCount(0);
   await page
     .getByRole("textbox", { name: "Placeholder" })
