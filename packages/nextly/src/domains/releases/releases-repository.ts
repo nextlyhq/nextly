@@ -238,11 +238,11 @@ const USERS = "users";
 const USER_ID_CHUNK = 500;
 
 /**
- * Of these people, the ones whose account still exists, read on `tx`: one
- * statement per {@link USER_ID_CHUNK} ids rather than one per person.
+ * Of these people, the ones whose account still exists, read on `tx` or the
+ * pool: one statement per {@link USER_ID_CHUNK} ids rather than one per person.
  */
 async function existingUsers(
-  tx: ReleasesTxApi,
+  tx: Pick<ReleasesTxApi, "select">,
   userIds: readonly string[]
 ): Promise<Set<string>> {
   const found = new Set<string>();
@@ -2113,19 +2113,30 @@ export class ReleasesRepository {
     });
     if (rows.length === 0) return 0;
     const publishers = await this.publishersIfReady();
-    const overdue = rows.map(row => ({
-      id: row.id,
-      at: new Date(row.scheduledAt),
-      // The missed instant, as the transition to published keys it.
-      occurrence: isoOf(row.scheduledAt),
-      creator: row.createdBy,
-      people: [
-        ...new Set([
-          ...(row.createdBy === null ? [] : [row.createdBy]),
-          ...publishers,
-        ]),
-      ],
-    }));
+    // A creator whose account is gone can never be told, so is not waited
+    // for: counted among the people to tell, they would keep the release
+    // looking untold on every pass, and each pass would queue the publishers'
+    // job again for nothing.
+    const creators = await existingUsers(
+      this.db,
+      rows.flatMap(row => (row.createdBy === null ? [] : [row.createdBy]))
+    );
+    const overdue = rows.map(row => {
+      const creator =
+        row.createdBy !== null && creators.has(row.createdBy)
+          ? row.createdBy
+          : null;
+      return {
+        id: row.id,
+        at: new Date(row.scheduledAt),
+        // The missed instant, as the transition to published keys it.
+        occurrence: isoOf(row.scheduledAt),
+        creator,
+        people: [
+          ...new Set([...(creator === null ? [] : [creator]), ...publishers]),
+        ],
+      };
+    });
     // The misses already told, person by person, so a release that stays
     // overdue costs each later pass nothing per release before the pass runs
     // what is due.
