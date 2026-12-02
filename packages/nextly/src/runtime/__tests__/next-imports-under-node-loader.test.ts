@@ -9,10 +9,11 @@
  * bundler resolves fails under Node with `ERR_MODULE_NOT_FOUND`, and a draft's
  * preview link answered 500.
  *
- * Each module is built the way the package is published (one ESM file, every
- * package left external) into a folder inside this package, so `next` is found
- * where an installed nextly finds it, and run by a plain `node` with no loader
- * hooks. Outside a request Next's own functions refuse to run; reaching that
+ * Each module is built with esbuild as the package's own build lays it out (one
+ * ESM file, every package left external, so each `next/*` name stays as
+ * written) into a folder inside this package, so `next` is found where an
+ * installed nextly finds it, and run by a plain `node` with no loader hooks.
+ * The unit run has no `dist` of this package, so this bundle stands in for it. Outside a request Next's own functions refuse to run; reaching that
  * refusal, rather than a module that could not be found, is the proof that the
  * import resolved.
  */
@@ -36,25 +37,37 @@ const ENTRIES = {
 };
 
 /** What calling one export under plain Node gave. */
-type Outcome =
+type Outcome = (
   | { ok: true; value: unknown }
-  | { ok: false; code: string | undefined; message: string };
+  | { ok: false; code: string | undefined; message: string }
+) & {
+  /** Whether `next/headers` resolves from the built file, as a require does. */
+  nextResolves: boolean;
+};
 
 /**
  * Imports `file` in a fresh `node` and calls its export `name`. The process
  * runs from this package, so it resolves packages as an installed nextly does.
  */
 const PROBE = `
+import { createRequire } from "node:module";
 const [file, name] = process.argv.slice(1);
+let nextResolves = true;
+try {
+  createRequire(file).resolve("next/headers");
+} catch {
+  nextResolves = false;
+}
 const mod = await import(file);
 try {
   const value = await mod[name]();
-  console.log(JSON.stringify({ ok: true, value }));
+  console.log(JSON.stringify({ ok: true, value, nextResolves }));
 } catch (error) {
   console.log(JSON.stringify({
     ok: false,
     code: error?.code,
     message: String(error?.message ?? error).split("\\n")[0],
+    nextResolves,
   }));
 }
 `;
@@ -108,9 +121,12 @@ function expectNextRanOutsideARequest(outcome: Outcome): void {
 
 describe("next/* imports under Node's ESM loader (serverExternalPackages)", () => {
   it("answers whether the request is in draft mode, not a missing module", () => {
+    // Next.js must be installed where the file runs: where it is not,
+    // isDraftModeRequest answers false as well, and this would prove nothing.
     expect(callUnderNode("draft-mode", "isDraftModeRequest")).toEqual({
       ok: true,
       value: false,
+      nextResolves: true,
     });
   });
 

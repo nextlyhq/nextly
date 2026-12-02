@@ -5,11 +5,13 @@
  * so Node's ESM loader, not Next's bundler, resolves the `next/*` names in
  * nextly's built files. `next` declares no `exports`, so Node finds a subpath
  * only by its file name: a bare `next/headers` fails there with
- * `ERR_MODULE_NOT_FOUND`, though it works in a project that bundles nextly. The
- * `.js` name fixes Node but sends Turbopack into Next internals that are not on
- * disk, so runtime code loads `next/*` through `loadNextModule`
- * (`runtime/next-api.ts`), which Node's CommonJS resolver answers and bundlers
- * leave alone.
+ * `ERR_MODULE_NOT_FOUND`, though it works in a project that bundles nextly.
+ * Runtime code loads `next/*` through `loadNextModule` (`runtime/next-api.ts`),
+ * which Node's CommonJS resolver answers and bundlers leave alone. The `.js`
+ * name also resolves under Node, but sends Turbopack into Next internals that
+ * are not on disk, so it is kept to code Next.js loads in Node itself (the
+ * `nextly/next` entry). This check flags only the bare names, which fail
+ * wherever nextly is server-external.
  *
  * Each file is parsed by esbuild with every import left external, so a
  * type-only import (erased in the build) and a `createRequire` call (not an
@@ -26,13 +28,13 @@ const srcDir = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 /** Test files, type tests, declarations and fixtures never ship. */
 const NOT_SHIPPED =
-  /(^|\/)(__tests__|__fixtures__|fixtures)\/|\.(test|spec|test-d)\.[cm]?tsx?$|\.d\.[cm]?ts$/;
+  /(^|\/)(__tests__|__fixtures__|fixtures)\/|\.(test|spec|test-d)\.[cm]?[jt]sx?$|\.d\.[cm]?ts$/;
 
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
     const path = join(dir, entry.name);
     if (entry.isDirectory()) return sourceFiles(path);
-    if (!/\.[cm]?tsx?$/.test(entry.name)) return [];
+    if (!/\.[cm]?[jt]sx?$/.test(entry.name)) return [];
     const rel = relative(srcDir, path).split(sep).join("/");
     return NOT_SHIPPED.test(rel) ? [] : [path];
   });
