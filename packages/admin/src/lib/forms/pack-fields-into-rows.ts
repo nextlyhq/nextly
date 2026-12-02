@@ -1,13 +1,20 @@
 import type { FieldConfig } from "nextly/config";
 
 /**
- * Field types that always render as their own row, regardless of admin.width.
- * They contain nested sub-content (group, repeater, etc.) or are layout primitives
- * (tabs, row, collapsible) that introduce their own visual structure. RichText
- * is included because it's a tall content surface that doesn't compose well
- * side-by-side with other fields.
+ * The field types a form always draws alone, taking a whole row whatever
+ * width they set: a group, repeating rows, blocks and a component hold fields
+ * of their own, and rich text is a tall writing surface. The shared table of
+ * cases (`field-width-cases.json`) names the same types, and its test holds
+ * the two equal.
  */
-const BLOCK_FIELD_TYPES = new Set(["component", "richText"]);
+export const WHOLE_ROW_FIELD_TYPES: ReadonlySet<string> = new Set([
+  "group",
+  "repeater",
+  "array",
+  "blocks",
+  "component",
+  "richText",
+]);
 
 /**
  * Parses an `admin.width` string ("50%", "33%", "100%", etc.) into a number 0-100.
@@ -24,14 +31,15 @@ function parseWidth(width: string | undefined): number {
 }
 
 function isBlockField(field: { type: string }): boolean {
-  return BLOCK_FIELD_TYPES.has(field.type);
+  return WHOLE_ROW_FIELD_TYPES.has(field.type);
 }
 
 /**
- * Packs a flat list of fields into rows, respecting admin.width and block-field
- * rules. Consecutive non-block fields whose widths sum to ≤100 share a row;
- * a block field, a full-width field, or a field that would overflow the running
- * row starts a new row.
+ * Packs a flat list of fields into rows, the one rule every surface that draws
+ * a form at its widths follows (the cases in `field-width-cases.json`).
+ * Consecutive fields whose widths sum to at most 100 share a row; a field of a
+ * whole-row type, a full-width field, or a field that would overflow the
+ * running row starts a new row.
  *
  * Pure function — no side effects, no React, easy to unit-test. Consumed by
  * EntryFormContent which renders each row inside a flex container.
