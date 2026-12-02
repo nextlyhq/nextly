@@ -21,6 +21,7 @@ import {
   reconcileHolder,
   releaseClaims,
   rootLocalesHeld,
+  rootLocalesOf,
   type Claims,
   sharePending,
   type DescribeHolder,
@@ -132,34 +133,32 @@ async function holdPageClaims(
   }
   const saved = savedClaims(write.data, deps);
   if (saved === null) return;
-  // The home page keeps the root, and takes it in a language the site has
-  // added since it was chosen, as the start-up pass gives it to a published
-  // home page: so a home page unpublished when the language was added holds
-  // that language's root once it is saved again.
-  const wanted = withRoot(
-    saved,
-    await rootLocalesHeld(deps.claims, write.transaction, holder),
-    deps.locales()
-  );
   const describe = describeFor(deps, write.transaction);
   // Until the start-up pass has claimed every existing page, a list's later
   // pages could be taken over a page published among them that holds no
   // claim yet. So the pages already there are claimed first, in this save's
-  // transaction, and the list's claim is then refused naming them.
-  if (backfilling && wanted.spaces.length > 0) {
+  // transaction, and the list's claim is then refused naming them. The root
+  // adds no space, so the page's own fields name every list it splits.
+  if (backfilling && saved.spaces.length > 0) {
     await claimPagesIn(
       write.transaction,
-      wanted.spaces,
+      saved.spaces,
       holder,
       deps,
       describe
     );
   }
+  // The home page keeps the root, and takes it in a language the site has
+  // added since it was chosen, as the start-up pass gives it to a published
+  // home page: so a home page unpublished when the language was added holds
+  // that language's root once it is saved again. Read from the claims the
+  // reconcile reads anyway, so a save pays no read of its own for it.
+  const locales = deps.locales();
   await reconcileHolder(
     deps.claims,
     write.transaction,
     holder,
-    wanted,
+    held => withRoot(saved, rootLocalesOf(held), locales),
     describe
   );
 }

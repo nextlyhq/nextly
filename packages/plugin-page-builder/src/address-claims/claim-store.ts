@@ -1290,17 +1290,25 @@ export interface DesiredClaims {
  * entry whose template starts splitting its list into pages keeps its
  * address, and its list is paged once the document there gives it up.
  *
+ * `desired` may be worked out from what the holder holds now, as a page's
+ * save keeps the site's root it holds: the one read of the holder's claims
+ * answers both, rather than a second read of the same rows on every save.
+ *
  * @returns Whether anything changed.
  */
 export async function reconcileHolder(
   claims: Claims,
   tx: Tx,
   holder: Holder,
-  desired: DesiredClaims,
+  desired: DesiredClaims | ((held: readonly ClaimRow[]) => DesiredClaims),
   describe: DescribeHolder,
   options: { readonly wait?: boolean } = {}
 ): Promise<boolean> {
-  const changes = changesFor(await heldBy(claims, tx, holder), desired);
+  const held = await heldBy(claims, tx, holder);
+  const changes = changesFor(
+    held,
+    typeof desired === "function" ? desired(held) : desired
+  );
   if (changesNothing(changes)) return false;
   const { claimAddresses, claimSpaces, release, staleWaits } = changes;
   await lockInOrder(claims, tx, [
