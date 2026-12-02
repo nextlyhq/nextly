@@ -227,7 +227,10 @@ import { startCompanionReadinessWarmUp } from "../init/warm-companion-readiness"
 import { env } from "../lib/env";
 import type { RateLimitStore } from "../middleware/rate-limit";
 import { maskingServiceLogger } from "../observability/mask-emails";
-import { recordStartedAITasks } from "../plugins/ai-tasks/registry";
+import {
+  forgetAITaskRegistry,
+  recordStartedAITasks,
+} from "../plugins/ai-tasks/registry";
 import {
   forgetCapabilityProviders,
   recordCapabilityProviders,
@@ -6338,6 +6341,9 @@ function clearActiveHookRegistry(): void {
   // the next instance, through services it no longer has, and an empty record
   // would tell a route there is none before the next boot says.
   forgetCapabilityProviders();
+  // Nor any AI task: the AI contract would go on listing and running the torn
+  // down instance's tasks until the next start records its own.
+  forgetAITaskRegistry();
   clearPluginDependencies();
 }
 

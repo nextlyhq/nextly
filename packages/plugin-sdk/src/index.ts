@@ -1722,16 +1722,18 @@ export type { EmailTemplateData } from "nextly";
  * A plugin declares what an AI task needs (its input and output shapes, a
  * model role, fixed instructions, the fields it reads and where its result
  * goes) and lists it in `contributes.aiTasks`. The AI package's run pipeline
- * calls the model and checks the answer; the task's `toResult` gets only the
- * checked output and the content API bound to the person, never a provider,
- * a key or a network client. Held experimental until the first AI feature
+ * calls the model, checks the answer and writes the result; the task's
+ * `toResult` gets only the checked output and reads of content as the person
+ * the run acts as, never a write, a provider, a key or a network client. Held experimental until the first AI feature
  * has shipped and been used.
  */
 export type {
   AITaskAbilities,
+  AITaskContentReader,
   AITaskContext,
   AITaskCostHint,
   AITaskDeclaration,
+  AITaskPerson,
   AITaskResultTarget,
   AITaskShape,
 } from "nextly";

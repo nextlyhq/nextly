@@ -13,11 +13,14 @@ import { expectTypeOf } from "vitest";
 import {
   defineAITask,
   type AITaskAbilities,
+  type AITaskContentReader,
   type AITaskContext,
   type AITaskCostHint,
   type AITaskDeclaration,
+  type AITaskPerson,
   type AITaskResultTarget,
   type AITaskShape,
+  type PluginCollectionService,
 } from "@nextlyhq/plugin-sdk";
 import { z } from "nextly/zod";
 
@@ -108,3 +111,23 @@ void ctx.fetch;
 // @ts-expect-error A task's context holds no services namespace, through
 // which another plugin's provider could be reached.
 void ctx.services;
+
+// The content a task reads: three reads, made as the person, and no write.
+expectTypeOf<keyof AITaskContentReader>().toEqualTypeOf<
+  "listEntries" | "findEntryById" | "count"
+>();
+expectTypeOf<AITaskPerson>().toHaveProperty("id");
+
+/**
+ * The controls: the collection service a plugin's own code holds does take
+ * the options and does delete, so the two expected errors below are about
+ * the task's reader, not about the call.
+ */
+declare const service: PluginCollectionService;
+void service.listEntries("posts", {}, { as: "system" });
+void service.deleteEntry;
+
+// @ts-expect-error A task cannot ask to read as the system: no options argument.
+void ctx.content.listEntries("posts", {}, { as: "system" });
+// @ts-expect-error A task's reader cannot delete.
+void ctx.content.deleteEntry;

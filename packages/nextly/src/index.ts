@@ -1342,9 +1342,11 @@ export type { RunJobsResult } from "./domains/jobs/run-jobs";
 // SDK defines `defineAITask` over them. See `plugins/ai-tasks/types`.
 export type {
   AITaskAbilities,
+  AITaskContentReader,
   AITaskContext,
   AITaskCostHint,
   AITaskDeclaration,
+  AITaskPerson,
   AITaskResultTarget,
   AITaskShape,
 } from "./plugins/ai-tasks/types";

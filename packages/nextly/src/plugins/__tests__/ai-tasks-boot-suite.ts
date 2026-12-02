@@ -18,7 +18,7 @@
  *
  * @module plugins/__tests__/ai-tasks-boot-suite
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 
 import {
@@ -157,8 +157,17 @@ export function describeAITasksBoot(dialect: TestDialect): void {
   (configured ? describe : describe.skip)(
     `AI tasks plugins declare, on a started site (${dialect})`,
     () => {
-      afterEach(() => {
+      // The lock is read from the process's environment: each case starts
+      // from the value it had and puts that value back, rather than deleting
+      // one the environment set before the suite.
+      let saved: string | undefined;
+      beforeEach(() => {
+        saved = process.env[AI_LOCK_VARIABLE];
         delete process.env[AI_LOCK_VARIABLE];
+      });
+      afterEach(() => {
+        if (saved === undefined) delete process.env[AI_LOCK_VARIABLE];
+        else process.env[AI_LOCK_VARIABLE] = saved;
       });
 
       it("keeps two plugins' alt-text tasks apart, and tells a run under its own owner", async () => {

@@ -7,8 +7,8 @@
  * reads and its output shape, then checks the answer against that shape and
  * hands the checked output to the task's `toResult`. So a task never holds a
  * provider, a key or a network client: its one function receives the checked
- * output and the content API bound to the person the run acts as, and
- * nothing else.
+ * output and reads of content made as the person the run acts as, and
+ * nothing else: no write, which the pipeline makes itself.
  *
  * @module plugins/ai-tasks/types
  * @experimental The shape settles as the first AI feature uses it.
@@ -16,7 +16,7 @@
 import type { z } from "zod";
 
 import type { AIModelRole } from "../../domains/ai/ai-contract";
-import type { PluginCollectionService } from "../service-opts";
+import type { PluginCollectionService, ServiceOpts } from "../service-opts";
 
 /**
  * @experimental What a task's input and output shapes are: zod schemas, so
@@ -53,13 +53,41 @@ export interface AITaskCostHint {
 }
 
 /**
+ * @experimental The content a task's `toResult` may read: three reads, each
+ * made as the person the run acts as, so the collection's access rules judge
+ * it as theirs. No method takes the service's options, so a task cannot ask to
+ * read as the system, and none writes: the run pipeline writes a task's
+ * result itself, as a suggestion or as the person's draft, through the one
+ * write path every run shares.
+ */
+export interface AITaskContentReader {
+  /** Entries of `collection` the person may read. */
+  listEntries(
+    collection: string,
+    options?: Parameters<PluginCollectionService["listEntries"]>[1]
+  ): ReturnType<PluginCollectionService["listEntries"]>;
+  /** One entry the person may read. */
+  findEntryById(
+    collection: string,
+    id: string
+  ): ReturnType<PluginCollectionService["findEntryById"]>;
+  /** How many entries of `collection` the person may read match. */
+  count(
+    collection: string,
+    options?: Parameters<PluginCollectionService["count"]>[1]
+  ): ReturnType<PluginCollectionService["count"]>;
+}
+
+/** @experimental The person a task's context reads as. */
+export type AITaskPerson = NonNullable<ServiceOpts["user"]>;
+
+/**
  * @experimental What a task's `toResult` is handed besides its checked
- * output: the content API, bound to the person the run acts as, so a read or
- * write it makes is judged as theirs. Nothing in it reaches a model, a key or
- * the network.
+ * output: reads of content as the person the run acts as. Nothing in it
+ * writes, and nothing reaches a model, a key or the network.
  */
 export interface AITaskContext {
-  readonly content: PluginCollectionService;
+  readonly content: AITaskContentReader;
 }
 
 /**
