@@ -249,8 +249,10 @@ let earlyListRead: EarlyMediaListRead | null = null;
 const EARLY_LIST_READ_KEPT_MS = 30_000;
 
 /**
- * When each list address last answered, by this module's reads: the latest
- * few, oldest first, since a search asks a new address for every term.
+ * When each list address last answered a screen's read (`fetchMedia`), which
+ * the screen's cache then holds: the latest few, oldest first, since a search
+ * asks a new address for every term. An early read nothing took is not one:
+ * the cache never saw it.
  */
 const listAnsweredAt = new Map<string, number>();
 const LIST_ANSWERS_NOTED = 32;
@@ -267,9 +269,12 @@ function noteListAnswered(address: string): void {
 /**
  * Start reading the list `params` names ahead of the screen that will ask for
  * it, which takes the answer once (`fetchMedia`). Nothing is started where
- * that address answered within `freshFor` (the screen's cache still holds it
- * and asks nothing), or where the same read is already on its way. Never
- * throws: a read that fails is asked again by the screen.
+ * that address answered the screen within `freshFor` (its cache still holds
+ * it and asks nothing), or where the same read is already on its way and not
+ * yet past being taken. So a route preloaded on a pointer resting on its link
+ * and then clicked sends one read, and one never clicked costs at most one
+ * read each time an untaken one lapses. Never throws: a read that fails is
+ * asked again by the screen.
  */
 export function startMediaListRead(
   params: MediaParams,
@@ -312,17 +317,20 @@ export async function fetchMedia(
 ): Promise<MediaListResponse> {
   const address = mediaListAddress(params);
   const early = takeEarlyListRead(address);
+  let answer: MediaListResponse | undefined;
   if (early !== null) {
     try {
-      return await early;
+      answer = await early;
     } catch {
       // Asked again below, as if nothing had been started.
     }
   }
-  return readMediaList(address, params);
+  answer ??= await readMediaList(address, params);
+  noteListAnswered(address);
+  return answer;
 }
 
-/** Read the list at `address` (`params`'s), and note when it answered. */
+/** Read the list at `address` (`params`'s). */
 async function readMediaList(
   address: string,
   params: MediaParams
@@ -340,7 +348,6 @@ async function readMediaList(
       hasPrev: boolean;
     };
   }>(address);
-  noteListAnswered(address);
 
   return {
     data: result.items || [],

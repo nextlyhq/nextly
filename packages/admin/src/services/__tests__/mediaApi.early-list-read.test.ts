@@ -125,6 +125,24 @@ describe("an early media list read", () => {
     expect(asked()).toHaveLength(2);
   });
 
+  it("starts again once an untaken read lapses: a hover never clicked is no answer the screen holds", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const api = await freshApi();
+    answering("hovered", "hovered again", "screen");
+    // A pointer rests on Media's link, and the read answers, untaken.
+    api.startMediaListRead(FIRST_PAGE);
+    await Promise.resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    vi.setSystemTime(Date.now() + 31_000);
+    // Later it rests there again: the first answer never reached the
+    // screen's cache, so a new read starts, and a click takes it.
+    api.startMediaListRead(FIRST_PAGE);
+    expect(asked()).toHaveLength(2);
+    const first = await api.fetchMedia(FIRST_PAGE);
+    expect(first.data.map(item => item.id)).toEqual(["hovered again"]);
+    expect(asked()).toHaveLength(2);
+  });
+
   it("asks nothing while the same read is on its way, or its answer is fresh", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     const api = await freshApi();
