@@ -343,6 +343,7 @@
       "defineJob",
       "defineWidget",
       "entryDateFieldNames",
+      "entryIdTag",
       "failRenderWhenUnavailable",
       "formatWidgetChange",
       "formatWidgetNumber",

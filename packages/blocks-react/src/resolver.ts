@@ -115,6 +115,13 @@ export interface SiteFormsService {
     form: FormReference,
     locale: string | undefined
   ): Promise<FormDrawing | FormUnavailableDrawing>;
+  /**
+   * The cache tags a change to a picked form expires, as its provider names
+   * them: a page keeps the form's description under these, so the form's
+   * next write refreshes the page. Optional, since a page builder from before
+   * it offers none, and a route then keeps a description only a short while.
+   */
+  cacheTags?(form: FormReference): readonly string[];
 }
 
 /**

@@ -168,6 +168,25 @@ function constraints(field: FormFieldDrawing): Record<string, unknown> {
   };
 }
 
+/** The option values a field starts on: its default, as a list. */
+function defaultsOf(field: FormFieldDrawing): readonly string[] {
+  const value = field.defaultValue;
+  if (typeof value === "string") return value === "" ? [] : [value];
+  return Array.isArray(value) ? value : [];
+}
+
+/**
+ * The text a text-like control starts with, where its author set one. A file
+ * control starts empty whatever is set: a browser chooses no file for anyone.
+ */
+function textDefault(field: FormFieldDrawing): Record<string, unknown> {
+  return typeof field.defaultValue === "string" &&
+    field.defaultValue !== "" &&
+    field.kind !== "file"
+    ? { defaultValue: field.defaultValue }
+    : {};
+}
+
 /** A Choice, or a provider's group of checkboxes: a fieldset of options. */
 function drawChoices(
   field: FormFieldDrawing,
@@ -190,6 +209,10 @@ function drawChoices(
             name={field.name}
             value={option.value}
             className={partClass("tick")}
+            // Ticked where the form's author made it the default.
+            {...(defaultsOf(field).includes(option.value)
+              ? { defaultChecked: true }
+              : {})}
             // One required radio makes the group required, which the browser
             // checks. A group of checkboxes cannot say "at least one" without
             // script, so its provider checks that on the server.
@@ -218,6 +241,7 @@ function drawCheckbox(
           name={field.name}
           value="yes"
           className={partClass("tick")}
+          {...(field.defaultValue === true ? { defaultChecked: true } : {})}
           required={field.required === true}
           aria-describedby={describedBy(field, id)}
           {...providerData(field)}
@@ -226,6 +250,44 @@ function drawCheckbox(
       </label>
       {fieldEnd(field, args)}
     </div>
+  );
+}
+
+/** The attributes every labelled control shares. */
+type SharedControl = Record<string, unknown> & { readonly id: string };
+
+/**
+ * A Dropdown: on its default where it has one; otherwise on its empty first
+ * choice, or, with none (`startEmpty: false`), on its first option, as a
+ * browser starts it. The empty choice is worded by the field's placeholder,
+ * "Choose…" without one.
+ */
+function drawSelect(
+  field: FormFieldDrawing,
+  shared: SharedControl
+): ReactElement {
+  const chosen = defaultsOf(field)[0];
+  const empty = field.startEmpty !== false;
+  const words =
+    field.placeholder === undefined || field.placeholder === ""
+      ? "Choose…"
+      : field.placeholder;
+  const start =
+    chosen !== undefined
+      ? { defaultValue: chosen }
+      : empty
+        ? { defaultValue: "" }
+        : {};
+  return (
+    <select {...shared} {...start}>
+      {/* Empty, so a required Dropdown left on it is refused by the browser. */}
+      {empty ? <option value="">{words}</option> : null}
+      {(field.options ?? []).map((option, index) => (
+        <option key={`${shared.id}-${index}`} value={option.value}>
+          {option.label}
+        </option>
+      ))}
+    </select>
   );
 }
 
@@ -240,27 +302,23 @@ function control(field: FormFieldDrawing, args: FieldDrawArgs): ReactElement {
     "aria-describedby": describedBy(field, id),
     ...providerData(field),
   };
-  if (field.kind === "select") {
-    return (
-      <select {...shared} defaultValue="">
-        {/* Empty, so a required Dropdown left on it is refused by the browser. */}
-        <option value="">Choose…</option>
-        {(field.options ?? []).map((option, index) => (
-          <option key={`${id}-${index}`} value={option.value}>
-            {option.label}
-          </option>
-        ))}
-      </select>
-    );
-  }
+  if (field.kind === "select") return drawSelect(field, shared);
   if (field.kind === "textarea") {
-    return <textarea {...shared} {...constraints(field)} rows={4} />;
+    return (
+      <textarea
+        {...shared}
+        {...constraints(field)}
+        {...textDefault(field)}
+        rows={4}
+      />
+    );
   }
   return (
     <input
       {...shared}
       type={field.kind}
       {...constraints(field)}
+      {...textDefault(field)}
       // Any number, a fraction too, as the receiver takes it: without this
       // the browser allows whole numbers only.
       {...(field.kind === "number" ? { step: "any" } : {})}
