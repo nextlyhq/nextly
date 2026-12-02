@@ -1,0 +1,276 @@
+"use client";
+
+/**
+ * The Builders panel: the Schema Builder's own list of what can be built. Under
+ * Collections, Singles, Field groups and User fields it lists every entity,
+ * with a find box that narrows every group, how many places use each field
+ * group, the one open in the editor marked, and each plugin's entities folded
+ * under the plugin, opening read-only. A super admin's panel ends with the
+ * schema changes, once that page exists.
+ *
+ * @module components/layout/sidebar/BuildersPanel
+ */
+import { useId, useMemo, useState, type JSX } from "react";
+
+import { PluginMenuItems } from "@admin/components/features/dashboard/PluginMenuItems";
+import { ChevronRight, Lock, Plus } from "@admin/components/icons";
+import { Link } from "@admin/components/ui/link";
+import { ROUTES } from "@admin/constants/routes";
+import { useBranding } from "@admin/context/providers/BrandingProvider";
+import { useEveryNavCollection } from "@admin/hooks/queries/useCollections";
+import { useEverySingle } from "@admin/hooks/queries/useSingles";
+import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
+import { useOutlineFieldGroups } from "@admin/hooks/useOutlineFieldGroups";
+import { READ_SETTINGS } from "@admin/lib/permissions/system-policy";
+import { cn } from "@admin/lib/utils";
+import { routeConfig } from "@admin/pages/registry";
+
+import {
+  buildersPanelGroups,
+  usedInText,
+  type BuildersPanelEntry,
+  type BuildersPanelGroup,
+  type BuildersPanelPluginGroup,
+} from "./lib/builders-panel";
+import { SidebarSearch } from "./SidebarSearch";
+
+export interface BuildersPanelProps {
+  /** Whether a path is the page shown; `exact` asks for that page alone. */
+  isActive: (href?: string, exact?: boolean) => boolean;
+  hasPermission: (permission: string) => boolean;
+  /** Whether this deployment offers the Builder at all. */
+  showBuilder: boolean;
+}
+
+/** The headings' style, as the board draws them. */
+const HEADING =
+  "px-2.5 pb-1.5 text-[11px] font-semibold uppercase tracking-[.06em] text-muted-foreground";
+
+/** One entity: the editor it opens, marked while it is the one open. */
+function EntryLink({
+  entry,
+  active,
+  readOnly,
+}: {
+  entry: BuildersPanelEntry;
+  active: boolean;
+  readOnly?: boolean;
+}): JSX.Element {
+  const used = usedInText(entry.usedIn);
+  return (
+    <Link
+      href={entry.href}
+      aria-current={active ? "page" : undefined}
+      className={cn(
+        "flex h-8 w-full items-center gap-2 rounded-md px-2.5 text-[13px] text-sidebar-foreground",
+        "hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        // The open entity is a box with a border as well as bolder text, so
+        // it is told by more than a colour.
+        active
+          ? "border border-border bg-background font-semibold text-foreground"
+          : "border border-transparent"
+      )}
+    >
+      <span className="min-w-0 truncate">{entry.label}</span>
+      {readOnly && (
+        <>
+          <Lock
+            aria-hidden="true"
+            className="h-3 w-3 shrink-0 text-muted-foreground"
+          />
+          <span className="sr-only">(read-only)</span>
+        </>
+      )}
+      {used && (
+        <span className="ml-auto shrink-0 text-[11px] text-muted-foreground">
+          {used}
+        </span>
+      )}
+    </Link>
+  );
+}
+
+/**
+ * A plugin's entities of one kind, under the plugin's name: folded until it
+ * is opened, or while the find box shows what it found there.
+ */
+function PluginEntries({
+  group,
+  finding,
+  isOpen,
+}: {
+  group: BuildersPanelPluginGroup;
+  finding: boolean;
+  isOpen: (href: string) => boolean;
+}): JSX.Element {
+  const [open, setOpen] = useState(false);
+  const listId = useId();
+  const shown = open || finding;
+  return (
+    <div>
+      <button
+        type="button"
+        aria-expanded={shown}
+        aria-controls={listId}
+        onClick={() => setOpen(!open)}
+        className="flex h-8 w-full items-center gap-1.5 rounded-md px-2.5 text-[13px] text-muted-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <ChevronRight
+          aria-hidden="true"
+          className={cn("h-3.5 w-3.5 shrink-0", shown && "rotate-90")}
+        />
+        <span className="truncate">{group.name}</span>
+      </button>
+      {shown && (
+        <div id={listId} className="pl-4">
+          {group.entries.map(entry => (
+            <EntryLink
+              key={entry.slug}
+              entry={entry}
+              active={isOpen(entry.href)}
+              readOnly
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** One heading and its entities, the site's own then the plugins'. */
+function EntityGroup({
+  group,
+  finding,
+  isOpen,
+}: {
+  group: BuildersPanelGroup;
+  finding: boolean;
+  isOpen: (href: string) => boolean;
+}): JSX.Element | null {
+  // While finding, a group with nothing found says nothing at all.
+  if (finding && group.entries.length === 0 && group.plugins.length === 0) {
+    return null;
+  }
+  const headingId = `builders-panel-${group.kind}`;
+  return (
+    <section aria-labelledby={headingId}>
+      <div className="flex items-center justify-between">
+        <h2 id={headingId} className={HEADING}>
+          {group.heading}
+        </h2>
+        {/* New collections only: the board draws the "+" there alone. */}
+        {group.kind === "collections" && (
+          <Link
+            href={ROUTES.BUILDER_COLLECTIONS_NEW}
+            aria-label="New collection"
+            className="mb-1.5 flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <Plus aria-hidden="true" className="h-3.5 w-3.5" />
+          </Link>
+        )}
+      </div>
+      {group.entries.map(entry => (
+        <EntryLink key={entry.slug} entry={entry} active={isOpen(entry.href)} />
+      ))}
+      {group.plugins.map(plugin => (
+        <PluginEntries
+          key={plugin.key}
+          group={plugin}
+          finding={finding}
+          isOpen={isOpen}
+        />
+      ))}
+    </section>
+  );
+}
+
+export function BuildersPanel({
+  isActive,
+  hasPermission,
+  showBuilder,
+}: BuildersPanelProps): JSX.Element {
+  const [search, setSearch] = useState("");
+  const plugins = useBranding()?.plugins;
+  const { isSuperAdmin } = useCurrentUserPermissions();
+  const collections = useEveryNavCollection().data;
+  const singles = useEverySingle().data;
+  const { fieldGroups } = useOutlineFieldGroups();
+
+  const groups = useMemo(
+    () =>
+      buildersPanelGroups({
+        // A collection's slug is its name in the list's answer.
+        collections: (collections ?? []).map(collection => ({
+          slug: collection.name,
+          label: collection.label,
+        })),
+        singles: singles ?? [],
+        fieldGroups: [...fieldGroups.values()],
+        plugins: plugins ?? [],
+        search,
+      }),
+    [collections, singles, fieldGroups, plugins, search]
+  );
+
+  const finding = search.trim() !== "";
+  // The page open in the editor: that entity's own address, not its list's.
+  const isOpen = (href: string) => isActive(href, true);
+  // User fields are offered only where the Builder is, to whoever may read
+  // them, and named by the find box like any entity.
+  const userFieldsShown =
+    showBuilder &&
+    hasPermission(READ_SETTINGS) &&
+    (!finding || "user fields".includes(search.trim().toLowerCase()));
+  // Drawn only once a page answers at the address, so no release links to
+  // nothing.
+  const schemaChangesShown =
+    isSuperAdmin && routeConfig[ROUTES.BUILDER_SCHEMA_CHANGES] !== undefined;
+
+  return (
+    <nav aria-label="Builders" className="flex flex-col gap-3.5 px-2 py-3.5">
+      <SidebarSearch
+        placeholder="Find…"
+        label="Find a collection, Single or field group"
+        value={search}
+        onChange={setSearch}
+      />
+      {groups.map(group => (
+        <EntityGroup
+          key={group.kind}
+          group={group}
+          finding={finding}
+          isOpen={isOpen}
+        />
+      ))}
+      {userFieldsShown && (
+        <section aria-labelledby="builders-panel-user-fields">
+          <h2 id="builders-panel-user-fields" className={HEADING}>
+            User fields
+          </h2>
+          <EntryLink
+            entry={{
+              slug: "user-fields",
+              label: "User fields",
+              href: ROUTES.USERS_FIELDS,
+            }}
+            active={isActive(ROUTES.USERS_FIELDS)}
+          />
+        </section>
+      )}
+      {/* The plugin menu items placed in the builders. */}
+      <PluginMenuItems isActive={isActive} section="builders" />
+      {schemaChangesShown && (
+        <div className="mt-auto border-t border-border pt-2">
+          <EntryLink
+            entry={{
+              slug: "schema-changes",
+              label: "Schema changes",
+              href: ROUTES.BUILDER_SCHEMA_CHANGES,
+            }}
+            active={isActive(ROUTES.BUILDER_SCHEMA_CHANGES)}
+          />
+        </div>
+      )}
+    </nav>
+  );
+}
