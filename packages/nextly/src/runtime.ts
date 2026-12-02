@@ -108,19 +108,6 @@ export type {
   AIUsageListener,
 } from "./domains/ai/ai-contract";
 
-// @experimental What an AI task declares in a plugin's `contributes.aiTasks`:
-// its shapes, role, instructions and where its result goes, and the context
-// its `toResult` is handed. Types only; `defineAITask` is the plugin SDK's.
-// See `plugins/ai-tasks/types`.
-export type {
-  AITaskAbilities,
-  AITaskContext,
-  AITaskCostHint,
-  AITaskDeclaration,
-  AITaskResultTarget,
-  AITaskShape,
-} from "./plugins/ai-tasks/types";
-
 // The page-metadata contract: what a plugin that works out a page's head is
 // asked and answers. The route helpers ask it by default; see
 // `runtime/seo/page-metadata-contract`.

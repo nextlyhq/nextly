@@ -13,8 +13,7 @@
  * @packageDocumentation
  */
 
-import type { PluginContext } from "nextly";
-import type { AITaskDeclaration, AITaskShape } from "nextly/runtime";
+import type { PluginContext, AITaskDeclaration, AITaskShape } from "nextly";
 
 /** @public The plugin entry point — wraps a definition for `defineConfig({ plugins })`. */
 export { definePlugin } from "nextly";
@@ -1735,7 +1734,7 @@ export type {
   AITaskDeclaration,
   AITaskResultTarget,
   AITaskShape,
-} from "nextly/runtime";
+} from "nextly";
 
 /**
  * @experimental Declare an AI task for `contributes.aiTasks`. Returns the
