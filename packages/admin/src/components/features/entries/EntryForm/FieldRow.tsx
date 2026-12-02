@@ -86,7 +86,10 @@ export function FieldRow({
  *
  * While the form itself (`ENTRY_FORM_CONTAINER`, the entry form's root) is
  * narrower than 640 px, every field is full width, one under another; nested
- * rows follow the form's width, not their own.
+ * rows follow the form's width, not their own. A form drawn inside an element
+ * marked `ALWAYS_AT_WIDTHS` keeps its fields at their widths however narrow it
+ * is: the Schema Builder's preview column, which shows editors' widths side
+ * by side in its 360 px.
  */
 export function FieldRowGrid({
   weights,
@@ -99,7 +102,7 @@ export function FieldRowGrid({
   return (
     <div
       data-slot="field-row-columns"
-      className="grid grid-cols-1 items-start gap-6 [&:not(:has(>[data-slot=field-row-column]:not(:empty)))]:hidden @min-[640px]/entry-form:[grid-template-columns:var(--field-row-columns)]"
+      className="grid grid-cols-1 items-start gap-6 [&:not(:has(>[data-slot=field-row-column]:not(:empty)))]:hidden @min-[640px]/entry-form:[grid-template-columns:var(--field-row-columns)] [[data-form-widths=always]_&]:[grid-template-columns:var(--field-row-columns)]"
       style={
         {
           "--field-row-columns": computeGridColumns(weights),
@@ -114,6 +117,12 @@ export function FieldRowGrid({
     </div>
   );
 }
+
+/**
+ * The attribute that keeps a form drawn inside it at its fields' widths
+ * whatever its own width: `{...ALWAYS_AT_WIDTHS}` on the element.
+ */
+export const ALWAYS_AT_WIDTHS = { "data-form-widths": "always" } as const;
 
 /**
  * The class that makes an element the entry form's container: the space the

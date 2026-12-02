@@ -639,6 +639,9 @@ describe("the form preview", () => {
     const column = screen.getByRole("region", { name: "What editors see" });
     expect(column).toHaveTextContent("The preview");
     expect(column).toHaveStyle({ width: "360px" });
+    // The board's preview shows widths side by side, so the narrow column
+    // keeps the form's fields at their widths rather than stacking them.
+    expect(column).toHaveAttribute("data-form-widths", "always");
     expect(screen.getByRole("tree")).toBeInTheDocument();
     // No way back is needed: the list never went.
     expect(

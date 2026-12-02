@@ -13,7 +13,11 @@
 import { render } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import { ENTRY_FORM_CONTAINER, FieldRowGrid } from "../FieldRow";
+import {
+  ALWAYS_AT_WIDTHS,
+  ENTRY_FORM_CONTAINER,
+  FieldRowGrid,
+} from "../FieldRow";
 
 /** A field as the entry form's wrapper draws it: with its own width class. */
 const Field = ({ name }: { name: string }) => (
@@ -95,6 +99,21 @@ describe("FieldRowGrid", () => {
     expect(columns.className).toContain("grid-cols-1");
     expect(columns.className).toContain(
       "@min-[640px]/entry-form:[grid-template-columns:var(--field-row-columns)]"
+    );
+  });
+
+  it("keeps its fields at their widths inside a container marked always-at-widths, however narrow", () => {
+    const { container } = render(
+      <div {...ALWAYS_AT_WIDTHS}>
+        <FieldRowGrid weights={[50, 50]}>
+          <Field name="a" />
+          <Field name="b" />
+        </FieldRowGrid>
+      </div>
+    );
+    expect(ALWAYS_AT_WIDTHS).toEqual({ "data-form-widths": "always" });
+    expect(columnsOf(container).className).toContain(
+      "[[data-form-widths=always]_&]:[grid-template-columns:var(--field-row-columns)]"
     );
   });
 });

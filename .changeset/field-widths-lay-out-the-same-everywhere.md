@@ -36,4 +36,4 @@ Field widths lay out the same way wherever the admin draws a form, and the Schem
 - Fields flow in order; one that doesn't fit starts a new row. A group, repeating rows, blocks, a component and rich text always take a whole row.
 - When the form itself is narrower than 640 px, every field is full width, one under another, whatever the window's width.
 - One table of cases (widths in, rows out), `packages/admin/src/lib/forms/field-width-cases.json`, holds the rule. Each surface's layout test reads it by path.
-- In the Schema Builder, "What editors see" shows as a column beside the field list when the window has room for the list beside the preview and a docked field drawer. Otherwise it takes the list's place, with "Back to the fields".
+- In the Schema Builder, "What editors see" shows as a column beside the field list when the window has room for the list beside the preview and a docked field drawer. Otherwise it takes the list's place, with "Back to the fields". In that 360 px column, fields keep their widths side by side, as editors will see them on a wide form, rather than stacking.

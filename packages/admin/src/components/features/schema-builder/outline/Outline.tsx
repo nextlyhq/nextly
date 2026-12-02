@@ -25,6 +25,7 @@ import {
   useState,
 } from "react";
 
+import { ALWAYS_AT_WIDTHS } from "@admin/components/features/entries/EntryForm/FieldRow";
 import { useInTopBar } from "@admin/components/layout/header/TopBarPlaces";
 import { Button } from "@admin/components/ui";
 import { usePersistedStringSet } from "@admin/hooks/usePersistedState";
@@ -385,6 +386,9 @@ export function Outline({
       {beside ? (
         <section
           aria-label="What editors see"
+          // The board's preview shows editors' widths side by side, so the
+          // form in this narrow column keeps them rather than stacking.
+          {...ALWAYS_AT_WIDTHS}
           className={cn(
             "shrink-0 overflow-y-auto border-l border-border p-4",
             toolbarInShellBar
