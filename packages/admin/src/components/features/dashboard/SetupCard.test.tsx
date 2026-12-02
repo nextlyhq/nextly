@@ -502,6 +502,48 @@ describe("the setup card's checklist", () => {
     expect(put).toHaveBeenCalledTimes(1);
   });
 
+  it("moves focus to You're all set once the host records it, after the skip that finished setup", async () => {
+    // No sample route: skipping Invite finishes what the card draws, and You're all set is drawn
+    // only once the host has recorded it. The skip's focus waits for it rather than being lost.
+    probe.answer = { available: false };
+    const steps: SetupStep[] = [
+      { kind: "sample", status: "open" },
+      { kind: "invite", status: "open" },
+    ];
+    let land: (answer: unknown) => void = () => undefined;
+    put.mockImplementation((_path: string, change: Record<string, unknown>) =>
+      "retire" in change
+        ? new Promise(resolve => {
+            land = resolve;
+          })
+        : Promise.resolve({})
+    );
+    const { rerender } = draw(dataOf({ setup: talliedSetup(steps) }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Skip: Invite your team" })
+    );
+    await waitFor(() => expect(retry).toHaveBeenCalled());
+    rerender(
+      tree(
+        dataOf({ setup: talliedSetup(withStatus(steps, "invite", "skipped")) })
+      )
+    );
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith("/dashboard/setup", {
+        retire: { sampleRefused: true },
+      })
+    );
+    expect(screen.queryByTestId("setup-all-set")).toBeNull();
+    act(() => land({}));
+    await screen.findByTestId("setup-all-set");
+    await waitFor(() =>
+      expect(document.activeElement).toHaveAttribute("data-setup-all-set-title")
+    );
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Invite your team skipped."
+    );
+  });
+
   it("draws the steps again, and never says it will not show again, when the host refuses the retirement", async () => {
     // The host finds a step open as it sees the site now (409): nothing recorded.
     put.mockRejectedValueOnce(

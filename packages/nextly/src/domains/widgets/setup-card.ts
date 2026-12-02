@@ -72,6 +72,14 @@ export async function setupShownTo(caller: ReadCaller): Promise<boolean> {
   return state.retiredAt === undefined;
 }
 
+/** Logs that the "You're all set" record could not be written or checked; the card says it again. */
+function unrecorded(error: unknown): void {
+  getNextlyLogger().warn({
+    kind: "setup-retirement-unrecorded",
+    reason: error instanceof Error ? error.message : String(error),
+  });
+}
+
 /**
  * The card's answer: the steps with this reader's skips, whether they
  * collapsed it, and whether every step it draws is now done.
@@ -105,20 +113,31 @@ export async function setupCardData(
   }
   try {
     await repository.set(caller.user.id, "setup-retired", now.toISOString());
-    // A restore may have landed between the read and this record: judged again over the
-    // reader's skips as they are now, and undone when a step is open again, so the card is
-    // never left retired over a step its reader brought back.
-    const after = await readSetupState(caller.user.id, repository);
-    const current = withSkips(answer, after.skipped);
-    if (!setupAllSet(drawnSetup(current, route))) {
-      await repository.set(caller.user.id, "setup-retired", "");
-      return { setup: current, collapsed: after.collapsed, allSet: false };
-    }
   } catch (error) {
-    getNextlyLogger().warn({
-      kind: "setup-retirement-unrecorded",
-      reason: error instanceof Error ? error.message : String(error),
-    });
+    unrecorded(error);
+    return { setup, collapsed: state.collapsed, allSet };
+  }
+  // A restore may have landed between the read and this record: judged again over the
+  // reader's skips as they are now, and undone when a step is open again, so the card is
+  // never left retired over a step its reader brought back.
+  let after: SetupState;
+  try {
+    after = await readSetupState(caller.user.id, repository);
+  } catch (error) {
+    // Not known whether a step was brought back: the record is undone rather than left over
+    // one, and the next load that finds every step done or skipped records it again.
+    unrecorded(error);
+    await repository.set(caller.user.id, "setup-retired", "").catch(unrecorded);
+    return { setup, collapsed: state.collapsed, allSet };
+  }
+  const current = withSkips(answer, after.skipped);
+  if (!setupAllSet(drawnSetup(current, route))) {
+    try {
+      await repository.set(caller.user.id, "setup-retired", "");
+    } catch (error) {
+      unrecorded(error);
+    }
+    return { setup: current, collapsed: after.collapsed, allSet: false };
   }
   return { setup, collapsed: state.collapsed, allSet };
 }

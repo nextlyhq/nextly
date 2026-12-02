@@ -155,6 +155,27 @@ describe("a check that fails", () => {
     expect(outcome).toEqual({ ok: false, stage: "delete", missing: [] });
   });
 
+  it("does not take an outage after the delete for the file being gone", async () => {
+    // The built-in cloud storages answer `exists` false for any failed lookup, an outage among
+    // them; their `read` says missing only when the store says so. Asked after the delete, an
+    // outage is a failed check, never a success recorded over a file that may still be there.
+    const bucket = new Bucket("vercel-blob");
+    const read = bucket.read.bind(bucket);
+    const remove = bucket.delete.bind(bucket);
+    let deleted = false;
+    bucket.delete = async filePath => {
+      await remove(filePath);
+      deleted = true;
+    };
+    bucket.read = async filePath => {
+      if (deleted) throw new Error("503 Service Unavailable");
+      return read(filePath);
+    };
+    bucket.exists = async () => false;
+    const outcome = await checkStorage(bucket, { BLOB_READ_WRITE_TOKEN: "t" });
+    expect(outcome).toEqual({ ok: false, stage: "delete", missing: [] });
+  });
+
   it("names nothing for a plugin's own storage, whose variables it does not know", () => {
     expect(missingKeyVariables("r2-direct", {})).toEqual([]);
     // Not a name any object has of its own: never read as a list of variables.
@@ -182,7 +203,24 @@ describe("where and how long the check writes", () => {
     expect(upload.mock.calls[0]?.[1].collection).toBe("media");
   });
 
-  it.each(["upload", "delete", "exists"] as const)(
+  it("gives up on a storage whose read after the delete does not answer within the deadline", async () => {
+    const bucket = new Bucket("vercel-blob");
+    const read = bucket.read.bind(bucket);
+    let reads = 0;
+    bucket.read = filePath => {
+      reads += 1;
+      // The read-back answers; the look after the delete hangs.
+      return reads === 1 ? read(filePath) : new Promise<never>(() => undefined);
+    };
+    const outcome = await checkStorage(
+      bucket,
+      { BLOB_READ_WRITE_TOKEN: "t" },
+      { deadlineMs: 20 }
+    );
+    expect(outcome).toEqual({ ok: false, stage: "delete", missing: [] });
+  });
+
+  it.each(["upload", "delete"] as const)(
     "gives up on a storage whose %s does not answer within the deadline",
     async call => {
       const bucket = new Bucket("vercel-blob");
@@ -242,41 +280,76 @@ describe("what the check reads and records", () => {
 });
 
 describe("what the server log is told of a failure", () => {
-  /** Every reason the check logged, as one text. */
+  /** Every entry the check logged, as one text. */
   const logged = () =>
     warn.mock.calls.map(([entry]) => JSON.stringify(entry)).join("\n");
 
-  it("never logs a key's value, from the environment or one quoted by the storage", async () => {
-    const bucket = new Bucket("vercel-blob");
-    const quoted = "AKIAZ7Q2EXAMPLEKEYVALUE0123456789ABCDEF";
-    bucket.upload = async () => {
-      throw new Error(
-        `Access denied for token ${SECRET}, signed with ${quoted}`
-      );
-    };
-    await checkStorage(bucket, { BLOB_READ_WRITE_TOKEN: SECRET });
-    expect(warn).toHaveBeenCalled();
-    expect(logged()).not.toContain(SECRET);
-    expect(logged()).not.toContain(quoted);
-    // What the storage said around the values is kept, for the operator.
-    expect(logged()).toContain("Access denied for token");
-  });
+  /** A storage error as an SDK throws one: a name, a code, a status, and prose. */
+  function storageError(
+    message: string,
+    fields: { name?: string; code?: unknown; status?: unknown } = {}
+  ): Error {
+    const error = new Error(message);
+    if (fields.name !== undefined) error.name = fields.name;
+    return Object.assign(error, {
+      ...(fields.code === undefined ? {} : { code: fields.code }),
+      ...(fields.status === undefined
+        ? {}
+        : { $metadata: { httpStatusCode: fields.status } }),
+    });
+  }
 
-  it("never logs a short key's value that the storage quoted, read from the environment", async () => {
-    // Too short to look opaque: only the environment says it is a key.
-    const short = "pw-7Hq2x";
+  it("logs what kind of failure it was: the error's name, code and status", async () => {
     const bucket = new Bucket("s3");
     bucket.upload = async () => {
-      throw new Error(`Signature for ${short} does not match`);
+      throw storageError("Access Denied", {
+        name: "AccessDenied",
+        code: "AccessDenied",
+        status: 403,
+      });
     };
-    await checkStorage(bucket, { AWS_SECRET_ACCESS_KEY: short });
-    expect(logged()).not.toContain(short);
-    expect(logged()).toContain("does not match");
+    await checkStorage(bucket, {});
+    expect(warn).toHaveBeenCalledWith({
+      kind: "storage-setup-check-failed",
+      storage: "s3",
+      stage: "write",
+      error: "AccessDenied",
+      code: "AccessDenied",
+      status: 403,
+    });
   });
 
-  it("answers, and scrubs, a storage whose upload throws before it returns a promise", async () => {
-    // A storage checking its keys before it starts: the throw is the check's write failure, its
-    // value scrubbed, never an error that leaves the check unscrubbed.
+  it.each<[string, string, Record<string, string>]>([
+    [
+      "a long key",
+      `Access denied for token ${SECRET}`,
+      { BLOB_READ_WRITE_TOKEN: SECRET },
+    ],
+    [
+      "a short key",
+      "Signature for pw-7 does not match",
+      { AWS_SECRET_ACCESS_KEY: "pw-7" },
+    ],
+    ["a punctuated password in no variable", "Bad password p@ss!", {}],
+  ])(
+    "never logs the storage's own words, which may quote %s",
+    async (_, message, env) => {
+      const bucket = new Bucket("vercel-blob");
+      bucket.upload = async () => {
+        throw storageError(message);
+      };
+      await checkStorage(bucket, env);
+      expect(warn).toHaveBeenCalled();
+      expect(logged()).not.toContain(message);
+      for (const word of message.split(" ").filter(w => w.length > 3)) {
+        expect(logged()).not.toContain(word);
+      }
+    }
+  );
+
+  it("answers, and logs safely, a storage whose upload throws before it returns a promise", async () => {
+    // A storage checking its keys before it starts: the throw is the check's write failure,
+    // never an error that leaves the check with its words unlogged-safe.
     const bucket = new Bucket("vercel-blob");
     bucket.upload = () => {
       throw new Error(`Bad token ${SECRET}`);
@@ -284,21 +357,27 @@ describe("what the server log is told of a failure", () => {
     expect(
       await checkStorage(bucket, { BLOB_READ_WRITE_TOKEN: SECRET })
     ).toEqual({ ok: false, stage: "write", missing: [] });
-    expect(warn).toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({ stage: "write", error: "Error" })
+    );
     expect(logged()).not.toContain(SECRET);
-    expect(logged()).toContain("Bad token");
   });
 
-  it("keeps a logged reason short", async () => {
+  it("logs a code only when it is a code, never prose a storage put there", async () => {
     const bucket = new Bucket("s3");
     bucket.upload = async () => {
-      throw new Error("no ".repeat(400));
+      throw storageError("x", { code: "bad key hunter2 rejected" });
     };
     await checkStorage(bucket, {});
-    const [entry] = warn.mock.calls[0] ?? [];
-    expect(
-      String((entry as { reason?: string } | undefined)?.reason).length
-    ).toBeLessThanOrEqual(300);
+    expect(logged()).not.toContain("hunter2");
+    expect(warn.mock.calls[0]?.[0]).not.toHaveProperty("code");
+  });
+
+  it("logs the check's own finding in its words, which it wrote itself", async () => {
+    const bucket = new Bucket("vercel-blob");
+    bucket.delete = async () => {};
+    await checkStorage(bucket, { BLOB_READ_WRITE_TOKEN: "t" });
+    expect(logged()).toContain("the file is still there after it was deleted");
   });
 });
 

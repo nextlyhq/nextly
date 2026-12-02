@@ -145,10 +145,15 @@ function shows(step: SetupStep | undefined, pending: PendingChange): boolean {
   }
 }
 
-/** What focus and the card's live region are given once a change shows. */
+/**
+ * What focus and the card's live region are given once a change shows. `awaitsAllSet`: focus
+ * belongs on "You're all set", which is not drawn yet (it is drawn once the host records it), so
+ * the change is kept for the "You're all set" view to move focus and say it when it mounts.
+ */
 interface Shown {
   focus: HTMLElement | null;
   announce: string;
+  awaitsAllSet?: true;
 }
 
 /** The next open step after `at`, round from the start, with its own control. */
@@ -192,7 +197,11 @@ function shownChange(
     return { focus: namedControl(line, "Restore") ?? allSet, announce: said };
   }
   const next = nextOpen(root, steps, at);
-  if (next === undefined) return { focus: allSet, announce: said };
+  if (next === undefined) {
+    return allSet === null
+      ? { focus: null, announce: said, awaitsAllSet: true }
+      : { focus: allSet, announce: said };
+  }
   const nextLabel = stepLabel(next.step.kind);
   return { focus: next.control, announce: `${said} Next: ${nextLabel}.` };
 }
@@ -224,8 +233,10 @@ export function useFocusAfterChange(steps: readonly SetupStep[]): {
       )
     )
       return;
+    const { focus, announce, awaitsAllSet } = shownChange(root, steps, pending);
+    // Kept until "You're all set" is drawn: its own view runs this hook as it mounts.
+    if (awaitsAllSet) return;
     pendingChanges.delete(queryClient);
-    const { focus, announce } = shownChange(root, steps, pending);
     focus?.focus();
     // Said after the card is drawn, so the live region already exists when its words change.
     setAnnouncement(announce);

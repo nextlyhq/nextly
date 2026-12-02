@@ -7,8 +7,9 @@
  * `delete`), so a plugin's own storage is checked as the built-in ones are.
  * The file says what it is in its name and its text, and is deleted at once,
  * whatever the read found. A failure names the variables the storage reads
- * that are not set, and never a value: the reason a storage gave goes to the
- * server log, as it may carry an address or an account.
+ * that are not set, and never a value. The server log is told what kind of
+ * failure it was (the error's name, code and HTTP status), never the storage's
+ * own message, which may quote a key, an address or an account.
  *
  * @module storage/setup-check
  * @experimental The setup card is new, and these shapes may change before it settles.
@@ -129,50 +130,99 @@ export function missingKeyVariables(
   return (names ?? []).filter(name => (env[name] ?? "").trim() === "");
 }
 
-/** At most this much of a storage's own reason reaches the server log. */
-const MAX_REASON_LENGTH = 300;
-
-/** The variables whose values a reason may quote and the log must never hold. */
-const SECRET_NAME = /TOKEN|SECRET|KEY|PASSWORD|CREDENTIAL|AUTH/i;
-
-/** An opaque run long enough to be a key, whoever's it is. */
-const OPAQUE_RUN = /[A-Za-z0-9_\-+/=]{24,}/g;
-
 /**
- * A storage's own reason as the server log may hold it: every value of a
- * variable named like a key replaced, then every opaque run long enough to be
- * one, and cut short. What the storage said around them is kept.
+ * The check's own findings, in words this module wrote: the only failures whose
+ * message is logged.
  */
-function scrubbedReason(
-  error: unknown,
-  env: Readonly<Record<string, string | undefined>>
-): string {
-  let reason = error instanceof Error ? error.message : String(error);
-  for (const [name, value] of Object.entries(env)) {
-    if (value === undefined || value.length < 6 || !SECRET_NAME.test(name)) {
-      continue;
-    }
-    reason = reason.split(value).join("[redacted]");
-  }
-  reason = reason.replace(OPAQUE_RUN, "[redacted]");
-  return reason.length <= MAX_REASON_LENGTH
-    ? reason
-    : `${reason.slice(0, MAX_REASON_LENGTH - 1)}…`;
+const OWN_FINDINGS = new WeakSet<Error>();
+
+/** A failure the check found itself, such as a file still there after its delete. */
+function finding(words: string): Error {
+  const found = new Error(words);
+  OWN_FINDINGS.add(found);
+  return found;
 }
 
-/** Logs why a stage failed, for the operator, scrubbed of key values: never sent to the browser. */
+/** A name or code as an SDK sets one: an identifier, never prose. */
+const IDENTIFIER = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
+
+/** An HTTP status as a number in range, or nothing. */
+function httpStatus(value: unknown): number | undefined {
+  return typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= 100 &&
+    value <= 599
+    ? value
+    : undefined;
+}
+
+/**
+ * What the server log may hold of a storage's failure: the kind of failure it
+ * was, from fields an SDK sets as identifiers and numbers (the error's name, its
+ * code, its HTTP status), never its message. A storage's message may quote a
+ * key of any length or shape, so no rule for finding one in prose is complete;
+ * leaving the prose out is. The check's own findings keep their words.
+ */
+function failureFields(error: unknown): Record<string, string | number> {
+  if (error instanceof Error && OWN_FINDINGS.has(error)) {
+    return { finding: error.message };
+  }
+  if (typeof error !== "object" || error === null) {
+    return { error: typeof error };
+  }
+  const fields = error as {
+    name?: unknown;
+    code?: unknown;
+    status?: unknown;
+    statusCode?: unknown;
+    $metadata?: { httpStatusCode?: unknown };
+  };
+  const name =
+    typeof fields.name === "string" && IDENTIFIER.test(fields.name)
+      ? fields.name
+      : "unnamed";
+  const code =
+    typeof fields.code === "string" && IDENTIFIER.test(fields.code)
+      ? fields.code
+      : httpStatus(fields.code);
+  const status =
+    httpStatus(fields.$metadata?.httpStatusCode) ??
+    httpStatus(fields.status) ??
+    httpStatus(fields.statusCode);
+  return {
+    error: name,
+    ...(code === undefined ? {} : { code }),
+    ...(status === undefined ? {} : { status }),
+  };
+}
+
+/** Logs what kind of failure a stage met, for the operator: never sent to the browser. */
 function logFailure(
   storage: StorageInUse,
   stage: StorageCheckStage,
-  error: unknown,
-  env: Readonly<Record<string, string | undefined>>
+  error: unknown
 ): void {
   getNextlyLogger().warn({
     kind: "storage-setup-check-failed",
     storage: storage.type,
     stage,
-    reason: scrubbedReason(error, env),
+    ...failureFields(error),
   });
+}
+
+/**
+ * Whether the file at `path` is still there after its delete. Asked through
+ * the storage's own `read` where it has one, which says missing only when the
+ * store says so and rejects for anything else: the built-in cloud storages'
+ * `exists` answers false for any failed lookup, so an outage would pass for a
+ * deletion. A storage without `read` is asked through `exists`.
+ */
+async function stillThere(
+  adapter: IStorageAdapter,
+  path: string
+): Promise<boolean> {
+  if (typeof adapter.read !== "function") return adapter.exists(path);
+  return (await readStoredMediaBytes(adapter, path, MAX_READ_BYTES)) !== null;
 }
 
 /**
@@ -194,7 +244,7 @@ export async function checkStorage(
     stage: StorageCheckStage,
     error: unknown
   ): StorageCheckOutcome => {
-    logFailure(storage, stage, error, env);
+    logFailure(storage, stage, error);
     return {
       ok: false,
       stage,
@@ -209,7 +259,7 @@ export async function checkStorage(
   let path: string;
   // Called inside an async function, so a storage that throws before it
   // returns a promise (checking its keys first, say) fails as a rejection
-  // does: through `failed`, its reason scrubbed, never past the check.
+  // does: through `failed`, logged by its kind alone, never past the check.
   const uploading = (async () =>
     adapter.upload(body, {
       filename: `nextly-storage-check-${id}.txt`,
@@ -236,7 +286,7 @@ export async function checkStorage(
       readStoredMediaBytes(adapter, path, MAX_READ_BYTES)
     );
     if (read === null || !read.equals(body)) {
-      readError = new Error(
+      readError = finding(
         read === null
           ? "the file written could not be found"
           : "the file read back differs from the one written"
@@ -249,8 +299,8 @@ export async function checkStorage(
   let deleteError: unknown;
   try {
     await bounded(adapter.delete(path));
-    if (await bounded(adapter.exists(path))) {
-      deleteError = new Error("the file is still there after it was deleted");
+    if (await bounded(stillThere(adapter, path))) {
+      deleteError = finding("the file is still there after it was deleted");
     }
   } catch (error) {
     deleteError = error;
@@ -258,7 +308,7 @@ export async function checkStorage(
   if (deleteError !== undefined) {
     // A read that failed is the first thing to fix; the delete's failure is logged beside it.
     if (readError === undefined) return failed("delete", deleteError);
-    logFailure(storage, "delete", deleteError, env);
+    logFailure(storage, "delete", deleteError);
   }
   return readError === undefined ? { ok: true } : failed("read", readError);
 }

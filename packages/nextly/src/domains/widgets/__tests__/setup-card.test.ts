@@ -5,8 +5,10 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { superAdmin, stored, held, steps } = vi.hoisted(() => ({
+const { superAdmin, stored, held, reads, steps } = vi.hoisted(() => ({
   superAdmin: vi.fn(),
+  // The read numbered `failing` (from 1) rejects, as a database that drops a connection does.
+  reads: { count: 0, failing: 0 },
   stored: new Map<string, string>(),
   // A write to one of these keys lands only once its promise settles: a slow write, to order
   // two writers' steps.
@@ -30,6 +32,10 @@ vi.mock("../../dashboard/dashboard-preferences", () => ({
       userId: string,
       keys: readonly string[]
     ): Promise<Map<string, string>> {
+      reads.count += 1;
+      if (reads.count === reads.failing) {
+        return Promise.reject(new Error("connection reset"));
+      }
       const values = new Map<string, string>();
       for (const key of keys) {
         const value = stored.get(`${userId}:${key}`);
@@ -101,6 +107,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   stored.clear();
   held.clear();
+  reads.count = 0;
+  reads.failing = 0;
   superAdmin.mockResolvedValue(true);
   steps.mockResolvedValue(open);
 });
@@ -304,6 +312,18 @@ describe('"You\'re all set", once', () => {
     await restore;
     expect(await setupShownTo(person)).toBe(true);
     expect((await setupCardData(person, now)).allSet).toBe(false);
+  });
+
+  it("does not leave the card retired when the read after recording it fails", async () => {
+    // Recorded, then the check over the reader's skips cannot be made: a restore may have landed
+    // in between, so the record is undone and the next load records it again.
+    await changeSetupState("ana", { skip: { kind: "invite", skipped: true } });
+    reads.count = 0;
+    // The load's own read is the first; the one after the record is the second.
+    reads.failing = 2;
+    await setupCardData(person, now);
+    expect(stored.get("ana:setup-retired") ?? "").toBe("");
+    expect(await setupShownTo(person)).toBe(true);
   });
 
   it("keeps the card retired when a step is skipped rather than restored", async () => {
