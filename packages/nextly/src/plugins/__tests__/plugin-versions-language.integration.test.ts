@@ -88,7 +88,11 @@ interface PluginVersions {
     by?: unknown,
     opts?: ServiceOpts
   ): Promise<unknown>;
-  get(ref: VersionRef, versionNo: number): Promise<{ label?: string | null }>;
+  get(
+    ref: VersionRef,
+    versionNo: number,
+    opts?: ServiceOpts
+  ): Promise<{ label?: string | null }>;
 }
 
 describe.each(getConfiguredTestDialects())(

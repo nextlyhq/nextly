@@ -66,10 +66,15 @@ interface PluginVersions {
     },
     opts?: ServiceOpts
   ): Promise<unknown>;
-  get(ref: VersionRef, versionNo: number): Promise<{ label?: string | null }>;
+  get(
+    ref: VersionRef,
+    versionNo: number,
+    opts?: ServiceOpts
+  ): Promise<{ label?: string | null }>;
   getAutosave(
     ref: VersionRef,
-    createdBy: string | null
+    createdBy: string | null,
+    opts?: ServiceOpts
   ): Promise<{ snapshot: unknown } | undefined>;
 }
 

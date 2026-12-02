@@ -84,9 +84,11 @@ afterEach(async () => {
   current = undefined;
 });
 
+const CONTEXT = {};
+
 // The plugin acting as itself: a user call naming nobody is a signed-out
 // visitor's, and is refused before the plugin view's own limits are asked.
-const CONTEXT = { as: "system" } as const;
+const AS_SYSTEM = { as: "system" } as const;
 
 interface TestDb {
   select: (cols?: Record<string, unknown>) => {
@@ -239,7 +241,7 @@ describe.each(getConfiguredTestDialects())(
             name: "First",
             password: "Passw0rd!long",
           },
-          CONTEXT
+          AS_SYSTEM
         )
       ).rejects.toMatchObject({ code: "FORBIDDEN" });
 
@@ -268,7 +270,7 @@ describe.each(getConfiguredTestDialects())(
             password: "Passw0rd!long",
             roles: [superAdmin],
           },
-          CONTEXT
+          AS_SYSTEM
         )
       ).rejects.toSatisfy(
         (error: unknown) => NextlyError.is(error) && error.code === "FORBIDDEN"
@@ -290,7 +292,7 @@ describe.each(getConfiguredTestDialects())(
             password: "Passw0rd!long",
             roles: [operator],
           },
-          CONTEXT
+          AS_SYSTEM
         )
       ).rejects.toMatchObject({ code: "FORBIDDEN" });
 
@@ -310,7 +312,7 @@ describe.each(getConfiguredTestDialects())(
           password: "Passw0rd!long",
           roles: [editor],
         },
-        CONTEXT
+        AS_SYSTEM
       );
 
       const roles = await new ServiceContainer(
@@ -344,7 +346,7 @@ describe.each(getConfiguredTestDialects())(
           // The name is written before the roles, so it shows whether the
           // refusal came before any write.
           { name: "Renamed", roles: [superAdmin] },
-          CONTEXT
+          AS_SYSTEM
         )
       ).rejects.toMatchObject({ code: "FORBIDDEN" });
 
@@ -404,7 +406,7 @@ describe.each(getConfiguredTestDialects())(
         await expect(
           // A name rides along: it is written before anything else, so it
           // shows whether the refusal came before every write.
-          pluginUsers.update(founder, { name: "Renamed", ...change }, CONTEXT)
+          pluginUsers.update(founder, { name: "Renamed", ...change }, AS_SYSTEM)
         ).rejects.toMatchObject({ code: "FORBIDDEN" });
 
         expect(await controlColumns(t, founder)).toEqual(before);
@@ -423,7 +425,7 @@ describe.each(getConfiguredTestDialects())(
       const editor = await makeRole(t, "editor");
 
       await expect(
-        pluginUsers.update(founder, { roles: [editor] }, CONTEXT)
+        pluginUsers.update(founder, { roles: [editor] }, AS_SYSTEM)
       ).rejects.toMatchObject({ code: "FORBIDDEN" });
 
       expect(await isSuperAdmin(t, founder)).toBe(true);
@@ -445,7 +447,7 @@ describe.each(getConfiguredTestDialects())(
       expect(await isSuperAdmin(t, admin.id)).toBe(true);
 
       await expect(
-        pluginUsers.update(admin.id, { email: "taken@example.com" }, CONTEXT)
+        pluginUsers.update(admin.id, { email: "taken@example.com" }, AS_SYSTEM)
       ).rejects.toMatchObject({ code: "FORBIDDEN" });
 
       expect((await controlColumns(t, admin.id)).email).toBe(
@@ -457,7 +459,9 @@ describe.each(getConfiguredTestDialects())(
       const { t, pluginUsers, coreUsers } = await boot(dialect);
       const founder = await seedFounder(coreUsers);
 
-      await expect(pluginUsers.delete(founder, CONTEXT)).rejects.toMatchObject({
+      await expect(
+        pluginUsers.delete(founder, AS_SYSTEM)
+      ).rejects.toMatchObject({
         code: "FORBIDDEN",
       });
 
@@ -486,13 +490,13 @@ describe.each(getConfiguredTestDialects())(
           password: "New-Passw0rd!long",
           isActive: false,
         },
-        CONTEXT
+        AS_SYSTEM
       );
       const row = await userRow(t, "moved@example.com");
       expect(row?.name).toBe("Renamed");
       expect(Boolean(row?.isActive)).toBe(false);
 
-      await pluginUsers.delete(member.id, CONTEXT);
+      await pluginUsers.delete(member.id, AS_SYSTEM);
       expect(await userRow(t, "moved@example.com")).toBeUndefined();
     });
 
@@ -520,7 +524,7 @@ describe.each(getConfiguredTestDialects())(
             name: "First",
             password: "Passw0rd!long",
           },
-          CONTEXT
+          AS_SYSTEM
         )
       ).rejects.toMatchObject({ code: "FORBIDDEN" });
 
@@ -581,7 +585,7 @@ describe.each(getConfiguredTestDialects())(
         pluginUsers.update(
           member.id,
           { email: "attacker@example.com" },
-          CONTEXT
+          AS_SYSTEM
         )
       ).rejects.toMatchObject({ code: "FORBIDDEN" });
 
@@ -596,7 +600,7 @@ describe.each(getConfiguredTestDialects())(
       between.superAdminCheck = { userId: member.id, run: grant };
 
       await expect(
-        pluginUsers.delete(member.id, CONTEXT)
+        pluginUsers.delete(member.id, AS_SYSTEM)
       ).rejects.toMatchObject({ code: "FORBIDDEN" });
 
       expect(await userRow(t, "member@example.com")).toBeDefined();
@@ -654,7 +658,7 @@ describe.each(getConfiguredTestDialects())(
       });
 
       await expect(
-        pluginUsers.update(id, { emailVerified: new Date() }, CONTEXT)
+        pluginUsers.update(id, { emailVerified: new Date() }, AS_SYSTEM)
       ).rejects.toMatchObject({ code: "FORBIDDEN" });
 
       expect(await controlColumns(t, id)).toEqual(before);
@@ -666,7 +670,7 @@ describe.each(getConfiguredTestDialects())(
       // The other order: verifying the invite while it is inactive is
       // allowed, since an inactive account signs nobody in.
       const id = await adminInvite(t, false);
-      await pluginUsers.update(id, { emailVerified: new Date() }, CONTEXT);
+      await pluginUsers.update(id, { emailVerified: new Date() }, AS_SYSTEM);
       const before = await controlColumns(t, id);
       expect(before).toMatchObject({
         isActive: false,
@@ -675,7 +679,7 @@ describe.each(getConfiguredTestDialects())(
       });
 
       await expect(
-        pluginUsers.update(id, { isActive: true }, CONTEXT)
+        pluginUsers.update(id, { isActive: true }, AS_SYSTEM)
       ).rejects.toMatchObject({ code: "FORBIDDEN" });
 
       expect(await controlColumns(t, id)).toEqual(before);
@@ -691,7 +695,7 @@ describe.each(getConfiguredTestDialects())(
         pluginUsers.update(
           id,
           { isActive: true, emailVerified: new Date() },
-          CONTEXT
+          AS_SYSTEM
         )
       ).rejects.toMatchObject({ code: "FORBIDDEN" });
 
@@ -722,9 +726,9 @@ describe.each(getConfiguredTestDialects())(
       await seedFounder(coreUsers);
       const id = await externalAccount(t);
 
-      await pluginUsers.update(id, { name: "Renamed" }, CONTEXT);
-      await pluginUsers.update(id, { password: "Passw0rd!long" }, CONTEXT);
-      await pluginUsers.update(id, { isActive: false }, CONTEXT);
+      await pluginUsers.update(id, { name: "Renamed" }, AS_SYSTEM);
+      await pluginUsers.update(id, { password: "Passw0rd!long" }, AS_SYSTEM);
+      await pluginUsers.update(id, { isActive: false }, AS_SYSTEM);
 
       const row = await controlColumns(t, id);
       expect(row.passwordHash).not.toBeNull();
@@ -740,7 +744,7 @@ describe.each(getConfiguredTestDialects())(
       const id = await externalAccount(t);
 
       await expect(
-        pluginUsers.update(id, { email: "elsewhere@example.com" }, CONTEXT)
+        pluginUsers.update(id, { email: "elsewhere@example.com" }, AS_SYSTEM)
       ).rejects.toMatchObject({ code: "FORBIDDEN" });
       expect((await controlColumns(t, id)).email).toBe("external@example.com");
 
@@ -749,7 +753,7 @@ describe.each(getConfiguredTestDialects())(
       await pluginUsers.update(
         id,
         { email: "moved@example.com", password: "Passw0rd!long" },
-        CONTEXT
+        AS_SYSTEM
       );
       expect((await controlColumns(t, id)).email).toBe("moved@example.com");
       const other = await new ServiceContainer(
@@ -777,10 +781,10 @@ describe.each(getConfiguredTestDialects())(
       const { t, pluginUsers, coreUsers } = await boot(dialect);
       await seedFounder(coreUsers);
       const id = await externalAccount(t);
-      await pluginUsers.update(id, { isActive: false }, CONTEXT);
+      await pluginUsers.update(id, { isActive: false }, AS_SYSTEM);
 
       await expect(
-        pluginUsers.update(id, { isActive: true }, CONTEXT)
+        pluginUsers.update(id, { isActive: true }, AS_SYSTEM)
       ).rejects.toMatchObject({ code: "FORBIDDEN" });
       expect((await controlColumns(t, id)).isActive).toBe(false);
 
@@ -802,12 +806,12 @@ describe.each(getConfiguredTestDialects())(
         const { t, pluginUsers, coreUsers } = await boot(dialect);
         await seedFounder(coreUsers);
         const id = await externalAccount(t);
-        const read = await pluginUsers.findById(id, CONTEXT);
+        const read = await pluginUsers.findById(id, AS_SYSTEM);
 
         await pluginUsers.update(
           id,
           { name: "Renamed", [field]: read[field] },
-          CONTEXT
+          AS_SYSTEM
         );
 
         expect((await userRow(t, "external@example.com"))?.name).toBe(
@@ -842,7 +846,7 @@ describe.each(getConfiguredTestDialects())(
       await pluginUsers.update(
         id,
         { name: "Renamed", email: "external@example.com" },
-        CONTEXT
+        AS_SYSTEM
       );
 
       expect((await controlColumns(t, id)).email).toBe("moved@example.com");
@@ -864,7 +868,7 @@ describe.each(getConfiguredTestDialects())(
       await pluginUsers.update(
         id,
         { name: "Renamed", email: "External@Example.com" },
-        CONTEXT
+        AS_SYSTEM
       );
 
       expect((await controlColumns(t, id)).email).toBe("external@example.com");
@@ -876,7 +880,7 @@ describe.each(getConfiguredTestDialects())(
       const { t, pluginUsers, coreUsers } = await boot(dialect);
       await seedFounder(coreUsers);
       const id = await externalAccount(t);
-      const read = await pluginUsers.findById(id, CONTEXT);
+      const read = await pluginUsers.findById(id, AS_SYSTEM);
 
       await pluginUsers.update(
         id,
@@ -885,7 +889,7 @@ describe.each(getConfiguredTestDialects())(
           password: "Passw0rd!long",
           emailVerified: read.emailVerified,
         },
-        CONTEXT
+        AS_SYSTEM
       );
 
       const { users } = getDialectTables();
@@ -941,7 +945,7 @@ describe.each(getConfiguredTestDialects())(
       };
 
       await expect(
-        pluginUsers.update(id, { isActive: true }, CONTEXT)
+        pluginUsers.update(id, { isActive: true }, AS_SYSTEM)
       ).rejects.toMatchObject({ code: "FORBIDDEN" });
 
       expect(await controlColumns(t, id)).toMatchObject({
@@ -963,7 +967,7 @@ describe.each(getConfiguredTestDialects())(
         .where(eq(users.id, id));
 
       await expect(
-        pluginUsers.update(id, { emailVerified: new Date() }, CONTEXT)
+        pluginUsers.update(id, { emailVerified: new Date() }, AS_SYSTEM)
       ).rejects.toMatchObject({ code: "FORBIDDEN" });
       expect((await controlColumns(t, id)).emailVerified).toBe(false);
 
@@ -973,7 +977,7 @@ describe.each(getConfiguredTestDialects())(
         .update(users)
         .set({ passwordHash: await hashPassword("Passw0rd!long") })
         .where(eq(users.id, id));
-      await pluginUsers.update(id, { emailVerified: new Date() }, CONTEXT);
+      await pluginUsers.update(id, { emailVerified: new Date() }, AS_SYSTEM);
       expect((await controlColumns(t, id)).emailVerified).toBe(true);
     });
   }
