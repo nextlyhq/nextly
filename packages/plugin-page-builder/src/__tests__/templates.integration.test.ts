@@ -212,7 +212,7 @@ describe.each(getConfiguredTestDialects())(
       return found.items.length;
     }
 
-    it("gives a collection its template as a draft", async () => {
+    it("gives a collection its template as a draft, from the Article start where it has a title", async () => {
       const t = await boot();
       const { cookie } = await holding(t, TEMPLATE_AUTHOR);
 
@@ -228,8 +228,32 @@ describe.each(getConfiguredTestDialects())(
         collection: "posts",
         status: "draft",
       });
+      // Posts have a title field and nothing else Article connects.
+      expect(item.start).toBe("article");
+      expect(item.connects).toEqual(["title"]);
       const row = await stored(t, item.template?.id ?? "");
       expect(row.collection).toBe("posts");
+      expect(row.status).toBe("draft");
+      expect(row.content).toMatchObject({ kind: "template" });
+      expect(JSON.stringify(row.content)).toContain('{"$bind":"title"}');
+    });
+
+    it("gives a collection an empty template when Blank is asked", async () => {
+      const t = await boot();
+      const { cookie } = await holding(t, TEMPLATE_AUTHOR);
+
+      const answered = await act(cookie, {
+        action: {
+          kind: "create-template",
+          collection: "posts",
+          start: "blank",
+        },
+      });
+
+      expect(answered.status).toBe(200);
+      const item = answered.body.item as TemplateActionResult;
+      expect(item.start).toBe("blank");
+      const row = await stored(t, item.template?.id ?? "");
       expect(row.status).toBe("draft");
       expect(row.content).toMatchObject({ kind: "template", nodes: [] });
     });
