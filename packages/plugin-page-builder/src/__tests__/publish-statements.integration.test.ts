@@ -33,10 +33,9 @@ import { buildClaims, signAccessToken } from "nextly/auth";
 import { createDynamicHandlers } from "nextly/runtime";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { pageBuilder } from "../plugin";
-
 import { startupSettled } from "./entry-page-claims-harness";
 import { naming, openStatementLog } from "./statement-log";
+import { withSweepsHeld } from "./sweeps-held";
 
 const ORIGIN = "http://localhost";
 const CSRF = "c".repeat(64);
@@ -166,48 +165,6 @@ function pageDocument(text: string, placed: readonly string[][]) {
         ids.map((id, use) => placing(`c${String(at)}-${String(use)}`, id))
       ),
     ],
-  };
-}
-
-/** The jobs service as the plugin's own context hands it over. */
-type JobsService = { runSweepNow(...args: unknown[]): Promise<unknown> };
-
-/**
- * The page builder, with each sweep it starts held until `release`: a sweep
- * is the jobs pass's work, started by a write at most once a second, so a
- * count it may or may not land in is a count no two runs agree on.
- */
-function withSweepsHeld(): {
-  plugin: ReturnType<typeof pageBuilder>;
-  release: () => Promise<void>;
-} {
-  const plugin = pageBuilder();
-  const held: (() => Promise<unknown>)[] = [];
-  const init = plugin.init;
-  if (init === undefined) throw new Error("the page builder has no init");
-  plugin.init = ctx => {
-    const services = ctx.services as unknown as { jobs: JobsService };
-    const own = Object.getOwnPropertyDescriptor(services, "jobs");
-    Object.defineProperty(services, "jobs", {
-      configurable: true,
-      get: () => {
-        const jobs = (own?.get?.call(services) ?? own?.value) as JobsService;
-        return {
-          ...jobs,
-          runSweepNow: (...args: unknown[]) => {
-            held.push(() => jobs.runSweepNow(...args));
-            return Promise.resolve({ claimed: 0 });
-          },
-        };
-      },
-    });
-    return init(ctx);
-  };
-  return {
-    plugin,
-    release: async () => {
-      while (held.length > 0) await held.shift()?.();
-    },
   };
 }
 

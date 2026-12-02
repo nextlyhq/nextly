@@ -73,7 +73,7 @@ import { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { isNextBuildPhase } from "@nextlyhq/adapter-drizzle/build-phase";
 import { assertSchemaName } from "@nextlyhq/adapter-drizzle/schema-name";
 import {
-  isVercelFunction,
+  currentPoolRuntime,
   loadVercelPoolAttacher,
 } from "@nextlyhq/adapter-drizzle/serverless";
 import type {
@@ -521,23 +521,27 @@ export class PostgresAdapter extends DrizzleAdapter {
     }
 
     // Auto-detect provider from URL and apply defaults. Inside Vercel
-    // functions the pool size and idle timeout are the serverless ones
-    // (`getProviderDefaults`), which the config still overrides field by field
-    // in `buildPoolConfig`.
+    // functions the pool size and idle timeout are the serverless ones, and
+    // inside `next build` the wait for a connection is a build's
+    // (`getProviderDefaults`); the config still overrides each field on its
+    // own in `buildPoolConfig`.
     const url = this.config.url || "";
-    const serverless = isVercelFunction();
+    const runtime = currentPoolRuntime();
     this.detectedProvider = detectPostgresProvider(
       url,
       process.env.DB_PROVIDER
     );
     this.providerDefaults = getProviderDefaults(this.detectedProvider, {
-      serverless,
+      serverless: runtime.vercel,
+      build: runtime.build,
     });
 
     // Log detected provider for developer awareness
     if (this.config.logger?.info) {
       const source = process.env.DB_PROVIDER ? "(explicit)" : "(auto-detected)";
-      const pool = serverless ? ", Vercel pool defaults" : "";
+      const pool =
+        (runtime.vercel ? ", Vercel pool defaults" : "") +
+        (runtime.build ? ", build wait for a connection" : "");
       this.config.logger.info(
         `PostgreSQL provider: ${this.detectedProvider} ${source}${pool}`,
         {}
