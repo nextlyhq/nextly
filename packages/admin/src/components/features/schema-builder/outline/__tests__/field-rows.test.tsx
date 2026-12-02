@@ -15,7 +15,10 @@ import {
   moveDestinations,
   type MoveContext,
 } from "@admin/lib/builder/move-rule";
-import { buildOutline } from "@admin/lib/builder/outline/outline-model";
+import {
+  buildOutline,
+  type OutlineNode,
+} from "@admin/lib/builder/outline/outline-model";
 
 import { nestedFixtureFields } from "../../__fixtures__/nested-fixture";
 import type { BuilderField } from "../../types";
@@ -123,8 +126,44 @@ describe("a container row's Focus button", () => {
   });
 });
 
+describe("a nested container's Focus button", () => {
+  const nested = () => [
+    plain("details", {
+      type: "group",
+      fields: [plain("items", { type: "repeater", fields: [plain("note")] })],
+    }),
+  ];
+
+  it("is drawn where Focus shows the container on its own", () => {
+    render(<OutlineOf fields={nested()} />);
+    expect(screen.getByTestId("focus-items")).toBeInTheDocument();
+  });
+
+  // Focus refuses a container whose parent's delete is pending, so its row
+  // offers no Focus that would change nothing.
+  it("is not drawn inside a container whose delete is pending", () => {
+    const fields = nested();
+    const [details] = buildOutline(fields, { entityReadOnly: false });
+    const deleted: OutlineNode = {
+      ...details,
+      pending: { marks: ["deleted"] },
+    };
+    render(<OutlineOf fields={fields} nodes={[deleted]} />);
+    expect(screen.getByTestId("field-row-items")).toBeInTheDocument();
+    expect(screen.queryByTestId("focus-items")).toBeNull();
+    expect(screen.queryByTestId("focus-details")).toBeNull();
+  });
+});
+
 /** The outline drawn straight from `fields`, as the page draws it after any change. */
-function OutlineOf({ fields }: { fields: BuilderField[] }): JSX.Element {
+function OutlineOf({
+  fields,
+  nodes = buildOutline(fields, { entityReadOnly: false }),
+}: {
+  fields: BuilderField[];
+  /** The rows, where a test marks them; by default the fields' own. */
+  nodes?: OutlineNode[];
+}): JSX.Element {
   const callbacks: OutlineCallbacks = {
     select: vi.fn(),
     addAt: vi.fn(),
@@ -141,7 +180,7 @@ function OutlineOf({ fields }: { fields: BuilderField[] }): JSX.Element {
     <DndContext>
       <Outline
         kind="collection"
-        nodes={buildOutline(fields, { entityReadOnly: false })}
+        nodes={nodes}
         systemFields={[]}
         errors={new Map()}
         foldKey="test:field-rows"

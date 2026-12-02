@@ -184,7 +184,10 @@ export function AddPlace({
     );
   }
   // Between two rows: a line with a "+" laid over the gap, taking no room of
-  // its own, so showing it on hover or focus moves no row.
+  // its own, so showing it on hover or focus moves no row. It takes the
+  // pointer only within the gap between the two rows' items, never over a
+  // row, so a click near a row's edge still selects the row; the line and the
+  // "+" drawn beyond that band take no clicks.
   return (
     <div
       role="none"
@@ -199,15 +202,15 @@ export function AddPlace({
         title={`Add a field before ${place.label}`}
         onClick={() => onAdd(place)}
         className={cn(
-          "absolute inset-x-2 -top-1.5 z-10 flex h-3 items-center gap-1 opacity-0",
+          "absolute inset-x-2 -top-0.5 z-10 flex h-1 items-center gap-1 opacity-0",
           "hover:opacity-100 focus-visible:opacity-100"
         )}
       >
-        <span className="h-px flex-1 bg-primary" />
-        <span className="flex h-3 w-3 items-center justify-center rounded-full bg-primary text-[10px] leading-none text-primary-foreground">
+        <span className="pointer-events-none h-px flex-1 bg-primary" />
+        <span className="pointer-events-none flex h-3 w-3 items-center justify-center rounded-full bg-primary text-[10px] leading-none text-primary-foreground">
           +
         </span>
-        <span className="h-px flex-1 bg-primary" />
+        <span className="pointer-events-none h-px flex-1 bg-primary" />
       </button>
     </div>
   );

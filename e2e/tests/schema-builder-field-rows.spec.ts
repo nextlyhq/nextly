@@ -95,6 +95,23 @@ test.describe("the Builder's field rows", () => {
     expect(await topsOf(page, TOP)).toEqual(before);
   });
 
+  test("a click at a row's lower edge selects the row, not the place below it", async ({
+    page,
+  }) => {
+    const box = await row(page, "headline").boundingBox();
+    expect(box).not.toBeNull();
+    if (!box) return;
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height - 1);
+    await expect(row(page, "headline")).toHaveAttribute(
+      "aria-selected",
+      "true"
+    );
+    // The picker, which a click on the place below would have opened.
+    await expect(
+      page.getByRole("combobox", { name: "Search field types" })
+    ).toHaveCount(0);
+  });
+
   test("a field's width is on its row, and a container offers Focus unhovered", async ({
     page,
   }) => {

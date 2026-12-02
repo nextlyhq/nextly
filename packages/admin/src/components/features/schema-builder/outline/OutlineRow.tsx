@@ -14,18 +14,18 @@
  */
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import type { JSX, ReactNode } from "react";
+import type { JSX } from "react";
 import { memo } from "react";
 
 import {
   FIELD_LIST_INDENT,
+  FieldListBadge,
   FieldListRow,
   widthBadge,
   type FieldListRowBadge,
 } from "@admin/components/field-ui/field-list-row";
 import { ChevronDown, ChevronRight } from "@admin/components/icons";
 import { fieldSubject } from "@admin/lib/builder/builder-announcements";
-import { canFocus } from "@admin/lib/builder/outline/focus-view";
 import {
   describeReadOnly,
   type OutlineNode,
@@ -73,37 +73,17 @@ type Props = {
   actions: OutlineActions;
 };
 
-function Badge({
-  children,
-  tone = "neutral",
-}: {
-  children: ReactNode;
-  tone?: "neutral" | "danger";
-}): JSX.Element {
-  return (
-    <span
-      className={cn(
-        "whitespace-nowrap rounded-full border bg-background px-1.5 py-px text-[11px] font-medium leading-4",
-        tone === "danger"
-          ? "border-destructive text-destructive"
-          : "border-border text-foreground"
-      )}
-    >
-      {children}
-    </span>
-  );
+/** That a field has an error, with the error itself on hover. */
+function errorBadge(error: string): FieldListRowBadge {
+  return { key: "error", text: "Has an error", title: error, tone: "danger" };
 }
 
 /**
- * That a field has an error, with the error itself on hover: on its row, and on the breadcrumb's
+ * That a field has an error, drawn as its row draws it: on the breadcrumb's
  * crumb while the field is the focused container and its row is not drawn.
  */
 export function ErrorBadge({ error }: { error: string }): JSX.Element {
-  return (
-    <Badge tone="danger">
-      <span title={error}>Has an error</span>
-    </Badge>
-  );
+  return <FieldListBadge badge={errorBadge(error)} />;
 }
 
 /**
@@ -219,14 +199,7 @@ function rowBadges(
   const badges: FieldListRowBadge[] = marks
     .filter(mark => Boolean(mark.show))
     .map(mark => ({ key: mark.text, text: mark.text, spoken: mark.spoken }));
-  if (error) {
-    badges.push({
-      key: "error",
-      text: "Has an error",
-      title: error,
-      tone: "danger",
-    });
-  }
+  if (error) badges.push(errorBadge(error));
   return badges;
 }
 
@@ -308,7 +281,7 @@ function FocusButton({
   actions: OutlineActions;
 }): JSX.Element | null {
   const focus = actions.focusContainer;
-  if (!focus || !canFocus(node) || isPendingDelete(node)) return null;
+  if (!focus || !actions.canFocusContainer?.(node.id)) return null;
   return (
     <button
       type="button"

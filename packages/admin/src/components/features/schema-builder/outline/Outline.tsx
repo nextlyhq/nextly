@@ -31,6 +31,7 @@ import {
   drawnAbove,
   endAddTarget,
   focusHolding,
+  mayFocus,
 } from "@admin/lib/builder/outline/focus-view";
 import {
   containerPaths,
@@ -225,6 +226,8 @@ function useOutlineView(
             flattenOutline(nodes).find(node => node.id === id)?.children ?? []
           ).map(node => node.id)
         ),
+      // The focus view's own rule, so a row offers Focus only where it works.
+      canFocusContainer: id => mayFocus(nodes, id),
     }),
     [state.actions, show, nodes]
   );

@@ -6,11 +6,11 @@
  * it the plain type name and the field's name in the database and API, then
  * its badges as pills. A selected row is a tinted box with a 1 px border.
  *
- * Shared by every list of fields, so a field looks the same wherever it is
+ * Made for any list of fields, so a field can look the same wherever it is
  * listed: each surface hands in its own badges, what sits before the row's
- * text (a drag handle, a fold chevron) and after it (a "Focus" button, the
- * "⋯" menu), and, where its list has semantics of its own (the Builder's
- * tree), the element the row's text sits in.
+ * text (a drag handle) and after it (a "Focus" button, the "⋯" menu), and,
+ * where its list has semantics of its own (the Builder's tree), the element
+ * the row's text sits in.
  *
  * @module components/field-ui/field-list-row/FieldListRow
  */
@@ -57,7 +57,7 @@ export interface FieldListRowProps extends FieldListRowContentProps {
   /** How deep in the list the row sits, from 1; indents it. */
   level?: number;
   selected?: boolean;
-  /** Before the row's text, outside it: a drag handle, a fold chevron. */
+  /** Before the row's text, outside it: a drag handle. */
   leading?: ReactNode;
   /** After the row's text, outside it: a "Focus" button, the "⋯" menu. */
   trailing?: ReactNode;
@@ -78,10 +78,21 @@ export interface FieldListRowProps extends FieldListRowContentProps {
 export const FIELD_LIST_INDENT = 28;
 
 /** The classes of the element the row's text sits in. */
+// At least the board's 40 px, growing only when a row's badges need a second
+// line, so its label keeps its room however many badges it carries.
 const ITEM_CLASS =
-  "flex h-10 min-w-0 flex-1 items-center gap-2.5 rounded-md px-1.5 outline-none";
+  "flex min-h-10 min-w-0 flex-1 items-center gap-2.5 rounded-md px-1.5 outline-none";
 
-function RowBadge({ badge }: { badge: FieldListRowBadge }): JSX.Element {
+/**
+ * One badge as a pill: a row draws its badges with it, and anything that
+ * shows a row's badge apart from the row (a breadcrumb's crumb) draws it the
+ * same way.
+ */
+export function FieldListBadge({
+  badge,
+}: {
+  badge: FieldListRowBadge;
+}): JSX.Element {
   return (
     <span
       title={badge.title}
@@ -108,7 +119,7 @@ function RowBadge({ badge }: { badge: FieldListRowBadge }): JSX.Element {
  * The row's text: the type box, the label over the type's name and the
  * field's name, any note, then the badges at the end.
  */
-export function FieldListRowContent({
+function FieldListRowContent({
   type,
   label,
   typeName,
@@ -126,7 +137,7 @@ export function FieldListRowContent({
       >
         {fieldTypeMark(type)}
       </span>
-      <span className="flex min-w-0 flex-col">
+      <span className="flex min-w-24 flex-1 flex-col">
         <span
           className={cn(
             "truncate text-sm font-medium",
@@ -135,7 +146,12 @@ export function FieldListRowContent({
         >
           {label}
         </span>
-        <span className="truncate text-xs text-muted-foreground">
+        {/* Cut to one line, with the whole line on hover, so a long note's
+            ending is never lost. */}
+        <span
+          className="truncate text-xs text-muted-foreground"
+          title={[typeName, name, note].filter(Boolean).join(" · ")}
+        >
           <span>{typeName}</span>
           {name && (
             <>
@@ -146,9 +162,9 @@ export function FieldListRowContent({
           {note && <span> · {note}</span>}
         </span>
       </span>
-      <span className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-1">
+      <span className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1 py-1">
         {badges.map(badge => (
-          <RowBadge key={badge.key} badge={badge} />
+          <FieldListBadge key={badge.key} badge={badge} />
         ))}
       </span>
     </>
