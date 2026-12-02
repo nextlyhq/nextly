@@ -27,7 +27,7 @@ import {
   type Holder,
   type Tx,
 } from "./claim-store";
-import { pageClaims } from "./page-claims";
+import { pageClaims, withRoot } from "./page-claims";
 
 /** What the page claims need, resolved per save. */
 export interface PageClaimsDeps {
@@ -57,6 +57,12 @@ export interface PageClaimsDeps {
   readonly publishedPages: (
     tx: Tx
   ) => AsyncIterable<readonly Readonly<Record<string, unknown>>[]>;
+  /**
+   * Whether the site's own code serves `/` (`siteHomePage: "code"`), so a
+   * root a page still holds from before is served by nothing and keeps
+   * nothing from being deleted.
+   */
+  readonly homeInCode?: boolean;
 }
 
 /** The slice of the in-transaction write the hook reads. */
@@ -114,7 +120,7 @@ async function holdPageClaims(
     // transaction, whichever way it was made: the admin, REST, the Direct
     // API or a batch. Another page is chosen first, which gives the root up.
     const root = await rootLocalesHeld(deps.claims, write.transaction, holder);
-    if (root.length > 0) {
+    if (root.length > 0 && deps.homeInCode !== true) {
       throw NextlyError.conflict({
         reason: "state",
         message: HOME_PAGE_DELETE_REFUSAL,
@@ -124,8 +130,17 @@ async function holdPageClaims(
     await releaseClaims(deps.claims, write.transaction, holder);
     return;
   }
-  const wanted = savedClaims(write.data, deps);
-  if (wanted === null) return;
+  const saved = savedClaims(write.data, deps);
+  if (saved === null) return;
+  // The home page keeps the root, and takes it in a language the site has
+  // added since it was chosen, as the start-up pass gives it to a published
+  // home page: so a home page unpublished when the language was added holds
+  // that language's root once it is saved again.
+  const wanted = withRoot(
+    saved,
+    await rootLocalesHeld(deps.claims, write.transaction, holder),
+    deps.locales()
+  );
   const describe = describeFor(deps, write.transaction);
   // Until the start-up pass has claimed every existing page, a list's later
   // pages could be taken over a page published among them that holds no

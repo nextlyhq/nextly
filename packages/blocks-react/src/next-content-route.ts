@@ -167,9 +167,7 @@ function homeReadOptions(
     ...(route.status === undefined ? {} : { status: route.status }),
     // The posture's own depth, as each factory defaults it.
     depth: route.depth ?? (isPublic ? 0 : 1),
-    ...(route.tags === undefined ? {} : { tags: route.tags }),
-    ...(route.revalidate === undefined ? {} : { revalidate: route.revalidate }),
-    ...(route.cacheScope === undefined ? {} : { cacheScope: route.cacheScope }),
+    ...homeCacheOptions(route),
   };
   return isPublic
     ? {
@@ -178,6 +176,20 @@ function homeReadOptions(
         trustedCollections: route.trustedCollections ?? route.collections,
       }
     : read;
+}
+
+/** How the home page's read is cached: as the pages route caches a page. */
+function homeCacheOptions(
+  route: ContentRouteConfig<ReactElement>
+): Pick<
+  ContentRouteConfig<ReactElement>,
+  "tags" | "revalidate" | "cacheScope"
+> {
+  return {
+    ...(route.tags === undefined ? {} : { tags: route.tags }),
+    ...(route.revalidate === undefined ? {} : { revalidate: route.revalidate }),
+    ...(route.cacheScope === undefined ? {} : { cacheScope: route.cacheScope }),
+  };
 }
 
 export function buildContentRoute(

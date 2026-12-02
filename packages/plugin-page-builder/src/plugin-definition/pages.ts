@@ -167,6 +167,7 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
     // them, on the save's own transaction: a save holding the pool's
     // last connection never waits for a second one.
     publishedPages: tx => publishedPagesInTransaction(readPagesOn, tx),
+    homeInCode: def.siteHomePage === "code",
   });
   // The pages `ids` as stored, each matched by its id exactly (a database
   // may compare loosely): their own columns, no relationship expanded,

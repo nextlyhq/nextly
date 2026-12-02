@@ -36,6 +36,12 @@ export interface HomePageRead {
   readonly page: HomePageSummary | null;
   readonly mode: HomePageMode;
   /**
+   * The collection the homepage is chosen from, the plugin's own Pages as
+   * the host named it: a surface listing other collections' entries offers
+   * the choice on this one's alone.
+   */
+  readonly pages: string;
+  /**
    * The page asked about (`?candidate=<id>`), for a surface asking whether
    * one page may be set as the homepage; null where it is not found.
    */

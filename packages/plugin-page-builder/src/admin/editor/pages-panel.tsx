@@ -526,18 +526,21 @@ interface HomeFacts {
   readonly title: string | null;
   /** Whether an author may set the homepage here. */
   readonly settable: boolean;
+  /** The collection the homepage is chosen from, once read. */
+  readonly pages: string | null;
 }
 
 /** The panel's reading of the homepage read: nothing until it answers. */
 function homeFacts(home: HomePageState): HomeFacts {
   if (home.state !== "ready") {
-    return { page: null, title: null, settable: false };
+    return { page: null, title: null, settable: false, pages: null };
   }
   const page = home.page;
   return {
     page: page === null ? null : { collection: page.collection, id: page.id },
     title: page === null ? null : page.title.trim() || "Untitled",
     settable: home.mode === "pages",
+    pages: home.pages,
   };
 }
 
@@ -724,7 +727,9 @@ function PageList({
                 unsavedWork={unsavedWork}
                 liveStatus={liveStatus}
                 home={isHome(page, home)}
-                homeSettable={home.settable}
+                // The homepage is chosen among the Pages collection's own
+                // pages: another collection's entry listed here is not one.
+                homeSettable={home.settable && page.collection === home.pages}
                 actions={actions}
               />
             ))}

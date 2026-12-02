@@ -32,6 +32,7 @@ import {
 import { ACTION_HOLDS_IDS_PARAM } from "nextly/config";
 import { z } from "nextly/zod";
 
+import { findAsCaller } from "../entry-reads";
 import { MANAGE_SITE_PERMISSION } from "../site-settings";
 
 import {
@@ -106,19 +107,24 @@ async function requirePagePublisher(
   });
 }
 
-/** The page `id` as the admin shows it, or null when it is gone. */
+/**
+ * The page `id` as the admin shows it, or null where it is gone or this
+ * caller's own reads may not see it: read as the caller, so core's row
+ * filters, field rules and read hooks decide what is named, as they do on
+ * the Pages API.
+ */
 async function summaryOf(
   ctx: RouteContext,
   pages: string,
   id: string
 ): Promise<HomePageSummary | null> {
-  const found = await ctx.services.ownCollections.listEntries(pages, {
+  const found = await findAsCaller(ctx, {
+    collection: pages,
     where: { id: { equals: id } },
-    pagination: { limit: 1 },
     select: { id: true, title: true, slug: true, status: true },
-    depth: 0,
+    limit: 1,
   });
-  const row = (found.data as Readonly<Record<string, unknown>>[]).find(
+  const row = (found.items as Readonly<Record<string, unknown>>[]).find(
     entry => String(entry.id) === id
   );
   return row === undefined
@@ -236,6 +242,7 @@ export function homePageRoutes(setup: HomePageRouteSetup): [
         return respondDoc<HomePageRead>({
           page,
           mode: setup.mode,
+          pages: deps.pages,
           ...(candidate === undefined ? {} : { candidate }),
         });
       },
@@ -250,8 +257,8 @@ export function homePageRoutes(setup: HomePageRouteSetup): [
         // never says whether a page exists to someone who may not choose.
         await requirePagePublisher(ctx, deps.pages);
         const { page } = await readBody(req);
-        // The one path that sets the homepage, which refuses a site whose
-        // `/` is served by its code.
+        // The one path that sets the homepage, which refuses to set one on a
+        // site whose `/` is served by its code (clearing it is allowed).
         const change = await homePageService(() => deps, setup.mode).choose(
           page
         );

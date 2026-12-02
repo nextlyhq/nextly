@@ -69,6 +69,7 @@ const { HomepageSetting } = await import("./settings-homepage");
 const home = (id: string, title: string) => ({
   state: "ready",
   mode: "pages",
+  pages: "pages",
   page: { collection: "pages", id, title, slug: id, status: "published" },
 });
 

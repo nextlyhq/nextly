@@ -53,7 +53,7 @@ export function HomepageSetting(): JSX.Element | null {
     toast.error(error.message || "Couldn't set the homepage.")
   );
   const choices = usePublishedPages(
-    home.state === "ready" ? home.page?.collection : undefined
+    home.state === "ready" ? home.pages : undefined
   );
   if (home.state === "loading") return null;
   if (home.state === "failed") {
@@ -123,15 +123,17 @@ export function HomepageSetting(): JSX.Element | null {
 }
 
 /**
- * The site's published pages, read once: every page of the pages search,
- * each continued from where the last ended (`meta.nextBefore`), the plugin's
- * own Pages first, kept to the Pages collection and to pages published now,
- * the only ones that can be the homepage. The choices grow as each page of
- * the search arrives, so a large site's first pages are offered at once.
+ * The site's published pages, read once the homepage read names the Pages
+ * collection (`pages`): every page of the pages search, each continued from
+ * where the last ended (`meta.nextBefore`), kept to that collection and to
+ * pages published now, the only ones that can be the homepage. The choices
+ * grow as each page of the search arrives, so a large site's first pages
+ * are offered at once.
  */
 function usePublishedPages(pages: string | undefined): readonly Choice[] {
   const [choices, setChoices] = useState<readonly Choice[]>([]);
   useEffect(() => {
+    if (pages === undefined) return;
     const controller = new AbortController();
     setChoices([]);
     void readEveryPublishedPage(pages, controller.signal, found =>
@@ -144,16 +146,14 @@ function usePublishedPages(pages: string | undefined): readonly Choice[] {
 
 /**
  * Read every page of the pages search, handing `found` the published pages
- * of the Pages collection on each: the homepage's collection where one is
- * set, else the first one the search lists, which is the plugin's own.
- * Stops where the search ends, where an answer is not one, or once aborted.
+ * of the Pages collection `pages` on each. Stops where the search ends,
+ * where an answer is not one, or once aborted.
  */
 async function readEveryPublishedPage(
-  pages: string | undefined,
+  pages: string,
   signal: AbortSignal,
   found: (choices: readonly Choice[]) => void
 ): Promise<void> {
-  let collection = pages;
   let before: string | undefined;
   do {
     const body = await readPluginRoute<PagesSearchResponse>({
@@ -168,11 +168,10 @@ async function readEveryPublishedPage(
     });
     if (signal.aborted || !Array.isArray(body?.items)) return;
     const items: readonly PageItem[] = body.items;
-    collection ??= items[0]?.collection;
     found(
       items
         .filter(
-          item => item.collection === collection && item.status === "published"
+          item => item.collection === pages && item.status === "published"
         )
         .map(item => ({ id: item.id, title: item.title }))
     );

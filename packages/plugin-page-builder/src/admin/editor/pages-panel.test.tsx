@@ -109,7 +109,12 @@ vi.mock("../pages-client", () => ({
 }));
 
 /** The site's homepage as the panel reads it, and its set. */
-let homeRead: unknown = { state: "ready", page: null, mode: "pages" };
+let homeRead: unknown = {
+  state: "ready",
+  page: null,
+  mode: "pages",
+  pages: "pages",
+};
 const setHomePage = vi.fn<(id: string | null) => Promise<unknown>>();
 vi.mock("../home-page-client", () => ({
   useHomePage: () => homeRead,
@@ -252,7 +257,7 @@ const address = (id: string, collection = "pages") =>
   `/admin/collections/${collection}/${id}/builder?field=content`;
 
 beforeEach(() => {
-  homeRead = { state: "ready", page: null, mode: "pages" };
+  homeRead = { state: "ready", page: null, mode: "pages", pages: "pages" };
   setHomePage.mockReset();
   toastSuccess.mockReset();
   userId = "ada";
@@ -891,6 +896,7 @@ describe("the homepage in the Pages panel", () => {
     homeRead = {
       state: "ready",
       mode: "pages",
+      pages: "pages",
       page: {
         collection: "pages",
         id,
@@ -986,6 +992,24 @@ describe("the homepage in the Pages panel", () => {
     expect(note?.textContent).toBe("Publish this page first");
     await userEvent.click(entry);
     expect(setHomePage).not.toHaveBeenCalled();
+  });
+
+  it("offers Set as homepage only on the Pages collection's pages, not another collection's entries", async () => {
+    await mount([
+      item("a", "About", { status: "published" }),
+      item("p", "Post", {
+        collection: "posts",
+        collectionLabel: "Posts",
+        status: "published",
+      }),
+    ]);
+    await userEvent.click(
+      screen.getByRole("button", { name: "More for Post" })
+    );
+    await screen.findByRole("menu");
+    expect(
+      screen.queryByRole("menuitem", { name: "Set as homepage…" })
+    ).toBeNull();
   });
 
   it("offers no homepage controls where the site's code serves /", async () => {

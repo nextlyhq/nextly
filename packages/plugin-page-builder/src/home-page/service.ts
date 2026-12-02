@@ -106,11 +106,7 @@ async function chooseHomePage(
       id === null ? null : { collection: deps.pages, id };
     if (next !== null) await requirePublishedPage(deps, tx, next);
     const current = await rootHolders(deps.claims, tx, roots);
-    for (const holder of current) {
-      if (next === null || !sameHolder(holder, next)) {
-        await giveUpRoot(deps, tx, holder);
-      }
-    }
+    await giveUpRootsBut(deps, tx, current, next);
     if (next !== null) await takeRoot(deps, tx, next, roots);
     const previous =
       current.find(holder => holder.collection === deps.pages)?.id ?? null;
@@ -137,6 +133,20 @@ async function requirePublishedPage(
     message: HOME_PAGE_NOT_PUBLISHED,
     logContext: { reason: "home-page-not-published", page: page.id },
   });
+}
+
+/** Each of `holders` but `keep` gives up the site's root. */
+async function giveUpRootsBut(
+  deps: HomePageDeps,
+  tx: Tx,
+  holders: readonly Holder[],
+  keep: Holder | null
+): Promise<void> {
+  for (const holder of holders) {
+    if (keep === null || !sameHolder(holder, keep)) {
+      await giveUpRoot(deps, tx, holder);
+    }
+  }
 }
 
 /**
@@ -209,7 +219,9 @@ export function homePageService(
   return {
     read: async () => (mode === "code" ? null : await homePageId(deps())),
     choose: async id => {
-      if (mode === "code") {
+      // Clearing is allowed whatever serves `/`: a site that chose a page
+      // before its code took `/` over can still give that page's root up.
+      if (mode === "code" && id !== null) {
         throw NextlyError.conflict({
           reason: "state",
           message: HOME_IN_CODE_REFUSAL,

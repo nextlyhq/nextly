@@ -33,8 +33,11 @@ export type HomePageState =
 
 /** Whether `body` is the read the contract promises, checked not trusted. */
 function isRead(body: unknown): body is HomePageRead {
-  const mode = (body as { mode?: unknown } | null | undefined)?.mode;
-  return mode === "pages" || mode === "code";
+  const read = body as { mode?: unknown; pages?: unknown } | null | undefined;
+  return (
+    (read?.mode === "pages" || read?.mode === "code") &&
+    typeof read.pages === "string"
+  );
 }
 
 /**
@@ -55,7 +58,12 @@ export function useHomePage(): HomePageState {
   if (read.error !== null || !isRead(read.data)) {
     return { state: "failed", retry: read.refetch };
   }
-  return { state: "ready", page: read.data.page ?? null, mode: read.data.mode };
+  return {
+    state: "ready",
+    page: read.data.page ?? null,
+    mode: read.data.mode,
+    pages: read.data.pages,
+  };
 }
 
 /**

@@ -340,13 +340,23 @@ function useEntryTableSelection(
   };
 }
 
-/** A plugin's holds on the rows shown, read once for all of them. */
+/**
+ * A plugin's holds on the rows shown, and on the rows selected on another
+ * page, read once for all of them: a selection kept across pages still
+ * holds Delete selected for a held row no longer on screen. While the
+ * selection is among the rows shown, the read is the shown rows' alone.
+ */
 function useShownRowHolds(
   collection: string,
-  entries: readonly EntryRow[]
+  entries: readonly EntryRow[],
+  selected: readonly string[]
 ): ReadonlyMap<string, EntryHolds> {
-  const shownIds = useMemo(() => entries.map(rowId), [entries]);
-  return useActionHolds(collection, shownIds);
+  const ids = useMemo(() => {
+    const shown = entries.map(rowId);
+    const onScreen = new Set(shown);
+    return [...shown, ...selected.filter(id => !onScreen.has(id))];
+  }, [entries, selected]);
+  return useActionHolds(collection, ids);
 }
 
 /**
@@ -548,7 +558,7 @@ export const EntryTable: ForwardRefExoticComponent<
   // -------------------------------------------------------------------------
 
   // Why a plugin holds a row's Delete now, read once for the rows shown.
-  const holds = useShownRowHolds(collection.slug, entries);
+  const holds = useShownRowHolds(collection.slug, entries, selected);
 
   const rowActions = useMemo(
     () =>

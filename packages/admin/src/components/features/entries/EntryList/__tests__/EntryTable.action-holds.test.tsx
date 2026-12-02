@@ -41,14 +41,16 @@ const things: CollectionForColumns = {
 
 const REASON = "Choose another one first.";
 
-function renderTable(onDelete = vi.fn()): void {
-  render(
+const FIRST_PAGE = [
+  { id: "t1", title: "First" },
+  { id: "t2", title: "Second" },
+];
+
+function table_(onDelete = vi.fn(), entries = FIRST_PAGE) {
+  return (
     <EntryTable
       collection={things}
-      entries={[
-        { id: "t1", title: "First" },
-        { id: "t2", title: "Second" },
-      ]}
+      entries={entries}
       pagination={{ page: 0, limit: 10, total: 2, totalPages: 1 }}
       onPageChange={vi.fn()}
       onLimitChange={vi.fn()}
@@ -60,6 +62,10 @@ function renderTable(onDelete = vi.fn()): void {
       onBulkDelete={vi.fn()}
     />
   );
+}
+
+function renderTable(onDelete = vi.fn()) {
+  return render(table_(onDelete));
 }
 
 const table = () =>
@@ -106,5 +112,29 @@ describe("EntryTable — a plugin's holds on Delete", () => {
       screen.getByRole("button", { name: /Delete selected/ })
     ).toBeDisabled();
     expect(screen.getByText(REASON)).toBeInTheDocument();
+  });
+
+  it("keeps Delete selected held for a held row selected on another page", async () => {
+    const view = renderTable();
+    const user = userEvent.setup();
+    await user.click(table().getAllByRole("checkbox")[1]);
+    // The next page: t1 stays selected, off screen, and is still asked about.
+    view.rerender(
+      table_(vi.fn(), [
+        { id: "t3", title: "Third" },
+        { id: "t4", title: "Fourth" },
+      ])
+    );
+    expect(asked.at(-1)).toEqual(["t3", "t4", "t1"]);
+    expect(
+      screen.getByRole("button", { name: /Delete selected/ })
+    ).toBeDisabled();
+  });
+
+  it("asks only about the rows shown while the selection is among them", async () => {
+    renderTable();
+    const user = userEvent.setup();
+    await user.click(table().getAllByRole("checkbox")[1]);
+    expect(asked.at(-1)).toEqual(["t1", "t2"]);
   });
 });

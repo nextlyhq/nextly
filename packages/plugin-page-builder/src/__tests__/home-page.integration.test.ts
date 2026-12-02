@@ -29,6 +29,7 @@ process.env.NEXTLY_SECRET =
   "test-secret-must-be-at-least-32-characters-long!!";
 
 import { createBlockResolver } from "@nextlyhq/blocks-react";
+import { definePlugin } from "@nextlyhq/plugin-sdk";
 import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
 import { createPublicContentPage } from "@nextlyhq/blocks-react/next";
 import {
@@ -55,6 +56,7 @@ import { storedKey } from "../address-claims/claim-store";
 import { ADDRESS_CLAIMS_SLUG } from "../collections/address-claims";
 import { LAYOUTS_SLUG } from "../collections/layouts";
 import {
+  HOME_PAGE_CANDIDATE_PARAM,
   HOME_PAGE_HOLDS_PATH,
   HOME_PAGE_ROUTE_PATH,
 } from "../home-page/contract";
@@ -182,11 +184,12 @@ async function personWith(
 async function homeRoute(
   cookie: string,
   method: "GET" | "POST",
-  body?: unknown
+  body?: unknown,
+  query = ""
 ): Promise<{ status: number; body: Record<string, unknown> }> {
   const handlers = createDynamicHandlers();
   const sub = HOME_PAGE_ROUTE_PATH.split("/").filter(part => part !== "");
-  const url = `${ORIGIN}/api/plugins/${PAGE_BUILDER_PLUGIN_NAME}/${sub.join("/")}`;
+  const url = `${ORIGIN}/api/plugins/${PAGE_BUILDER_PLUGIN_NAME}/${sub.join("/")}${query}`;
   const response = await handlers[method](
     new Request(url, {
       method,
@@ -216,6 +219,30 @@ async function homeRoute(
 }
 
 /** What may choose the home page: the site's settings, and publishing pages. */
+/** The title a read hook hides from every read but the system's own. */
+const SECRET_TITLE = "Secret draft title";
+
+/**
+ * A plugin whose read hook hides a page's title from the reads it runs on,
+ * as a site's field rule or tenant scoping would: a read that waives the
+ * hooks (the system's) still sees it.
+ */
+const redactingReads = definePlugin({
+  name: "@t/redacting-reads",
+  version: "1.0.0",
+  nextly: ">=0.0.0",
+  init(ctx) {
+    ctx.hooks.on("afterRead", "pages", hook => {
+      const data = (hook as { data?: unknown }).data;
+      const rows = Array.isArray(data) ? data : data == null ? [] : [data];
+      for (const row of rows as Record<string, unknown>[]) {
+        if (row.title === SECRET_TITLE) row.title = "Hidden";
+      }
+      return data;
+    });
+  },
+});
+
 const MAY_CHOOSE = [
   "manage-page-builder-site",
   "read-pages",
@@ -381,7 +408,7 @@ describe.each(getConfiguredTestDialects())(
       }, true);
       t = await createTestNextly({
         dialect,
-        plugins: [pageBuilder()],
+        plugins: [pageBuilder(), redactingReads],
         seedPublic: true,
       });
       headerId = await component("home-header", "Site header text");
@@ -578,6 +605,38 @@ describe.each(getConfiguredTestDialects())(
       expect(await rootClaims()).toEqual([`en ${homeId}`]);
     });
 
+    it("names a page to a reader only as the reader's own reads may see it", async () => {
+      const secret = idOf(
+        await t.nextly.create({
+          collection: "pages",
+          data: {
+            title: SECRET_TITLE,
+            slug: "secret-draft",
+            content: { formatVersion: 1, kind: "page", nodes: [] },
+            status: "draft",
+          },
+          overrideAccess: true,
+        })
+      );
+      const reader = await personWith(t, "home-reader", ["read-pages"]);
+      const asked = await homeRoute(
+        reader,
+        "GET",
+        undefined,
+        `?${HOME_PAGE_CANDIDATE_PARAM}=${encodeURIComponent(secret)}`
+      );
+      expect(asked.status).toBe(200);
+      // The reader's own read hides the title; the route names the page as
+      // that read does, never as the system sees it.
+      expect(JSON.stringify(asked.body)).not.toContain(SECRET_TITLE);
+      expect(asked.body).toMatchObject({ candidate: { title: "Hidden" } });
+      await t.nextly.delete({
+        collection: "pages",
+        id: secret,
+        overrideAccess: true,
+      });
+    });
+
     it("refuses a page that is not published, saying to publish it first", async () => {
       const draft = idOf(
         await t.nextly.create({
@@ -678,6 +737,55 @@ describe.each(getConfiguredTestDialects())(
       expect(refused.status).toBe(409);
       expect(JSON.stringify(refused.body)).toContain(HOME_IN_CODE_REFUSAL);
     });
+
+    it("lets a page that was the homepage before the code took / over be cleared and deleted", async () => {
+      const cookie = await personWith(t, "code-clearer", MAY_CHOOSE);
+      const former = idOf(
+        await t.nextly.create({
+          collection: "pages",
+          data: {
+            title: "Former home",
+            slug: "former-home",
+            content: { formatVersion: 1, kind: "page", nodes: [] },
+            status: "published",
+          },
+          overrideAccess: true,
+        })
+      );
+      // The root it held while the site chose its homepage among its pages.
+      const root = servedAddress("en", "/");
+      if (root === null) throw new Error("/ names no address");
+      const claim = {
+        collection: ADDRESS_CLAIMS_SLUG,
+        data: {
+          claimKey: storedKey(claimKey("address", root)),
+          kind: "address",
+          locale: "en",
+          path: "/",
+          holderCollection: "pages",
+          holderId: former,
+        },
+        overrideAccess: true,
+      } as never;
+      await t.nextly.create(claim);
+      // Clearing is allowed: the choice is given up, and nothing is set.
+      const cleared = await homeRoute(cookie, "POST", { page: null });
+      expect(cleared.status).toBe(200);
+      // And a root left behind holds nothing back: `/` is the code's.
+      await t.nextly.create(claim);
+      await t.nextly.delete({
+        collection: "pages",
+        id: former,
+        overrideAccess: true,
+      });
+      const left = await t.nextly.find({
+        collection: ADDRESS_CLAIMS_SLUG,
+        where: { holderId: { equals: former } },
+        overrideAccess: true,
+        depth: 0,
+      });
+      expect(left.items).toEqual([]);
+    });
   }
 );
 
@@ -775,6 +883,35 @@ describe.each(getConfiguredTestDialects())(
       const content = pageBuilderContent({ nextly: t.nextly as never });
       expect(await content.entryPath("pages", homeId, "en")).toBe("/");
       expect(await content.entryPath("pages", homeId, "de")).toBe("/");
+    });
+
+    it("takes the root in a language it lacks when the homepage is saved", async () => {
+      // As a homepage unpublished when a language was added stands: its
+      // root held in English alone.
+      const roots = await t.nextly.find({
+        collection: ADDRESS_CLAIMS_SLUG,
+        where: { holderId: { equals: homeId } },
+        overrideAccess: true,
+        depth: 0,
+        limit: 50,
+      });
+      const german = (roots.items as Record<string, unknown>[]).find(
+        row => row.kind === "address" && row.path === "/" && row.locale === "de"
+      );
+      expect(german).toBeDefined();
+      await t.nextly.delete({
+        collection: ADDRESS_CLAIMS_SLUG,
+        id: String(german?.id),
+        overrideAccess: true,
+      });
+      await t.nextly.update({
+        collection: "pages",
+        id: homeId,
+        data: { title: "Home", status: "published", _overwrite: true },
+        locale: "en",
+        overrideAccess: true,
+      } as never);
+      expect(await render("de", [])).toContain("Welcome text");
     });
 
     it("gives up the old homepage's root in a language the site no longer serves", async () => {
