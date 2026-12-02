@@ -58,15 +58,17 @@ still overdue is told on the next run of the site's jobs.
 
 The alert is fixed by the change that sorts the release, for everyone at once:
 
-| Alert                   | Fixed when the release is                                 |
-| ----------------------- | --------------------------------------------------------- |
-| Release stopped         | scheduled again, cancelled or run                         |
-| Release missed its time | run, rescheduled so it is no longer overdue, or cancelled |
+| Alert                   | Fixed when the release is                                          |
+| ----------------------- | ------------------------------------------------------------------ |
+| Release stopped         | scheduled again, cancelled or run                                  |
+| Release missed its time | run, rescheduled so it is no longer overdue, cancelled, or stopped |
 
 A release that runs late tells everyone who hadn't yet been told that it missed its time, with a
 "ran late" email; since it has run, that alert is fixed straight away and doesn't stay in Alerts.
 Whether a release stopped or is overdue is decided by the same rule as the Releases page's and the
-dashboard's Needs attention, so an alert and Needs attention never disagree.
+dashboard's Needs attention, so an alert and Needs attention agree. One exception: a release moved back
+to the exact time it already missed is listed in Needs attention again, but its fixed "missed its time"
+alert doesn't reopen. A release that misses any other time gets a new alert as usual.
 
 ### Done
 
