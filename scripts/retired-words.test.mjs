@@ -348,6 +348,56 @@ describe("the retired words", () => {
     ).toEqual([]);
   });
 
+  // The Design panel's newer controls draw their words from editor-words.ts
+  // and from text of their own. The scan itself is run over a copy of the
+  // places it reads, a retired word planted at each of their paths, so a
+  // change to what the scan reads cannot drop one of them unnoticed.
+  it("reads the Design panel's newer controls", () => {
+    const DESIGN_FILES = [
+      "packages/builder/src/panels/design/paste-colours.tsx",
+      "packages/builder/src/panels/design/colour-selection-bar.tsx",
+      "packages/builder/src/panels/design/colour-move-items.tsx",
+      "packages/builder/src/panels/design/variables-transfer.tsx",
+      "packages/builder/src/panels/design/variables-transfer-colours.tsx",
+      "packages/builder/src/panels/design/block-looks-group.tsx",
+      "packages/builder/src/panels/design/block-style-start-from.tsx",
+      "packages/builder/src/panels/design/starter-values.tsx",
+      "packages/builder/src/styles/block-style-actions.ts",
+      "packages/builder/src/inspector/look-inspector.tsx",
+      "packages/builder/src/specimen/style-sample.tsx",
+      "packages/builder/src/specimen/sample-frame.tsx",
+      "packages/builder/src/style-guide/style-guide-view.tsx",
+      "packages/builder/src/style-guide/style-guide-body.tsx",
+      "packages/builder/src/style-guide/style-guide-button.tsx",
+    ];
+    const root = mkdtempSync(join(tmpdir(), "retired-words-"));
+    try {
+      // Every place the scan reads, so it reads this copy as it reads the
+      // repository: a folder, or a file of no text.
+      for (const place of SCANNED) {
+        if (/\.[cm]?[jt]sx?$/.test(place)) {
+          mkdirSync(join(root, dirname(place)), { recursive: true });
+          writeFileSync(join(root, place), "");
+        } else {
+          mkdirSync(join(root, place), { recursive: true });
+        }
+      }
+      for (const file of DESIGN_FILES) {
+        mkdirSync(join(root, dirname(file)), { recursive: true });
+        writeFileSync(
+          join(root, file),
+          'export const shown = { label: "Insert a block" };\n'
+        );
+      }
+      const found = new Set(
+        findRetired(root, RETIRED_WORDS).map(finding => finding.file)
+      );
+      expect(DESIGN_FILES.filter(file => !found.has(file))).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("are said nowhere but the places allowed and the texts still to rename", () => {
     expect(unlisted(findings, PENDING, ALLOWED)).toEqual([]);
   });

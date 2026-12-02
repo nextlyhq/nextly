@@ -13,7 +13,7 @@
  *
  * @module @nextlyhq/plugin-page-builder/admin/editor/site-text-styles-tab
  */
-import type { BreakpointSet } from "@nextlyhq/blocks-engine";
+import type { BlockDocument, BreakpointSet } from "@nextlyhq/blocks-engine";
 import {
   TextStylesSection,
   type PageClassBlocks,
@@ -34,6 +34,8 @@ export function TextStylesTab({
   classes,
   breakpoints,
   pageBlocks,
+  pageDocument,
+  onSelectBlock,
 }: {
   classes: ClassSurface;
   /** The site's devices, which a text style's size is set for. */
@@ -43,6 +45,12 @@ export function TextStylesTab({
    * so a text style one of them wears is not removed from under it.
    */
   pageBlocks: PageClassBlocks;
+  /**
+   * The open page and the selection of one of its blocks, so a text style's
+   * editor lists the blocks wearing it ("Show blocks that use it").
+   */
+  pageDocument?: BlockDocument;
+  onSelectBlock?: (nodeId: string) => void;
 }): JSX.Element | null {
   const studio = useVariablesStudio();
   const mayChange = useCan("update-site-style");
@@ -74,6 +82,8 @@ export function TextStylesTab({
       onSettle={studio.onSettle}
       folds={folds}
       searching={search.trim() !== ""}
+      pageDocument={pageDocument}
+      onSelectBlock={onSelectBlock}
     />
   );
 }

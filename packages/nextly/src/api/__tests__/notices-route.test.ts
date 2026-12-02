@@ -14,13 +14,17 @@ const { requireAuthentication, service } = vi.hoisted(() => ({
   requireAuthentication: vi.fn(),
   service: {
     find: vi.fn(async () => ({ rows: [], total: 0, page: 1, limit: 20 })),
-    // Three unread in all, one of them in Alerts: distinct numbers, so a
-    // count answering one tab's number for the other is caught.
-    count: vi.fn(async (query: { tab?: string }) =>
-      query.tab === "alerts" ? 1 : 3
-    ),
+    // Distinct numbers, so an answer that swaps two fields is caught.
+    counts: vi.fn(async () => ({
+      total: 3,
+      forYou: 2,
+      alerts: 4,
+      critical: 1,
+    })),
     markRead: vi.fn(async () => 2),
     markUnread: vi.fn(async () => 1),
+    markDone: vi.fn(async () => 5),
+    markUndone: vi.fn(async () => 6),
   },
 }));
 
@@ -33,8 +37,14 @@ vi.mock("../../auth/middleware/to-nextly-error", () => ({
 }));
 vi.mock("../../di", () => ({ container: { get: () => service } }));
 
-const { getNotices, getNoticeCount, markNoticesRead, markNoticesUnread } =
-  await import("../notices");
+const {
+  getNotices,
+  getNoticeCount,
+  markNoticesDone,
+  markNoticesRead,
+  markNoticesUndone,
+  markNoticesUnread,
+} = await import("../notices");
 
 const session = { userId: "alice", authMethod: "session" };
 
@@ -66,14 +76,59 @@ describe("/api/notices", () => {
     expect(res.headers.get("Cache-Control")).toBe("private, no-store");
   });
 
-  it("counts the signed-in person's unread notices, in all and in Alerts, in one answer", async () => {
-    const res = await getNoticeCount(get("/count?unread=true&userId=bob"));
-    expect(await res.json()).toEqual({ total: 3, alerts: 1 });
-    expect(service.count.mock.calls).toEqual([
-      [{ userId: "alice", unread: true }],
-      [{ userId: "alice", unread: true, tab: "alerts" }],
-    ]);
+  it("counts the signed-in person's Inbox in one answer, whatever the query names", async () => {
+    const res = await getNoticeCount(get("/count?userId=bob"));
+    expect(await res.json()).toEqual({
+      total: 3,
+      forYou: 2,
+      alerts: 4,
+      critical: 1,
+    });
+    expect(service.counts.mock.calls).toEqual([["alice"]]);
     expect(res.headers.get("Cache-Control")).toBe("private, no-store");
+  });
+
+  it("lists open alerts and Done items for the signed-in person only", async () => {
+    await getNotices(get("?tab=alerts&open=true&userId=bob"));
+    expect(service.find).toHaveBeenLastCalledWith(
+      expect.objectContaining({ userId: "alice", tab: "alerts", open: true })
+    );
+    await getNotices(get("?done=true&userId=bob"));
+    expect(service.find).toHaveBeenLastCalledWith(
+      expect.objectContaining({ userId: "alice", done: true })
+    );
+  });
+
+  it.each([
+    ["open that is not true or false", "?open=1"],
+    ["done that is not true or false", "?done=yes"],
+  ])("refuses %s", async (_, query) => {
+    expect((await getNotices(get(query))).status).toBe(400);
+    expect(service.find).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["done", () => markNoticesDone, () => service.markDone, 5],
+    ["undone", () => markNoticesUndone, () => service.markUndone, 6],
+  ] as const)(
+    "marks items %s for the signed-in person only",
+    async (path, route, mark, marked) => {
+      const res = await route()(post({ ids: ["n1"] }, path));
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ marked });
+      expect(mark()).toHaveBeenCalledWith({ userId: "alice", ids: ["n1"] });
+    }
+  );
+
+  it.each([
+    ["a body naming another person", { ids: ["n1"], userId: "bob" }],
+    ["every item at once", { all: true }],
+    ["no ids", {}],
+  ])("refuses marking done or undone with %s", async (_, body) => {
+    expect((await markNoticesDone(post(body, "done"))).status).toBe(400);
+    expect((await markNoticesUndone(post(body, "undone"))).status).toBe(400);
+    expect(service.markDone).not.toHaveBeenCalled();
+    expect(service.markUndone).not.toHaveBeenCalled();
   });
 
   it("marks read only for the signed-in person", async () => {
@@ -115,6 +170,8 @@ describe("/api/notices", () => {
       userId: "alice",
       tab: "alerts",
       unread: undefined,
+      open: undefined,
+      done: undefined,
       page: undefined,
       limit: undefined,
     });
@@ -128,6 +185,24 @@ describe("/api/notices", () => {
       all: true,
       tab: "for-you",
     });
+  });
+
+  it("passes on the open view a mark-read was made from, by ids or for a whole tab", async () => {
+    await markNoticesRead(post({ ids: ["n1"], open: true }));
+    expect(service.markRead).toHaveBeenLastCalledWith({
+      userId: "alice",
+      ids: ["n1"],
+      open: true,
+    });
+    await markNoticesRead(post({ all: true, tab: "alerts", open: true }));
+    expect(service.markRead).toHaveBeenLastCalledWith({
+      userId: "alice",
+      all: true,
+      tab: "alerts",
+      open: true,
+    });
+    const refused = await markNoticesRead(post({ ids: ["n1"], open: "yes" }));
+    expect(refused.status).toBe(400);
   });
 
   it("marks items unread again, for the signed-in person only", async () => {
@@ -190,6 +265,8 @@ describe("/api/notices", () => {
       await markNoticesRead(post({ all: true })),
       await markNoticesRead(post({ all: true, tab: "alerts" })),
       await markNoticesUnread(post({ ids: ["n1"] }, "unread")),
+      await markNoticesDone(post({ ids: ["n1"] }, "done")),
+      await markNoticesUndone(post({ ids: ["n1"] }, "undone")),
     ]) {
       expect(res.status).toBe(403);
       expect(await res.json()).toMatchObject({
@@ -197,8 +274,10 @@ describe("/api/notices", () => {
       });
     }
     expect(service.find).not.toHaveBeenCalled();
-    expect(service.count).not.toHaveBeenCalled();
+    expect(service.counts).not.toHaveBeenCalled();
     expect(service.markRead).not.toHaveBeenCalled();
     expect(service.markUnread).not.toHaveBeenCalled();
+    expect(service.markDone).not.toHaveBeenCalled();
+    expect(service.markUndone).not.toHaveBeenCalled();
   });
 });

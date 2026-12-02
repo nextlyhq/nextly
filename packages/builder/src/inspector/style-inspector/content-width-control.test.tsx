@@ -409,13 +409,13 @@ describe("a typed width", () => {
 });
 
 describe("a site variable as the width", () => {
-  it("is chosen from the width field's own menu, a chevron at its end", () => {
+  it("is chosen from the width field's ◇, its saved widths", () => {
     const editor = mount([node("s", "core/section", { contained: true })], "s");
     fireEvent.click(
       screen.getByRole("button", { name: "Change for this section" })
     );
-    const menu = screen.getByRole("button", { name: "Variables for Width" });
-    expect(menu.querySelector(".lucide-chevron-down")).not.toBeNull();
+    const menu = screen.getByRole("button", { name: /^Saved widths: \d+$/ });
+    expect(menu.textContent).toMatch(/^\d+$/);
     expect(menu.querySelector(".lucide-diamond")).toBeNull();
     fireEvent.click(menu);
     fireEvent.click(screen.getByRole("option", { name: /1600px$/ }));

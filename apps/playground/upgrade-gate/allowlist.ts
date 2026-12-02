@@ -99,6 +99,20 @@ const CLI_CREDENTIALS_KEPT =
 const GROUP_TEXT_PER_LANGUAGE =
   "A translated collection's group keeps its text per language: the forms' settings group gains a nullable column in the translations table beside the value the entity's own table keeps. Adding a nullable column changes no row, and the gate's value check finds every value the install held still kept.";
 
+/**
+ * Why the Inbox's columns are added to the notices table: which tab a notice
+ * is in and whether it marks the Inbox button, when an alert was fixed, when a
+ * person filed a notice away, what similar notices are grouped by, and when a
+ * notice was last written. `nextly migrate` then fills the new columns of the
+ * rows an installation already holds, once.
+ */
+const INBOX_COLUMN_ADDED =
+  "The notices table gains the Inbox's columns: its tab, whether it is critical, when it was fixed, when it was filed away, its group and when it was last written. Each is nullable or has a default, so no row an installation holds is lost or rewritten by the column; migrate then fills the new columns of existing notices once.";
+
+/** Why the notices table's two Inbox indexes are created. */
+const INBOX_INDEX_ADDED =
+  "Two indexes on the notices table back reading one person's open alerts and one tab of their Inbox, newest first. Building an index changes no row; the table's existing indexes stay.";
+
 export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
   {
     operation: "add column dc_forms_locales.settings: jsonb null",
@@ -845,5 +859,136 @@ export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
       "add column audit_log.approval_decision: varchar(16) null collate utf8mb4_0900_ai_ci",
     dialects: ["mysql"],
     reason: ATTRIBUTION_COLUMN_ADDED,
+  },
+  {
+    operation:
+      "add column nextly_notices.critical: boolean not null default false",
+    dialects: ["postgresql"],
+    reason: INBOX_COLUMN_ADDED,
+  },
+  {
+    operation:
+      "add column nextly_notices.done_at: timestamp with time zone null",
+    dialects: ["postgresql"],
+    reason: INBOX_COLUMN_ADDED,
+  },
+  {
+    operation: "add column nextly_notices.group_key: text null",
+    dialects: ["postgresql", "sqlite"],
+    reason: INBOX_COLUMN_ADDED,
+  },
+  {
+    operation:
+      "add column nextly_notices.intent: text not null default 'activity'::text",
+    dialects: ["postgresql"],
+    reason: INBOX_COLUMN_ADDED,
+  },
+  {
+    operation:
+      "add column nextly_notices.resolved_at: timestamp with time zone null",
+    dialects: ["postgresql"],
+    reason: INBOX_COLUMN_ADDED,
+  },
+  {
+    operation:
+      "add column nextly_notices.updated_at: timestamp with time zone null",
+    dialects: ["postgresql"],
+    reason: INBOX_COLUMN_ADDED,
+  },
+  {
+    operation:
+      "create index nextly_notices.nextly_notices_open_idx: USING btree (user_id, intent, resolved_at)",
+    dialects: ["postgresql"],
+    reason: INBOX_INDEX_ADDED,
+  },
+  {
+    operation:
+      "create index nextly_notices.nextly_notices_tab_idx: USING btree (user_id, intent, done_at, updated_at, id)",
+    dialects: ["postgresql"],
+    reason: INBOX_INDEX_ADDED,
+  },
+  {
+    operation:
+      "add column nextly_notices.critical: tinyint(1) not null default 0",
+    dialects: ["mysql"],
+    reason: INBOX_COLUMN_ADDED,
+  },
+  {
+    operation: "add column nextly_notices.done_at: datetime(3) null",
+    dialects: ["mysql"],
+    reason: INBOX_COLUMN_ADDED,
+  },
+  {
+    operation:
+      "add column nextly_notices.group_key: varchar(191) null collate utf8mb4_0900_ai_ci",
+    dialects: ["mysql"],
+    reason: INBOX_COLUMN_ADDED,
+  },
+  {
+    operation:
+      "add column nextly_notices.intent: varchar(16) not null default activity collate utf8mb4_0900_ai_ci",
+    dialects: ["mysql"],
+    reason: INBOX_COLUMN_ADDED,
+  },
+  {
+    operation: "add column nextly_notices.resolved_at: datetime(3) null",
+    dialects: ["mysql"],
+    reason: INBOX_COLUMN_ADDED,
+  },
+  {
+    operation: "add column nextly_notices.updated_at: datetime(3) null",
+    dialects: ["mysql"],
+    reason: INBOX_COLUMN_ADDED,
+  },
+  {
+    operation:
+      "create index nextly_notices.nextly_notices_open_idx: btree (user_id, intent, resolved_at)",
+    dialects: ["mysql"],
+    reason: INBOX_INDEX_ADDED,
+  },
+  {
+    operation:
+      "create index nextly_notices.nextly_notices_tab_idx: btree (user_id, intent, done_at, updated_at, id)",
+    dialects: ["mysql"],
+    reason: INBOX_INDEX_ADDED,
+  },
+  {
+    operation:
+      "add column nextly_notices.critical: integer not null default false",
+    dialects: ["sqlite"],
+    reason: INBOX_COLUMN_ADDED,
+  },
+  {
+    operation: "add column nextly_notices.done_at: integer null",
+    dialects: ["sqlite"],
+    reason: INBOX_COLUMN_ADDED,
+  },
+  {
+    operation:
+      "add column nextly_notices.intent: text not null default 'activity'",
+    dialects: ["sqlite"],
+    reason: INBOX_COLUMN_ADDED,
+  },
+  {
+    operation: "add column nextly_notices.resolved_at: integer null",
+    dialects: ["sqlite"],
+    reason: INBOX_COLUMN_ADDED,
+  },
+  {
+    operation: "add column nextly_notices.updated_at: integer null",
+    dialects: ["sqlite"],
+    reason: INBOX_COLUMN_ADDED,
+  },
+  {
+    operation:
+      "create index nextly_notices.nextly_notices_open_idx: (user_id, intent, resolved_at)",
+    dialects: ["sqlite"],
+    reason: INBOX_INDEX_ADDED,
+  },
+  {
+    operation:
+      "create index nextly_notices.nextly_notices_tab_idx: (user_id, intent, done_at, updated_at, id)",
+    dialects: ["sqlite"],
+    reason: INBOX_INDEX_ADDED,
   },
 ];

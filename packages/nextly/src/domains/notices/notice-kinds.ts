@@ -7,6 +7,8 @@
  * ```ts
  * export const releaseStopped = defineNoticeKind({
  *   key: "releases.stopped",
+ *   intent: "operational",
+ *   label: "Release stopped",
  *   subjectType: "release",
  *   data: z.object({ title: z.string() }),
  *   render: (data, { subjectGone }) => ({
@@ -25,7 +27,10 @@
  *     exists gets none, and the kind is told so it can say "deleted";
  *   - **who may see it**: only the person it is addressed to, always, and a
  *     kind may narrow that further (a person who lost access to releases stops
- *     seeing release notices). It can never widen it.
+ *     seeing release notices). It can never widen it;
+ *   - **its tab**: its `intent`. `activity` (what a person did) is listed in
+ *     "For you"; `operational` (a site problem) is an alert, listed in
+ *     "Alerts" and open until it is fixed.
  *
  * The data a notice carries is TYPED by the kind: `record()` takes the kind
  * object, so a feature can only record the data its own kind declares.
@@ -50,13 +55,17 @@ export interface NoticeRenderContext {
    * says so in its own words.
    */
   subjectGone: boolean;
+  /**
+   * How many items the row stands for: 1 for an item alone, more for a
+   * kind's unread or open items of one group shown as one row, so the text
+   * can say "3 webhook deliveries failed". The row's snapshot is the newest.
+   * Absent, as in an email, which is about one item: 1.
+   *
+   * @experimental
+   */
+  grouped?: number;
 }
 
-/**
- * A kind of notice.
- *
- * @typeParam TData - The snapshot each notice of this kind stores.
- */
 /** One notice as its kind's `readable` is asked about it. */
 export interface NoticeToJudge<TData> {
   id: string;
@@ -65,13 +74,70 @@ export interface NoticeToJudge<TData> {
   data: TData;
 }
 
-export interface NoticeKind<TData = unknown> {
+/**
+ * What a kind is for, which decides its Inbox tab: `activity`, what a person
+ * did that involves the reader, is listed in "For you"; `operational`, what on
+ * the site needs fixing, is an alert, listed in "Alerts" and open until the
+ * area it came from says the problem is over. No other value exists: a kind
+ * that would advertise has no intent to declare.
+ *
+ * @experimental
+ */
+export type NoticeIntent = "activity" | "operational";
+
+/** Every intent, as the registration check reads them. @experimental */
+const NOTICE_INTENTS: readonly NoticeIntent[] = ["activity", "operational"];
+
+/**
+ * When a kind's email goes: at once (`immediate`, critical kinds only), an
+ * hour after the item if it is still unread (`ifUnread`), or in an `hourly` or
+ * `daily` summary.
+ *
+ * @experimental
+ */
+type NoticeEmailTiming = "immediate" | "ifUnread" | "hourly" | "daily";
+
+/**
+ * How a kind reaches people by default: in the app, by email, and when the
+ * email goes. Each person may change the first two for themselves.
+ *
+ * @experimental
+ */
+interface NoticeChannels {
+  inApp?: boolean;
+  email?: boolean;
+  emailTiming?: NoticeEmailTiming;
+}
+
+/**
+ * The permission a person must hold to receive a kind, spelled as stored
+ * (`read` on `releases`). An alert goes to every holder; an activity item only
+ * to the people its area names who hold it. Either way it narrows, never
+ * widens: a person who loses it stops seeing the kind's items, and sees them
+ * again if it comes back.
+ *
+ * @experimental
+ */
+export interface NoticeAudience {
+  action: string;
+  resource: string;
+}
+
+/** What every kind declares, whatever its intent. */
+interface NoticeKindFields<TData> {
   /**
    * Unique, and namespaced by the feature that owns it: `releases.stopped`,
    * `workflows.assigned`. Stored on every notice, so it is permanent once
    * notices of it exist.
    */
   key: string;
+  /**
+   * The kind's name where a person chooses what reaches them and filters
+   * their Inbox, such as "Assigned to you".
+   *
+   * @experimental
+   */
+  label: string;
   /** What a notice of this kind is about, such as `release`. */
   subjectType: string;
   /**
@@ -96,6 +162,34 @@ export interface NoticeKind<TData = unknown> {
    */
   visible?: (userId: string) => Promise<boolean>;
   /**
+   * The permission a person must hold to receive this kind and go on seeing
+   * it ({@link NoticeAudience}). Omitted, the kind reaches only the people its
+   * area names.
+   *
+   * @experimental
+   */
+  audience?: NoticeAudience;
+  /**
+   * How the kind reaches people by default. Omitted, in the app and by email,
+   * an hour after the item if it is still unread.
+   *
+   * It has no effect yet: declared now so every kind has its whole shape,
+   * and applied once each person's notification settings and the email's
+   * timing arrive. Until then every kind is recorded in the app and emailed
+   * as its own writer decides, whatever this says. No core kind sets it.
+   *
+   * @experimental
+   */
+  channels?: NoticeChannels;
+  /**
+   * How items of this kind collapse: a key from the snapshot, such as the
+   * webhook's address. A person's unread or open items with one key show as
+   * one row with their count. Omitted, or `null` for an item, it stands alone.
+   *
+   * @experimental
+   */
+  group?: (data: TData) => string | null;
+  /**
    * What of these notices this person may be told about now, for a kind whose subject is
    * something the person reads through access rules, such as a document: by id, the snapshot to
    * show them, which may withhold part of the stored one (a title a field rule hides from them,
@@ -119,6 +213,54 @@ export interface NoticeKind<TData = unknown> {
 }
 
 /**
+ * A kind that reports what a person did: listed in "For you", read when
+ * opened, and never open or fixed.
+ *
+ * @experimental
+ */
+export interface ActivityNoticeKind<TData = unknown>
+  extends NoticeKindFields<TData> {
+  intent: "activity";
+  /** Only alerts can be critical. */
+  critical?: false;
+  /** Only alerts are fixed. */
+  resolve?: never;
+}
+
+/**
+ * A kind that reports a site problem: an alert, open until fixed.
+ *
+ * @experimental
+ */
+export interface OperationalNoticeKind<TData = unknown>
+  extends NoticeKindFields<TData> {
+  intent: "operational";
+  /**
+   * Core kinds only: the Inbox button is marked while one of these is open,
+   * its email goes at once, and a person cannot turn off both its channels.
+   */
+  critical?: boolean;
+  /**
+   * Of these subjects with open alerts, the ones whose problem is over now,
+   * a subject that no longer exists included: asked when a person's open
+   * alerts are read, so an alert closes when its subject was fixed by a path
+   * that did not say so. When it cannot tell (its store is not reachable),
+   * it reports none, and the alerts stay open. Omitted, an alert closes when
+   * its area resolves it, or when its `link` finds the subject gone.
+   */
+  resolve?: (subjectIds: readonly string[]) => Promise<ReadonlySet<string>>;
+}
+
+/**
+ * A kind of notice.
+ *
+ * @typeParam TData - The snapshot each notice of this kind stores.
+ */
+export type NoticeKind<TData = unknown> =
+  | ActivityNoticeKind<TData>
+  | OperationalNoticeKind<TData>;
+
+/**
  * A kind's key: the owning feature, a dot, then the kind's own name, in
  * lowercase. The namespace is what keeps two features from claiming one key.
  */
@@ -133,9 +275,20 @@ export const NOTICE_REFERENCE_MAX = 191;
 /**
  * Declare a kind, with its data type inferred from its schema.
  *
- * An identity function that exists for the types: `record()` reads `TData`
- * off the object this returns.
+ * Returns the kind as given, for the types: `record()` reads `TData` off it,
+ * and `resolve()` takes only an alert's kind. What the types say is checked
+ * again here, for a declaration cast past them: the key's shape, an intent
+ * that exists, and `critical` and `resolve` on alerts alone.
  */
+export function defineNoticeKind<TData>(
+  kind: ActivityNoticeKind<TData>
+): ActivityNoticeKind<TData>;
+export function defineNoticeKind<TData>(
+  kind: OperationalNoticeKind<TData>
+): OperationalNoticeKind<TData>;
+export function defineNoticeKind<TData>(
+  kind: NoticeKind<TData>
+): NoticeKind<TData>;
 export function defineNoticeKind<TData>(
   kind: NoticeKind<TData>
 ): NoticeKind<TData> {
@@ -155,7 +308,42 @@ export function defineNoticeKind<TData>(
       },
     });
   }
+  const problem = declarationProblem(kind);
+  if (problem !== null) {
+    throw NextlyError.internal({
+      logContext: {
+        detail: `Notice kind "${kind.key}": ${problem}`,
+        reason: "invalid-notice-kind",
+        key: kind.key,
+      },
+    });
+  }
   return kind;
+}
+
+/**
+ * What is wrong with a kind's declaration beyond its key, or `null`. Read off
+ * the value rather than the type, since a value can be cast past the type.
+ */
+function declarationProblem<TData>(kind: NoticeKind<TData>): string | null {
+  const intent: unknown = kind.intent;
+  if (!NOTICE_INTENTS.some(each => each === intent)) {
+    return `its intent must be one of ${NOTICE_INTENTS.join(", ")}.`;
+  }
+  if (typeof kind.label !== "string" || kind.label.trim() === "") {
+    return "it must have a label, the name people choose it by.";
+  }
+  const critical: unknown = kind.critical;
+  if (critical !== undefined && typeof critical !== "boolean") {
+    return "critical must be true or false.";
+  }
+  if (intent !== "operational") {
+    if (critical === true) return "only an alert can be critical.";
+    if ((kind as { resolve?: unknown }).resolve !== undefined) {
+      return "only an alert is fixed, so only an operational kind has resolve.";
+    }
+  }
+  return null;
 }
 
 const kinds = new Map<string, NoticeKind<unknown>>();

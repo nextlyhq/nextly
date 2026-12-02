@@ -18,8 +18,10 @@ import { describe, expect, it } from "vitest";
 import { foldedLeaf, variablesFor } from "./style-colour";
 import {
   lengthInPx,
+  suitsField,
   tokenForTypedName,
   variableValueText,
+  variableValueTitle,
   variableSample,
 } from "./style-variables";
 
@@ -174,18 +176,9 @@ describe("what a field's list offers: its own family", () => {
     expect(names(RADIUS).every(name => name.startsWith("radius."))).toBe(true);
   });
 
-  it("offers any other length every length", () => {
-    expect(names(WIDTH)).toEqual(
-      expect.arrayContaining([
-        "content.width",
-        "space.4",
-        "font-size.display",
-        "line-height.display",
-        "space.sm",
-        "spacing.large",
-        "radius.card",
-      ])
-    );
+  it("offers a width the content widths alone, and a height nothing", () => {
+    expect(names(WIDTH)).toEqual(["content.width"]);
+    expect(names(shapeOf("height") as unknown as StyleLeaf)).toEqual([]);
   });
 
   it("offers a field nothing where the site has none of its kinds", () => {
@@ -198,6 +191,7 @@ describe("a variable's sample", () => {
   const sample = (name: string) => {
     const found = [
       ...variablesFor(FONT_SIZE, TOKENS),
+      ...variablesFor(PADDING_START, TOKENS),
       ...variablesFor(WIDTH, TOKENS),
       ...variablesFor(BOX_SHADOW, TOKENS),
     ].find(token => token.name === name);
@@ -286,7 +280,7 @@ describe("a fluid variable", () => {
     ],
   };
   const fluid = () => {
-    const found = variablesFor(WIDTH, FLUID).find(
+    const found = variablesFor(PADDING_START, FLUID).find(
       token => token.name === "space.gutter-fluid"
     );
     if (found === undefined) throw new Error("not offered");
@@ -297,9 +291,9 @@ describe("a fluid variable", () => {
     expect(variableSample(fluid())).toEqual({ kind: "fluid" });
   });
 
-  it("reads 'Fluid' in a list, where its whole value would not fit", () => {
-    expect(variableValueText(fluid())).toBe("Fluid");
-    const [one] = variablesFor(WIDTH, TOKENS).filter(
+  it("reads by its two ends in a list, where its whole value would not fit", () => {
+    expect(variableValueText(fluid())).toBe("16 → 48 px");
+    const [one] = variablesFor(PADDING_START, TOKENS).filter(
       token => token.name === "space.sm"
     );
     expect(one === undefined ? "" : variableValueText(one)).toBe("8px");
@@ -370,7 +364,7 @@ describe("a folded field judges each variable by the form it fits", () => {
   });
 });
 
-describe("what reads as Fluid", () => {
+describe("what reads as a fluid range", () => {
   const SET: SiteTokenSet = {
     tokens: [
       {
@@ -397,11 +391,13 @@ describe("what reads as Fluid", () => {
   };
 
   it("is a length that changes with the viewport", () => {
-    expect(variableValueText(find(WIDTH, "space.gutter-fluid"))).toBe("Fluid");
+    expect(variableValueText(find(PADDING_START, "space.gutter-fluid"))).toBe(
+      "16 → 48 px"
+    );
   });
 
   it("is not a fixed length through calc(), which reads as itself", () => {
-    const sum = find(WIDTH, "space.sum");
+    const sum = find(PADDING_START, "space.sum");
     expect(variableValueText(sum)).toBe("calc(1rem + 2px)");
     expect(variableSample(sum)).toEqual({ kind: "none" });
   });
@@ -481,7 +477,9 @@ describe("the order a picker lists variables in", () => {
     ).toEqual(["color.text", "color.brand"]);
   });
 
-  it("keeps where each family sits in a list of every length, ordering each family in its own places", () => {
+  it("orders each family in the stored order on the field that offers it", () => {
+    // A field offers one family of lengths, so each is ordered on its own
+    // field: the spacing on a padding, the radii on a corner.
     const mixed: SiteTokenSet = {
       tokens: [
         dim("space.tight", "8px"),
@@ -490,24 +488,17 @@ describe("the order a picker lists variables in", () => {
         dim("radius.large", "16px"),
       ],
     };
-    const lengths = (set: SiteTokenSet) =>
-      variablesFor(WIDTH, set)
+    const listed = (leaf: StyleLeaf, set: SiteTokenSet) =>
+      variablesFor(leaf, set)
         .map(token => token.name)
         .filter(name => mixed.tokens.some(token => token.name === name));
-    // Nothing moved: as stored, families interleaved as before.
-    expect(lengths(mixed)).toEqual([
-      "space.tight",
-      "radius.small",
-      "space.wide",
-      "radius.large",
-    ]);
-    // A radius moved: the radii swap within the radii's own places.
-    expect(lengths({ ...mixed, order: ["radius.large"] })).toEqual([
-      "space.tight",
-      "radius.large",
-      "space.wide",
-      "radius.small",
-    ]);
+    // Nothing moved: as stored.
+    expect(listed(PADDING_START, mixed)).toEqual(["space.tight", "space.wide"]);
+    expect(listed(RADIUS, mixed)).toEqual(["radius.small", "radius.large"]);
+    // Moved: each family follows its stored order.
+    const moved = { ...mixed, order: ["space.wide", "radius.large"] };
+    expect(listed(PADDING_START, moved)).toEqual(["space.wide", "space.tight"]);
+    expect(listed(RADIUS, moved)).toEqual(["radius.large", "radius.small"]);
   });
 
   it("keeps a colour in the colour order even where its code name reads like a line height", () => {
@@ -578,5 +569,51 @@ describe("a corner large enough to round any block", () => {
     expect(variableValueText({ kind: "dimension", value: "9999px" })).toBe(
       "9999px"
     );
+  });
+});
+
+describe("suitsField", () => {
+  const named = (name: string) => ({ identity: name, name });
+
+  it.each([
+    ["space.stack", "gap", true],
+    ["space.columns", "column-gap", true],
+    ["gap.wide", "row-gap", true],
+    ["space.card", "gap", false],
+    ["space.section-y-compact", "padding-block-start", true],
+    ["space.gutter-roomy", "padding-inline-end", true],
+    ["space.card", "padding", true],
+    ["space.stack", "padding-block-start", false],
+    ["space.md", "gap", false],
+    ["space.md", "padding-block-start", false],
+    ["space.card", "margin-block-start", false],
+    ["space.card", "--nx-pb-menu-dropdown-padding", true],
+  ] as const)("%s suits %s: %s", (name, css, suits) => {
+    expect(suitsField(named(name), css)).toBe(suits);
+  });
+
+  it("keeps a renamed variable suiting the field its identity was made for", () => {
+    expect(
+      suitsField({ identity: "space.card", name: "space.box-inner" }, "padding")
+    ).toBe(true);
+  });
+});
+
+describe("a fluid value said in full", () => {
+  it("is the sentence behind its two ends, for its tooltip", () => {
+    expect(
+      variableValueTitle({
+        kind: "dimension",
+        value: "clamp(2rem, 1.2174rem + 3.4783vw, 3rem)",
+      })
+    ).toBe("32 px on small screens, growing to 48 px on large ones");
+  });
+
+  it("is the value as written for anything else", () => {
+    expect(variableValueTitle({ kind: "dimension", value: "8px" })).toBe("8px");
+    // Through a function, but not between two lengths: as written.
+    expect(
+      variableValueTitle({ kind: "dimension", value: "min(4vw, 2rem)" })
+    ).toBe("min(4vw, 2rem)");
   });
 });

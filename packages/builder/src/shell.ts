@@ -591,6 +591,15 @@ export type { AccordionAddQuestionProps } from "./canvas/accordion-add-question"
 export { LightTextHint } from "./canvas/light-text-hint";
 export type { LightTextHintProps } from "./canvas/light-text-hint";
 /**
+ * The one-time hint on a collection template's canvas, beside the block an
+ * author first types plain text into: the words show on every entry, with
+ * "Connect to a field" and "Keep it".
+ *
+ * @experimental
+ */
+export { RepeatedTextHint } from "./canvas/repeated-text-hint";
+export type { RepeatedTextHintProps } from "./canvas/repeated-text-hint";
+/**
  * The badge on a block whose bound value a visitor will not see, drawn in the
  * canvas's overlay from the host's `visitorUnreadableBindings` answer.
  */
@@ -648,7 +657,15 @@ export type {
   PreviewedBlocksField,
   PreviewedCollection,
   PreviewedEntry,
+  PreviewedRichTextField,
 } from "./canvas/previewed-entry";
+/**
+ * @experimental What an Entry content note's "Replace with Rich text
+ * connected to …" does, for the host to call from the canvas's
+ * `onUseRichText`: a Rich text block connected to the note's field, in the
+ * block's place, as one undo step.
+ */
+export { replaceWithRichTextBody } from "./canvas/rich-text-body";
 /**
  * @experimental Visibility conditions applied for the entry a template is
  * previewed with: what the host hands the canvas (`conditionsApplied`) and

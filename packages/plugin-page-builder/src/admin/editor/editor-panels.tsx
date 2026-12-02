@@ -1347,6 +1347,10 @@ export function editorPanelRenderer({
                   classes={classes}
                   breakpoints={classSummaryContext.breakpoints}
                   pageBlocks={pageClassBlocks}
+                  // "Show blocks that use it" lists the open page's blocks
+                  // wearing a text style; pressing one selects it.
+                  pageDocument={editor.document}
+                  onSelectBlock={id => editor.select(id)}
                 />
                 <VariablesTab tab="type" />
               </>

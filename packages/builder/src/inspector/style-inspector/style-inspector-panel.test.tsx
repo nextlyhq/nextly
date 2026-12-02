@@ -1845,13 +1845,13 @@ describe("controls", () => {
   it("hints at a value in words short enough to read inside the field", () => {
     // A hint cut off mid-word ("16px or 50%, or xx-sm…") tells the author
     // less than a short one. Keywords stay valid to type; the hint shows the
-    // form a value takes, not every value it may take. A length shows its
-    // unit beside the field, so its hint is the number alone.
+    // form a value takes, not every value it may take. An empty length shows
+    // nothing: an example number ("16") read as a size it holds.
     mount({ typography: true, color: true });
 
     expect(
       (screen.getByLabelText("Font size") as HTMLInputElement).placeholder
-    ).toBe("16");
+    ).toBe("");
     expect(fieldsOf("color").getByPlaceholderText("Name or hex")).toBeDefined();
   });
 
@@ -3454,13 +3454,13 @@ describe("a side or a corner, in plain words", () => {
     ]);
   });
 
-  it("hints at a border's width as a border is drawn, not as a length in general", () => {
-    // "16px" read as a heavy frame where a border is usually a hairline.
+  it("shows an empty border width as empty, never an example width", () => {
+    // An example ("1", or "16px" before it) reads as a width the border has.
     mount({ border: true });
     const top = document.querySelector<HTMLInputElement>(
       '[data-property="border"] input'
     );
-    expect(top?.placeholder).toBe("1");
+    expect(top?.placeholder).toBe("");
   });
 
   it("names a radius's corners Top left and the rest", () => {
@@ -6256,15 +6256,15 @@ describe("text decoration", () => {
 });
 
 describe("letter case", () => {
-  it("is named by its CSS name in CSS properties, its plain words in the tooltip", async () => {
-    // Added in "CSS properties", where the CSS name is what a developer
-    // looks for; "Letter case" says what it is.
+  it("is up front in Text as Letter case, its plain words in the tooltip", async () => {
+    // Drawn in Text without being added, named as a text style's editor
+    // names its choices.
     mount(
       { typography: true },
       { base: { [BASE_BREAKPOINT]: { textTransform: "uppercase" } } }
     );
-    const group = screen.getByRole("radiogroup", { name: "text-transform" });
-    expect(await hintOf("text-transform")).toMatch(/^Letter case/);
+    const group = screen.getByRole("radiogroup", { name: /^Letter case/ });
+    expect(await hintOf("Letter case")).toMatch(/^Show the text in capitals/);
     expect(
       within(group).getByRole("radio", { name: "Uppercase" })
     ).toBeDefined();

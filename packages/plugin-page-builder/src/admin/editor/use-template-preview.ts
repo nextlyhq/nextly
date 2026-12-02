@@ -24,11 +24,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type {
   PreviewBlocksField,
+  PreviewRichTextField,
   PreviewCollectionLabels,
   PreviewEntryItem,
   PreviewEntryResponse,
   PreviewEntryStatus,
 } from "../../templates/template-preview-contract";
+import type { TemplateUse } from "../../templates/templates-panel-contract";
 import {
   listPreviewEntries,
   readPreviewEntry,
@@ -83,6 +85,12 @@ export interface TemplatePreview {
    * may draw; `undefined` until the list says, or where it was refused.
    */
   readonly blocksFields: readonly PreviewBlocksField[] | undefined;
+  /**
+   * The collection's rich-text fields stored on the entry, which Entry
+   * content's note offers to connect a Rich text block to where it has no
+   * blocks field; `undefined` until the list says, or where it was refused.
+   */
+  readonly richTextFields: readonly PreviewRichTextField[] | undefined;
   readonly language: string | undefined;
   readonly list: PreviewList;
   /** The entry being previewed, as the chip shows it; none while there is none. */
@@ -114,6 +122,13 @@ export interface TemplatePreview {
   readonly step: (by: 1 | -1) => PreviewEntryItem | undefined;
   /** Ask for the list and the entry again. */
   readonly refresh: () => void;
+  /**
+   * What an edit of a collection's template reaches, as the Pages panel
+   * counts it: the entries that follow it, every entry, and those a design
+   * of their own serves instead. `undefined` while it is not known, where it
+   * could not be read, and for an own design, which reaches its one entry.
+   */
+  readonly reach?: TemplateUse | undefined;
 }
 
 /** What the preview is made for: the template, its collection and its reader. */
@@ -188,6 +203,7 @@ function readScopeOf(args: TemplatePreviewArgs): string {
 interface ListFacts {
   readonly labels?: PreviewCollectionLabels;
   readonly blocksFields?: readonly PreviewBlocksField[];
+  readonly richTextFields?: readonly PreviewRichTextField[];
 }
 
 /** The list, read for this collection and person, again on each `round`. */
@@ -220,6 +236,7 @@ function usePreviewList(
             mayCreate: found.meta.mayCreate,
             labels: found.meta.labels,
             blocksFields: found.meta.blocksFields,
+            richTextFields: found.meta.richTextFields,
           },
         });
       },
@@ -332,6 +349,7 @@ export function useTemplatePreview(args: TemplatePreviewArgs): TemplatePreview {
     // until its form has the value.
     labels,
     blocksFields: list.blocksFields,
+    richTextFields: list.richTextFields,
     language: locale,
     list,
     chip,

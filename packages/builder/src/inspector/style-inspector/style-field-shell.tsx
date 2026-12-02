@@ -21,12 +21,14 @@ import * as React from "react";
 
 import { ChromeTooltip } from "../../chrome-tooltip";
 import type { EditorState } from "../../editor-state";
+import { InheritedFontVariable } from "../../panels/design/font-family-field";
 import {
   activeTokenMode,
   contrastObscuredAbove,
   contrastObscuredIn,
 } from "../../styles/style-colour";
 import type { StyleControl } from "../../styles/style-controls";
+import { measurementOfText } from "../../styles/style-numeric";
 import type {
   BreakpointBadge,
   BreakpointSource,
@@ -38,9 +40,12 @@ import { CssHint, CssNamesLine, OptionWrites, FieldNamesId } from "../css-hint";
 import { FieldPathWrites } from "./field-path-writes";
 import {
   InheritedName,
+  InheritedNoteId,
   InheritedSource,
+  InheritedTag,
   InheritedValue,
   plainInherited,
+  type PlainInherited,
 } from "./inherited-value";
 import { inheritedVariable } from "./inherited-variable";
 import { LabelScrubRow, useLabelScrubProps } from "./label-scrub";
@@ -50,6 +55,7 @@ import {
   RenderedLengths,
   type RenderedLengthsValue,
 } from "./rendered-lengths";
+import type { SourceTagWords } from "./source-tag";
 import { CompactSides, fieldDescribedBy, sideKeysFor } from "./spacing-box";
 import { SpacingSide } from "./spacing-side";
 import { commitsFor, partnerColour } from "./style-colour-field";
@@ -188,8 +194,10 @@ function readsVariable(value: string): boolean {
  * here. Read from the same answer as the dot, so the two never disagree.
  *
  * A text size that reads a variable (Site text's heading sizes) is shown as
- * the size the canvas draws it at, at the device being edited, and not at
- * all where the canvas hasn't measured it: an author never sees the CSS. The
+ * the variable's own value where the site defines it as one length ("2.25rem",
+ * which the field reads out in px too); otherwise as the size the canvas
+ * draws it at, at the device being edited, and not at all where the canvas
+ * hasn't measured it: an author never sees the CSS. The
  * dot beside the label says where it comes from ("From Site text: Heading
  * 2"). Other values pass as they are: a spacing side names the variable it
  * reads from the value itself.
@@ -198,7 +206,8 @@ function inheritedShown(
   stored: StyleValue | undefined,
   answer: ProvenanceAnswer | undefined,
   leaf: StyleControl["leaf"],
-  rendered: RenderedLengthsValue
+  rendered: RenderedLengthsValue,
+  ownValue: (value: string) => string | undefined
 ): string | undefined {
   if (stored !== undefined || answer?.provenance.kind !== "inherited") {
     return undefined;
@@ -206,12 +215,15 @@ function inheritedShown(
   const value = answer.provenance.entry.value;
   const read = Object.hasOwn(RENDERED_TEXT_SIZES, leaf.cssProperty);
   if (!read || !readsVariable(value)) return value;
-  return rendered[leaf.cssProperty];
+  // The site's own value where it defines the variable, in the unit it is
+  // written in ("2.25rem"); else the size the canvas measured.
+  return ownValue(value) ?? rendered[leaf.cssProperty];
 }
 
 /**
- * Where an inherited value shown in a control comes from, in full, as its
- * source tag's tooltip says it; `undefined` while nothing is inherited.
+ * Where an inherited value shown in a control comes from, in its source
+ * tag's words and in full, as the tag's tooltip says it; `undefined` while
+ * nothing is inherited.
  */
 function inheritedSourceOf(
   inherited: string | undefined,
@@ -220,7 +232,7 @@ function inheritedSourceOf(
   descendant: string | undefined,
   tokenPrefix: string,
   variable: string | undefined
-): string | undefined {
+): SourceTagWords | undefined {
   if (inherited === undefined) return undefined;
   const described = describeProvenance(
     answer?.provenance,
@@ -229,7 +241,7 @@ function inheritedSourceOf(
     tokenPrefix
   );
   return described?.kind === "inherited"
-    ? sourceWords(described, variable).full
+    ? sourceWords(described, variable)
     : undefined;
 }
 
@@ -355,14 +367,28 @@ export function StyleControlField({
   const answer = provenanceOf(control.leaf);
   // The sizes the canvas drew the block at, for an inherited variable.
   const rendered = React.useContext(RenderedLengths);
+  const tokenPrefix = React.useContext(TokenPrefixContext);
   // In words where its number says nothing ("Gives way first"); the
-  // declaration it stands for is kept for the tooltip and the CSS names.
+  // declaration it stands for is kept for the tooltip and the CSS names. A
+  // text size read through a site variable shows that variable's own length
+  // ("2.25rem"), which the field also reads out in px.
   const plain = plainInherited(
     control.leaf.cssProperty,
-    inheritedShown(stored, answer, control.leaf, rendered)
+    inheritedShown(stored, answer, control.leaf, rendered, read => {
+      const own = inheritedVariable(
+        read,
+        control.leaf,
+        tokens,
+        tokenPrefix,
+        activeTokenMode(prefersDark)
+      );
+      return own !== undefined && measurementOfText(own.value) !== undefined
+        ? own.value
+        : undefined;
+    }),
+    rendered
   );
-  const inherited = plain?.shown;
-  const tokenPrefix = React.useContext(TokenPrefixContext);
+  const inherited = shownInBox(plain);
 
   // A spacing-box side resets by key: see `sideKeysFor`.
   const inBox = React.useContext(CompactSides);
@@ -461,32 +487,42 @@ export function StyleControlField({
                 <InheritedName.Provider
                   value={namedInField ? variable?.label : undefined}
                 >
-                  <InheritedSource.Provider value={inheritedFrom}>
-                    {/* Several paths in one edit, for a control that sets more than its own. */}
-                    <FieldPathWrites.Provider value={writes.commitPaths}>
-                      <FieldValue
-                        asSide={asSide}
-                        id={id}
-                        labelledBy={labelId}
-                        control={control}
-                        stored={stored}
-                        inherited={inheritedValue}
-                        actionName={actionName}
-                        clearOnly={clearOnly}
-                        tokens={tokens}
-                        prefersDark={prefersDark}
-                        pairedColour={pairedColour}
-                        obscuredBy={obscuredBy}
-                        describedBy={describedBy}
-                        onCommit={commit}
-                        onCommitSides={writes.commitSides}
-                        refusal={issue}
-                      />
-                    </FieldPathWrites.Provider>
+                  <InheritedSource.Provider value={fullSource(inheritedFrom)}>
+                    {/* The tag again, for a field drawing it in its box. */}
+                    <InheritedTag.Provider
+                      value={tagInBox(answer, inheritedFrom)}
+                    >
+                      <InheritedNoteId.Provider value={noteIdOf(plain, id)}>
+                        {/* Several paths in one edit, for a control that sets more than its own. */}
+                        <InheritedFontVariable.Provider value={variable}>
+                          <FieldPathWrites.Provider value={writes.commitPaths}>
+                            <FieldValue
+                              asSide={asSide}
+                              id={id}
+                              labelledBy={labelId}
+                              control={control}
+                              stored={stored}
+                              inherited={inheritedValue}
+                              actionName={actionName}
+                              clearOnly={clearOnly}
+                              tokens={tokens}
+                              prefersDark={prefersDark}
+                              pairedColour={pairedColour}
+                              obscuredBy={obscuredBy}
+                              describedBy={describedBy}
+                              onCommit={commit}
+                              onCommitSides={writes.commitSides}
+                              refusal={issue}
+                            />
+                          </FieldPathWrites.Provider>
+                        </InheritedFontVariable.Provider>
+                      </InheritedNoteId.Provider>
+                    </InheritedTag.Provider>
                   </InheritedSource.Provider>
                 </InheritedName.Provider>
               </InheritedValue.Provider>
             </LabelScrubRow>
+            <InheritedNote plain={plain} id={noteIdOf(plain, id)} />
             {/* With an inherited variable's code name, which shows only
                 while CSS names do: the field and its tag name it in words. */}
             <CssNamesLine
@@ -610,6 +646,59 @@ function clearsItself(
   stored: StyleValue | undefined
 ): boolean {
   return readOnly && !isTokenRef(stored);
+}
+
+/**
+ * The value in force said under a size field whose box has no room for the
+ * words, the box left empty: "Same as the text around it · 16 px". The words
+ * name where it comes from, so no source tag is drawn in the box.
+ */
+function InheritedNote({
+  plain,
+  id,
+}: {
+  plain: PlainInherited | undefined;
+  /** The id the field is described by it under, from {@link noteIdOf}. */
+  id: string | undefined;
+}): React.JSX.Element | null {
+  if (plain?.note === undefined) return null;
+  return (
+    <p id={id} className="nx-style-inspector__inherited-note">
+      {plain.note}
+    </p>
+  );
+}
+
+/** The id of the words said under a field, where any are. */
+function noteIdOf(
+  plain: PlainInherited | undefined,
+  fieldId: string
+): string | undefined {
+  return plain?.note === undefined ? undefined : `${fieldId}-in-force`;
+}
+
+/**
+ * What an empty field's box shows of the value in force: nothing where the
+ * words are said under it instead (see {@link InheritedNote}).
+ */
+function shownInBox(plain: PlainInherited | undefined): string | undefined {
+  return plain?.note === undefined ? plain?.shown : undefined;
+}
+
+/** A source in full, as the tag's tooltip says it. */
+function fullSource(words: SourceTagWords | undefined): string | undefined {
+  return words?.full;
+}
+
+/**
+ * The tag a field draws in its box: none where the row offers a jump to the
+ * source instead, which names it.
+ */
+function tagInBox(
+  answer: ProvenanceAnswer | undefined,
+  words: SourceTagWords | undefined
+): SourceTagWords | undefined {
+  return answer?.jump === undefined ? words : undefined;
 }
 
 /** The id a field's refusal is said under, or none while nothing is refused. */

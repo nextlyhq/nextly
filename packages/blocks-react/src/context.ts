@@ -1193,6 +1193,23 @@ export interface EntryContentNote {
   /** Drawn in the page's full ink before {@link words}: the entry's title. */
   readonly lead?: string;
   readonly words: string;
+  /**
+   * The one thing the note offers to do about it, drawn as a button after
+   * its words. The canvas acts on a press of it by its `kind`.
+   */
+  readonly action?: EntryContentNoteAction;
+}
+
+/**
+ * What an Entry content block's note offers on the canvas: `use-rich-text`
+ * puts a Rich text block, connected to the collection's rich-text field, in
+ * the block's place. `label` is the button's words.
+ *
+ * @experimental Settles when collection templates ship.
+ */
+export interface EntryContentNoteAction {
+  readonly kind: "use-rich-text";
+  readonly label: string;
 }
 
 /**

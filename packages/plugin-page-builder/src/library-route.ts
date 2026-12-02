@@ -295,7 +295,24 @@ export interface ComponentLibraryContext extends LibraryCaller {
   components: ComponentReads;
   /** Where the definitions live: the store the plugin was told, or its own. */
   store: ComponentStore;
+  /**
+   * How many pages place each component, from the usage index, asked once for
+   * every component read. Absent, no row says how widely it is used.
+   */
+  usageOf?: ComponentUsageOf | undefined;
 }
+
+/**
+ * How many documents place each of `ids`, and whether each count is whole:
+ * one read for the whole library, never one per component.
+ */
+export type ComponentUsageOf = (
+  ids: readonly string[],
+  /** The route's collections, under the names the host gave them. */
+  collections: Readonly<Record<string, string | undefined>>
+) => Promise<
+  ReadonlyMap<string, { readonly count: number; readonly complete: boolean }>
+>;
 
 /**
  * Where component definitions are read from.
@@ -531,13 +548,84 @@ export async function readComponentLibrary(
     ctx.store.collection ??
     ctx.self.collections[COMPONENTS_SLUG] ??
     COMPONENTS_SLUG;
+  const tier = await readTier(
+    page => ctx.components.list(slug, page),
+    row => completeComponent(ctx, slug, row),
+    COMPONENT_LIST_PAGE_SIZE
+  );
   return envelope(
-    await readTier(
-      page => ctx.components.list(slug, page),
-      row => completeComponent(ctx, slug, row),
-      COMPONENT_LIST_PAGE_SIZE
+    withinBudget(
+      tier,
+      await withUsage(tier.items, ctx.usageOf, ctx.self.collections)
     )
   );
+}
+
+/**
+ * The counted rows, under the ceiling the uncounted rows were admitted under.
+ *
+ * The counts are read once for the whole library, after every row is
+ * admitted, so the bytes a count adds are charged here, exactly, and only for
+ * the rows that carry one: no room is set aside for counts that never come,
+ * as none do while the index is not whole. Only where the counts carry the
+ * answer over the ceiling are rows taken off its end, and the library said to
+ * be cut.
+ */
+function withinBudget(
+  tier: TierRead<LibraryComponent>,
+  counted: LibraryComponent[]
+): TierRead<LibraryComponent> {
+  let bytes = tier.bytes;
+  for (const row of counted) bytes += countBytes(row);
+  if (bytes <= MAX_LIBRARY_BYTES) return { ...tier, items: counted, bytes };
+  const items = [...counted];
+  while (bytes > MAX_LIBRARY_BYTES && items.length > 0) {
+    const last = items.pop();
+    if (last === undefined) break;
+    bytes -= (rowCost(last) ?? 0) + ROW_SEPARATOR_BYTES;
+  }
+  return { items, truncated: true, bytes };
+}
+
+/** What a row's count adds to it on the wire: `,"usedOn":N`, or nothing. */
+function countBytes(row: LibraryComponent): number {
+  if (row.usedOn === undefined) return 0;
+  const counted = measureBytes({ usedOn: row.usedOn }, MAX_LIBRARY_BYTES);
+  // Less the braces, which the row has already; plus the comma before it.
+  return counted.bytes - EMPTY_OBJECT_BYTES + 1;
+}
+
+/** `{}`, which {@link countBytes} measures a count inside. */
+const EMPTY_OBJECT_BYTES = measureBytes({}, MAX_LIBRARY_BYTES).bytes;
+
+/**
+ * The components, each with the pages using it where that count is whole. A
+ * count that is a floor is left out rather than said as a number: "Used on
+ * 200 pages" for a component used on thousands reads as barely used, so the
+ * panel says it isn't counted yet instead. A lookup that fails leaves every
+ * row without one, as it was before any count was offered.
+ */
+async function withUsage(
+  components: readonly LibraryComponent[],
+  usageOf: ComponentUsageOf | undefined,
+  collections: Readonly<Record<string, string | undefined>>
+): Promise<LibraryComponent[]> {
+  if (usageOf === undefined || components.length === 0) return [...components];
+  let counts: Awaited<ReturnType<ComponentUsageOf>>;
+  try {
+    counts = await usageOf(
+      components.map(component => component.id),
+      collections
+    );
+  } catch {
+    return [...components];
+  }
+  return components.map(component => {
+    const counted = counts.get(component.id);
+    return counted === undefined || !counted.complete
+      ? component
+      : { ...component, usedOn: counted.count };
+  });
 }
 
 /**
@@ -620,6 +708,8 @@ function page(rows: readonly unknown[], hasMore: boolean): CollectionPage {
 interface TierRead<T> {
   readonly items: T[];
   readonly truncated: boolean;
+  /** What the answer costs with these items in it, framing included, at most. */
+  readonly bytes: number;
 }
 
 /** The canonical list envelope, built in one place so neither route drifts. */
@@ -678,7 +768,7 @@ async function readTier<T extends LibraryPattern | LibraryComponent>(
         ? { ...at, page: at.page + 1 }
         : { after: result.next, page: 1 };
   }
-  return { items, truncated: truncated || omitted };
+  return { items, truncated: truncated || omitted, bytes };
 }
 
 /**
@@ -1126,7 +1216,9 @@ export function patternLibraryRoute(): LibraryRoute {
  * have drawn as a placeholder.
  */
 export function componentLibraryRoute(
-  store: ComponentStore = DEFAULT_COMPONENT_STORE
+  store: ComponentStore = DEFAULT_COMPONENT_STORE,
+  /** How many pages place each component; absent, no row says. */
+  usageOf?: ComponentUsageOf
 ): LibraryRoute {
   return {
     method: "GET",
@@ -1140,6 +1232,7 @@ export function componentLibraryRoute(
           ...ctx,
           components: directComponentReads(ctx, requestedLocale(req)),
           store,
+          usageOf,
         })
       ),
   };

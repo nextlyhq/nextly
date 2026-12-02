@@ -31,6 +31,7 @@ import {
   RETAINED_SIZES_COLUMN,
   RETIRED_SIZES_COLUMN,
 } from "../../media/retired-image-sizes-constants";
+import { fillExistingNotices } from "../../notices/fill-existing-notices";
 import { markUnrecordedVerifications } from "../../users/services/email-verification-write";
 import { SchemaEventsRepository } from "../events/schema-events-repository";
 import {
@@ -204,6 +205,12 @@ export interface ReconcileCoreDeps {
     db: unknown,
     dialect: Dialect
   ) => Promise<BindIssuedTokensResult>;
+  /**
+   * Injectable for tests. Default: `fillExistingNotices`, which carries the
+   * notices written before the Inbox had tabs over to them. Returns how many
+   * rows it changed.
+   */
+  fillExistingNotices?: (db: unknown, dialect: Dialect) => Promise<number>;
 }
 
 /**
@@ -825,13 +832,16 @@ function withRetainedSizesColumn(
  * step only touches rows still missing their value, so a second run changes
  * nothing.
  *
- * Two steps:
+ * Three steps:
  * - `users.email_verified_via` for addresses verified before that column
  *   existed, marked `"legacy"` so a later decision keyed on how an address was
  *   verified can tell an unknown origin from a known one;
  * - the `user_id` of reset and verification tokens issued before that column
  *   existed: each is bound to the account it was issued for, or removed when
- *   that cannot be established (`domains/auth/services/token-account-binding`).
+ *   that cannot be established (`domains/auth/services/token-account-binding`);
+ * - the notices written before the Inbox had tabs: release notices become
+ *   alerts, and each notice's place in the list starts at when it was written
+ *   (`domains/notices/fill-existing-notices`).
  */
 async function fillCoreData(deps: ReconcileCoreDeps): Promise<boolean> {
   const mark = deps.markUnrecordedVerifications ?? markUnrecordedVerifications;
@@ -848,7 +858,14 @@ async function fillCoreData(deps: ReconcileCoreDeps): Promise<boolean> {
       `Bound ${tokens.bound} outstanding password-reset or email-verification link${tokens.bound === 1 ? "" : "s"} to ${tokens.bound === 1 ? "its account" : "their accounts"}; removed ${tokens.removed} that could not be tied to one safely.`
     );
   }
-  return marked > 0 || tokens.bound + tokens.removed > 0;
+  const fillNotices = deps.fillExistingNotices ?? fillExistingNotices;
+  const notices = await fillNotices(deps.db, deps.dialect);
+  if (notices > 0) {
+    deps.logger?.info?.(
+      `Carried ${notices} existing Inbox item${notices === 1 ? "" : "s"} over to the Inbox's tabs.`
+    );
+  }
+  return marked > 0 || tokens.bound + tokens.removed > 0 || notices > 0;
 }
 
 /**

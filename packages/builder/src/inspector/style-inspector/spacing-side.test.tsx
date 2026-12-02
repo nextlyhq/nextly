@@ -188,14 +188,43 @@ describe("a spacing-box side", () => {
     expect(own).toEqual(["Md 16px", "Xl 64px", "Sm 8px"]);
   });
 
+  it("lists the padding presets first on a padding, then the rest of the spacing", () => {
+    mount(undefined, {
+      tokens: [
+        { name: "space.sm", kind: "dimension", values: { light: "8px" } },
+        { name: "space.stack", kind: "dimension", values: { light: "16px" } },
+        { name: "space.card", kind: "dimension", values: { light: "24px" } },
+        { name: "space.gutter", kind: "dimension", values: { light: "32px" } },
+      ],
+    });
+    fireEvent.click(side("Padding top"));
+    const presets = radios("Presets");
+    // Found by value: the site's defaults are listed too, under their own
+    // names, as every site's are.
+    const at = (value: string): number =>
+      presets.findIndex(preset => preset.endsWith(` ${value}`));
+    expect(presets[0]).toBe("None 0");
+    // The paddings first, smallest first (Card 24px, Gutter 32px), then the
+    // rest of the spacing, smallest first (8px, then the gap's 16px).
+    expect(at("24px")).toBeGreaterThan(0);
+    expect(at("24px")).toBeLessThan(at("32px"));
+    expect(at("32px")).toBeLessThan(at("8px"));
+    expect(at("8px")).toBeLessThan(at("16px"));
+  });
+
   it("opens a popover titled with a top side: presets, a number with its unit, and Apply to", () => {
     mount();
     fireEvent.click(side("Padding top"));
     const popover = screen.getByRole("dialog", { name: "Padding top" });
-    // "None" first, then the site's spacing variables smallest first; a
-    // radius is not a spacing preset.
+    // "None" first, then the site's paddings, then the rest of its spacing
+    // smallest first; a radius is not a spacing preset.
     const presets = radios("Presets");
-    expect(presets.slice(0, 2)).toEqual(["None 0", "Sm 8px"]);
+    expect(presets[0]).toBe("None 0");
+    // Present before ordered: a missing preset's -1 would pass the order.
+    expect(presets).toEqual(
+      expect.arrayContaining(["Sm 8px", "Md 16px", "Xl 64px"])
+    );
+    expect(presets.indexOf("Sm 8px")).toBeLessThan(presets.indexOf("Md 16px"));
     // Smallest first; a radius is not a spacing preset.
     expect(presets.indexOf("Md 16px")).toBeLessThan(presets.indexOf("Xl 64px"));
     expect(presets.some(preset => preset.startsWith("Pill"))).toBe(false);
@@ -212,6 +241,30 @@ describe("a spacing-box side", () => {
     ]);
     // Opened by a click, focus starts on the presets.
     expect(document.activeElement?.getAttribute("role")).toBe("radio");
+  });
+
+  it("reads a fluid preset by its two ends, saying it in full on hover", async () => {
+    mount(undefined, {
+      tokens: [
+        {
+          name: "space.section",
+          label: "Section padding",
+          kind: "dimension",
+          values: { light: "clamp(2rem, 1.2174rem + 3.4783vw, 3rem)" },
+        },
+      ],
+    });
+    fireEvent.click(side("Padding top"));
+    const preset = within(
+      screen.getByRole("radiogroup", { name: "Presets" })
+    ).getByRole("radio", { name: "Section padding 32 → 48 px" });
+    // Never the CSS it is written in.
+    expect(preset.textContent).not.toContain("clamp(");
+    fireEvent.pointerMove(preset);
+    const tip = await screen.findByRole("tooltip", {}, { timeout: 2000 });
+    expect(tip.textContent).toContain(
+      "32 px on small screens, growing to 48 px on large ones"
+    );
   });
 
   it("closes when its side is pressed again", () => {

@@ -226,6 +226,42 @@ export const DESIGN_ORDER_WORDS = {
   noSpacingSteps: "No spacing steps yet.",
 } as const;
 
+/** Several colours chosen on the Colors tab, and the bar that acts on them. */
+export const COLOUR_SELECTION_WORDS = {
+  region: "Selected colors",
+  clear: "Clear",
+  moveToGroup: "Move to group ▸",
+  remove: "Remove…",
+  newGroup: "New group…",
+  groupName: "Group name",
+  move: "Move",
+  cancel: "Cancel",
+  close: "Close",
+  hintMac: "Shift-click for a range · Cmd-click for one more",
+  hint: "Shift-click for a range · Ctrl-click for one more",
+  selected: (count: number): string => `${String(count)} selected`,
+  moveHeading: (count: number): string => `Move ${String(count)} colors to`,
+  moveNewHeading: (count: number): string =>
+    `Move ${String(count)} colors to a new group`,
+  allIn: (group: string): string => `They're all in ${group} already`,
+  moved: (count: number, group: string): string =>
+    `Moved ${String(count)} ${count === 1 ? "color" : "colors"} to ${group}.`,
+  undo: "Undo",
+  removeHeading: (count: number): string => `Remove ${String(count)} colors?`,
+  removeGo: (count: number): string =>
+    `Remove ${String(count)} ${count === 1 ? "color" : "colors"}`,
+  builtInStays: (name: string): string => `${name} is built in, so it stays.`,
+  pageStays: (name: string): string =>
+    `${name} is used on this page, so it stays.`,
+  usedStays: (name: string, used: string): string =>
+    `${name} is ${used}, so it stays.`,
+  removed: (count: number): string =>
+    `Removed ${String(count)} ${count === 1 ? "color" : "colors"}.`,
+  removeFailed: "The colors could not be removed. Try again.",
+  /** Said after a chosen row's name, as a screen reader reads it. */
+  chosenSuffix: ", selected",
+} as const;
+
 /**
  * The WCAG detail behind a block's contrast readout, in its tooltip: the
  * readout itself says the Design panel's words and the ratio ("Readable as
@@ -313,6 +349,17 @@ export function fluidSentence(
 ): string {
   return `${String(small)}px at ${String(range.min)}px, growing to ${String(large)}px at ${String(range.max)}px`;
 }
+
+/**
+ * A fluid value the way people say it, wherever the panel shows one: in
+ * brief, "32 → 48 px", and in full in its tooltip, "32 px on small screens,
+ * growing to 48 px on large ones" (or shrinking, where it gets smaller).
+ */
+export const FLUID_READING_WORDS = {
+  short: (small: string, large: string): string => `${small} → ${large} px`,
+  full: (small: string, large: string, shrinks: boolean): string =>
+    `${small} px on small screens, ${shrinks ? "shrinking" : "growing"} to ${large} px on large ones`,
+} as const;
 
 /** A fluid value no editor made, by its smallest and largest sizes. */
 export function customFluidSizes(smallest: number, largest: number): string {
@@ -421,6 +468,30 @@ export const TEXT_STYLE_EDITOR_WORDS = {
 } as const;
 
 /**
+ * A block's Text group and its text style, each reaching the other: the
+ * picker's menu item that makes a text style from the block, the tag that
+ * opens the one it wears, and the text style editor's list of the blocks
+ * wearing it.
+ */
+export const TEXT_STYLE_FROM_BLOCK_WORDS = {
+  create: "Create text style from this block",
+  /** What a text style made from a block is first named: "Heading text". */
+  nameFor: (block: string): string => `${block} text`,
+  noName:
+    "Every name for a text style from this block is taken. Rename one first.",
+  edit: "Edit",
+  /** The tag's name, its word first: "Edit Display in Design › Text". */
+  open: (name: string): string => `Edit ${name} in Design › Text`,
+  /** Made, but the block could not be changed to wear it. */
+  notWorn: (name: string): string =>
+    `${name} was saved, but this block could not be changed to use it.`,
+  showBlocks: "Show blocks that use it",
+  /** The list's name: "Blocks that use Display". */
+  listOf: (name: string): string => `Blocks that use ${name}`,
+  noBlocks: "No block on this page uses it.",
+} as const;
+
+/**
  * What a device's empty size field says it draws: "Same as Desktop (13)",
  * or "Same as Desktop" where that device sets no size either.
  */
@@ -509,6 +580,52 @@ export const STARTER_VALUE_WORDS = {
     "The file brings its own spacing and radius. The starter 2XS … 3XL steps and Small … Round corners are unchanged and unused.",
   startersHeading: "Starter values",
   pill: "pill",
+} as const;
+
+/**
+ * A text size, line height or other text setting a block takes from the
+ * text around it (`inherit`), said in words, with the size it comes to
+ * where the canvas has measured it: "Same as the text around it · 16 px".
+ */
+export const INHERIT_WORDS = {
+  sameAsAround: "Same as the text around it",
+  withSize: (size: string): string => `Same as the text around it · ${size} px`,
+} as const;
+
+/**
+ * A size field's unit menu: the heading the less common units sit under,
+ * after px, %, Auto and, on a width, Fit content.
+ */
+export const UNIT_MENU_WORDS = {
+  more: "More",
+} as const;
+
+/**
+ * A size field's saved-values button and its list: the button shows a ◇ and
+ * how many saved values fit the field ("◇ 4", the ◇ drawn by its style), and
+ * is named for a screen reader by what they are ("Saved spacing: 4"), a
+ * name that holds the count it shows; the list ends with the way
+ * to where those values are kept ("Manage in Design › Spacing"), and puts the
+ * values made for the field first, the rest of their family under "More".
+ */
+export const SAVED_VALUES_WORDS = {
+  name: (kind: string, count: number): string =>
+    `Saved ${kind}: ${String(count)}`,
+  manage: (tab: string): string => `Manage in Design › ${tab}`,
+  suggested: "Suggested",
+  more: "More",
+  kinds: {
+    spacing: "spacing",
+    radius: "corner sizes",
+    content: "widths",
+    typeSizes: "type sizes",
+    lineHeights: "line heights",
+    shadows: "shadows",
+    colours: "colors",
+    fonts: "fonts",
+    weights: "weights",
+    other: "values",
+  },
 } as const;
 
 /**

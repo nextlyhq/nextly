@@ -533,6 +533,8 @@ describe("the builder's sections, over the engine's groups", () => {
       "fontSize",
       "lineHeight",
       "textAlign",
+      "letterSpacing",
+      "textTransform",
     ]);
   });
 

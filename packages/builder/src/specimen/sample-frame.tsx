@@ -384,6 +384,10 @@ export function SampleFrame({
         title={title}
         srcDoc={SRCDOC_FRAME_SOURCE.srcDoc}
         tabIndex={focusable ? undefined : -1}
+        // Laid out at a device's width rather than the panel's, so it may be
+        // wider than the panel, clipped by the view: said, so a check of what
+        // fits the panel can tell this frame from content that is cut off.
+        data-device-width={deviceWidth}
         style={frameStyle(viewport, height, mode.dark)}
       />
       {body === null ? null : createPortal(page, body)}

@@ -20,6 +20,7 @@ import {
   type PanelFolds,
 } from "../inspector/panel-folds-context";
 import type { DesignTab } from "../panels/design/tokens-studio";
+import { OpenDesignTabContext } from "../panels/design/variable-choice";
 import {
   browserStore,
   BUILDER_CHROME_CLASS,
@@ -611,30 +612,45 @@ export function BuilderShell({
                     value={props.openSettingsRequest}
                   >
                     <PanelFoldsContext.Provider value={panelFolds}>
-                      <CssNamesContext.Provider value={cssNames}>
-                        <StyleGuideHost showTab={showDesignTab}>
-                          <ShellRegions
-                            appliedScale={appliedScale}
-                            onZoomPick={onZoomPick}
-                            {...props}
-                            preferences={preferences}
-                            update={update}
-                            active={shellFits}
-                            loadCount={loadCount}
-                            /*
-                             * The caller's `className` stops here: the measuring wrapper
-                             * above carries it. Passing it on would apply the host's grid
-                             * area, height or border a second time, on a box nested inside
-                             * the one already carrying it.
-                             */
-                            className={undefined}
-                          >
-                            {/* The canvas, which the style guide takes the
+                      {/* "Manage in Design › Spacing" under a field's saved
+                          values opens Design at that tab, shown if hidden. */}
+                      <OpenDesignTabContext.Provider
+                        value={
+                          // Only where the host draws Design: elsewhere the
+                          // list has no Manage row to send an author nowhere.
+                          props.availablePanels === undefined ||
+                          props.availablePanels.includes("design")
+                            ? showDesignTab
+                            : undefined
+                        }
+                      >
+                        <CssNamesContext.Provider value={cssNames}>
+                          <StyleGuideHost showTab={showDesignTab}>
+                            <ShellRegions
+                              appliedScale={appliedScale}
+                              onZoomPick={onZoomPick}
+                              {...props}
+                              preferences={preferences}
+                              update={update}
+                              active={shellFits}
+                              loadCount={loadCount}
+                              /*
+                               * The caller's `className` stops here: the measuring wrapper
+                               * above carries it. Passing it on would apply the host's grid
+                               * area, height or border a second time, on a box nested inside
+                               * the one already carrying it.
+                               */
+                              className={undefined}
+                            >
+                              {/* The canvas, which the style guide takes the
                               place of while it is open. */}
-                            <StyleGuideStage>{props.children}</StyleGuideStage>
-                          </ShellRegions>
-                        </StyleGuideHost>
-                      </CssNamesContext.Provider>
+                              <StyleGuideStage>
+                                {props.children}
+                              </StyleGuideStage>
+                            </ShellRegions>
+                          </StyleGuideHost>
+                        </CssNamesContext.Provider>
+                      </OpenDesignTabContext.Provider>
                     </PanelFoldsContext.Provider>
                   </SettingsRequestContext.Provider>
                 </NoticeSinkProvider>
