@@ -1901,6 +1901,12 @@ export class ReleasesRepository {
     );
     if (untold.length === 0) return 0;
     return this.db.transaction(async tx => {
+      // The release's row first, before any read: a transition that sorts
+      // the release takes the same lock, so it waits for these alerts and then
+      // fixes them, or has committed before this reads anything, and the
+      // check below sees it (on MySQL's repeatable read, a plain read first
+      // would fix the snapshot from before that transition).
+      await tx.lockRow(RELEASES, input.releaseId);
       const people = await existingUsers(tx, untold);
       let newlyTold = 0;
       for (const userId of untold) {

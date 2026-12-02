@@ -7,9 +7,11 @@
  * locks, and queues this job in that same transaction, so the publishers are
  * told whenever the change commits and never when it rolls back. The job
  * then reads who may publish releases and records each one's alert, with its
- * email job, in a short transaction of its own that holds no release lock:
- * however many publishers a site has, the change that reports the problem
- * stays as short as it was.
+ * email job, in a transaction of its own: however many publishers a site has,
+ * the change that reports the problem stays as short as it was. That
+ * transaction takes the one release's row lock before anything else, so a
+ * change that sorts the release meanwhile waits and then fixes these alerts
+ * too, rather than committing around them.
  *
  * Once per occurrence, per person: a person who has the alert already is left
  * as they are, so a second run of the job, or two running at once, adds no
