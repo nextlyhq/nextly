@@ -495,6 +495,12 @@ export interface FormFieldOption {
   readonly value: string;
   /** What a visitor reads. */
   readonly label: string;
+  /**
+   * A second line under a `radio` or `checkbox` choice's label ("Billed in
+   * 15-minute steps"). A `select`'s options show one line, so a dropdown
+   * taking one choice draws none.
+   */
+  readonly description?: string;
 }
 
 /**
