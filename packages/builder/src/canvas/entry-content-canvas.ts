@@ -9,9 +9,12 @@
  *   published page draws through, so the canvas shows what the page will.
  * - With none to draw, the block draws the canvas's note, in the words the
  *   proposal fixed: "The post’s Body shows here." with no entry previewed,
- *   "<title> has no Body content yet." for an empty field, and the red "The
+ *   "<title> has no Body content yet." for an empty field, the red "The
  *   Body field no longer exists in Posts, so this shows nothing. Choose
- *   another field." for a field the collection no longer has.
+ *   another field." for a field the collection no longer has, and, for a
+ *   collection with no Page Builder field, the red note naming its
+ *   rich-text field with a button that puts a Rich text block connected to
+ *   it in the block's place (`rich-text-body.ts` does the edit).
  *
  * Only the drawn page changes: the document the editor holds, saves and marks
  * is the template as stored, so nothing of the entry is ever written into it.
@@ -41,6 +44,7 @@ import { useMemo } from "react";
 import {
   entryFieldRemoved,
   fieldName,
+  richTextBodyField,
   usePreviewedCollection,
   usePreviewedEntry,
   type PreviewedCollection,
@@ -50,16 +54,30 @@ import {
 /** What the canvas draws a page with, less what is the page's alone. */
 type CanvasRender = Omit<PageRendererProps, "document" | "siteStyles">;
 
-/** The note of a block that names no field yet. */
+/**
+ * The note of a block that names no field yet: which field to choose, or,
+ * where the collection has no Page Builder field, how its rich-text body is
+ * shown instead, with the button that does it (`use-rich-text`). The field
+ * offered is `richTextBodyField`'s; with none, or while they are not known,
+ * the note says only that there is no Page Builder field.
+ */
 function unsetNote(
   collection: PreviewedCollection | undefined
 ): EntryContentNote {
-  return collection?.blocksFields?.length === 0
-    ? {
-        tone: "failed",
-        words: `${collection.plural} has no blocks field to show.`,
-      }
-    : { tone: "muted", words: "Choose the field this shows." };
+  if (collection?.blocksFields?.length !== 0) {
+    return { tone: "muted", words: "Choose the field this shows." };
+  }
+  const none = `${collection.plural} have no Page Builder field.`;
+  const richText = richTextBodyField(collection);
+  if (richText === undefined) return { tone: "failed", words: none };
+  return {
+    tone: "failed",
+    words: `${none} To show a rich-text body, add a Rich text block and connect it to ${richText.label}.`,
+    action: {
+      kind: "use-rich-text",
+      label: `Replace with Rich text connected to ${richText.label}`,
+    },
+  };
 }
 
 /**

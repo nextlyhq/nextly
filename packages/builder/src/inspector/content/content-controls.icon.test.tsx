@@ -231,7 +231,7 @@ describe("an icon prop in the Content tab", () => {
     };
     mount({}, { contentServices: { recentIcons: store } });
     fireEvent.click(
-      await screen.findByRole("button", { name: "Icon: none chosen" })
+      await screen.findByRole("button", { name: "Icon: Choose an icon" })
     );
     expect(
       await screen.findByRole("option", { name: "Truck, recent" })
@@ -253,7 +253,7 @@ describe("an icon prop in the Content tab", () => {
       { contentServices: { recentIcons: store }, props: ["icon", "badge"] }
     );
     const [first, second] = await screen.findAllByRole("button", {
-      name: /: none chosen$/,
+      name: /: Choose an icon$/,
     });
     fireEvent.click(first!);
     fireEvent.click(await screen.findByRole("option", { name: "Truck" }));
@@ -280,7 +280,7 @@ describe("an icon prop in the Content tab", () => {
       { contentServices: { recentIcons: store }, props: ["icon", "badge"] }
     );
     const [first, second] = await screen.findAllByRole("button", {
-      name: /: none chosen$/,
+      name: /: Choose an icon$/,
     });
     fireEvent.click(first!);
     fireEvent.click(await screen.findByRole("option", { name: "Truck" }));
@@ -293,7 +293,7 @@ describe("an icon prop in the Content tab", () => {
   it("offers no Recent row where the host keeps no store", async () => {
     mount({});
     fireEvent.click(
-      await screen.findByRole("button", { name: "Icon: none chosen" })
+      await screen.findByRole("button", { name: "Icon: Choose an icon" })
     );
     await screen.findByRole("option", { name: "Star" });
     expect(screen.queryByText("Recent")).toBeNull();

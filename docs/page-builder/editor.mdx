@@ -1214,12 +1214,16 @@ reads **Arrange: Custom** with the CSS rows that hold it; **Use plain controls**
 it to the nearest plain choice.
 
 Every block with a size says how it takes its place in its parent, under **Style → Inside
-its parent**: **Width: Fill**, **Fit** or **Fixed**, and **Height** the same when the
-parent arranges as a Row or a Grid. Fill takes the space it's given, Fit is as wide as its
-content, and Fixed is a width you set. Each choice writes what it means for the parent's
-arrangement at the device you're editing: in a Row, Fill takes the rest of the row. In a
-Row stacked on that device, a block is sized as in a Stack and Height isn't offered there.
-Values that match no choice read as **Custom**, with the CSS rows that hold them.
+its parent**: **Width: Fill**, **Fit** or **Fixed**. Fill takes the space it's given, Fit is
+as wide as its content, and Fixed is a width you set. A block's height is set in **Style →
+Size**, in every parent: when the parent arranges as a Row or a Grid, **Height** offers the
+same Fill, Fit and Fixed there, with Fixed's number under them; otherwise it is a plain
+value. Each choice writes what it means for the parent's arrangement at the device you're
+editing: in a Row, Fill takes the rest of the row. In a Row stacked on that device, a block
+is sized as in a Stack and Height is a plain value there. Values that match no choice read
+as **Custom**, with the CSS rows that hold them. **Min height** and **Max height** sit in
+Size beside **Min width** and **Max width**; a Section's Min height has a **Full screen**
+button, which sets it to the screen's height and, pressed again, takes that away.
 
 A Fit or Fixed block sits where its parent puts its blocks: centered in a centered
 Section, at the end under one aligned to the end, at the start otherwise. Under a Stack, a
@@ -1248,7 +1252,8 @@ its own width (under **Size**) is centred at that width instead. Full width lets
 content run edge to edge.
 
 The line under the buttons says what is in force: "Boxed to 1152px · site default".
-**Change for this section** gives that one container a width of its own, typed (`1400px`,
+**Change for this section** (on a Box, **Change for this box**, and so on for each container)
+gives that one container a width of its own, typed (`1400px`,
 `90%`) or picked from the site's variables. It applies to that container only: a Boxed
 block inside it still boxes to the site's width. **Use site default** takes it away.
 Content width is one setting for every device and state, so it is held while you edit a
@@ -1564,6 +1569,20 @@ what that page gives the setting, or the setting's default where it gives nothin
 the chip has no **Fallback**. A prop that holds a setting's own value can't follow
 one, and a setting of another kind isn't listed: an image setting can't fill a text.
 
+**A copy wearing another block style.** In the component's own view, select a block whose
+type has block styles and open **Style**: under the **Block style** tiles, **Let each page
+change Style** makes the block's block style a property named **Style**, whose default is
+the style the block wears now. A variant can set it ("Active" wearing Yellow), and each
+copy picks a variant or a style in its panel, in that order: the copy's own choice, then
+its variant's, then the component's. A copy only offers the styles of that block's type,
+and its shared style stays as it is. If a style a copy or a variant names is deleted in
+Design, the copy shows the component's style and its panel says so; a save keeps the
+name it already had but refuses one newly chosen that the block can't wear. A component
+varies a block's look through its block style only: a color is never a property of its
+own. A copy of a component with no variants says **No variants yet · Add one in the
+component** to anyone who may edit the component. Code that switches over a component's
+property types (`ExposedPropertyType`) meets a seventh, `"style"`.
+
 **Format.** A date or a number shows as text only through a format, so a text prop bound
 to one has a **Format** under its fallback. The picker names the format a date or a number
 starts with, **Long date** or **Number**, and a pick writes it with the binding; change it
@@ -1729,6 +1748,12 @@ while a template is open, and a template holds one: with one placed, its tile sa
   another field." when the field was removed from the collection. A template saved
   before its field was removed keeps saving, and Field shows the old choice as
   "Body (removed)" until you choose another.
+- **When the collection has no Page Builder field**, its posts' bodies are rich text,
+  and the canvas says so in red: "Posts have no Page Builder field. To show a rich-text
+  body, add a Rich text block and connect it to Content.", naming the collection's first
+  rich-text field. **Replace with Rich text connected to Content** puts a Rich text block,
+  connected to that field, in Entry content's place, and selects it; Undo brings Entry
+  content back. A collection with no rich-text field either gets the first sentence only.
 - **On the published page** it shows the field as visitors may read it. When they may
   not read it, or it is empty or gone, nothing is drawn: no markup, and none of the
   field's content in the page.

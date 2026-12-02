@@ -28,9 +28,12 @@ const FORM_OUTCOMES = ["sent", "invalid", "closed", "error"] as const;
 type FormOutcome = (typeof FORM_OUTCOMES)[number];
 
 /**
- * What a file field says, and what the receiver answers a post to a form
- * with one: a plain form post through the page builder carries no file, so
- * a file is never dropped without a word. One sentence for both.
+ * What a file field used to say, when a plain form post through the page
+ * builder carried no file.
+ *
+ * @deprecated A file field is now sent with a plain form post, and nothing
+ *   draws or answers these words. Kept so code importing it still builds;
+ *   removed in a later release.
  */
 export const FORM_FILE_NEEDS_SCRIPT =
   "This form needs JavaScript to send a file.";
@@ -113,11 +116,10 @@ function labelWords(
   );
 }
 
-/** The ids a control is described by: its help, a file's note and its error slot. */
+/** The ids a control is described by: its help and its error slot. */
 function describedBy(field: FormFieldDrawing, id: string): string {
   return [
     ...(field.help === undefined || field.help === "" ? [] : [`${id}-help`]),
-    ...(field.kind === "file" ? [`${id}-file`] : []),
     `${id}-error`,
   ].join(" ");
 }
@@ -134,11 +136,6 @@ function fieldEnd(
           {field.help}
         </p>
       )}
-      {field.kind === "file" ? (
-        <p id={`${id}-file`} className={partClass("help")}>
-          {FORM_FILE_NEEDS_SCRIPT}
-        </p>
-      ) : null}
       {/*
         Empty and hidden: a provider's own script, sending without a reload,
         writes the reason it refused this field here and shows it. Named by the
@@ -168,6 +165,37 @@ function constraints(field: FormFieldDrawing): Record<string, unknown> {
   };
 }
 
+/** The option values a field starts on: its default, as a list. */
+function defaultsOf(field: FormFieldDrawing): readonly string[] {
+  const value = field.defaultValue;
+  if (typeof value === "string") return value === "" ? [] : [value];
+  return Array.isArray(value) ? value : [];
+}
+
+/**
+ * The text a text-like control starts with, where its author set one. A file
+ * control starts empty whatever is set: a browser chooses no file for anyone.
+ */
+function textDefault(field: FormFieldDrawing): Record<string, unknown> {
+  return typeof field.defaultValue === "string" &&
+    field.defaultValue !== "" &&
+    field.kind !== "file"
+    ? { defaultValue: field.defaultValue }
+    : {};
+}
+
+/**
+ * A choice's description and the id it is drawn under, or `undefined` for a
+ * choice with none, which is drawn exactly as one always was.
+ */
+function describedChoice(
+  option: NonNullable<FormFieldDrawing["options"]>[number],
+  stem: string
+): { readonly id: string; readonly words: string } | undefined {
+  const words = option.description?.trim() ?? "";
+  return words === "" ? undefined : { id: `${stem}-description`, words };
+}
+
 /** A Choice, or a provider's group of checkboxes: a fieldset of options. */
 function drawChoices(
   field: FormFieldDrawing,
@@ -183,21 +211,50 @@ function drawChoices(
       {...providerData(field)}
     >
       <legend>{labelWords(field, partClass)}</legend>
-      {(field.options ?? []).map((option, index) => (
-        <label key={`${id}-${index}`} className={partClass("choice")}>
-          <input
-            type={type}
-            name={field.name}
-            value={option.value}
-            className={partClass("tick")}
-            // One required radio makes the group required, which the browser
-            // checks. A group of checkboxes cannot say "at least one" without
-            // script, so its provider checks that on the server.
-            required={type === "radio" && field.required === true}
-          />
-          {option.label}
-        </label>
-      ))}
+      {(field.options ?? []).map((option, index) => {
+        const description = describedChoice(option, `${id}-${index}`);
+        return (
+          <label key={`${id}-${index}`} className={partClass("choice")}>
+            <input
+              type={type}
+              name={field.name}
+              value={option.value}
+              className={partClass("tick")}
+              {...(description === undefined
+                ? {}
+                : { "aria-describedby": description.id })}
+              // Ticked where the form's author made it the default.
+              {...(defaultsOf(field).includes(option.value)
+                ? { defaultChecked: true }
+                : {})}
+              // One required radio makes the group required, which the browser
+              // checks. A group of checkboxes cannot say "at least one" without
+              // script, so its provider checks that on the server.
+              required={type === "radio" && field.required === true}
+            />
+            {description === undefined ? (
+              option.label
+            ) : (
+              <span className={partClass("choice-label")}>
+                {option.label}
+                {/*
+                Inside the label, so pressing it picks the choice too; hidden
+                from the label's words and named by the control's
+                `aria-describedby`, so a screen reader says it once, as the
+                choice's description.
+              */}
+                <span
+                  id={description.id}
+                  className={partClass("choice-description")}
+                  aria-hidden="true"
+                >
+                  {description.words}
+                </span>
+              </span>
+            )}
+          </label>
+        );
+      })}
       {fieldEnd(field, args)}
     </fieldset>
   );
@@ -218,6 +275,7 @@ function drawCheckbox(
           name={field.name}
           value="yes"
           className={partClass("tick")}
+          {...(field.defaultValue === true ? { defaultChecked: true } : {})}
           required={field.required === true}
           aria-describedby={describedBy(field, id)}
           {...providerData(field)}
@@ -226,6 +284,57 @@ function drawCheckbox(
       </label>
       {fieldEnd(field, args)}
     </div>
+  );
+}
+
+/**
+ * What a file control states: the types it takes, and whether it picks
+ * several. A plain form post sends the files themselves (`multipart`).
+ */
+function fileLimits(field: FormFieldDrawing): Record<string, unknown> {
+  return {
+    ...(field.accept === undefined ? {} : { accept: field.accept }),
+    ...(field.maxFiles !== undefined && field.maxFiles > 1
+      ? { multiple: true }
+      : {}),
+  };
+}
+
+/** The attributes every labelled control shares. */
+type SharedControl = Record<string, unknown> & { readonly id: string };
+
+/**
+ * A Dropdown: on its default where it has one; otherwise on its empty first
+ * choice, or, with none (`startEmpty: false`), on its first option, as a
+ * browser starts it. The empty choice is worded by the field's placeholder,
+ * "Choose…" without one.
+ */
+function drawSelect(
+  field: FormFieldDrawing,
+  shared: SharedControl
+): ReactElement {
+  const chosen = defaultsOf(field)[0];
+  const empty = field.startEmpty !== false;
+  const words =
+    field.placeholder === undefined || field.placeholder === ""
+      ? "Choose…"
+      : field.placeholder;
+  const start =
+    chosen !== undefined
+      ? { defaultValue: chosen }
+      : empty
+        ? { defaultValue: "" }
+        : {};
+  return (
+    <select {...shared} {...start}>
+      {/* Empty, so a required Dropdown left on it is refused by the browser. */}
+      {empty ? <option value="">{words}</option> : null}
+      {(field.options ?? []).map((option, index) => (
+        <option key={`${shared.id}-${index}`} value={option.value}>
+          {option.label}
+        </option>
+      ))}
+    </select>
   );
 }
 
@@ -240,33 +349,27 @@ function control(field: FormFieldDrawing, args: FieldDrawArgs): ReactElement {
     "aria-describedby": describedBy(field, id),
     ...providerData(field),
   };
-  if (field.kind === "select") {
-    return (
-      <select {...shared} defaultValue="">
-        {/* Empty, so a required Dropdown left on it is refused by the browser. */}
-        <option value="">Choose…</option>
-        {(field.options ?? []).map((option, index) => (
-          <option key={`${id}-${index}`} value={option.value}>
-            {option.label}
-          </option>
-        ))}
-      </select>
-    );
-  }
+  if (field.kind === "select") return drawSelect(field, shared);
   if (field.kind === "textarea") {
-    return <textarea {...shared} {...constraints(field)} rows={4} />;
+    return (
+      <textarea
+        {...shared}
+        {...constraints(field)}
+        {...textDefault(field)}
+        rows={4}
+      />
+    );
   }
   return (
     <input
       {...shared}
       type={field.kind}
       {...constraints(field)}
+      {...textDefault(field)}
       // Any number, a fraction too, as the receiver takes it: without this
       // the browser allows whole numbers only.
       {...(field.kind === "number" ? { step: "any" } : {})}
-      {...(field.kind === "file" && field.accept !== undefined
-        ? { accept: field.accept }
-        : {})}
+      {...(field.kind === "file" ? fileLimits(field) : {})}
     />
   );
 }

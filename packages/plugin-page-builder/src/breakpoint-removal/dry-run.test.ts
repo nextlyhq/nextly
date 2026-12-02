@@ -162,12 +162,14 @@ describe("a breakpoint removal counted across the site", () => {
       drafts: 1,
       styles: 6,
       hides: 1,
+      menus: 0,
     });
     expect(mobile?.places.components).toEqual({
       documents: 1,
       drafts: 0,
       styles: 2,
       hides: 0,
+      menus: 0,
     });
     // Every place is answered, an empty one with zeros.
     expect(Object.keys(mobile?.places ?? {})).toEqual([...REMOVAL_PLACES]);
@@ -177,6 +179,77 @@ describe("a breakpoint removal counted across the site", () => {
       unnamed: 0,
     });
     expect(run).toMatchObject({ unreadable: 0, complete: true });
+  });
+
+  it("counts a document whose only use of the size is a Menu's ☰ choice", async () => {
+    // The Menu stores no style at the size, but it names it: the page is
+    // among those using it, so the removal asks before it saves.
+    const menu = (id: string, phoneMenuOn: string): Node => ({
+      id,
+      type: "core/menu",
+      version: 1,
+      props: { links: [], phoneMenuOn },
+    });
+    const run = await countRemoval(
+      MOBILE,
+      site([
+        {
+          host: entry("pages", "home"),
+          published: page(menu("nav", "mobile")),
+        },
+        {
+          host: entry("pages", "about"),
+          published: page(menu("nav", "mobile"), menu("foot", "mobile")),
+        },
+        {
+          host: entry("pages", "other"),
+          published: page(menu("nav", "tablet")),
+        },
+      ])
+    );
+    const [mobile] = run.removed;
+    expect(mobile?.places.pages).toEqual({
+      documents: 2,
+      drafts: 0,
+      styles: 0,
+      hides: 0,
+      menus: 3,
+    });
+    expect(mobile?.documents).toEqual({
+      named: ["pages/home", "pages/about"],
+      unnamed: 0,
+    });
+  });
+
+  it("finds nothing out of reach in a host the removal can't write that holds only a Menu's choice", async () => {
+    const menu: Node = {
+      id: "nav",
+      type: "core/menu",
+      version: 1,
+      props: { links: [], phoneMenuOn: "mobile" },
+    };
+    const run = await countRemoval(
+      MOBILE,
+      site([
+        {
+          host: entry("pages", "grouped"),
+          access: "read",
+          published: page(menu),
+        },
+        // The control: a style there is out of reach.
+        {
+          host: entry("pages", "styled"),
+          access: "read",
+          published: page(styled("a")),
+        },
+      ])
+    );
+    expect(run.removed[0]?.unaddressable).toBe(1);
+    // The Menu's page is counted, so the save asks first.
+    expect(run.removed[0]?.places.pages).toMatchObject({
+      documents: 1,
+      menus: 1,
+    });
   });
 
   it("names only what the caller may read, and lists the locked", async () => {

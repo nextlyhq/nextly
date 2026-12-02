@@ -170,9 +170,15 @@ test.describe("Start from, when making a block style", () => {
     const editor = newStyleEditor(page);
     await expect(editor.name).toBeFocused();
     await expect(editor.name).toHaveAttribute("placeholder", "e.g. Ghost");
-    // The built-in "Text" style is still named "Text" in the block's code.
+    // The built-in link-drawn style, named Link style as the block names it.
     await expect(editor.starts.getByRole("radio")).toHaveCount(5);
-    for (const name of ["Primary", "Secondary", "Outline", "Text", "Blank"]) {
+    for (const name of [
+      "Primary",
+      "Secondary",
+      "Outline",
+      "Link style",
+      "Blank",
+    ]) {
       await expect(editor.start(name)).toBeVisible();
     }
     await expect(editor.start("Primary")).toBeChecked();

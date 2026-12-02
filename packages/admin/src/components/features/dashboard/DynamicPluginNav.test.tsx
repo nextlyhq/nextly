@@ -312,6 +312,51 @@ describe("DynamicPluginNav expanded", () => {
   });
 });
 
+describe("DynamicPluginNav headings", () => {
+  /**
+   * A plugin's collections that set `admin.group` are headed by it inside the
+   * plugin's own panel, as before `group` also became the Content menu group:
+   * the server answers a collection's own `group` unchanged.
+   */
+  it("heads a plugin's rows with the admin.group its collections set", () => {
+    mockBranding = {
+      plugins: [{ name: "@acme/forms", collections: ["forms", "submissions"] }],
+    } as unknown as AdminBranding;
+    mockCollectionCaps = {
+      forms: { canRead: true },
+      submissions: { canRead: true },
+    };
+    mockCollections = {
+      items: [
+        {
+          id: "c1",
+          name: "forms",
+          labels: { plural: "Forms" },
+          admin: { isPlugin: true, group: "Form builder" },
+        },
+        {
+          id: "c2",
+          name: "submissions",
+          labels: { plural: "Submissions" },
+          admin: { isPlugin: true, group: "Form builder" },
+        },
+      ],
+    };
+
+    renderNav();
+
+    const heading = screen.getByRole("button", { name: /form builder/i });
+    fireEvent.click(heading);
+    expect(screen.getByRole("link", { name: /^forms$/i })).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: /^submissions$/i })
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /other/i })
+    ).not.toBeInTheDocument();
+  });
+});
+
 describe("DynamicPluginNav collapsed", () => {
   it("offers the guarded destinations to a user who can open them", async () => {
     givePluginWithReadableCollection();

@@ -15,6 +15,7 @@ import {
   PluginMenuItems,
   usePluginMatchCounts,
 } from "@admin/components/features/dashboard/PluginMenuItems";
+import { SectionErrorFallback } from "@admin/components/shared/error-fallbacks/SectionErrorFallback";
 import { Link } from "@admin/components/ui/link";
 import { ROUTES } from "@admin/constants/routes";
 import { useWaitingScope } from "@admin/hooks/queries/useWaitingForMe";
@@ -35,6 +36,27 @@ import { contentPanelView } from "./lib/content-rail";
 import { SidebarSearch } from "./SidebarSearch";
 
 import { SidebarMenu } from "./index";
+
+/**
+ * What the panel says when its lists' read failed. The collections and Singles are one read: if
+ * it failed, the panel says so and offers to ask again, rather than drawing headings over lists
+ * that will never arrive. Asking either list again asks for both.
+ */
+function ContentReadFailure({
+  lists,
+}: {
+  lists: ReadonlyArray<{ error: unknown; retry: () => void }>;
+}): JSX.Element | null {
+  const failed = lists.find(list => Boolean(list.error));
+  if (failed === undefined) return null;
+  return (
+    <SectionErrorFallback
+      title="Couldn't load your content"
+      description="The list of collections and Singles didn't load."
+      reset={failed.retry}
+    />
+  );
+}
 
 interface ContentPanelProps {
   search: string;
@@ -101,6 +123,8 @@ export function ContentPanel({
         value={search}
         onChange={onSearchChange}
       />
+
+      <ContentReadFailure lists={[collections, singles]} />
 
       <nav aria-label="Content" className="space-y-4">
         {/* What waits for the reader's review, in the lists they already use (R-11). */}

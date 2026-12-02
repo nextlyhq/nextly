@@ -172,24 +172,37 @@ REST entries API.
 
 All 14 field types are enabled by default. Set any to `false` in the `fields` option to remove it from the builder.
 
-| Type       | Description                          | Key Options                         |
-| ---------- | ------------------------------------ | ----------------------------------- |
-| `text`     | Single-line text input               | `minLength`, `maxLength`, `pattern` |
-| `email`    | Email address with format validation | `pattern`                           |
-| `number`   | Numeric input                        | `min`, `max`, `step`                |
-| `phone`    | Phone number input                   | `pattern`                           |
-| `url`      | URL with format validation           | `pattern`                           |
-| `textarea` | Multi-line text input                | `rows`, `minLength`, `maxLength`    |
-| `select`   | Dropdown menu                        | `options`, `allowMultiple`          |
-| `checkbox` | Single boolean toggle                | `defaultValue`                      |
-| `radio`    | Radio button group                   | `options`                           |
-| `file`     | File upload                          | `accept`, `multiple`, `maxFileSize` |
-| `date`     | Date picker                          | `min`, `max`                        |
-| `time`     | Time picker                          | `defaultValue` (HH:mm format)       |
-| `hidden`   | Hidden value (not shown to users)    | `defaultValue`                      |
-| `consent`  | Required box agreeing to a text      | `agreementText`                     |
+| Type       | Description                          | Key Options                              |
+| ---------- | ------------------------------------ | ---------------------------------------- |
+| `text`     | Single-line text input               | `minLength`, `maxLength`, `pattern`      |
+| `email`    | Email address with format validation | `pattern`                                |
+| `number`   | Numeric input                        | `min`, `max`, `step`                     |
+| `phone`    | Phone number input                   | `pattern`                                |
+| `url`      | URL with format validation           | `pattern`                                |
+| `textarea` | Multi-line text input                | `rows`, `minLength`, `maxLength`         |
+| `select`   | Dropdown menu                        | `options`, `allowMultiple`, `startEmpty` |
+| `checkbox` | Single boolean toggle                | `defaultValue`                           |
+| `radio`    | Radio button group                   | `options`                                |
+| `file`     | File upload                          | `accept`, `multiple`, `maxFileSize`      |
+| `date`     | Date picker                          | `min`, `max`                             |
+| `time`     | Time picker                          | `defaultValue` (HH:mm format)            |
+| `hidden`   | Hidden value (not shown to users)    | `defaultValue`                           |
+| `consent`  | Required box agreeing to a text      | `agreementText`                          |
 
 Every field supports these common properties: `name`, `label`, `placeholder`, `helpText`, `defaultValue`, `required`, `validation`, `conditionalLogic`, and `admin.width` (25% to 100%).
+
+A dropdown's `placeholder` is the words of its empty first choice, which a required dropdown
+won't send; without one it reads "Choose…". Set `startEmpty: false` for a dropdown with no
+empty choice: it starts on its `defaultValue`, or its first option. Absent, a dropdown starts
+empty, as every form saved before the setting does. In the builder, a one-choice Dropdown
+has a **Placeholder** box and a **Start empty** switch under its choices; the Placeholder is
+off while Start empty is off.
+
+An option of a `radio` list, or of a `select` with `allowMultiple` (drawn as checkboxes),
+can carry a `description`: a second line under its label, such as
+`{ label: "Pay by the hour", value: "hourly", description: "Billed in 15-minute steps" }`.
+In the builder, each such option has **+ Add description** under it. A one-choice
+dropdown's options show one line, so it offers none.
 
 ## Creating Forms
 
@@ -817,9 +830,19 @@ JavaScript. A post arrives at the page builder's form route and is handed to thi
 which runs the same `submitForm` its JSON address runs, with the visitor's request: the
 same validation, storage, emails, honeypot, rate limit, bot check and one-response rules.
 
+- A page places the form, not a copy of it. **Saving the form** (its fields, options,
+  labels, settings), publishing, unpublishing, closing or deleting it shows on every page
+  that places it, its header and footer included, at once, with no save of the pages. A
+  form closing by its closing time or its response limit shows within about a minute.
 - The form's own **confirmation** applies: its message in the form's place, or its
   redirect (a page of this site). The block may choose its own instead.
 - A **closed** form shows its closed message on the page; a deleted one shows nothing.
+- Each field starts as its author set it: a dropdown or radio list on its `defaultValue`,
+  checkboxes ticked, a text field filled. A consent box is never ticked for the visitor, and
+  a hidden field's value is read from the stored form when it is sent. A dropdown's empty
+  first choice reads its `placeholder`, and `startEmpty: false` leaves it out. An option's
+  `description` is drawn under its label, in quieter text, and read by a screen reader as
+  the choice's description. Its style parts are `choice-label` and `choice-description`.
 - A second answer to a **one-response** form is answered as "This form isn't taking answers
   right now."
 - **Conditional fields** all show on the page, and the plugin ignores the answers to any
@@ -828,10 +851,16 @@ same validation, storage, emails, honeypot, rate limit, bot check and one-respon
   draw it, which renders the Turnstile or reCAPTCHA widget, and holds a send until its
   token is made. Without JavaScript no token is
   sent, and the submission is kept as spam, as at the JSON address.
-- A form with a **file** field says "This form needs JavaScript to send a file." beside the
-  field on a page builder page, and the page builder refuses a plain post to it with that
-  sentence, so a file is never dropped without a word. Files still go through this plugin's
-  own upload route (`POST /api/forms/:slug/upload`) and JSON address, as before.
+- A form with a **file** field is sent with its files in one plain post, with or without
+  JavaScript. Each file goes through the same checks as this plugin's upload route
+  (`POST /api/forms/:slug/upload`): uploads switched on, the visitor's upload limit, the
+  field's size limit, and its accepted types, judged by the file's name, its type and the
+  media library's check of its contents. A field takes one file, or up to five where it
+  takes several. The submission then claims the files as one sent to the JSON address
+  claims its uploads. If a file or the submission is refused, every file stored for it is
+  deleted at once, and a post kept as spam for a missing bot-check token stores none.
+  Files are stored in the media library, as the upload route stores them. On Vercel a
+  request's body is capped at 4.5 MB, on this path and the upload route alike.
 - A form taking **one response per browser** gets its browser token from the same script.
 - The script's address, like the page builder's form route, assumes Nextly's handler is
   mounted at `/admin/api`, as a scaffolded project mounts it.

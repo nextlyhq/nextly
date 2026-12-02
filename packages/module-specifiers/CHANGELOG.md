@@ -1,5 +1,15 @@
 # @nextlyhq/module-specifiers
 
+## 0.0.2-alpha.84
+
+### Patch Changes
+
+- [#5335](https://github.com/nextlyhq/nextly/pull/5335) [`d0556cc`](https://github.com/nextlyhq/nextly/commit/d0556cc2e51136bdb7af0bcf860817ed3bcc66f4) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - RSS feeds from the SEO plugin show each item's picture. An item from a collection gets its page's own main image as an `<enclosure>`: the one the sitemap lists, which is its share image or the picture a social card is cut from, never the site's default share image. A code source's item takes a new optional `image` (a path from the site's root, or a whole address). The enclosure's type comes from the file ending, and an image with no picture ending is left out.
+
+- [#5335](https://github.com/nextlyhq/nextly/pull/5335) [`bd499bf`](https://github.com/nextlyhq/nextly/commit/bd499bf2d5d4f6081f7984db19993ffd2b027431) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - A page's plain-text copy at its `.md` address answers again where the site runs the Nextly Proxy. Next.js hands the route a Proxy `rewrite` names the visitor's own request, so the copy route never saw the address it was sent to and answered "Not found" for every copy. The Proxy now names the address it rewrote to on the request, and Nextly's API route serves the request as that address, so any plugin route a `rewrite` reaches reads the path and query the rewrite gave it.
+
+- [#5335](https://github.com/nextlyhq/nextly/pull/5335) [`b603ac1`](https://github.com/nextlyhq/nextly/commit/b603ac14fede0e6b3b84226e1c43af1096b606bf) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - The SEO plugin names the site by `baseUrl` with the sitemap switched off (`sitemap: false`). Before, it dropped `baseUrl` whenever the sitemap was off, so a site with no production addresses served its plain-text copies and llms.txt uncached (`no-store`), naming whatever host a request reached, and the copy route could not fetch a page at the site's own address. An invalid `baseUrl` still never blocks boot with the sitemap off: it is left out, as before.
+
 ## 0.0.2-alpha.83
 
 ### Patch Changes

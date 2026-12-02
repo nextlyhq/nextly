@@ -561,6 +561,9 @@ export const embed: BlockDefinition<EmbedProps, PageContext> = defineBlock({
     effects: true,
     position: true,
   },
+  // It draws an embedded frame, so a style edited on its own offers the
+  // settings of replaced content (its fit, its focal point).
+  replacedContent: "embed",
   // An `<iframe>` is interactive content. An Embed with no link draws no
   // frame (on a visitor's page, nothing at all), so it is only flow content
   // and may sit where interactive content may not, inside a link.

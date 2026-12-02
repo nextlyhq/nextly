@@ -61,6 +61,11 @@ function oneConnection(tablePresent = true, kept?: string) {
       if (inTransaction) poolAskedInside();
       return tablePresent;
     },
+    // Readiness also reads one row to check the table has the current columns.
+    select: async () => {
+      if (inTransaction) poolAskedInside();
+      return [];
+    },
     transaction: async <T>(work: (handle: typeof tx) => Promise<T>) => {
       inTransaction = true;
       try {

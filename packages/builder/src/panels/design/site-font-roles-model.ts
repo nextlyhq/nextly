@@ -47,6 +47,13 @@ const FONT_ROLE_TOKEN: Readonly<Record<FontRole, string>> = {
   heading: "font.heading",
 };
 
+/** The role a font variable holds, by the variable's identity, or none. */
+export function fontRoleOfVariable(identity: string): FontRole | undefined {
+  return (Object.keys(FONT_ROLE_TOKEN) as FontRole[]).find(
+    role => FONT_ROLE_TOKEN[role] === identity
+  );
+}
+
 /** The heading rows, which the Headings font points together. */
 const HEADING_ROWS: readonly SiteTextRole[] = [
   "h1",

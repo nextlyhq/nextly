@@ -109,7 +109,7 @@ export function unbindPlanRequestOf(
   const action = parsedWith(body.action, pageActionSchema, "action");
   if (action.kind !== "unbind-prop") {
     throw NextlyError.invalidInput({
-      message: "Only an unbind is planned here.",
+      message: "Only a disconnect is planned here.",
       logContext: { reason: "unbind-plan-not-unbind" },
     });
   }
@@ -229,7 +229,7 @@ export function unbindPlanRoute(setup: {
     checksAccess: true, // The handler judges each caller.
     noStore: true,
     handler: async (req, ctx) => {
-      const raw = await readBodyWith(req, z.unknown(), "unbind plan");
+      const raw = await readBodyWith(req, z.unknown(), "disconnect plan");
       return respondDoc(
         await answerUnbindPlan(
           unbindPlanRequestOf(raw, setup.limits?.() ?? DEFAULT_LIMITS),

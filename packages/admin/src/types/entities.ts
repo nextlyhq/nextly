@@ -185,12 +185,22 @@ export interface ApiCollection extends RemovedFromCodeMark {
 
   /** Admin UI configuration */
   admin?: {
+    /**
+     * The Content menu group the collection is listed under, as shown. The
+     * server answers it resolved: the collection's own `group`, or its
+     * deprecated `sidebarGroup` named through the site's custom groups.
+     */
     group?: string;
     icon?: string;
     hidden?: boolean;
     /** Sort order within sidebar group (lower = higher position, default: 100) */
     order?: number;
-    /** Custom sidebar group slug. When set, item moves from its default section to this custom group */
+    /**
+     * A custom group's slug, as stored. Not read for the Content menu group,
+     * which `group` answers resolved; still read where it names a section.
+     *
+     * @deprecated Read `group`.
+     */
     sidebarGroup?: string;
     defaultColumns?: string[];
     useAsTitle?: string;
@@ -259,7 +269,11 @@ export type SingleMigrationStatus =
  * Admin options for displaying the Single in the Admin UI.
  */
 export interface SingleAdminOptions {
-  /** Group name for organizing Singles in the sidebar */
+  /**
+   * The Content menu group the Single is listed under, as shown. The server
+   * answers it resolved: the Single's own `group`, or its deprecated
+   * `sidebarGroup` named through the site's custom groups.
+   */
   group?: string;
   /** Icon identifier for the Single */
   icon?: string;
@@ -267,7 +281,12 @@ export interface SingleAdminOptions {
   hidden?: boolean;
   /** Sort order within sidebar group (lower = higher position, default: 100) */
   order?: number;
-  /** Custom sidebar group slug. When set, item moves from its default section to this custom group */
+  /**
+   * A custom group's slug, as stored. Not read for the Content menu group,
+   * which `group` answers resolved.
+   *
+   * @deprecated Read `group`.
+   */
   sidebarGroup?: string;
   /** Description text displayed below the Single title */
   description?: string;

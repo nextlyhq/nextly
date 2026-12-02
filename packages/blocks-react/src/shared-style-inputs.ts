@@ -203,8 +203,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * A sheet stored before has neither the body's default nor that spacing, so
  * a question's blocks would lose the space between them: refused, not
  * served.
+ *
+ * `v15`: a linked Box, Card or Column's own Default Position is written as
+ * Relative, so its stretched link fills it. A sheet stored before writes
+ * `position: static`, and the link's click area reaches past the card:
+ * refused, not served.
  */
-const ENCODING = "v14";
+const ENCODING = "v15";
 
 /**
  * Whether a stored stamp was written under the current {@link ENCODING}.

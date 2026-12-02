@@ -21,7 +21,7 @@
  * The library button in the row's actions opens a popover anchored on the
  * row: the newest images, a search by name, and "Browse all…" for the host's
  * full media dialog. An image address typed or pasted into its search is
- * offered as "Use this address", which is how an address replaces a file.
+ * offered as "Use this link", which is how an address replaces a file.
  * Every way of filling the row writes through `onFallback` alone: a media id
  * from the grid or the dialog, an address from the field or the search.
  *
@@ -32,6 +32,7 @@ import { Input, Popover, PopoverAnchor, PopoverTrigger } from "@nextlyhq/ui";
 import { Images, Search, X } from "lucide-react";
 import * as React from "react";
 
+import { CONNECT_WORDS, LINK_WORDS } from "../glossary/words";
 import { graphemesOf } from "../graphemes";
 import {
   useMediaSummary,
@@ -64,17 +65,16 @@ export interface ImageBindingFallbackProps {
 }
 
 /** What the row says of a typed value that is not an image address. */
-const NOT_AN_ADDRESS =
-  "Enter an image address: one starting https:// or http://, or a path on this site such as /media/spring.jpg.";
+const NOT_AN_ADDRESS = LINK_WORDS.enterImageLink;
 
 /** The picker's hint where the binding's own words are not given. */
-const SHOWN_WHEN = "Shown when the bound field has no image.";
+const SHOWN_WHEN = CONNECT_WORDS.imageFallbackShown;
 
 /** What the library button, its tooltip and the search are called. */
 const CHOOSE_FROM_LIBRARY = "Choose from library";
 // The search takes an image address as well, so it says so where the author
 // types: the picker has no other place to paste one.
-const FIND_IN_LIBRARY = "Find an image, or paste an address";
+const FIND_IN_LIBRARY = LINK_WORDS.findImageOrPasteLink;
 
 /** How long the search waits after a keystroke before it asks the library. */
 const SEARCH_DELAY_MS = 200;
@@ -617,7 +617,7 @@ function pickOptions(
   found: Found
 ): readonly PickOption[] {
   if (address !== undefined) {
-    return [{ kind: "address", value: address, label: "Use this address" }];
+    return [{ kind: "address", value: address, label: LINK_WORDS.useThisLink }];
   }
   if (found.state !== "ready") return [];
   return found.items.map(media => ({
@@ -881,7 +881,9 @@ function PickerOption({
       className={
         isAddress ? "nx-library-pick__address" : "nx-library-pick__tile"
       }
-      title={isAddress ? `Use this address: ${option.value}` : option.label}
+      title={
+        isAddress ? `${LINK_WORDS.useThisLink}: ${option.value}` : option.label
+      }
       // Focus stays in the search, where typing goes.
       onMouseDown={event => event.preventDefault()}
       onMouseMove={onActive}
@@ -934,7 +936,7 @@ function TileContent({
 
 /**
  * The search's address offered as the fallback: a small picture of it, where
- * it loads, beside "Use this address" and the address itself.
+ * it loads, beside "Use this link" and the address itself.
  */
 function AddressOption({ address }: { address: string }): React.JSX.Element {
   // The address whose picture would not load, so it draws no broken frame.
@@ -959,7 +961,7 @@ function AddressOption({ address }: { address: string }): React.JSX.Element {
         />
       )}
       <span className="nx-library-pick__address-text">
-        <span>Use this address</span>
+        <span>{LINK_WORDS.useThisLink}</span>
         <small>{address}</small>
       </span>
     </>

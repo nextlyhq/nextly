@@ -13,7 +13,7 @@
  *
  * @module editor-words
  */
-import type { TokenKind } from "@nextlyhq/blocks-engine";
+import type { ContrastLevel, TokenKind } from "@nextlyhq/blocks-engine";
 
 export const EDITOR_WORDS = {
   add: "Add",
@@ -23,16 +23,16 @@ export const EDITOR_WORDS = {
   design: "Design",
   // The Design panel's tabs, by kind.
   colours: "Colors",
-  type: "Type",
+  type: "Text",
   spacing: "Spacing",
   styles: "Styles",
   variables: "Variables",
   sharedStyles: "Shared styles",
   blockStyles: "Block styles",
   fonts: "Fonts",
-  // The Type tab's section setting every page's text.
-  siteText: "Site text",
-  // The Type tab's named looks of text, which any block can wear.
+  // The Text tab's section setting every page's text.
+  siteText: "Default text",
+  // The Text tab's named looks of text, which any block can wear.
   textStyles: "Text styles",
   sections: "Saved sections",
   content: "Content",
@@ -146,8 +146,7 @@ export const VARIABLE_LOSS_WORDS: Readonly<
  */
 export const DESIGN_ACTION_WORDS = {
   more: "More design actions",
-  importTokens: "Import design tokens…",
-  exportTokens: "Export design tokens (.json)",
+  // Import and export are the glossary's VARIABLE_WORDS.
   exportTokensHint: "DTCG 2025.10",
   exportFigma: "Export for Figma",
   copyCss: "Copy CSS variables",
@@ -187,4 +186,472 @@ export const TEXT_PREVIEW_WORDS = {
   siteOwn: "site's own",
   measuredTip:
     "Not set here. Measured on the page; your site's own CSS sets it.",
+} as const;
+
+/**
+ * The hint beside text that has just landed on a dark container and is too
+ * dark to read there, its one button, the block card's warning while it shows,
+ * and the toast that says what the button changed, with its Undo.
+ */
+export const LIGHT_TEXT_WORDS = {
+  hint: "The background here is dark, and the new text is dark too.",
+  action: "Use light text",
+  warning: "Text contrast is too low: dark text on a dark background.",
+  done: (container: string) => `Text in ${container} is now light`,
+  container: "the block around it",
+  undo: "Undo",
+} as const;
+
+/**
+ * How the panel says linking is done. Under a Text's words: how to link some
+ * of them, followed by the Link key as this keyboard spells it, in brackets
+ * ("(⌘K)" on Apple, "(Ctrl+K)" elsewhere).
+ */
+export const LINK_HINT_WORDS = {
+  linkWords: "To link words, select them on the page and press Link",
+} as const;
+
+/**
+ * Putting Design's values and text styles in order: the ⋯ menu's moves, why
+ * one is grayed at either end of its list, and Spacing's second group, which
+ * holds the spacing steps a site keeps as a scale.
+ */
+export const DESIGN_ORDER_WORDS = {
+  moveUp: "Move up",
+  moveDown: "Move down",
+  moveToGroup: "Move to group…",
+  atTop: "Already at the top",
+  atBottom: "Already at the bottom",
+  spacingSteps: "Spacing steps",
+  noSpacingSteps: "No spacing steps yet.",
+} as const;
+
+/** Several colours chosen on the Colors tab, and the bar that acts on them. */
+export const COLOUR_SELECTION_WORDS = {
+  region: "Selected colors",
+  clear: "Clear",
+  moveToGroup: "Move to group ▸",
+  remove: "Remove…",
+  newGroup: "New group…",
+  groupName: "Group name",
+  move: "Move",
+  cancel: "Cancel",
+  close: "Close",
+  hintMac: "Shift-click for a range · Cmd-click for one more",
+  hint: "Shift-click for a range · Ctrl-click for one more",
+  selected: (count: number): string => `${String(count)} selected`,
+  moveHeading: (count: number): string => `Move ${String(count)} colors to`,
+  moveNewHeading: (count: number): string =>
+    `Move ${String(count)} colors to a new group`,
+  allIn: (group: string): string => `They're all in ${group} already`,
+  moved: (count: number, group: string): string =>
+    `Moved ${String(count)} ${count === 1 ? "color" : "colors"} to ${group}.`,
+  undo: "Undo",
+  removeHeading: (count: number): string => `Remove ${String(count)} colors?`,
+  removeGo: (count: number): string =>
+    `Remove ${String(count)} ${count === 1 ? "color" : "colors"}`,
+  builtInStays: (name: string): string => `${name} is built in, so it stays.`,
+  pageStays: (name: string): string =>
+    `${name} is used on this page, so it stays.`,
+  usedStays: (name: string, used: string): string =>
+    `${name} is ${used}, so it stays.`,
+  removed: (count: number): string =>
+    `Removed ${String(count)} ${count === 1 ? "color" : "colors"}.`,
+  removeFailed: "The colors could not be removed. Try again.",
+  /** Said after a chosen row's name, as a screen reader reads it. */
+  chosenSuffix: ", selected",
+} as const;
+
+/**
+ * The WCAG detail behind a block's contrast readout, in its tooltip: the
+ * readout itself says the Design panel's words and the ratio ("Readable as
+ * text · 8.60:1"), and this says which level of the guidelines that meets.
+ */
+export const CONTRAST_DETAIL_WORDS: Readonly<Record<ContrastLevel, string>> = {
+  AAA: "Meets AAA for body text (7:1 and up).",
+  AA: "Meets AA for body text (4.5:1 and up), not AAA (7:1).",
+  "AA-large":
+    "Meets AA for large text only (3:1 and up). Body text needs 4.5:1.",
+  fail: "Below AA, even for large text, which needs 3:1.",
+};
+
+/**
+ * The note under a colour written as a value rather than through a variable:
+ * what it says in its row, and the advice its tooltip adds.
+ */
+export const DARK_MODE_NOTE_WORDS = {
+  note: "Not adapted to dark mode.",
+  advice: "Choose a variable to follow light and dark.",
+} as const;
+
+/**
+ * Under a linked Box, Card or Column's Link, where neither a "Screen reader
+ * label" nor a heading inside names the link, so a screen reader would read
+ * its address; Page checks list the same block.
+ */
+export const LINK_NAME_WORDS = {
+  addLinkText: "Add link text so screen readers can name this link.",
+} as const;
+
+/**
+ * Under a linked Box, Card or Column's Link, where a block inside it has an
+ * effect that draws it over the container's link, so a click there stops
+ * following it; "Show me" selects that block.
+ */
+export const LINK_EFFECT_WORDS = {
+  showMe: "Show me",
+} as const;
+
+/** The line naming the block whose effect shrinks a container's link. */
+export function effectShrinksLink(block: string, container: string): string {
+  return `An effect on ${block} makes only part of this ${container} clickable.`;
+}
+
+/**
+ * The link toggle of a value set on four sides as one, a border's width:
+ * pressed, one value sets all four; not pressed, each side is set on its
+ * own, and the row says when they differ.
+ */
+export const SIDE_LINK_WORDS = {
+  sameOnAllSides: "Same on all sides",
+  sidesDiffer: "Sides differ",
+} as const;
+
+/**
+ * How a size is set in Design: "Fixed", one number and its unit, or
+ * "Fluid", two sizes the size grows between across the site's screen sizes,
+ * and the Text tab's box for those screen sizes. A fluid value no editor
+ * made is named for what it is, never shown as its code.
+ */
+export const FLUID_WORDS = {
+  size: "Size",
+  fixed: "Fixed",
+  fluid: "Fluid",
+  onSmall: "On small screens",
+  onLarge: "On large screens",
+  custom: "Custom fluid size",
+  changeRange: "Change range",
+  screenSizes: "Screen sizes for fluid text",
+  startsAt: "Starts growing at",
+  stopsAt: "Stops growing at",
+  aboutPhone: "About a phone",
+  aboutLaptop: "About a laptop",
+  spacingToo: "Fluid spacing uses the same screen sizes.",
+  typeTwo: "Type two sizes in px.",
+  rangeRefused: "Starts growing at must be the smaller width, both in px.",
+} as const;
+
+/** What a fluid size makes: "32px at 360px, growing to 48px at 1280px". */
+export function fluidSentence(
+  small: number,
+  large: number,
+  range: { readonly min: number; readonly max: number }
+): string {
+  return `${String(small)}px at ${String(range.min)}px, growing to ${String(large)}px at ${String(range.max)}px`;
+}
+
+/**
+ * A fluid value the way people say it, wherever the panel shows one: in
+ * brief, "32 → 48 px", and in full in its tooltip, "32 px on small screens,
+ * growing to 48 px on large ones" (or shrinking, where it gets smaller).
+ */
+export const FLUID_READING_WORDS = {
+  short: (small: string, large: string): string => `${small} → ${large} px`,
+  full: (small: string, large: string, shrinks: boolean): string =>
+    `${small} px on small screens, ${shrinks ? "shrinking" : "growing"} to ${large} px on large ones`,
+} as const;
+
+/** A fluid value no editor made, by its smallest and largest sizes. */
+export function customFluidSizes(smallest: number, largest: number): string {
+  return `${String(smallest)}px to ${String(largest)}px`;
+}
+
+/**
+ * The screen-sizes box's example, from one of the site's fluid type sizes,
+ * in parts so its two sizes can stand out: "For example, Heading 1 is 32px
+ * on a 360px screen and grows to 48px on a 1280px screen".
+ */
+export function fluidExampleParts(
+  name: string,
+  small: number,
+  large: number,
+  range: { readonly min: number; readonly max: number }
+): readonly [string, string, string, string, string] {
+  return [
+    `For example, ${name} is `,
+    `${String(small)}px`,
+    ` on a ${String(range.min)}px screen and grows to `,
+    `${String(large)}px`,
+    ` on a ${String(range.max)}px screen`,
+  ];
+}
+
+/**
+ * The import preview's words for a file's colors: the groups it adds, the
+ * question where its colors without a group go, and the panel's message
+ * about what an import skipped, which stays until dismissed.
+ */
+export const IMPORT_COLOR_WORDS = {
+  newGroup: "New group",
+  withoutGroup: "Colors without a group",
+  putInto: "Put colors without a group in:",
+  newGroupOption: "New group…",
+  groupName: "Group name",
+  dismiss: "Dismiss",
+} as const;
+
+/** "s" after a count other than one. */
+const plural = (n: number): string => (n === 1 ? "" : "s");
+
+/**
+ * Paste colors: the box that takes a list of colors, one per line, reads
+ * each back with what will happen to it, and adds them in one step.
+ */
+export const PASTE_COLOR_WORDS = {
+  open: "Paste colors…",
+  title: "Paste colors",
+  onePerLine: "One color per line",
+  hint: "A name and a value, or a value alone. Values as hex, rgb() or hsl().",
+  putInto: "Put new colors in:",
+  isNew: "New",
+  unreadable: "Can't read this line",
+  cancel: "Cancel",
+  undo: "Undo",
+  notLoaded: "This site's variables are not loaded, so nothing can be added.",
+  updates: (name: string): string => `Updates ${name}`,
+  linesRead: (n: number): string => `${String(n)} line${plural(n)} read`,
+  nameFor: (value: string): string => `Name for ${value}`,
+  add: (n: number): string => `Add ${String(n)} color${plural(n)}`,
+  summary: (adds: number, updates: number, skipped: number): string =>
+    [
+      `${String(adds)} new`,
+      `${String(updates)} update${plural(updates)}`,
+      ...(skipped === 0 ? [] : [`${String(skipped)} skipped`]),
+    ].join(" · "),
+  added: (adds: number, updates: number): string =>
+    adds === 0
+      ? `Updated ${String(updates)} color${plural(updates)}.`
+      : `Added ${String(adds)} color${plural(adds)}${
+          updates === 0 ? "" : ` and updated ${String(updates)}`
+        }.`,
+} as const;
+
+/**
+ * A style editor's sample: the style drawn on its block in each state, under
+ * a header naming the device and the page's mode it is drawn at.
+ */
+export const STYLE_SAMPLE_WORDS = {
+  title: "Sample",
+  light: "Light",
+  dark: "Dark",
+  placeHint: "The device being edited and the page preview",
+} as const;
+
+/**
+ * A text style's editor in Design: its parts' names, the four cases as
+ * their buttons are named on hover and to assistive technology, and what a
+ * device with no size of its own says it draws.
+ */
+export const TEXT_STYLE_EDITOR_WORDS = {
+  name: "Name",
+  size: "Size",
+  lineHeight: "Line height",
+  letterSpacing: "Letter spacing",
+  weight: "Weight",
+  font: "Font",
+  case: "Case",
+  asTyped: "As typed",
+  uppercase: "Uppercase",
+  lowercase: "Lowercase",
+  capitalize: "Capitalize",
+  sample: "Sample",
+} as const;
+
+/**
+ * A block's Text group and its text style, each reaching the other: the
+ * picker's menu item that makes a text style from the block, the tag that
+ * opens the one it wears, and the text style editor's list of the blocks
+ * wearing it.
+ */
+export const TEXT_STYLE_FROM_BLOCK_WORDS = {
+  create: "Create text style from this block",
+  /** What a text style made from a block is first named: "Heading text". */
+  nameFor: (block: string): string => `${block} text`,
+  noName:
+    "Every name for a text style from this block is taken. Rename one first.",
+  edit: "Edit",
+  /** The tag's name, its word first: "Edit Display in Design › Text". */
+  open: (name: string): string => `Edit ${name} in Design › Text`,
+  /** Made, but the block could not be changed to wear it. */
+  notWorn: (name: string): string =>
+    `${name} was saved, but this block could not be changed to use it.`,
+  showBlocks: "Show blocks that use it",
+  /** The list's name: "Blocks that use Display". */
+  listOf: (name: string): string => `Blocks that use ${name}`,
+  noBlocks: "No block on this page uses it.",
+} as const;
+
+/**
+ * What a device's empty size field says it draws: "Same as Desktop (13)",
+ * or "Same as Desktop" where that device sets no size either.
+ */
+export function sameAsDevice(device: string, size: string | undefined): string {
+  return size === undefined || size === ""
+    ? `Same as ${device}`
+    : `Same as ${device} (${size})`;
+}
+
+/**
+ * A shared style opened in the style editor from Design: what it is, and
+ * what its edit reaches, as the bar says it ("Changes every block using
+ * Card look, on every page").
+ */
+export const SHARED_STYLE_EDITOR_WORDS = {
+  kind: "A shared style",
+  block: "block",
+} as const;
+
+/**
+ * A shared style row's ⋯ menu in Design. Rename, Lock, Where it's used and
+ * Remove open the style's details beside the row, where each is done.
+ */
+export const SHARED_STYLE_MENU_WORDS = {
+  edit: "Edit",
+  rename: "Rename",
+  lock: "Lock",
+  unlock: "Unlock",
+  duplicate: "Duplicate",
+  whereUsed: "Where it’s used…",
+  remove: "Remove…",
+} as const;
+
+/**
+ * The word a copy of a style is named with: "Card look copy", then "Card
+ * look copy 2"; one for block styles, shared styles and text styles alike.
+ */
+export const STYLE_COPY_WORDS = {
+  copy: "copy",
+} as const;
+
+/**
+ * A Button's "No icon", under its Icon where the style it wears carries
+ * one: the switch, and what each side of it does.
+ */
+export const NO_ICON_WORDS = {
+  label: "No icon",
+  off: "Shows its style's icon.",
+  on: "Its style's icon is hidden on this button.",
+} as const;
+
+/**
+ * Design's font pickers and weight menus: the sections every font picker
+ * lists after "Your site's own font" (`FONT_ROLE_WORDS.ownFont`), and what
+ * a weight menu says of a weight the chosen font has no file for.
+ */
+export const FONT_PICK_WORDS = {
+  onThisSite: "On this site",
+  system: "System",
+  search: "Search fonts",
+  noMatch: "No fonts match this search.",
+  manage: "Manage fonts…",
+  notInFont: "Not in this font",
+  fakedWeight: "Browsers fake this weight",
+} as const;
+
+/** A site-wide font named with the font it is: "Body font (Inter)". */
+export function fontRoleNamed(
+  role: keyof Pick<typeof FONT_ROLE_WORDS, "body" | "heading">,
+  font: string | undefined
+): string {
+  const name = FONT_ROLE_WORDS[role];
+  return font === undefined || font === "" ? name : `${name} (${font})`;
+}
+
+/**
+ * The starter spacing steps and corner sizes a new site starts with: the
+ * empty Radius group's one-click add for a site that has none, the import
+ * preview's offer to drop them while they are unchanged and unused, and how
+ * a corner large enough to round any block reads.
+ */
+export const STARTER_VALUE_WORDS = {
+  add: "Add the starter spacing and radius",
+  removeOnImport: "Remove the starter spacing steps and corners",
+  removeOnImportNote:
+    "The file brings its own spacing and radius. The starter 2XS … 3XL steps and Small … Round corners are unchanged and unused.",
+  startersHeading: "Starter values",
+  pill: "pill",
+} as const;
+
+/**
+ * A text size, line height or other text setting a block takes from the
+ * text around it (`inherit`), said in words, with the size it comes to
+ * where the canvas has measured it: "Same as the text around it · 16 px".
+ */
+export const INHERIT_WORDS = {
+  sameAsAround: "Same as the text around it",
+  withSize: (size: string): string => `Same as the text around it · ${size} px`,
+} as const;
+
+/**
+ * A size field's unit menu: the heading the less common units sit under,
+ * after px, %, Auto and, on a width, Fit content.
+ */
+export const UNIT_MENU_WORDS = {
+  more: "More",
+} as const;
+
+/**
+ * A size field's saved-values button and its list: the button shows a ◇ and
+ * how many saved values fit the field ("◇ 4", the ◇ drawn by its style), and
+ * is named for a screen reader by what they are ("Saved spacing: 4"), a
+ * name that holds the count it shows; the list ends with the way
+ * to where those values are kept ("Manage in Design › Spacing"), and puts the
+ * values made for the field first, the rest of their family under "More".
+ */
+export const SAVED_VALUES_WORDS = {
+  name: (kind: string, count: number): string =>
+    `Saved ${kind}: ${String(count)}`,
+  manage: (tab: string): string => `Manage in Design › ${tab}`,
+  suggested: "Suggested",
+  more: "More",
+  kinds: {
+    spacing: "spacing",
+    radius: "corner sizes",
+    content: "widths",
+    typeSizes: "type sizes",
+    lineHeights: "line heights",
+    shadows: "shadows",
+    colours: "colors",
+    fonts: "fonts",
+    weights: "weights",
+    other: "values",
+  },
+} as const;
+
+/**
+ * The style guide: the site's whole kit on the canvas, read-only, from the
+ * Design panel's header and its ⋯ menu. Its sections are named as Design's
+ * tabs are, and its groups as Design's groups are.
+ */
+export const STYLE_GUIDE_WORDS = {
+  title: "Style guide",
+  /** The header button's tooltip. */
+  open: "Style guide: the whole kit on the canvas",
+  line: "Your whole kit, read-only. Click anything to edit it in Design.",
+  sections: "Style guide sections",
+  close: "Close",
+  closeHint: "Close style guide (Esc)",
+  typeSizes: "Type sizes",
+  radius: "Radius",
+  shadows: "Shadows",
+  sharedStyles: "Shared styles",
+  /** The ★ style a block of its type has until another is picked. */
+  default: "Default",
+  /** What a Default text row draws its sample in. */
+  bodySample: "Body text reads like this, at the size your page uses.",
+  /** Beside the Captions row, whose words are drawn without a picture. */
+  captionsNote: "Captions show under pictures",
+  /** Said while the canvas's inputs aren't drawn yet. */
+  loading: "Reading your kit…",
+  empty: "Nothing here yet.",
 } as const;

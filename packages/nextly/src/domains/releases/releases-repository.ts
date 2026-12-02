@@ -153,7 +153,9 @@ export type ReleasesDbApi = Omit<VersionsDbApi, "select"> & {
    * hand every caller a silent non-atomic fallback to forget about.
    */
   transaction<T>(work: (tx: ReleasesTxApi) => Promise<T>): Promise<T>;
-} & Pick<NoticesDb, "dialect" | "tableExists" | "upsert">;
+  // The rest of the notices service's surface, which owners' notices are
+  // recorded through; only the adapter satisfies this port, and it has each.
+} & Pick<NoticesDb, "dialect" | "tableExists" | "upsert" | "getDrizzle">;
 
 /**
  * The database surface a release transition needs INSIDE a transaction.
@@ -1706,6 +1708,8 @@ export class ReleasesRepository {
       /** The kind's snapshot, from the release as the transaction reads it. */
       data: (release: { title: string; timezone: string | null }) => TData;
       still?: readonly VersionsWhereCondition[];
+      /** What a repeat of a notice the owner already has does. */
+      onRepeat?: "replace" | "keep";
     }
   ): Promise<boolean> {
     const [release] = await tx.select<{
@@ -1735,6 +1739,7 @@ export class ReleasesRepository {
         subjectId: releaseId,
         occurrence: notice.occurrence,
         data: notice.data(release),
+        onRepeat: notice.onRepeat,
       },
       tx
     );
@@ -2498,6 +2503,9 @@ export class ReleasesRepository {
             timezone: release.timezone,
             ranAt: at.toISOString(),
           }),
+          // An owner the drain's pass already told keeps "missed its time":
+          // the run that follows is the same miss, not a new report.
+          onRepeat: "keep",
         });
       }
     );

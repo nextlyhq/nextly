@@ -146,8 +146,9 @@ export function adminContributions(def: Definition): PluginAdminContributions {
     ],
     // An entry's own design, where an author meets it.
     //
-    // The Design section of an entry's side panel, first, before Status:
-    // which design the entry is shown with, and its own design. Declared
+    // The Design section of an entry's side panel, after Status and
+    // Publishing, the first of the panel's content cards: which design the
+    // entry is shown with, and its own design. Declared
     // at the `collection.edit` place with no collections named, so it is
     // offered on every collection's entries, a collection the Schema
     // Builder adds later included; it draws nothing for an entry whose
@@ -159,19 +160,19 @@ export function adminContributions(def: Definition): PluginAdminContributions {
         place: "collection.edit",
         label: "Design",
         component: ENTRY_DESIGN_SECTION_COMPONENT,
-        before: "status",
+        after: "publishing",
         // On a phone the panel opens only from the document's menu, so
         // the section sits above the form there, where an author meets
         // which design the entry is shown with before its fields.
         narrow: "above-form",
         // The section's read, started as the edit page opens rather than
-        // once the section mounts, so the section is drawn above Status
-        // with the editor instead of pushing it down after.
+        // once the section mounts, so the section is drawn with the editor
+        // instead of pushing the sections under it down after.
         startupReads: [{ path: ENTRY_DESIGN_STARTUP_PATH }],
       },
       // Where the builder shows a Single's values, on every Single's side
       // panel, among the sections plugins add: after Last changed, before
-      // For developers. Offered on every Single, a Single the Schema Builder
+      // Details. Offered on every Single, a Single the Schema Builder
       // adds later included.
       {
         id: "nextlyhq-plugin-page-builder.single-shown-on",

@@ -54,7 +54,7 @@ import {
   type RepairPlan,
   type SlotDefaultSource,
 } from "@nextlyhq/blocks-engine";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { useFirstAdd, type FirstAdd } from "./canvas/first-add";
 import {
@@ -95,6 +95,11 @@ import {
   compositionRefusal,
   type CompositionRefusal,
 } from "./panels/add/inserter";
+import {
+  insteadThrough,
+  type ApplyGroup,
+  type RefusedEdit,
+} from "./refused-edit";
 
 // The history's bound, exported here since this is where it was always read.
 export { MAX_HISTORY } from "./editor-history";
@@ -428,7 +433,10 @@ export interface UseEditorStateArgs {
    * (insert, drag, keyboard, toolbar, paste) ends in an op group here, so this
    * is the one check none of them can miss, whatever a surface asked first.
    */
-  onPlacementRefused?: (refusal: LocatedPlacementBreak) => void;
+  onPlacementRefused?: (
+    refusal: LocatedPlacementBreak,
+    edit?: RefusedEdit
+  ) => void;
   /**
    * Which editing session this is. A different value starts the state again
    * from `initialDocument`: nothing selected and an empty history, as a fresh
@@ -463,7 +471,8 @@ function refusedForPlacement(
   before: BlockDocument,
   after: BlockDocument,
   { onPlacementRefused }: Pick<UseEditorStateArgs, "onPlacementRefused">,
-  limits: DocumentLimits
+  limits: DocumentLimits,
+  edit: Omit<RefusedEdit, "result">
 ): boolean {
   const refusal = placementRefusal(
     before,
@@ -472,7 +481,7 @@ function refusedForPlacement(
     limits
   );
   if (refusal === undefined) return false;
-  onPlacementRefused?.(refusal);
+  onPlacementRefused?.(refusal, { ...edit, result: after });
   return true;
 }
 
@@ -724,6 +733,26 @@ function composedLockAdded(
     childType: added.lock.childType,
     instanceId: added.instanceId,
   };
+}
+
+/**
+ * The verbs that make a fresh edit through the store's `run`, and the newest
+ * `run` kept in `latest` for a refused edit's offer, which is pressed long
+ * after the render that made it: taken once that render is committed.
+ */
+function useFreshEdits(
+  run: ApplyGroup,
+  latest: { current: ApplyGroup | null }
+): Pick<EditorState, "apply" | "applyAll"> {
+  useLayoutEffect(() => {
+    latest.current = run;
+  }, [run, latest]);
+  const apply = useCallback((op: BuilderOp) => run([op], "new"), [run]);
+  const applyAll = useCallback(
+    (ops: readonly BuilderOp[]) => run(ops, "new"),
+    [run]
+  );
+  return { apply, applyAll };
 }
 
 /** What the store reads at apply time: the host's sources and its saved copy. */
@@ -1232,6 +1261,8 @@ function useDocumentState({
    * a refused op does, which is nothing at all: no state change, no history
    * entry, and the caller told.
    */
+  // The newest `run`, for an offer a refusal makes (`RefusedEdit`).
+  const runRef = useRef<ApplyGroup | null>(null);
   /**
    * Apply a GROUP of ops as one action.
    *
@@ -1333,7 +1364,15 @@ function useDocumentState({
           latestDocument.current,
           group.document,
           composition.current,
-          limits
+          limits,
+          {
+            ops,
+            applyInstead: insteadThrough(
+              runRef,
+              latestDocument,
+              latestDocument.current
+            ),
+          }
         )
       ) {
         return null;
@@ -1366,12 +1405,7 @@ function useDocumentState({
     [limits, composerNow, push, setDocument, setSelection]
   );
 
-  const apply = useCallback((op: BuilderOp) => run([op], "new"), [run]);
-
-  const applyAll = useCallback(
-    (ops: readonly BuilderOp[]) => run(ops, "new"),
-    [run]
-  );
+  const { apply, applyAll } = useFreshEdits(run, runRef);
 
   /**
    * Take the newest entry off one stack and replay it, recording what takes

@@ -53,8 +53,8 @@ Installer and CLI usage data:
 - How long the install and its dependency step took, and, when one failed, the stage it stopped at and a fixed error code.
 - For each `nextly` command: the command, recorded as `nextly` when it starts and finishes, and as the first word typed after `nextly` when it fails. That word can be an option with its value, so a failing run started as `nextly --cwd=/path/to/project migrate` sends that folder path.
 - Also for each command: how many options it ran with, counting the CLI's own defaults, never their names or values; how long it took when it finished; and a fixed error code when it failed.
-- On every event: the tool's name and version, the Node.js version, the operating system and processor type, the package manager, whether it ran in CI or Docker, a random ID for that one run, the version of the list of events, and the time.
-- On `nextly` events only: a one-way hash of the project folder's path, salted with a random value that never leaves your machine.
+- On every event: the tool's name and version, the Node.js version, the operating system and processor type, the package manager, whether it ran in CI or Docker, a random ID for that one run, the version of the list of events, the time, and the name and version of PostHog's own library that sent it.
+- On `nextly` events only: a one-way hash of the path of the folder you ran the command from (not a `--cwd` folder), salted with a random value that never leaves your machine.
 - PostHog, the service that receives them, is told not to work out a location from the request.
 
 The fixed error codes are `install_failed`, `install_network`, `install_permission`, `install_disk_full`, `template_download_failed`, `template_parse_failed`, `config_generation_failed`, `db_connection_failed`, `migration_conflict` and `unknown`.

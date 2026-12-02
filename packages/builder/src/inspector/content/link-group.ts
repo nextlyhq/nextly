@@ -18,6 +18,7 @@
  *
  * @module link-group
  */
+import { LINK_WORDS } from "../../glossary/words";
 import { propIsSet, type EditableProp } from "../inspector";
 
 /** The props of one block's link, by the names the block declares them under. */
@@ -203,16 +204,31 @@ export function addressFor(typed: string): string | undefined {
 }
 
 /**
- * The `rel` flags offered as checkboxes, in the order they are listed:
- * Nofollow first, as the one most asked for.
+ * The `rel` flags offered as checkboxes under "Tell search engines", in the
+ * order they are listed: nofollow first, as the one most asked for. Each
+ * says what it tells them, with the line under it; the stored token stays
+ * the standard one.
  */
 export const REL_FLAGS: ReadonlyArray<{
   readonly token: string;
   readonly label: string;
+  readonly hint: string;
 }> = [
-  { token: "nofollow", label: "Nofollow" },
-  { token: "sponsored", label: "Sponsored" },
-  { token: "ugc", label: "User-generated" },
+  {
+    token: "nofollow",
+    label: LINK_WORDS.dontFollow,
+    hint: LINK_WORDS.dontFollowHint,
+  },
+  {
+    token: "sponsored",
+    label: LINK_WORDS.paidLink,
+    hint: LINK_WORDS.paidLinkHint,
+  },
+  {
+    token: "ugc",
+    label: LINK_WORDS.postedByVisitors,
+    hint: LINK_WORDS.postedByVisitorsHint,
+  },
 ];
 
 /** A stored `rel` as its tokens, in their stored order, each once. */

@@ -1,8 +1,8 @@
 "use client";
 
 /**
- * What the Content panel lists under Collections: each `admin.sidebarGroup`
- * under a sub-heading of its own, its collections indented under it, in the
+ * What the Content panel lists under Collections: each Content menu group
+ * (the `admin.group` the server answers) under a sub-heading of its own, its collections indented under it, in the
  * order its first collection appears; then the collections that name no
  * group, with the plugin menu items placed in Collections.
  *
@@ -13,7 +13,6 @@ import type { JSX } from "react";
 import { DynamicCollectionNav } from "@admin/components/features/dashboard/DynamicCollectionNav";
 import { PluginMenuItems } from "@admin/components/features/dashboard/PluginMenuItems";
 import { isRemovedFromCode } from "@admin/components/features/entries/removed-from-code-notice";
-import { useBranding } from "@admin/context/providers/BrandingProvider";
 import { groupCollections } from "@admin/lib/content-groups";
 import type { ApiCollection } from "@admin/types/entities";
 
@@ -40,14 +39,13 @@ export function ContentCollections({
   isActive: (href?: string) => boolean;
   folds: ContentFolds;
 }): JSX.Element {
-  const branding = useBranding();
   // A collection removed from code is kept out of the everyday lists: it
   // waits to be retired, and listed among the rest it is noise for editors.
   // It stays one press away, behind the Removed fold at the end, for whoever
   // may read it (the lists are already narrowed to what the reader may).
   const kept = matched.filter(collection => !isRemovedFromCode(collection));
   const removedCount = matched.length - kept.length;
-  const groups = groupCollections(kept, branding.customGroups);
+  const groups = groupCollections(kept);
   const hasUngrouped = groups.at(-1)?.slug === null;
   // The Removed fold starts closed, where every other part starts open, so
   // it is remembered the other way round: by whether it has been opened.

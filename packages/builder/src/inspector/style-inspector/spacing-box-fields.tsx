@@ -9,8 +9,11 @@
  * @module spacing-box-fields
  */
 import { isTokenRef } from "@nextlyhq/blocks-engine";
+import { TooltipProvider } from "@nextlyhq/ui";
+import { Info } from "lucide-react";
 import * as React from "react";
 
+import { ChromeTooltip } from "../../chrome-tooltip";
 import type { StyleControl } from "../../styles/style-controls";
 import {
   physicalSideName,
@@ -142,12 +145,32 @@ export function SpacingBox({
           {siteDefault}
         </p>
       )}
-      {bound ? (
-        <p className="nx-spacing-box__note">
-          Green values come from your spacing variables.
-        </p>
-      ) : null}
+      {bound ? <GreenLegend /> : null}
     </div>
+  );
+}
+
+/** What a green value in the box means, said by its mark's tooltip. */
+const GREEN_LEGEND = "Green values come from your spacing variables.";
+
+/**
+ * What green means, in the tooltip of one small mark at the box's corner,
+ * which hover, keyboard focus and a tap all open: a standing line under the
+ * box said it on every block holding a variable.
+ */
+function GreenLegend(): React.JSX.Element {
+  return (
+    <TooltipProvider delayDuration={300}>
+      <ChromeTooltip content={GREEN_LEGEND} opensOnTap>
+        <button
+          type="button"
+          className="nx-spacing-box__legend"
+          aria-label="What green values mean"
+        >
+          <Info size={14} aria-hidden="true" />
+        </button>
+      </ChromeTooltip>
+    </TooltipProvider>
   );
 }
 
@@ -240,7 +263,8 @@ function SpacingRing({
                 control={control}
                 side={sideOf(box, control)}
                 label={name}
-                summary={undefined}
+                // What the ring does, then what the side writes, on hover.
+                summary={property.summary}
                 // The side's whole name, so its actions say "Reset Margin top"
                 // rather than naming the property twice.
                 propertyLabel={name}

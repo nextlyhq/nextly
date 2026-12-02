@@ -90,6 +90,12 @@ vi.mock("../RemoveLayoutAction", () => ({
   },
 }));
 
+const dropped = vi.hoisted(() => vi.fn());
+vi.mock("../page-layout", async importOriginal => ({
+  ...(await importOriginal<typeof import("../page-layout")>()),
+  dropPageChoiceOf: dropped,
+}));
+
 const toasts = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock("@nextlyhq/ui", async importOriginal => ({
   ...(await importOriginal<typeof import("@nextlyhq/ui")>()),
@@ -101,6 +107,7 @@ Element.prototype.releasePointerCapture ??= () => {};
 Element.prototype.scrollIntoView ??= () => {};
 
 const { HeaderFooterGroup } = await import("./header-footer-group");
+const { setUnsavedPageChoice } = await import("../page-layout");
 
 /** The admin's query client, kept per test, so a test can see what it asks. */
 let queryClient = new QueryClient();
@@ -564,5 +571,246 @@ describe("a set's menu", () => {
         value: location,
       });
     }
+  });
+});
+
+describe("a site with one header & footer", () => {
+  const site = () =>
+    set("main", "Main", {
+      areasFilled: ["header", "footer"],
+      regions: [
+        { area: "header", componentId: "h-main" },
+        { area: "footer", componentId: "f-main" },
+      ],
+    });
+
+  beforeEach(() => {
+    answer([site()]);
+    counts = { data: { main: { pages: 12, floor: false } } };
+    window.history.replaceState(
+      null,
+      "",
+      "/admin/collections/pages/p1/builder"
+    );
+  });
+  afterEach(() => {
+    act(() => setUnsavedPageChoice(null));
+  });
+
+  it("shows Site header and Site footer, each with its own picture and Used on N pages, and nothing of a list", () => {
+    render(<HeaderFooterGroup folds={folds} here="Pricing" />);
+    const shown = within(
+      screen.getByRole("list", { name: "Header & footer" })
+    ).getAllByRole("listitem");
+    expect(shown.map(row => row.textContent)).toEqual([
+      // Each with the Linked mark, as every header & footer row has.
+      "h-mainSite headerUsed on 12 pagesLinked",
+      "f-mainSite footerUsed on 12 pagesLinked",
+    ]);
+    expect(
+      screen.queryByRole("list", { name: "Headers & footers" })
+    ).toBeNull();
+    expect(screen.queryByText(/New header & footer/)).toBeNull();
+    expect(screen.queryByText(/Make site default/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /^More for/ })).toBeNull();
+  });
+
+  it("opens the site's header & footer with the footer selected, and the way back", () => {
+    render(<HeaderFooterGroup folds={folds} here="Pricing" />);
+    const footer = screen.getByRole("link", { name: /^Site footer/ });
+    const [path, query] = (footer.getAttribute("href") ?? "").split("?");
+    expect(path).toBe("/admin/collections/layouts/main/in-builder");
+    const params = new URLSearchParams(query);
+    expect(params.get("part")).toBe("footer");
+    expect(params.get("return")).toBe("/admin/collections/pages/p1/builder");
+    expect(
+      new URLSearchParams(
+        screen
+          .getByRole("link", { name: /^Site header/ })
+          .getAttribute("href")
+          ?.split("?")[1]
+      ).get("part")
+    ).toBe("header");
+  });
+
+  it("lists every set as today once there are two, and the one-header view again when back to one", () => {
+    const { rerender } = render(<HeaderFooterGroup folds={folds} />);
+    answer([site(), set("pricing", "Pricing")]);
+    counts = {
+      data: {
+        main: { pages: 11, floor: false },
+        pricing: { pages: 1, floor: false },
+      },
+    };
+    rerender(<HeaderFooterGroup folds={folds} />);
+    expect(rows().map(row => row.textContent)).toEqual([
+      expect.stringContaining("Site defaultSite default · 11 pages"),
+      expect.stringContaining("Header & footer: Pricing1 page"),
+      expect.stringContaining("New header & footer"),
+    ]);
+    answer([site()]);
+    rerender(<HeaderFooterGroup folds={folds} />);
+    expect(screen.getByRole("link", { name: /^Site header/ })).toBeTruthy();
+    expect(
+      screen.queryByRole("list", { name: "Headers & footers" })
+    ).toBeNull();
+  });
+
+  it("keeps the list while it is cut short or the one set is not the default", () => {
+    (choices.data as { meta: { more: boolean } }).meta.more = true;
+    const { rerender } = render(<HeaderFooterGroup folds={folds} />);
+    expect(
+      screen.getByRole("list", { name: "Headers & footers" })
+    ).toBeTruthy();
+    answer([site()], "other");
+    rerender(<HeaderFooterGroup folds={folds} />);
+    expect(
+      screen.getByRole("list", { name: "Headers & footers" })
+    ).toBeTruthy();
+  });
+});
+
+describe("a page's unsaved choice in the counts", () => {
+  afterEach(() => {
+    act(() => setUnsavedPageChoice(null));
+  });
+
+  it("moves the open page from one header & footer's count to the other's before it is saved", () => {
+    answer([set("main", "Main"), set("landing", "Landing")]);
+    counts = {
+      data: {
+        main: { pages: 11, floor: false },
+        landing: { pages: 3, floor: false },
+      },
+    };
+    render(<HeaderFooterGroup folds={folds} />);
+    act(() =>
+      setUnsavedPageChoice({
+        saved: { layout: null, noHeaderFooter: false },
+        chosen: { layout: "landing", noHeaderFooter: false },
+      })
+    );
+    expect(rows().map(row => row.textContent)).toEqual([
+      expect.stringContaining("Site default · 10 pages"),
+      expect.stringContaining(
+        "Header & footer: Landing4 pages · Not saved yet"
+      ),
+      expect.stringContaining("New header & footer"),
+    ]);
+  });
+
+  it("counts a page choosing a draft for it and for the site default it falls back to, as the server does", () => {
+    answer([
+      set("main", "Main"),
+      set("campaign", "Campaign", { published: false }),
+    ]);
+    counts = {
+      data: {
+        main: { pages: 11, floor: false },
+        campaign: { pages: 0, floor: false },
+      },
+    };
+    render(<HeaderFooterGroup folds={folds} />);
+    act(() =>
+      setUnsavedPageChoice({
+        saved: { layout: null, noHeaderFooter: false },
+        chosen: { layout: "campaign", noHeaderFooter: false },
+      })
+    );
+    // Still drawn inside the default until the draft is published, so
+    // still the default's page too.
+    expect(rows()[0]?.textContent).toContain("Site default · 11 pages");
+    expect(rows()[1]?.textContent).toContain("Header & footer: Campaign1 page");
+  });
+
+  it("says the site default's count as a floor when the page leaves a header & footer the author cannot read", () => {
+    answer([set("main", "Main"), set("landing", "Landing")]);
+    counts = {
+      data: {
+        main: { pages: 11, floor: false },
+        landing: { pages: 3, floor: false },
+      },
+    };
+    render(<HeaderFooterGroup folds={folds} />);
+    act(() =>
+      setUnsavedPageChoice({
+        // Published or not, the author's list cannot say, so the server's
+        // count of the default may never have held this page.
+        saved: { layout: "hidden", noHeaderFooter: false },
+        chosen: { layout: "landing", noHeaderFooter: false },
+      })
+    );
+    // The server counted the page for the default only if that set is
+    // unpublished, which the author's list cannot say: at least 10 either way.
+    expect(rows()[0]?.textContent).toContain(
+      "Site default · At least 10 pages"
+    );
+    expect(rows()[1]?.textContent).toContain("Header & footer: Landing4 pages");
+  });
+
+  it("moves no count where the page's saved choice is a working draft the counts do not read", () => {
+    answer([set("main", "Main"), set("landing", "Landing")]);
+    counts = {
+      data: {
+        main: { pages: 11, floor: false },
+        landing: { pages: 3, floor: false },
+      },
+    };
+    render(<HeaderFooterGroup folds={folds} />);
+    act(() =>
+      setUnsavedPageChoice({
+        // The live page may follow the default whatever its draft says, so
+        // where it sits in the counts is not known from the form.
+        saved: { layout: "landing", noHeaderFooter: false },
+        chosen: { layout: null, noHeaderFooter: false },
+        savedIsLive: false,
+      })
+    );
+    expect(rows()[0]?.textContent).toContain("Site default · 11 pages");
+    expect(rows()[1]?.textContent).toContain("Header & footer: Landing3 pages");
+  });
+
+  it("reads the counts again once the page is saved", () => {
+    answer([set("main", "Main"), set("landing", "Landing")]);
+    render(<HeaderFooterGroup folds={folds} />);
+    act(() =>
+      setUnsavedPageChoice({
+        saved: { layout: null, noHeaderFooter: false },
+        chosen: { layout: "landing", noHeaderFooter: false },
+      })
+    );
+    refetch.mockClear();
+    act(() => setUnsavedPageChoice(null));
+    expect(refetch).toHaveBeenCalled();
+  });
+
+  it("counts a page switched to None for no header & footer", () => {
+    answer([set("main", "Main"), set("landing", "Landing")]);
+    counts = {
+      data: {
+        main: { pages: 11, floor: false },
+        landing: { pages: 3, floor: false },
+      },
+    };
+    render(<HeaderFooterGroup folds={folds} />);
+    act(() =>
+      setUnsavedPageChoice({
+        saved: { layout: "landing", noHeaderFooter: false },
+        chosen: { layout: "landing", noHeaderFooter: true },
+      })
+    );
+    expect(rows()[1]?.textContent).toContain("Header & footer: Landing2 pages");
+    expect(rows()[0]?.textContent).toContain("Site default · 11 pages");
+  });
+});
+
+describe("deleting a header & footer the open page has chosen", () => {
+  it("takes the page's unsaved choice back to the site's and ends editing it", async () => {
+    dropped.mockClear();
+    answer([set("main", "Main"), set("landing", "Landing")]);
+    render(<HeaderFooterGroup folds={folds} currentPageId="p1" />);
+    const landing = flows.removeArgs.find(args => args.entryId === "landing");
+    act(() => landing?.leave("delete", []));
+    expect(dropped).toHaveBeenCalledWith("landing");
   });
 });

@@ -1582,4 +1582,54 @@ describe("one screen's callers", () => {
       focusManager.setFocused(undefined);
     }
   });
+
+  it("re-render a reader at most once for the next screen's unchanged answer, and not for asking", async () => {
+    // Every screen asks again; the frame reads the answer on every screen. A
+    // reader that re-rendered when the request went out, and again when the
+    // same answer came back, re-drew the rail twice per change of screen.
+    const client = newClient();
+    let renders = 0;
+    const shell = renderHook(
+      () => {
+        renders += 1;
+        return useCurrentUserPermissions();
+      },
+      { wrapper: wrapperFor(client) }
+    );
+    await waitFor(() => expect(shell.result.current.hasAnswer).toBe(true));
+    // Once, the answer stopped counting (a change the admin made), as at
+    // sign-in: the reader then looked at whether a refresh was under way.
+    act(() => invalidateCurrentUserAccess(client));
+    await waitFor(() => expect(shell.result.current.hasAnswer).toBe(true));
+    await act(async () => {
+      await new Promise(done => setTimeout(done, 20));
+    });
+    const asked = permissionAsks();
+
+    let release = () => {};
+    server.permissionsGate = new Promise<void>(done => {
+      release = done;
+    });
+    onScreen.pathname = "/admin/collections/posts";
+    shell.rerender();
+    const afterTheScreen = renders;
+
+    // Asked, and still waiting for the answer: nothing to re-draw.
+    await waitFor(() => expect(permissionAsks()).toBe(asked + 1));
+    await act(async () => {
+      await new Promise(done => setTimeout(done, 20));
+    });
+    expect(renders).toBe(afterTheScreen);
+
+    // The same answer back: at most once.
+    await act(async () => {
+      release();
+      await new Promise(done => setTimeout(done, 20));
+    });
+    expect(
+      client.getQueryState(CURRENT_USER_PERMISSIONS_KEY)?.fetchStatus
+    ).toBe("idle");
+    expect(renders - afterTheScreen).toBeLessThanOrEqual(1);
+    expect(shell.result.current.hasPermission("update-posts")).toBe(true);
+  });
 });

@@ -475,6 +475,23 @@ describe("the component's fields, with nothing selected", () => {
     expect(list.textContent).not.toMatch(/·\s*Title|Exposed/);
   });
 
+  it("names a slot's row as the space where each page adds its own blocks", () => {
+    mount(
+      component({
+        slots: { body: { label: "Body", nodeId: "s1", slot: "body" } },
+      }),
+      null
+    );
+    const row = document.querySelector('[data-slot-id="body"]');
+    if (row === null) throw new Error("no slot row");
+    const mark = within(row as HTMLElement).getByRole("img", {
+      name: "Space where each page adds its own blocks",
+    });
+    expect(mark.getAttribute("title")).toBe(
+      "Space where each page adds its own blocks"
+    );
+  });
+
   it("selects the field's block from its row", () => {
     const editor = mount(exposedWithVariant, null);
     fireEvent.click(

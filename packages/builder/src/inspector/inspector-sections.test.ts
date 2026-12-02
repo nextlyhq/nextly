@@ -35,6 +35,14 @@ describe("the placement table", () => {
       "Border",
       "Effects",
       "Icon",
+      // A Menu's parts, drawn only for a block that draws a menu.
+      "Menu",
+      "Links",
+      "Current link",
+      "Current area",
+      "Dropdown",
+      "☰ button",
+      "Phone menu",
       "CSS properties",
     ]);
   });
@@ -120,6 +128,9 @@ describe("which tier shows without being asked", () => {
       "icon-chosen",
       "icon-drawn",
       "more",
+      // A Menu's parts: only in Normal, since a state on the Menu is the
+      // whole menu hovered.
+      "normal-state",
       "state",
     ]);
   });
@@ -192,6 +203,74 @@ describe("which tier shows without being asked", () => {
     expect(tierShows("focus-state", plain)).toBe(false);
     expect(tierShows("focus-state", { ...plain, state: "hover" })).toBe(false);
     expect(tierShows("focus-state", { ...plain, state: "focus" })).toBe(true);
+  });
+
+  it("places a menu's rows in a section per part, shown only while Normal is edited", () => {
+    const sections: Record<string, readonly string[]> = {
+      menu: ["menuGap", "menuAlign"],
+      "menu-links": [
+        "menuLinkColor",
+        "menuLinkBackground",
+        "menuLinkHoverColor",
+        "menuLinkHoverBackground",
+        "menuLinkFocusColor",
+        "menuLinkFocusBackground",
+        "menuLinkPressedColor",
+        "menuLinkPressedBackground",
+        "menuFocusRing",
+      ],
+      "menu-current": [
+        "menuCurrentColor",
+        "menuCurrentBackground",
+        "menuCurrentWeight",
+      ],
+      "menu-area": ["menuAreaColor", "menuAreaBackground"],
+      "menu-dropdown": [
+        "menuDropdownBackground",
+        "menuDropdownCorners",
+        "menuDropdownShadow",
+        "menuDropdownPadding",
+      ],
+      "menu-button": [
+        "menuButtonColor",
+        "menuButtonBackground",
+        "menuButtonCorners",
+        "menuButtonPadding",
+      ],
+      "menu-panel": [
+        "menuPanelColor",
+        "menuPanelBackground",
+        "menuPanelPadding",
+      ],
+    };
+    for (const [section, properties] of Object.entries(sections)) {
+      expect(
+        INSPECTOR_SECTIONS.find(each => each.key === section)?.properties.map(
+          ([property, tier]) => `${property} ${tier}`
+        ),
+        section
+      ).toEqual(properties.map(property => `${property} normal-state`));
+    }
+    expect(
+      INSPECTOR_SECTIONS.filter(each => each.key.startsWith("menu")).map(
+        each => each.label
+      )
+    ).toEqual([
+      "Menu",
+      "Links",
+      "Current link",
+      "Current area",
+      "Dropdown",
+      "☰ button",
+      "Phone menu",
+    ]);
+    // A property the table doesn't name still lands with the menu's.
+    expect(placementOf("menuSomethingNew", "menu").section).toBe("menu");
+    expect(tierShows("normal-state", plain)).toBe(true);
+    expect(tierShows("normal-state", { ...plain, state: "hover" })).toBe(false);
+    expect(tierShows("normal-state", { ...plain, state: "active" })).toBe(
+      false
+    );
   });
 
   it("shows a button's icon size and gap only while it has an icon", () => {

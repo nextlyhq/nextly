@@ -14,6 +14,7 @@
 import {
   isComponentDocument,
   type BlockDocument,
+  type NamedClass,
 } from "@nextlyhq/blocks-engine";
 import {
   ComponentBanner,
@@ -84,9 +85,11 @@ export interface PreviewedEditing extends VariantPreviewState {
  */
 function usePreviewedEditing(
   document: BlockDocument,
-  inline: InlineTyping
+  inline: InlineTyping,
+  library: readonly NamedClass[] | undefined
 ): PreviewedEditing {
-  const preview = useVariantPreview(document);
+  // With the site's styles, so a variant's block style shows on the canvas.
+  const preview = useVariantPreview(document, library);
   const typing = preview.previewing === undefined;
   return {
     ...preview,
@@ -129,6 +132,7 @@ export function useComponentView({
   componentFacts,
   here,
   inline,
+  library,
 }: {
   initialDocument: BlockDocument;
   editor: EditorState;
@@ -144,6 +148,8 @@ export function useComponentView({
   here: string | undefined;
   /** The editor's inline typing, withheld while a variant is previewed. */
   inline: InlineTyping;
+  /** The site's styles the canvas draws with, for a variant's block style. */
+  library?: readonly NamedClass[] | undefined;
 }): ComponentView {
   const isSection = useCallback(
     (nodeId: string) => editor.document.nodes.some(node => node.id === nodeId),
@@ -177,6 +183,6 @@ export function useComponentView({
         )
       : null,
     offersBack: showsBanner && back !== undefined,
-    preview: usePreviewedEditing(editor.document, inline),
+    preview: usePreviewedEditing(editor.document, inline, library),
   };
 }

@@ -23,7 +23,11 @@ import {
   SCOPED_ID_PREFIX,
   type UnresolvedInstance,
 } from "./resolve-instances-contract";
-import { editedProps, type NodePlan } from "./resolve-instances-exposures";
+import {
+  editedProps,
+  wearBlockStyle,
+  type NodePlan,
+} from "./resolve-instances-exposures";
 import {
   type ComposedScope,
   type ResolveRun,
@@ -324,6 +328,13 @@ export function scopeNode(
   // what gates a node, and an instance saying "show this" means the reader
   // should stop asking.
   if (plan?.visible === true) delete scoped.visibility;
+  // A style property's block style, worn against the site's block styles.
+  // Without them, or for a style the block's type doesn't have, the node
+  // keeps the style the component gave it.
+  if (plan?.blockStyle !== undefined) {
+    ctx.run.readBlockStyle = true;
+    wearBlockStyle(scoped, plan.blockStyle, ctx.run.blockStyles);
+  }
   if (plan !== undefined && plan.props.length > 0) {
     scoped.props = editedProps(node.props, plan.props);
   }

@@ -27,7 +27,7 @@ import { RICH_TEXT_PROP_TYPE } from "./rich-text";
  */
 export function exposureTypeForProp(
   schema: PropSchema | undefined
-): Exclude<ExposedPropertyType, "visibility"> | undefined {
+): Exclude<ExposedPropertyType, "visibility" | "style"> | undefined {
   switch (schema?.type) {
     case "text":
     case "textarea":

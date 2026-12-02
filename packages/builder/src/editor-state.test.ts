@@ -1671,10 +1671,15 @@ describe("the placement rule on every edit", () => {
 
     expect(outcome).toBeNull();
     expect(result.current.canUndo).toBe(false);
+    // With the edit it refused, for a refusal that offers another way.
     expect(onPlacementRefused).toHaveBeenCalledWith(
       expect.objectContaining({
         id: "btn",
         verdict: expect.objectContaining({ reason: "content-model" }),
+      }),
+      expect.objectContaining({
+        ops: [expect.objectContaining({ kind: "insert" })],
+        applyInstead: expect.any(Function),
       })
     );
   });

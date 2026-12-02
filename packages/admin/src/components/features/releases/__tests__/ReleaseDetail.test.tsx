@@ -115,6 +115,7 @@ vi.mock("../release-timezone", async importOriginal => ({
 }));
 
 import { ReleaseDetail } from "../ReleaseDetail";
+import { ReleaseTitleCell } from "../ReleaseListCells";
 
 const NOTHING: ReleaseCapabilities = {
   schedule: false,
@@ -463,6 +464,28 @@ describe("an empty release", () => {
 describe("a single-document release", () => {
   const single = [member("m1", "posts", "e1")];
 
+  it("is marked on its page with the mark the list draws", () => {
+    setUp({ kind: "single", members: single, can: NOTHING });
+    render(<ReleaseDetail id="r1" />);
+    const header = within(screen.getByRole("banner"));
+    // The words sit in their own span inside the mark, so it can end them
+    // in an ellipsis where it is narrow; the mark is that span's parent.
+    const words = header.getByText("Single document");
+    const mark = words.parentElement;
+    expect(words.className).toContain("truncate");
+    // The list's mark: the same words after the same icon, which no one
+    // hears.
+    const { container } = render(
+      <ReleaseTitleCell release={{ ...release(), kind: "single" }} />
+    );
+    const listMark = within(container).getByText("Single document")
+      .parentElement as HTMLElement;
+    expect(mark?.textContent).toBe(listMark.textContent);
+    expect(mark?.querySelector("svg")?.outerHTML).toBe(
+      listMark.querySelector("svg")?.outerHTML
+    );
+  });
+
   it("says that taking its document out cancels it", async () => {
     const user = userEvent.setup();
     setUp({
@@ -598,11 +621,52 @@ describe("where a release stands", () => {
     );
   });
 
+  it("says in its readiness panel why an overdue release needs attention", () => {
+    mocks.overdue.mockReturnValue({ data: ["r1"], isError: false });
+    setUp(past);
+    render(<ReleaseDetail id="r1" />);
+    const panel = within(screen.getByRole("status", { name: "" }));
+    expect(
+      panel.getByText("This release missed its time and hasn't gone live.")
+    ).toBeTruthy();
+    expect(panel.getByText("Publish it now, or reschedule it.")).toBeTruthy();
+  });
+
+  it("says an overdue release with no documents missed its time too", () => {
+    mocks.overdue.mockReturnValue({ data: ["r1"], isError: false });
+    // Nothing in it at all, hidden or not.
+    setUp({ ...past, members: [], hidden: [] });
+    render(<ReleaseDetail id="r1" />);
+    expect(
+      screen.getByText("This release missed its time and hasn't gone live.")
+    ).toBeTruthy();
+    // Nothing to count, so no bar of how many are ready.
+    expect(screen.queryByRole("progressbar")).toBeNull();
+  });
+
+  it("gives an overdue release no guidance until its documents are read", () => {
+    mocks.overdue.mockReturnValue({ data: ["r1"], isError: false });
+    // The checks found a document to fix, which the documents not yet read
+    // cannot count: "Publish it now" would be wrong guidance.
+    for (const read of [
+      { data: undefined, isPending: true, isError: false },
+      { data: undefined, isPending: false, isError: true },
+    ]) {
+      setUp({ ...past, readiness: ONE_HARD });
+      mocks.members.mockReturnValue(read);
+      const { unmount } = render(<ReleaseDetail id="r1" />);
+      expect(screen.queryByText(/Publish it now/)).toBeNull();
+      expect(screen.queryByText(/missed its time/)).toBeNull();
+      unmount();
+    }
+  });
+
   it("says Scheduled when the read does not hold it", () => {
     mocks.overdue.mockReturnValue({ data: ["someone-else"], isError: false });
     setUp(past);
     render(<ReleaseDetail id="r1" />);
     expect(screen.getByText("Scheduled")).toBeTruthy();
+    expect(screen.queryByText(/missed its time/)).toBeNull();
   });
 
   it("claims no state while overdue is unknown, loading or failed", () => {

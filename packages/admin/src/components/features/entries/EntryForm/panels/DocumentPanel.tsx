@@ -31,27 +31,27 @@ import { DetailsSection } from "./DetailsSection";
 import { PanelSection } from "./PanelSection";
 import { PublishingSection } from "./PublishingSection";
 import {
-  ForDevelopersSection,
   LastChangedSection,
+  SingleDetailsSection,
   WhatThisIsSection,
   type SinglePanelFacts,
 } from "./SinglePanelSections";
 import { StatusSection, type PanelDocumentStatus } from "./StatusSection";
 
 // The document panel's sections, in the one order both editors draw them:
-// Status, then Publishing, then Language, then Details, then any a plugin
-// adds for the collection. Each section decides
-// whether it applies and draws nothing where it does not, so a document
-// without a lifecycle or languages reads the sections it has, in that order.
-// A side panel section a plugin declares at an edit page's place is drawn
-// where the server placed it among the built-in four (`panelOrder`, from
-// `placedPanelOrder`), and a built-in it replaces is not drawn.
+// Status, then Publishing, then Language, then any a plugin adds, then
+// Details, last, so the document's ID stays at the panel's foot however many
+// sections are added above it. Each section decides whether it applies and
+// draws nothing where it does not, so a document without a lifecycle or
+// languages reads the sections it has, in that order. A side panel section a
+// plugin declares at an edit page's place is drawn where the server placed it
+// among the built-in four (`panelOrder`, from `placedPanelOrder`, which keeps
+// Details last), and a built-in it replaces is not drawn.
 //
 // A Single's panel says more about the document, since a Single rarely has
 // a lifecycle or languages to fill it: what this is, first; when it was last
 // changed and by whom, after the lifecycle and language sections and before
-// any plugin's; and Details drawn as "For developers", in Details' own
-// place, so a section anchored to Details stays beside it.
+// any plugin's; and its own Details, in Details' place.
 
 export { pillStateFromForm, PILL_LABEL, type PillState } from "./pill-state";
 export type { SinglePanelFacts } from "./SinglePanelSections";
@@ -96,7 +96,7 @@ export interface DocumentPanelProps {
   /** Withholds opening another language; the same as `actionsDisabled` unless given. */
   navigationDisabled?: boolean;
   /**
-   * Sections plugins add for this collection, drawn after Details under the
+   * Sections plugins add for this collection, drawn before Details under the
    * heading the panel draws for its own sections.
    */
   pluginSections?: readonly PluginPanelSectionEntry[];
@@ -120,7 +120,7 @@ export interface DocumentPanelProps {
   placedSectionProps?: SidebarSectionProps | DocumentPanelSectionProps;
   /**
    * The Single this panel is about, which makes it a Single's panel (what
-   * this is, last changed, For developers). Absent, it is an entry's.
+   * this is, last changed, its own Details). Absent, it is an entry's.
    */
   single?: SinglePanelFacts;
 }
@@ -233,6 +233,36 @@ export function DocumentPanel({
     ) : null;
   const statusPlaced = panelOrder.some(isStatusPart);
 
+  // The sections plugins add for the collection by its slug, drawn straight
+  // above Details, where the placed order ends with the sections anchored
+  // after it; at the end where a placed section replaces Details.
+  const slugSections =
+    pluginSectionProps === undefined
+      ? null
+      : pluginSections.map(section => (
+          // The panel's own section, so its heading, padding and divider
+          // are the built-in ones in either scheme; the plugin draws the
+          // body, inside its own error boundary, and a body that draws
+          // nothing for this document leaves no empty heading.
+          <PanelSection
+            key={`${section.plugin}:${section.component}:${section.title}`}
+            title={section.title}
+            collapsesWhenEmpty
+          >
+            {section.loading === true ? (
+              // The panel's own loading look, as the Publishing section
+              // draws it, until the component has arrived.
+              <div aria-busy="true">
+                <span className="sr-only">Loading {section.title}</span>
+                <Skeleton className="h-4 w-40" />
+              </div>
+            ) : (
+              <PluginSlot path={section.component} props={pluginSectionProps} />
+            )}
+          </PanelSection>
+        ));
+  const detailsPlaced = panelOrder.some(isDetailsPart);
+
   return (
     <div className="flex flex-col" data-testid="document-panel-sections">
       {about.lead}
@@ -245,6 +275,7 @@ export function DocumentPanel({
               : `placed:${part.id}`
           }
         >
+          {isDetailsPart(part) ? slugSections : null}
           {part.kind === "builtIn" ? (
             builtIn(part.name)
           ) : placedSectionProps === undefined ? null : (
@@ -254,35 +285,14 @@ export function DocumentPanel({
           {about.after(index)}
         </Fragment>
       ))}
-      {pluginSectionProps === undefined
-        ? null
-        : pluginSections.map(section => (
-            // The panel's own section, so its heading, padding and divider
-            // are the built-in ones in either scheme; the plugin draws the
-            // body, inside its own error boundary, and a body that draws
-            // nothing for this document leaves no empty heading.
-            <PanelSection
-              key={`${section.plugin}:${section.component}:${section.title}`}
-              title={section.title}
-              collapsesWhenEmpty
-            >
-              {section.loading === true ? (
-                // The panel's own loading look, as the Publishing section
-                // draws it, until the component has arrived.
-                <div aria-busy="true">
-                  <span className="sr-only">Loading {section.title}</span>
-                  <Skeleton className="h-4 w-40" />
-                </div>
-              ) : (
-                <PluginSlot
-                  path={section.component}
-                  props={pluginSectionProps}
-                />
-              )}
-            </PanelSection>
-          ))}
+      {detailsPlaced ? null : slugSections}
     </div>
   );
+}
+
+/** Whether a part of the panel's order is the built-in Details section. */
+function isDetailsPart(part: PanelOrderEntry): boolean {
+  return part.kind === "builtIn" && part.name === "details";
 }
 
 /** Whether a part of the panel's order is the built-in Status section. */
@@ -299,7 +309,7 @@ interface SingleParts {
   lead: React.ReactNode;
   /** Drawn straight after the placed section at `index`. */
   after: (index: number) => React.ReactNode;
-  /** For developers, drawn in Details' place; null keeps Details. */
+  /** A Single's own Details, drawn in Details' place; null keeps an entry's. */
   developers: React.ReactNode;
 }
 
@@ -328,7 +338,7 @@ function changedAtOf(
 /**
  * What a Single's panel draws besides the shared sections: what this is,
  * its last change after the last of its lifecycle and language sections (so
- * every section a plugin adds comes after it), and "For developers" in
+ * every section a plugin adds comes after it), and its own Details in
  * Details' place.
  */
 function singleParts({
@@ -360,7 +370,7 @@ function singleParts({
       </>
     ),
     after: index => (index === lastChangedAfter ? lastChanged : null),
-    developers: <ForDevelopersSection apiAddress={apiAddress} id={entry?.id} />,
+    developers: <SingleDetailsSection apiAddress={apiAddress} id={entry?.id} />,
   };
 }
 

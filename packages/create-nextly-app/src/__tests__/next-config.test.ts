@@ -13,6 +13,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
+  buildNextConfigTemplate,
   getServerExternalPackages,
   nextConfigFiles,
   patchNextConfig,
@@ -478,6 +479,32 @@ describe("an app with no Next config", () => {
     expect(text).not.toContain("import type");
     expect(text).not.toMatch(/:\s*NextConfig/);
     for (const entry of quoted(REQUIRED)) expect(text).toContain(entry);
+  });
+});
+
+describe("a config Nextly writes for a new app", () => {
+  // Local uploads Next.js serves as static files carry the headers Nextly's
+  // uploads route sends: nosniff, and on an SVG the policy that stops it
+  // running script when opened directly.
+  it.each([
+    ["TypeScript", "next.config.ts", true],
+    ["JavaScript", "next.config.mjs", false],
+  ])("sends the upload headers, in %s", async (_language, file, typescript) => {
+    if (typescript) await write("tsconfig.json", "{}\n");
+    await patchNextConfig(dir, postgres);
+    const text = await read(file);
+    expect(text).toMatch(
+      /import \{[^}]*\bnextlyUploadHeaders\b[^}]*\} from "nextly\/next";/
+    );
+    expect(text).toContain(
+      "  async headers() {\n    return nextlyUploadHeaders();\n  },"
+    );
+  });
+
+  it("sends them in the config a new project is made with", () => {
+    const text = buildNextConfigTemplate(postgres);
+    expect(text).toContain("nextlyUploadHeaders");
+    expect(text).toContain("return nextlyUploadHeaders();");
   });
 });
 

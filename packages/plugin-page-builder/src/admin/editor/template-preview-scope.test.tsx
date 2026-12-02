@@ -52,7 +52,10 @@ vi.mock("./canvas-source-check", async importOriginal => ({
   ...(await importOriginal<typeof import("./canvas-source-check")>()),
   useCanvasSourceCheck: () => undefined,
 }));
+// The Pages panel's templates read, which the bar's count comes from.
+const usePluginRoute = vi.hoisted(() => vi.fn());
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
+  usePluginRoute,
   useCurrentUserId: () => "u1",
   useDocumentIdentity: () => ({
     kind: "collection",
@@ -135,6 +138,7 @@ const LISTED: PreviewEntriesResponse = {
     mayCreate: true,
     labels: { singular: "Article", plural: "Articles" },
     blocksFields: [{ name: "body", label: "Body" }],
+    richTextFields: [{ name: "summary", label: "Summary" }],
   },
 };
 
@@ -145,6 +149,15 @@ const ENTRY: PreviewEntryResponse = {
   editorValues: { id: "a1", slug: "a-content-model", body: BODY },
   publicValues: { id: "a1", slug: "a-content-model", body: BODY },
   fields: [],
+};
+
+/** The Pages panel's templates: another collection's, then this one's. */
+const PANEL = {
+  items: [
+    { id: "t0", use: { entries: 9, total: 9, own: 0 } },
+    { id: "t1", use: { entries: 40, total: 42, own: 2 } },
+  ],
+  meta: {},
 };
 
 /** What the canvas's sources answer, the same on every ask. */
@@ -183,10 +196,20 @@ function Canvas(): null {
   return null;
 }
 
-/** A template's form naming the articles collection, around its editor. */
-function Editor(): JSX.Element {
+/**
+ * A template's form naming the articles collection, around its editor; with
+ * `ownDesignOf`, an own design of that article instead.
+ */
+function Editor({
+  ownDesignOf,
+}: {
+  readonly ownDesignOf?: string;
+}): JSX.Element {
   const { control } = useForm({
-    defaultValues: { collection: "entry-articles" },
+    defaultValues:
+      ownDesignOf === undefined
+        ? { collection: "entry-articles" }
+        : { entryCollection: "entry-articles", entryId: ownDesignOf },
   });
   return (
     <TemplatePreviewScope control={control}>
@@ -207,6 +230,12 @@ beforeEach(() => {
   listPreviewEntries.mockResolvedValue(LISTED);
   readPreviewEntry.mockResolvedValue(ENTRY);
   writePluginRoute.mockResolvedValue(BINDINGS);
+  usePluginRoute.mockReset();
+  usePluginRoute.mockImplementation(({ enabled }: { enabled: boolean }) => ({
+    data: enabled ? PANEL : undefined,
+    error: null,
+    refetch: vi.fn(),
+  }));
 });
 
 afterEach(cleanup);
@@ -248,5 +277,45 @@ describe("a template holding Entry content, previewed with an entry", () => {
     expect(seen.collection?.singular).toBe("article");
     expect(seen.collection?.plural).toBe("Articles");
     expect(seen.collection?.fieldLabel("body")).toBe("Body");
+    // Its rich-text fields, for Entry content's note on a collection with
+    // no Page Builder field.
+    expect(seen.collection?.richTextFields).toEqual([
+      { name: "summary", label: "Summary" },
+    ]);
+  });
+
+  it("carries how far an edit reaches: this template's use, found by its id", async () => {
+    render(<Editor />);
+    await waitFor(() =>
+      expect(seen.preview?.reach).toEqual({ entries: 40, total: 42, own: 2 })
+    );
+    expect(usePluginRoute).toHaveBeenCalledWith(
+      expect.objectContaining({ path: "/templates/panel", enabled: true })
+    );
+  });
+
+  it("leaves the reach out once a later read of it fails, rather than an old count", async () => {
+    // The admin's cache keeps the last answer beside the error.
+    usePluginRoute.mockImplementation(() => ({
+      data: PANEL,
+      error: new Error("refused"),
+      refetch: vi.fn(),
+    }));
+    render(<Editor />);
+    await waitFor(() =>
+      expect(seen.previewed).toMatchObject({ kind: "entry", id: "a1" })
+    );
+    expect(seen.preview?.reach).toBeUndefined();
+  });
+
+  it("asks nothing of how far an own design reaches: its one entry", async () => {
+    render(<Editor ownDesignOf="a1" />);
+    await waitFor(() =>
+      expect(seen.previewed).toMatchObject({ kind: "entry", id: "a1" })
+    );
+    expect(seen.preview?.reach).toBeUndefined();
+    expect(usePluginRoute).not.toHaveBeenCalledWith(
+      expect.objectContaining({ enabled: true })
+    );
   });
 });

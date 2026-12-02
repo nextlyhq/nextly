@@ -136,8 +136,8 @@ describe("a Button's icon", () => {
   });
 
   it("offers Icon from the Icon block's picker, and Place, after the text by default", () => {
-    expect(button.props.icon).toMatchObject({ label: "Icon", type: "icon" });
-    expect(button.props.iconPlace).toMatchObject({
+    expect(button.props?.icon).toMatchObject({ label: "Icon", type: "icon" });
+    expect(button.props?.iconPlace).toMatchObject({
       label: "Place",
       type: "select",
       options: ["before", "after"],

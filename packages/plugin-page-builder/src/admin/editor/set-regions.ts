@@ -175,6 +175,9 @@ export function useSetRegions<T extends FieldValues>(
         componentId,
         setId,
         setTitle: form.title,
+        // Whether this set is the site's own, so a header edited in place
+        // from its screen is named as the set's or as the site's.
+        isDefault: standing.isDefault,
         starter: facts[componentId]?.untouchedStarter === area,
         ...(facts[componentId]?.draftChangesNotLive === true
           ? { note: `Draft changes not live: ${area} component` }

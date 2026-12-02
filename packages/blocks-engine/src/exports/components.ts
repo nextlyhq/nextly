@@ -174,10 +174,12 @@ export {
   exposedValueFits,
   neededFor,
   placementValueIssues,
+  variantStyleIssues,
 } from "../placement-values";
 export type {
   PlacementValueIssue,
   PlacementValueProblem,
+  VariantStyleIssue,
 } from "../placement-values";
 export type { LocatedPlacementBreak } from "../placement-breaks";
 export {

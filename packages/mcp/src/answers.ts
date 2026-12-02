@@ -80,12 +80,16 @@ export function conciseCut(value: unknown, schema: JsonSchema): unknown {
   const properties = propertiesOf(schema);
   if (!properties) return value;
   const required = requiredOf(schema);
-  const out: Record<string, unknown> = {};
-  for (const [key, entry] of Object.entries(value)) {
-    if (!required.has(key) && !IDENTIFYING_KEYS.has(key)) continue;
-    out[key] = conciseCut(entry, schemaObject(properties[key]));
-  }
-  return out;
+  // Built from entries rather than by assignment, so a field named
+  // `__proto__` stays a field instead of setting the copy's prototype.
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([key]) => required.has(key) || IDENTIFYING_KEYS.has(key))
+      .map(([key, entry]) => [
+        key,
+        conciseCut(entry, schemaObject(properties[key])),
+      ])
+  );
 }
 
 /** What the Markdown answer needs besides the data. */
@@ -111,11 +115,21 @@ export interface AnswerContext {
 
 /** `text` on one line, with the characters Markdown would read as markup escaped. */
 function escapeInline(text: string): string {
-  // A line break would end the line and let the rest read as the answer's
-  // own Markdown, so inline text stays on one line.
-  return text
-    .replace(/\r\n|\r|\n/g, " ")
-    .replace(/[\\`*_[\]<>#|!~]/g, character => `\\${character}`);
+  return oneLine(text).replace(
+    /[\\`*_[\]<>#|!~]/g,
+    character => `\\${character}`
+  );
+}
+
+/**
+ * `text` on one line, each line break a space. Markdown reads block structure
+ * before inline code, so a line break inside an inline span would end the line
+ * and let the rest read as the answer's own Markdown: a heading, a list, a
+ * quote. Everything an answer writes inline, escaped text or a code span, goes
+ * through here.
+ */
+export function oneLine(text: string): string {
+  return text.split(LINE_BREAK).join(" ");
 }
 
 /**
@@ -170,7 +184,7 @@ function thingLine(
   origin: string | undefined
 ): string {
   const name = nameOf(thing);
-  const id = `ID \`${String(thing.id).replace(/`/g, "'")}\``;
+  const id = `ID \`${oneLine(String(thing.id)).replace(/`/g, "'")}\``;
   const link = adminLink(thing.adminPath, origin);
   const label = name === undefined ? undefined : escapeInline(name);
   if (label !== undefined && link !== undefined)
@@ -223,8 +237,13 @@ function inlineValue(
   return Array.isArray(value) ? inlineList(value, origin) : undefined;
 }
 
-/** Any line ending Markdown reads as one: CRLF, CR or LF. */
-const LINE_BREAK = /\r\n|\r|\n/;
+/**
+ * Any line ending Markdown reads as one (CRLF, CR or LF), and the line and
+ * paragraph separators and next-line character, which Markdown doesn't but
+ * some clients show as a new line: a name can't look to a reader like a line
+ * of its own either.
+ */
+const LINE_BREAK = /\r\n|\r|\n|\u2028|\u2029|\u0085/;
 
 /** `text` as a Markdown block quote, indented by `indent`, every line inside it. */
 function quoted(text: string, indent: string): string[] {

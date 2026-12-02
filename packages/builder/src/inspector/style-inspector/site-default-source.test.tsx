@@ -183,20 +183,16 @@ describe("a Compact or Roomy Section's padding in the Style tab", () => {
 });
 
 describe("a new Section's padding side", () => {
-  it('names its source "Site default" in brief, and in full on its dot', () => {
+  it('names its source "site default" in brief, and in full as its tag\'s name', () => {
     const box = styleTab(inserted("core/section"));
     const sides = box.querySelectorAll('[data-property="padding"] [data-side]');
     expect(sides).toHaveLength(4);
     for (const side of sides) {
-      expect(
-        side.querySelector(".nx-style-inspector__provenance-source")
-          ?.textContent
-      ).toBe("Site default");
-      expect(
-        side
-          .querySelector(".nx-style-inspector__provenance")
-          ?.getAttribute("aria-label")
-      ).toBe("Site default: Section spacing");
+      const tag = side.querySelector("[data-source-tag]");
+      expect(tag?.textContent).toBe("site default");
+      expect(tag?.getAttribute("aria-label")).toBe(
+        "Comes from Site default: Section spacing"
+      );
     }
   });
 });

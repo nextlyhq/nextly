@@ -9,11 +9,14 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   createLayout,
+  createOwnHeaderLayout,
   duplicateLayout,
   layoutWriteRoutes,
+  mayMakeOwnHeaderAs,
   renameLayout,
   type LayoutWrites,
 } from "./layout-writes-route";
+import { LAYOUT_TITLE_MAX } from "./layout-writes-contract";
 
 /** Writes over rows held in memory, each call recorded. */
 function writes(rows: Record<string, Record<string, unknown>>) {
@@ -66,6 +69,18 @@ function writes(rows: Record<string, Record<string, unknown>>) {
     defaultLayout: vi.fn(async () => (rows.main === undefined ? null : "main")),
     removeCreated: vi.fn(async (ids: readonly string[]) => {
       calls.push({ op: "removeCreated", args: [ids] });
+    }),
+    mayMakeOwnHeader: vi.fn(async () => {
+      calls.push({ op: "mayMakeOwnHeader", args: [] });
+      return true;
+    }),
+    readSetAreas: vi.fn(async (collection, id) => {
+      calls.push({ op: "readSetAreas", args: [collection, id] });
+      return rows[id] ?? null;
+    }),
+    copyComponent: vi.fn(async (id: string, title: string) => {
+      calls.push({ op: "copyComponent", args: [id, title] });
+      return { id: `${id}-own`, title };
     }),
     starterAreas: vi.fn(async () => {
       calls.push({ op: "starterAreas", args: [] });
@@ -230,5 +245,172 @@ describe("making a new set", () => {
     expect(calls.find(call => call.op === "removeCreated")?.args).toEqual([
       ["starter-h-2", "starter-f-2"],
     ]);
+  });
+});
+
+describe("making a page its own header", () => {
+  const SITE = {
+    ...MAIN,
+    areas: [
+      { id: "row-1", area: "header", component: "site-header" },
+      { id: "row-2", area: "footer", component: { id: "site-footer" } },
+    ],
+  };
+
+  it("checks the caller's rights before anything is read or made", async () => {
+    const { fake, calls } = writes({ main: { ...SITE } });
+    vi.mocked(fake.mayMakeOwnHeader).mockResolvedValueOnce(false);
+    await expect(
+      createOwnHeaderLayout("layouts", "Pricing", fake)
+    ).rejects.toSatisfy(error => NextlyError.isForbidden(error));
+    expect(fake.mayMakeOwnHeader).toHaveBeenCalledTimes(1);
+    // Nothing read, copied or made.
+    expect(calls).toEqual([]);
+  });
+
+  it("asks the caller's rights by type, so a publish rule that filters rows is left to the writes", async () => {
+    // A rule that lets a person publish only some entries answers yes to the
+    // type-level question and no to the plain one; the writes themselves
+    // judge the rows they make.
+    const filtered = {
+      can: vi.fn(
+        async (_action: string, _collection: string, options?: unknown) =>
+          (options as { anyEntry?: boolean } | undefined)?.anyEntry === true
+      ),
+    };
+    await expect(
+      mayMakeOwnHeaderAs(filtered as never, ["layouts", "components"])
+    ).resolves.toBe(true);
+    const none = { can: vi.fn(async () => false) };
+    await expect(
+      mayMakeOwnHeaderAs(none as never, ["layouts", "components"])
+    ).resolves.toBe(false);
+    await expect(mayMakeOwnHeaderAs(null, ["layouts"])).resolves.toBe(false);
+  });
+
+  it("copies the site header as '<page> header' and makes a published set of it and the same footer", async () => {
+    const { fake, calls } = writes({ main: { ...SITE } });
+    const made = await createOwnHeaderLayout("layouts", "Pricing", fake);
+    expect(calls.find(call => call.op === "copyComponent")?.args).toEqual([
+      "site-header",
+      "Pricing header",
+    ]);
+    expect(calls.find(call => call.op === "create")?.args).toEqual([
+      "layouts",
+      {
+        title: "Pricing",
+        slug: "pricing",
+        // Row ids are the default's own: the new set's rows get new ones.
+        areas: [
+          { area: "header", component: "site-header-own" },
+          { area: "footer", component: "site-footer" },
+        ],
+        // Published, so the page's canvas draws it: no saved page names it
+        // yet, so no visitor sees any change until the page is saved.
+        status: "published",
+      },
+    ]);
+    expect(made).toEqual({
+      id: "made",
+      title: "Pricing",
+      header: { id: "site-header-own", title: "Pricing header" },
+    });
+    // The site default is not written.
+    expect(
+      calls.some(call => call.op === "update" || call.op === "duplicate")
+    ).toBe(false);
+  });
+
+  it("removes the copied header when the set is refused, and makes nothing else", async () => {
+    const { fake, calls } = writes({ main: { ...SITE } });
+    vi.mocked(fake.create).mockRejectedValueOnce(
+      NextlyError.forbidden({ logContext: {} })
+    );
+    await expect(
+      createOwnHeaderLayout("layouts", "Pricing", fake)
+    ).rejects.toThrow();
+    expect(calls.find(call => call.op === "removeCreated")?.args).toEqual([
+      ["site-header-own"],
+    ]);
+  });
+
+  it("is refused where the site has no default, or its default has no header", async () => {
+    await expect(
+      createOwnHeaderLayout("layouts", "Pricing", writes({}).fake)
+    ).rejects.toThrow("This site has no default header & footer to copy.");
+    const footerOnly = writes({
+      main: { ...SITE, areas: [{ area: "footer", component: "site-footer" }] },
+    });
+    await expect(
+      createOwnHeaderLayout("layouts", "Pricing", footerOnly.fake)
+    ).rejects.toThrow("The site header & footer has no header to copy.");
+    expect(footerOnly.calls.some(call => call.op === "copyComponent")).toBe(
+      false
+    );
+  });
+
+  it("is refused while the site default holds changes not published, so the copy is what visitors see", async () => {
+    const { fake, calls } = writes({
+      main: { ...SITE, _isWorkingDraft: true },
+    });
+    await expect(
+      createOwnHeaderLayout("layouts", "Pricing", fake)
+    ).rejects.toThrow(/changes that aren't published yet/);
+    expect(calls.some(call => call.op === "copyComponent")).toBe(false);
+  });
+
+  it("is taken by the new set route as a start of its own", async () => {
+    const route = layoutWriteRoutes().find(
+      each => each.path === "/layouts/new"
+    );
+    const send = (body: unknown) =>
+      route?.handler(
+        new Request("http://x/layouts/new", {
+          method: "POST",
+          body: JSON.stringify(body),
+          headers: { "content-type": "application/json" },
+        }),
+        { self: { collections: {} } } as never
+      );
+    // An unknown key, or an empty name, is refused before anything is read.
+    await expect(
+      send({ title: "Pricing", start: "own-header", extra: 1 })
+    ).rejects.toSatisfy(error => NextlyError.isValidation(error));
+    await expect(send({ title: " ", start: "own-header" })).rejects.toSatisfy(
+      error => NextlyError.isValidation(error)
+    );
+  });
+
+  it("takes a page title longer than a set's title may be, which the made set's title is cut to", async () => {
+    const route = layoutWriteRoutes().find(
+      each => each.path === "/layouts/new"
+    );
+    const send = (body: unknown) =>
+      route?.handler(
+        new Request("http://x/layouts/new", {
+          method: "POST",
+          body: JSON.stringify(body),
+          headers: { "content-type": "application/json" },
+        }),
+        { self: { collections: {} } } as never
+      );
+    const long = "P".repeat(LAYOUT_TITLE_MAX + 50);
+    // A name an author types for a set is still bounded.
+    await expect(send({ title: long, start: "empty" })).rejects.toSatisfy(
+      error => NextlyError.isValidation(error)
+    );
+    // A page's title has no bound, so its own header's start takes it; it
+    // goes on past the body's check, to the write (which this test's
+    // server has none for).
+    await expect(send({ title: long, start: "own-header" })).rejects.toSatisfy(
+      error => !NextlyError.isValidation(error)
+    );
+    // And the set made from it is titled within a set's bound.
+    const { fake, calls } = writes({ main: { ...SITE } });
+    await createOwnHeaderLayout("layouts", long, fake);
+    const created = calls.find(call => call.op === "create")?.args[1] as {
+      title: string;
+    };
+    expect(created.title).toBe("P".repeat(LAYOUT_TITLE_MAX));
   });
 });

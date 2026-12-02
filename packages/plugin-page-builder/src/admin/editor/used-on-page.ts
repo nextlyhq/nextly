@@ -53,7 +53,7 @@ export function usedOnPage(
   const worn = new Set<string>();
   const types = new Set<string>();
   for (const part of parts) {
-    readPart(part, limits, { ids, properties, worn, types });
+    readPart(part, limits, classes, { ids, properties, worn, types });
   }
   // The shared styles and looks the page's blocks wear, and the site's own
   // look of each block type it draws, which no block names.
@@ -91,6 +91,8 @@ export function usedOnPage(
 function readPart(
   { document, components }: PageDocument,
   limits: DocumentLimits,
+  /** The site's styles, so a copy wears the block style the page draws. */
+  classes: readonly NamedClass[],
   into: {
     ids: Set<string>;
     properties: Set<string>;
@@ -101,6 +103,7 @@ function readPart(
   const rendered = resolveComponentInstances(document, components, {
     limits,
     conditioned: "carry",
+    namedClasses: classes,
   }).document;
   const usage = documentTokenUsage(rendered, limits);
   for (const id of usage.ids) into.ids.add(id);

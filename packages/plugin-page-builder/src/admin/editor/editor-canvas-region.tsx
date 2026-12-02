@@ -11,6 +11,7 @@ import type { RegionArea } from "@nextlyhq/blocks-engine";
 import { blockNameOf } from "@nextlyhq/builder";
 import {
   AccordionAddQuestion,
+  LightTextHint,
   BlockContextMenu,
   BlockToolbar,
   Canvas,
@@ -26,6 +27,7 @@ import {
   EmptyContainerAppenders,
   RegionEditingScrim,
   RepairNotice,
+  replaceWithRichTextBody,
   SpacingOverlay,
   VisitorUnreadableBadges,
 } from "@nextlyhq/builder/shell";
@@ -41,11 +43,14 @@ import { CanvasFormStates } from "./canvas-form-states";
 import { CanvasImageStates } from "./canvas-image-states";
 import { previewedCanvas } from "./canvas-preview-mode";
 import { DoubleHeaderNotice } from "./double-header-notice";
+import { viewServices } from "./editor-services";
 import type { EditorView } from "./editor-view";
 import { EmptyRegionBandsOverlay } from "./empty-region-bands";
 import { PAGE_PLACEHOLDER_WORDS } from "./set-words";
-import { SiteLayoutNote } from "./site-canvas";
+import { CanvasLoading, SiteLayoutNote } from "./site-canvas";
+import { findSitePagesIn } from "./site-pages-client";
 import { EditorPageInserters } from "./starter-pages-client";
+import { TemplateTextHint, typedValueOf } from "./template-preview-strip";
 
 /**
  * What stands where the canvas will be, while a read it cannot draw without is
@@ -78,11 +83,7 @@ function CanvasGate({
       </p>
     );
   }
-  return (
-    <p className="nx-inspector__note" data-canvas-state="loading">
-      Loading this site’s styles and components…
-    </p>
-  );
+  return <CanvasLoading />;
 }
 
 /**
@@ -183,6 +184,7 @@ export function editorCanvasRegion(view: EditorView): React.JSX.Element {
     canvasSource,
     canvasFallback,
     onCanvasFallback,
+    retryCanvas,
     canvasDir,
     siteChrome,
     onSiteChrome,
@@ -234,7 +236,7 @@ export function editorCanvasRegion(view: EditorView): React.JSX.Element {
         when it is not: without the site's stylesheets the canvas can differ
         from the published page.
       */}
-      <SiteLayoutNote fallback={canvasFallback} />
+      <SiteLayoutNote fallback={canvasFallback} onRetry={retryCanvas} />
       {/*
         Visitors may see two headers: the site's own layout draws around the
         page and a header & footer set draws inside it. Said once a session.
@@ -284,6 +286,10 @@ export function editorCanvasRegion(view: EditorView): React.JSX.Element {
             // is drawn inside the site's own layout and stylesheets.
             source={canvasSource}
             onSourceFallback={onCanvasFallback}
+            // While the site's page is on its way, the same loader the
+            // canvas shows while its style loads, so the canvas is never
+            // blank while Layers already lists the page's blocks.
+            waiting={<CanvasLoading />}
             // Where the site's own layout draws around the page, for the
             // notice that visitors may see two headers.
             onSiteChrome={onSiteChrome}
@@ -446,6 +452,9 @@ export function editorCanvasRegion(view: EditorView): React.JSX.Element {
                       view.locale,
                       view.userId
                     ).sources,
+                    // A Menu's first step lists the pages this author may
+                    // link to, as the Pages panel lists them.
+                    findSitePages: findSitePagesIn(view.locale),
                   }}
                 />
                 {/* "+ Add a question" under a selected Accordion: it adds the
@@ -455,6 +464,23 @@ export function editorCanvasRegion(view: EditorView): React.JSX.Element {
                   editor={editor}
                   hidden={dragging}
                   onEditText={view.preview.onEditText}
+                />
+                <LightTextHint
+                  editor={editor}
+                  hidden={dragging}
+                  site={siteSheet(canvasSiteStyle)}
+                />
+                {/* On a collection template, the first plain text typed
+                    into a block gets a one-time hint that it shows on every
+                    entry. Not while a header or footer is edited in place:
+                    that text is the site's, not the template's. */}
+                <TemplateTextHint
+                  editor={editor}
+                  editing={typedValueOf(view.inline, view.editing.target.kind)}
+                  hidden={dragging || view.editing.target.kind !== "page"}
+                  // The right panel's own services, so the hint's picker
+                  // lists the fields its bind button does.
+                  services={viewServices(view, canvasRender.context?.locale)}
                 />
               </>
             }
@@ -476,6 +502,12 @@ export function editorCanvasRegion(view: EditorView): React.JSX.Element {
               // A list note's "Choose a field": the list selected and the
               // author taken to its first sort row.
               onListSortField={editor.askSortField}
+              // An Entry content note's "Replace with Rich text connected
+              // to …": a Rich text block connected to the field the note
+              // names, in its place.
+              onUseRichText={(id, field) =>
+                replaceWithRichTextBody(editor, id, field)
+              }
               // The style context and the host policy, derived above so both
               // are one object with one identity rather than rebuilt per
               // render.

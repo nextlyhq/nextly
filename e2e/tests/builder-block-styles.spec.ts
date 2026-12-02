@@ -8,8 +8,8 @@
  * - A style the site made is renamed, duplicated and removed; one in use is
  *   refused, saying where: the panel names this page's blocks, and the route
  *   names the document.
- * - A built-in style (Button "Text") is hidden: the block panel stops
- *   offering it, a button already wearing it keeps it and says "Hidden", and
+ * - A built-in style (Button "Link style") is hidden: the block panel stops
+ *   offering it, a button already wearing it keeps it and says "Not offered", and
  *   it is shown again.
  * - "Set as default" moves the ★ between styles of one type.
  * - Every action is reached from the keyboard, Escape closing the innermost
@@ -21,6 +21,9 @@
  *   its writes are refused.
  * - Undo and Redo reverse a block style's rename.
  * - The style editor's State switch moves to Hover, with no block selected.
+ * - A Button style offers no picture settings and no "Inside its parent",
+ *   whose settings stay under "+ Add CSS property"; an Image style offers
+ *   the picture's fit and focal point.
  *
  * Safe to write against: the suite owns its database. The homepage and the
  * site's stored styles are put back after each test.
@@ -188,7 +191,7 @@ async function lookTiles(page: Page, id: string) {
   return tiles;
 }
 
-/** Each tile's name, without its tags ("Default", "Hidden"). */
+/** Each tile's name, without its tags ("Default", "Not offered"). */
 const tileNames = (tiles: ReturnType<Page["getByRole"]>) =>
   tiles
     .getByRole("radio")
@@ -362,7 +365,7 @@ test.describe("block styles in the Styles tab", () => {
     ]);
   });
 
-  test('hides Button "Text": the tiles stop offering it, a button wearing it keeps it, marked Hidden', async ({
+  test('hides Button "Link style": the tiles stop offering it, a button wearing it keeps it, marked Not offered', async ({
     page,
   }) => {
     await openEditorWith(
@@ -380,20 +383,22 @@ test.describe("block styles in the Styles tab", () => {
       ],
       "bs-plain"
     );
-    // The controls: before it is hidden, the plain button is offered Text,
+    // The controls: before it is hidden, the plain button is offered Link style,
     // and the button wearing it shows it chosen.
     expect(await tileNames(await lookTiles(page, "bs-plain"))).toContain(
-      "Text"
+      "Link style"
     );
     await expect(
-      (await lookTiles(page, "bs-text")).getByRole("radio", { name: /^Text/ })
+      (await lookTiles(page, "bs-text")).getByRole("radio", {
+        name: /^Link style/,
+      })
     ).toHaveAttribute("aria-checked", "true");
 
     await openStyles(page);
     // A built-in style is never renamed or removed: both stay in its menu,
     // grayed, saying why.
     await buttonStyles(page)
-      .getByRole("button", { name: "More actions for Text" })
+      .getByRole("button", { name: "More actions for Link style" })
       .click();
     const menu = page.getByRole("menu");
     await expect(menu.getByRole("menuitem")).toHaveText([
@@ -413,30 +418,30 @@ test.describe("block styles in the Styles tab", () => {
     const hidden = styleWrite(page);
     await menu.getByRole("menuitem", { name: "Hide" }).click();
     await hidden;
-    await expect(styleRow(page, "Text")).toHaveAccessibleName(
-      /^Text, hidden, built-in/
+    await expect(styleRow(page, "Link style")).toHaveAccessibleName(
+      /^Link style, hidden, built-in/
     );
     expect(
       (await storedClasses(page.request)).find(entry => entry.id === TEXT_ID)
-    ).toMatchObject({ hidden: true, label: "Text" });
+    ).toMatchObject({ hidden: true, label: "Link style" });
 
     // Not offered to a button that doesn't wear it.
     expect(await tileNames(await lookTiles(page, "bs-plain"))).not.toContain(
-      "Text"
+      "Link style"
     );
-    // Kept by the button wearing it, its tile saying Hidden.
+    // Kept by the button wearing it, its tile saying Not offered.
     const worn = await lookTiles(page, "bs-text");
-    const tile = worn.getByRole("radio", { name: /^Text/ });
+    const tile = worn.getByRole("radio", { name: /^Link style/ });
     await expect(tile).toHaveAttribute("aria-checked", "true");
-    await expect(tile).toContainText("Hidden");
+    await expect(tile).toContainText("Not offered");
 
     // Shown again, it is offered again.
     await openStyles(page);
     const shown = styleWrite(page);
-    await chooseFromMenu(page, "Text", "Show");
+    await chooseFromMenu(page, "Link style", "Show");
     await shown;
     expect(await tileNames(await lookTiles(page, "bs-plain"))).toContain(
-      "Text"
+      "Link style"
     );
   });
 
@@ -655,7 +660,7 @@ test.describe("block styles in the Styles tab", () => {
     const bar = page.getByRole("group", { name: "Editing Outline" });
     await expect(bar).toBeVisible();
     await expect(bar).toContainText(
-      "Changes every Button using Outline on every page"
+      "Changes every Button using Outline, on every page"
     );
     await bar.getByRole("button", { name: /^State: Normal/ }).click();
     await page.getByRole("menuitemradio", { name: /^Hover/ }).click();
@@ -664,7 +669,7 @@ test.describe("block styles in the Styles tab", () => {
       bar.getByRole("button", { name: /^State: Hover/ })
     ).toBeVisible();
     await expect(
-      page.getByText("You are editing the Hover look. Normal stays as it is.")
+      page.getByText("You are editing Hover. Normal stays as it is.")
     ).toBeVisible();
   });
 
@@ -696,6 +701,70 @@ test.describe("block styles in the Styles tab", () => {
     await page.getByRole("button", { name: "Redo", exact: true }).click();
     await redone;
     await expect.poll(labelOf).toBe("Soft ghost");
+  });
+
+  test("a Button style offers only what fits a Button, and an Image style a picture's fit and focal point", async ({
+    page,
+  }) => {
+    const photo = {
+      id: "e2e-image-framed",
+      slug: "image-framed",
+      label: "Framed",
+      orderIndex: 100,
+      blockType: "core/image",
+      styles: { base: { base: { borderRadius: "8px" } } },
+    };
+    await storeClasses(page.request, [photo]);
+    await openEditorWith(page, [button("bs-plain", "Plain")], "bs-plain");
+    await openStyles(page);
+    const inspector = page.getByTestId("inspector");
+    const size = inspector.locator('.nx-style-inspector [data-section="size"]');
+    /** Opens Size, if it is closed. */
+    const openSize = async (): Promise<void> => {
+      if ((await size.getAttribute("data-state")) !== "open") {
+        await size.locator("button").first().click();
+      }
+      await expect(size).toHaveAttribute("data-state", "open");
+    };
+    const row = (property: string) =>
+      size.locator(`[data-property="${property}"]`);
+
+    await styleRow(page, "Outline").click();
+    await expect(
+      page.getByRole("group", { name: "Editing Outline" })
+    ).toBeVisible();
+    await openSize();
+    await expect(row("width")).toBeVisible();
+    await expect(row("objectFit")).toHaveCount(0);
+    await expect(row("objectPosition")).toHaveCount(0);
+    // A style has no parent to sit in: no "Inside its parent", and what it
+    // held is one click away under "+ Add CSS property".
+    await expect(
+      inspector.locator('[data-section="inside-parent"]')
+    ).toHaveCount(0);
+    const css = inspector.locator(
+      '.nx-style-inspector [data-section="css-properties"]'
+    );
+    if ((await css.getAttribute("data-state")) !== "open") {
+      await css.locator("button").first().click();
+    }
+    await page.getByRole("button", { name: "+ Add CSS property" }).click();
+    const list = page.getByRole("listbox");
+    await expect(list.locator('[data-css-id="flexGrow"]')).toBeVisible();
+    await expect(list.locator('[data-css-id="alignSelf"]')).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    await openDesignGroup(blockStyles(page), "Image");
+    await blockStyles(page)
+      .getByRole("list", { name: "Image styles" })
+      .getByRole("button", { name: /^Framed(,|$)/ })
+      .click();
+    await expect(
+      page.getByRole("group", { name: "Editing Framed" })
+    ).toBeVisible();
+    await openSize();
+    await expect(row("objectFit")).toBeVisible();
+    await expect(row("objectPosition")).toBeVisible();
   });
 });
 

@@ -108,6 +108,8 @@ export const CORE_PALETTE_ORDER: readonly string[] = [
   "core/icon",
   // Interactive
   "core/button",
+  // Links to the site's pages, beside the Button, the other block that links.
+  "core/menu",
   "core/accordion",
   "core/accordion-item",
   "core/form",

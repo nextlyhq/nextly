@@ -1184,8 +1184,8 @@ describe("a refused row survives its own commit", () => {
     fireEvent.blur(field);
 
     expect(editor.apply).not.toHaveBeenCalled();
-    expect(screen.getByRole("alert").textContent).toContain(
-      "already uses that id"
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Another block already uses this anchor. Pick another so links jump to the right place."
     );
   });
 });
@@ -1450,7 +1450,7 @@ describe("a node carrying both a css id and a legacy id attribute", () => {
       .getAllByRole("alert")
       .map(each => each.textContent ?? "")
       .join(" ");
-    expect(said).toContain("already uses that id");
+    expect(said).toContain("already uses this anchor");
     expect(editor.apply).not.toHaveBeenCalled();
   });
 
@@ -1897,7 +1897,7 @@ describe("a refused id while an unrelated attribute saves", () => {
     expect(
       screen
         .queryAllByRole("alert")
-        .some(each => each.textContent?.includes("already uses that id"))
+        .some(each => each.textContent?.includes("already uses this anchor"))
     ).toBe(true);
   });
 });
@@ -1939,7 +1939,7 @@ describe("the block set the collision check answers about", () => {
 
     expect(editor.apply).not.toHaveBeenCalled();
     expect(screen.getByRole("alert").textContent).toContain(
-      "already uses that id"
+      "already uses this anchor"
     );
   });
 
