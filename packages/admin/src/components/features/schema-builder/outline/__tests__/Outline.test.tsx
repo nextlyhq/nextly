@@ -588,7 +588,7 @@ describe("the form preview", () => {
     const twoColumns = () =>
       [
         ...document.querySelectorAll<HTMLElement>(
-          "[style*='grid-template-columns']"
+          "[style*='--field-row-columns']"
         ),
       ].filter(grid => grid.children.length === 2);
 
