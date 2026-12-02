@@ -369,6 +369,7 @@ import { replaceFieldFunctions } from "../shared/lib/field-level-registry";
 import type {
   AdminConfig,
   AuthConfig,
+  NextlyConfig,
   SanitizedRateLimitingConfig,
 } from "../shared/types/config";
 import { DEFAULT_MIGRATIONS_DIR } from "../shared/types/migrations-dir-default";
@@ -680,6 +681,14 @@ export interface NextlyServiceConfig {
    * writes nothing.
    */
   perLanguageStorage?: boolean;
+
+  /**
+   * The config's AI setting, carried so the boot records whether AI is locked
+   * off. Not in the view a plugin's `setup` receives, so no plugin clears it.
+   *
+   * @experimental
+   */
+  ai?: NextlyConfig["ai"];
 }
 
 // ============================================================
@@ -1650,8 +1659,11 @@ async function registerServicesOnce(
   // a provider at request time: the route helpers ask the page-metadata
   // provider for every page's head. From the same list, so a plugin that never
   // ran its `init` is never the one asked.
+  // The config's AI setting goes with them: the AI lock is recorded from it and
+  // `NEXTLY_AI` once, at the same point.
   recordCapabilityProviders(
-    globalForReg.__nextly_pluginTeardown.map(entry => entry.plugin)
+    globalForReg.__nextly_pluginTeardown.map(entry => entry.plugin),
+    { ai: transformedConfig.ai }
   );
 
   // ----------------------------------------
