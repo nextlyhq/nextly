@@ -21,9 +21,15 @@ name: Builder speed
 # and the dashboard, its registration alone, within its budget, and no
 # editor on the dashboard with the parts it draws without a click.
 
+# Advisory: it blocks no merge, and a run is a runner for most of an hour. So
+# it runs on a push to `main`, nightly on `dev` (the default branch, which
+# `schedule` runs on), and on a pull request only when it carries the
+# `ci:advisory-checks` label, rather than on every `dev` push and pull request.
+# Adding the label starts it (`labeled`), and so does a later push or marking
+# the pull request ready; a draft runs it only once it is ready.
 on:
   push:
-    branches: [main, dev]
+    branches: [main]
     paths:
       - "packages/builder/**"
       - "packages/blocks-react/**"
@@ -39,6 +45,7 @@ on:
       - ".github/workflows/builder-speed.yml"
   pull_request:
     branches: [main, dev]
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
     paths:
       - "packages/builder/**"
       - "packages/blocks-react/**"
@@ -52,6 +59,8 @@ on:
       - "packages/admin/scripts/check-consumer-bundle.mjs"
       - "scripts/page-builder-bundle-report.mjs"
       - ".github/workflows/builder-speed.yml"
+  schedule:
+    - cron: "37 4 * * *"
   workflow_dispatch:
     inputs:
       rate:
@@ -65,14 +74,24 @@ permissions:
   contents: read
 
 # A pull request's newer push supersedes its last run; every other run keeps a
-# group of its own commit.
+# group of its own commit. A different label added to a pull request starts a
+# run too, which does nothing (the job's `if:`), so it takes a group of its own
+# run rather than cancelling a measurement in progress.
 concurrency:
-  group: builder-speed-${{ github.event_name == 'pull_request' && github.ref || format('{0}-{1}', github.event_name, github.sha) }}
+  group: builder-speed-${{ github.event_name == 'pull_request' && (github.event.action != 'labeled' || github.event.label.name == 'ci:advisory-checks') && github.ref || format('{0}-{1}', github.event_name, github.event.action == 'labeled' && github.run_id || github.sha) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   measure:
     name: Builder speed
+    # Off a pull request, always. On one, when it carries the label and is not a
+    # draft; on a `labeled` event, only when the label added is this one.
+    if: >-
+      github.event_name != 'pull_request' || (
+        github.event.pull_request.draft != true &&
+        contains(github.event.pull_request.labels.*.name, 'ci:advisory-checks') &&
+        (github.event.action != 'labeled' || github.event.label.name == 'ci:advisory-checks')
+      )
     runs-on: ubuntu-latest
     # One production build, two seeds, then about twenty minutes of slowed
     # browsing while the builder is slow; it shortens as the fixes land.

@@ -2,8 +2,9 @@
 
 How much a production start and the admin's main screens cost, counted on
 SQLite, PostgreSQL and MySQL against the playground's production build, and
-held to the numbers in `pins.json`. The `Admin speed` workflow runs it on every
-pull request that touches the packages, the playground or the templates.
+held to the numbers in `pins.json`. The `Admin speed` workflow runs it on a push
+to `main` and nightly on `dev`, and on a pull request that touches the packages,
+the playground or the templates when it carries the `ci:advisory-checks` label.
 
 ```sh
 pnpm build                                        # the packages, first

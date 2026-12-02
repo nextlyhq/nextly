@@ -262,6 +262,9 @@ describe("which runs a pull-request workflow's concurrency group cancels", () =>
     // each queued entry, and the base branch for `pull_request_target` and a push.
     "github.ref": { pull_request: `refs/pull/${pull}/merge`, merge_group: `refs/heads/gh-readonly-queue/main/pr-${pull}-${sha}` }[event] ?? "refs/heads/main",
     "github.event.pull_request.number": event.startsWith("pull_request") ? pull : null,
+    // A push to a pull request; a `labeled` event and its label are tested apart.
+    "github.event.action": event.startsWith("pull_request") ? "synchronize" : null,
+    "github.event.label.name": null,
     "github.sha": sha,
     "github.run_id": `run-${pull}-${sha}`,
   });
@@ -331,7 +334,8 @@ describe("Integration on every pull-request push", () => {
    * than documentation, as the queue and `main` do. The legs skip for two
    * reasons only: a newer push to `main` already tests this commit, or the
    * change is documentation alone. A label or a path rule would skip changes
-   * that later break `main`, so neither may gate them.
+   * that later break `main`, so neither may gate them. A draft waits for them
+   * until it is marked ready, which the next block holds.
    */
   const workflow = read(".github/workflows/integration.yml");
   const legs = Object.values(workflow.jobs).filter(job => String(job.name).startsWith("Integration ("));
@@ -354,6 +358,163 @@ describe("Integration on every pull-request push", () => {
   it("is not started by a label, so a label cannot repeat, cancel or hide a run", () => {
     const types = triggersOf(workflow).pull_request?.types;
     expect(types ?? ["opened", "synchronize", "reopened"]).not.toContain("labeled");
+  });
+});
+
+describe("a draft pull request, and the advisory checks", () => {
+  /*
+   * A draft runs no heavy job until it is marked ready, and marking it ready
+   * starts the run that does. The required checks still report on a draft:
+   * each skips by its job's `if:` (a skipped job is a pass to a required check),
+   * and `CI gate` runs and accepts the browser jobs a draft defers. The advisory
+   * checks run on `main`, nightly on `dev` and on a pull request carrying the
+   * label. Every condition is evaluated for the events it meets.
+   */
+  const ci = read(".github/workflows/ci.yml");
+  const integration = read(".github/workflows/integration.yml");
+  const LABEL = "ci:advisory-checks";
+  const decide = (condition, known) => String(evaluate(conditionTokens(String(condition)), String(condition), known));
+  /** A pull request's context, a draft or not, with its labels; outputs say the change is not inert. */
+  const pull = ({ draft, labels = [], action = "synchronize", label = null } = {}) => ({
+    "github.event_name": "pull_request",
+    "github.ref": "refs/pull/1/merge",
+    "github.event.pull_request.draft": draft,
+    "github.event.pull_request.labels.*.name": labels,
+    "github.event.action": action,
+    "github.event.label.name": label,
+    "needs.changes.outputs.inert": "false",
+    "needs.changes.outputs.superseded": "false",
+    "needs.ci.result": "success",
+    "cancelled()": false,
+    "always()": true,
+  });
+  /** A push, a dispatch, the queue or the schedule: no pull request in the payload. */
+  const other = (event, ref, extra = {}) => ({
+    ...pull({ draft: null }),
+    "github.event_name": event,
+    "github.ref": ref,
+    "github.event.pull_request.labels.*.name": null,
+    "github.event.action": null,
+    ...extra,
+  });
+
+  const HEAVY = [
+    ["ci.yml", ci, ["e2e", "e2e-postgres", "e2e-mysql", "e2e-cache-components-off"]],
+    ["integration.yml", integration, Object.keys(integration.jobs)],
+    ["multi-instance-cache.yml", read(".github/workflows/multi-instance-cache.yml"), ["changes"]],
+  ];
+
+  for (const [file, workflow, ids] of HEAVY) {
+    it(`${file} runs again when a draft is marked ready`, () => {
+      expect(triggersOf(workflow).pull_request.types).toEqual(["opened", "synchronize", "reopened", "ready_for_review"]);
+    });
+
+    it(`${file} skips its heavy jobs on a draft and runs them once it is ready`, () => {
+      const labels = [LABEL];
+      for (const id of ids) {
+        expect(decide(workflow.jobs[id].if, pull({ draft: true, labels })), id).toBe("false");
+        expect(decide(workflow.jobs[id].if, pull({ draft: false, labels })), id).toBe("true");
+      }
+    });
+  }
+
+  it("still reports every required check on a draft", () => {
+    // The Integration legs report `skipped`; `CI gate` and the comment check run.
+    for (const name of ["Integration (postgres)", "Integration (mysql)", "Integration (sqlite)"]) {
+      const job = Object.values(integration.jobs).find(candidate => candidate.name === name);
+      expect(decide(job.if, pull({ draft: true })), name).toBe("false");
+    }
+    expect(decide(ci.jobs.gate.if, pull({ draft: true }))).toBe("true");
+    expect(decide(ci.jobs.comments.if, pull({ draft: true }))).toBe("true");
+  });
+
+  it("defers on a draft exactly the jobs CI gate needs whose condition reads the draft", () => {
+    const step = ci.jobs.gate.steps.find(candidate => candidate.run === "node scripts/ci-gate.mjs");
+    const readsDraft = [ci.jobs.gate.needs].flat().filter(id => /github\.event\.pull_request\.draft/.test(String(ci.jobs[id].if)));
+    // A floor, so a reader that matched no jobs cannot pass by comparing nothing.
+    expect(readsDraft.length).toBeGreaterThanOrEqual(2);
+    expect(step.env.DEFERRED_ON_DRAFT.split(/\s+/).sort()).toEqual(readsDraft.sort());
+    expect(step.env.DRAFT).toBe("${{ github.event.pull_request.draft == true }}");
+  });
+
+  const ADVISORY = [
+    [".github/workflows/admin-speed.yml", "counts"],
+    [".github/workflows/builder-speed.yml", "measure"],
+  ];
+  for (const [path, id] of ADVISORY) {
+    const workflow = read(path);
+    const condition = workflow.jobs[id].if;
+
+    it(`${path} runs on main, nightly and when a pull request asks for it`, () => {
+      const triggers = triggersOf(workflow);
+      expect(triggers.push.branches).toEqual(["main"]);
+      expect(triggers.schedule).toHaveLength(1);
+      expect(triggers.pull_request.types).toEqual(["opened", "synchronize", "reopened", "ready_for_review", "labeled"]);
+      for (const event of ["push", "schedule", "workflow_dispatch"]) expect(decide(condition, other(event, "refs/heads/main")), event).toBe("true");
+    });
+
+    it(`${path} runs on a pull request only with the label, and never on a draft`, () => {
+      expect(decide(condition, pull({ draft: false }))).toBe("false");
+      expect(decide(condition, pull({ draft: false, labels: ["ci:all-os"] }))).toBe("false");
+      expect(decide(condition, pull({ draft: false, labels: [LABEL] }))).toBe("true");
+      expect(decide(condition, pull({ draft: true, labels: [LABEL] }))).toBe("false");
+      expect(decide(condition, pull({ draft: false, labels: [LABEL], action: "ready_for_review" }))).toBe("true");
+    });
+
+    it(`${path} starts when the label is added, and not when another label is`, () => {
+      expect(decide(condition, pull({ draft: false, labels: [LABEL], action: "labeled", label: LABEL }))).toBe("true");
+      expect(decide(condition, pull({ draft: false, labels: [LABEL, "type: bug"], action: "labeled", label: "type: bug" }))).toBe("false");
+    });
+
+    it(`${path}: another label's run never cancels a measurement in progress`, () => {
+      const { group } = workflow.concurrency;
+      const valueOf = known => String(group).replace(/\$\{\{([\s\S]*?)\}\}/g, (_, expression) => String(evaluate(conditionTokens(expression), expression, known)));
+      const at = extra => ({ ...pull({ draft: false, labels: [LABEL] }), "github.sha": "s1", "github.run_id": "r1", ...extra });
+      const measuring = valueOf(at({ "github.event.action": "synchronize" }));
+      expect(valueOf(at({ "github.event.action": "labeled", "github.event.label.name": "type: bug", "github.run_id": "r2" }))).not.toBe(measuring);
+      expect(valueOf(at({ "github.event.action": "labeled", "github.event.label.name": LABEL, "github.run_id": "r2" }))).toBe(measuring);
+    });
+  }
+
+  describe("Browser tests (Cache Components off)", () => {
+    const condition = ci.jobs["e2e-cache-components-off"].if;
+
+    it("runs on main, main's dispatch and the merge queue, and nightly on dev", () => {
+      expect(decide(condition, other("push", "refs/heads/main"))).toBe("true");
+      expect(decide(condition, other("workflow_dispatch", "refs/heads/main"))).toBe("true");
+      expect(decide(condition, other("merge_group", "refs/heads/gh-readonly-queue/main/pr-1-s1"))).toBe("true");
+      expect(decide(condition, other("schedule", "refs/heads/dev", { "needs.ci.result": "skipped" }))).toBe("true");
+      expect(triggersOf(ci).schedule).toHaveLength(1);
+    });
+
+    it("does not run on a dev push, a dev catch-up dispatch, or a pull request without the label", () => {
+      expect(decide(condition, other("push", "refs/heads/dev"))).toBe("false");
+      expect(decide(condition, other("workflow_dispatch", "refs/heads/dev"))).toBe("false");
+      expect(decide(condition, pull({ draft: false }))).toBe("false");
+      expect(decide(condition, pull({ draft: false, labels: [LABEL] }))).toBe("true");
+    });
+
+    it("still needs the build job to pass everywhere but the nightly run", () => {
+      for (const result of ["failure", "skipped", "cancelled"]) {
+        expect(decide(condition, other("push", "refs/heads/main", { "needs.ci.result": result })), result).toBe("false");
+        expect(decide(condition, { ...pull({ draft: false, labels: [LABEL] }), "needs.ci.result": result }), result).toBe("false");
+      }
+      expect(decide(condition, other("schedule", "refs/heads/dev", { "needs.ci.result": "skipped", "cancelled()": true }))).toBe("false");
+    });
+
+    it("runs nothing else on the nightly run", () => {
+      // `changes` does not run, every job that depends on it skips, and the gate has no verdict to give.
+      expect(decide(ci.jobs.changes.if, other("schedule", "refs/heads/dev"))).toBe("false");
+      expect(decide(ci.jobs.gate.if, other("schedule", "refs/heads/dev"))).toBe("false");
+      const independent = Object.entries(ci.jobs).filter(
+        ([id, job]) => id !== "changes" && id !== "gate" && id !== "e2e-cache-components-off" && [job.needs ?? []].flat().length === 0
+      );
+      for (const [id, job] of independent) expect(decide(job.if, other("schedule", "refs/heads/dev")), id).toBe("false");
+    });
+  });
+
+  it("creates the label the workflows read", () => {
+    expect(read(".github/labels.yml").map(label => label.name)).toContain(LABEL);
   });
 });
 
@@ -1061,8 +1222,13 @@ const differs = reading => reading.queue.choice !== reading["pull request"].choi
 /** A value equal to no literal a condition could compare it with, as a number or as text. */
 const NONE_OF_THEM = "none of the condition's values";
 
-/** More assignments than this are not tried: the condition is refused as undecidable, not passed. */
-const MOST_ASSIGNMENTS = 20_000;
+/**
+ * More assignments than this are not tried: the condition is refused as
+ * undecidable, not passed. Sized for the Integration legs, which read four
+ * unknowns (whether the run was cancelled, the draft flag and two outputs):
+ * about 330,000 assignments, two seconds here.
+ */
+const MOST_ASSIGNMENTS = 400_000;
 
 /**
  * Every assignment of candidate values to the choices the readings make, made
