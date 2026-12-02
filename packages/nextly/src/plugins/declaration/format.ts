@@ -230,55 +230,70 @@ const SENDS_EMAIL = z.object({ reason: text }).strict();
 const SENDS_EMAIL_FORMAT = "`sendsEmail` is format 2's: declare `format: 2`";
 
 /**
- * A declaration in format 1 or 2. Every field but `format`, `core` and
- * `databases` may be left out, and a field left out means none: no tables,
- * no access, no install step. `sendsEmail` is format 2's alone, so a Nextly
- * that reads only format 1 says the declaration is newer, never that it is
- * malformed.
+ * Every field formats 1 and 2 share. Every field but `core` and `databases`
+ * may be left out, and a field left out means none: no tables, no access, no
+ * install step.
  */
-export const PLUGIN_PACKAGE_DECLARATION_SCHEMA = z
-  .object({
-    format: z.union([
-      z.literal(1),
-      z.literal(PLUGIN_PACKAGE_DECLARATION_FORMAT),
-    ]),
-    core: range,
-    databases: uniqueList(z.enum(PLUGIN_DATABASE_KINDS)).min(
-      1,
-      "must name at least one database"
-    ),
-    plugin: REGISTRATION.optional(),
-    companions: z.record(packageName, range).optional(),
-    plugins: PLUGINS.optional(),
-    env: z
-      .array(ENV_VAR)
-      .refine(
-        vars => new Set(vars.map(v => v.name)).size === vars.length,
-        "names a variable more than once"
-      )
-      .optional(),
-    tables: uniqueList(z.string().regex(NAME)).optional(),
-    collections: uniqueList(z.string().regex(NAME)).optional(),
-    singles: uniqueList(z.string().regex(NAME)).optional(),
-    extends: z.array(CONTENT_TARGET).optional(),
-    files: z.array(FILE).optional(),
-    conflictingFiles: z.array(CONFLICTING_FILE).optional(),
-    commands: uniqueList(z.string().regex(OPERATION_NAME)).optional(),
-    agentTools: uniqueList(z.string().regex(OPERATION_NAME)).optional(),
-    steps: z
-      .object({ install: z.boolean(), uninstall: z.boolean() })
-      .strict()
-      .optional(),
-    liveSwitch: z.boolean().optional(),
-    access: ACCESS.optional(),
-    beforeRemove: z.array(text).optional(),
-    sendsEmail: SENDS_EMAIL.optional(),
-  })
-  .strict()
-  .refine(
-    declared => declared.sendsEmail === undefined || declared.format !== 1,
-    { message: SENDS_EMAIL_FORMAT, path: ["sendsEmail"] }
-  );
+const DECLARED = {
+  core: range,
+  databases: uniqueList(z.enum(PLUGIN_DATABASE_KINDS)).min(
+    1,
+    "must name at least one database"
+  ),
+  plugin: REGISTRATION.optional(),
+  companions: z.record(packageName, range).optional(),
+  plugins: PLUGINS.optional(),
+  env: z
+    .array(ENV_VAR)
+    .refine(
+      vars => new Set(vars.map(v => v.name)).size === vars.length,
+      "names a variable more than once"
+    )
+    .optional(),
+  tables: uniqueList(z.string().regex(NAME)).optional(),
+  collections: uniqueList(z.string().regex(NAME)).optional(),
+  singles: uniqueList(z.string().regex(NAME)).optional(),
+  extends: z.array(CONTENT_TARGET).optional(),
+  files: z.array(FILE).optional(),
+  conflictingFiles: z.array(CONFLICTING_FILE).optional(),
+  commands: uniqueList(z.string().regex(OPERATION_NAME)).optional(),
+  agentTools: uniqueList(z.string().regex(OPERATION_NAME)).optional(),
+  steps: z
+    .object({ install: z.boolean(), uninstall: z.boolean() })
+    .strict()
+    .optional(),
+  liveSwitch: z.boolean().optional(),
+  access: ACCESS.optional(),
+  beforeRemove: z.array(text).optional(),
+};
+
+/**
+ * A declaration in format 1 or 2, one branch per format, chosen by `format`:
+ * the reader, the TypeScript type and the JSON Schema all derive from these
+ * branches, so none of them can admit what another refuses. `sendsEmail` is
+ * format 2's alone: in format 1 it admits no value (its type is `undefined`),
+ * so a Nextly that reads only format 1 says the declaration is newer, never
+ * that it is malformed.
+ */
+export const PLUGIN_PACKAGE_DECLARATION_SCHEMA = z.discriminatedUnion(
+  "format",
+  [
+    z
+      .object({
+        format: z.literal(1),
+        ...DECLARED,
+        sendsEmail: z.never({ error: SENDS_EMAIL_FORMAT }).optional(),
+      })
+      .strict(),
+    z
+      .object({
+        format: z.literal(PLUGIN_PACKAGE_DECLARATION_FORMAT),
+        ...DECLARED,
+        sendsEmail: SENDS_EMAIL.optional(),
+      })
+      .strict(),
+  ]
+);
 
 /** The registration part on its own: today's `nextly.plugin` block. */
 export const PLUGIN_REGISTRATION_SCHEMA = REGISTRATION;
@@ -304,18 +319,7 @@ export type PluginContentTarget = z.infer<typeof CONTENT_TARGET>;
  * checks.
  */
 export function pluginPackageDeclarationJsonSchema(): Record<string, unknown> {
-  const schema = z.toJSONSchema(PLUGIN_PACKAGE_DECLARATION_SCHEMA, {
+  return z.toJSONSchema(PLUGIN_PACKAGE_DECLARATION_SCHEMA, {
     io: "input",
-  }) as Record<string, unknown>;
-  // The one rule between fields the reader holds and the generated schema
-  // cannot say: format 1 has no `sendsEmail`. Said here, so an editor refuses
-  // what the reader refuses.
-  const allOf = Array.isArray(schema.allOf) ? schema.allOf : [];
-  return { ...schema, allOf: [...allOf, FORMAT_1_HAS_NO_EMAIL_KEY] };
+  });
 }
-
-/** In JSON Schema: a declaration in format 1 holds no `sendsEmail`. */
-const FORMAT_1_HAS_NO_EMAIL_KEY = {
-  if: { properties: { format: { const: 1 } }, required: ["format"] },
-  then: { not: { required: ["sendsEmail"] } },
-};

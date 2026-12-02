@@ -67,6 +67,14 @@ expectTypeOf<PluginPackageDeclaration["core"]>().toEqualTypeOf<string>();
 expectTypeOf<PluginPackageDeclaration["plugin"]>().toEqualTypeOf<
   PluginPackageRegistration | undefined
 >();
+// The type says what the reader holds: `sendsEmail` is format 2's, and a format 1 declaration
+// that says it sends email is not a declaration, in the type as in the reader.
+expectTypeOf<
+  Extract<PluginPackageDeclaration, { format: 1 }>["sendsEmail"]
+>().toEqualTypeOf<undefined>();
+expectTypeOf<
+  Extract<PluginPackageDeclaration, { format: 2 }>["sendsEmail"]
+>().toEqualTypeOf<{ reason: string } | undefined>();
 
 expectTypeOf(pluginPackageDeclarationJsonSchema).returns.toEqualTypeOf<
   Record<string, unknown>

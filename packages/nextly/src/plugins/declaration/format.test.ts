@@ -345,13 +345,29 @@ describe("a declaration in format 2", () => {
   });
 });
 
-describe("the declaration's JSON Schema", () => {
-  it("describes every field the format holds", () => {
-    const schema = pluginPackageDeclarationJsonSchema() as {
-      properties: Record<string, unknown>;
+/** The JSON Schema's branch for `format`. */
+function formatBranch(format: 1 | 2): {
+  properties: Record<string, unknown>;
+  required: string[];
+  additionalProperties: boolean;
+} {
+  const schema = pluginPackageDeclarationJsonSchema() as {
+    oneOf?: Array<{
+      properties: Record<string, { const?: unknown }>;
       required: string[];
       additionalProperties: boolean;
-    };
+    }>;
+  };
+  const branch = schema.oneOf?.find(
+    each => each.properties.format?.const === format
+  );
+  if (branch === undefined) throw new Error(`no branch for format ${format}`);
+  return branch;
+}
+
+describe("the declaration's JSON Schema", () => {
+  it.each([1, 2] as const)("describes every field format %s holds", format => {
+    const schema = formatBranch(format);
     expect(Object.keys(schema.properties).sort()).toEqual(
       [
         "access",
@@ -381,12 +397,11 @@ describe("the declaration's JSON Schema", () => {
   });
 
   it("refuses the email key in format 1, as the reader does, so an editor and Nextly agree", () => {
-    const schema = pluginPackageDeclarationJsonSchema() as {
-      allOf?: Array<Record<string, unknown>>;
-    };
-    expect(schema.allOf).toContainEqual({
-      if: { properties: { format: { const: 1 } }, required: ["format"] },
-      then: { not: { required: ["sendsEmail"] } },
+    // Derived from the same branches the reader parses with: format 1's key admits no value.
+    expect(formatBranch(1).properties.sendsEmail).toEqual({ not: {} });
+    expect(formatBranch(2).properties.sendsEmail).toMatchObject({
+      type: "object",
+      required: ["reason"],
     });
   });
 });
