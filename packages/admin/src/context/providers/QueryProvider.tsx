@@ -108,11 +108,15 @@ export function QueryProvider({
         },
       },
     });
-    // Readable outside React too, so a route's first read, started as the
-    // route is preloaded, fills the same cache its screen then reads.
-    setAdminQueryClient(client);
     return client;
   });
+  // Readable outside React too, so a route's first read, started as the route
+  // is preloaded, fills the same cache its screen then reads. Registered here,
+  // from the client React keeps, and not inside the initializer: in Strict
+  // Mode React calls an initializer twice and keeps the first result, so the
+  // initializer's last call would register a client no screen reads. During
+  // render, so it is in place before any child resolves a route.
+  setAdminQueryClient(queryClient);
 
   return (
     <QueryClientProvider client={queryClient}>
