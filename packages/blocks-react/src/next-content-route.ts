@@ -51,7 +51,7 @@ import type {
   ContentTemplate,
   ContentPageConfig,
 } from "./next-page-config";
-import { publicReaderFor } from "./next-readers";
+import { publicReaderFor, readerFor as readerOf } from "./next-readers";
 
 /**
  * The key an entry's template document is handed to the shared render under:
@@ -858,9 +858,9 @@ export function buildContentRoute(
    * Found by id in the store and read by its slug, through the same read the
    * pages route makes (`resolveContent`, at the route's posture, depth and
    * tags), so the page drawn at the root is the page drawn at its own
-   * address: its Layout, its fields and its cache tags alike. Only the slug
-   * is asked as a visitor asks it, which is what says it is published and
-   * public now.
+   * address: its Layout, its fields and its cache tags alike. Its slug is
+   * read at the route's posture too ({@link homeSlugOf}), so a page the
+   * route serves at its own address is served at the root.
    */
   async function homeDrawn(
     found: { readonly collection: string; readonly id: string },
@@ -873,17 +873,8 @@ export function buildContentRoute(
   } | null> {
     const route = homeRouteOf(found.collection);
     const slugField = route.slugField ?? "slug";
-    const listed = await publicRead(
-      found.collection,
-      found.id,
-      ["id", slugField],
-      language.locale
-    ).catch((error: unknown) => {
-      if (isReadRefusal(error)) return null;
-      throw error;
-    });
-    const slug = listed?.[slugField];
-    if (typeof slug !== "string") return null;
+    const slug = await homeSlugOf(found, slugField, language.locale);
+    if (slug === null) return null;
     const entry = await resolveContent(
       found.collection,
       slug,
@@ -927,6 +918,61 @@ export function buildContentRoute(
       page <= 1
         ? root
         : `${own === "/" ? "" : own}/${LIST_PAGE_SEGMENT}/${String(page)}`;
+  }
+
+  /**
+   * The home page's slug, read as the pages route reads a page: on a public
+   * route trusted and published only, as it reads every page whatever the
+   * anonymous API may see, cached under the collection's tags; on an
+   * access-enforced one as the visitor. Null where it is not published, or
+   * the visitor may not read it.
+   */
+  async function homeSlugOf(
+    found: { readonly collection: string; readonly id: string },
+    slugField: string,
+    locale: string | undefined
+  ): Promise<string | null> {
+    if (!isPublic) {
+      const listed = await publicRead(
+        found.collection,
+        found.id,
+        ["id", slugField],
+        locale
+      ).catch((error: unknown) => {
+        if (isReadRefusal(error)) return null;
+        throw error;
+      });
+      const slug = listed?.[slugField];
+      return typeof slug === "string" ? slug : null;
+    }
+    const read = async (): Promise<string | null> => {
+      const { items } = await readerOf(pagesConfig).find({
+        collection: found.collection,
+        where: { id: { equals: found.id } },
+        select: { id: true, [slugField]: true },
+        status: "published",
+        overrideAccess: true,
+        depth: 0,
+        limit: 1,
+        ...(locale === undefined ? {} : { locale }),
+      });
+      const row = (items as Readonly<Record<string, unknown>>[]).find(
+        item => String(item.id) === found.id
+      );
+      const slug = row?.[slugField];
+      return typeof slug === "string" ? slug : null;
+    };
+    return await cachedFind(read, {
+      tags: nextlyTags(found.collection),
+      keyParts: [
+        "nextly-content-home-slug",
+        pagesConfig.cacheScope ?? "",
+        locale ?? "",
+        found.collection,
+        found.id,
+      ],
+      revalidate: await releaseBoundedRevalidate(pagesConfig.revalidate),
+    });
   }
 
   /** The pages route's render over `collection`, drawing the home page. */

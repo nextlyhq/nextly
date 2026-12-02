@@ -1411,4 +1411,39 @@ describe("the homepage at the root", () => {
     );
     expect(home?.[1].trustedCollections).toEqual(["pages", "landing"]);
   });
+
+  it("is found on a public route whose pages the anonymous API may not read", async () => {
+    // The pages route reads trusted on a public route, so the homepage's
+    // own address is served; the root is served the same way.
+    const find = vi.fn(async (args: Record<string, unknown>) => {
+      const items =
+        args.collection === "pages" && args.overrideAccess !== false
+          ? [{ id: "p1", slug: "home", title: "Home", content: PAGE }]
+          : [];
+      return { items, meta: { total: items.length, hasNext: false } };
+    });
+    const route = createPublicContentPage({
+      pages: {
+        collections: ["pages"],
+        field: "content",
+        blocks,
+        nextly: {
+          find,
+          findByID: vi.fn(async () => null),
+          findSingle: vi.fn(async () => null),
+          media: { findByID: vi.fn(async () => null) },
+        } as never,
+      },
+      resolveAddress: async (_locale, path) =>
+        path === "/"
+          ? { collection: "pages", id: "p1", kind: "address" as const }
+          : null,
+      templates: { collection: "templates", read: async () => null },
+    });
+    // Drawing the page past its read is not what is asked here.
+    await route.ContentPage({ params: { slug: [] } }).catch(() => undefined);
+    expect(
+      runtime.contentReads.find(([collection]) => collection === "pages")
+    ).toBeDefined();
+  });
 });
