@@ -252,6 +252,9 @@ vi.mock("./site-style-read", () => ({
   }),
 }));
 
+// Site settings' Homepage reads its own routes; it is tested on its own.
+vi.mock("./editor/settings-homepage", () => ({ HomepageSetting: () => null }));
+
 vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
   // Where the page opens and the pin's id, which the top bar reads; no
   // collection is named here, so the exit goes to the form.

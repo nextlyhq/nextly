@@ -73,6 +73,9 @@ function removalsOf(read: SiteSettingsRead): SiteBreakpointRemovalsRead {
   return { removals: read.removals ?? [], undoable: read.undoable ?? null };
 }
 
+// Site settings' Homepage reads its own routes; it is tested on its own.
+vi.mock("./settings-homepage", () => ({ HomepageSetting: () => null }));
+
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   // Each section of the Site tab reads its own route, so each is answered
   // with its own shape: the code section reads the site's code, not settings.

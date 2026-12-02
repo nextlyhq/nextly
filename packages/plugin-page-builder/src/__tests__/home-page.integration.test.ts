@@ -52,7 +52,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { ADDRESS_CLAIMS_SLUG } from "../collections/address-claims";
 import { LAYOUTS_SLUG } from "../collections/layouts";
-import { HOME_PAGE_ROUTE_PATH } from "../home-page/route";
+import { HOME_PAGE_ROUTE_PATH } from "../home-page/contract";
 import { HOME_PAGE_SERVICE } from "../home-page/service";
 import {
   HOME_IN_CODE_REFUSAL,

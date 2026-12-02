@@ -139,3 +139,11 @@ export const LINKED_MARK_CELL_COMPONENT =
 /** The mark each row of the Saved sections list carries, the same way. */
 export const COPY_MARK_CELL_COMPONENT =
   "@nextlyhq/plugin-page-builder/admin#CopyMarkCell";
+
+/** The "Homepage" badge on the homepage's row of the Pages list. */
+export const HOMEPAGE_BADGE_CELL_COMPONENT =
+  "@nextlyhq/plugin-page-builder/admin#HomepageBadgeCell";
+
+/** What "Set as homepage…" opens on a row of the Pages list. */
+export const SET_HOMEPAGE_ROW_ACTION_COMPONENT =
+  "@nextlyhq/plugin-page-builder/admin#SetHomepageRowAction";

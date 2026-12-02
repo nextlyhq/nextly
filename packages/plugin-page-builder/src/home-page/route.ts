@@ -33,6 +33,13 @@ import { z } from "nextly/zod";
 
 import { MANAGE_SITE_PERMISSION } from "../site-settings";
 
+import {
+  HOME_PAGE_CANDIDATE_PARAM,
+  HOME_PAGE_ROUTE_PATH,
+  type HomePageChosen,
+  type HomePageRead,
+  type HomePageSummary,
+} from "./contract";
 import type { SiteHomePage } from "./option";
 import { homePageId, homePageService, type HomePageDeps } from "./service";
 import {
@@ -41,39 +48,14 @@ import {
   HOME_PAGE_UNCHANGED,
 } from "./words";
 
-/** Where the routes answer, under the plugin's namespace. */
-export const HOME_PAGE_ROUTE_PATH = "/home-page";
-
 /**
- * The request body: the page to make the home page, or null for none.
+ * The request body: the page to set as the homepage, or null for none.
  * Unknown keys are refused rather than dropped, so a typo of the one option
  * never performs a different change than the one meant.
  */
 const ChooseBody = z.strictObject({
   page: z.string().min(1).max(255).nullable(),
 });
-
-/** The home page as the admin shows it. */
-interface HomePageSummary {
-  readonly id: string;
-  readonly title: string;
-  readonly slug: string;
-  readonly status: string;
-}
-
-/** What GET answers. */
-interface HomePageRead {
-  /** The page `/` serves, or null when none is chosen. */
-  readonly page: HomePageSummary | null;
-  /** Who decides what `/` serves: an author (`pages`) or the site's code. */
-  readonly mode: SiteHomePage;
-}
-
-/** What POST answers, inside the mutation envelope's `item`. */
-interface HomePageChosen {
-  readonly page: string | null;
-  readonly previous: string | null;
-}
 
 /** What the routes need beyond their request. */
 export interface HomePageRouteSetup {
@@ -137,6 +119,7 @@ async function summaryOf(
   return row === undefined
     ? null
     : {
+        collection: pages,
         id,
         title: textOf(row, "title"),
         slug: textOf(row, "slug"),
@@ -187,12 +170,25 @@ export function homePageRoutes(setup: HomePageRouteSetup): [
       // Read as the person asking: the page is named only to someone who may
       // read pages.
       siteWide: false,
-      handler: async (_req, ctx) => {
+      handler: async (req, ctx) => {
         const deps = setup.deps();
         await requireReader(ctx, deps.pages);
         const id = setup.mode === "code" ? null : await homePageId(deps);
         const page = id === null ? null : await summaryOf(ctx, deps.pages, id);
-        return respondDoc<HomePageRead>({ page, mode: setup.mode });
+        // The page a surface asks about, read as the person asking reads
+        // pages, so it says whether that page may be set.
+        const asked = new URL(req.url).searchParams.get(
+          HOME_PAGE_CANDIDATE_PARAM
+        );
+        const candidate =
+          asked === null || asked === ""
+            ? undefined
+            : await summaryOf(ctx, deps.pages, asked);
+        return respondDoc<HomePageRead>({
+          page,
+          mode: setup.mode,
+          ...(candidate === undefined ? {} : { candidate }),
+        });
       },
     },
     {

@@ -12,9 +12,15 @@
 export const HOME_PAGE_DELETE_REFUSAL =
   "This is the homepage. Set another homepage first.";
 
+/** Why the admin's delete is unavailable on the homepage. */
+export const HOME_PAGE_DELETE_HINT = "Set another homepage first";
+
 /** What a choice of homepage is told on a site that serves `/` from code. */
 export const HOME_IN_CODE_REFUSAL =
   "This site's homepage is served by its code, so it can't be set here.";
+
+/** How Site settings shows the homepage on such a site. */
+export const HOME_IN_CODE_LABEL = "Served by your site's code";
 
 /** What a choice is answered with once made. */
 export const HOME_PAGE_CHOSEN = "Homepage updated.";
@@ -28,3 +34,43 @@ export const HOME_PAGE_UNCHANGED = "This page is already the homepage.";
 /** What a choice of a page that is not published is told. */
 export const HOME_PAGE_NOT_PUBLISHED =
   "Only a published page can be the homepage. Publish it first.";
+
+/** Why "Set as homepage…" is unavailable on a draft. */
+export const HOME_PAGE_PUBLISH_FIRST_HINT = "Publish this page first";
+
+/** The row action that sets a page as the homepage. */
+export const SET_AS_HOMEPAGE = "Set as homepage…";
+
+/** The badge beside the homepage's title. */
+export const HOMEPAGE_BADGE = "Homepage";
+
+/** The confirmation's title, for the page about to be the homepage. */
+export function setHomepageTitle(title: string): string {
+  return `Set "${title}" as the homepage?`;
+}
+
+/** The confirmation's text, naming the homepage it replaces. */
+export function setHomepageText(current: string | null): string {
+  return current === null
+    ? "Visitors will see this page at /."
+    : `This replaces the current homepage: "${current}".`;
+}
+
+/** The confirmation's action. */
+export const SET_HOMEPAGE_ACTION = "Set homepage";
+
+/** Site settings: the homepage setting's label and help line. */
+export const HOMEPAGE_SETTING_LABEL = "Homepage";
+export const HOMEPAGE_SETTING_HELP = "The page visitors see at /.";
+
+/** Page settings: the line under the homepage's address. */
+export function homePageAddressLine(ownAddress: string): string {
+  return `This is your homepage. ${ownAddress} redirects here.`;
+}
+
+/**
+ * Page settings: what the homepage's address field below holds, its own
+ * address, kept for when another page is set as the homepage.
+ */
+export const OWN_ADDRESS_NOTE =
+  "The address below is its own address, kept for when another page is the homepage.";

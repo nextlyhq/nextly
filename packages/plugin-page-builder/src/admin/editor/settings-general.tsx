@@ -21,6 +21,12 @@ import {
 import type { JSX, ReactNode } from "react";
 import type { Control, FieldValues } from "react-hook-form";
 
+import {
+  HOMEPAGE_BADGE,
+  homePageAddressLine,
+  OWN_ADDRESS_NOTE,
+} from "../../home-page/words";
+import { homePageIdOf, useHomePage } from "../home-page-client";
 import { PageLayoutPicker } from "../page-layout";
 
 import { useSavedAddress, type SettingsAddress } from "./settings-address";
@@ -78,7 +84,7 @@ export function PageGeneral({
         <section className="space-y-2">
           {identity}
           {address === null ? null : (
-            <NestedAddressHint address={address} open={open} />
+            <AddressNotes address={address} open={open} />
           )}
         </section>
       )}
@@ -143,19 +149,76 @@ export function DocumentGeneral({
  * read, or for a page of another collection.
  */
 function NestedAddressHint({
-  address,
-  open,
+  path,
 }: {
-  address: SettingsAddress;
-  open: boolean;
+  /** The page's address as saved, or null/undefined where it has none. */
+  path: string | null | undefined;
 }): JSX.Element | null {
-  const read = useSavedAddress(address, open);
-  if (read.data?.path === null || read.data === undefined) return null;
+  if (path === null || path === undefined) return null;
   return (
     <p className="text-xs text-muted-foreground" data-nested-address-hint="">
       To put this page beneath another, use / in its address, as in{" "}
       <span className="font-mono">docs/getting-started</span>.
     </p>
+  );
+}
+
+/**
+ * What the General tab says under the page's address, from one read of the
+ * address as saved: the homepage's line, and the hint about nesting.
+ */
+function AddressNotes({
+  address,
+  open,
+}: {
+  address: SettingsAddress;
+  open: boolean;
+}): JSX.Element {
+  const read = useSavedAddress(address, open);
+  const path = read.data?.path;
+  return (
+    <>
+      <HomepageAddressLine address={address} own={path ?? null} />
+      <NestedAddressHint path={path} />
+    </>
+  );
+}
+
+/**
+ * On the homepage, its address as visitors reach it, `/`, read-only, with
+ * the line saying its own address (the one stored, kept for when another
+ * page is set as the homepage) redirects there. Nothing on any other page.
+ */
+function HomepageAddressLine({
+  address,
+  own,
+}: {
+  address: SettingsAddress;
+  /** The page's own address as saved, or null where it has none. */
+  own: string | null;
+}): JSX.Element | null {
+  const home = useHomePage();
+  const homeId = homePageIdOf(home);
+  if (
+    homeId === null ||
+    home.state !== "ready" ||
+    home.page?.collection !== address.page.collection ||
+    homeId !== address.page.id
+  ) {
+    return null;
+  }
+  return (
+    <div className="space-y-0.5" data-homepage-address="">
+      <p className="text-sm">
+        <span className="text-muted-foreground">{HOMEPAGE_BADGE}:</span>{" "}
+        <span className="font-mono">/</span>
+      </p>
+      {own === null || own === "/" ? null : (
+        <p className="text-xs text-muted-foreground">
+          {homePageAddressLine(own)} {OWN_ADDRESS_NOTE}
+        </p>
+      )}
+    </div>
   );
 }
 

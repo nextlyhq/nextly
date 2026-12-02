@@ -105,6 +105,17 @@ let searchBlock: ReactNode | null = null;
 const searchAsked: Record<string, unknown>[] = [];
 const navigateTo = vi.fn();
 
+// The Homepage setting reads its own routes; it is tested on its own.
+vi.mock("./settings-homepage", () => ({ HomepageSetting: () => null }));
+
+/** The site's homepage, as every surface reads it. */
+let homeRead: unknown = { state: "ready", mode: "pages", page: null };
+vi.mock("../home-page-client", () => ({
+  useHomePage: () => homeRead,
+  homePageIdOf: (home: { state: string; page?: { id: string } | null }) =>
+    home.state === "ready" ? (home.page?.id ?? null) : null,
+}));
+
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   usePluginRoute: ({ path }: { path: string }) => {
     if (path === "/site/code") {
@@ -635,6 +646,51 @@ describe("Page settings", () => {
     addressRead = { path: null };
     show({ address });
     expect(screen.queryByText(/To put this page beneath another/)).toBeNull();
+  });
+
+  it("shows the homepage's address as / with the line saying its own redirects there", () => {
+    const address: SettingsAddress = {
+      page: { collection: "pages", id: "p-1" },
+      savedSlug: "about",
+      slugChanged: false,
+      savedRevision: 0,
+    };
+    addressRead = { path: "/about" };
+    homeRead = {
+      state: "ready",
+      mode: "pages",
+      page: {
+        collection: "pages",
+        id: "p-1",
+        title: "About",
+        slug: "about",
+        status: "published",
+      },
+    };
+    try {
+      show({ address });
+      const line = document.querySelector("[data-homepage-address]");
+      expect(line?.textContent).toContain("Homepage: /");
+      expect(line?.textContent).toContain(
+        "This is your homepage. /about redirects here."
+      );
+      cleanup();
+      // Any other page: no line.
+      homeRead = {
+        ...(homeRead as object),
+        page: {
+          collection: "pages",
+          id: "other",
+          title: "Home",
+          slug: "home",
+          status: "published",
+        },
+      };
+      show({ address });
+      expect(document.querySelector("[data-homepage-address]")).toBeNull();
+    } finally {
+      homeRead = { state: "ready", mode: "pages", page: null };
+    }
   });
 
   it("shows its own read-only search and sharing preview on General only where no plugin draws one", () => {

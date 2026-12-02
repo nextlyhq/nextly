@@ -42,7 +42,8 @@ describe("the builder's document view", () => {
 describe("the libraries' Reuse column", () => {
   const columns = (plugin = pageBuilder()) =>
     (plugin.contributes?.admin?.contributions ?? []).filter(
-      contribution => contribution.kind === "column"
+      contribution =>
+        contribution.kind === "column" && contribution.label === "Reuse"
     );
 
   it("marks Components, Header & footer and Collection templates Linked, and Saved sections Copy", () => {
@@ -101,5 +102,37 @@ describe("the libraries' Reuse column", () => {
     expect(linked && "collections" in linked ? linked.collections : []).toEqual(
       ["site-blocks", "layouts", "templates"]
     );
+  });
+});
+
+describe("the homepage on the Pages list", () => {
+  const homepage = (plugin = pageBuilder()) =>
+    (plugin.contributes?.admin?.contributions ?? []).filter(contribution =>
+      contribution.id.includes("homepage")
+    );
+
+  it("adds a Homepage badge column and Set as homepage… to the Pages list", () => {
+    expect(homepage()).toEqual([
+      expect.objectContaining({
+        kind: "column",
+        place: "collection.list",
+        collections: ["pages"],
+        label: "Homepage",
+        component: "@nextlyhq/plugin-page-builder/admin#HomepageBadgeCell",
+      }),
+      expect.objectContaining({
+        kind: "rowAction",
+        place: "collection.list",
+        collections: ["pages"],
+        label: "Set as homepage…",
+        action: {
+          open: "@nextlyhq/plugin-page-builder/admin#SetHomepageRowAction",
+        },
+      }),
+    ]);
+  });
+
+  it("adds neither where the site's code serves /", () => {
+    expect(homepage(pageBuilder({ siteHomePage: "code" }))).toEqual([]);
   });
 });
