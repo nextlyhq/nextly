@@ -29,6 +29,7 @@ import type { Logger } from "../../../services/shared";
 import { requireFilterValue } from "../../../shared/lib/require-filter-value";
 import { parseInterfaceLanguage } from "../interface-language";
 
+import { isPasswordSet } from "./password-presence";
 import {
   passwordColumns,
   storeRehashedPassword,
@@ -44,8 +45,20 @@ import { UserQueryService } from "./user-query-service";
  */
 export type GetUserResponse = MinimalUser;
 
-/** The signed-in person's own profile: their user, and their roles' names. */
-export type CurrentUserResponse = GetUserResponse & { roleNames: string[] };
+/**
+ * The signed-in person's own profile: their user, their roles' names, and
+ * whether the account has a password, never the password's hash.
+ */
+export type CurrentUserResponse = GetUserResponse & {
+  roleNames: string[];
+  /**
+   * Whether the account has a password to sign in with. False for an account
+   * with none set (one that signs in through single sign-on, or one created
+   * without a password): the admin then offers no password change it could
+   * not make.
+   */
+  hasPassword: boolean;
+};
 
 /**
  * The width of `users.name` and `users.image` on MySQL, the narrowest of the
@@ -106,12 +119,16 @@ export class UserAccountService extends BaseService {
   /**
    * Get the current user's profile: the user as `getUserById` reads them,
    * plus the names of the roles they hold now, which the admin shows beside
-   * their email. `roles` keeps its ids, so a reader of it sees no change.
+   * their email, and whether the account has a password, which decides
+   * whether the admin offers a password change. `roles` keeps its ids, so a
+   * reader of it sees no change.
    *
    * @throws NextlyError(NOT_FOUND) when the user does not exist.
    */
   async getCurrentUser(userId: number | string): Promise<CurrentUserResponse> {
-    const user = await this.queryService.getUserById(userId);
+    // One read of the user answers both the profile and whether the account
+    // has a password, so the profile costs no query more than it did.
+    const user = await this.queryService.getOwnUserById(userId);
     return { ...user, roleNames: await this.roleNamesOf(user.roles ?? []) };
   }
 
@@ -357,8 +374,8 @@ export class UserAccountService extends BaseService {
         passwordHash: true,
       },
     });
-    const hash = user?.passwordHash;
-    return !!(hash && String(hash).length > 0);
+    // The same rule the profile's read answers with (`isPasswordSet`).
+    return isPasswordSet(user?.passwordHash);
   }
 
   /**
