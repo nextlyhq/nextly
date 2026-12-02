@@ -79,7 +79,9 @@ export function OutlineTree({
         aria-label="Fields"
         onKeyDown={onKeyDown}
         onFocus={onFocus}
-        className="space-y-0.5"
+        // No spacing of the tree's own: each row keeps the board's pitch
+        // (a 40 px row, 46 px from one row's top to the next), and the place
+        // between two rows takes no room.
       >
         {withAddPlaces(rows, addable).map(item => {
           if (item.kind !== "row") {

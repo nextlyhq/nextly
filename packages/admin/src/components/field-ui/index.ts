@@ -108,3 +108,19 @@ export type {
   ValidationRuleValues,
   ValidationRulesEditorProps,
 } from "./ValidationRulesEditor";
+
+// One field in a list of fields, as the Builder, Forms and the user fields
+// page draw it. Inside the admin only: the kit names what it passes on.
+export {
+  FIELD_LIST_INDENT,
+  FieldListRow,
+  FieldListRowContent,
+  fieldTypeMark,
+  widthBadge,
+} from "./field-list-row";
+export type {
+  FieldListRowBadge,
+  FieldListRowContentProps,
+  FieldListRowProps,
+  WidthBadge,
+} from "./field-list-row";

@@ -15,7 +15,6 @@
  * drag, each judged by the one move rule and announced in its live region,
  * with focus kept on the field.
  */
-import { Button } from "@nextlyhq/ui";
 import type { FocusEvent, JSX, ReactNode, RefObject } from "react";
 import {
   useCallback,
@@ -45,6 +44,7 @@ import type { BuilderKind } from "../builder-config";
 import { EmptyState } from "../builder-field-list/EmptyState";
 import type { BuilderField } from "../types";
 
+import { LevelEnd } from "./AddPlace";
 import { FocusCrumbs } from "./FocusCrumbs";
 import { MoveToDialog } from "./MoveToDialog";
 import type { OutlineActions, OutlineCallbacks } from "./outline-types";
@@ -433,11 +433,9 @@ function OutlineBody({
         </p>
       )}
       {tree}
-      {!readOnly && (
-        <div className="rounded-md border border-dashed border-border p-6 text-center">
-          <Button onClick={onAddAtEnd}>+ Add field</Button>
-        </div>
-      )}
+      {/* The top level ends as every level does: "Add field here", and the
+          hint that "/" in a row adds one too. */}
+      {!readOnly && <LevelEnd level={1} onAdd={onAddAtEnd} />}
     </>
   );
 }

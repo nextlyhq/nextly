@@ -250,7 +250,8 @@ test("a field defined in code is read-only", async ({ page }) => {
     "Delete",
     "Hide",
     "Move up",
-    "Add a field after",
+    "Add field above",
+    "Add field below",
   ]) {
     await expect(menu.getByRole("menuitem", { name: action })).toHaveCount(0);
   }

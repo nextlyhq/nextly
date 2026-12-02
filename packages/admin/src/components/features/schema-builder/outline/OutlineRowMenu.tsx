@@ -187,8 +187,19 @@ function EditableItems({
           Add a field inside
         </DropdownMenuItem>
       )}
+      {/* Adding beside the row, above or below it, in its own container. */}
+      <DropdownMenuItem
+        onSelect={() =>
+          actions.addAt({
+            ...(node.parentId ? { parentFieldId: node.parentId } : {}),
+            beforeFieldId: id,
+          })
+        }
+      >
+        Add field above
+      </DropdownMenuItem>
       <DropdownMenuItem onSelect={() => actions.addAfter(id)}>
-        Add a field after
+        Add field below
       </DropdownMenuItem>
       <DropdownMenuItem
         disabled={!actions.canMove(id, "up")}
