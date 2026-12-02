@@ -25,6 +25,7 @@ import {
 
 import {
   CliSignInDecision,
+  CliSignInFrame,
   type CliSignInPageState,
 } from "./cli-sign-in-details";
 
@@ -138,12 +139,14 @@ export default function CliSignInCodePage({
 
   if (state.kind === "entering") {
     return (
-      <CodeEntryCard
-        code={code}
-        problem={state.problem}
-        onChange={setCode}
-        onSubmit={() => void find(code)}
-      />
+      <CliSignInFrame>
+        <CodeEntryCard
+          code={code}
+          problem={state.problem}
+          onChange={setCode}
+          onSubmit={() => void find(code)}
+        />
+      </CliSignInFrame>
     );
   }
   return (

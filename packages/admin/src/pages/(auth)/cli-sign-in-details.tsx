@@ -142,8 +142,30 @@ export type CliSignInPageState =
   | { kind: "approved" | "denied" }
   | { kind: "refused"; message: string };
 
-/** A sign-in page's card for where it stands: loading, asking, or how it ended. */
-export function CliSignInDecision({
+/**
+ * The space a sign-in page's card sits in. The page is drawn inside the
+ * admin's frame, under its header, where nothing else spaces it: the card
+ * keeps clear of the header and, on a phone, of the screen's edges.
+ */
+export function CliSignInFrame({ children }: { children: ReactNode }) {
+  return <div className="px-4 py-10 sm:py-16">{children}</div>;
+}
+
+/** A sign-in page's card for where it stands, in its frame. */
+export function CliSignInDecision(props: {
+  state: CliSignInPageState;
+  busy: "approve" | "deny" | null;
+  onDecide: (choice: "approve" | "deny") => void;
+}): JSX.Element {
+  return (
+    <CliSignInFrame>
+      <CliSignInDecisionCard {...props} />
+    </CliSignInFrame>
+  );
+}
+
+/** The card for where a sign-in page stands: loading, asking, or how it ended. */
+function CliSignInDecisionCard({
   state,
   busy,
   onDecide,
