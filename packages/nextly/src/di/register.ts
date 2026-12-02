@@ -227,6 +227,7 @@ import { startCompanionReadinessWarmUp } from "../init/warm-companion-readiness"
 import { env } from "../lib/env";
 import type { RateLimitStore } from "../middleware/rate-limit";
 import { maskingServiceLogger } from "../observability/mask-emails";
+import { recordStartedAITasks } from "../plugins/ai-tasks/registry";
 import {
   forgetCapabilityProviders,
   recordCapabilityProviders,
@@ -1664,6 +1665,12 @@ async function registerServicesOnce(
   recordCapabilityProviders(
     globalForReg.__nextly_pluginTeardown.map(entry => entry.plugin),
     { ai: transformedConfig.ai }
+  );
+  // The AI tasks the same started plugins declare, checked and recorded for
+  // the AI contract: a plugin that did not start declares none, and a task no
+  // run could complete stops the start, named with its owner.
+  recordStartedAITasks(
+    globalForReg.__nextly_pluginTeardown.map(entry => entry.plugin)
   );
 
   // ----------------------------------------

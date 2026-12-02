@@ -29,6 +29,7 @@ import type {
   PluginAdminContributions,
   ComponentPath,
 } from "./admin-contributions";
+import type { AITaskDeclaration } from "./ai-tasks/types";
 import type { PluginAuthContributions } from "./auth-contributions";
 import type { ContentTypeScope } from "./content-type-scope";
 import type { EntityTransform } from "./entity-transforms";
@@ -988,6 +989,15 @@ export interface PluginContributions<W extends AnyWidget = AnyWidget> {
    * so — the enqueue succeeds and every drain defers the row forever.
    */
   jobs?: AnyJobDefinition[];
+  /**
+   * @experimental AI tasks this plugin declares, each a `defineAITask(...)`
+   * result. Known by the plugin's name and the task's, so two plugins may
+   * each declare `alt-text`. Each start reads them from the plugins that
+   * start, so a plugin turned off or removed takes its tasks with it. A task
+   * is a declaration: the AI package's run pipeline calls the model, and a
+   * task never receives a provider, a key or a network client.
+   */
+  aiTasks?: AITaskDeclaration[];
   /**
    * @experimental Custom services registered into DI. Each entry is a
    * factory `(ctx) => instance`; the service is exposed lazily (instantiated on
