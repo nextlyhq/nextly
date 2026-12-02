@@ -66,6 +66,24 @@ export function afterSignInAddress(): string {
 }
 
 /**
+ * The sign-in page, asked to return to the page the browser is on once there
+ * is a session: what a page that needs one sends a signed-out browser to.
+ * The page is held to the same rule {@link returnAddress} reads `next` back
+ * with, so only an admin path on this origin is ever carried; the admin root
+ * and a signed-out page carry none, as sign-in lands on the first anyway and
+ * would loop on the second.
+ */
+export function signInAddress(): string {
+  const { pathname, search } = window.location;
+  const here = sanitizeAdminPath(`${pathname}${search}`);
+  if (here === DEFAULT_ADMIN_PATH) return ROUTES.LOGIN;
+  if (isPublicPage(new URL(here, window.location.origin).pathname)) {
+    return ROUTES.LOGIN;
+  }
+  return `${ROUTES.LOGIN}?next=${encodeURIComponent(here)}`;
+}
+
+/**
  * Where a sign-in that has just finished sends the browser, given the
  * destination the server answered with: that destination when the login
  * carried one, and otherwise {@link afterSignInAddress}. The server names the
