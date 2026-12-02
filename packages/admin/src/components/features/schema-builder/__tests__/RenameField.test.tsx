@@ -62,7 +62,8 @@ function panel(
   return { onFieldChange };
 }
 
-const nameInput = () => screen.getByRole("textbox", { name: "Name" });
+const nameInput = () =>
+  screen.getByRole("textbox", { name: /^Name in the database and API/ });
 const renameButton = () => screen.queryByRole("button", { name: "Rename…" });
 
 describe("a saved field's name", () => {

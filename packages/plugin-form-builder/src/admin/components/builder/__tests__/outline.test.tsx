@@ -227,14 +227,18 @@ describe("the outline of fields", () => {
     await user.click(row("Email")!);
     expect(screen.getByText(SAVED_NAME_REASON)).toBeInTheDocument();
     // Fixed, not merely explained: the input takes no edit.
-    expect(screen.getByRole("textbox", { name: "Name" })).toBeDisabled();
+    expect(
+      screen.getByRole("textbox", { name: /^Name in the database and API/ })
+    ).toBeDisabled();
 
     await user.click(screen.getByRole("button", { name: "Add field" }));
     await pickPhone(user, "Mobile");
     // The new field's settings are open, with no reason given, and its name
     // can still be changed.
     expect(screen.queryByText(SAVED_NAME_REASON)).toBeNull();
-    expect(screen.getByRole("textbox", { name: "Name" })).toBeEnabled();
+    expect(
+      screen.getByRole("textbox", { name: /^Name in the database and API/ })
+    ).toBeEnabled();
   });
 });
 
@@ -285,7 +289,9 @@ describe("a rename across a trip away from the Builder", () => {
     });
     const user = userEvent.setup();
     await user.click(row("Email")!);
-    await user.clear(screen.getByRole("textbox", { name: "Name" }));
+    await user.clear(
+      screen.getByRole("textbox", { name: /^Name in the database and API/ })
+    );
 
     // Another page of the editor, then back: the list is drawn again.
     act(() => show(false));
@@ -293,11 +299,15 @@ describe("a rename across a trip away from the Builder", () => {
 
     // The selection is the provider's, so the field's settings may still be
     // open; open them if not.
-    if (screen.queryByRole("textbox", { name: "Name" }) === null) {
+    if (
+      screen.queryByRole("textbox", {
+        name: /^Name in the database and API/,
+      }) === null
+    ) {
       await user.click(row("Email")!);
     }
     await user.type(
-      screen.getByRole("textbox", { name: "Name" }),
+      screen.getByRole("textbox", { name: /^Name in the database and API/ }),
       "work_email"
     );
 

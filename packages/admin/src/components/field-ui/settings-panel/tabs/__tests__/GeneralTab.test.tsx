@@ -56,7 +56,9 @@ function Controlled(props: {
 describe("GeneralTab", () => {
   it("disables Name for system fields, Label remains editable", () => {
     render(<Controlled initial={systemTitle} />);
-    expect(screen.getByRole("textbox", { name: "Name" })).toBeDisabled();
+    expect(
+      screen.getByRole("textbox", { name: /^Name in the database and API/ })
+    ).toBeDisabled();
     expect(screen.getByLabelText(/^label$/i)).not.toBeDisabled();
   });
 
@@ -64,7 +66,9 @@ describe("GeneralTab", () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
     render(<Controlled initial={userTextarea} onChange={onChange} />);
-    const input = screen.getByRole("textbox", { name: "Name" });
+    const input = screen.getByRole("textbox", {
+      name: /^Name in the database and API/,
+    });
     await user.clear(input);
     await user.type(input, "summary");
     const last = onChange.mock.lastCall?.[0] as BuilderField;
@@ -87,7 +91,9 @@ describe("GeneralTab", () => {
         nameFixedReason="A user field's name is fixed once it is created."
       />
     );
-    const name = screen.getByRole("textbox", { name: "Name" });
+    const name = screen.getByRole("textbox", {
+      name: /^Name in the database and API/,
+    });
     expect(name).toBeDisabled();
     expect(name).toHaveAccessibleDescription(
       /a user field's name is fixed once it is created/i
@@ -118,7 +124,9 @@ describe("GeneralTab", () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
     render(<Controlled initial={userTextarea} onChange={onChange} />);
-    const widths = screen.getByRole("radiogroup", { name: "Width" });
+    const widths = screen.getByRole("radiogroup", {
+      name: "Width in the form",
+    });
     expect(widths).toBeInTheDocument();
     await user.click(screen.getByRole("radio", { name: "50%" }));
     const last = onChange.mock.lastCall?.[0] as BuilderField;
@@ -127,9 +135,11 @@ describe("GeneralTab", () => {
 
   it("disables every input in readOnly mode", () => {
     render(<Controlled initial={userTextarea} readOnly />);
-    expect(screen.getByRole("textbox", { name: "Name" })).toBeDisabled();
+    expect(
+      screen.getByRole("textbox", { name: /^Name in the database and API/ })
+    ).toBeDisabled();
     expect(screen.getByLabelText(/^label$/i)).toBeDisabled();
-    expect(screen.getByLabelText(/description/i)).toBeDisabled();
+    expect(screen.getByLabelText(/help text/i)).toBeDisabled();
     expect(screen.getByRole("switch", { name: /required/i })).toBeDisabled();
     for (const radio of screen.getAllByRole("radio")) {
       expect(radio).toBeDisabled();
@@ -150,7 +160,9 @@ describe("GeneralTab -- PR E1 Label-first + Name auto-derive", () => {
   it("renders Label BEFORE Name in the DOM", () => {
     render(<Controlled initial={blank} />);
     const labelInput = screen.getByLabelText(/^Label$/);
-    const nameInput = screen.getByRole("textbox", { name: "Name" });
+    const nameInput = screen.getByRole("textbox", {
+      name: /^Name in the database and API/,
+    });
     expect(labelInput.compareDocumentPosition(nameInput)).toBe(
       Node.DOCUMENT_POSITION_FOLLOWING
     );
@@ -283,7 +295,7 @@ describe("GeneralTab -- PR E1 Label-first + Name auto-derive", () => {
     render(<Controlled initial={seeded} onChange={onChange} />);
     // Override Name manually.
     const nameInput = screen.getByRole("textbox", {
-      name: "Name",
+      name: /^Name in the database and API/,
     }) as HTMLInputElement;
     await user.clear(nameInput);
     await user.type(nameInput, "content");
@@ -308,7 +320,9 @@ describe("GeneralTab — what a field must have", () => {
 
   it("marks an editable Name required, and Label not", () => {
     render(<Controlled initial={userTextarea} />);
-    const name = screen.getByRole("textbox", { name: "Name" });
+    const name = screen.getByRole("textbox", {
+      name: /^Name in the database and API/,
+    });
     expect(name).toBeRequired();
     expect(requiredMark(name)).toHaveTextContent("*");
 
@@ -322,7 +336,9 @@ describe("GeneralTab — what a field must have", () => {
 
   it("does not mark a Name that cannot be changed", () => {
     render(<Controlled initial={systemTitle} />);
-    const name = screen.getByRole("textbox", { name: "Name" });
+    const name = screen.getByRole("textbox", {
+      name: /^Name in the database and API/,
+    });
     expect(name).toBeDisabled();
     expect(name).not.toBeRequired();
     expect(requiredMark(name)).toBeNull();
