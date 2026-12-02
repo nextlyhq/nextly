@@ -17,7 +17,8 @@
  * type-only import (erased in the build) and a `createRequire` call (not an
  * ESM import) are not counted, and comments are never read as imports.
  */
-import { readdirSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -60,35 +61,40 @@ describe("isBareNextSubpath", () => {
   });
 });
 
-describe("nextly's runtime code", () => {
-  it("imports no next/* subpath by its bare name", async () => {
-    const files = sourceFiles(srcDir);
-    expect(files.length).toBeGreaterThan(100);
-
-    const { metafile } = await build({
-      entryPoints: files,
-      bundle: true,
-      write: false,
-      metafile: true,
-      outdir: "out",
-      format: "esm",
-      platform: "node",
-      logLevel: "silent",
-      plugins: [
-        {
-          name: "every-import-external",
-          setup(b) {
-            b.onResolve({ filter: /.*/ }, args =>
-              args.kind === "entry-point"
-                ? undefined
-                : { path: args.path, external: true }
-            );
-          },
+/** What a scan of `files`, each named from `dir`, read and found. */
+async function scan(
+  dir: string,
+  files: string[]
+): Promise<{ read: string[]; found: string[] }> {
+  const { metafile } = await build({
+    entryPoints: files,
+    absWorkingDir: dir,
+    bundle: true,
+    write: false,
+    metafile: true,
+    outdir: "out",
+    format: "esm",
+    platform: "node",
+    logLevel: "silent",
+    plugins: [
+      {
+        name: "every-import-external",
+        setup(b) {
+          b.onResolve({ filter: /.*/ }, args =>
+            args.kind === "entry-point"
+              ? undefined
+              : { path: args.path, external: true }
+          );
         },
-      ],
-    });
-
-    const found = Object.entries(metafile.inputs).flatMap(([file, input]) =>
+      },
+    ],
+  });
+  const inputs = Object.entries(metafile.inputs).map(
+    ([file, input]) => [file.split(sep).join("/"), input] as const
+  );
+  return {
+    read: inputs.map(([file]) => file),
+    found: inputs.flatMap(([file, input]) =>
       input.imports
         .filter(
           i =>
@@ -96,8 +102,59 @@ describe("nextly's runtime code", () => {
             isBareNextSubpath(i.path)
         )
         .map(i => `${file}: ${i.kind} "${i.path}"`)
-    );
+    ),
+  };
+}
 
+describe("the scan", () => {
+  it("finds bare next/* imports, static and dynamic, and nothing else", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "no-bare-next-imports-"));
+    try {
+      const sources: Record<string, string> = {
+        "static.ts": [
+          'import { headers } from "next/headers";',
+          "export const h = headers;",
+        ].join("\n"),
+        "dynamic.ts": 'export const load = () => import("next/navigation");',
+        "suffixed.ts": 'export const load = () => import("next/headers.js");',
+        "type-only.ts": [
+          'import type { NextRequest } from "next/server";',
+          "export type R = NextRequest;",
+        ].join("\n"),
+        "commented.ts": [
+          '// import { cookies } from "next/headers";',
+          "export const x = 1;",
+        ].join("\n"),
+      };
+      for (const [file, text] of Object.entries(sources)) {
+        writeFileSync(join(dir, file), text);
+      }
+      const { found } = await scan(
+        dir,
+        Object.keys(sources).map(file => join(dir, file))
+      );
+      expect(found.sort()).toEqual([
+        'dynamic.ts: dynamic-import "next/navigation"',
+        'static.ts: import-statement "next/headers"',
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("nextly's runtime code", () => {
+  it("imports no next/* subpath by its bare name", async () => {
+    const { read, found } = await scan(srcDir, sourceFiles(srcDir));
+
+    // The files that load Next's request helpers are among those read.
+    expect(read).toEqual(
+      expect.arrayContaining([
+        "runtime/next-api.ts",
+        "runtime/routing/draft-mode.ts",
+        "runtime/preview/preview-route-defaults.ts",
+      ])
+    );
     expect(
       found,
       "load next/* through loadNextModule (runtime/next-api.ts) instead"
