@@ -82,94 +82,164 @@ export function arrangeContentMenu(
   rows: ContentMenuRows,
   declarations: ContentMenuDeclarations
 ): ContentMenuGroup[] {
-  const inContent = new Map(
-    declarations.plugins.map(plugin => [plugin.name, plugin.inContentMenu])
-  );
-  const declaredRank = new Map<string, number>();
+  const context: PlaceContext = {
+    rank: declarationRank(declarations),
+    inContent: new Map(
+      declarations.plugins.map(plugin => [plugin.name, plugin.inContentMenu])
+    ),
+  };
+  const placed = [
+    ...rows.collections.map(row => placeRow("collection", row, context)),
+    ...rows.singles.map(row => placeRow("single", row, context)),
+  ].filter((entry): entry is Placed => entry !== null);
+  placed.sort(byMenuOrder);
+  return assemble(partition(placed), declarations.plugins);
+}
+
+/** What placing a row reads: where the site declares it, and each plugin's placement. */
+interface PlaceContext {
+  rank: (kind: ContentMenuItem["kind"], slug: string) => number;
+  inContent: ReadonlyMap<string, boolean>;
+}
+
+/**
+ * Where the site declares a type: code's collections, then code's Singles,
+ * then everything not declared in code (Builder-made), together after them.
+ */
+function declarationRank(
+  declarations: ContentMenuDeclarations
+): PlaceContext["rank"] {
+  const ranks = new Map<string, number>();
   declarations.collections.forEach((slug, i) =>
-    declaredRank.set(`collection:${slug}`, i)
+    ranks.set(`collection:${slug}`, i)
   );
   declarations.singles.forEach((slug, i) =>
-    declaredRank.set(`single:${slug}`, declarations.collections.length + i)
+    ranks.set(`single:${slug}`, declarations.collections.length + i)
   );
   const notDeclared =
     declarations.collections.length + declarations.singles.length;
+  return (kind, slug) => ranks.get(`${kind}:${slug}`) ?? notDeclared;
+}
 
-  const placed: Placed[] = [];
-  const add = (kind: ContentMenuItem["kind"], row: Record<string, unknown>) => {
-    const slug = typeof row.slug === "string" ? row.slug : null;
-    if (slug === null) return;
-    const admin = isRecord(row.admin) ? row.admin : {};
-    if (admin.hidden === true) return;
-    const plugin = pluginOf(row.source);
-    // A plugin placed elsewhere lists its collections there; its Singles, and
-    // the types of a plugin the configuration no longer declares, are
-    // arranged as the site's own.
-    if (
-      plugin !== null &&
-      inContent.get(plugin) === false &&
-      kind === "collection"
-    ) {
-      return;
-    }
-    const ownedByPlugin = plugin !== null && inContent.get(plugin) === true;
-    placed.push({
-      item: { kind, slug },
-      order: typeof admin.order === "number" ? admin.order : DEFAULT_ORDER,
-      declared: declaredRank.get(`${kind}:${slug}`) ?? notDeclared,
-      createdAt: timeOf(row.createdAt),
-      group: ownedByPlugin ? null : groupName(admin.group),
-      plugin: ownedByPlugin ? plugin : null,
-    });
+/**
+ * How a plugin's row is listed: in the plugin's own group (`own`), left out
+ * (`omit`: a collection of a plugin placed elsewhere, listed there), or as
+ * the site's own (`site`: no plugin, a plugin no longer declared, or a Single
+ * of a plugin placed elsewhere, which no other place lists).
+ */
+function pluginRole(
+  plugin: string | null,
+  kind: ContentMenuItem["kind"],
+  inContent: ReadonlyMap<string, boolean>
+): "own" | "omit" | "site" {
+  const placement = plugin === null ? undefined : inContent.get(plugin);
+  if (placement === true) return "own";
+  if (placement === false && kind === "collection") return "omit";
+  return "site";
+}
+
+/** A registry row as the menu places it, or null when the menu leaves it out. */
+function placeRow(
+  kind: ContentMenuItem["kind"],
+  row: Record<string, unknown>,
+  context: PlaceContext
+): Placed | null {
+  const slug = typeof row.slug === "string" ? row.slug : null;
+  const admin = isRecord(row.admin) ? row.admin : {};
+  if (slug === null || admin.hidden === true) return null;
+  const plugin = pluginOf(row.source);
+  const role = pluginRole(plugin, kind, context.inContent);
+  if (role === "omit") return null;
+  return {
+    item: { kind, slug },
+    order: typeof admin.order === "number" ? admin.order : DEFAULT_ORDER,
+    declared: context.rank(kind, slug),
+    createdAt: timeOf(row.createdAt),
+    group: role === "own" ? null : groupName(admin.group),
+    plugin: role === "own" ? plugin : null,
   };
-  rows.collections.forEach(row => add("collection", row));
-  rows.singles.forEach(row => add("single", row));
-  placed.sort(byMenuOrder);
+}
 
-  const groups = new Map<string, { name: string; items: ContentMenuItem[] }>();
-  const collections: ContentMenuItem[] = [];
-  const singles: ContentMenuItem[] = [];
-  const plugins = new Map<string, ContentMenuItem[]>();
+/** The placed rows, in menu order, sorted into the headings they belong under. */
+interface Partitioned {
+  groups: Map<string, { name: string; items: ContentMenuItem[] }>;
+  collections: ContentMenuItem[];
+  singles: ContentMenuItem[];
+  plugins: Map<string, ContentMenuItem[]>;
+}
+
+function partition(placed: readonly Placed[]): Partitioned {
+  const parts: Partitioned = {
+    groups: new Map(),
+    collections: [],
+    singles: [],
+    plugins: new Map(),
+  };
   for (const entry of placed) {
     if (entry.plugin !== null) {
-      const items = plugins.get(entry.plugin) ?? [];
-      items.push(entry.item);
-      plugins.set(entry.plugin, items);
+      parts.plugins.set(entry.plugin, [
+        ...(parts.plugins.get(entry.plugin) ?? []),
+        entry.item,
+      ]);
     } else if (entry.group !== null) {
-      const key = entry.group.toLowerCase();
-      const group = groups.get(key);
-      if (group === undefined) {
-        // Placed here, where its first item falls in the menu's order.
-        groups.set(key, { name: entry.group, items: [entry.item] });
-      } else {
-        // One shown spelling: the first with a capital letter wins over an
-        // all-lowercase one met earlier.
-        if (!hasCapital(group.name) && hasCapital(entry.group)) {
-          group.name = entry.group;
-        }
-        group.items.push(entry.item);
-      }
+      addToGroup(parts.groups, entry.group, entry.item);
     } else if (entry.item.kind === "collection") {
-      collections.push(entry.item);
+      parts.collections.push(entry.item);
     } else {
-      singles.push(entry.item);
+      parts.singles.push(entry.item);
     }
   }
+  return parts;
+}
 
-  const arranged: ContentMenuGroup[] = [...groups].map(([key, group]) => ({
-    kind: "group",
-    key,
-    name: group.name,
-    items: group.items,
-  }));
-  if (collections.length > 0)
-    arranged.push({ kind: "collections", items: collections });
-  if (singles.length > 0) arranged.push({ kind: "singles", items: singles });
-  // Plugin groups last, in the order the configuration declares the plugins.
-  for (const { name } of declarations.plugins) {
-    const items = plugins.get(name);
-    if (items !== undefined)
+/**
+ * Adds an item to the group it names. A group is created where its first
+ * item falls in the menu's order, and shown by the first spelling of its name
+ * with a capital letter, else the first.
+ */
+function addToGroup(
+  groups: Partitioned["groups"],
+  name: string,
+  item: ContentMenuItem
+): void {
+  const key = name.toLowerCase();
+  const group = groups.get(key);
+  if (group === undefined) {
+    groups.set(key, { name, items: [item] });
+    return;
+  }
+  if (!hasCapital(group.name) && hasCapital(name)) group.name = name;
+  group.items.push(item);
+}
+
+/**
+ * The headings in the menu's order: the site's groups, then Collections and
+ * Singles where they hold anything, then the plugin groups, in the order the
+ * configuration declares the plugins.
+ */
+function assemble(
+  parts: Partitioned,
+  plugins: ContentMenuDeclarations["plugins"]
+): ContentMenuGroup[] {
+  const arranged: ContentMenuGroup[] = [...parts.groups].map(
+    ([key, group]) => ({
+      kind: "group",
+      key,
+      name: group.name,
+      items: group.items,
+    })
+  );
+  if (parts.collections.length > 0) {
+    arranged.push({ kind: "collections", items: parts.collections });
+  }
+  if (parts.singles.length > 0) {
+    arranged.push({ kind: "singles", items: parts.singles });
+  }
+  for (const { name } of plugins) {
+    const items = parts.plugins.get(name);
+    if (items !== undefined) {
       arranged.push({ kind: "plugin", plugin: name, items });
+    }
   }
   return arranged;
 }

@@ -80,7 +80,6 @@ export function ContentCollections({
   const removed = matched.collections.filter(isRemovedFromCode);
   const held = keysOf(all, available);
   const found = keysOf(matched, available);
-  const key = (item: ContentMenuItem) => `${item.kind}:${item.slug}`;
   // A plugin group starts folded, where every other heading starts open, so
   // it is remembered the other way round: by whether it has been opened.
   const openedFolds: ContentFolds = {
@@ -91,37 +90,16 @@ export function ContentCollections({
   return (
     <>
       {withPluginItemHeadings(groups, all.plugin).map(group => {
-        // The plugin menu items placed in Collections or Singles are listed
-        // under that heading, as they always were.
-        const pluginItems = (of: ContentMatches) =>
-          group.kind === "collections" && available.collections
-            ? of.plugin.collections
-            : group.kind === "singles" && available.singles
-              ? of.plugin.singles
-              : 0;
-        // A heading shows while the reader has anything under it, a search
-        // matching none of it included: its count then says 0, as the
-        // panel's headings always have.
-        if (
-          group.items.filter(i => held.has(key(i))).length +
-            pluginItems(all) ===
-          0
-        ) {
-          return null;
-        }
-        const items = group.items.filter(i => found.has(key(i)));
-        const count = items.length + pluginItems(matched);
-        // Final once every kind it lists has arrived whole.
-        const final =
-          (group.kind !== "collections" || complete.collections) &&
-          (group.kind !== "singles" || complete.singles) &&
-          // Only the kinds the reader may read: a kind they may not is never
-          // read, so it never arrives.
-          group.items.every(i =>
-            i.kind === "collection"
-              ? !available.collections || complete.collections
-              : !available.singles || complete.singles
-          );
+        const view = headingView(group, {
+          all,
+          matched,
+          available,
+          complete,
+          held,
+          found,
+        });
+        if (view === null) return null;
+        const { items, count, final } = view;
         const heading = headingOf(group, branding?.plugins);
         return (
           <ContentFold
@@ -207,6 +185,76 @@ function headingOf(
         foldKey: `plugin:${group.plugin}:open`,
       };
   }
+}
+
+/** A Content menu item's key, as `keysOf` lists them. */
+function itemKey(item: ContentMenuItem): string {
+  return `${item.kind}:${item.slug}`;
+}
+
+/** What a heading draws for this search, or null when it holds nothing for the reader. */
+function headingView(
+  group: ContentMenuGroup,
+  lists: {
+    all: ContentMatches;
+    matched: ContentMatches;
+    available: ByKind<boolean>;
+    complete: ByKind<boolean>;
+    held: ReadonlySet<string>;
+    found: ReadonlySet<string>;
+  }
+): { items: ContentMenuItem[]; count: number; final: boolean } | null {
+  const { all, matched, available, complete, held, found } = lists;
+  // A heading shows while the reader has anything under it, a search matching
+  // none of it included: its count then says 0, as the panel's headings
+  // always have.
+  const heldCount =
+    group.items.filter(item => held.has(itemKey(item))).length +
+    pluginItemCount(group, all, available);
+  if (heldCount === 0) return null;
+  const items = group.items.filter(item => found.has(itemKey(item)));
+  return {
+    items,
+    count: items.length + pluginItemCount(group, matched, available),
+    final: headingComplete(group, available, complete),
+  };
+}
+
+/**
+ * The plugin menu items placed in Collections or Singles, listed under that
+ * heading as they always were; none under any other heading.
+ */
+function pluginItemCount(
+  group: ContentMenuGroup,
+  of: ContentMatches,
+  available: ByKind<boolean>
+): number {
+  if (group.kind === "collections") {
+    return available.collections ? of.plugin.collections : 0;
+  }
+  if (group.kind === "singles") {
+    return available.singles ? of.plugin.singles : 0;
+  }
+  return 0;
+}
+
+/**
+ * Whether a heading's count is final: every kind it lists has arrived whole.
+ * Only the kinds the reader may read count, since a kind they may not is
+ * never read and so never arrives.
+ */
+function headingComplete(
+  group: ContentMenuGroup,
+  available: ByKind<boolean>,
+  complete: ByKind<boolean>
+): boolean {
+  const arrived = (kind: ContentMenuItem["kind"]) =>
+    kind === "collection"
+      ? !available.collections || complete.collections
+      : !available.singles || complete.singles;
+  if (group.kind === "collections" && !arrived("collection")) return false;
+  if (group.kind === "singles" && !arrived("single")) return false;
+  return group.items.every(item => arrived(item.kind));
 }
 
 /**
