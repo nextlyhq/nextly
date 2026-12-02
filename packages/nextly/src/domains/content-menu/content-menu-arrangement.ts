@@ -26,7 +26,7 @@
  *   arranged as the site's own, so nothing the reader may read is lost.
  * - **Hidden.** A type marked `admin.hidden` is not listed.
  *
- * @module domains/content-menu/content-menu-groups
+ * @module domains/content-menu/content-menu-arrangement
  */
 
 /** A collection or Single the menu lists, by its registered slug. */

@@ -4,7 +4,7 @@
  * its first item falls; ungrouped items under Collections then Singles; a
  * plugin placed in the menu as one group, last; one placed elsewhere left out.
  *
- * @module domains/content-menu/__tests__/content-menu-groups.test
+ * @module domains/content-menu/__tests__/content-menu-arrangement.test
  */
 import { describe, expect, it } from "vitest";
 
@@ -12,7 +12,7 @@ import {
   arrangeContentMenu,
   type ContentMenuDeclarations,
   type ContentMenuGroup,
-} from "../content-menu-groups";
+} from "../content-menu-arrangement";
 
 const row = (
   slug: string,

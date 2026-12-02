@@ -20,6 +20,7 @@
 import type { ReadAccessCaller } from "../../auth/entity-read-access";
 import { getService } from "../../di";
 import type { NextlyServiceConfig } from "../../di/register";
+import { withContentMenuGroups } from "../../dispatcher/helpers/content-menu-groups";
 import { withRemovedFromCodeMarks } from "../../dispatcher/helpers/removed-from-code-marks";
 import { unwrapServiceResult } from "../../dispatcher/helpers/service-envelope";
 import { NextlyError } from "../../errors/nextly-error";
@@ -32,7 +33,7 @@ import {
   arrangeContentMenu,
   type ContentMenuDeclarations,
   type ContentMenuGroup,
-} from "./content-menu-groups";
+} from "./content-menu-arrangement";
 import { internalContentSlugs } from "./internal-content-slugs";
 
 /**
@@ -145,7 +146,13 @@ async function readCollections(
       break;
     }
   }
-  return withRemovedFromCodeMarks("collection", rows);
+  // Each row's `admin.group` answered as the one Content menu group it is
+  // listed under, as the list routes answer it, so a group named only by the
+  // deprecated `sidebarGroup` is arranged as one.
+  return withRemovedFromCodeMarks(
+    "collection",
+    await withContentMenuGroups(rows)
+  );
 }
 
 /**
@@ -188,5 +195,6 @@ async function readSingles(
   const rows: Record<string, unknown>[] = result.data.map(single => ({
     ...single,
   }));
-  return withRemovedFromCodeMarks("single", rows);
+  // Grouped as the collections are, above.
+  return withRemovedFromCodeMarks("single", await withContentMenuGroups(rows));
 }

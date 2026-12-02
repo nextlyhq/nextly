@@ -237,6 +237,32 @@ describe("readContentMenu's groups", () => {
     ]);
   });
 
+  it("groups a type that names its group only through the deprecated sidebarGroup, as the list routes do", async () => {
+    withConfig({ collections: [{ slug: "posts" }, { slug: "pages" }] });
+    listCollections.mockResolvedValue({
+      ...collectionsPage([], { page: 1, totalPages: 1, limit: 100 }),
+      data: [
+        { slug: "pages", name: "pages" },
+        { slug: "posts", name: "posts", admin: { sidebarGroup: "blog" } },
+      ],
+    });
+    listSingles.mockResolvedValue({ data: [], total: 0 });
+
+    const menu = await readContentMenu(caller as never);
+
+    // With no site names for its custom groups, the slug is shown with a
+    // capital first letter, as a missing name has always meant.
+    expect(menu.groups).toEqual([
+      {
+        kind: "group",
+        key: "blog",
+        name: "Blog",
+        items: [{ kind: "collection", slug: "posts" }],
+      },
+      { kind: "collections", items: [{ kind: "collection", slug: "pages" }] },
+    ]);
+  });
+
   it("leaves out a plugin's types when the site places the plugin in its own rail item", async () => {
     withConfig({
       collections: [{ slug: "posts" }],
