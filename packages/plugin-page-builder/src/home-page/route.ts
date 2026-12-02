@@ -29,12 +29,14 @@ import {
   respondMutation,
   type PluginRouteContext,
 } from "@nextlyhq/plugin-sdk";
+import { ACTION_HOLDS_IDS_PARAM } from "nextly/config";
 import { z } from "nextly/zod";
 
 import { MANAGE_SITE_PERMISSION } from "../site-settings";
 
 import {
   HOME_PAGE_CANDIDATE_PARAM,
+  HOME_PAGE_HOLDS_PATH,
   HOME_PAGE_ROUTE_PATH,
   type HomePageChosen,
   type HomePageRead,
@@ -44,6 +46,9 @@ import type { SiteHomePage } from "./option";
 import { homePageId, homePageService, type HomePageDeps } from "./service";
 import {
   HOME_PAGE_CHOSEN,
+  HOME_PAGE_DELETE_REFUSAL,
+  HOME_PAGE_UNPUBLISH_TEXT,
+  HOME_PAGE_UNPUBLISH_TITLE,
   HOME_PAGE_CLEARED,
   HOME_PAGE_UNCHANGED,
 } from "./words";
@@ -148,7 +153,42 @@ async function readBody(req: Request): Promise<z.infer<typeof ChooseBody>> {
   });
 }
 
-/** The two routes, GET and POST, over the installed plugin's store. */
+/** The most ids one holds read answers: a list page's worth and more. */
+const HOLDS_IDS_MAX = 500;
+
+/**
+ * The holds on the pages `ids`: the homepage's Delete, with the reason it
+ * can't run, and its Unpublish, with the question the admin asks first.
+ * Nothing for any other page, and nothing on a site whose code serves `/`.
+ */
+async function holdsAnswer(
+  req: Request,
+  ctx: RouteContext,
+  setup: HomePageRouteSetup
+): Promise<Response> {
+  const deps = setup.deps();
+  await requireReader(ctx, deps.pages);
+  const ids = (new URL(req.url).searchParams.get(ACTION_HOLDS_IDS_PARAM) ?? "")
+    .split(",")
+    .filter(id => id !== "")
+    .slice(0, HOLDS_IDS_MAX);
+  const home = setup.mode === "code" ? null : await homePageId(deps);
+  const items =
+    home === null || !ids.includes(home)
+      ? []
+      : [
+          { id: home, action: "delete", reason: HOME_PAGE_DELETE_REFUSAL },
+          {
+            id: home,
+            action: "unpublish",
+            title: HOME_PAGE_UNPUBLISH_TITLE,
+            text: HOME_PAGE_UNPUBLISH_TEXT,
+          },
+        ];
+  return respondDoc({ items });
+}
+
+/** The routes: the homepage read, its set, and its holds. */
 export function homePageRoutes(setup: HomePageRouteSetup): [
   {
     method: "GET";
@@ -160,6 +200,12 @@ export function homePageRoutes(setup: HomePageRouteSetup): [
     method: "POST";
     path: string;
     requiredPermission: string;
+    handler: (req: Request, ctx: PluginRouteContext) => Promise<Response>;
+  },
+  {
+    method: "GET";
+    path: string;
+    siteWide: false;
     handler: (req: Request, ctx: PluginRouteContext) => Promise<Response>;
   },
 ] {
@@ -214,6 +260,14 @@ export function homePageRoutes(setup: HomePageRouteSetup): [
               : HOME_PAGE_CHOSEN;
         return respondMutation<HomePageChosen>(message, change);
       },
+    },
+    {
+      method: "GET",
+      path: HOME_PAGE_HOLDS_PATH,
+      // Read as the person asking: only someone who may read pages learns
+      // which one is the homepage.
+      siteWide: false,
+      handler: (req, ctx) => holdsAnswer(req, ctx, setup),
     },
   ];
 }

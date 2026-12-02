@@ -35,6 +35,9 @@ A type made in the Visual Schema Builder has no `publicAddress` of its own. A pl
 
 For a type with neither, `publicAddressOf` answers that it has no address.
 
+A Page Builder page set as the site's homepage is served at `/` by the Page Builder's
+own address store, not by `publicAddress`: see [Homepage](/docs/page-builder/home-page).
+
 ## Reading an address (`@experimental`)
 
 Code that needs an entry's address asks `publicAddressOf`, from `nextly` or `@nextlyhq/plugin-sdk`:

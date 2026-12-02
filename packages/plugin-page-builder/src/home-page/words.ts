@@ -59,6 +59,13 @@ export function setHomepageText(current: string | null): string {
 /** The confirmation's action. */
 export const SET_HOMEPAGE_ACTION = "Set homepage";
 
+/** What an unpublish of the homepage asks before it is made. */
+export const HOME_PAGE_UNPUBLISH_TITLE = "Unpublish the homepage?";
+
+/** Its text: what visitors to `/` meet until the homepage is back. */
+export const HOME_PAGE_UNPUBLISH_TEXT =
+  "Visitors to / will see “Page not found” until you publish it again or set another homepage.";
+
 /** Site settings: the homepage setting's label and help line. */
 export const HOMEPAGE_SETTING_LABEL = "Homepage";
 export const HOMEPAGE_SETTING_HELP = "The page visitors see at /.";

@@ -11,6 +11,12 @@
 /** Where the route answers, under the plugin's namespace. */
 export const HOME_PAGE_ROUTE_PATH = "/home-page";
 
+/**
+ * Where the admin asks why a page's Delete can't run, and what the question
+ * before its Unpublish says (`views.pages.actionHolds`).
+ */
+export const HOME_PAGE_HOLDS_PATH = "/home-page/holds";
+
 /** Who decides what `/` serves: an author (`pages`) or the site's code. */
 export type HomePageMode = "pages" | "code";
 

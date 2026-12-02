@@ -32,6 +32,7 @@ import { PAGES_SLUG } from "../collections/pages";
 import { PATTERNS_SLUG } from "../collections/patterns";
 import { TEMPLATES_SLUG } from "../collections/templates";
 import { BLOCKS_TYPE } from "../fields/blocksField";
+import { HOME_PAGE_HOLDS_PATH } from "../home-page/contract";
 import { HOMEPAGE_BADGE, SET_AS_HOMEPAGE } from "../home-page/words";
 import {
   PAGE_BUILDER_MENU,
@@ -265,6 +266,12 @@ export function adminContributions(def: Definition): PluginAdminContributions {
           },
         ],
       },
+      // Why the homepage's Delete can't run, and the question before its
+      // Unpublish, read for the pages the admin shows. None on a site whose
+      // code serves `/`, where no page is the homepage.
+      ...(def.siteHomePage === "code"
+        ? {}
+        : { [PAGES_SLUG]: { actionHolds: { path: HOME_PAGE_HOLDS_PATH } } }),
     },
     // A host's own store's list gets Delete component on each row through
     // tools drawn in the header, which is on every page: the slot above a

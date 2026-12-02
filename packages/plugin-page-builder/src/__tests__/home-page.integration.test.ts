@@ -52,7 +52,10 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { ADDRESS_CLAIMS_SLUG } from "../collections/address-claims";
 import { LAYOUTS_SLUG } from "../collections/layouts";
-import { HOME_PAGE_ROUTE_PATH } from "../home-page/contract";
+import {
+  HOME_PAGE_HOLDS_PATH,
+  HOME_PAGE_ROUTE_PATH,
+} from "../home-page/contract";
 import { HOME_PAGE_SERVICE } from "../home-page/service";
 import {
   HOME_IN_CODE_REFUSAL,
@@ -443,6 +446,34 @@ describe.each(getConfiguredTestDialects())(
 
     it("holds / in the address store for the home page alone", async () => {
       expect(await rootClaims()).toEqual([`en ${homeId}`]);
+    });
+
+    it("tells the admin the homepage's Delete is held and what its Unpublish asks, and nothing of other pages", async () => {
+      const handlers = createDynamicHandlers();
+      const sub = HOME_PAGE_HOLDS_PATH.split("/").filter(part => part !== "");
+      const response = await handlers.GET(
+        new Request(
+          `${ORIGIN}/api/plugins/${PAGE_BUILDER_PLUGIN_NAME}/${sub.join("/")}?ids=${homeId},${otherId}`,
+          { headers: { cookie: manager } }
+        ),
+        {
+          params: Promise.resolve({
+            params: ["plugins", ...PAGE_BUILDER_PLUGIN_NAME.split("/"), ...sub],
+          }),
+        }
+      );
+      useRecordingRevalidator();
+      expect(response.status).toBe(200);
+      const body = (await response.json()) as { items: unknown[] };
+      expect(body.items).toEqual([
+        { id: homeId, action: "delete", reason: HOME_PAGE_DELETE_REFUSAL },
+        {
+          id: homeId,
+          action: "unpublish",
+          title: "Unpublish the homepage?",
+          text: "Visitors to / will see “Page not found” until you publish it again or set another homepage.",
+        },
+      ]);
     });
 
     it("refuses to delete the home page", async () => {

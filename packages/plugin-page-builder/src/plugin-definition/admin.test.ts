@@ -135,4 +135,13 @@ describe("the homepage on the Pages list", () => {
   it("adds neither where the site's code serves /", () => {
     expect(homepage(pageBuilder({ siteHomePage: "code" }))).toEqual([]);
   });
+
+  it("names where the admin reads the homepage's held Delete and its Unpublish question, except where the code serves /", () => {
+    expect(pageBuilder().contributes?.admin?.views?.pages).toEqual({
+      actionHolds: { path: "/home-page/holds" },
+    });
+    expect(
+      pageBuilder({ siteHomePage: "code" }).contributes?.admin?.views?.pages
+    ).toBeUndefined();
+  });
 });
