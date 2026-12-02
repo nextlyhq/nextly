@@ -94,6 +94,10 @@ export interface FormFieldDrawing {
   }[];
   /** The file types a `file` field takes. */
   readonly accept?: string;
+  /** The largest file, in bytes, a `file` field takes. */
+  readonly maxSize?: number;
+  /** How many files a `file` field takes; more than one picks several. */
+  readonly maxFiles?: number;
   readonly min?: number;
   readonly max?: number;
   readonly pattern?: string;

@@ -231,22 +231,63 @@ describe("a provider's form on a published page", () => {
     expect(when).not.toContain("data-nx-owned");
   });
 
-  it("says beside a file field that sending a file needs JavaScript", async () => {
+  it("draws a file field a plain post sends, with no word of a script", async () => {
     const out = await page(
-      formsAnswering(() => Promise.resolve(CONTACT)),
+      formsAnswering(() =>
+        Promise.resolve({
+          ...CONTACT,
+          fields: [
+            ...CONTACT.fields,
+            { name: "photos", label: "Photos", kind: "file", maxFiles: 3 },
+          ],
+        })
+      ),
       PICKED
     );
-    const file = out.match(/<input[^>]*name="brief"[^>]*>/)?.[0] ?? "";
-    const ids = /aria-describedby="([^"]+)"/.exec(file)?.[1]?.split(" ") ?? [];
-    // Its own note, read with the control, and the error slot after it.
-    expect(ids).toHaveLength(2);
-    expect(out).toMatch(
-      new RegExp(
-        `<p id="${ids[0]}"[^>]*>This form needs JavaScript to send a file\\.</p>`
-      )
+    const brief = out.match(/<input[^>]*name="brief"[^>]*>/)?.[0] ?? "";
+    const photos = out.match(/<input[^>]*name="photos"[^>]*>/)?.[0] ?? "";
+    // Must-be-found: both controls are drawn at all.
+    expect(brief).toContain('type="file"');
+    expect(photos).toContain('type="file"');
+    expect(out).not.toMatch(/JavaScript/);
+    // Its error slot alone describes it: no note beside it.
+    const ids = /aria-describedby="([^"]+)"/.exec(brief)?.[1]?.split(" ") ?? [];
+    expect(ids).toHaveLength(1);
+    // One file, or several where the field takes several.
+    expect(brief).not.toMatch(/\smultiple/);
+    expect(photos).toMatch(/\smultiple=""/);
+  });
+
+  it("names itself in the address it posts to when it carries a file", async () => {
+    const forms = formsAnswering(() => Promise.resolve(CONTACT));
+    const out = await page(forms, PICKED);
+    const action = /<form[^>]*action="([^"]+)"/.exec(out)?.[1] ?? "";
+    // So the receiver knows the form, and the most it may send, before it
+    // reads a byte of the post.
+    const url = new URL(
+      action.replaceAll("&amp;", "&"),
+      "https://site.example"
     );
-    // Only beside a file field.
-    expect(out.match(/needs JavaScript to send a file/g)).toHaveLength(1);
+    expect(url.pathname).toBe(
+      "/admin/api/plugins/@nextlyhq/plugin-page-builder/forms/send"
+    );
+    expect(url.searchParams.get("_form")).toBe("page:p1");
+    expect(url.searchParams.get("_node")).toBe("form0");
+    expect(url.searchParams.get("_return")).toBe("/quote");
+    // A form with no file posts to the bare address, as before.
+    const plain = await page(
+      formsAnswering(() =>
+        Promise.resolve({
+          ...CONTACT,
+          fields: CONTACT.fields.filter(field => field.kind !== "file"),
+          encoding: "urlencoded",
+        })
+      ),
+      PICKED
+    );
+    expect(/<form[^>]*action="([^"]+)"/.exec(plain)?.[1]).toBe(
+      "/admin/api/plugins/@nextlyhq/plugin-page-builder/forms/send"
+    );
   });
 
   it("posts to the receiver as the simple form does", async () => {

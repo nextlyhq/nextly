@@ -32,6 +32,11 @@ import { formAvailability, trustedClientIp, type PluginContext } from "nextly";
 import { publicBotCheck } from "../handlers/bot-check";
 import { publicOneResponse } from "../handlers/one-response";
 import { submitForm } from "../handlers/submit-form";
+import {
+  discardUploads,
+  keepSentFiles,
+  type SentFiles,
+} from "../handlers/visitor-upload";
 import type {
   AnyFormField,
   FormSettings,
@@ -203,7 +208,7 @@ function describedFields(
     ? (row.fields as AnyFormField[])
     : [];
   const fields = stored.flatMap(field => {
-    const described = describeField(field);
+    const described = describeField(field, parts.config.uploads);
     return described === undefined ? [] : [described];
   });
   const oneResponse = publicOneResponse(normalizeFormSettings(row.settings));
@@ -322,6 +327,106 @@ function submittedData(
   return data;
 }
 
+/** What a native post is submitted with, once its form is read as open. */
+interface PostToSubmit {
+  readonly ref: string;
+  readonly row: FormRow;
+  readonly slug: string;
+  readonly described: FormDescription;
+  readonly post: FormPost;
+}
+
+/**
+ * A post's files, kept for its form's file fields. A form with a bot check
+ * sent without its token is kept as spam, and a spam submission keeps no
+ * visitor's files: none is stored for it.
+ */
+async function keepPostFiles(
+  parts: FormsProviderParts,
+  { ref, row, post }: PostToSubmit
+): Promise<SentFiles> {
+  const check = publicBotCheck(row.settings, parts.config.spamProtection);
+  const tokenless =
+    check !== undefined &&
+    !(post.answers.get(check.field) ?? []).some(value => value !== "");
+  return keepSentFiles({
+    ctx: parts.context(),
+    config: parts.config,
+    formId: ref,
+    fields: row.fields,
+    files: tokenless ? undefined : post.files,
+    request: post.request,
+  });
+}
+
+/**
+ * Submit a native post through the same `submitForm` the JSON address
+ * calls, its kept files named in their fields' answers. A submission
+ * refused keeps none of them: they are taken back now, not left for the
+ * nightly pass.
+ */
+async function submitPost(
+  parts: FormsProviderParts,
+  toSubmit: PostToSubmit
+): Promise<FormAcceptResult> {
+  const { row, slug, described, post } = toSubmit;
+  const files = await keepPostFiles(parts, toSubmit);
+  if (files.kind !== "kept") return files;
+  const { request } = post;
+  const context = parts.context();
+  const result = await submitForm(
+    {
+      formSlug: slug,
+      data: {
+        ...submittedData(described.fields, post.answers, hiddenValuesOf(row)),
+        ...files.answers,
+      },
+      request,
+      metadata: {
+        ipAddress: trustedClientIp(request) ?? undefined,
+        userAgent: request.headers.get("user-agent") ?? undefined,
+        page: request.headers.get("referer") ?? undefined,
+      },
+      access: { as: "public" },
+      ...(post.locale === undefined ? {} : { locale: post.locale }),
+    },
+    { pluginContext: context, pluginConfig: installedConfig(parts) }
+  );
+  if (result.outcome !== "accepted") {
+    await discardUploads(context, files.mediaIds).catch(() => undefined);
+  }
+  return acceptResultOf(result);
+}
+
+/** `submitForm`'s outcome, as the receiver shows it. */
+function acceptResultOf(
+  result: Awaited<ReturnType<typeof submitForm>>
+): FormAcceptResult {
+  switch (result.outcome) {
+    case "accepted":
+      return result.redirect === undefined
+        ? { kind: "sent" }
+        : {
+            kind: "sent",
+            afterSending: { kind: "page", href: result.redirect },
+          };
+    case "invalid":
+      return {
+        kind: "invalid",
+        issues: Object.entries(result.validationErrors ?? {}).map(
+          ([field, message]) => ({ field, message })
+        ),
+      };
+    // A second answer to a one-response form: this form takes no more
+    // answers from this visitor.
+    case "closed":
+    case "duplicate":
+      return { kind: "closed" };
+    default:
+      return { kind: "failed" };
+  }
+}
+
 /** The forms plugin's provider, over its own config and its started context. */
 export function formsProvider(parts: FormsProviderParts): FormProvider {
   const describe = async (
@@ -394,50 +499,8 @@ export function formsProvider(parts: FormsProviderParts): FormProvider {
       }
       const row = await formById(parts, ref, { as: "public" }, post.locale);
       const slug = textOf(row?.slug);
-      if (slug === undefined) return { kind: "failed" };
-      const { request } = post;
-      const result = await submitForm(
-        {
-          formSlug: slug,
-          data: submittedData(
-            described.fields,
-            post.answers,
-            hiddenValuesOf(row)
-          ),
-          request,
-          metadata: {
-            ipAddress: trustedClientIp(request) ?? undefined,
-            userAgent: request.headers.get("user-agent") ?? undefined,
-            page: request.headers.get("referer") ?? undefined,
-          },
-          access: { as: "public" },
-          ...(post.locale === undefined ? {} : { locale: post.locale }),
-        },
-        { pluginContext: parts.context(), pluginConfig: installedConfig(parts) }
-      );
-      switch (result.outcome) {
-        case "accepted":
-          return result.redirect === undefined
-            ? { kind: "sent" }
-            : {
-                kind: "sent",
-                afterSending: { kind: "page", href: result.redirect },
-              };
-        case "invalid":
-          return {
-            kind: "invalid",
-            issues: Object.entries(result.validationErrors ?? {}).map(
-              ([field, message]) => ({ field, message })
-            ),
-          };
-        // A second answer to a one-response form: this form takes no more
-        // answers from this visitor.
-        case "closed":
-        case "duplicate":
-          return { kind: "closed" };
-        default:
-          return { kind: "failed" };
-      }
+      if (row === undefined || slug === undefined) return { kind: "failed" };
+      return await submitPost(parts, { ref, row, slug, described, post });
     },
   };
 }
