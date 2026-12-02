@@ -11,14 +11,14 @@ description: "`nextly logout` could not reach the site, so the sign-in was remov
 
 ## Fix
 
-- Revoke the sign-in in the site's admin, under Connected apps and devices.
-- Or, once the site can be reached, run `nextly login` and then `nextly logout` to revoke it from here.
+- The sign-in ends on its own 90 days after it was made, or after 30 days unused, whichever comes first.
+- Running `nextly login` and `nextly logout` again does not revoke it: those make and revoke a new sign-in, not this one.
 
 ## Example
 
 ```text
 ✗ Could not reach https://example.com, so the sign-in is removed from this machine only.
   Why:  The site did not answer, so it could not revoke the sign-in.
-  Next: Revoke it in the site's admin under Connected apps and devices, or run `nextly login` and `nextly logout` again once the site is back.
+  Next: It ends on its own 90 days after it was made, or after 30 days unused, whichever comes first.
   Docs: https://nextlyhq.com/docs/cli/errors/sign-out-site-unreachable  (SIGN_OUT_SITE_UNREACHABLE)
 ```

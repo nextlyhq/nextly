@@ -8,10 +8,12 @@ import {
   phoneSignInOff,
   signInAccountRefused,
   signInDenied,
+  signInFileDamaged,
   signInNotFinished,
   signInNotStarted,
   signInPageNotOnSite,
   signInSiteNotHttps,
+  signInSiteRedirected,
   signInSiteUnreachable,
   signInTimedOut,
   signOutSiteUnreachable,
@@ -31,5 +33,9 @@ export const SIGN_IN_CASES = {
   PHONE_SIGN_IN_OFF: () => phoneSignInOff(SITE),
   SIGN_IN_ACCOUNT_REFUSED: () => signInAccountRefused(SITE),
   SIGN_IN_NOT_FINISHED: () => signInNotFinished(SITE, null),
+  SIGN_IN_SITE_REDIRECTED: () =>
+    signInSiteRedirected(SITE, 308, "https://www.example.com"),
+  SIGN_IN_FILE_DAMAGED: () =>
+    signInFileDamaged("/home/you/.config/nextly/cli-sign-ins.json"),
   SIGN_OUT_SITE_UNREACHABLE: () => signOutSiteUnreachable(SITE),
 } satisfies ErrorCases;

@@ -8,14 +8,29 @@
  *
  * @module cli/commands/login-site
  */
+import { signInSiteRedirected } from "../errors/areas/sign-in";
+
 /** Where a site serves its API, under its own origin. */
 const SITE_API_PATH = "/admin/api";
 
-/** The narrow view of `fetch` the command line uses. */
+/**
+ * The narrow view of `fetch` the command line uses. `redirect` is always
+ * "manual": every call carries a sign-in's secret, and a followed redirect
+ * would send it again to wherever the answer points.
+ */
 export type SiteFetch = (
   url: string,
-  init: { method: string; headers: Record<string, string>; body?: string }
-) => Promise<{ status: number; json(): Promise<unknown> }>;
+  init: {
+    method: string;
+    headers: Record<string, string>;
+    body?: string;
+    redirect: "manual";
+  }
+) => Promise<{
+  status: number;
+  headers?: { get(name: string): string | null };
+  json(): Promise<unknown>;
+}>;
 
 /** A site's answer: its status, and its JSON body when it had one. */
 export interface SiteAnswer {
@@ -61,8 +76,28 @@ export function siteMessage(answer: SiteAnswer): string | null {
 }
 
 /**
+ * The origin a redirect's `Location` points to, resolved against the address
+ * that answered it, or null when it names none. Only the origin: a path or
+ * query a site put in it is never printed.
+ */
+function redirectOrigin(
+  location: string | null | undefined,
+  from: string
+): string | null {
+  if (!location) return null;
+  try {
+    const origin = new URL(location, from).origin;
+    return origin === "null" ? null : origin;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Call one of the site's routes: its answer, or null when the site could not
- * be reached, which the caller reports in its own words.
+ * be reached, which the caller reports in its own words. A redirect is never
+ * followed: it ends the command with SIGN_IN_SITE_REDIRECTED, naming where
+ * it pointed, and the call's secret goes nowhere else.
  */
 export async function callSite(
   fetcher: SiteFetch,
@@ -75,20 +110,30 @@ export async function callSite(
   if (options.bearer !== undefined) {
     headers.authorization = `Bearer ${options.bearer}`;
   }
+  const url = `${site}${SITE_API_PATH}${path}`;
   let status: number;
   let body: unknown;
+  let location: string | null | undefined;
   try {
-    const response = await fetcher(`${site}${SITE_API_PATH}${path}`, {
+    const response = await fetcher(url, {
       method: options.method ?? "POST",
       headers,
+      redirect: "manual",
       ...(options.body !== undefined
         ? { body: JSON.stringify(options.body) }
         : {}),
     });
     status = response.status;
-    body = await response.json().catch(() => ({}));
+    location = response.headers?.get("location");
+    body =
+      status >= 300 && status < 400
+        ? {}
+        : await response.json().catch(() => ({}));
   } catch {
     return null;
+  }
+  if (status >= 300 && status < 400) {
+    throw signInSiteRedirected(site, status, redirectOrigin(location, url));
   }
   return {
     status,

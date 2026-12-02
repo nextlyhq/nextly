@@ -5,7 +5,7 @@
  */
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
@@ -225,6 +225,53 @@ describe("the project folder", () => {
       logContext: { reason: "sign-in-store-inside-the-project" },
     });
   });
+
+  it("never holds it in a project inside the home folder either", async () => {
+    const inHome = join(home, "code", "site");
+    await expect(
+      openSignInStore({
+        loadBinding: async () => {
+          throw new Error("no binding");
+        },
+        settingsFolder: join(inHome, ".nextly"),
+        projectFolder: inHome,
+        homeFolder: home,
+      })
+    ).rejects.toMatchObject({
+      logContext: { reason: "sign-in-store-inside-the-project" },
+    });
+  });
+
+  // The settings folder is under the home folder on every system, so a
+  // command run from the home folder, or from a folder above it, has the
+  // settings folder "inside" where it runs: that is not a project.
+  it.each([
+    ["the home folder", () => home],
+    ["a folder above the home folder", () => dirname(home)],
+  ])(
+    "opens normally when run from %s, with or without a keychain",
+    async (_case, runFrom) => {
+      const settingsFolder = join(home, ".config", "nextly");
+      const withoutKeychain = await openSignInStore({
+        loadBinding: async () => {
+          throw new Error("no binding");
+        },
+        settingsFolder,
+        projectFolder: runFrom(),
+        homeFolder: home,
+      });
+      expect(withoutKeychain.store.kind).toBe("file");
+      await withoutKeychain.store.write(signIn);
+      expect(await withoutKeychain.store.read(signIn.issuer)).toEqual(signIn);
+      const withKeychain = await openSignInStore({
+        loadBinding: async () => memoryKeychain().binding,
+        settingsFolder,
+        projectFolder: runFrom(),
+        homeFolder: home,
+      });
+      expect(withKeychain.store.kind).toBe("keychain");
+    }
+  );
 });
 
 describe("naming a token", () => {

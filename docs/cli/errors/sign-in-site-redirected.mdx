@@ -1,0 +1,24 @@
+---
+title: SIGN_IN_SITE_REDIRECTED
+description: "The site answered one of the command line's sign-in calls with a redirect, which the command line never follows, since every one of those calls carries a sign-in's secret."
+---
+
+## Cause
+
+The site answered one of the command line's sign-in calls with a redirect, which the command line never follows, since every one of those calls carries a sign-in's secret.
+
+`nextly login`, `nextly logout` and the renewal of a sign-in each send something only the site may see: an exchange code and its verifier, a poll token, a refresh token, or the sign-in's access token. A followed redirect would send it again to wherever the redirect points, which may be another site, or the same site over http. So any redirect, of any status, ends the command, and the secret goes nowhere else. The message names the redirect's status and the origin it pointed to, never its path or query.
+
+## Fix
+
+- If your site has moved, for example from `https://example.com` to `https://www.example.com`, run the command again with the address the message names, if it is your site's own.
+- Otherwise, check what between you and the site redirects its `/admin/api` routes: a proxy, a CDN rule, or a rewrite that sends `http` and `https` or one host name to another.
+
+## Example
+
+```text
+✗ https://example.com answered with a redirect (308) to https://www.example.com, so the command line stopped.
+  Why:  The command line never follows a redirect: each of its calls carries a sign-in's secret, which would be sent on to wherever the redirect points.
+  Next: If your site has moved, run the command again with its new https address. Otherwise, check what between you and the site redirects its /admin/api routes.
+  Docs: https://nextlyhq.com/docs/cli/errors/sign-in-site-redirected  (SIGN_IN_SITE_REDIRECTED)
+```

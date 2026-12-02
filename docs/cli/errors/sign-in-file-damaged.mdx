@@ -1,0 +1,25 @@
+---
+title: SIGN_IN_FILE_DAMAGED
+description: "The file the command line keeps sign-ins in, where there is no system keychain, is not one it can read: it was edited, or a write to it was cut short."
+---
+
+## Cause
+
+The file the command line keeps sign-ins in, where there is no system keychain, is not one it can read: it was edited, or a write to it was cut short.
+
+On a system without a keychain, such as a Linux container, `nextly login` keeps sign-ins in `cli-sign-ins.json` in your Nextly settings folder, a file only you can read. When that file is not valid JSON, the command line cannot read any sign-in from it. The message names the file only: it never quotes the file's content, which holds tokens.
+
+## Fix
+
+- Remove the file the message names.
+- Run `nextly login` again for each site you were signed in to.
+- The sign-ins the file held stay live on their sites until they end: 90 days after each was made, or after 30 days unused.
+
+## Example
+
+```text
+✗ The sign-in file /home/you/.config/nextly/cli-sign-ins.json is damaged and cannot be read.
+  Why:  It is not as the command line wrote it: it was edited, or a write to it was cut short.
+  Next: Remove the file, then run `nextly login` again for each site.
+  Docs: https://nextlyhq.com/docs/cli/errors/sign-in-file-damaged  (SIGN_IN_FILE_DAMAGED)
+```

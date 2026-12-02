@@ -8,7 +8,7 @@
  * as here, renewing one at a time, and that nothing either command prints,
  * at any level, holds a token, a code or a verifier.
  */
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -222,17 +222,39 @@ function printedSecrets(): string[] {
 
 /**
  * The CLI error a run ended with, its code, and what the terminal printed of
- * it, which joins the printed lines a secret is looked for in.
+ * it, plain and with `--verbose` (its context and the stack of its deepest
+ * cause), both joining the printed lines a secret is looked for in.
  */
-async function failure(run: Promise<void>): Promise<string> {
+async function failure(run: Promise<unknown>): Promise<string> {
   try {
     await run;
   } catch (error) {
     const cli = toCliError(error);
-    printed.push(formatCliError(cli));
+    printed.push(formatCliError(cli), formatCliError(cli, { verbose: true }));
     return cli.code;
   }
   throw new Error("the run did not fail");
+}
+
+/** A site whose sign-in routes all answer with a redirect to `location`. */
+function redirecting(status: number, location: string): SiteFetch {
+  return async (url, init) => {
+    called.push(new URL(url).pathname.replace("/admin/api", ""));
+    const body = init.body
+      ? (JSON.parse(init.body) as Record<string, unknown>)
+      : {};
+    for (const key of ["codeVerifier", "pollToken", "refreshToken", "code"]) {
+      if (typeof body[key] === "string") secrets.add(body[key] as string);
+    }
+    return {
+      status,
+      headers: {
+        get: (name: string) =>
+          name.toLowerCase() === "location" ? location : null,
+      },
+      json: async () => ({}),
+    };
+  };
 }
 
 describe("nextly login", () => {
@@ -397,6 +419,26 @@ describe("nextly login", () => {
     expect(opened).toBe(false);
   });
 
+  it.each([307, 308])(
+    "ends with SIGN_IN_SITE_REDIRECTED when the site answers %i, calling nothing more and keeping nothing",
+    async status => {
+      expect(
+        await failure(
+          runLogin(
+            site,
+            { device: true },
+            deps({
+              fetch: redirecting(status, "https://elsewhere.example/start"),
+            })
+          )
+        )
+      ).toBe("SIGN_IN_SITE_REDIRECTED");
+      expect(called).toEqual(["/cli-sign-in/phone"]);
+      expect(printed.join("\n")).toContain("https://elsewhere.example");
+      expect(await store.read(site)).toBeNull();
+    }
+  );
+
   it("prints no control character a site's message carries", async () => {
     const hostile: SiteFetch = async () => ({
       status: 400,
@@ -494,6 +536,41 @@ describe("nextly logout", () => {
     expect(printedSecrets()).toEqual([]);
   });
 
+  it("ends with SIGN_IN_SITE_REDIRECTED when the site redirects the revoke, sending the token on nowhere", async () => {
+    await runLogin(site, {}, deps());
+    called = [];
+    expect(
+      await failure(
+        runLogout(
+          site,
+          {},
+          {
+            ...logoutDeps(),
+            fetch: redirecting(
+              308,
+              "http://site.example/admin/api/cli-sign-in/sign-out"
+            ),
+          }
+        )
+      )
+    ).toBe("SIGN_IN_SITE_REDIRECTED");
+    expect(called).toEqual(["/cli-sign-in/sign-out"]);
+    expect(printedSecrets()).toEqual([]);
+  });
+
+  it("names a damaged sign-in file without quoting any of it, plain or with --verbose", async () => {
+    // A token at the very start, where the JSON parser's own message would
+    // quote the first characters of what it could not read.
+    const token = "QQQQ-start-of-a-damaged-file";
+    writeFileSync(store.location, `${token}{"damaged":`, { mode: 0o600 });
+    expect(await failure(runLogout(site, {}, logoutDeps()))).toBe(
+      "SIGN_IN_FILE_DAMAGED"
+    );
+    const output = printed.join("\n");
+    expect(output).toContain(store.location);
+    expect(output).not.toContain(token.slice(0, 5));
+  });
+
   it("says so when this command line is not signed in", async () => {
     await runLogout(site, {}, logoutDeps());
     expect(printed.join("\n")).toMatch(/not signed in/);
@@ -563,6 +640,20 @@ describe("renewing a sign-in", () => {
     expect(
       await credentials.verify(second.signIn.accessToken, "command")
     ).toMatchObject({ ok: true });
+  });
+
+  it("ends with SIGN_IN_SITE_REDIRECTED when the site redirects the renewal, sending the refresh token on nowhere", async () => {
+    const due = await signedInAndDue();
+    expect(
+      await failure(
+        freshSignIn(due, {
+          ...renewDeps(),
+          fetch: redirecting(307, "https://elsewhere.example/renew"),
+        })
+      )
+    ).toBe("SIGN_IN_SITE_REDIRECTED");
+    expect(called).toEqual(["/cli-sign-in/renew"]);
+    expect(printedSecrets()).toEqual([]);
   });
 
   it("calls nothing while the access token is still good", async () => {

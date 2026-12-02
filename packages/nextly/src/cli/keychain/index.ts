@@ -17,9 +17,11 @@
  *
  * @module cli/keychain
  */
+import { homedir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 
 import { NextlyError } from "../../errors/nextly-error";
+import { signInFileDamaged } from "../errors/areas/sign-in";
 import { readPrivateFile, writePrivateFile } from "../local-settings";
 
 /** One site's sign-in, as the command line keeps it. */
@@ -38,7 +40,7 @@ export interface StoredSignIn {
 /** Where sign-ins are kept, and how to read, write and remove one. */
 export interface SignInStore {
   readonly kind: "keychain" | "file";
-  /** Where they are, for `nextly whoami` to show. */
+  /** Where they are, to name to the person. */
   readonly location: string;
   read(issuer: string): Promise<StoredSignIn | null>;
   write(signIn: StoredSignIn): Promise<void>;
@@ -153,7 +155,15 @@ function fileStore(folder: string): SignInStore {
   async function readAll(): Promise<Record<string, StoredSignIn>> {
     const text = await readPrivateFile(file);
     if (text === null) return {};
-    const parsed: unknown = JSON.parse(text);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      // The parser's own message quotes the start of what it could not read,
+      // which here is a token, so it is neither kept as the cause nor shown:
+      // the error names the file and what to do, and nothing of its content.
+      throw signInFileDamaged(file);
+    }
     const all: Record<string, StoredSignIn> = {};
     if (typeof parsed === "object" && parsed !== null) {
       for (const [issuer, value] of Object.entries(parsed)) {
@@ -188,9 +198,9 @@ function fileStore(folder: string): SignInStore {
   };
 }
 
-/** Whether `folder` is the project folder or inside it. */
-function insideFolder(folder: string, project: string): boolean {
-  const path = relative(project, folder);
+/** Whether `folder` is `parent` or inside it. */
+function insideFolder(folder: string, parent: string): boolean {
+  const path = relative(parent, folder);
   return path === "" || (!path.startsWith("..") && !isAbsolute(path));
 }
 
@@ -199,13 +209,23 @@ function insideFolder(folder: string, project: string): boolean {
  * file, with the warning to print. Refuses a settings folder inside the
  * project, so the fallback can never write a sign-in where it could be
  * committed.
+ *
+ * The folder a command runs from is a project only when it is below the home
+ * folder: the settings folder lives under the home folder on every system,
+ * so a command run from the home folder itself, or from a folder above it,
+ * always has the settings folder "inside" it, and is not refused for that.
  */
 export async function openSignInStore(deps: {
   settingsFolder: string;
   projectFolder: string;
+  homeFolder?: string;
   loadBinding?: () => Promise<KeychainBinding>;
 }): Promise<{ store: SignInStore; warning: string | null }> {
-  if (insideFolder(deps.settingsFolder, deps.projectFolder)) {
+  const home = deps.homeFolder ?? homedir();
+  if (
+    !insideFolder(home, deps.projectFolder) &&
+    insideFolder(deps.settingsFolder, deps.projectFolder)
+  ) {
     throw NextlyError.internal({
       logContext: {
         reason: "sign-in-store-inside-the-project",
@@ -228,6 +248,6 @@ export async function openSignInStore(deps: {
     store,
     warning:
       `No system keychain was found, so your sign-in is kept in ${store.location}, ` +
-      "a file only you can read. `nextly whoami` shows where it is.",
+      "a file only you can read.",
   };
 }

@@ -22,6 +22,10 @@ export const SIGN_IN_CODES = defineCodes({
     cause:
       "`nextly login` could not reach the site, so the command line was not signed in.",
   },
+  SIGN_IN_SITE_REDIRECTED: {
+    cause:
+      "The site answered one of the command line's sign-in calls with a redirect, which the command line never follows, since every one of those calls carries a sign-in's secret.",
+  },
   SIGN_IN_NOT_STARTED: {
     cause:
       "The site would not start a sign-in for the command line, or answered in a way it could not read.",
@@ -49,6 +53,10 @@ export const SIGN_IN_CODES = defineCodes({
     cause:
       "The site refused to finish an approved sign-in, or handed back something the command line could not keep.",
   },
+  SIGN_IN_FILE_DAMAGED: {
+    cause:
+      "The file the command line keeps sign-ins in, where there is no system keychain, is not one it can read: it was edited, or a write to it was cut short.",
+  },
   SIGN_OUT_SITE_UNREACHABLE: {
     cause:
       "`nextly logout` could not reach the site, so the sign-in was removed from this machine but stays live on the site.",
@@ -69,6 +77,26 @@ export function signInSiteUnreachable(site: string): CliError {
     what: `Could not reach ${site} to sign in.`,
     why: "The site did not answer: it may be down, or the address may be wrong.",
     next: "Check the address opens in a browser, then run `nextly login` again.",
+  });
+}
+
+/**
+ * The site answered a call with a redirect. Named by its status and the
+ * origin it pointed to, never its path or query, which a site could fill
+ * with anything.
+ */
+export function signInSiteRedirected(
+  site: string,
+  status: number,
+  to: string | null
+): CliError {
+  return new CliError("SIGN_IN_SITE_REDIRECTED", {
+    what:
+      to === null
+        ? `${site} answered with a redirect (${status}), so the command line stopped.`
+        : `${site} answered with a redirect (${status}) to ${to}, so the command line stopped.`,
+    why: "The command line never follows a redirect: each of its calls carries a sign-in's secret, which would be sent on to wherever the redirect points.",
+    next: "If your site has moved, run the command again with its new https address. Otherwise, check what between you and the site redirects its /admin/api routes.",
   });
 }
 
@@ -141,6 +169,19 @@ export function signOutSiteUnreachable(site: string): CliError {
   return new CliError("SIGN_OUT_SITE_UNREACHABLE", {
     what: `Could not reach ${site}, so the sign-in is removed from this machine only.`,
     why: "The site did not answer, so it could not revoke the sign-in.",
-    next: "Revoke it in the site's admin under Connected apps and devices, or run `nextly login` and `nextly logout` again once the site is back.",
+    next: "It ends on its own 90 days after it was made, or after 30 days unused, whichever comes first.",
+  });
+}
+
+/**
+ * The sign-in file could not be read. Named by its path only: the parser's
+ * own message quotes the start of what it could not read, which in this file
+ * is a token, so nothing of its content is kept or shown.
+ */
+export function signInFileDamaged(file: string): CliError {
+  return new CliError("SIGN_IN_FILE_DAMAGED", {
+    what: `The sign-in file ${file} is damaged and cannot be read.`,
+    why: "It is not as the command line wrote it: it was edited, or a write to it was cut short.",
+    next: "Remove the file, then run `nextly login` again for each site.",
   });
 }

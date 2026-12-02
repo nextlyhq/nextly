@@ -2217,6 +2217,13 @@ exports[`each code, as a command ends with it > SIGN_IN_DENIED 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/sign-in-denied  (SIGN_IN_DENIED)"
 `;
 
+exports[`each code, as a command ends with it > SIGN_IN_FILE_DAMAGED 1`] = `
+"✗ The sign-in file /home/you/.config/nextly/cli-sign-ins.json is damaged and cannot be read.
+  Why:  It is not as the command line wrote it: it was edited, or a write to it was cut short.
+  Next: Remove the file, then run \`nextly login\` again for each site.
+  Docs: https://nextlyhq.com/docs/cli/errors/sign-in-file-damaged  (SIGN_IN_FILE_DAMAGED)"
+`;
+
 exports[`each code, as a command ends with it > SIGN_IN_NOT_FINISHED 1`] = `
 "✗ https://example.com did not finish the sign-in.
   Why:  The site's answer was not a sign-in the command line could keep.
@@ -2245,6 +2252,13 @@ exports[`each code, as a command ends with it > SIGN_IN_SITE_NOT_HTTPS 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/sign-in-site-not-https  (SIGN_IN_SITE_NOT_HTTPS)"
 `;
 
+exports[`each code, as a command ends with it > SIGN_IN_SITE_REDIRECTED 1`] = `
+"✗ https://example.com answered with a redirect (308) to https://www.example.com, so the command line stopped.
+  Why:  The command line never follows a redirect: each of its calls carries a sign-in's secret, which would be sent on to wherever the redirect points.
+  Next: If your site has moved, run the command again with its new https address. Otherwise, check what between you and the site redirects its /admin/api routes.
+  Docs: https://nextlyhq.com/docs/cli/errors/sign-in-site-redirected  (SIGN_IN_SITE_REDIRECTED)"
+`;
+
 exports[`each code, as a command ends with it > SIGN_IN_SITE_UNREACHABLE 1`] = `
 "✗ Could not reach https://example.com to sign in.
   Why:  The site did not answer: it may be down, or the address may be wrong.
@@ -2262,7 +2276,7 @@ exports[`each code, as a command ends with it > SIGN_IN_TIMED_OUT 1`] = `
 exports[`each code, as a command ends with it > SIGN_OUT_SITE_UNREACHABLE 1`] = `
 "✗ Could not reach https://example.com, so the sign-in is removed from this machine only.
   Why:  The site did not answer, so it could not revoke the sign-in.
-  Next: Revoke it in the site's admin under Connected apps and devices, or run \`nextly login\` and \`nextly logout\` again once the site is back.
+  Next: It ends on its own 90 days after it was made, or after 30 days unused, whichever comes first.
   Docs: https://nextlyhq.com/docs/cli/errors/sign-out-site-unreachable  (SIGN_OUT_SITE_UNREACHABLE)"
 `;
 
