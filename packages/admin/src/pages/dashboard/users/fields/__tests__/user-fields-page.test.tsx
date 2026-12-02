@@ -39,7 +39,22 @@ vi.mock("@admin/services/userFieldsApi", async importOriginal => {
   return {
     ...actual,
     listFields: () => Promise.resolve({ fields: api.fields }),
-    createField: (data: unknown) => answer("create", data, { id: "created" }),
+    // A created field is held, as the server holds it, for the refresh after.
+    createField: (data: Record<string, unknown>) => {
+      if (!api.refuse.has("create")) {
+        api.fields = [
+          ...api.fields,
+          {
+            ...(api.fields[0] as object),
+            ...data,
+            id: "created",
+            sortOrder: 99,
+            source: "ui",
+          } as UserFieldDefinitionRecord,
+        ];
+      }
+      return answer("create", data, { id: "created" });
+    },
     updateField: (id: string, data: unknown) =>
       answer("update", { id, data }, {}),
     deleteField: (id: string) => answer("delete", id, undefined),
@@ -309,13 +324,46 @@ describe("the user fields page", () => {
     );
   });
 
-  it("deletes a field on save, and keeps it until then", async () => {
+  it("deletes a field on save, once the delete is confirmed", async () => {
     const user = await openPage();
     await menu(user, "team", "Delete");
     expect(screen.queryByTestId("user-field-row-team")).toBeNull();
     expect(api.calls).toEqual([]);
     await save(user);
+    // Deleting removes the field's values on every account: asked first.
+    const confirm = await screen.findByRole("alertdialog");
+    expect(
+      within(confirm).getByText(/Team is removed from every user account/)
+    ).toBeInTheDocument();
+    await user.click(
+      within(confirm).getByRole("button", { name: "Delete and save" })
+    );
     await waitFor(() => expect(api.calls).toEqual(['delete:"team"']));
+  });
+
+  it("sends nothing when the delete is not confirmed", async () => {
+    const user = await openPage();
+    await menu(user, "team", "Delete");
+    await save(user);
+    await user.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", {
+        name: "Keep them",
+      })
+    );
+    expect(api.calls).toEqual([]);
+    expect(screen.getByText("1 unsaved change")).toBeInTheDocument();
+  });
+
+  it("keeps a new field's drawer open on it once it is saved", async () => {
+    const user = await openPage();
+    await user.click(screen.getByRole("button", { name: "Add field" }));
+    await choose(user, "text", "Nickname");
+    await save(user);
+    await waitFor(() => expect(api.calls).toHaveLength(1));
+    await screen.findByText("No unsaved changes");
+    expect(within(drawer()).getByRole("textbox", { name: "Name" })).toHaveValue(
+      "nickname"
+    );
   });
 
   it("says which change was not saved, and keeps it pending", async () => {

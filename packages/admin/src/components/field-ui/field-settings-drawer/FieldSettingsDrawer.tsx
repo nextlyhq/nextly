@@ -54,7 +54,11 @@ export function FieldSettingsDrawer({
         style={{ width: FIELD_DRAWER_WIDTH_PX }}
       >
         {notice}
-        {children}
+        <div className="flex min-h-0 flex-1 flex-col">{children}</div>
+        {/* Docked too, the drawer says how its changes are kept. */}
+        <p className="border-t border-border px-4 py-2 text-xs text-muted-foreground">
+          {footerNote}
+        </p>
       </aside>
     );
   }

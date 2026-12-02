@@ -17,6 +17,7 @@ import {
   moveField,
   removeField,
   saveChanges,
+  withoutVanished,
   type UserFieldsRoutes,
 } from "../user-fields-draft";
 
@@ -167,6 +168,11 @@ describe("the user fields page's one save", () => {
       `reorderFields:${JSON.stringify(["created-1", "company", "phone", "team"])}`
     );
     expect(result.outcomes.every(outcome => outcome.ok)).toBe(true);
+    // Known by its new id from here on, as its key too.
+    expect(result.draft[0]).toMatchObject({
+      key: "created-1",
+      id: "created-1",
+    });
     // Against the fields the server now holds, nothing is pending.
     const nowSaved = [
       record("created-1", 0, { name: "dept", label: "Dept" }),
@@ -194,5 +200,22 @@ describe("the user fields page's one save", () => {
     expect(kinds(changesOf(result.draft, nowSaved))).toEqual([
       "update:Employer",
     ]);
+  });
+});
+
+describe("a field deleted elsewhere while changes wait", () => {
+  it("leaves the draft, named, rather than being saved by sending nothing", () => {
+    let draft = draftFromSaved(SAVED);
+    draft = editField(draft, "phone", { ...draft[1].values, label: "Mobile" });
+    const nowSaved = [SAVED[0], SAVED[2]];
+    const kept = withoutVanished(draft, nowSaved);
+    expect(kept.vanished).toEqual(["Mobile"]);
+    expect(kept.draft.map(field => field.key)).toEqual(["company", "team"]);
+    expect(changesOf(kept.draft, nowSaved)).toEqual([]);
+  });
+
+  it("leaves the draft as it is when nothing vanished", () => {
+    const draft = draftFromSaved(SAVED);
+    expect(withoutVanished(draft, SAVED).draft).toBe(draft);
   });
 });

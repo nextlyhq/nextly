@@ -203,6 +203,26 @@ export interface UserFieldsRoutes {
   reorderFields: (ids: string[]) => Promise<unknown>;
 }
 
+/**
+ * The draft against saved fields that changed under it: a field it still
+ * holds that the saved fields no longer have (deleted elsewhere) is taken
+ * out, and named, rather than left to be "saved" by sending nothing.
+ */
+export function withoutVanished(
+  draft: UserFieldsDraft,
+  saved: readonly UserFieldDefinitionRecord[]
+): { draft: UserFieldsDraft; vanished: string[] } {
+  const ids = new Set(saved.map(record => record.id));
+  const vanished = draft.filter(
+    field => field.id !== undefined && !ids.has(field.id)
+  );
+  if (vanished.length === 0) return { draft, vanished: [] };
+  return {
+    draft: draft.filter(field => !vanished.includes(field)),
+    vanished: vanished.map(field => field.values.label || field.values.name),
+  };
+}
+
 /** One change's outcome. */
 export interface UserFieldsOutcome {
   change: UserFieldsChange;
@@ -212,8 +232,8 @@ export interface UserFieldsOutcome {
 
 /**
  * Make every change, one at a time, and say how each went. A field created
- * here is given its new id in the returned draft, so the order sent last, and
- * any later save, knows it. A change that failed leaves the draft as it was,
+ * here is known by its new id in the returned draft, as its id and its key,
+ * so the order sent last, any later save, and whatever is open on it, know it. A change that failed leaves the draft as it was,
  * so it is still pending against what the server now holds.
  */
 export async function saveChanges(
@@ -231,7 +251,9 @@ export async function saveChanges(
       } else if (change.kind === "create") {
         const created = await routes.createField(change.payload);
         next = next.map(field =>
-          field.key === change.key ? { ...field, id: created.id } : field
+          field.key === change.key
+            ? { ...field, id: created.id, key: created.id }
+            : field
         );
       } else {
         // Only fields the server holds have a place to be given.

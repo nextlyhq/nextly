@@ -12,6 +12,14 @@
 import {
   Alert,
   AlertDescription,
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
   AlertTitle,
   Button,
   DropdownMenu,
@@ -88,6 +96,7 @@ import {
   moveField,
   removeField,
   saveChanges,
+  withoutVanished,
   type DraftUserField,
   type UserFieldsDraft,
   type UserFieldsOutcome,
@@ -146,6 +155,7 @@ function RowMenu({
   index,
   count,
   may,
+  busy,
   onEdit,
   onMove,
   onToggle,
@@ -154,7 +164,9 @@ function RowMenu({
   field: DraftUserField;
   index: number;
   count: number;
-  may: { update: boolean; delete: boolean };
+  may: { create: boolean; update: boolean; delete: boolean };
+  /** While a save runs, nothing is offered: its draft is being sent. */
+  busy: boolean;
   onEdit: () => void;
   onMove: (to: number) => void;
   onToggle: () => void;
@@ -162,11 +174,15 @@ function RowMenu({
 }): JSX.Element {
   const label = field.values.label || field.values.name;
   const own = field.source === "ui";
+  // A field not yet saved exists only here, so whoever may add it may take it
+  // out again; a saved one is deleted on the server, which asks its grant.
+  const mayDelete = own && (field.id === undefined ? may.create : may.delete);
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <button
           type="button"
+          disabled={busy}
           aria-label={`Actions for ${label}`}
           className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
@@ -199,7 +215,7 @@ function RowMenu({
             {field.values.isActive ? "Turn off" : "Turn on"}
           </DropdownMenuItem>
         )}
-        {own && may.delete && (
+        {mayDelete && (
           <>
             <DropdownMenuSeparator />
             <DropdownMenuItem className="text-destructive" onSelect={onDelete}>
@@ -229,9 +245,17 @@ function UserFieldsList({
   );
   const [baseline, setBaseline] = useState(saved);
   const [retake, setRetake] = useState(false);
+  // Fields the draft held that were deleted elsewhere while changes waited.
+  const [vanished, setVanished] = useState<string[]>([]);
   if (saved !== baseline) {
     if (retake || changesOf(draft, baseline).length === 0) {
       setDraft(draftFromSaved(saved));
+    } else {
+      const kept = withoutVanished(draft, saved);
+      if (kept.vanished.length > 0) {
+        setDraft(kept.draft);
+        setVanished(kept.vanished);
+      }
     }
     setBaseline(saved);
     setRetake(false);
@@ -245,6 +269,7 @@ function UserFieldsList({
   const [refused, setRefused] = useState<Refused | null>(null);
   const [failures, setFailures] = useState<UserFieldsOutcome[]>([]);
   const [schemaChanged, setSchemaChanged] = useState(false);
+  const [confirmingDeletes, setConfirmingDeletes] = useState(false);
 
   const workspace = useRef<HTMLDivElement>(null);
   const placement = fieldDrawerPlacement(
@@ -284,27 +309,44 @@ function UserFieldsList({
     setPicking(null);
   };
 
-  const save = async () => {
+  const deletes = changes.filter(item => item.kind === "delete");
+
+  const save = () => {
     // Checked as the server checks them, before anything is sent: a field it
     // would refuse is opened, with what is wrong, and nothing is saved.
     for (const item of changes) {
       if (item.kind !== "create" && item.kind !== "update") continue;
-      const key = item.kind === "create" ? item.key : item.id;
-      const field = draft.find(entry => entry.key === key);
+      const field = draft.find(entry =>
+        item.kind === "create" ? entry.key === item.key : entry.id === item.id
+      );
       if (!field) continue;
       const { problems } = problemsIn(
         item.kind === "create" ? "create" : "edit",
         field.values
       );
       if (problems.length > 0) {
-        setRefused({ key, label: item.label, problems });
-        setSelected(key);
+        setRefused({ key: field.key, label: item.label, problems });
+        setSelected(field.key);
         return;
       }
     }
+    // Deleting a field removes its values on every account: asked first.
+    if (deletes.length > 0) {
+      setConfirmingDeletes(true);
+      return;
+    }
+    void send();
+  };
+
+  const send = async () => {
+    setConfirmingDeletes(false);
     setSaving(true);
+    // Where the open field stands, so its drawer follows it to the new key a
+    // field gets when it is created.
+    const openAt = draft.findIndex(field => field.key === selected);
     const result = await saveChanges(draft, changes, ROUTES_OF_THE_SAVE);
     setDraft(result.draft);
+    if (openAt !== -1) setSelected(result.draft[openAt].key);
     const failed = result.outcomes.filter(outcome => !outcome.ok);
     setFailures(failed);
     if (
@@ -316,17 +358,12 @@ function UserFieldsList({
     ) {
       setSchemaChanged(true);
     }
-    // Everything done: the saved fields the server now holds become the
-    // draft. Anything failed stays pending against them.
+    // Everything done: the saved fields the refresh brings become the draft.
+    // Anything failed stays pending against them. Asked of that one refresh
+    // only, so a later one never replaces edits made after this save.
     setRetake(failed.length === 0);
-    // Taken up afresh, the draft knows a field just created by its new id, so
-    // its drawer, if open, follows it there. Otherwise the draft is kept, and
-    // with it the key the drawer is open on.
-    const created = result.draft.find(field => field.key === selected);
-    if (failed.length === 0 && created?.id !== undefined) {
-      setSelected(created.id);
-    }
     await queryClient.invalidateQueries({ queryKey: userFieldKeys.all() });
+    setRetake(false);
     setSaving(false);
     if (failed.length === 0) {
       toast.success(
@@ -351,7 +388,8 @@ function UserFieldsList({
   const panelField = open ? valuesToPanelField(open.values) : null;
   const openReadOnly =
     open !== null &&
-    (open.source === "code" ||
+    (saving ||
+      open.source === "code" ||
       (open.id === undefined ? !may.create : !may.update));
 
   return (
@@ -395,6 +433,7 @@ function UserFieldsList({
               <Button
                 variant="outline"
                 size="sm"
+                disabled={saving}
                 onClick={() => setPicking({ kind: "add", index: draft.length })}
               >
                 <Plus className="h-4 w-4" aria-hidden="true" />
@@ -409,11 +448,7 @@ function UserFieldsList({
             >
               Discard all
             </Button>
-            <Button
-              size="sm"
-              disabled={!dirty || saving}
-              onClick={() => void save()}
-            >
+            <Button size="sm" disabled={!dirty || saving} onClick={save}>
               {saving ? (
                 <>
                   <Loader2
@@ -441,13 +476,27 @@ function UserFieldsList({
             </AlertDescription>
           </Alert>
         )}
+        {vanished.length > 0 && (
+          <Alert>
+            <AlertTitle>Deleted elsewhere</AlertTitle>
+            <AlertDescription className="flex items-center justify-between gap-2">
+              <span>
+                {`${vanished.join(", ")} ${vanished.length === 1 ? "was" : "were"} deleted while your changes waited, so ${vanished.length === 1 ? "it is" : "they are"} no longer listed, and changes to ${vanished.length === 1 ? "it" : "them"} were dropped.`}
+              </span>
+              <Button variant="ghost" size="sm" onClick={() => setVanished([])}>
+                Dismiss
+              </Button>
+            </AlertDescription>
+          </Alert>
+        )}
         {failures.length > 0 && (
           <Alert variant="destructive">
             <AlertTitle>Some changes were not saved</AlertTitle>
             <AlertDescription>
               <ul className="list-disc pl-4">
-                {failures.map(outcome => (
-                  <li key={`${outcome.change.kind}:${outcome.change.label}`}>
+                {failures.map((outcome, index) => (
+                  // Labels need not be unique; the list's order is its own.
+                  <li key={index}>
                     {`${outcome.change.label}: ${getErrorMessage(outcome.error)}`}
                   </li>
                 ))}
@@ -510,6 +559,7 @@ function UserFieldsList({
                         index={index}
                         count={draft.length}
                         may={may}
+                        busy={saving}
                         onEdit={() => setSelected(field.key)}
                         onMove={to => change(moveField(draft, field.key, to))}
                         onToggle={() =>
@@ -598,6 +648,33 @@ function UserFieldsList({
             </FieldSettingsDrawer>
           )}
         </div>
+
+        <AlertDialog
+          open={confirmingDeletes}
+          onOpenChange={next => !next && setConfirmingDeletes(false)}
+        >
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>
+                {deletes.length === 1
+                  ? "Delete this field?"
+                  : `Delete ${deletes.length} fields?`}
+              </AlertDialogTitle>
+              <AlertDialogDescription>
+                {`${deletes.map(item => item.label).join(", ")} ${deletes.length === 1 ? "is" : "are"} removed from every user account, with the values stored in ${deletes.length === 1 ? "it" : "them"}. The rest of your changes are saved with ${deletes.length === 1 ? "it" : "them"}.`}
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Keep them</AlertDialogCancel>
+              <AlertDialogAction
+                className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                onClick={() => void send()}
+              >
+                Delete and save
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
 
         <FieldPicker
           open={picking !== null}
