@@ -43,8 +43,10 @@ import type {
   FormSettings,
   ResolvedFormBuilderConfig,
 } from "../types";
+import { fieldsHiddenByCondition } from "../utils/condition-visibility";
 import { formAvailabilityNow } from "../utils/form-closing";
 import { normalizeFormSettings } from "../utils/form-settings";
+import { transformFormData } from "../utils/generate-schema";
 
 import { BOT_CHECK_SCRIPT_PATH } from "./bot-check-script";
 import { describeField } from "./describe-fields";
@@ -344,7 +346,7 @@ interface PostToSubmit {
  */
 async function keepPostFiles(
   parts: FormsProviderParts,
-  { ref, row, post }: PostToSubmit
+  { ref, row, described, post }: PostToSubmit
 ): Promise<SentFiles> {
   const check = publicBotCheck(row.settings, parts.config.spamProtection);
   const tokenless =
@@ -354,10 +356,39 @@ async function keepPostFiles(
     ctx: parts.context(),
     config: parts.config,
     formId: ref,
-    fields: row.fields,
+    fields: fieldsShown(row, described, post),
     files: tokenless ? undefined : post.files,
     request: post.request,
   });
+}
+
+/**
+ * The form's stored fields the visitor was shown, judged by the post's own
+ * answers as a submission's are (`prepare-submission`): a file field a
+ * condition hides takes no file, as its answer would be ignored. A file
+ * field sent files counts as answered, for a condition that reads it.
+ */
+function fieldsShown(
+  row: FormRow,
+  described: FormDescription,
+  post: FormPost
+): AnyFormField[] {
+  const stored = Array.isArray(row.fields)
+    ? (row.fields as AnyFormField[])
+    : [];
+  const answers = submittedData(
+    described.fields,
+    post.answers,
+    hiddenValuesOf(row)
+  );
+  for (const [name, files] of post.files ?? []) {
+    if (files.length > 0) answers[name] = files.map(file => file.name);
+  }
+  const hidden = fieldsHiddenByCondition(
+    stored,
+    transformFormData(answers, stored)
+  );
+  return stored.filter(field => !hidden.has(field.name));
 }
 
 /**

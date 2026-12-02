@@ -543,8 +543,9 @@ export interface FormFieldDescription {
   /**
    * The largest file, in bytes, a `file` field takes. The receiver reads a
    * post carrying files only up to what the form's file fields take
-   * together, so a `file` field without one takes no file larger than a
-   * post of typed answers.
+   * together, and a `file` field without one adds nothing to that. It is an
+   * allowance for the whole post, not a check of each file: the provider
+   * checks every file against its own limit.
    */
   readonly maxSize?: number;
   /**

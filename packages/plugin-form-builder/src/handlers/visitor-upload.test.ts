@@ -8,7 +8,12 @@
  */
 import { describe, expect, it, vi } from "vitest";
 
-import { discardUploads, type VisitorUploadContext } from "./visitor-upload";
+import {
+  discardUploads,
+  storeVisitorFile,
+  type VisitorUploadContext,
+} from "./visitor-upload";
+import { formBuilder } from "../plugin";
 
 /** Upload records by media id, and the services over them. */
 function services(
@@ -100,5 +105,48 @@ describe("taking back a post's uploads", () => {
     // The nightly pass finds the unclaimed record a day later and retries.
     expect(kept.map(row => row.id)).toEqual(["u1"]);
     expect(deleted).toEqual(["media:m2", "record:u2"]);
+  });
+});
+
+describe("a stored file whose record cannot be written", () => {
+  it("names the file in a warning when it cannot be deleted either, and fails as the write did", async () => {
+    const warn = vi.fn();
+    const recordFailure = new Error("database is down");
+    const ctx = {
+      self: { name: "@nextlyhq/plugin-form-builder", collections: {} },
+      logger: { warn, info: vi.fn(), error: vi.fn(), debug: vi.fn() },
+      services: {
+        media: {
+          upload: vi.fn(async () => ({
+            id: "m9",
+            originalFilename: "cv.pdf",
+            mimeType: "application/pdf",
+            size: 10,
+          })),
+          delete: vi.fn(async () => {
+            throw new Error("storage is down");
+          }),
+        },
+        collections: {
+          createEntry: vi.fn(async () => {
+            throw recordFailure;
+          }),
+        },
+      },
+    } as unknown as VisitorUploadContext;
+    const { config } = formBuilder({});
+
+    await expect(
+      storeVisitorFile(ctx, config, {
+        formId: "f1",
+        field: { type: "file", name: "cv", accept: ".pdf" },
+        file: new File(["%PDF-1.4"], "cv.pdf", { type: "application/pdf" }),
+      })
+    ).rejects.toBe(recordFailure);
+    // Untracked by any upload record, so the warning is how it is found.
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("could not be deleted"),
+      expect.objectContaining({ mediaId: "m9" })
+    );
   });
 });

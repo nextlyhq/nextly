@@ -59,7 +59,10 @@ export const FILES_PER_FIELD: number = UPLOADS_PER_SUBMISSION;
 const TYPE_REFUSED = "This type of file is not accepted here.";
 
 /** What storing a visitor's file needs of the plugin's context. */
-export type VisitorUploadContext = Pick<PluginContext, "services" | "self">;
+export type VisitorUploadContext = Pick<
+  PluginContext,
+  "services" | "self" | "logger"
+>;
 
 /** A file field of a form, as the form stores it. */
 export interface FileField {
@@ -237,7 +240,15 @@ export async function storeVisitorFile(
       submission: null,
     });
   } catch (error) {
-    await deleteMedia(ctx, stored.id);
+    // The record could not be written, so no upload record tracks the file
+    // and no cleanup pass will find it: it is deleted now, and where that
+    // fails too, a warning names it, so it can be deleted by hand.
+    await deleteMedia(ctx, stored.id).catch(() => {
+      ctx.logger.warn(
+        "[form-builder] A visitor's file was stored but could not be recorded, and could not be deleted. Delete it from the media library.",
+        { mediaId: stored.id }
+      );
+    });
     throw error;
   }
   return {

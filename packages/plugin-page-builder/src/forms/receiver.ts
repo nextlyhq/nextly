@@ -303,8 +303,9 @@ async function receiveNamedPost(
 
 /**
  * The bytes a form's files may take in one post: each `file` field's
- * largest file times the files it takes. A field stating no size takes none
- * beyond a post of typed answers.
+ * largest file times the files it takes. A field stating no size adds
+ * nothing. It is an allowance for the whole post, not for each file: the
+ * provider checks every file against its own field's limit.
  */
 function fileRoom(fields: readonly FormFieldDescription[]): number {
   let room = 0;

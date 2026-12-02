@@ -142,7 +142,9 @@ the form, and the most its post may hold, before it reads a byte of the post:
    field's largest file (`maxSize`) times the files it takes (`maxFiles`, one where
    absent). A post over that, by its `Content-Length` or as it is read, sends the visitor
    back to the form with the `-invalid` outcome, unread. A file field that states no
-   `maxSize` takes no file larger than a post of typed answers.
+   `maxSize` adds nothing to that allowance. The allowance is for the whole post, not each
+   file, so the provider still checks every file against its own field's limit: the Forms
+   plugin refuses a file larger than its field takes, whatever room the post had.
 4. The spam trap, then the provider, as for any post. Only files sent under the names of
    the form's `file` fields reach the provider, and a file input left empty sends none.
 

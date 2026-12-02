@@ -116,6 +116,7 @@ describe.each(getConfiguredTestDialects())(
         settings?: Record<string, unknown>;
         rateLimit?: { maxSubmissions: number; windowMs: number };
         turnstile?: boolean;
+        fields?: unknown[];
       } = {}
     ) {
       const fb = formBuilder({
@@ -155,7 +156,7 @@ describe.each(getConfiguredTestDialects())(
           name: "Apply",
           slug: "apply",
           status: "published",
-          fields: FIELDS,
+          fields: options.fields ?? FIELDS,
           settings: { honeypotEnabled: false, ...options.settings },
         },
       });
@@ -279,6 +280,60 @@ describe.each(getConfiguredTestDialects())(
       expect(await submissions()).toEqual([]);
       expect(await uploads()).toEqual([]);
       expect(await mediaCount()).toBe(0);
+    });
+
+    it("keeps no file for a field a condition hides, and lets the post through", async () => {
+      // A portfolio is asked only of designers.
+      const fields = [
+        ...FIELDS,
+        {
+          type: "select",
+          name: "role",
+          label: "Role",
+          options: [
+            { label: "Designer", value: "designer" },
+            { label: "Writer", value: "writer" },
+          ],
+        },
+        {
+          type: "file",
+          name: "portfolio",
+          label: "Portfolio",
+          accept: ".pdf,application/pdf",
+          conditionalLogic: {
+            enabled: true,
+            action: "show",
+            operator: "AND",
+            conditions: [
+              { field: "role", comparison: "equals", value: "designer" },
+            ],
+          },
+        },
+      ];
+      const { send, submissions, uploads, mediaCount } = await boot({
+        fields,
+      });
+      // A writer was never shown the portfolio: a file left in it, even one
+      // it would refuse, neither refuses the post nor is kept.
+      const writer = await send(
+        { email: "a@b.co", role: "writer" },
+        { cv: [pdf("cv")], portfolio: [GIF_AS_PDF] }
+      );
+      expect(writer).toEqual({ kind: "sent" });
+      const [stored] = await submissions();
+      expect(stored?.data).not.toHaveProperty("portfolio");
+      expect((await uploads()).map(row => row.field)).toEqual(["cv"]);
+      expect(await mediaCount()).toBe(1);
+
+      // Control: a designer was shown it, so the same file is judged.
+      const designer = await send(
+        { email: "a@b.co", role: "designer" },
+        { cv: [pdf("cv2")], portfolio: [GIF_AS_PDF] }
+      );
+      expect(designer).toMatchObject({
+        kind: "invalid",
+        issues: [{ field: "portfolio" }],
+      });
     });
 
     it("refuses more files than a field takes, before keeping any", async () => {
