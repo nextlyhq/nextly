@@ -119,6 +119,11 @@ export interface RowAction<Row extends object = Record<string, unknown>> {
   isVisible?: (row: Row) => boolean;
   /** Disable (but still show) for specific rows. */
   isDisabled?: (row: Row) => boolean;
+  /**
+   * Why the action can't run on a row now, shown under it in the menu; the
+   * action is drawn disabled wherever a reason is given.
+   */
+  disabledReason?: (row: Row) => string | undefined;
   /** Destructive styling (e.g. delete). */
   destructive?: boolean;
   onSelect: (row: Row) => void;

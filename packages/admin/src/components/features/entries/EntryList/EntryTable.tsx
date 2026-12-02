@@ -53,6 +53,10 @@ import {
 } from "@admin/components/ui/table/list-view";
 import { navigateTo } from "@admin/lib/navigation";
 import type { WayIn } from "@admin/lib/navigation/document-address";
+import {
+  useActionHolds,
+  type EntryHolds,
+} from "@admin/lib/plugins/action-holds";
 
 import { BulkActionBar } from "./BulkActionBar";
 import {
@@ -305,6 +309,32 @@ function useEntryTableSelection(
   };
 }
 
+/** A plugin's holds on the rows shown, read once for all of them. */
+function useShownRowHolds(
+  collection: string,
+  entries: readonly EntryRow[]
+): ReadonlyMap<string, EntryHolds> {
+  const shownIds = useMemo(() => entries.map(rowId), [entries]);
+  return useActionHolds(collection, shownIds);
+}
+
+/**
+ * Why Delete selected can't run: the reason a plugin holds the first held
+ * row's Delete, where any selected row is held. The whole action is held
+ * rather than the row skipped, so a delete never quietly leaves out a row
+ * the author chose.
+ */
+function bulkDeleteHold(
+  holds: ReadonlyMap<string, EntryHolds>,
+  selected: readonly string[]
+): string | undefined {
+  for (const id of selected) {
+    const reason = holds.get(id)?.delete;
+    if (reason !== undefined) return reason;
+  }
+  return undefined;
+}
+
 /** Plugins' declared bulk actions as the bulk bar draws them, judged on `selected`. */
 function declaredBarActions(
   declaredBulkActions: readonly DeclaredBulkAction[] = [],
@@ -483,6 +513,9 @@ export const EntryTable: ForwardRefExoticComponent<
   // Row navigation + actions
   // -------------------------------------------------------------------------
 
+  // Why a plugin holds a row's Delete now, read once for the rows shown.
+  const holds = useShownRowHolds(collection.slug, entries);
+
   const rowActions = useMemo(
     () =>
       (row: EntryRow): RowAction<EntryRow>[] => {
@@ -514,6 +547,7 @@ export const EntryTable: ForwardRefExoticComponent<
                   label: "Delete",
                   icon: <Trash2 className="h-4 w-4" />,
                   destructive: true,
+                  disabledReason: () => holds.get(id)?.delete,
                   onSelect: () => onDelete(id),
                 },
               ]
@@ -521,7 +555,7 @@ export const EntryTable: ForwardRefExoticComponent<
           ...(declaredRowActions ?? []),
         ];
       },
-    [onEdit, rowWaysIn, onDelete, offered.delete, declaredRowActions]
+    [onEdit, rowWaysIn, onDelete, offered.delete, declaredRowActions, holds]
   );
 
   // -------------------------------------------------------------------------
@@ -730,6 +764,7 @@ export const EntryTable: ForwardRefExoticComponent<
               selectedCount={selected.length}
               collection={collection}
               onDelete={() => onBulkDelete(selected)}
+              deleteHold={bulkDeleteHold(holds, selected)}
               onUpdate={
                 onBulkUpdate
                   ? data => onBulkUpdate(selected, data, versions)

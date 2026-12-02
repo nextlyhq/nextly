@@ -153,3 +153,29 @@ describe("a row's action menu, built when it opens", () => {
     expect(triggers()).toHaveLength(23);
   });
 });
+
+describe("a row action that can't run on a row", () => {
+  it("is drawn disabled with its reason under it", async () => {
+    render(
+      <DataTableView
+        columns={columns}
+        rows={rows.slice(0, 1)}
+        rowActions={() => [
+          {
+            id: "delete",
+            label: "Delete",
+            destructive: true,
+            disabledReason: () => "Choose another one first.",
+            onSelect: () => onSelect("delete", "1"),
+          },
+        ]}
+      />
+    );
+    await userEvent.click(table().getByRole("button", { name: "Row actions" }));
+    const item = await screen.findByRole("menuitem", { name: /Delete/ });
+    expect(item).toHaveAttribute("data-disabled");
+    expect(
+      within(item).getByText("Choose another one first.")
+    ).toBeInTheDocument();
+  });
+});

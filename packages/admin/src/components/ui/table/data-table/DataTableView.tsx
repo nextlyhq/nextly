@@ -618,17 +618,35 @@ function RowActionsMenu<Row extends object>({
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent ref={contentRef} align="end">
-        {actions.map(a => (
-          <DropdownMenuItem
-            key={a.id}
-            disabled={a.isDisabled?.(row) ?? false}
-            onSelect={() => a.onSelect(row)}
-            className={cn(a.destructive && "text-destructive")}
-          >
-            {a.icon}
-            {a.label}
-          </DropdownMenuItem>
-        ))}
+        {actions.map(a => {
+          const reason = a.disabledReason?.(row);
+          return (
+            <DropdownMenuItem
+              key={a.id}
+              disabled={reason !== undefined || (a.isDisabled?.(row) ?? false)}
+              onSelect={() => a.onSelect(row)}
+              className={cn(
+                a.destructive && "text-destructive",
+                reason !== undefined && "items-start"
+              )}
+            >
+              {a.icon}
+              {reason === undefined ? (
+                a.label
+              ) : (
+                // The reason under the action, in the menu's muted text, so
+                // the author reads why it can't run rather than meeting a
+                // dimmed item with nothing to say.
+                <span className="flex flex-col gap-0.5">
+                  <span>{a.label}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {reason}
+                  </span>
+                </span>
+              )}
+            </DropdownMenuItem>
+          );
+        })}
       </DropdownMenuContent>
     </DropdownMenu>
   );

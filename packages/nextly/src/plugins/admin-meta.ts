@@ -22,6 +22,7 @@ import { contributedListFilters } from "./admin-filters";
 import type { PluginTranslations } from "./contributions";
 import {
   publishedDocumentSurfaces,
+  type PublishedActionHolds,
   type PublishedDocumentActionOverride,
   type PublishedPanelSection,
 } from "./document-surfaces";
@@ -207,6 +208,12 @@ export interface PluginAdminMeta {
    * plugins.
    */
   documentActions?: PublishedDocumentActionOverride[];
+  /**
+   * @experimental The routes each collection's action holds are read from,
+   * on the slug the admin routes (rename map applied) — present only for
+   * enabled plugins.
+   */
+  actionHolds?: PublishedActionHolds[];
   /**
    * @experimental Sections added to a collection's document panel, each on
    * the slug it applies to — present only for enabled plugins.
@@ -572,6 +579,9 @@ export function buildPluginAdminMeta(
       }
       if (surfaces.panelSections.length > 0) {
         meta.panelSections = surfaces.panelSections;
+      }
+      if (surfaces.actionHolds.length > 0) {
+        meta.actionHolds = surfaces.actionHolds;
       }
       // The same reading the prebuilt admin page makes, so the frame drawn
       // before this answer and the screen drawn after it agree.

@@ -150,6 +150,9 @@ export function DocumentActionsHost({
         confirmations={documentActions.confirmations}
         entry={input.entry}
         isSubmitting={input.isSubmitting}
+        {...(input.unpublishQuestion === undefined
+          ? {}
+          : { unpublishQuestion: input.unpublishQuestion })}
       />
     </DocumentActionsContext.Provider>
   );

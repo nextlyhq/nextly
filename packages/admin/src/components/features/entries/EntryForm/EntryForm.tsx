@@ -1320,6 +1320,7 @@ export function EntryForm({
     writesRefused: removedFromCode,
     contributedActions: documentActions,
     actionOverrides: pluginSurfaces.actionOverrides,
+    unpublishQuestion: pluginSurfaces.unpublishQuestion,
     // Read when a contribution is chosen: the page above holds only the
     // saved entry, and a schedule says when edits are not saved yet.
     currentValues: () => form.getValues(),

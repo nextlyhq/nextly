@@ -38,6 +38,10 @@ import {
   refreshAfterEntryChange,
   refreshAfterEntryDelete,
 } from "@admin/hooks/queries/entry-cache";
+import {
+  useActionHolds,
+  type EntryHolds,
+} from "@admin/lib/plugins/action-holds";
 import type {
   DocumentActionReplacementProps,
   DocumentChangeResult,
@@ -60,6 +64,9 @@ import type {
   DocumentActionOverride,
   DocumentActionOverrides,
 } from "./useDocumentActionBindings";
+
+/** No entry to ask about, kept as one value so the read's key is stable. */
+const NO_IDS: readonly string[] = [];
 
 /** What a replaced action answers once its component closes with nothing. */
 const BACKED_OUT: DocumentActionOutcome = {
@@ -211,6 +218,35 @@ export interface PluginDocumentSurfaces {
   sections: readonly PluginPanelSectionEntry[];
   /** What each section is handed; absent before the document is saved. */
   sectionProps: DocumentPanelSectionProps | undefined;
+  /** Unpublish's question in a plugin's words for this document, if any. */
+  unpublishQuestion?:
+    | { readonly title: string; readonly text: string }
+    | undefined;
+}
+
+/** A plugin's holds on the document `entryId`, read once for it. */
+function useDocumentHolds(
+  collectionSlug: string,
+  entryId: string
+): EntryHolds | undefined {
+  const ids = useMemo(() => (entryId === "" ? NO_IDS : [entryId]), [entryId]);
+  return useActionHolds(collectionSlug, ids).get(entryId);
+}
+
+/**
+ * The overrides with a plugin's holds on this document applied: a Delete it
+ * holds is offered disabled with its reason, whatever else overrides it,
+ * except a Delete hidden altogether.
+ */
+function withEntryHolds(
+  overrides: DocumentActionOverrides,
+  holds: EntryHolds | undefined
+): DocumentActionOverrides {
+  const reason = holds?.delete;
+  if (reason === undefined || overrides.delete?.kind === "hidden") {
+    return overrides;
+  }
+  return { ...overrides, delete: { kind: "held", reason: () => reason } };
 }
 
 /**
@@ -521,13 +557,16 @@ export function usePluginDocumentSurfaces({
   const { open, openReplacement, closeRequest, failed } =
     useReplacementRequests({ collectionSlug, entryId, documentChanged });
 
+  // Why a plugin holds this document's actions now, read once for it.
+  const holds = useDocumentHolds(collectionSlug, entryId);
   const actionOverrides =
     isPending || isUnavailable
       ? heldUntilPluginsLoad(isUnavailable && !isPending, retry)
-      : overridesFor(surfaces.actions, openReplacement);
+      : withEntryHolds(overridesFor(surfaces.actions, openReplacement), holds);
 
   return {
     actionOverrides,
+    unpublishQuestion: holds?.unpublish,
     // Drawn only on the document it was opened for, with that document's
     // identity: on another, it is not drawn while it is being cancelled.
     replacement:
