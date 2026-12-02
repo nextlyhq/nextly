@@ -28,9 +28,12 @@ const FORM_OUTCOMES = ["sent", "invalid", "closed", "error"] as const;
 type FormOutcome = (typeof FORM_OUTCOMES)[number];
 
 /**
- * What a file field says, and what the receiver answers a post to a form
- * with one: a plain form post through the page builder carries no file, so
- * a file is never dropped without a word. One sentence for both.
+ * What a file field used to say, when a plain form post through the page
+ * builder carried no file.
+ *
+ * @deprecated A file field is now sent with a plain form post, and nothing
+ *   draws or answers these words. Kept so code importing it still builds;
+ *   removed in a later release.
  */
 export const FORM_FILE_NEEDS_SCRIPT =
   "This form needs JavaScript to send a file.";
@@ -113,11 +116,10 @@ function labelWords(
   );
 }
 
-/** The ids a control is described by: its help, a file's note and its error slot. */
+/** The ids a control is described by: its help and its error slot. */
 function describedBy(field: FormFieldDrawing, id: string): string {
   return [
     ...(field.help === undefined || field.help === "" ? [] : [`${id}-help`]),
-    ...(field.kind === "file" ? [`${id}-file`] : []),
     `${id}-error`,
   ].join(" ");
 }
@@ -134,11 +136,6 @@ function fieldEnd(
           {field.help}
         </p>
       )}
-      {field.kind === "file" ? (
-        <p id={`${id}-file`} className={partClass("help")}>
-          {FORM_FILE_NEEDS_SCRIPT}
-        </p>
-      ) : null}
       {/*
         Empty and hidden: a provider's own script, sending without a reload,
         writes the reason it refused this field here and shows it. Named by the
@@ -253,6 +250,19 @@ function drawCheckbox(
   );
 }
 
+/**
+ * What a file control states: the types it takes, and whether it picks
+ * several. A plain form post sends the files themselves (`multipart`).
+ */
+function fileLimits(field: FormFieldDrawing): Record<string, unknown> {
+  return {
+    ...(field.accept === undefined ? {} : { accept: field.accept }),
+    ...(field.maxFiles !== undefined && field.maxFiles > 1
+      ? { multiple: true }
+      : {}),
+  };
+}
+
 /** The attributes every labelled control shares. */
 type SharedControl = Record<string, unknown> & { readonly id: string };
 
@@ -322,9 +332,7 @@ function control(field: FormFieldDrawing, args: FieldDrawArgs): ReactElement {
       // Any number, a fraction too, as the receiver takes it: without this
       // the browser allows whole numbers only.
       {...(field.kind === "number" ? { step: "any" } : {})}
-      {...(field.kind === "file" && field.accept !== undefined
-        ? { accept: field.accept }
-        : {})}
+      {...(field.kind === "file" ? fileLimits(field) : {})}
     />
   );
 }

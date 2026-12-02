@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 
+import { FILES_PER_FIELD } from "../handlers/visitor-upload";
 import { BUILT_IN_FORM_FIELD_TYPES, type AnyFormField } from "../types";
 
 import { describeField, FIELD_KINDS } from "./describe-fields";
@@ -170,6 +171,41 @@ describe("the plugin's field types, described", () => {
 
   it("describes no type another plugin added, which no plain control draws", () => {
     expect(describeField(field("signature"))).toBeUndefined();
+  });
+});
+
+describe("a file field's limits, described", () => {
+  const UPLOADS = {
+    maxFileSize: 10 * 1024 * 1024,
+    allowedMimeTypes: ["application/pdf"],
+  };
+
+  it("states the largest file it takes: its own limit, never above the plugin's", () => {
+    expect(
+      describeField(field("file", { maxFileSize: 2048 }), UPLOADS)?.maxSize
+    ).toBe(2048);
+    expect(
+      describeField(field("file", { maxFileSize: 50 * 1024 * 1024 }), UPLOADS)
+        ?.maxSize
+    ).toBe(UPLOADS.maxFileSize);
+    expect(describeField(field("file"), UPLOADS)?.maxSize).toBe(
+      UPLOADS.maxFileSize
+    );
+  });
+
+  it("takes several files only where the field takes several", () => {
+    expect(
+      describeField(field("file", { multiple: true }), UPLOADS)?.maxFiles
+    ).toBe(FILES_PER_FIELD);
+    expect(describeField(field("file"), UPLOADS)).not.toHaveProperty(
+      "maxFiles"
+    );
+  });
+
+  it("states no file limits for any other field", () => {
+    const text = describeField(field("text"), UPLOADS);
+    expect(text).not.toHaveProperty("maxSize");
+    expect(text).not.toHaveProperty("maxFiles");
   });
 });
 

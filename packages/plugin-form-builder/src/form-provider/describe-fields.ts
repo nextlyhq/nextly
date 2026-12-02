@@ -15,7 +15,9 @@ import type {
   FormFieldKind,
 } from "@nextlyhq/plugin-sdk/blocks";
 
+import { FILES_PER_FIELD } from "../handlers/visitor-upload";
 import type { AnyFormField } from "../types";
+import { uploadLimitOf, type UploadSettings } from "../utils/upload-rules";
 
 /** The control each of the plugin's own field types is drawn as. */
 export const FIELD_KINDS: Readonly<Record<string, FormFieldKind>> = {
@@ -169,11 +171,30 @@ function limitsOf(
 }
 
 /**
+ * What a file field takes in one post: its largest file, as the upload
+ * rules judge it, and several files only where it takes several. The page
+ * builder reads a plain form post only up to what these add up to.
+ */
+function fileLimitsOf(
+  field: AnyFormField,
+  raw: Record<string, unknown>,
+  uploads: UploadSettings | undefined
+): Pick<FormFieldDescription, "maxSize" | "maxFiles"> {
+  if (field.type !== "file" || uploads === undefined) return {};
+  return {
+    maxSize: uploadLimitOf(raw, uploads),
+    ...(raw.multiple === true ? { maxFiles: FILES_PER_FIELD } : {}),
+  };
+}
+
+/**
  * One of the plugin's fields as a description, or `undefined` for a field
- * no plain control can take (a type another plugin added).
+ * no plain control can take (a type another plugin added). `uploads` is the
+ * plugin's upload settings, which a file field's limits are judged by.
  */
 export function describeField(
-  field: AnyFormField
+  field: AnyFormField,
+  uploads?: UploadSettings
 ): FormFieldDescription | undefined {
   const raw = field as unknown as Record<string, unknown>;
   const kind = FIELD_KINDS[field.type];
@@ -198,6 +219,7 @@ export function describeField(
       ? { startEmpty: false }
       : {}),
     ...limitsOf(field, raw),
+    ...fileLimitsOf(field, raw, uploads),
     ...providerData(raw),
   };
 }

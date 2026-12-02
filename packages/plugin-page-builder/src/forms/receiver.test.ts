@@ -1005,3 +1005,320 @@ describe("a form saved before this version", () => {
     ]);
   });
 });
+
+describe("a provider form with a file field, sent with no script", () => {
+  const picked = simpleForm({
+    props: { form: { provider: "acme", ref: "apply" } },
+  });
+  /** The largest file the form's one file field takes. */
+  const MAX_SIZE = 200 * 1024;
+  const description: FormDescription = {
+    ref: "apply",
+    title: "Apply",
+    fields: [
+      { name: "email", label: "Email", kind: "email", required: true },
+      {
+        name: "resume",
+        label: "Resume",
+        kind: "file",
+        accept: ".pdf",
+        maxSize: MAX_SIZE,
+      },
+    ],
+    submitText: "Send",
+    afterSending: { kind: "message", message: "Thanks." },
+    encoding: "multipart",
+  };
+  /** The hidden fields, as the block draws them in a multipart form's address. */
+  const NAMED = "?_form=page%3Ap1&_node=f1&_return=%2Fcareers";
+
+  /** A receiver with the provider answering `sent`, recording each post. */
+  function receiving(found: FormDescription = description) {
+    const setup = parts(picked);
+    const accept = vi.fn(
+      async (_ref: string, _post: FormPost): Promise<FormAcceptResult> => ({
+        kind: "sent",
+      })
+    );
+    const describe = vi.fn(async () => found);
+    setup.providers.set("acme", fakeProvider({ describe, accept }));
+    return { ...setup, accept, describe };
+  }
+
+  /** A multipart post's body: the hidden fields, `email`, and `extra`. */
+  function multipart(extra: (body: FormData) => void = () => {}): FormData {
+    const body = new FormData();
+    for (const [name, value] of Object.entries({
+      _form: "page:p1",
+      _node: "f1",
+      _return: "/careers",
+      _hp: "",
+      email: "a@b.co",
+    })) {
+      body.append(name, value);
+    }
+    extra(body);
+    return body;
+  }
+
+  /** A PDF of `size` bytes, as a browser sends a picked file. */
+  const pdf = (size: number, name = "resume.pdf"): File =>
+    new File([new Uint8Array(size)], name, { type: "application/pdf" });
+
+  /**
+   * The post a browser sends: its body as bytes, as they arrive over the
+   * network, so a capped read stops part way as it does there.
+   */
+  async function send(body: FormData, query = NAMED): Promise<Request> {
+    const encoded = new Response(body);
+    return new Request(`https://site.example/send${query}`, {
+      method: "POST",
+      headers: {
+        "sec-fetch-site": "same-origin",
+        "content-type": encoded.headers.get("content-type") ?? "",
+      },
+      body: await encoded.arrayBuffer(),
+    });
+  }
+
+  it("hands the provider the file with the answers, and comes back to say it was sent", async () => {
+    const { deps, accept } = receiving();
+    const file = pdf(1024);
+    const response = await receiveFormPost(
+      await send(multipart(body => body.append("resume", file))),
+      deps
+    );
+
+    expect(location(response)).toBe("/careers#form-f1-sent");
+    const [ref, sent] = accept.mock.calls[0] ?? [];
+    expect(ref).toBe("apply");
+    expect([...(sent?.answers ?? [])]).toEqual([["email", ["a@b.co"]]]);
+    const [resume] = sent?.files?.get("resume") ?? [];
+    expect(resume?.name).toBe("resume.pdf");
+    expect(resume?.size).toBe(1024);
+  });
+
+  it("reads a file larger than a post of answers, up to what the form's fields take", async () => {
+    const { deps, accept } = receiving();
+    // Twice the cap on a post of typed answers, under the field's own limit.
+    const response = await receiveFormPost(
+      await send(
+        multipart(body => body.append("resume", pdf(MOST_POST_BYTES * 2)))
+      ),
+      deps
+    );
+
+    expect(location(response)).toBe("/careers#form-f1-sent");
+    expect(accept.mock.calls[0]?.[1].files?.get("resume")?.[0]?.size).toBe(
+      MOST_POST_BYTES * 2
+    );
+  });
+
+  it("sends a post larger than the form's fields take back to it, refused, and reaches no provider", async () => {
+    const { deps, accept } = receiving();
+    const response = await receiveFormPost(
+      await send(
+        multipart(body =>
+          body.append("resume", pdf(MAX_SIZE + MOST_POST_BYTES + 1))
+        )
+      ),
+      deps
+    );
+
+    expect(location(response)).toBe("/careers#form-f1-invalid");
+    expect(accept).not.toHaveBeenCalled();
+  });
+
+  it("refuses a post whose length claims more than the form takes, reading none of it", async () => {
+    const { deps, accept } = receiving();
+    let pulled = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulled += 1;
+        controller.enqueue(new Uint8Array(1024));
+      },
+    });
+    const response = await receiveFormPost(
+      new Request(`https://site.example/send${NAMED}`, {
+        method: "POST",
+        headers: {
+          "sec-fetch-site": "same-origin",
+          "content-type": "multipart/form-data; boundary=x",
+          "content-length": String(MAX_SIZE + MOST_POST_BYTES + 1),
+        },
+        body,
+        duplex: "half",
+      } as RequestInit),
+      deps
+    );
+
+    expect(location(response)).toBe("/careers#form-f1-invalid");
+    expect(accept).not.toHaveBeenCalled();
+    // The stream may be primed once by the runtime; it is never read on.
+    expect(pulled).toBeLessThanOrEqual(1);
+  });
+
+  it("counts the send before it reads the post, and reads none past the limit", async () => {
+    const { deps, accept, describe, advance } = receiving();
+    for (let sent = 0; sent < FORM_SENDS_PER_MINUTE; sent += 1) {
+      await receiveFormPost(await send(multipart()), deps);
+    }
+    describe.mockClear();
+    const tooMany = await receiveFormPost(
+      await send(multipart(body => body.append("resume", pdf(1024)))),
+      deps
+    );
+
+    expect(location(tooMany)).toBe("/careers#form-f1-error");
+    expect(tooMany.headers.get("retry-after")).not.toBeNull();
+    // Neither the form nor the post was read for it.
+    expect(describe).not.toHaveBeenCalled();
+    expect(accept).toHaveBeenCalledTimes(FORM_SENDS_PER_MINUTE);
+    advance(60_000);
+    expect(location(await receiveFormPost(await send(multipart()), deps))).toBe(
+      "/careers#form-f1-sent"
+    );
+  });
+
+  it("caps the post at a post of answers where a file field states no size", async () => {
+    const { deps, accept } = receiving({
+      ...description,
+      fields: description.fields.map(field =>
+        field.kind === "file" ? { ...field, maxSize: undefined } : field
+      ),
+    });
+    const response = await receiveFormPost(
+      await send(
+        multipart(body => body.append("resume", pdf(MOST_POST_BYTES)))
+      ),
+      deps
+    );
+
+    expect(location(response)).toBe("/careers#form-f1-invalid");
+    expect(accept).not.toHaveBeenCalled();
+  });
+
+  it("counts each file a field takes toward the cap, and no more than it takes", async () => {
+    const several: FormDescription = {
+      ...description,
+      fields: description.fields.map(field =>
+        field.kind === "file" ? { ...field, maxFiles: 3 } : field
+      ),
+    };
+    const fits = receiving(several);
+    const three = await receiveFormPost(
+      await send(
+        multipart(body => {
+          for (let n = 0; n < 3; n += 1)
+            body.append("resume", pdf(MAX_SIZE - 1024));
+        })
+      ),
+      fits.deps
+    );
+    expect(location(three)).toBe("/careers#form-f1-sent");
+    expect(fits.accept.mock.calls[0]?.[1].files?.get("resume")).toHaveLength(3);
+
+    const over = receiving(several);
+    const five = await receiveFormPost(
+      await send(
+        multipart(body => {
+          for (let n = 0; n < 5; n += 1)
+            body.append("resume", pdf(MAX_SIZE - 1024));
+        })
+      ),
+      over.deps
+    );
+    expect(location(five)).toBe("/careers#form-f1-invalid");
+    expect(over.accept).not.toHaveBeenCalled();
+  });
+
+  it("passes on no file input left empty, and no file under a name the form does not have", async () => {
+    const { deps, accept } = receiving();
+    const response = await receiveFormPost(
+      await send(
+        multipart(body => {
+          // What a browser sends for a file input nobody picked a file in.
+          body.append(
+            "resume",
+            new File([], "", { type: "application/octet-stream" })
+          );
+          body.append("email", pdf(10, "sneaky.pdf"));
+          body.append("other", pdf(10, "other.pdf"));
+        })
+      ),
+      deps
+    );
+
+    expect(location(response)).toBe("/careers#form-f1-sent");
+    expect(accept.mock.calls[0]?.[1].files).toBeUndefined();
+  });
+
+  it("answers a filled spam trap as a success and hands the provider nothing", async () => {
+    const { deps, accept } = receiving();
+    const body = multipart(form => form.append("resume", pdf(1024)));
+    body.set("_hp", "filled");
+    const response = await receiveFormPost(await send(body), deps);
+
+    expect(location(response)).toBe("/careers#form-f1-sent");
+    expect(accept).not.toHaveBeenCalled();
+  });
+
+  it("still takes a small file from a page drawn before forms named themselves", async () => {
+    const { deps, accept } = receiving();
+    const response = await receiveFormPost(
+      await send(
+        multipart(body => body.append("resume", pdf(1024))),
+        ""
+      ),
+      deps
+    );
+
+    expect(location(response)).toBe("/careers#form-f1-sent");
+    expect(accept.mock.calls[0]?.[1].files?.get("resume")).toHaveLength(1);
+  });
+
+  it("refuses a post another site's page made the browser send, before anything", async () => {
+    const { deps, accept, describe } = receiving();
+    const response = await receiveFormPost(
+      new Request(`https://site.example/send${NAMED}`, {
+        method: "POST",
+        headers: { "sec-fetch-site": "cross-site" },
+        body: multipart(body => body.append("resume", pdf(1024))),
+      }),
+      deps
+    );
+
+    expect(response.status).toBe(403);
+    expect(describe).not.toHaveBeenCalled();
+    expect(accept).not.toHaveBeenCalled();
+  });
+
+  it("gives a simple form no file, whatever its address names", async () => {
+    const { deps, delivered } = parts();
+    const response = await receiveFormPost(
+      new Request(
+        "https://site.example/send?_form=page%3Ap1&_node=f1&_return=%2Fcontact",
+        {
+          method: "POST",
+          headers: { "sec-fetch-site": "same-origin" },
+          body: (() => {
+            const body = new FormData();
+            for (const [name, value] of Object.entries(ANSWERS)) {
+              body.append(name, value);
+            }
+            body.append("message", pdf(10, "note.pdf"));
+            return body;
+          })(),
+        }
+      ),
+      deps
+    );
+
+    expect(location(response)).toBe("/contact#form-f1-sent");
+    expect(delivered[0]?.answers.map(answer => answer.name)).toEqual([
+      "name",
+      "email",
+      "message",
+    ]);
+  });
+});
