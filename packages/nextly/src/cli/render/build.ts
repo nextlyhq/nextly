@@ -14,21 +14,47 @@
 import type { Command } from "commander";
 
 import { NextlyError } from "../../errors/nextly-error";
-import type { OperationDefinition } from "../../operations/definition";
+import type { Door, OperationDefinition } from "../../operations/definition";
 import { lazyAction } from "../lazy-action";
 
 import { addAliasCommands, type LeafOptions } from "./aliases";
 import { singularAliasOf } from "./names";
 
 /**
- * What a built command is made from: an operation's ID, words and summary, and the old names it
- * still answers to, where it has any (`aliases.ts`).
+ * What a built command is made from: an operation's ID, words, summary and
+ * doors, and the old names it still answers to, where it has any
+ * (`aliases.ts`).
  */
 export type BuiltOperation = Pick<
   OperationDefinition,
-  "id" | "command" | "summary"
+  "id" | "command" | "summary" | "doors"
 > &
   Partial<Pick<OperationDefinition, "aliases">>;
+
+/**
+ * The doors the CLI is: on the person's machine, in a deploy pipeline, and in
+ * front of a saved site with `--site`. An operation on none of them (one only
+ * chat apps reach) gets no command, since every run of it would be refused.
+ */
+const CLI_DOORS: ReadonlySet<Door> = new Set<Door>(["local", "deploy", "site"]);
+
+/** Whether the CLI reaches `operation` through any of its doors. */
+function onCliDoor(operation: Pick<BuiltOperation, "doors">): boolean {
+  return operation.doors.some(door => CLI_DOORS.has(door));
+}
+
+/** The operation each built command runs, by its command, old names and lasting forms included. */
+const builtOperations = new WeakMap<Command, BuiltOperation>();
+
+/**
+ * The operation `command` runs, where the list built it; undefined for a
+ * group or a command registered by hand. Read from what the builder recorded
+ * as it declared the command, so a walk over the program never has to work it
+ * out again from the words.
+ */
+export function builtOperationOf(command: Command): BuiltOperation | undefined {
+  return builtOperations.get(command);
+}
 
 /**
  * Runs `operation` for the command Commander parsed, which carries the
@@ -94,6 +120,7 @@ function declareLeaf<Op extends BuiltOperation>(
   loadRunner: () => Promise<OperationRunner<Op>>,
   options: LeafOptions = {}
 ): Command {
+  builtOperations.set(command, operation);
   return command.description(options.description ?? operation.summary).action(
     lazyAction(async () => {
       const run = await loadRunner();
@@ -127,7 +154,8 @@ export function addOperationCommands<Op extends BuiltOperation>(
   loadRunner: () => Promise<OperationRunner<Op>>
 ): void {
   const taken: string[] = [];
-  for (const operation of operations) {
+  const reachable = operations.filter(onCliDoor);
+  for (const operation of reachable) {
     const groups = operation.command.slice(0, -1);
     const verb = operation.command.at(-1);
     if (verb === undefined) continue;
@@ -146,7 +174,7 @@ export function addOperationCommands<Op extends BuiltOperation>(
   // command the list and the hand registrations made, and its problems join
   // the one refusal.
   taken.push(
-    ...addAliasCommands(program, operations, {
+    ...addAliasCommands(program, reachable, {
       childNamed,
       pathOf,
       groupForOldName: (parent, word) => groupUnder(parent, word, true),

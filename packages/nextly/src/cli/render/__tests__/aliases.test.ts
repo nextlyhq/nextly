@@ -34,6 +34,7 @@ function op(
     id: command.join("."),
     command,
     summary: `Run ${command.join(" ")}`,
+    doors: ["local"],
     aliases: aliases.map(
       (alias): OperationAlias => ({
         command: alias.command,

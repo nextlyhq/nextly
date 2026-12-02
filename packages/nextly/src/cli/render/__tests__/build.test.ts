@@ -20,6 +20,7 @@ import { NextlyError } from "../../../errors/nextly-error";
 import { createProgram } from "../../program";
 import {
   addOperationCommands,
+  builtOperationOf,
   type BuiltOperation,
   type OperationRunner,
 } from "../build";
@@ -30,6 +31,7 @@ function op(...command: string[]): BuiltOperation {
     id: command.join("."),
     command,
     summary: `Run ${command.join(" ")}`,
+    doors: ["local"],
   };
 }
 
@@ -74,6 +76,14 @@ function resolve(program: Command, words: readonly string[]) {
   let at: Command | undefined = program;
   for (const word of words) at = at && child(at, word);
   return at;
+}
+
+/** The command `words` reach from `program`; a path that reaches none fails the test. */
+function resolved(program: Command, words: readonly string[]): Command {
+  const command = resolve(program, words);
+  if (command === undefined)
+    throw new Error(`nothing answers to ${words.join(" ")}`);
+  return command;
 }
 
 /** Every path of words the program answers to: each name and each alias. */
@@ -164,6 +174,47 @@ describe("the groups", () => {
     await expect(
       program.parseAsync(["widgets", "lisst"], { from: "user" })
     ).rejects.toBeInstanceOf(CommanderError);
+  });
+});
+
+describe("the doors", () => {
+  it("give a command to an operation the CLI reaches by any of its doors", () => {
+    const { program } = built([
+      { ...op("migrations", "status"), doors: ["deploy"] },
+      { ...op("sites", "list"), doors: ["site"] },
+    ]);
+    expect(resolve(program, ["migrations", "status"])).toBeDefined();
+    expect(resolve(program, ["sites", "list"])).toBeDefined();
+  });
+
+  it("give none to an operation only chat apps reach, nor its lasting form", () => {
+    const chatOnly = { ...op("plugins", "add"), doors: ["chat"] as const };
+    const { program } = built([chatOnly, WIDGETS_LIST]);
+    expect(child(program, "plugins")).toBeUndefined();
+    expect(child(program, "add")).toBeUndefined();
+    expect(resolve(program, ["widgets", "list"])).toBeDefined();
+  });
+});
+
+describe("the operation a command runs", () => {
+  it("is recorded for a built command, and for none other", () => {
+    const program = bareProgram();
+    const byHand = program.command("events");
+    const old = {
+      ...WIDGETS_LIST,
+      aliases: [
+        {
+          command: ["widgets:list"],
+          addedIn: "0.0.2-alpha.90",
+          removableFrom: "0.1.0",
+        },
+      ],
+    };
+    built([old], program);
+    expect(builtOperationOf(resolved(program, ["widgets", "list"]))).toBe(old);
+    expect(builtOperationOf(resolved(program, ["widgets:list"]))).toBe(old);
+    expect(builtOperationOf(resolved(program, ["widgets"]))).toBeUndefined();
+    expect(builtOperationOf(byHand)).toBeUndefined();
   });
 });
 
