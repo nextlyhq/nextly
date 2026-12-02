@@ -17,7 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AdminBranding } from "@admin/types/branding";
 
-const { branding, who, routes } = vi.hoisted(() => ({
+const { branding, status, reads, who, routes } = vi.hoisted(() => ({
   branding: {
     plugins: [
       {
@@ -28,12 +28,17 @@ const { branding, who, routes } = vi.hoisted(() => ({
       },
     ],
   } as unknown as AdminBranding,
+  /** The workspace answer's state, as the branding provider reports it. */
+  status: { isUnavailable: false, retry: () => undefined },
+  /** How many times each list was asked for, to see which reads ran. */
+  reads: { singles: 0, fieldGroups: 0 },
   who: { isSuperAdmin: false },
   routes: {} as Record<string, unknown>,
 }));
 
 vi.mock("@admin/context/providers/BrandingProvider", () => ({
   useBranding: () => branding,
+  useBrandingStatus: () => status,
 }));
 vi.mock("@admin/hooks/useCurrentUserPermissions", () => ({
   useCurrentUserPermissions: () => who,
@@ -52,12 +57,18 @@ vi.mock("@admin/hooks/queries/useCollections", () => ({
   }),
 }));
 vi.mock("@admin/hooks/queries/useSingles", () => ({
-  useEverySingle: () => ({
-    data: [{ slug: "site_settings", label: "Site settings" }],
-  }),
+  useEverySingle: () => {
+    reads.singles += 1;
+    return { data: [{ slug: "site_settings", label: "Site settings" }] };
+  },
 }));
 vi.mock("@admin/hooks/useOutlineFieldGroups", () => ({
   useOutlineFieldGroups: () => ({
+    // Counted as it is asked for.
+    ...(() => {
+      reads.fieldGroups += 1;
+      return {};
+    })(),
     fieldGroups: new Map([
       ["seo", { slug: "seo", label: "SEO", fields: [], placedBy: 3 }],
       [
@@ -80,6 +91,9 @@ const PLUGINS = branding.plugins;
 afterEach(cleanup);
 beforeEach(() => {
   branding.plugins = PLUGINS;
+  status.isUnavailable = false;
+  reads.singles = 0;
+  reads.fieldGroups = 0;
   who.isSuperAdmin = false;
   for (const key of Object.keys(routes)) delete routes[key];
   // The user fields route as the table declares it: a Builder route, opened
@@ -90,18 +104,21 @@ beforeEach(() => {
   };
 });
 
+/** Every grant the panel asks about: the settings read and the users read. */
+const ALL_GRANTS = ["read-settings", "read-users"];
+
 function renderPanel({
   open = "",
   showBuilder = true,
-  canReadSettings = true,
-}: { open?: string; showBuilder?: boolean; canReadSettings?: boolean } = {}) {
+  grants = ALL_GRANTS,
+}: { open?: string; showBuilder?: boolean; grants?: string[] } = {}) {
   return render(
     <QueryClientProvider client={new QueryClient()}>
       <BuildersPanel
         isActive={(href, exact) =>
           exact ? href === open : open !== "" && open.startsWith(href ?? "\0")
         }
-        hasPermission={() => canReadSettings}
+        hasPermission={grant => grants.includes(grant)}
         showBuilder={showBuilder}
       />
     </QueryClientProvider>
@@ -314,7 +331,46 @@ describe("the panel's User fields", () => {
   });
 
   it("are not offered to someone who may not read them", () => {
-    renderPanel({ canReadSettings: false });
+    renderPanel({ grants: ["read-users"] });
+    expect(screen.queryByRole("region", { name: "User fields" })).toBeNull();
+  });
+});
+
+describe("the panel for a reader who may not read settings", () => {
+  // The Singles and field group lists ask the settings read grant: without it
+  // they are refused, so they are not asked for and their groups are not
+  // drawn, rather than drawn as a failure no retry can mend.
+  it("reads and lists only the collections", () => {
+    renderPanel({ grants: ["read-users"] });
+    expect(reads.singles).toBe(0);
+    expect(reads.fieldGroups).toBe(0);
+    expect(names("Collections")).toEqual(["Blog posts", "Authors"]);
+    expect(screen.queryByRole("region", { name: "Singles" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Field groups" })).toBeNull();
+    expect(screen.queryByText(/Couldn't load/)).toBeNull();
+  });
+});
+
+describe("the panel when the workspace answer is unavailable", () => {
+  // Which entities plugins provide comes with that answer: when it cannot be
+  // had, the panel says so and offers to ask again, rather than waiting.
+  it("says it could not load, with a retry, instead of loading for ever", () => {
+    branding.plugins = undefined as unknown as typeof PLUGINS;
+    status.isUnavailable = true;
+    renderPanel();
+    expect(screen.queryByText("Loading…")).toBeNull();
+    expect(screen.getByText(/Couldn't load/)).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: /try again|retry/i })
+    ).toBeTruthy();
+  });
+});
+
+describe("the panel's User fields for a reader who may not read users", () => {
+  // The user fields pages also ask the users read grant, so the panel offers
+  // them only to a reader who holds it.
+  it("are not offered", () => {
+    renderPanel({ grants: ["read-settings"] });
     expect(screen.queryByRole("region", { name: "User fields" })).toBeNull();
   });
 });

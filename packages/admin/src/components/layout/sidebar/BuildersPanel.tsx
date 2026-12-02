@@ -18,14 +18,20 @@ import { ChevronRight, Lock, Plus } from "@admin/components/icons";
 import { SectionErrorFallback } from "@admin/components/shared/error-fallbacks/SectionErrorFallback";
 import { Link } from "@admin/components/ui/link";
 import { ROUTES } from "@admin/constants/routes";
-import { useBranding } from "@admin/context/providers/BrandingProvider";
+import {
+  useBranding,
+  useBrandingStatus,
+} from "@admin/context/providers/BrandingProvider";
 import { useEveryNavCollection } from "@admin/hooks/queries/useCollections";
 import { fieldGroupKeys } from "@admin/hooks/queries/useFieldGroups";
 import { useEverySingle } from "@admin/hooks/queries/useSingles";
 import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
 import { useOutlineFieldGroups } from "@admin/hooks/useOutlineFieldGroups";
+import type { LoadedFieldGroup } from "@admin/lib/builder/outline/outline-model";
+import { READ_SETTINGS } from "@admin/lib/permissions/system-policy";
 import { cn } from "@admin/lib/utils";
 import { routeConfig } from "@admin/pages/registry";
+import type { ApiSingle } from "@admin/types/entities";
 
 import {
   buildersPanelGroups,
@@ -197,20 +203,110 @@ function EntityGroup({
   );
 }
 
-export function BuildersPanel({
+/**
+ * The grant the user fields pages ask besides their route's own: their guard
+ * (`UserFieldsGuard`) opens them only to a reader who may also read users.
+ */
+const USER_FIELDS_ALSO_REQUIRE = "read-users";
+
+/** One list as the panel reads it: what arrived, and how the read stands. */
+interface ListRead<Item> {
+  items: readonly Item[] | undefined;
+  pending: boolean;
+  failed: boolean;
+  retry: () => void;
+  /** False for a list the reader may not read, which is not asked for. */
+  read: boolean;
+}
+
+/** A list the reader may not read: asked for nothing, and drawn nowhere. */
+const NOT_READ: ListRead<never> = {
+  items: [],
+  pending: false,
+  failed: false,
+  retry: () => undefined,
+  read: false,
+};
+
+function ReadSingles({
+  children,
+}: {
+  children: (read: ListRead<ApiSingle>) => JSX.Element;
+}): JSX.Element {
+  const query = useEverySingle();
+  return children({
+    items: query.data,
+    pending: query.isPending,
+    failed: query.isError,
+    retry: () => void query.refetch(),
+    read: true,
+  });
+}
+
+function ReadFieldGroups({
+  children,
+}: {
+  children: (read: ListRead<LoadedFieldGroup>) => JSX.Element;
+}): JSX.Element {
+  const { fieldGroups, load } = useOutlineFieldGroups();
+  const queryClient = useQueryClient();
+  const items = useMemo(() => [...fieldGroups.values()], [fieldGroups]);
+  return children({
+    items,
+    pending: load === "loading",
+    failed: load === "failed",
+    retry: () =>
+      void queryClient.invalidateQueries({ queryKey: fieldGroupKeys.lists() }),
+    read: true,
+  });
+}
+
+/**
+ * The Singles and field group lists ask the settings read grant, so a reader
+ * without it is not asked for them, and their groups are not drawn: refused,
+ * they would only show a failure no retry could mend.
+ */
+export function BuildersPanel(props: BuildersPanelProps): JSX.Element {
+  if (!props.hasPermission(READ_SETTINGS)) {
+    return (
+      <BuildersPanelView {...props} singles={NOT_READ} fieldGroups={NOT_READ} />
+    );
+  }
+  return (
+    <ReadSingles>
+      {singles => (
+        <ReadFieldGroups>
+          {fieldGroups => (
+            <BuildersPanelView
+              {...props}
+              singles={singles}
+              fieldGroups={fieldGroups}
+            />
+          )}
+        </ReadFieldGroups>
+      )}
+    </ReadSingles>
+  );
+}
+
+function BuildersPanelView({
   isActive,
   hasPermission,
   showBuilder,
-}: BuildersPanelProps): JSX.Element {
+  singles: singlesRead,
+  fieldGroups: fieldGroupsRead,
+}: BuildersPanelProps & {
+  singles: ListRead<ApiSingle>;
+  fieldGroups: ListRead<LoadedFieldGroup>;
+}): JSX.Element {
   const [search, setSearch] = useState("");
   const plugins = useBranding()?.plugins;
+  const brandingStatus = useBrandingStatus();
   const { isSuperAdmin } = useCurrentUserPermissions();
-  const queryClient = useQueryClient();
   const collectionsRead = useEveryNavCollection();
-  const singlesRead = useEverySingle();
   const collections = collectionsRead.data;
-  const singles = singlesRead.data;
-  const { fieldGroups, load: fieldGroupsLoad } = useOutlineFieldGroups();
+  const singles = singlesRead.items;
+  const fieldGroups = fieldGroupsRead.items;
 
   const groups = useMemo(
     () =>
@@ -221,11 +317,24 @@ export function BuildersPanel({
           label: collection.label,
         })),
         singles: singles ?? [],
-        fieldGroups: [...fieldGroups.values()],
+        fieldGroups: fieldGroups ?? [],
         plugins: plugins ?? [],
         search,
-      }),
-    [collections, singles, fieldGroups, plugins, search]
+      }).filter(
+        // A kind the reader may not read is not listed at all.
+        group =>
+          (group.kind !== "singles" || singlesRead.read) &&
+          (group.kind !== "fieldGroups" || fieldGroupsRead.read)
+      ),
+    [
+      collections,
+      singles,
+      fieldGroups,
+      plugins,
+      search,
+      singlesRead.read,
+      fieldGroupsRead.read,
+    ]
   );
 
   const needle = search.trim().toLowerCase();
@@ -241,6 +350,7 @@ export function BuildersPanel({
     userFieldsRoute !== undefined &&
     (userFieldsRoute.requiresBuilder !== true || showBuilder) &&
     (Array.isArray(grants) ? grants : [grants]).every(hasPermission) &&
+    hasPermission(USER_FIELDS_ALSO_REQUIRE) &&
     (!finding || "user fields".includes(needle));
   // Drawn only once a page answers at the address, so no release links to
   // nothing; named by the find box too.
@@ -252,21 +362,24 @@ export function BuildersPanel({
   // Which entity a plugin provides is known from the plugins' metadata, so
   // nothing is listed until it has arrived: before then a plugin's entities
   // would be drawn as the site's own.
+  // When that answer cannot be had, the panel says so rather than waiting.
+  const pluginsUnavailable =
+    plugins === undefined && brandingStatus.isUnavailable;
   const loading =
-    plugins === undefined ||
+    (plugins === undefined && !pluginsUnavailable) ||
     collectionsRead.isPending ||
-    singlesRead.isPending ||
-    fieldGroupsLoad === "loading";
+    singlesRead.pending ||
+    fieldGroupsRead.pending;
   const failed =
+    pluginsUnavailable ||
     collectionsRead.isError ||
-    singlesRead.isError ||
-    fieldGroupsLoad === "failed";
+    singlesRead.failed ||
+    fieldGroupsRead.failed;
   const retry = () => {
+    if (pluginsUnavailable) brandingStatus.retry();
     if (collectionsRead.isError) void collectionsRead.refetch();
-    if (singlesRead.isError) void singlesRead.refetch();
-    if (fieldGroupsLoad === "failed") {
-      void queryClient.invalidateQueries({ queryKey: fieldGroupKeys.lists() });
-    }
+    if (singlesRead.failed) singlesRead.retry();
+    if (fieldGroupsRead.failed) fieldGroupsRead.retry();
   };
   const nothingFound =
     finding &&
