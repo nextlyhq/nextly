@@ -6,6 +6,7 @@
  * panel's writes and the pages collection's name.
  */
 import { NextlyError, type PluginRoute } from "@nextlyhq/plugin-sdk";
+import { isRetryableConflict } from "@nextlyhq/plugin-sdk/schema";
 
 import { version as PLUGIN_VERSION } from "../../package.json";
 import {
@@ -693,6 +694,9 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
     // The pages the root moved between, told to the site's address record
     // as their saves would tell it, on the choice's own transaction.
     recheck: recheckPages,
+    // A choice the database ended as a deadlock with a save of the same
+    // page runs again (`chooseHomePage`).
+    retryable: error => isRetryableConflict(ctx.dialect, error),
   };
   // The page chosen as the homepage is served at the site's root, so core
   // answers the root as its public address: its canonical link, what its

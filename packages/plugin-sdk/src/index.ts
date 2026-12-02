@@ -706,6 +706,20 @@ export { publicAddressProblem } from "nextly";
 export type { PublicAddressKind } from "nextly";
 
 /**
+ * Run work with the entry each home root serves (`ctx.publicAddresses.siteRoot`)
+ * read once per collection and language, as last committed, however many
+ * entries' addresses it asks: for a reader of many entries outside a
+ * transaction, such as a sitemap. A read on a transaction is never answered
+ * from it.
+ *
+ * Intended to become stable: experimental until the SEO plugin's sitemap
+ * ships on it, then changed only with a major version.
+ *
+ * @experimental
+ */
+export { withSiteRootsRead } from "nextly";
+
+/**
  * The paths every robots.txt of a Nextly site keeps crawlers out of: the
  * admin and the API, on a path boundary. A plugin that serves robots.txt
  * reads them here, as `nextlyRobots` does in core, so a correction reaches

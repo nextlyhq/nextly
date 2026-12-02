@@ -64,6 +64,13 @@ export interface HomePageDeps {
    * sitemap and its canonical link follow the choice.
    */
   readonly recheck?: (tx: Tx, ids: readonly string[]) => Promise<boolean>;
+  /**
+   * Whether a choice's transaction ended on a conflict a new attempt can get
+   * past (a deadlock, a serialization failure): see {@link chooseHomePage}.
+   */
+  readonly retryable?: (error: unknown) => boolean;
+  /** Wait `ms` between attempts; a timer unless a test stands in for it. */
+  readonly pause?: (ms: number) => Promise<void>;
 }
 
 /** The site's root in each of `locales`. */
@@ -104,6 +111,44 @@ export interface HomePageChange {
  * does.
  */
 async function chooseHomePage(
+  deps: HomePageDeps,
+  id: string | null
+): Promise<HomePageChange> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await chooseOnce(deps, id);
+    } catch (error) {
+      if (attempt >= CHOICE_ATTEMPTS || deps.retryable?.(error) !== true) {
+        throw error;
+      }
+      await (deps.pause ?? sleep)(retryDelay(attempt));
+    }
+  }
+}
+
+/**
+ * How many times a choice is attempted. It holds the root's claims and then
+ * tells the site's address record, which a save of the same page locks in
+ * the other order (the record at core's address check, then the claims), so
+ * a save of the homepage at the same moment can end one of the two as a
+ * deadlock. The database picks which; where it picks the choice, the choice
+ * runs again, as a new transaction that reads what the save committed. A
+ * save it picks answers its own "save it again".
+ */
+const CHOICE_ATTEMPTS = 3;
+
+/** The wait before attempt `attempt + 1`: growing, with jitter. */
+function retryDelay(attempt: number): number {
+  return attempt * 25 + Math.floor(Math.random() * 25);
+}
+
+/** A timer of `ms`. */
+function sleep(ms: number): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+/** One attempt of {@link chooseHomePage}, in one transaction. */
+async function chooseOnce(
   deps: HomePageDeps,
   id: string | null
 ): Promise<HomePageChange> {

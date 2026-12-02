@@ -40,6 +40,10 @@ import {
   recordedRows,
 } from "../address-record/__tests__/record-tables";
 import { seoPlugin } from "../plugin";
+
+import { checkedInTurn } from "../problems/check";
+
+import { statementsOf } from "./count-statements";
 import { REDIRECTS_SLUG } from "../redirects/collection";
 
 const SITE = "https://acme.example";
@@ -439,6 +443,32 @@ describe.each(getConfiguredTestDialects())(
       expect(locs).toEqual(
         expect.arrayContaining([`${SITE}/home`, `${SITE}/about`])
       );
+    });
+
+    it("reads the homepage's root as many times for six pages as for two", async () => {
+      const t = await boot(dialect);
+      const saved = [
+        await page(t, "Home", "home", "published"),
+        await page(t, "About", "about", "published"),
+      ];
+      await homePageOf(t).choose(saved[0] ?? null);
+      // Each save's own check, which runs after it, done before a count.
+      const checked = () =>
+        Promise.all(saved.map(id => checkedInTurn("pages", id)));
+      /** The statements reading the page builder's address store, in one read of the sitemap. */
+      const rootReads = async () => {
+        await checked();
+        return (await statementsOf(dialect, () => listed())).filter(sql =>
+          /nx_pb_address_claims/i.test(sql)
+        ).length;
+      };
+      const two = await rootReads();
+      for (const slug of ["services", "team", "contact", "faq"]) {
+        saved.push(await page(t, slug, slug, "published"));
+      }
+      const six = await rootReads();
+      expect(await listed()).toHaveLength(6);
+      expect(six).toBe(two);
     });
 
     it("leaves no redirect from a language's home root when the homepage is cleared", async () => {

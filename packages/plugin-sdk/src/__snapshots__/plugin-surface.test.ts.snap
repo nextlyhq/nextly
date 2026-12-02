@@ -556,6 +556,7 @@ exports[`plugin-sdk public export surface > \`./schema\` surface is unchanged 1`
   "TableDefinition (type)",
   "col (value)",
   "defineTable (value)",
+  "isRetryableConflict (value)",
   "isUniqueViolation (value)",
   "migrationChecksum (value)",
 ]
@@ -1096,5 +1097,6 @@ exports[`plugin-sdk public export surface > \`.\` (index) surface is unchanged 1
   "upload (value)",
   "validateFieldValues (value)",
   "widgetChartColour (value)",
+  "withSiteRootsRead (value)",
 ]
 `;

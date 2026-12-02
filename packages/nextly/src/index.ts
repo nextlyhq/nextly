@@ -846,6 +846,10 @@ export {
   declaredPublicAddressProblem as publicAddressProblem,
   type PublicAddressKind,
 } from "./domains/public-addresses/public-address-template";
+// The entry served at each home root read once for a scope of many reads, as
+// a sitemap makes.
+// @experimental
+export { withSiteRootsRead } from "./domains/public-addresses/site-root";
 
 // How each language's address is formed, by prefix or by domain, as the site
 // declares it: the address a path kept in one language is opened at.

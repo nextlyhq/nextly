@@ -20,6 +20,7 @@
 import {
   publicAddressOf,
   publicAddressesOf,
+  withSiteRootsRead,
   type AddressHolder,
   type PageMetadataImage,
   type PublicAddress,
@@ -684,33 +685,39 @@ async function listIn(
   // When each page's content last changed in this language: one read for
   // the batch.
   const dates = await contentDatesOf(ctx, candidates, language);
-  await withAddressHolders(ctx, language, paths, async () => {
-    for (const [at, candidate] of candidates.entries()) {
-      const own = owns[at];
-      const outcome =
-        own === undefined
-          ? null
-          : await listed(
-              ctx,
-              candidate,
-              own,
-              language,
-              options,
-              dates.get(holderKeyOf(candidate.holder))
-            );
-      if (outcome === null) continue;
-      const { holder, path } = "lost" in outcome ? outcome.lost : outcome.page;
-      const key = holderKeyOf(holder);
-      const holds = held.get(key)?.get(language)?.has(path) === true;
-      if ("page" in outcome && holds) {
-        const versions = standing.get(key) ?? [];
-        versions.push(outcome.page);
-        standing.set(key, versions);
-      } else {
-        found.problems.push(await problemOf(ctx, holder, path, language));
+  // Each page's head is read through the resolver, which asks its address
+  // one page at a time: the entry served at the home root is read once for
+  // them all.
+  await withAddressHolders(ctx, language, paths, () =>
+    withSiteRootsRead(async () => {
+      for (const [at, candidate] of candidates.entries()) {
+        const own = owns[at];
+        const outcome =
+          own === undefined
+            ? null
+            : await listed(
+                ctx,
+                candidate,
+                own,
+                language,
+                options,
+                dates.get(holderKeyOf(candidate.holder))
+              );
+        if (outcome === null) continue;
+        const { holder, path } =
+          "lost" in outcome ? outcome.lost : outcome.page;
+        const key = holderKeyOf(holder);
+        const holds = held.get(key)?.get(language)?.has(path) === true;
+        if ("page" in outcome && holds) {
+          const versions = standing.get(key) ?? [];
+          versions.push(outcome.page);
+          standing.set(key, versions);
+        } else {
+          found.problems.push(await problemOf(ctx, holder, path, language));
+        }
       }
-    }
-  });
+    })
+  );
 }
 
 /**

@@ -13,6 +13,8 @@
  * @module domains/public-addresses/site-root
  * @experimental
  */
+import { AsyncLocalStorage } from "node:async_hooks";
+
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
 import { container } from "../../di";
@@ -151,7 +153,34 @@ export async function siteRootIn(
     return null;
   }
   const language = locale ?? defaultAddressLanguageOf(appLocalization());
-  return current.runner(language, tx);
+  // Inside a transaction, read on it every time: a save sees its own writes.
+  const known = tx === undefined ? rootsKnown.getStore() : undefined;
+  if (known === undefined) return current.runner(language, tx);
+  const key = `${collection}\u0000${language}`;
+  let answer = known.get(key);
+  if (answer === undefined) {
+    answer = current.runner(language, undefined);
+    known.set(key, answer);
+    // A failed read is not kept: the next asks again.
+    answer.catch(() => known.delete(key));
+  }
+  return answer;
+}
+
+/** The committed roots read while a `withSiteRootsRead` scope runs. */
+const rootsKnown = new AsyncLocalStorage<Map<string, Promise<string | null>>>();
+
+/**
+ * @experimental Run `work` with the entry served at each home root read once
+ * per collection and language, as last committed, however many entries it
+ * asks the address of: for a reader of many entries' addresses outside a
+ * transaction, such as a sitemap, which would otherwise read the root once
+ * an entry. A read on a transaction is never answered from the scope.
+ */
+export function withSiteRootsRead<T>(work: () => Promise<T>): Promise<T> {
+  // A scope inside a scope shares the outer's reads.
+  if (rootsKnown.getStore() !== undefined) return work();
+  return rootsKnown.run(new Map(), work);
 }
 
 /** Whether a plugin answers the home root for `collection`. */
