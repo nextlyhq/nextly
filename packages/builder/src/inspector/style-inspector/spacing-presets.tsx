@@ -16,12 +16,18 @@ import * as React from "react";
 import type { useCanvasTokenMode } from "../../canvas/prefers-dark";
 import { variableGroupOf } from "../../panels/design/tokens-studio";
 import {
+  spacingFieldLeaf,
   variableLabel,
   variablesFor,
   type SiteVariable,
 } from "../../styles/style-colour";
 import type { StyleControl } from "../../styles/style-controls";
-import { lengthInPx, variableValueText } from "../../styles/style-variables";
+import {
+  lengthInPx,
+  suitsField,
+  variableValueText,
+  variableValueTitle,
+} from "../../styles/style-variables";
 
 import { storedText } from "./style-text-field";
 
@@ -45,8 +51,12 @@ export function identityOfKey(key: string): string | undefined {
 const ZERO = /^[+-]?0*(?:\.0*)?(?:[a-z%]+)?$/i;
 
 /**
- * The site's spacing variables, smallest first, the order a scale is read
- * in. One with no single size (fluid, or through a function) goes last.
+ * The site's spacing variables: those suited to what the field is for first
+ * (a padding's presets on a padding), then the rest of the spacing. Each part
+ * keeps the order an author put them in in Design, and smallest first, the
+ * order a scale is read in, for any the site's order doesn't name (all of
+ * them, on a site where no one ordered the spacing). One with no single size
+ * (fluid, or through a function) goes last among those.
  */
 export function spacingPresets(
   control: StyleControl,
@@ -55,12 +65,27 @@ export function spacingPresets(
 ): readonly SiteVariable[] {
   const size = (variable: SiteVariable): number =>
     lengthInPx(variable.value) ?? Number.POSITIVE_INFINITY;
-  return variablesFor(control.leaf, tokens, mode)
-    .filter(
-      variable =>
-        variable.kind === "dimension" && variableGroupOf(variable) === "spacing"
-    )
+  // As Design lists them: `variablesFor` keeps the site's stored order. Read
+  // as a spacing field, so a Spacer's height, which writes a height, keeps
+  // the spacing values.
+  const listed = variablesFor(
+    spacingFieldLeaf(control.leaf),
+    tokens,
+    mode
+  ).filter(
+    variable =>
+      variable.kind === "dimension" && variableGroupOf(variable) === "spacing"
+  );
+  const named = new Set(tokens?.order ?? []);
+  const ordered = listed.filter(variable => named.has(variable.identity));
+  const rest = listed
+    .filter(variable => !named.has(variable.identity))
     .sort((a, b) => size(a) - size(b));
+  // Those suited to the field first; a stable sort keeps each part's order.
+  const css = control.leaf.cssProperty;
+  const part = (variable: SiteVariable): number =>
+    suitsField(variable, css) ? 0 : 1;
+  return [...ordered, ...rest].sort((a, b) => part(a) - part(b));
 }
 
 /**
@@ -113,3 +138,22 @@ export function presetLabels(
   }
   return labels;
 }
+
+/**
+ * What a preset's tooltip says of a value its chip says in brief: a fluid
+ * one in full ("48 px on small screens, growing to 80 px on large ones").
+ * None for a value the chip says whole.
+ */
+export function presetSummaries(
+  presets: readonly SiteVariable[]
+): Readonly<Record<string, string>> {
+  const summaries: Record<string, string> = {};
+  for (const preset of presets) {
+    const full = variableValueTitle(preset);
+    if (full !== variableValueText(preset)) {
+      summaries[presetKey(preset.identity)] = full;
+    }
+  }
+  return summaries;
+}
+

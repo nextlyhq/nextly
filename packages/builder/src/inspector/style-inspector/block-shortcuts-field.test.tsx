@@ -53,7 +53,12 @@ function mount(
   type: string,
   styles?: BlockNode["styles"],
   target?: React.ComponentProps<typeof StyleInspectorPanel>["target"],
-  entries?: readonly unknown[]
+  entries?: readonly unknown[],
+  // A component's top block goes wherever the component is placed, so its
+  // parent is not known; a page's sits in the page.
+  kind: "page" | "component" = "page",
+  // The device edited, under Desktop where it is a smaller one.
+  breakpoint?: string
 ) {
   const block = (name: string, extra: Record<string, unknown>) => ({
     name,
@@ -83,7 +88,7 @@ function mount(
   );
   const document = {
     formatVersion: 1,
-    kind: "page",
+    kind,
     nodes: [
       {
         id: "n",
@@ -91,6 +96,10 @@ function mount(
         version: 1,
         props: {},
         ...(styles === undefined ? {} : { styles }),
+        // The styles a block target wears are the classes the block applies.
+        ...(target?.kind === "block" && (target.worn?.length ?? 0) > 0
+          ? { classes: target.worn?.map(style => style.id) }
+          : {}),
       },
     ],
   } as unknown as BlockDocument;
@@ -116,6 +125,16 @@ function mount(
       {...(entries === undefined
         ? {}
         : { cascade: { entries, nodes: document.nodes } as never })}
+      {...(breakpoint === undefined
+        ? {}
+        : {
+            breakpoint: breakpoint as never,
+            breakpoints: {
+              viewport: [{ id: breakpoint, label: "Tablet", maxWidth: 1024 }],
+              container: [],
+            } as never,
+            liveBreakpoints: [BASE_BREAKPOINT, breakpoint] as never,
+          })}
     />
   );
   return editor;
@@ -133,76 +152,152 @@ function open(section: string): void {
     fireEvent.click(heading);
 }
 
-describe("a Section's Height", () => {
-  it("is the Height row, Fit content or Full screen, while no min height draws the field", () => {
-    const editor = mount("core/section");
-    open("Size");
-    expect(screen.getByRole("radiogroup", { name: "Height" })).toBeDefined();
-    expect(
-      screen
-        .getByRole("radio", { name: "Fit content" })
-        .getAttribute("aria-checked")
-    ).toBe("true");
-    fireEvent.click(screen.getByRole("radio", { name: "Full screen" }));
-    expect(JSON.stringify(editor.apply.mock.calls[0]?.[0])).toContain(
-      '"minHeight":"100svh"'
-    );
-  });
+describe("a Section's Min height, with Full screen", () => {
+  const fullScreen = () => screen.getByRole("button", { name: "Full screen" });
+  /**
+   * The min height the one write the panel made leaves stored at the edited
+   * device, through the real store: `undefined` where it is cleared.
+   */
+  const minHeightWritten = (
+    editor: EditorState & { apply: ReturnType<typeof vi.fn> },
+    device: string = BASE_BREAKPOINT
+  ) => {
+    expect(editor.apply).toHaveBeenCalledTimes(1);
+    const after = applyOp(editor.document, editor.apply.mock.calls[0]?.[0])
+      .document.nodes[0] as BlockNode;
+    const styles = after.styles as
+      | Record<string, Record<string, Record<string, unknown>>>
+      | undefined;
+    return styles?.base?.[device]?.minHeight;
+  };
 
-  it("stands over the Min height field once it is drawn, one label on screen", () => {
-    mount("core/section", {
-      base: { [BASE_BREAKPOINT]: { minHeight: "100svh" } },
-    });
+  it("is one Min height, its Full screen over the field, and no Height shortcut", () => {
+    mount("core/section");
     open("Size");
-    expect(
-      screen
-        .getByRole("radio", { name: "Full screen" })
-        .getAttribute("aria-checked")
-    ).toBe("true");
-    expect(screen.getByRole("radiogroup", { name: "Height" })).toBeDefined();
-    // The field's label is the one on screen; no second "Height" row.
+    expect(screen.queryByRole("radiogroup", { name: "Height" })).toBeNull();
+    expect(screen.queryByText("Fit content")).toBeNull();
     expect(screen.getAllByText("Min height")).toHaveLength(1);
+    expect(fullScreen().getAttribute("aria-pressed")).toBe("false");
     const presets = document.querySelector('[data-control="section-height"]');
     const field = document.querySelector('[data-property="minHeight"]');
     expect(presets?.nextElementSibling).toBe(field);
   });
-});
 
-describe("a Section's Height, chosen from the keyboard", () => {
-  it("keeps focus on the chosen choice as the field it stands over comes and goes", () => {
-    // A live editor: each write redraws the panel, so Full screen draws the
-    // Min height field and the presets move over it, and Fit content moves
-    // them back.
+  it("writes nothing on an untouched Section", () => {
     const editor = mount("core/section");
-    let document = editor.document;
-    const view = (): React.JSX.Element => (
-      <StyleInspectorPanel editor={{ ...editor, document }} />
-    );
-    editor.apply.mockImplementation(op => {
-      document = applyOp(document, op).document;
-      rerender();
-      return document;
-    });
-    cleanup();
-    const rendered = render(view());
-    function rerender(): void {
-      rendered.rerender(view());
-    }
     open("Size");
-    const fitContent = screen.getByRole("radio", { name: "Fit content" });
-    fitContent.focus();
-    fireEvent.keyDown(fitContent, { key: "ArrowRight" });
-    expect(screen.getByRole("radiogroup", { name: "Height" })).toBeDefined();
-    expect(globalThis.document.activeElement).toBe(
-      screen.getByRole("radio", { name: "Full screen" })
-    );
-    fireEvent.keyDown(globalThis.document.activeElement as Element, {
-      key: "ArrowLeft",
+    expect(editor.apply).not.toHaveBeenCalled();
+  });
+
+  it("writes the 100svh the old Full screen wrote", () => {
+    const editor = mount("core/section");
+    open("Size");
+    fireEvent.click(fullScreen());
+    expect(minHeightWritten(editor)).toBe("100svh");
+  });
+
+  it("turned off on a plain Section, clears its min height as Fit content did", () => {
+    const editor = mount("core/section", {
+      base: { [BASE_BREAKPOINT]: { minHeight: "100svh" } },
     });
-    expect(screen.getByRole("radiogroup", { name: "Height" })).toBeDefined();
-    expect(globalThis.document.activeElement).toBe(
-      screen.getByRole("radio", { name: "Fit content" })
+    open("Size");
+    expect(fullScreen().getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(fullScreen());
+    expect(minHeightWritten(editor)).toBeUndefined();
+  });
+
+  describe("on a Hero", () => {
+    // The Hero block style, worn by the Section, sets its min height.
+    const target = {
+      kind: "block" as const,
+      worn: [{ id: "look-hero", slug: "hero", name: "Hero" } as never],
+    };
+    const fromHero = {
+      origin: {
+        kind: "class",
+        id: "look-hero",
+        slug: "hero",
+        blockType: "core/section",
+      },
+      property: "min-height",
+      value: "60vh",
+      state: "base",
+      breakpoint: BASE_BREAKPOINT,
+    };
+    const own = {
+      origin: { kind: "node", id: "n" },
+      property: "min-height",
+      value: "100svh",
+      state: "base",
+      breakpoint: BASE_BREAKPOINT,
+    };
+
+    it("shows the Hero's 60 vh in Min height, from Hero style", () => {
+      mountWorn(undefined, [fromHero]);
+      open("Size");
+      const field = document.querySelector('[data-property="minHeight"]')!;
+      const input = field.querySelector<HTMLInputElement>("input")!;
+      // Greyed, as a value reaching it: the field's own is empty.
+      expect(input.value).toBe("");
+      expect(input.placeholder).toBe("60");
+      expect(field.textContent).toContain("vh");
+      // "60 vh · Hero style": the tag names the block style the value
+      // comes from.
+      const tag = field.querySelector("[data-source-tag]");
+      expect(tag?.textContent).toBe("Hero style");
+      expect(tag?.getAttribute("aria-label")).toBe(
+        "Comes from Hero block style"
+      );
+      expect(fullScreen().getAttribute("aria-pressed")).toBe("false");
+    });
+
+    it("turned on and off again, gives the Hero its 60 vh back", () => {
+      const on = mountWorn(undefined, [fromHero]);
+      open("Size");
+      fireEvent.click(fullScreen());
+      expect(minHeightWritten(on)).toBe("100svh");
+      cleanup();
+      clearBlocks();
+      const off = mountWorn(
+        { base: { [BASE_BREAKPOINT]: { minHeight: "100svh" } } },
+        [fromHero, own]
+      );
+      open("Size");
+      expect(fullScreen().getAttribute("aria-pressed")).toBe("true");
+      fireEvent.click(fullScreen());
+      // Cleared, not `auto`: the Hero's own min height shows again.
+      expect(minHeightWritten(off)).toBeUndefined();
+    });
+
+    function mountWorn(
+      styles: BlockNode["styles"] | undefined,
+      entries: readonly unknown[]
+    ) {
+      return mount("core/section", styles, target, entries);
+    }
+  });
+
+  it("turned off where Full screen reaches from a wider device, writes auto over it", () => {
+    const editor = mount(
+      "core/section",
+      { base: { [BASE_BREAKPOINT]: { minHeight: "100svh" } } },
+      undefined,
+      [
+        {
+          origin: { kind: "node", id: "n" },
+          property: "min-height",
+          value: "100svh",
+          state: "base",
+          breakpoint: BASE_BREAKPOINT,
+        },
+      ],
+      "page",
+      "md"
     );
+    open("Size");
+    expect(fullScreen().getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(fullScreen());
+    expect(minHeightWritten(editor, "md")).toBe("auto");
   });
 });
 
@@ -227,10 +322,100 @@ describe("a Button's Size and Full width", () => {
     expect(screen.getByText(/^Custom:/)).toBeDefined();
   });
 
-  it("writes a width of 100% for Full width", () => {
+  it("reads Custom once its padding is changed another way, with what it holds in the tooltip", async () => {
+    // The padding changed by hand in Spacing: Size is none of its choices
+    // and says so, and hovering it shows the padding and text size it holds.
+    mount("core/button", {
+      base: {
+        [BASE_BREAKPOINT]: {
+          padding: {
+            blockStart: "10px",
+            blockEnd: "10px",
+            inlineStart: "30px",
+            inlineEnd: "30px",
+          },
+        },
+      },
+    });
+    open("Size");
+    const custom = screen.getByRole("radio", { name: "Custom" });
+    expect(custom.getAttribute("aria-checked")).toBe("true");
+    fireEvent.pointerMove(custom);
+    const tip = await screen.findByRole("tooltip", {}, { timeout: 2000 });
+    expect(tip.textContent).toContain("padding-block-start: 10px");
+    expect(tip.textContent).toContain("padding-inline-end: 30px");
+  });
+
+  it("draws its choices in a row that moves them under the label when they don't fit", () => {
+    // Custom makes four choices, too wide beside the label in a narrow
+    // panel; the row's rule moves them under it rather than cutting the
+    // label to a few letters (styles/panel-room-styles.test.ts).
+    mount("core/button", { base: { [BASE_BREAKPOINT]: { fontSize: "2rem" } } });
+    open("Size");
+    const row = screen
+      .getByRole("radio", { name: "Custom" })
+      .closest(".nx-inspector__field");
+    expect(row?.classList.contains("nx-inspector__field--choices")).toBe(true);
+  });
+
+  it("draws no Custom choice while a size is chosen", () => {
+    mount("core/button");
+    open("Size");
+    expect(
+      screen.getByRole("radio", { name: "Medium" }).getAttribute("aria-checked")
+    ).toBe("true");
+    expect(screen.queryByRole("radio", { name: "Custom" })).toBeNull();
+  });
+
+  it("writes nothing when Custom itself is pressed", () => {
+    const editor = mount("core/button", {
+      base: { [BASE_BREAKPOINT]: { fontSize: "2rem" } },
+    });
+    open("Size");
+    fireEvent.click(screen.getByRole("radio", { name: "Custom" }));
+    expect(editor.apply).not.toHaveBeenCalled();
+  });
+
+  it("is Width's Fill in a known parent: on, it writes what Fill writes there", () => {
+    // An inline-block Button in the page's flow: Fill gives it the line's
+    // width, as Inside its parent's Fill writes it.
+    const editor = mount("core/button", {
+      base: { [BASE_BREAKPOINT]: { display: "inline-block" } },
+    });
+    open("Size");
+    const fullWidth = screen.getByRole("switch", { name: "Full width" });
+    expect(fullWidth.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(fullWidth);
+    expect(JSON.stringify(editor.apply.mock.calls[0]?.[0])).toContain(
+      '"width":"100%"'
+    );
+  });
+
+  it("reads a block-level Button that fills its line as Full width, and turns it off to Fit", () => {
+    // Fill for a block-level box in flow is its automatic width, which
+    // writes no width; off is Fit's own width.
     const editor = mount("core/button");
     open("Size");
-    fireEvent.click(screen.getByRole("switch", { name: "Full width" }));
+    const fullWidth = screen.getByRole("switch", { name: "Full width" });
+    expect(fullWidth.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(fullWidth);
+    expect(JSON.stringify(editor.apply.mock.calls[0]?.[0])).toContain(
+      '"width":"fit-content"'
+    );
+  });
+
+  it("writes a width of 100% for Full width where the parent is not known", () => {
+    const editor = mount(
+      "core/button",
+      undefined,
+      undefined,
+      undefined,
+      "component"
+    );
+    open("Size");
+    const fullWidth = screen.getByRole("switch", { name: "Full width" });
+    expect(fullWidth.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(fullWidth);
     expect(JSON.stringify(editor.apply.mock.calls[0]?.[0])).toContain(
       '"width":"100%"'
     );
@@ -289,6 +474,16 @@ describe("an Icon's Size", () => {
       ).toBe("false");
     }
     expect(screen.getByText(/^Custom:/)).toBeDefined();
+  });
+
+  it("reads Custom for a font size set another way, with it in the tooltip", async () => {
+    mount("core/icon", { base: { [BASE_BREAKPOINT]: { fontSize: "3rem" } } });
+    open("Size");
+    const custom = screen.getByRole("radio", { name: "Custom" });
+    expect(custom.getAttribute("aria-checked")).toBe("true");
+    fireEvent.pointerMove(custom);
+    const tip = await screen.findByRole("tooltip", {}, { timeout: 2000 });
+    expect(tip.textContent).toContain("font-size: 3rem");
   });
 });
 

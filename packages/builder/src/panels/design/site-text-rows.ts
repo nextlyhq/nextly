@@ -32,7 +32,7 @@ import {
   textStylesOf,
 } from "@nextlyhq/blocks-engine";
 
-import { TEXT_PREVIEW_WORDS } from "../../editor-words";
+import { EDITOR_WORDS, TEXT_PREVIEW_WORDS } from "../../editor-words";
 import { declarationsText } from "../../inspector/code-hints";
 import { fluidRange, lengthInPx } from "../../styles/fluid-size";
 import { sharedStyleName } from "../../styles/shared-style-library";
@@ -582,7 +582,7 @@ export function siteTextUseWords(
     identities.some(identity => usedBy(identity, role))
   );
   if (roles.length === 0) return undefined;
-  return `Site text: ${roles.map(role => SITE_TEXT_LABELS[role]).join(", ")}`;
+  return `${EDITOR_WORDS.siteText}: ${roles.map(role => SITE_TEXT_LABELS[role]).join(", ")}`;
 }
 
 /** The type size a value points at, where it points at one. */

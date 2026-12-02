@@ -47,6 +47,8 @@
 
 import type { StyleGroup, StyleState } from "@nextlyhq/blocks-engine";
 
+import { POSITION_WORDS } from "../glossary/words";
+
 /** The Style tab's sections, by key. */
 export type InspectorSectionKey =
   | "block-style"
@@ -60,6 +62,13 @@ export type InspectorSectionKey =
   | "border"
   | "effects"
   | "icon"
+  | "menu"
+  | "menu-links"
+  | "menu-current"
+  | "menu-area"
+  | "menu-dropdown"
+  | "menu-button"
+  | "menu-panel"
   | "css-properties";
 
 /**
@@ -75,6 +84,11 @@ export type InspectorSectionKey =
  *   an aspect ratio sizes any box, but it is what an image is set by.
  * - `icon-drawn`: while a disclosure draws an icon (any but none), which is
  *   what a position moves.
+ * - `icon-chosen`: while the block has an icon of its own to draw (a
+ *   Button's), which is what a size and a gap are of.
+ * - `normal-state`: only while Normal is being edited, and not added in
+ *   another state either: a Menu's part rows, whose own states are rows
+ *   of their own, since a state on the Menu is the whole menu hovered.
  * - `state`: while a state other than Normal is being edited.
  * - `focus-state`: while the Focus state is being edited, `more` in every
  *   other state. An outline is mostly a focus ring, so that is where an
@@ -88,6 +102,8 @@ export type PropertyTier =
   | "more"
   | "common-on-media"
   | "icon-drawn"
+  | "icon-chosen"
+  | "normal-state"
   | "state"
   | "focus-state"
   | "content";
@@ -163,7 +179,11 @@ export const INSPECTOR_SECTIONS: readonly InspectorSectionDef[] = [
     // An image's fit and focal point first: how it fills its box is what an
     // author changes first on one. Both have an effect only on a replaced
     // element, so a box never shows them. A child's share of a Row or a Grid
-    // is in "Inside its parent".
+    // is in "Inside its parent", and so is its Width wherever that section
+    // draws one (`withoutDrawn` leaves Size's out): placed here for a style
+    // edited on its own, which has no parent to draw it under. Height stays
+    // here in every parent, with Fill / Fit / Fixed under a Row or a Grid,
+    // and the limits of both sizes are up front beside it.
     properties: [
       ["objectFit", "common"],
       ["objectPosition", "common"],
@@ -171,9 +191,9 @@ export const INSPECTOR_SECTIONS: readonly InspectorSectionDef[] = [
       ["height", "common"],
       ["minWidth", "common"],
       ["maxWidth", "common"],
+      ["minHeight", "common"],
+      ["maxHeight", "common"],
       ["aspectRatio", "common-on-media"],
-      ["minHeight", "more"],
-      ["maxHeight", "more"],
       ["overflow", "more"],
       ["boxSizing", "more"],
     ],
@@ -193,11 +213,13 @@ export const INSPECTOR_SECTIONS: readonly InspectorSectionDef[] = [
       ["lineHeight", "common"],
       ["color", "common"],
       ["textAlign", "common"],
+      // Letter spacing and Letter case up front, as in a text style's own
+      // editor: an author reaches for them as often as for the weight.
+      ["letterSpacing", "common"],
+      ["textTransform", "common"],
       // A list's own marker is chosen with "List as"; a custom one is a CSS
       // detail, added from "Add CSS property" and drawn there once set.
       ["listStyleType", "more"],
-      ["letterSpacing", "more"],
-      ["textTransform", "more"],
       ["fontStyle", "more"],
       ["textDecoration", "more"],
       ["linkColor", "more"],
@@ -245,6 +267,81 @@ export const INSPECTOR_SECTIONS: readonly InspectorSectionDef[] = [
       // Chosen in the Content tab (`accordion-icon-field.tsx`).
       ["disclosureIcon", "content"],
       ["disclosurePosition", "icon-drawn"],
+      // A Button's icon, chosen in its Content tab: its size and the space
+      // beside its text.
+      ["iconSize", "icon-chosen"],
+      ["iconGap", "icon-chosen"],
+    ],
+  },
+  // A Menu's parts, a section each, offered only by a block that draws a
+  // menu. A link's states are rows here, not the Style tab's states.
+  {
+    key: "menu",
+    label: "Menu",
+    properties: [
+      ["menuGap", "normal-state"],
+      ["menuAlign", "normal-state"],
+    ],
+  },
+  {
+    key: "menu-links",
+    label: "Links",
+    properties: [
+      ["menuLinkColor", "normal-state"],
+      ["menuLinkBackground", "normal-state"],
+      ["menuLinkHoverColor", "normal-state"],
+      ["menuLinkHoverBackground", "normal-state"],
+      ["menuLinkFocusColor", "normal-state"],
+      ["menuLinkFocusBackground", "normal-state"],
+      ["menuLinkPressedColor", "normal-state"],
+      ["menuLinkPressedBackground", "normal-state"],
+      ["menuFocusRing", "normal-state"],
+    ],
+  },
+  {
+    key: "menu-current",
+    label: "Current link",
+    properties: [
+      ["menuCurrentColor", "normal-state"],
+      ["menuCurrentBackground", "normal-state"],
+      ["menuCurrentWeight", "normal-state"],
+    ],
+  },
+  {
+    key: "menu-area",
+    label: "Current area",
+    properties: [
+      ["menuAreaColor", "normal-state"],
+      ["menuAreaBackground", "normal-state"],
+    ],
+  },
+  {
+    key: "menu-dropdown",
+    label: "Dropdown",
+    properties: [
+      ["menuDropdownBackground", "normal-state"],
+      ["menuDropdownCorners", "normal-state"],
+      ["menuDropdownShadow", "normal-state"],
+      ["menuDropdownPadding", "normal-state"],
+    ],
+  },
+  {
+    key: "menu-button",
+    label: "☰ button",
+    properties: [
+      ["menuButtonColor", "normal-state"],
+      ["menuButtonBackground", "normal-state"],
+      ["menuButtonCorners", "normal-state"],
+      ["menuButtonPadding", "normal-state"],
+    ],
+  },
+  {
+    key: "menu-panel",
+    label: "Phone menu",
+    properties: [
+      ["menuPanelColor", "normal-state"],
+      ["menuPanelBackground", "normal-state"],
+      ["menuPanelPadding", "normal-state"],
     ],
   },
   // The properties the author added, each with its own Remove, and "+ Add
@@ -265,7 +362,9 @@ export const OWN_ROW_FIELDS: readonly {
   readonly property: string;
   readonly field: string;
   readonly label: string;
-}[] = [{ property: "position", field: "zIndex", label: "Layer order" }];
+}[] = [
+  { property: "position", field: "zIndex", label: POSITION_WORDS.overlapOrder },
+];
 
 /**
  * Where a property the table does not place falls, by its engine group.
@@ -287,6 +386,8 @@ const SECTION_OF_GROUP: Readonly<Record<StyleGroup, InspectorSectionKey>> = {
   container: "layout",
   list: "typography",
   disclosure: "icon",
+  icon: "icon",
+  menu: "menu",
 };
 
 /** Where one property is placed. */
@@ -334,6 +435,8 @@ export interface TierContext {
   readonly replaced?: boolean | undefined;
   /** The disclosure icon the block draws here, if it is given one. */
   readonly disclosureIcon?: string | undefined;
+  /** Whether the block has an icon of its own chosen (a Button's). */
+  readonly iconChosen?: boolean | undefined;
   /** The state being edited. */
   readonly state: StyleState;
 }
@@ -359,6 +462,11 @@ export function tierShows(tier: PropertyTier, context: TierContext): boolean {
     // draws one.
     case "icon-drawn":
       return !UNDRAWN_ICONS.has(context.disclosureIcon ?? "");
+    // Hidden where it isn't known: a block with no icon has nothing to size.
+    case "icon-chosen":
+      return context.iconChosen === true;
+    case "normal-state":
+      return context.state === "base";
     case "state":
       return context.state !== "base";
     case "focus-state":

@@ -7,7 +7,11 @@
  *
  * @module variable-contrast
  */
-import { checkContrast, type ContrastLevel } from "@nextlyhq/blocks-engine";
+import {
+  checkContrast,
+  type ContrastLevel,
+  type ContrastResult,
+} from "@nextlyhq/blocks-engine";
 
 /** What a ratio is good for, in words. */
 export type ContrastBand =
@@ -44,11 +48,78 @@ export function contrastLine(
   background: string
 ): ContrastLine | undefined {
   const result = checkContrast(foreground, background);
-  if (result === undefined) return undefined;
-  return {
-    ratio: `${shownRatio(result.ratio)}:1`,
-    band: BANDS[result.level],
+  return result === undefined ? undefined : contrastWords(result);
+}
+
+/** A colour's two values; with no dark value, dark mode keeps the light. */
+export interface ModeColours {
+  readonly light: string;
+  readonly dark?: string | undefined;
+}
+
+/** One row of a colour's contrast table: its name, and a cell per mode. */
+export interface ContrastRow {
+  readonly name: "On background" | "With text";
+  /** Each mode's pair; `undefined` where a value can't be read as a colour. */
+  readonly cells: {
+    readonly light: ContrastLine | undefined;
+    readonly dark: ContrastLine | undefined;
   };
+  /**
+   * Whether the dark cell measures the colour's light value against a
+   * partner that changes in dark mode: the colour has no dark value of its
+   * own, so it is "Same in dark mode" while the site around it changes.
+   */
+  readonly sameInDark: boolean;
+}
+
+/**
+ * A colour's contrast as the editor's table shows it: "On background", the
+ * colour drawn on the site's Background, and "With text", the site's Text
+ * drawn on the colour, each in light and in dark. Each mode pairs that
+ * mode's values, dark falling back to light where a colour has none. A row
+ * whose partner is not given is left out, as for Background itself.
+ */
+export function contrastTable(
+  colour: ModeColours,
+  partners: {
+    readonly background?: ModeColours | undefined;
+    readonly text?: ModeColours | undefined;
+  }
+): ContrastRow[] {
+  const rows: ContrastRow[] = [];
+  const { background, text } = partners;
+  if (background !== undefined) {
+    rows.push({
+      name: "On background",
+      cells: {
+        light: contrastLine(colour.light, background.light),
+        dark: contrastLine(darkOf(colour), darkOf(background)),
+      },
+      sameInDark: keepsLight(colour, background),
+    });
+  }
+  if (text !== undefined) {
+    rows.push({
+      name: "With text",
+      cells: {
+        light: contrastLine(text.light, colour.light),
+        dark: contrastLine(darkOf(text), darkOf(colour)),
+      },
+      sameInDark: keepsLight(colour, text),
+    });
+  }
+  return rows;
+}
+
+/** Whether the colour keeps its light value while its partner changes. */
+function keepsLight(colour: ModeColours, partner: ModeColours): boolean {
+  return colour.dark === undefined && partner.dark !== undefined;
+}
+
+/** A colour's value in dark mode: its dark value, else its light one. */
+function darkOf(colour: ModeColours): string {
+  return colour.dark ?? colour.light;
 }
 
 /**
@@ -60,4 +131,16 @@ function shownRatio(ratio: number): string {
   const rounded = Math.round(ratio * 100) / 100;
   const crosses = [4.5, 3].some(edge => ratio < edge && rounded >= edge);
   return (crosses ? Math.floor(ratio * 100) / 100 : rounded).toFixed(2);
+}
+
+/**
+ * A verdict the engine already made, in these words: what a block's colour
+ * field reads, holding the verdict rather than the two colours, so the block
+ * and the Design panel say one pair one way.
+ */
+export function contrastWords(result: ContrastResult): ContrastLine {
+  return {
+    ratio: `${shownRatio(result.ratio)}:1`,
+    band: BANDS[result.level],
+  };
 }

@@ -1,27 +1,33 @@
 /**
- * Serve a stored media object's bytes from this site's own origin.
+ * Serve a stored media item's own file from this site's own origin, at
+ * `/api/media/<id>/raw`: the address that names an item by its id, whatever
+ * storage keeps it, and goes on naming it when its file is replaced.
  *
- * It exists because a `@font-face` may not name another host — a product rule
- * the styling engine enforces rather than suggests, on the grounds that a font
- * URL pointing elsewhere makes every visitor's browser announce its IP address
- * to that server before a word of the page is readable. A font uploaded to S3,
- * Vercel Blob or UploadThing is therefore unusable at its own address, and
- * needs one on this origin.
+ * FONTS are served to anyone, before any gate. A `@font-face` may not name
+ * another host — a product rule the styling engine enforces rather than
+ * suggests, on the grounds that a font URL pointing elsewhere makes every
+ * visitor's browser announce its IP address to that server before a word of
+ * the page is readable — and the browser asking for a font carries no
+ * session, so on a locked-down install a gated font route would answer 401
+ * and the page would render in a fallback face. That is only safe because it
+ * is limited to `PUBLIC_SERVE_MIME_TYPES`, with the bytes checked to be a
+ * font: widening that set widens what any anonymous caller can read.
  *
- * WHAT IT WILL SERVE IS THE WHOLE OF ITS ACCESS CONTROL. Every other media
- * route is gated by `requireAuth`, which cannot work here: the browser asking
- * for a font carries no session, so on a locked-down install a gated font route
- * would answer 401 and the page would render in a fallback face. Running it
- * ungated instead is only safe because it refuses to serve anything outside
- * `PUBLIC_SERVE_MIME_TYPES` — the gate is the mime type, not the caller, and
- * widening that set widens what any anonymous caller can read.
+ * EVERY OTHER TYPE is served to exactly whoever may read the item, through
+ * the media route's own read gate, as a resized copy is: on the public
+ * route, a visitor while the Public role may read media. Its headers are the
+ * uploads route's (`stored-file-response`), so an SVG answers here with the
+ * policy that stops it running script when opened directly, as it does at
+ * its `/uploads` address.
  *
- * A record outside the set answers 404 rather than 403, so the route cannot be
- * used to ask whether a private object exists.
+ * Every refusal answers 404, the answer for an item that is not there, so
+ * the route cannot be used to ask whether a private item exists.
  *
  * @module api/media-raw
  */
 import { getService } from "../di";
+import { copyVersionOf } from "../domains/media/copies/copy-rules";
+import type { MediaFile } from "../domains/media/types";
 import { NextlyError } from "../errors/nextly-error";
 import type { RequestContext } from "../services/shared";
 import { canonicalMimeType } from "../services/upload-validation/mime";
@@ -29,15 +35,24 @@ import {
   matchesWebFontSignature,
   WEB_FONT_MIME_TYPES,
 } from "../services/upload-validation/web-fonts";
+import { asLocalStorageAdapter } from "../storage/adapters/local-adapter";
 import { DEFAULT_READ_MAX_BYTES } from "../storage/fetch-stored-bytes";
 import { readStoredMediaBytes } from "../storage/read-stored-media";
 import { getMediaStorage } from "../storage/storage";
+import { isSvgMimeType } from "../storage/svg-security";
 
 import { buildErrorResponse } from "./error-response";
-import { generateRequestId, readOrGenerateRequestId } from "./request-id";
+import { readOrGenerateRequestId } from "./request-id";
+import {
+  answerWithStoredFile,
+  noneMatchHits,
+  servedFileHeaders,
+  typeByStoredName,
+} from "./stored-file-response";
 
 /**
- * The only types this route hands to an unauthenticated caller.
+ * The only types this route hands to any caller, without asking whether it
+ * may read media.
  *
  * Web font formats and nothing else. It is not a list of things that are
  * harmless to serve — it is the list of things a page cannot work without
@@ -73,23 +88,39 @@ const MEDIA_COLLECTION = "media";
  * The response for a record this route will not talk about: the one error
  * body every refusal is answered with, saying no more than "not found".
  */
-function notFound(request: Request | undefined): Response {
+function notFound(request: Request): Response {
   return buildErrorResponse(NextlyError.notFound(), {
     // The request's own id, so one request is followed through the proxy,
     // the answer and the log alike.
-    requestId: request ? readOrGenerateRequestId(request) : generateRequestId(),
+    requestId: readOrGenerateRequestId(request),
   });
 }
 
+/** What the route mounting this handler decides for it. */
+export interface RawServeOptions {
+  /**
+   * Whether the caller may read media items here: the media route's own
+   * read gate. Asked only of an item that is not a font, after it is found.
+   */
+  mayRead: () => Promise<boolean>;
+  /**
+   * True on the admin mount: an answer is kept by the browser alone, never
+   * by a shared cache, which could hand it to someone the gate never saw.
+   */
+  privateCache: boolean;
+}
+
 /**
- * Serve one media object's bytes, if its type is publicly servable.
+ * Serve one media item's own file: a font to anyone, any other type to
+ * whoever may read the item.
  *
  * @param mediaId - The record to serve
- * @returns The bytes with their content type, or 404
+ * @returns The bytes with their content type, a redirect to them, or 404
  */
 export async function handleServeMediaBytes(
   mediaId: string,
-  request?: Request
+  request: Request,
+  options: RawServeOptions
 ): Promise<Response> {
   const mediaService = getService("mediaService");
   const context: RequestContext = {};
@@ -129,7 +160,9 @@ export async function handleServeMediaBytes(
    */
   const servedType = canonicalMimeType(media.mimeType);
   if (!PUBLIC_SERVE_MIME_TYPES.has(servedType)) {
-    return notFound(request);
+    // Any other type is read as the item is, and refused as if absent.
+    if (!(await options.mayRead())) return notFound(request);
+    return await serveOriginal(media, request, options);
   }
 
   /*
@@ -207,4 +240,89 @@ export async function handleServeMediaBytes(
       "X-Content-Type-Options": "nosniff",
     },
   });
+}
+
+/**
+ * How an answer naming an item by id may be kept. The address goes on
+ * naming the item after its file is replaced, so it is revalidated on every
+ * use, by its validator; only an address carrying the current file's version
+ * (`?v=`, as a copy's address does) is kept for a year, since a replaced
+ * file gets a new version and so a new address.
+ */
+function rawCacheControl(
+  media: Pick<MediaFile, "filename">,
+  request: Request,
+  privateCache: boolean
+): string {
+  const scope = privateCache ? "private" : "public";
+  const asked = new URL(request.url).searchParams.get("v");
+  return asked === copyVersionOf(media.filename)
+    ? `${scope}, max-age=31536000, immutable`
+    : `${scope}, no-cache`;
+}
+
+/**
+ * Serve an item's own file, of a type other than a font, once the caller
+ * may read it.
+ *
+ * - On local disk, the file is answered as the uploads route answers it
+ *   (one implementation: type, security headers, validator, ranges), with
+ *   the caching an id's address needs.
+ * - In cloud storage, an SVG is read through and answered here, so it
+ *   carries the policy this site sets for it on this site's origin. Any
+ *   other type is redirected to the item's own address, where its host
+ *   serves it whole or in ranges, as a copy that cannot be made is.
+ */
+async function serveOriginal(
+  media: MediaFile,
+  request: Request,
+  options: RawServeOptions
+): Promise<Response> {
+  const adapter = getMediaStorage().getAdapterForCollection(MEDIA_COLLECTION);
+  const cacheControl = rawCacheControl(media, request, options.privateCache);
+  const local = asLocalStorageAdapter(adapter);
+  if (local) {
+    const file = await local.openForServing(media.filename);
+    if (file === null) return notFound(request);
+    return await answerWithStoredFile(request, media.filename, file, {
+      withBody: true,
+      cacheControl,
+    });
+  }
+
+  // A cloud key need not end in the type's extension (UploadThing chooses
+  // keys with none), so the stored row's type stands where the name says
+  // nothing.
+  const type = typeByStoredName(media.filename) ?? media.mimeType;
+  if (!isSvgMimeType(canonicalMimeType(type))) {
+    return new Response(null, {
+      status: 302,
+      headers: {
+        Location: media.url,
+        // Not kept: the item's address changes when its file is replaced.
+        "Cache-Control": "no-store",
+      },
+    });
+  }
+
+  // The file's version is its validator: a replaced file has a new key, so
+  // a client holding the current one is answered without a read.
+  const tag = `"${copyVersionOf(media.filename)}"`;
+  const headers = servedFileHeaders(type);
+  headers.set("ETag", tag);
+  headers.set("Cache-Control", cacheControl);
+  const noneMatch = request.headers.get("if-none-match");
+  if (noneMatch !== null && noneMatchHits(noneMatch, tag)) {
+    headers.delete("Content-Type");
+    return new Response(null, { status: 304, headers });
+  }
+  // Bounded by the object, as a font's read is (see above).
+  const bytes = await readStoredMediaBytes(
+    adapter,
+    media.filename,
+    Math.max(DEFAULT_READ_MAX_BYTES, media.size)
+  );
+  if (bytes === null) return notFound(request);
+  headers.set("Content-Length", String(bytes.byteLength));
+  return new Response(new Uint8Array(bytes), { status: 200, headers });
 }

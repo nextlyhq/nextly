@@ -48,6 +48,7 @@ import {
 } from "./api/api-keys";
 import { readAccessCaller, readCaller } from "./api/authenticated-read";
 import { handleContentEventsRequest } from "./api/content-events";
+import { getContentMenu } from "./api/content-menu";
 import {
   getDashboardStats,
   getDashboardContent,
@@ -88,6 +89,8 @@ import {
   getNotices,
   markNoticesRead,
   markNoticesUnread,
+  markNoticesDone,
+  markNoticesUndone,
 } from "./api/notices";
 import { getPluginPanelNumbers } from "./api/plugin-panel-numbers";
 import {
@@ -626,6 +629,10 @@ async function handleNoticesRequest(
       return markNoticesRead(req);
     case "markNoticesUnread":
       return markNoticesUnread(req);
+    case "markNoticesDone":
+      return markNoticesDone(req);
+    case "markNoticesUndone":
+      return markNoticesUndone(req);
     default:
       // Thrown, not answered by hand, so the shared handler supplies the
       // canonical envelope, request id and status, as for the jobs routes.
@@ -2833,6 +2840,15 @@ async function handleGet(req: Request, params: string[]): Promise<Response> {
     params[1] === "plugin-panel-numbers"
   ) {
     return withinBuiltInLimit(() => getPluginPanelNumbers(req));
+  }
+  // The signed-in reader's content types, internal ones left out: matched here
+  // for the same reason, before the public payload's branch.
+  if (
+    params.length === 2 &&
+    params[0] === "admin-meta" &&
+    params[1] === "content-menu"
+  ) {
+    return withinBuiltInLimit(() => getContentMenu(req));
   }
   if (params[0] === "admin-meta") {
     return withinBuiltInLimit(() => handleAdminMetaRequest());

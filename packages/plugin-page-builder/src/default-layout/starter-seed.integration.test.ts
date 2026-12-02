@@ -6,8 +6,14 @@
  * - a fresh site's default is "Main", holding a published "Starter header"
  *   and "Starter footer", each marked for its area, and the record of both;
  * - a page drawn through the real published route shows the site's name (or
- *   "Your site name"), its pages oldest first (five in the header, four in
- *   the footer), "Contact us" and "© <year> <name>";
+ *   "Your site name"), "Contact us", its pages oldest first in the footer
+ *   (four) and "© <year> <name>";
+ * - the header's page links are one Menu holding the published pages the
+ *   site had when the seed ran (five at most, oldest first), drawn as links
+ *   with a "☰" button for phones; with no pages yet, the Menu holds no links
+ *   and draws nothing on the page;
+ * - a starter header stored before the Menu, untouched or edited, stays as
+ *   stored, byte for byte, through every later run, and draws as before;
  * - the starter is made once: a repair that re-seeds a lost default makes an
  *   empty set and no component, and a site drawing its own header and footer
  *   gets an empty Main and no starter;
@@ -56,11 +62,13 @@ import { pageBuilderLayouts } from "../page-layouts";
 import { pageBuilder } from "../plugin";
 import { siteOptions } from "../schema/tables";
 import { settleDefaultLayout } from "../__tests__/settle-default-layout";
+import { headerBeforeTheMenu } from "../__tests__/starter-header-before-menu";
 
 import { ensureDefaultLayout, type EnsureDefaultDeps } from "./ensure-default";
 import { PAGE_BUILDER_SETTINGS_SLUG } from "./settings-single";
 import {
   STARTER_OPTION,
+  starterFingerprint,
   starterRecordStore,
   type StarterRecord,
   type StarterRecordStore,
@@ -97,6 +105,16 @@ function probePlugin(probe: Probe): PluginDefinition {
     },
   });
 }
+
+/** A host's screen sizes: Desktop, then a tablet's and a phone's. */
+const SCREEN_SIZES = {
+  viewport: [
+    { id: "base", label: "Desktop" },
+    { id: "tablet", label: "Tablet", maxWidth: 1024 },
+    { id: "mobile", label: "Mobile", maxWidth: 640 },
+  ],
+  container: [],
+};
 
 /** A host-owned component store, named by `componentReadiness`. */
 const HOST_STORE = "site_components";
@@ -349,6 +367,135 @@ describe.each(getConfiguredTestDialects())(
       });
     }
 
+    /** A draft page, a second after the last, as {@link page} makes one. */
+    async function draftPage(t: TestNextly, title: string): Promise<void> {
+      await new Promise(resolve => setTimeout(resolve, 1100));
+      await t.nextly.create({
+        collection: PAGES_SLUG,
+        data: {
+          title,
+          slug: title.toLowerCase(),
+          content: { formatVersion: 1, kind: "page", nodes: [] },
+          status: "draft",
+        },
+        overrideAccess: true,
+      });
+    }
+
+    /** The ids of the pages with these titles, in this order. */
+    async function idsOfPages(
+      t: TestNextly,
+      titles: readonly string[]
+    ): Promise<string[]> {
+      const pages = await all(t, PAGES_SLUG);
+      return titles.map(title => {
+        const found = pages.find(item => item.title === title);
+        if (found === undefined) throw new Error(`no page ${title}`);
+        return String(found.id);
+      });
+    }
+
+    /** The recorded starter header's row, as stored. */
+    async function starterHeader(t: TestNextly): Promise<Row> {
+      const record = await starterRecordStore(db(), dialectOf()).read();
+      if (record === null || record === "made") throw new Error("no record");
+      const found = (await all(t, COMPONENTS_SLUG)).find(
+        c => String(c.id) === record.header.id
+      );
+      if (found === undefined) throw new Error("no starter header");
+      return found;
+    }
+
+    /** Every node of a stored document, depth first. */
+    function nodesIn(content: unknown): Row[] {
+      const found: Row[] = [];
+      const walk = (nodes: unknown): void => {
+        if (!Array.isArray(nodes)) return;
+        for (const node of nodes as Row[]) {
+          found.push(node);
+          for (const slot of Object.values((node.slots ?? {}) as Row)) {
+            walk(slot);
+          }
+        }
+      };
+      walk((content as { nodes?: unknown } | null)?.nodes);
+      return found;
+    }
+
+    function menuOf(component: Row): Row | undefined {
+      return nodesIn(component.content).find(node => node.type === "core/menu");
+    }
+
+    function childIds(component: Row, id: string): unknown[] {
+      const parent = nodesIn(component.content).find(node => node.id === id);
+      return (
+        ((parent?.slots as Row | undefined)?.children ?? []) as Row[]
+      ).map(child => child.id);
+    }
+
+    /**
+     * Make the site's starter header what the seed stored before the Menu:
+     * the list of pages, recorded as the untouched starter; edited, with a
+     * heading of the author's added and published. Answers its id.
+     */
+    async function storeAsBeforeTheMenu(
+      t: TestNextly,
+      edited: boolean
+    ): Promise<string> {
+      const store = starterRecordStore(db(), dialectOf());
+      const record = await store.read();
+      if (record === null || record === "made") throw new Error("no record");
+      const old = headerBeforeTheMenu(PAGES_SLUG) as unknown as {
+        nodes: Row[];
+      };
+      const updated = await t.nextly.update({
+        collection: COMPONENTS_SLUG,
+        id: record.header.id,
+        data: { content: old, status: "published", _overwrite: true },
+        overrideAccess: true,
+      });
+      const stored = (updated.item as { content?: unknown }).content;
+      await store.release(record);
+      expect(
+        await store.claim({
+          ...record,
+          header: {
+            id: record.header.id,
+            fingerprint: starterFingerprint(stored),
+          },
+        })
+      ).toBe(true);
+      if (edited) {
+        await t.nextly.update({
+          collection: COMPONENTS_SLUG,
+          id: record.header.id,
+          data: {
+            content: { ...old, nodes: [heading("mine", "Mine"), ...old.nodes] },
+            status: "published",
+            _overwrite: true,
+          },
+          overrideAccess: true,
+        });
+      }
+      return record.header.id;
+    }
+
+    /** A component's row as the database holds it, every column. */
+    async function rawComponentRow(t: TestNextly, id: string): Promise<Row> {
+      const registry = t.getService("collectionRegistryService") as unknown as {
+        getCollectionBySlug(
+          slug: string
+        ): Promise<{ tableName: string } | null>;
+      };
+      const table = (await registry.getCollectionBySlug(COMPONENTS_SLUG))!
+        .tableName;
+      const rows = await t.adapter.select<Row>(table, {
+        where: { and: [{ column: "id", op: "=", value: id }] },
+      });
+      expect(rows).toHaveLength(1);
+      return rows[0]!;
+    }
+
     async function render(t: TestNextly, slug: string): Promise<string> {
       const route = createPublicBlocksPage({
         collections: [PAGES_SLUG],
@@ -356,6 +503,9 @@ describe.each(getConfiguredTestDialects())(
         nextly: t.nextly as never,
         blocks: createBlockResolver(coreBlocks),
         layouts: pageBuilderLayouts({ nextly: t.nextly }),
+        // A host's screen sizes, as a site's route states them: what a
+        // Menu's "☰" shows below.
+        styleContext: { breakpoints: SCREEN_SIZES },
       });
       // Streamed, so the page's async blocks (the links, the lists) draw.
       let element = (await route.ContentPage({
@@ -388,6 +538,7 @@ describe.each(getConfiguredTestDialects())(
     /** The words of some markup, in order, without its tags. */
     function words(html: string): string {
       return html
+        .replace(/<style[^>]*>[\s\S]*?<\/style>/g, " ")
         .replace(/<[^>]+>/g, " ")
         .replace(/&#x27;/g, "'")
         .replace(/\s+/g, " ")
@@ -428,38 +579,166 @@ describe.each(getConfiguredTestDialects())(
     });
 
     it(
-      "draws the starter around a page: the name, the pages oldest first, Contact us and the year",
+      "draws the starter of a site with no pages yet around a page: the name, Contact us, the footer's pages and the year, and no menu",
       { timeout: 30_000 },
       async () => {
         const t = await boot();
+        // The boot's seed found no page: its Menu holds no links, never
+        // written, and asks the builder for samples.
+        expect(menuOf(await starterHeader(t))?.props).toEqual({
+          samplesWhenEmpty: true,
+        });
         for (const title of ["Home", "About", "Work"]) await page(t, title);
         const year = String(new Date().getUTCFullYear());
 
-        // No site name yet.
+        // No site name yet. The empty Menu draws nothing: no landmark, no
+        // sample link.
         const unnamed = await render(t, "home");
         const header = partOf(unnamed, "header");
-        expect(words(header)).toBe("Your site name Home About Work Contact us");
+        expect(words(header)).toBe("Your site name Contact us");
+        expect(header).not.toContain("<nav");
+        expect(header).not.toContain("Sample");
         expect(header).toContain('href="/"');
         expect(header).toContain('href="/contact"');
         expect(words(partOf(unnamed, "footer"))).toBe(
           `Your site name Pages Home About Work © ${year} Your site name`
         );
 
-        // A name, and more pages than either part shows.
+        // A name, and more pages than the footer shows.
         const settings = t.getService("generalSettingsService") as {
           updateSettings(data: Record<string, unknown>): Promise<unknown>;
         };
         await settings.updateSettings({ applicationName: "Acme Studio" });
         for (const title of ["Team", "Blog", "Jobs"]) await page(t, title);
         const named = await render(t, "about");
-        expect(words(partOf(named, "header"))).toBe(
-          "Acme Studio Home About Work Team Blog Contact us"
-        );
+        expect(words(partOf(named, "header"))).toBe("Acme Studio Contact us");
         expect(words(partOf(named, "footer"))).toBe(
           `Acme Studio Pages Home About Work Team © ${year} Acme Studio`
         );
       }
     );
+
+    it(
+      "seeds a new site's header with one Menu holding its published pages, oldest first, between the name and Contact us",
+      { timeout: 30_000 },
+      async () => {
+        const t = await boot("code");
+        await asNeverSeeded(t);
+        // Oldest of all, but a draft: not a page a visitor reads.
+        await draftPage(t, "Plan");
+        for (const title of ["Home", "About", "Work"]) await page(t, title);
+        expect(await ensureDefaultLayout(deps(t))).toBe("seeded");
+
+        const header = await starterHeader(t);
+        const menu = menuOf(header);
+        const pageIds = await idsOfPages(t, ["Home", "About", "Work"]);
+        expect(
+          (menu?.props as { links: Row[] }).links.map(link => [
+            link.entryCollection,
+            link.entryId,
+            link.label,
+            link.href,
+          ])
+        ).toEqual(pageIds.map(id => [PAGES_SLUG, id, undefined, undefined]));
+        // The Menu's own defaults: no fixed colour or size, no setting.
+        expect(menu?.styles).toBeUndefined();
+        expect(Object.keys(menu?.props as Row)).toEqual(["links"]);
+        // Between the site's name and Contact us.
+        expect(childIds(header, "starter-header-start")).toEqual([
+          "starter-header-name",
+          menu?.id,
+        ]);
+        expect(childIds(header, "starter-header-bar")[1]).toBe(
+          "starter-header-contact"
+        );
+
+        const drawn = partOf(await render(t, "home"), "header");
+        // The ☰ button's word and the panel's Close come first in the
+        // markup; on a wide screen CSS shows the links in place instead.
+        expect(words(drawn)).toBe(
+          "Your site name Menu Close Home About Work Contact us"
+        );
+        // The pages as links, by their titles, in the site's main menu.
+        expect(drawn).toContain('aria-label="Main menu"');
+        for (const slug of ["home", "about", "work"]) {
+          expect(drawn).toContain(`href="/${slug}"`);
+        }
+        // "☰" at the first screen size below Desktop, opening the links as
+        // a panel, with no script.
+        expect(drawn).toContain('data-nx-menu-phone="1024"');
+        expect(drawn).toMatch(/<button[^>]*popovertarget="nx-menu-header-/i);
+        expect(drawn).toContain("data-nx-menu-bars");
+        expect(drawn).not.toContain("<script");
+        // The page being read is marked.
+        expect(drawn).toMatch(/aria-current="page"[^>]*>Home</);
+      }
+    );
+
+    it(
+      "leaves a starter header stored before the Menu as stored, untouched or edited, through every later run, and draws it as before",
+      { timeout: 60_000 },
+      async () => {
+        for (const edited of [false, true]) {
+          const t = await boot("code");
+          await asNeverSeeded(t);
+          for (const title of ["Home", "About", "Work"]) await page(t, title);
+          expect(await ensureDefaultLayout(deps(t))).toBe("seeded");
+          // As the seed stored it before the Menu: the list of pages, recorded
+          // as the starter (and, edited, a heading of the author's added).
+          const before = await storeAsBeforeTheMenu(t, edited);
+          const row = await rawComponentRow(t, before);
+
+          // Every later run: the boot's own, the sweep's, the repair's.
+          for (let run = 0; run < 3; run += 1) {
+            expect(await ensureDefaultLayout(deps(t))).toBe("kept");
+          }
+
+          expect(await rawComponentRow(t, before)).toEqual(row);
+          expect(menuOf(await starterHeader(t))).toBeUndefined();
+          const drawn = partOf(await render(t, "about"), "header");
+          expect(words(drawn)).toBe(
+            edited
+              ? "Mine Your site name Home About Work Contact us"
+              : "Your site name Home About Work Contact us"
+          );
+          expect(drawn).not.toContain("<nav");
+          await current?.destroy();
+          current = undefined;
+        }
+      }
+    );
+
+    it("keeps a starter Menu its author emptied as an empty list, written, and draws no menu on the published page", async () => {
+      const t = await boot();
+      const header = await starterHeader(t);
+      // An author added a link, then removed it: the list is written, empty.
+      const emptied = JSON.parse(
+        JSON.stringify(header.content),
+        (_key, value: unknown) =>
+          typeof value === "object" &&
+          value !== null &&
+          (value as Row).type === "core/menu"
+            ? {
+                ...(value as Row),
+                props: { samplesWhenEmpty: true, links: [] },
+              }
+            : value
+      ) as unknown;
+      await t.nextly.update({
+        collection: COMPONENTS_SLUG,
+        id: String(header.id),
+        data: { content: emptied, status: "published", _overwrite: true },
+        overrideAccess: true,
+      });
+      expect(menuOf(await starterHeader(t))?.props).toEqual({
+        samplesWhenEmpty: true,
+        links: [],
+      });
+      await page(t, "Home");
+      const drawn = partOf(await render(t, "home"), "header");
+      expect(words(drawn)).toBe("Your site name Contact us");
+      expect(drawn).not.toContain("<nav");
+    });
 
     /**
      * The Direct API reading past access: what the editor is told is the
@@ -555,9 +834,17 @@ describe.each(getConfiguredTestDialects())(
       await asNeverSeeded(t);
       const sets = (await all(t, LAYOUTS_SLUG)).length;
 
-      // Each of the seed's writes, failed in turn: the two components, the
-      // set, the record and the settings.
-      const steps = ["header", "footer", "set", "record", "settings"] as const;
+      // The read of the pages the header's Menu links to, then each of the
+      // seed's writes, failed in turn: the two components, the set, the
+      // record and the settings.
+      const steps = [
+        "pages",
+        "header",
+        "footer",
+        "set",
+        "record",
+        "settings",
+      ] as const;
       for (const failing of steps) {
         let createCount = 0;
         const failingApi = new Proxy(t.nextly, {
@@ -573,6 +860,14 @@ describe.each(getConfiguredTestDialects())(
                       : "footer";
                 if (step === failing) throw new Error(`the ${step} failed`);
                 return target.create(args as never);
+              };
+            }
+            if (key === "find" && failing === "pages") {
+              return async (args: { collection: string }) => {
+                if (args.collection === PAGES_SLUG) {
+                  throw new Error("the pages failed");
+                }
+                return target.find(args as never);
               };
             }
             if (key === "updateSingle" && failing === "settings") {

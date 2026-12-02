@@ -65,6 +65,7 @@ describe("a retired column's drop and the schema lock", () => {
       }),
       markUnrecordedVerifications: async () => 0,
       bindIssuedTokens: async () => ({ bound: 0, removed: 0 }),
+      fillExistingNotices: async () => 0,
       ensureLedger: async () => {
         throw new Error("no ledger here");
       },

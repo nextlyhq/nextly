@@ -13,7 +13,7 @@
  *
  * @module @nextlyhq/plugin-page-builder/admin/editor/site-text-styles-tab
  */
-import type { BreakpointSet } from "@nextlyhq/blocks-engine";
+import type { BlockDocument, BreakpointSet } from "@nextlyhq/blocks-engine";
 import {
   TextStylesSection,
   type PageClassBlocks,
@@ -24,6 +24,7 @@ import { useMemo, type JSX } from "react";
 
 import { useSharedStylesClient } from "../shared-styles-client";
 
+import { useDesignBrowse } from "./design-panel";
 import type { ClassSurface } from "./site-style-class-surface";
 import { useVariablesStudio } from "./site-style-tokens-studio";
 import { useUsageHere, useUsageReadKey } from "./usage-here";
@@ -33,6 +34,8 @@ export function TextStylesTab({
   classes,
   breakpoints,
   pageBlocks,
+  pageDocument,
+  onSelectBlock,
 }: {
   classes: ClassSurface;
   /** The site's devices, which a text style's size is set for. */
@@ -42,12 +45,21 @@ export function TextStylesTab({
    * so a text style one of them wears is not removed from under it.
    */
   pageBlocks: PageClassBlocks;
+  /**
+   * The open page and the selection of one of its blocks, so a text style's
+   * editor lists the blocks wearing it ("Show blocks that use it").
+   */
+  pageDocument?: BlockDocument;
+  onSelectBlock?: (nodeId: string) => void;
 }): JSX.Element | null {
   const studio = useVariablesStudio();
   const mayChange = useCan("update-site-style");
   const here = useUsageHere();
   const access = useSharedStylesClient(here, useUsageReadKey(here));
   const { writeStyles } = classes;
+  // The panel's folds and search: the section folds as the tab's other
+  // groups do, and a search opens it.
+  const { folds, search } = useDesignBrowse();
   const host = useMemo<SharedStylesHost>(
     () => ({ mayChange, writeStyles }),
     [mayChange, writeStyles]
@@ -65,6 +77,13 @@ export function TextStylesTab({
       access={access}
       pageBlocks={pageBlocks}
       onTokens={studio.onChange}
+      // Each move of a text style ends the author's change, so it is its
+      // own step to undo, as every other Design move is.
+      onSettle={studio.onSettle}
+      folds={folds}
+      searching={search.trim() !== ""}
+      pageDocument={pageDocument}
+      onSelectBlock={onSelectBlock}
     />
   );
 }

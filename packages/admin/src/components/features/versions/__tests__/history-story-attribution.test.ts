@@ -98,6 +98,45 @@ describe("who acted, with who stood behind them", () => {
     ).toBe("Deployment (this machine, studio-mac)");
   });
 
+  it("says a request was refused, and where, beside who asked", () => {
+    expect(
+      attributedActorName("Sara Malik", {
+        agentName: "Claude Code",
+        approvedVia: "phone",
+        approvalDecision: "refused",
+      })
+    ).toBe("Claude Code, for Sara Malik, refused on phone");
+    expect(
+      attributedActorName("Sara Malik", {
+        agentName: "Claude Code",
+        approvedVia: "browser",
+        approvalDecision: "approved",
+      })
+    ).toBe("Claude Code, for Sara Malik, approved in the browser");
+  });
+
+  it("reads a decision a row does not record as approved, as every row before it did", () => {
+    for (const approvalDecision of [undefined, null]) {
+      expect(
+        attributedActorName("Sara Malik", {
+          agentName: "Claude Code",
+          approvedVia: "phone",
+          approvalDecision,
+        })
+      ).toBe("Claude Code, for Sara Malik, approved on phone");
+    }
+  });
+
+  it("says nothing of a decision it has no word for, rather than calling it approved", () => {
+    expect(
+      attributedActorName("Sara Malik", {
+        agentName: "Claude Code",
+        approvedVia: "phone",
+        approvalDecision: "pending",
+      })
+    ).toBe("Claude Code, for Sara Malik");
+  });
+
   it("says an agent acted with a key, not for it", () => {
     // A key is not a person an agent acts on behalf of: the agent used it.
     expect(

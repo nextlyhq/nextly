@@ -1,12 +1,13 @@
 /**
- * Shortcuts over a block's Style values: a Section's height, a Button's size
- * and its full width. Each writes the ordinary Style value at the device and
+ * Shortcuts over a block's Style values: a Section's Full screen, a Button's
+ * size and its full width. Each writes the ordinary Style value at the device and
  * state being edited, and reads back from what is stored there, so a value
  * set any other way shows as none of its choices rather than as a wrong one.
  *
  * @module block-shortcuts
  */
 import {
+  compileStyleValues,
   DEFAULT_TOKEN_PREFIX,
   getBlock,
   getStyleProperty,
@@ -106,44 +107,98 @@ function written(
   );
 }
 
-// --- a Section's height
+// --- what a shortcut holds, while it reads none of its choices
+
+/** One CSS declaration a shortcut's values hold. */
+export interface HeldDeclaration {
+  readonly property: string;
+  readonly value: string;
+}
+
+/** The CSS properties a catalog property compiles to, each once. */
+function cssPropertiesOf(property: string): readonly string[] {
+  const shape = getStyleProperty(property)?.shape;
+  if (shape === undefined) return [];
+  if (isStyleLeaf(shape)) return [shape.cssProperty];
+  if (shape.kind === "logicalSides") {
+    return Object.values(shape.sides).map(leaf => leaf.cssProperty);
+  }
+  return [];
+}
+
+/**
+ * What a shortcut's own values hold at the edited address, as the page's
+ * CSS: each property's value set here, compiled as the page writes it, or
+ * else the one reaching from elsewhere. Said in the shortcut's tooltip while
+ * it reads "Custom", so the author sees what is in force without opening
+ * the rows beneath. A side holding nothing either way is left out.
+ *
+ * @param node - the block
+ * @param at - the edited state and device, and the site's token prefix
+ * @param properties - the catalog properties the shortcut writes
+ * @param reaching - what reaches from elsewhere, by CSS property
+ * @returns the declarations, in the catalog's order
+ */
+export function shortcutHolds(
+  node: BlockNode,
+  at: ShortcutAt,
+  properties: readonly string[],
+  reaching: Reaching = NOTHING_REACHES
+): readonly HeldDeclaration[] {
+  const prefix = at.tokenPrefix ?? DEFAULT_TOKEN_PREFIX;
+  return properties.flatMap(property => {
+    const stored = storedAt(node, at, property);
+    const compiled = new Map(
+      stored === undefined
+        ? []
+        : compileStyleValues(
+            { [property]: stored },
+            "",
+            prefix
+          ).declarations.map(each => [each.property, each.value] as const)
+    );
+    return cssPropertiesOf(property).flatMap(cssProperty => {
+      const value = compiled.get(cssProperty) ?? reaching(cssProperty);
+      return value === undefined ? [] : [{ property: cssProperty, value }];
+    });
+  });
+}
+
+// --- a Section's Full screen
 
 /** At least the screen's height: `svh`, so a phone's toolbar hides none of it. */
 /** What Full screen writes as a Section's min height. */
 export const FULL_SCREEN = "100svh";
 
-export type HeightChoice = "auto" | "screen";
-
 /**
- * Fit content while no min height is set here, Full screen for its own, else
- * none.
+ * Whether the Section's min height shown here is Full screen: its own at the
+ * edited address, else the one reaching it from elsewhere.
  */
-export function heightOf(
+export function fullScreenOf(
   node: BlockNode,
   at: ShortcutAt,
   reaching: Reaching = NOTHING_REACHES
-): HeightChoice | undefined {
-  const shown = storedAt(node, at, "minHeight") ?? reaching("min-height");
-  // `auto` is what Fit content writes over a min height reaching from
-  // elsewhere.
-  if (shown === undefined || shown === "auto") return "auto";
-  return shown === FULL_SCREEN ? "screen" : undefined;
+): boolean {
+  return (
+    (storedAt(node, at, "minHeight") ?? reaching("min-height")) === FULL_SCREEN
+  );
 }
 
 /**
- * Full screen writes its min height here; Fit content clears it, or, where
- * one reaches from elsewhere, writes `auto` over it, since a clear would
- * leave that one in force.
+ * Full screen on writes its min height here. Off takes it away: the min
+ * height set here is cleared, so whatever lies beneath shows again (none on
+ * a plain Section, a Hero's own on a Hero), unless Full screen itself lies
+ * beneath (a wider device's, a style's), where a clear would leave it in
+ * force, and `auto` is written over it.
  */
-export function planHeight(
+export function planFullScreen(
   node: BlockNode,
-  choice: HeightChoice,
+  on: boolean,
   at: ShortcutAt,
   reaching: Reaching = NOTHING_REACHES
 ): BuilderOp | null {
-  if (choice === "screen")
-    return written(node, at, [["minHeight", FULL_SCREEN]]);
-  const over = reaching("min-height") === undefined ? null : "auto";
+  if (on) return written(node, at, [["minHeight", FULL_SCREEN]]);
+  const over = reaching("min-height") === FULL_SCREEN ? "auto" : null;
   return written(node, at, [["minHeight", over]]);
 }
 

@@ -48,12 +48,13 @@ const GENERATION = 1;
 /** A cookie store carrying one signed token, as the request would. */
 async function cookiesFor(
   scope: { collection: string; entryId: string; locale?: string },
-  options: { generation?: number } = {}
+  options: { generation?: number; embeddedDrafts?: boolean } = {}
 ) {
   const { token } = await signPreviewToken(scope, SECRET, {
     generation: options.generation ?? GENERATION,
     ttlSeconds: 600,
     minter: "minter-1",
+    ...(options.embeddedDrafts === true ? { embeddedDrafts: true } : {}),
   });
   return async () => ({
     get: (name: string) =>
@@ -319,5 +320,90 @@ describe("previewDraftGate", () => {
       SHARER,
       { routeAuthorized: false }
     );
+  });
+
+  describe("the drafts of what the page embeds", () => {
+    // A link minted to show them carries a grant naming, per embedded
+    // document, whether its draft may be drawn: the SHARER's answer, asked on
+    // every render. A link minted without it carries none, so the page's
+    // header, footer and components are read published.
+    it("carries no grant on a link minted without it", async () => {
+      const cookies = await cookiesFor({
+        collection: "pages",
+        entryId: "entry-1",
+      });
+
+      const grant = await gate(cookies)({ collection: "pages", slug: "about" });
+
+      expect(grant).toEqual(expect.objectContaining({ entryId: "entry-1" }));
+      expect(grant).not.toHaveProperty("embeddedDrafts");
+    });
+
+    it("asks, per embedded document, whether the sharer may preview its draft", async () => {
+      const cookies = await cookiesFor(
+        { collection: "pages", entryId: "entry-1", locale: "en" },
+        { embeddedDrafts: true }
+      );
+      const grant = await gate(cookies)({
+        collection: "pages",
+        slug: "about",
+        locale: "en",
+      });
+      if (grant === false || grant.embeddedDrafts === undefined) {
+        throw new Error("expected a grant carrying embedded drafts");
+      }
+      assertEntryPreviewable.mockClear();
+
+      expect(await grant.embeddedDrafts.allows("components", "header-1")).toBe(
+        true
+      );
+      // The same question the page's own draft is asked, about the embedded
+      // document, as the sharer, in the link's language, with no route gate
+      // claimed to have run.
+      expect(assertEntryPreviewable).toHaveBeenCalledWith(
+        "components",
+        "header-1",
+        SHARER,
+        { routeAuthorized: false, locale: "en" }
+      );
+    });
+
+    it("refuses an embedded draft the sharer may not preview", async () => {
+      const cookies = await cookiesFor(
+        { collection: "pages", entryId: "entry-1" },
+        { embeddedDrafts: true }
+      );
+      const grant = await gate(cookies)({ collection: "pages", slug: "about" });
+      if (grant === false || grant.embeddedDrafts === undefined) {
+        throw new Error("expected a grant carrying embedded drafts");
+      }
+      // The page stays previewable; the one component is not (a role that
+      // reads components but may not edit them, or one withdrawn since the
+      // link was minted). Asked at the read, so a withdrawal reaches a
+      // session already open.
+      assertEntryPreviewable.mockImplementation(async (collection: string) => {
+        if (collection === "components") throw new Error("forbidden");
+      });
+
+      expect(await grant.embeddedDrafts.allows("components", "card-1")).toBe(
+        false
+      );
+    });
+
+    it("grants nothing once the link has expired", async () => {
+      const cookies = await cookiesFor(
+        { collection: "pages", entryId: "entry-1" },
+        { embeddedDrafts: true }
+      );
+      vi.useFakeTimers();
+      try {
+        vi.setSystemTime(Date.now() + 601_000);
+        expect(
+          await gate(cookies)({ collection: "pages", slug: "about" })
+        ).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 });

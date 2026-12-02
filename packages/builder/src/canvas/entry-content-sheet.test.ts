@@ -5,7 +5,10 @@
  * light page whichever theme the admin is in. A note drawn on the admin's own
  * surface and scheme is a dark band on a white page in the dark theme.
  */
-import { ENTRY_CONTENT_NOTE_ATTRIBUTE } from "@nextlyhq/blocks-react";
+import {
+  ENTRY_CONTENT_ACTION_ATTRIBUTE,
+  ENTRY_CONTENT_NOTE_ATTRIBUTE,
+} from "@nextlyhq/blocks-react";
 import { describe, expect, it } from "vitest";
 
 import { CANVAS_FRAME_SHEET } from "./canvas-frame-sheet";
@@ -34,5 +37,27 @@ describe("an Entry content block's notes on the page", () => {
     expect(failed).not.toContain("--nx-builder-surface-raised");
     expect(failed).not.toContain("color-scheme");
     expect(failed).not.toContain("--nx-builder-text");
+  });
+});
+
+describe("an Entry content note's button on the page", () => {
+  const button = ruleFor(
+    `[${ENTRY_CONTENT_NOTE_ATTRIBUTE}] > [${ENTRY_CONTENT_ACTION_ATTRIBUTE}]`
+  );
+
+  it("is drawn in the note's own ink, at the row's end, never on the admin's surface", () => {
+    expect(button).toContain("color: inherit");
+    expect(button).toContain("border: 1px solid currentColor");
+    expect(button).toContain("background: transparent");
+    expect(button).toContain("margin-inline-start: auto");
+    expect(button).not.toContain("--nx-builder-surface-raised");
+  });
+
+  it("shows where the keyboard is, in the note's own ink", () => {
+    const ring = ruleFor(
+      `[${ENTRY_CONTENT_NOTE_ATTRIBUTE}] > [${ENTRY_CONTENT_ACTION_ATTRIBUTE}]:focus-visible`
+    );
+    expect(ring).toContain("outline: 2px solid currentColor");
+    expect(ring).not.toContain("--nx-builder");
   });
 });

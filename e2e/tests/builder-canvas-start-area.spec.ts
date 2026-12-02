@@ -10,7 +10,7 @@
  *   overlap, at Fit and at 100%, its text the same size at both. A card
  *   centred on the screen lands on the footer.
  * - "＋ Add a block" opens the picker by the button and adds at the page's
- *   top level, with the left side open and hidden; "Insert a saved section"
+ *   top level, with the left side open and hidden; "Add a saved section"
  *   opens Add on its Saved sections tab with focus in its search, and a
  *   saved section clicked there lands at the top level.
  * - A Heading dragged from Add onto the start area lands at the top level,
@@ -123,7 +123,7 @@ function addBlock(page: Page): Locator {
 
 function savedSection(page: Page): Locator {
   return startArea(page).getByRole("button", {
-    name: "Insert a saved section",
+    name: "Add a saved section",
   });
 }
 
@@ -279,6 +279,11 @@ test.describe("the start area of an empty page", () => {
     ) {
       await railButton(page, "Add").click();
     }
+    // The editor's canvas is mounted into the frame once the frame's page is
+    // ready, after the region and the start area are drawn. A press before
+    // then has no canvas to drag onto and is left alone, so the drag waits
+    // for the canvas itself, not only its region.
+    await expect(await canvasRoot(page)).toBeAttached({ timeout: 60_000 });
     await startArea(page).scrollIntoViewIfNeeded();
     const from = await page
       .getByRole("option", { name: "Heading", exact: true })
@@ -386,7 +391,7 @@ test.describe("the panels around an empty page", () => {
     const sides = async () => ({
       left: await leftToggle(page).getAttribute("aria-pressed"),
       inspector: await page
-        .getByRole("button", { name: "Inspector", exact: true })
+        .getByRole("button", { name: "Right panel", exact: true })
         .getAttribute("aria-pressed"),
       width: Math.round(
         (await page.getByRole("region", { name: "Canvas" }).boundingBox())

@@ -7,6 +7,7 @@
  *
  * @module di/registrations/register-notices
  */
+import { audienceHolders } from "../../domains/notices/notice-audience";
 import { NoticesService } from "../../domains/notices/notices-service";
 import { container } from "../container";
 
@@ -18,6 +19,12 @@ export function registerNoticeServices({
 }: RegistrationContext): void {
   container.registerSingleton<NoticesService>(
     "noticesService",
-    () => new NoticesService({ db: adapter, logger })
+    () =>
+      new NoticesService({
+        db: adapter,
+        logger,
+        // Everyone an alert's audience reaches, read on the pool.
+        audienceHolders: audience => audienceHolders(adapter, audience),
+      })
   );
 }

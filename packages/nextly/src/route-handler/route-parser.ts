@@ -3500,6 +3500,8 @@ function parseWebhookRoutes(
  *   GET  /api/notices/count  → getNoticeCount
  *   POST /api/notices/read   → markNoticesRead
  *   POST /api/notices/unread → markNoticesUnread
+ *   POST /api/notices/done   → markNoticesDone
+ *   POST /api/notices/undone → markNoticesUndone
  *
  * The handler owns its own auth: the person is always the signed-in user, so
  * no route carries a user.
@@ -3518,6 +3520,8 @@ function parseNoticeRoutes(
     "GET count": { operation: "count", method: "getNoticeCount" },
     "POST read": { operation: "update", method: "markNoticesRead" },
     "POST unread": { operation: "update", method: "markNoticesUnread" },
+    "POST done": { operation: "update", method: "markNoticesDone" },
+    "POST undone": { operation: "update", method: "markNoticesUndone" },
   };
   const route = routes[`${httpMethod} ${id ?? ""}`];
   return route === undefined

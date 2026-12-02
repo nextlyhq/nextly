@@ -174,7 +174,7 @@ function mount({
 
 async function openPicker(): Promise<HTMLElement> {
   fireEvent.click(
-    await screen.findByRole("button", { name: "Bind Text to a field" })
+    await screen.findByRole("button", { name: "Connect Text to a field" })
   );
   return screen.findByRole("listbox", { name: "Fields for Text" });
 }
@@ -293,7 +293,7 @@ describe("the picker in a component's own view", () => {
   it("names a bound setting on the chip, with no Fallback under it", async () => {
     mount({ bindings: { text: { $bind: "card-title", source: "setting" } } });
     await screen.findByRole("button", {
-      name: "Text: bound to Card title of this component's settings",
+      name: "Text: connected to Card title of this component's settings",
     });
     // The setting's value is what the block shows, its default where a page
     // gives none, so a fallback would never be shown.
@@ -306,14 +306,14 @@ describe("the picker in a component's own view", () => {
         text: { $bind: "title", source: "single", sourceKey: "homepage" },
       },
     });
-    await screen.findByRole("button", { name: /^Text: bound to Title/ });
+    await screen.findByRole("button", { name: /^Text: connected to Title/ });
     expect(screen.getByLabelText("Fallback")).toBeTruthy();
   });
 
   it("marks the setting bound now when the field is changed", async () => {
     mount({ bindings: { text: { $bind: "eyebrow", source: "setting" } } });
     const chip = await screen.findByRole("button", {
-      name: /^Text: bound to Eyebrow/,
+      name: /^Text: connected to Eyebrow/,
     });
     fireEvent.keyDown(chip, { key: "Enter" });
     fireEvent.click(
@@ -342,7 +342,7 @@ describe("the picker in a component's own view", () => {
       },
     });
     const chip = await screen.findByRole("button", {
-      name: /^Text: bound to Title/,
+      name: /^Text: connected to Title/,
     });
     fireEvent.keyDown(chip, { key: "Enter" });
     fireEvent.click(

@@ -52,7 +52,9 @@ export {
   planChildHeight,
   planChildPlace,
   planChildSize,
+  planChildSizeReset,
   planChildWidth,
+  planChildWidthReset,
   readChildHeight,
   readChildPlace,
   readChildSize,
@@ -73,17 +75,20 @@ export type {
  * cascade widest first, and the edited state's values, cascading the same
  * way, go over all of them, so a Hover value set at any wider device beats a
  * Normal one at this device. A shared style edited on its own is read so.
+ *
+ * Keyed by any property names, the layout's by default, so every reading of
+ * a target's own values (Position's as well as Arrange's) cascades them here.
  */
-export function ownCascade(
+export function ownCascade<Key extends string = LayoutProperty>(
   order: readonly string[],
-  own: (device: string) => LayoutValues,
-  normal: (device: string) => LayoutValues
-): (device: string) => LayoutValues {
+  own: (device: string) => Readonly<Partial<Record<Key, string>>>,
+  normal: (device: string) => Readonly<Partial<Record<Key, string>>>
+): (device: string) => Readonly<Partial<Record<Key, string>>> {
   const upTo = (
     device: string,
-    read: (device: string) => LayoutValues
-  ): Partial<Record<LayoutProperty, string>> => {
-    const merged: Partial<Record<LayoutProperty, string>> = {};
+    read: (device: string) => Readonly<Partial<Record<Key, string>>>
+  ): Partial<Record<Key, string>> => {
+    const merged: Partial<Record<Key, string>> = {};
     for (const each of order) {
       Object.assign(merged, read(each));
       if (each === device) break;

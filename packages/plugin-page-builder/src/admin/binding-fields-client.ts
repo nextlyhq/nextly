@@ -55,7 +55,7 @@ async function askFields(
     body: request,
   });
   if (body === undefined || !Array.isArray(body.sources)) {
-    throw new Error("The fields a binding can read could not be read.");
+    throw new Error("The fields a setting can connect to could not be read.");
   }
   return body.sources;
 }
@@ -173,7 +173,7 @@ export function unbindPlanner(
       body: request,
     });
     if (body === undefined || !("refusal" in body || "kept" in body)) {
-      throw new Error("The unbind could not be planned.");
+      throw new Error("The disconnect could not be planned.");
     }
     return body;
   };

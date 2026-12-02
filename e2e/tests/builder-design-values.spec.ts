@@ -15,7 +15,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import { openEditorWith } from "./canvas/editor-driver";
-import { openDesignGroup } from "./support/design-groups";
+import { openDesignGroup, openTextTabGroup } from "./support/design-groups";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 import { countEveryPage } from "./support/usage-count";
@@ -98,9 +98,13 @@ test("a size is a number with a unit menu, saves a bare number as pixels, and it
     await openDesign(page, "Spacing");
     const panel = page.getByRole("region", { name: "Design panel" });
 
-    await panel.getByRole("button", { name: /^Space 4/ }).click();
+    // Space 2, not the built-in Space 4, which Design lists only while
+    // something uses it.
+    await panel.getByRole("button", { name: /^Space 2/ }).click();
     const editor = page.locator(".nx-vars-editor");
-    await expect(editor.getByLabel("Light", { exact: true })).toHaveValue("1");
+    await expect(editor.getByLabel("Light", { exact: true })).toHaveValue(
+      "0.5"
+    );
     await editor.getByLabel("Unit for Light").click();
     for (const unit of ["px", "rem", "em", "%", "vw", "vh"]) {
       await expect(
@@ -111,7 +115,7 @@ test("a size is a number with a unit menu, saves a bare number as pixels, and it
     const light = editor.getByLabel("Light", { exact: true });
     await light.fill("16");
     await light.press("Enter");
-    await expect.poll(() => storedValue(page, "space.4")).toBe("16px");
+    await expect.poll(() => storedValue(page, "space.2")).toBe("16px");
     await page.keyboard.press("Escape");
     await expect(editor).toBeHidden();
 
@@ -152,8 +156,10 @@ test("a line height of 20 offers 20px, and uses it when asked", async ({
   try {
     await seed(page, { tokens: TOKENS });
     await openEditorWith(page, NODES, "values-text");
-    await openDesign(page, "Type");
+    await openDesign(page, "Text");
     const panel = page.getByRole("region", { name: "Design panel" });
+    // A first visit opens only the tab's first section: open the type scale.
+    await openTextTabGroup(panel, "Type scale");
     // The type size's row; the Type tab also lists the Body font.
     await panel.getByRole("button", { name: /^Body, size/ }).click();
     const editor = page.locator(".nx-vars-editor");
@@ -179,7 +185,7 @@ test("a font variable is picked from the site's and the system's fonts, and a we
   try {
     await seed(page, { tokens: TOKENS });
     await openEditorWith(page, NODES, "values-text");
-    await openDesign(page, "Type");
+    await openDesign(page, "Text");
     const panel = page.getByRole("region", { name: "Design panel" });
     const editor = page.locator(".nx-vars-editor");
 

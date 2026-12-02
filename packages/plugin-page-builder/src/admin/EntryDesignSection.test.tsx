@@ -19,6 +19,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type {
@@ -45,10 +46,20 @@ let read: {
   error: Error | null;
 } = { data: undefined, error: null };
 const refetch = vi.fn();
+/** The surrounding document's saved state, as the editor reports it. */
+let documentStatus: { status: string; hasWorkingDraft: boolean } | null = {
+  status: "published",
+  hasWorkingDraft: false,
+};
+/** What a fresh read of the entry's design answers, as "View page" asks. */
+let freshRead: () => Promise<unknown> = () => Promise.resolve(undefined);
 const navigated: string[] = [];
 const toasts = { success: vi.fn(), error: vi.fn() };
 
 const asked: string[] = [];
+
+/** What the admin's preference store holds, by key, for this case. */
+const stored = new Map<string, string>();
 
 /** The surrounding editor's preview, as `useDocumentPreview` answers it. */
 let documentPreview: {
@@ -80,7 +91,8 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
     writes.push(args.body);
     return writeAnswer();
   },
-  readPluginRoute: () => Promise.resolve(undefined),
+  readPluginRoute: () => freshRead(),
+  useDocumentStatus: () => documentStatus,
   navigateTo: (to: string) => {
     navigated.push(to);
   },
@@ -88,7 +100,12 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
     error.message === "" ? fallback : error.message,
   useDocumentPreview: () => documentPreview,
   useCurrentUserId: () => "u1",
-  devicePreferenceStore: () => ({ read: () => null, write: () => undefined }),
+  devicePreferenceStore: (key: string) => ({
+    read: () => stored.get(key) ?? null,
+    write: (value: string) => {
+      stored.set(key, value);
+    },
+  }),
 }));
 
 vi.mock("@nextlyhq/ui", async importOriginal => {
@@ -100,6 +117,13 @@ const { EntryDesignSection, entryDesignStateOf } = await import(
   "./EntryDesignSection"
 );
 const { TemplateIntro } = await import("./TemplateIntro");
+const { rememberedEntry, templatePreviewStore } = await import(
+  "./editor/template-preview-memory"
+);
+
+/** The entry the builder will preview template `id` with, for this author. */
+const previewedWith = (id: string) =>
+  rememberedEntry(templatePreviewStore("u1"), id);
 
 /** A read's answer for Posts, with the template and own designs given. */
 function answer(
@@ -112,6 +136,7 @@ function answer(
     mayGiveDesign?: boolean;
     servedBySite?: EntryDesignsResponse["meta"]["servedBySite"];
     address?: string | null;
+    entryPage?: string | null;
     hasPages?: boolean;
   } = {}
 ): EntryDesignsResponse {
@@ -139,6 +164,7 @@ function answer(
       servedBySite: null,
       // Served by the page builder unless a test takes the address away.
       address: "/blog",
+      entryPage: null,
       entry: "p1",
       templatesCollection: "templates",
       names: { singular: "Post", plural: "Posts" },
@@ -179,12 +205,15 @@ function section(actionsDisabled = false) {
 }
 
 beforeEach(() => {
+  stored.clear();
   asked.length = 0;
   writes.length = 0;
   dryRuns.length = 0;
   dryRunAnswer = () => judged([]);
   navigated.length = 0;
   refetch.mockReset();
+  documentStatus = { status: "published", hasWorkingDraft: false };
+  freshRead = () => Promise.resolve(undefined);
   toasts.success.mockReset();
   toasts.error.mockReset();
   writeAnswer = () => Promise.resolve({ message: "", item: {} });
@@ -196,6 +225,16 @@ afterEach(() => {
   read = { data: undefined, error: null };
   routing = { data: { mayManageRouting: true }, error: null };
 });
+
+/** The own-design offer, named by its first words; its note follows them. */
+const GIVE = /^Give this post its own design/;
+
+/** Open the one-line card's ⋯ menu, where its other actions are. */
+async function openDesignMenu(): Promise<void> {
+  await userEvent.click(
+    screen.getByRole("button", { name: "More design actions" })
+  );
+}
 
 describe("the entry's Design section", () => {
   it("draws nothing until the read has answered, so no empty heading shows", () => {
@@ -212,7 +251,7 @@ describe("the entry's Design section", () => {
     expect(container.innerHTML).toBe("");
   });
 
-  it("names the template and offers the entry its own design", async () => {
+  it("draws one line, Design: Blog post · Preview, its other actions in its menu", async () => {
     read = { data: answer(), error: null };
     section();
 
@@ -220,21 +259,18 @@ describe("the entry's Design section", () => {
     expect(
       screen.getByRole("heading", { name: "Design: Blog post" })
     ).toBeTruthy();
-    expect(
-      screen.getByText(
-        "Every post uses it. Edit the template to change all posts."
-      )
-    ).toBeTruthy();
     expect(screen.getByRole("button", { name: "Preview" })).toBeTruthy();
-    expect(
-      screen.getByText(
-        "It starts as a copy of the published template. Later changes to the template won't reach it."
-      )
-    ).toBeTruthy();
+    // One line: no sentence under it, and no other action on its face.
+    expect(screen.queryByText(/Every post uses it/)).toBeNull();
+    expect(screen.queryByText(/It starts as a copy/)).toBeNull();
+    expect(screen.queryByRole("button", { name: GIVE })).toBeNull();
 
-    fireEvent.click(
-      screen.getByRole("button", { name: "Give this post its own design" })
+    await openDesignMenu();
+    // What the copy means, said where it is offered.
+    expect(screen.getByRole("menuitem", { name: GIVE }).textContent).toContain(
+      "It starts as a copy of the published template. Later changes to the template won't reach it."
     );
+    await userEvent.click(screen.getByRole("menuitem", { name: GIVE }));
     await waitFor(() => expect(refetch).toHaveBeenCalled());
     expect(writes).toEqual([
       {
@@ -245,10 +281,14 @@ describe("the entry's Design section", () => {
       "Own design created as a copy of Blog post"
     );
 
-    fireEvent.click(
-      screen.getByRole("button", { name: "Open the Blog post template" })
+    expect(previewedWith("t1")).toBeUndefined();
+    await openDesignMenu();
+    await userEvent.click(
+      screen.getByRole("menuitem", { name: "Open the Blog post template" })
     );
     expect(navigated).toEqual(["/admin/collections/templates/t1/builder"]);
+    // The builder previews the post it was opened from.
+    expect(previewedWith("t1")).toBe("p1");
   });
 
   it("draws nothing where the templates were withheld from the reader", () => {
@@ -269,21 +309,144 @@ describe("the entry's Design section", () => {
     ]);
   });
 
-  it("offers no own design to an author who may not give one", () => {
-    read = { data: answer({ mayGiveDesign: false }), error: null };
+  it("ends the line with View page, the entry's own page, where it has one", () => {
+    read = { data: answer({ entryPage: "/blog/hello" }), error: null };
     section();
-    expect(
-      screen.queryByRole("button", { name: "Give this post its own design" })
-    ).toBeNull();
+    const page = screen.getByRole("link", { name: "View page" });
+    expect(page.getAttribute("href")).toBe("/blog/hello");
+    expect(page.getAttribute("target")).toBe("_blank");
+    // Readable whatever the site's brand colour: the text colour, and
+    // underlined at rest, as the admin's other small links are.
+    const classes = page.className.split(/\s+/);
+    expect(classes).toContain("text-foreground");
+    expect(classes).toContain("underline");
+    expect(classes).not.toContain("text-primary");
   });
 
-  it("holds the offer while the document's changes are held", () => {
+  it("goes, when pressed, to the page as the site answers it now: a slug saved since is followed", async () => {
+    // Saved on a published post of a collection without drafts: its state
+    // did not change, so only the press can know the new address.
+    read = { data: answer({ entryPage: "/blog/hello" }), error: null };
+    freshRead = () =>
+      Promise.resolve(answer({ entryPage: "/blog/hello-again" }));
+    const tab = { opener: {}, location: { href: "" }, close: vi.fn() };
+    const open = vi.spyOn(window, "open").mockReturnValue(tab as never);
+    section();
+    fireEvent.click(screen.getByRole("link", { name: "View page" }));
+    // Opened at once, while the press is the browser's to allow.
+    expect(open).toHaveBeenCalledWith("", "_blank");
+    expect(tab.opener).toBeNull();
+    await waitFor(() => expect(tab.location.href).toBe("/blog/hello-again"));
+    open.mockRestore();
+  });
+
+  it("leaves the link to open its own address where the browser refuses the tab", () => {
+    read = { data: answer({ entryPage: "/blog/hello" }), error: null };
+    let asked = 0;
+    freshRead = () => {
+      asked += 1;
+      return Promise.resolve(answer({ entryPage: "/blog/hello" }));
+    };
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    section();
+    // Not prevented: the link's own navigation goes ahead.
+    expect(
+      fireEvent.click(screen.getByRole("link", { name: "View page" }))
+    ).toBe(true);
+    expect(asked).toBe(0);
+    open.mockRestore();
+  });
+
+  it("says, when pressed, that the post has no page now, and closes the tab", async () => {
+    read = { data: answer({ entryPage: "/blog/hello" }), error: null };
+    freshRead = () => Promise.resolve(answer({ entryPage: null }));
+    const tab = { opener: {}, location: { href: "" }, close: vi.fn() };
+    const open = vi.spyOn(window, "open").mockReturnValue(tab as never);
+    section();
+    fireEvent.click(screen.getByRole("link", { name: "View page" }));
+    await waitFor(() =>
+      expect(toasts.error).toHaveBeenCalledWith(
+        "This post has no page on the site now."
+      )
+    );
+    expect(tab.close).toHaveBeenCalled();
+    expect(tab.location.href).toBe("");
+    open.mockRestore();
+  });
+
+  it("says, when the fresh read fails, that the address couldn't be checked, never that the page is gone", async () => {
+    read = { data: answer({ entryPage: "/blog/hello" }), error: null };
+    freshRead = () => Promise.reject(new Error("Failed to fetch"));
+    const tab = { opener: {}, location: { href: "" }, close: vi.fn() };
+    const open = vi.spyOn(window, "open").mockReturnValue(tab as never);
+    section();
+    fireEvent.click(screen.getByRole("link", { name: "View page" }));
+    await waitFor(() =>
+      expect(toasts.error).toHaveBeenCalledWith(
+        "The address of this post's page couldn't be checked. Try again."
+      )
+    );
+    expect(toasts.error).not.toHaveBeenCalledWith(
+      "This post has no page on the site now."
+    );
+    expect(tab.close).toHaveBeenCalled();
+    expect(tab.location.href).toBe("");
+    open.mockRestore();
+  });
+
+  it("reads the card again when the document's saved state changes, and not before", () => {
+    read = { data: answer({ entryPage: "/blog/hello" }), error: null };
+    const view = section();
+    expect(refetch).not.toHaveBeenCalled();
+    // Drawn again with the same state: nothing to read.
+    view.rerender(
+      <EntryDesignSection
+        collectionSlug="posts"
+        entryId="p1"
+        documentLock={{ readOnly: false, actionsDisabled: false }}
+        mayWrite={() => true}
+        documentChanged={() => {}}
+      />
+    );
+    expect(refetch).not.toHaveBeenCalled();
+    // Unpublished: where its page is may have changed.
+    documentStatus = { status: "draft", hasWorkingDraft: false };
+    view.rerender(
+      <EntryDesignSection
+        collectionSlug="posts"
+        entryId="p1"
+        documentLock={{ readOnly: false, actionsDisabled: false }}
+        mayWrite={() => true}
+        documentChanged={() => {}}
+      />
+    );
+    expect(refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers no View page where the entry has no page of its own", () => {
+    read = { data: answer(), error: null };
+    section();
+    expect(screen.queryByRole("link", { name: "View page" })).toBeNull();
+  });
+
+  it("offers no own design to an author who may not give one", async () => {
+    read = { data: answer({ mayGiveDesign: false }), error: null };
+    section();
+    await openDesignMenu();
+    expect(screen.queryByRole("menuitem", { name: GIVE })).toBeNull();
+    // The menu still holds the template.
+    expect(
+      screen.getByRole("menuitem", { name: "Open the Blog post template" })
+    ).toBeTruthy();
+  });
+
+  it("holds the offer while the document's changes are held", async () => {
     read = { data: answer(), error: null };
     section(true);
-    const give = screen.getByRole("button", {
-      name: "Give this post its own design",
-    }) as HTMLButtonElement;
-    expect(give.disabled).toBe(true);
+    await openDesignMenu();
+    expect(
+      screen.getByRole("menuitem", { name: GIVE }).getAttribute("aria-disabled")
+    ).toBe("true");
   });
 
   it("says a refusal in the site's own words", async () => {
@@ -291,9 +454,8 @@ describe("the entry's Design section", () => {
     writeAnswer = () =>
       Promise.reject(new Error("This entry already has its own design (d9)."));
     section();
-    fireEvent.click(
-      screen.getByRole("button", { name: "Give this post its own design" })
-    );
+    await openDesignMenu();
+    await userEvent.click(screen.getByRole("menuitem", { name: GIVE }));
     await waitFor(() =>
       expect(toasts.error).toHaveBeenCalledWith(
         "This entry already has its own design (d9)."
@@ -416,10 +578,13 @@ describe("the entry's Design section", () => {
     expect(screen.queryByText("Design: none yet")).toBeNull();
     // Not a page on the site yet, so there is nothing of it to preview.
     expect(screen.queryByRole("button", { name: "Preview" })).toBeNull();
+    expect(previewedWith("t1")).toBeUndefined();
     fireEvent.click(
       screen.getByRole("button", { name: "Open the Blog post template" })
     );
     expect(navigated).toEqual(["/admin/collections/templates/t1/builder"]);
+    // The builder previews the post it was opened from.
+    expect(previewedWith("t1")).toBe("p1");
   });
 
   it("explains collection templates where there is none, with the picture at the collection's address, and makes one", async () => {
@@ -579,8 +744,13 @@ describe("a collection with no address", () => {
     "The design is ready, but no posts are shown as pages yet: they have no address.";
 
   it("says no post is shown as a page yet, and offers to set the address to someone who may", () => {
-    read = { data: answer({ address: null }), error: null };
+    // A page named without an address is still no page to view.
+    read = {
+      data: answer({ address: null, entryPage: "/blog/hello" }),
+      error: null,
+    };
     section();
+    expect(screen.queryByRole("link", { name: "View page" })).toBeNull();
     expect(
       screen.getByRole("heading", { name: "Design: Blog post" })
     ).toBeTruthy();
@@ -601,7 +771,7 @@ describe("a collection with no address", () => {
     expect(screen.getByText(NOT_SHOWN)).toBeTruthy();
     expect(
       screen.getByText(
-        "Someone who manages template routing can set the address."
+        "Someone with the “Manage template routing” permission can set the address."
       )
     ).toBeTruthy();
     expect(
@@ -627,7 +797,7 @@ describe("a collection with no address", () => {
     ).toBeNull();
     expect(
       screen.getByText(
-        "Someone who manages template routing can set the address."
+        "Someone with the “Manage template routing” permission can set the address."
       )
     ).toBeTruthy();
   });
@@ -660,13 +830,11 @@ describe("a collection with no address", () => {
     expect(screen.queryByText(/Visitors still see/)).toBeNull();
   });
 
-  it("keeps its usual words, and asks nothing of routing, where the collection has an address", () => {
+  it("keeps its one line, and asks nothing of routing, where the collection has an address", () => {
     read = { data: answer({ address: "/blog" }), error: null };
     section();
     expect(
-      screen.getByText(
-        "Every post uses it. Edit the template to change all posts."
-      )
+      screen.getByRole("heading", { name: "Design: Blog post" })
     ).toBeTruthy();
     expect(screen.queryByText(NOT_SHOWN)).toBeNull();
     expect(
@@ -733,7 +901,7 @@ describe("the card's Preview", () => {
     expect(screen.queryByRole("button", { name: "Preview" })).toBeNull();
     // The rest of the card stands.
     expect(
-      screen.getByRole("button", { name: "Give this post its own design" })
+      screen.getByRole("button", { name: "More design actions" })
     ).toBeTruthy();
   });
 });

@@ -146,6 +146,13 @@ async function drawn(
 
 const PICKED: FormProps = { form: { provider: "acme-forms", ref: "contact" } };
 
+/**
+ * A radio choice with no description, exactly as the block drew one before
+ * choices could carry one.
+ */
+const FIXED_PRICE_CHOICE =
+  '<label class="nx-bp-core--form--choice"><input type="radio" class="nx-bp-core--form--tick" name="plan" value="fixed"/>Fixed price</label>';
+
 describe("a provider's form on a published page", () => {
   it("is drawn on the server from the provider's description", async () => {
     const forms = formsAnswering(() => Promise.resolve(CONTACT));
@@ -231,22 +238,63 @@ describe("a provider's form on a published page", () => {
     expect(when).not.toContain("data-nx-owned");
   });
 
-  it("says beside a file field that sending a file needs JavaScript", async () => {
+  it("draws a file field a plain post sends, with no word of a script", async () => {
     const out = await page(
-      formsAnswering(() => Promise.resolve(CONTACT)),
+      formsAnswering(() =>
+        Promise.resolve({
+          ...CONTACT,
+          fields: [
+            ...CONTACT.fields,
+            { name: "photos", label: "Photos", kind: "file", maxFiles: 3 },
+          ],
+        })
+      ),
       PICKED
     );
-    const file = out.match(/<input[^>]*name="brief"[^>]*>/)?.[0] ?? "";
-    const ids = /aria-describedby="([^"]+)"/.exec(file)?.[1]?.split(" ") ?? [];
-    // Its own note, read with the control, and the error slot after it.
-    expect(ids).toHaveLength(2);
-    expect(out).toMatch(
-      new RegExp(
-        `<p id="${ids[0]}"[^>]*>This form needs JavaScript to send a file\\.</p>`
-      )
+    const brief = out.match(/<input[^>]*name="brief"[^>]*>/)?.[0] ?? "";
+    const photos = out.match(/<input[^>]*name="photos"[^>]*>/)?.[0] ?? "";
+    // Must-be-found: both controls are drawn at all.
+    expect(brief).toContain('type="file"');
+    expect(photos).toContain('type="file"');
+    expect(out).not.toMatch(/JavaScript/);
+    // Its error slot alone describes it: no note beside it.
+    const ids = /aria-describedby="([^"]+)"/.exec(brief)?.[1]?.split(" ") ?? [];
+    expect(ids).toHaveLength(1);
+    // One file, or several where the field takes several.
+    expect(brief).not.toMatch(/\smultiple/);
+    expect(photos).toMatch(/\smultiple=""/);
+  });
+
+  it("names itself in the address it posts to when it carries a file", async () => {
+    const forms = formsAnswering(() => Promise.resolve(CONTACT));
+    const out = await page(forms, PICKED);
+    const action = /<form[^>]*action="([^"]+)"/.exec(out)?.[1] ?? "";
+    // So the receiver knows the form, and the most it may send, before it
+    // reads a byte of the post.
+    const url = new URL(
+      action.replaceAll("&amp;", "&"),
+      "https://site.example"
     );
-    // Only beside a file field.
-    expect(out.match(/needs JavaScript to send a file/g)).toHaveLength(1);
+    expect(url.pathname).toBe(
+      "/admin/api/plugins/@nextlyhq/plugin-page-builder/forms/send"
+    );
+    expect(url.searchParams.get("_form")).toBe("page:p1");
+    expect(url.searchParams.get("_node")).toBe("form0");
+    expect(url.searchParams.get("_return")).toBe("/quote");
+    // A form with no file posts to the bare address, as before.
+    const plain = await page(
+      formsAnswering(() =>
+        Promise.resolve({
+          ...CONTACT,
+          fields: CONTACT.fields.filter(field => field.kind !== "file"),
+          encoding: "urlencoded",
+        })
+      ),
+      PICKED
+    );
+    expect(/<form[^>]*action="([^"]+)"/.exec(plain)?.[1]).toBe(
+      "/admin/api/plugins/@nextlyhq/plugin-page-builder/forms/send"
+    );
   });
 
   it("posts to the receiver as the simple form does", async () => {
@@ -406,5 +454,236 @@ describe("a provider's own script", () => {
       PICKED
     );
     expect(out).not.toContain("<script");
+  });
+});
+
+describe("a provider's defaults and a dropdown's empty choice", () => {
+  /** The page drawing CONTACT with `fields` in place of its own. */
+  async function drawnWith(fields: FormDrawing["fields"]): Promise<string> {
+    return page(
+      formsAnswering(() =>
+        Promise.resolve({ ...CONTACT, fields, encoding: "urlencoded" })
+      ),
+      PICKED
+    );
+  }
+  const OPTIONS = [
+    { value: "north", label: "North" },
+    { value: "south", label: "South" },
+  ];
+  /** The `<select>` named `name`, whole. */
+  const selectOf = (out: string, name: string): string =>
+    new RegExp(`<select[^>]*name="${name}"[^>]*>.*?</select>`).exec(out)?.[0] ??
+    "";
+
+  it("draws a dropdown with neither as it always has: an empty Choose… first", async () => {
+    const out = await drawnWith([
+      { name: "where", label: "Where", kind: "select", options: OPTIONS },
+    ]);
+    // The markup a form saved before either setting is drawn with, exactly.
+    expect(
+      selectOf(out, "where").replace(
+        / id="[^"]*"| aria-describedby="[^"]*"| class="[^"]*"/g,
+        ""
+      )
+    ).toBe(
+      '<select name="where"><option value="" selected="">Choose…</option><option value="north">North</option><option value="south">South</option></select>'
+    );
+  });
+
+  it("draws the stored placeholder as the empty first choice", async () => {
+    const out = await drawnWith([
+      {
+        name: "where",
+        label: "Where",
+        kind: "select",
+        placeholder: "Select a location",
+        options: OPTIONS,
+      },
+    ]);
+    const select = selectOf(out, "where");
+    expect(select).toContain(
+      '<option value="" selected="">Select a location</option>'
+    );
+    expect(select).not.toContain("Choose…");
+  });
+
+  it("draws no empty choice where the dropdown does not start empty", async () => {
+    const out = await drawnWith([
+      {
+        name: "where",
+        label: "Where",
+        kind: "select",
+        placeholder: "Select a location",
+        startEmpty: false,
+        options: OPTIONS,
+      },
+    ]);
+    const select = selectOf(out, "where");
+    // Must-be-found: the dropdown is drawn with its options.
+    expect(select).toContain('<option value="north"');
+    expect(select).not.toContain('<option value=""');
+    expect(select).not.toContain("Select a location");
+  });
+
+  it("preselects a dropdown's default option, its empty choice kept", async () => {
+    const out = await drawnWith([
+      {
+        name: "where",
+        label: "Where",
+        kind: "select",
+        defaultValue: "south",
+        options: OPTIONS,
+      },
+    ]);
+    const select = selectOf(out, "where");
+    expect(select).toContain(
+      '<option value="south" selected="">South</option>'
+    );
+    expect(select).toContain('<option value="">Choose…</option>');
+  });
+
+  it("ticks a Choice's, a group's and a lone checkbox's defaults, and fills a text field's", async () => {
+    const out = await drawnWith([
+      {
+        name: "size",
+        label: "Size",
+        kind: "radio",
+        defaultValue: "south",
+        options: OPTIONS,
+      },
+      {
+        name: "areas",
+        label: "Areas",
+        kind: "checkbox",
+        defaultValue: ["north", "south"],
+        options: OPTIONS,
+      },
+      {
+        name: "news",
+        label: "Send me news",
+        kind: "checkbox",
+        defaultValue: true,
+      },
+      {
+        name: "city",
+        label: "City",
+        kind: "text",
+        defaultValue: "Springfield",
+      },
+    ]);
+    const input = (name: string, value?: string): string =>
+      new RegExp(
+        `<input[^>]*name="${name}"${value === undefined ? "" : `[^>]*value="${value}"`}[^>]*>`
+      ).exec(out)?.[0] ?? "";
+    // Must-be-found: each control is drawn.
+    for (const found of [
+      input("size", "north"),
+      input("size", "south"),
+      input("areas", "north"),
+      input("news"),
+      input("city"),
+    ]) {
+      expect(found).not.toBe("");
+    }
+    expect(input("size", "north")).not.toMatch(/\schecked/);
+    expect(input("size", "south")).toMatch(/\schecked=""/);
+    expect(input("areas", "north")).toMatch(/\schecked=""/);
+    expect(input("areas", "south")).toMatch(/\schecked=""/);
+    expect(input("news")).toMatch(/\schecked=""/);
+    expect(input("city")).toContain('value="Springfield"');
+  });
+
+  it("ticks and fills nothing where no default is set", async () => {
+    const out = await drawnWith([
+      { name: "size", label: "Size", kind: "radio", options: OPTIONS },
+      { name: "news", label: "Send me news", kind: "checkbox" },
+      { name: "city", label: "City", kind: "text" },
+    ]);
+    expect(out).toMatch(/<input[^>]*name="size"/);
+    expect(out).not.toMatch(/\schecked/);
+    expect(/<input[^>]*name="city"[^>]*>/.exec(out)?.[0]).not.toContain(
+      "value="
+    );
+  });
+});
+
+describe("a choice's description", () => {
+  const PLANS = [
+    {
+      value: "hourly",
+      label: "Pay by the hour",
+      description: "Billed in 15-minute steps",
+    },
+    { value: "fixed", label: "Fixed price" },
+  ];
+  async function drawnWith(fields: FormDrawing["fields"]): Promise<string> {
+    return page(
+      formsAnswering(() =>
+        Promise.resolve({ ...CONTACT, fields, encoding: "urlencoded" })
+      ),
+      PICKED
+    );
+  }
+  /** The `<label>` holding the input of `name` sending `value`, whole. */
+  const choiceOf = (out: string, name: string, value: string): string =>
+    new RegExp(
+      `<label[^>]*>(?:(?!</label>).)*?<input[^>]*name="${name}"[^>]*value="${value}"[^>]*>.*?</label>`
+    ).exec(out)?.[0] ?? "";
+
+  it("draws it under the choice's label, read with its control", async () => {
+    const out = await drawnWith([
+      { name: "plan", label: "Plan", kind: "radio", options: PLANS },
+    ]);
+    const hourly = choiceOf(out, "plan", "hourly");
+    const id = /<span id="([^"]+)"[^>]*>Billed in 15-minute steps<\/span>/.exec(
+      hourly
+    )?.[1];
+    // Must-be-found: the description is drawn, inside the choice.
+    expect(id).toBeDefined();
+    expect(hourly).toMatch(
+      new RegExp(
+        `<span class="[^"]*nx-bp-core--form--choice-label[^"]*">Pay by the hour<span id="${id}" class="[^"]*nx-bp-core--form--choice-description[^"]*" aria-hidden="true">`
+      )
+    );
+    // The control is described by it; hidden from the label's words, so a
+    // screen reader says it once, as the description, not in the name too.
+    const described = /<input[^>]*aria-describedby="([^"]+)"/.exec(hourly)?.[1];
+    expect(described?.split(" ")[0]).toBe(id);
+  });
+
+  it("draws a checkbox group's descriptions the same way", async () => {
+    const out = await drawnWith([
+      { name: "plans", label: "Plans", kind: "checkbox", options: PLANS },
+    ]);
+    expect(choiceOf(out, "plans", "hourly")).toContain(
+      ">Billed in 15-minute steps</span>"
+    );
+  });
+
+  it("keeps a choice with no description exactly as it was drawn", async () => {
+    const out = await drawnWith([
+      { name: "plan", label: "Plan", kind: "radio", options: PLANS },
+    ]);
+    expect(choiceOf(out, "plan", "fixed")).toBe(FIXED_PRICE_CHOICE);
+    expect(choiceOf(out, "plan", "fixed")).not.toContain("<span");
+  });
+
+  it("gives each copy's descriptions ids of their own", async () => {
+    const forms = formsAnswering(() =>
+      Promise.resolve({
+        ...CONTACT,
+        fields: [
+          { name: "plan", label: "Plan", kind: "radio", options: PLANS },
+        ],
+        encoding: "urlencoded",
+      })
+    );
+    const out = await page(forms, PICKED, PICKED);
+    const ids = [...out.matchAll(/<span id="([^"]+)"[^>]*>Billed in/g)].map(
+      match => match[1]
+    );
+    expect(ids).toHaveLength(2);
+    expect(new Set(ids).size).toBe(2);
   });
 });

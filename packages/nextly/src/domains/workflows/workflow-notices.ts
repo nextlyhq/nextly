@@ -464,11 +464,15 @@ const withStep = (data: WorkflowNoticeData, word: string): string =>
 /** One workflow notice kind, every one sharing the snapshot, the link and the subject. */
 function workflowNoticeKind(
   key: string,
+  label: string,
   data: z.ZodType<WorkflowNoticeData>,
   render: (data: WorkflowNoticeData) => { title: string; sentence: string }
 ): NoticeKind<WorkflowNoticeData> {
   return defineNoticeKind<WorkflowNoticeData>({
     key,
+    // What a person did that involves the reader: listed in For you.
+    intent: "activity",
+    label,
     subjectType: DOCUMENT_SUBJECT,
     data,
     render: (snapshot, context): NoticeText => {
@@ -487,6 +491,7 @@ function workflowNoticeKind(
 /** @experimental */
 export const WORKFLOW_ASSIGNED_NOTICE = workflowNoticeKind(
   "workflows.assigned",
+  "Assigned to you",
   withoutCommentData,
   data => ({
     title: `${titled(data, true)} was assigned to you`,
@@ -497,6 +502,7 @@ export const WORKFLOW_ASSIGNED_NOTICE = workflowNoticeKind(
 /** @experimental */
 export const WORKFLOW_APPROVED_NOTICE = workflowNoticeKind(
   "workflows.approved",
+  "Approved",
   withoutCommentData,
   data => ({
     title: `${titled(data, true)} was approved`,
@@ -507,6 +513,7 @@ export const WORKFLOW_APPROVED_NOTICE = workflowNoticeKind(
 /** @experimental */
 export const WORKFLOW_CHANGES_REQUESTED_NOTICE = workflowNoticeKind(
   "workflows.changes-requested",
+  "Changes requested",
   changesRequestedData,
   data => ({
     title: `Changes were requested on ${titled(data)}`,

@@ -256,6 +256,17 @@ often. If you need strictly per-entry or per-locale granularity on a
 high-traffic route, tag with the entry/locale tag alone rather than this helper's
 broad, safe default.
 
+### `entryIdTag(collection, id)`
+
+The entry-id tag alone, `nextly:{collection}:id:{id}`, without the collection
+tag `nextlyTags` leads with: for a read that names one record and should refresh
+when that record changes, not when any of its siblings do. Every write to the
+entry expires it. The page builder tags the components and forms a page places
+this way, so saving one refreshes only the pages that draw it. A form provider
+names it through `cacheTags`
+([Forms](/docs/page-builder/forms#when-a-providers-form-changes)). It is exported
+from `nextly`, `nextly/runtime` and `@nextlyhq/plugin-sdk`, and is experimental.
+
 For a singleton (global) use `nextlySingleTags("header")`.
 
 ## Security: caching a per-user read
@@ -388,6 +399,7 @@ each of them.
    one with a number of seconds is served stale past it and refreshed in the
    background. Outside a request or build, in a script or a background job,
    the read runs directly, uncached.
+
 2. **Install Nextly's cache handlers** in `next.config.ts`. Next.js's default
    incremental cache serves a page's previous shell once after its tags are
    expired, so the first read after a write would still be the old version.
@@ -403,6 +415,7 @@ each of them.
    cacheMaxMemorySize: 0,
    cacheHandlers: { default: require.resolve("nextly/cache-handlers") },
    ```
+
 3. **Keep `createRegister`'s `cacheComponents` value** in `instrumentation.ts`
    (`process.env.__NEXT_CACHE_COMPONENTS`). Nextly, loaded from
    `node_modules`, learns the setting only from it: with it off, Nextly warns

@@ -158,6 +158,24 @@ export const FORM_PARTS: Readonly<Record<string, BlockPart>> = {
       },
     },
   },
+  /**
+   * A choice's words where it has a description: its label, with the
+   * description on its own line under it. A choice with none draws its label
+   * alone, with no part of its own.
+   */
+  "choice-label": {
+    baseStyles: {
+      base: {
+        base: {
+          display: "flex",
+          flexDirection: "column",
+          gap: "0.125rem",
+        },
+      },
+    },
+  },
+  /** The second line under a choice's label, quieter than the label. */
+  "choice-description": { baseStyles: { base: { base: { ...QUIET } } } },
   /** The box of a checkbox or a radio, large enough to see and press. */
   tick: {
     baseStyles: {

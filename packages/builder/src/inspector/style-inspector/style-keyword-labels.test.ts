@@ -42,11 +42,30 @@ describe("a style keyword's words", () => {
   it("names the keywords an author meets in human words", () => {
     expect(keywordLabel("display", "inline-flex")).toBe("Inline flex");
     expect(keywordLabel("display", "flow-root")).toBe("Contain floats");
-    expect(keywordLabel("position", "static")).toBe("Normal flow");
-    expect(keywordLabel("object-fit", "scale-down")).toBe("Shrink to fit");
+    expect(keywordLabel("position", "static")).toBe("Default");
+    expect(keywordLabel("object-fit", "scale-down")).toBe("Shrink if too big");
     expect(keywordLabel("background-repeat", "no-repeat")).toBe("Don't repeat");
     expect(keywordLabel("list-style-type", "upper-roman")).toBe("I, II, III");
     expect(keywordLabel("overflow", "auto")).toBe("Scroll when needed");
+  });
+
+  it("names a picture's fit, hidden display, cut-off overflow and a still background as the panel's words", () => {
+    expect(
+      ["cover", "contain", "fill", "none", "scale-down"].map(word =>
+        keywordLabel("object-fit", word)
+      )
+    ).toEqual([
+      "Cover",
+      "Contain",
+      "Stretch",
+      "Original size",
+      "Shrink if too big",
+    ]);
+    expect(keywordLabel("display", "none")).toBe("None (hidden)");
+    expect(keywordLabel("overflow", "hidden")).toBe("Cut off");
+    expect(keywordLabel("background-attachment", "fixed")).toBe(
+      "Stays put while scrolling"
+    );
   });
 
   it("names an entrance animation's effects and starts as decided", () => {

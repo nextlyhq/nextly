@@ -7,17 +7,23 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 
+import { RELEASE_OVERDUE_NOTICE } from "../../releases/release-overdue-notice";
+import { RELEASE_STOPPED_NOTICE } from "../../releases/release-stopped-notice";
+import { WORKFLOW_NOTICE_KINDS } from "../../workflows/workflow-notices";
 import {
   clearNoticeKindsForTests,
   defineNoticeKind,
   registeredNoticeKind,
   registerNoticeKind,
+  type NoticeKind,
 } from "../notice-kinds";
 
 afterEach(() => clearNoticeKindsForTests());
 
 const kind = (key: string, subjectType = "release") => ({
   key,
+  intent: "activity" as const,
+  label: "A kind",
   subjectType,
   data: z.object({}),
   render: () => ({ title: key }),
@@ -41,6 +47,8 @@ describe("notice kinds", () => {
     expect(() =>
       defineNoticeKind({
         key: long,
+        intent: "activity",
+        label: "Long",
         subjectType: "thing",
         data: z.object({}),
         render: () => ({ title: "x" }),
@@ -49,6 +57,8 @@ describe("notice kinds", () => {
     expect(() =>
       defineNoticeKind({
         key: "test.ok",
+        intent: "activity",
+        label: "Ok",
         subjectType: "s".repeat(65),
         data: z.object({}),
         render: () => ({ title: "x" }),
@@ -75,4 +85,56 @@ describe("notice kinds", () => {
       registerNoticeKind(defineNoticeKind(kind("releases.stopped", "entry")))
     ).toThrow();
   });
+});
+
+describe("a kind's declared intent", () => {
+  /** A declaration as a value cast past the types would carry it. */
+  const cast = (fields: Record<string, unknown>): NoticeKind<unknown> =>
+    ({ ...kind("test.cast"), ...fields }) as unknown as NoticeKind<unknown>;
+
+  it.each([
+    ["an intent no kind may have", { intent: "promotional" }],
+    ["no intent at all", { intent: undefined }],
+    ["no label", { label: "" }],
+    ["critical on an activity kind", { critical: true }],
+    ["critical that is not true or false", { critical: 1 }],
+    [
+      "critical that is not true or false, on an alert",
+      { intent: "operational", critical: "yes" },
+    ],
+    ["resolve on an activity kind", { resolve: async () => new Set() }],
+  ])("refuses %s, even cast past the types", (_what, fields) => {
+    expect(() => defineNoticeKind(cast(fields))).toThrow();
+  });
+
+  it("accepts an activity kind that says it is not critical", () => {
+    const plain = cast({ critical: false });
+    expect(defineNoticeKind(plain)).toBe(plain);
+  });
+
+  it("accepts an alert that is critical and knows when it is fixed", () => {
+    const alert = cast({
+      intent: "operational",
+      critical: true,
+      resolve: async () => new Set<string>(),
+    });
+    expect(defineNoticeKind(alert)).toBe(alert);
+  });
+
+  // Every kind core registers today, by the registrations that register them.
+  it.each([
+    [RELEASE_STOPPED_NOTICE, "operational", true],
+    [RELEASE_OVERDUE_NOTICE, "operational", true],
+    ...WORKFLOW_NOTICE_KINDS.map(
+      each =>
+        [each, "activity", false] as [NoticeKind<unknown>, string, boolean]
+    ),
+  ] as [NoticeKind<unknown>, string, boolean][])(
+    "files the core kind %#: release problems in Alerts as critical, workflow moves in For you",
+    (registered, intent, critical) => {
+      expect(registered.intent).toBe(intent);
+      expect(registered.critical === true).toBe(critical);
+      expect(registered.label.length).toBeGreaterThan(0);
+    }
+  );
 });

@@ -52,6 +52,9 @@ function attributionColumnSet() {
     approvalRequestId: text("approval_request_id"),
     approvedByUserId: text("approved_by_user_id"),
     approvedVia: text("approved_via"),
+    // What was decided where: "approved" or "refused". NULL on a row that
+    // records no decision, which reads as approved, as every earlier row did.
+    approvalDecision: text("approval_decision"),
     grantId: text("grant_id"),
     undoesSessionId: text("undoes_session_id"),
     deploymentHost: text("deployment_host"),

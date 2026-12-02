@@ -147,10 +147,10 @@ test.describe("the Releases list", () => {
       await searchFor(page, stamp);
 
       const tab = (label: string) => page.getByRole("tab", { name: label });
-      await expect(tab("Upcoming (27)")).toBeVisible();
-      await expect(tab("Needs attention (2)")).toBeVisible();
-      await expect(tab("Drafts (1)")).toBeVisible();
-      await expect(tab("Done (2)")).toBeVisible();
+      await expect(tab("Upcoming, 27")).toBeVisible();
+      await expect(tab("Needs attention, 2")).toBeVisible();
+      await expect(tab("Drafts, 1")).toBeVisible();
+      await expect(tab("Done, 2")).toBeVisible();
 
       // Upcoming pages like the other tables: 25, then the rest, soonest first.
       const inUpcoming = await titlesInTab(page, 27);
@@ -158,9 +158,9 @@ test.describe("the Releases list", () => {
 
       const seen: Record<string, string[]> = { upcoming: inUpcoming };
       for (const [key, label, total] of [
-        ["attention", "Needs attention (2)", 2],
-        ["drafts", "Drafts (1)", 1],
-        ["done", "Done (2)", 2],
+        ["attention", "Needs attention, 2", 2],
+        ["drafts", "Drafts, 1", 1],
+        ["done", "Done, 2", 2],
       ] as const) {
         await tab(label).click();
         await expect(tab(label)).toHaveAttribute("aria-selected", "true");
@@ -235,6 +235,125 @@ test.describe("the Releases list, read from New York", () => {
   });
 });
 
+/** What a clock in `timeZone` reads at `at`, as the admin writes a time: "1:30 PM". */
+function clockIn(at: Date, timeZone: string): string {
+  return new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(at);
+}
+
+/** A time as the page may space it: ICU puts a narrow no-break space before AM/PM. */
+function timePattern(time: string): RegExp {
+  return new RegExp(time.replace(/\s/g, "\\s"));
+}
+
+/** The zone control above a view, by the zone it names. */
+const zoneControl = (page: Page) =>
+  page.getByRole("button", { name: /^Times in/ });
+
+/** Choose `zone` in the zone control above the open view. */
+async function chooseZone(page: Page, search: string, zone: RegExp) {
+  await zoneControl(page).click();
+  await page.getByPlaceholder("Search time zones").fill(search);
+  await page.getByRole("option", { name: zone }).click();
+}
+
+test.describe("the Releases views, read from Karachi", () => {
+  test.use({ timezoneId: "Asia/Karachi" });
+
+  test("name the zone their times are in, read every time there with the release's own zone beside it, and keep a chosen zone across List, Board and Calendar", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    const stamp = `${Date.now()}`;
+    const postId = await post(page, stamp);
+    // Soon, so it leads the board's Scheduled column, and cancelled once
+    // read, long before it would run.
+    const at = new Date(Date.now() + 30 * 60_000);
+    at.setUTCSeconds(0, 0);
+    const title = `From Berlin ${stamp}`;
+    const id = await release(page, title, postId);
+    await schedule(page, id, at, "Europe/Berlin");
+    const karachi = timePattern(clockIn(at, "Asia/Karachi"));
+    const berlin = timePattern(clockIn(at, "Europe/Berlin"));
+
+    try {
+      await gotoAdmin(page, "/releases");
+      await searchFor(page, stamp);
+
+      // The List: in the reader's own zone, named, with Berlin beside it.
+      await expect(zoneControl(page)).toHaveAccessibleName(
+        /^Times in Asia\/Karachi \(your time zone\)/
+      );
+      const row = page
+        .getByRole("table")
+        .locator("tbody tr")
+        .filter({ hasText: title });
+      await expect(row).toContainText(karachi);
+      await expect(row).toContainText("your time");
+      await expect(row).toContainText(/Europe\/Berlin/);
+      await expect(row).toContainText("(as scheduled)");
+
+      // The control and its open list, under axe.
+      await zoneControl(page).click();
+      await expectNoAxeViolations(page, {
+        include: '[data-slot="popover-content"]',
+      });
+      await page.keyboard.press("Escape");
+      await expect(zoneControl(page)).toBeFocused();
+      // The control itself, closed, rather than the whole toolbar: the
+      // toolbar's search box draws a clear button below the target size,
+      // a shared component's defect this check could not change (see the
+      // state badges' scan below).
+      await expectNoAxeViolations(page, {
+        include: '[data-slot="list-toolbar"] [aria-haspopup="dialog"]',
+      });
+
+      // Turned to Berlin by keyboard alone: the time reads as scheduled, and
+      // the extra zone goes.
+      await zoneControl(page).press("Enter");
+      await page.getByPlaceholder("Search time zones").fill("Berlin");
+      await page.keyboard.press("Enter");
+      await expect(zoneControl(page)).toHaveAccessibleName(
+        /^Times in Europe\/Berlin/
+      );
+      await expect(zoneControl(page)).toBeFocused();
+      await expect(row).toContainText(berlin);
+      await expect(row).not.toContainText("as scheduled");
+      await expect(row).not.toContainText("your time");
+
+      // The Board keeps Berlin, and its tile reads the time there.
+      await page.getByRole("button", { name: /^board$/i }).click();
+      await expect(zoneControl(page)).toHaveAccessibleName(
+        /^Times in Europe\/Berlin/
+      );
+      const tile = page.getByRole("link", { name: new RegExp(title) });
+      await expect(tile).toContainText(berlin);
+      await expect(tile).not.toContainText("as scheduled");
+
+      // Back in Karachi on the Board, the tile names Berlin beside the time.
+      await chooseZone(page, "Karachi", /Asia\/Karachi/);
+      await expect(tile).toContainText(karachi);
+      await expect(tile).toContainText(/Europe\/Berlin \(as scheduled\)/);
+      await chooseZone(page, "Berlin", /Europe\/Berlin/);
+
+      // The Calendar keeps it too.
+      await page.getByRole("button", { name: /^calendar$/i }).click();
+      await expect(zoneControl(page)).toHaveAccessibleName(
+        /^Times in Europe\/Berlin/
+      );
+      await expect(
+        page.getByText(/Days and times are in Europe\/Berlin\./)
+      ).toBeVisible();
+    } finally {
+      await cancel(page, id);
+    }
+  });
+});
+
 /**
  * The state badges, which are what this check holds to AA.
  *
@@ -285,10 +404,10 @@ test.describe("the Releases list, under a brand colour", () => {
         await searchFor(page, stamp);
 
         for (const label of [
-          "Upcoming (1)",
-          "Needs attention (2)",
-          "Drafts (1)",
-          "Done (2)",
+          "Upcoming, 1",
+          "Needs attention, 2",
+          "Drafts, 1",
+          "Done, 2",
         ]) {
           const tab = page.getByRole("tab", { name: label });
           await tab.click();
@@ -297,6 +416,13 @@ test.describe("the Releases list, under a brand colour", () => {
           // draw each badge on a different surface.
           for (const width of [1440, 390]) {
             await page.setViewportSize({ width, height: 900 });
+            // In view first: contrast is measured only on screen, and at a
+            // phone's width the page above the list can be taller than it.
+            await page
+              .locator(STATE_BADGES)
+              .filter({ visible: true })
+              .first()
+              .scrollIntoViewIfNeeded();
             await expectNoAxeViolations(page, { include: STATE_BADGES });
           }
           await page.setViewportSize({ width: 1440, height: 900 });

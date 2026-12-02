@@ -357,6 +357,14 @@
   list-style: none;
 }
 
+/* A font's name in a font list, drawn in that font once seen: cut with an
+   ellipsis as the option is, its whole name on hover. */
+.nx-font-pick__name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .nx-font-pick__option {
   padding: 0.3125rem 0.5rem;
   overflow: hidden;
@@ -472,6 +480,13 @@
   padding: 0.5rem 0.75rem 0;
 }
 
+/* Text styles, drawn between Fonts and the variables body: the same inset,
+   so its header lines up with the tab's other sections. */
+.nx-text-styles {
+  margin-bottom: 0.5rem;
+  padding: 0 0.75rem;
+}
+
 .nx-font-roles__item {
   display: flex;
   flex-direction: column;
@@ -540,12 +555,19 @@ button.nx-font-roles__row:focus-visible {
   white-space: nowrap;
 }
 
-/* "Manage fonts…" at the end of the Fonts header: a target of its own, at
-   least 24px tall, as WCAG 2.2 asks, in a header row that is itself 24px. */
-.nx-font-roles__manage {
+/* A link on a Text tab section's header ("Manage fonts…", "How text
+   works"): a target of its own, at least 24px tall, as WCAG 2.2 asks. */
+.nx-font-roles__manage,
+.nx-site-text__help {
   display: inline-flex;
   align-items: center;
   min-height: 24px;
+}
+
+/* "Manage fonts…" ends the Fonts header on one line; "How text works" may
+   wrap, as everything in the Default text section does, rather than be cut
+   in a narrow panel. */
+.nx-font-roles__manage {
   white-space: nowrap;
 }
 
@@ -571,16 +593,6 @@ button.nx-font-roles__row:focus-visible {
 
 .nx-fonts-screen__back {
   margin-left: -6px;
-}
-
-/* "How text works" in Design → Type: a link on a line of its own. */
-.nx-fonts-manage {
-  display: inline-flex;
-  align-items: center;
-  align-self: flex-start;
-  /* A target of its own, at least 24px tall, as WCAG 2.2 asks. */
-  min-height: 24px;
-  margin: 2px 0 4px;
 }
 
 /*

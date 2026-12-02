@@ -358,7 +358,7 @@ function SharedItems({
                 Detach<span className="nx-sr-only"> {chip.name}</span>
               </>
             }
-            line={detachReason ?? "Keep the look on this block only"}
+            line={detachReason ?? "Keep its styles on this block only"}
             reason={detachReason !== undefined}
           />
         </DropdownMenuItem>

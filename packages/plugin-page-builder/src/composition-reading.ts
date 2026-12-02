@@ -17,9 +17,12 @@
 import {
   COMPONENT_INSTANCE_TYPE,
   DOCUMENT_FORMAT_VERSION,
+  isPlainRecord,
+  MAX_ENVELOPE_ENTRIES,
   resolveComponentInstances,
   type BlockDocument,
   type DocumentLimits,
+  type NamedClass,
   type ResolvedComposition,
   type WorkAllowance,
 } from "@nextlyhq/blocks-engine";
@@ -221,8 +224,21 @@ export async function composeWithReads(args: {
   limits: DocumentLimits;
   work: WorkAllowance;
   stopAtLoop?: boolean;
+  /**
+   * The site's styles, so a copy wears the block style the page draws: what
+   * a judgement comparing locked blocks reads. Absent, copies keep their
+   * component's style.
+   */
+  namedClasses?: readonly NamedClass[] | undefined;
 }): Promise<ReadComposition> {
   const { host, library, read, limits, work } = args;
+  const options = {
+    limits,
+    work,
+    ...(args.namedClasses === undefined
+      ? {}
+      : { namedClasses: args.namedClasses }),
+  };
   const lookup = {
     has: (id: string) => library.held.has(id),
     get: (id: string) => library.held.get(id) as BlockDocument | undefined,
@@ -232,7 +248,7 @@ export async function composeWithReads(args: {
     stoppedShort: false,
     incomplete: false,
   };
-  let composition = resolveComponentInstances(host, lookup, { limits, work });
+  let composition = resolveComponentInstances(host, lookup, options);
   for (let round = 0; ; round += 1) {
     noteRound(composition, seen);
     if (seen.loopsClosed.size > 0 && args.stopAtLoop === true) break;
@@ -248,7 +264,7 @@ export async function composeWithReads(args: {
       break;
     }
     if (await supply(wanted, read, library)) seen.incomplete = true;
-    composition = resolveComponentInstances(host, lookup, { limits, work });
+    composition = resolveComponentInstances(host, lookup, options);
   }
   if (work.left <= 0) seen.incomplete = true;
   return { composition, ...seen };
@@ -346,4 +362,27 @@ export function hostPlacing(self: string, variant?: string): BlockDocument {
       },
     ],
   };
+}
+
+/**
+ * Whether any of these documents is a component with a block style
+ * property: what decides whether a judgement composing them needs the site's
+ * styles to draw them as the page does. A bounded read of each stored
+ * envelope, as stored data reaches here unvalidated.
+ *
+ * @experimental Settles with the component style property.
+ */
+export function holdsStyleProperty(documents: Iterable<unknown>): boolean {
+  for (const document of documents) {
+    const exposed: unknown = isPlainRecord(document)
+      ? document.exposed
+      : undefined;
+    if (!Array.isArray(exposed)) continue;
+    const count = Math.min(exposed.length, MAX_ENVELOPE_ENTRIES);
+    for (let at = 0; at < count; at += 1) {
+      const entry: unknown = exposed[at];
+      if (isPlainRecord(entry) && entry.type === "style") return true;
+    }
+  }
+  return false;
 }

@@ -20,7 +20,7 @@ import { Check, Database } from "lucide-react";
 import * as React from "react";
 
 import { BindingPicker, pickOp } from "../bindings/binding-picker";
-import { PROPERTY_WORDS } from "../glossary/words";
+import { letEachPageChange, PROPERTY_WORDS } from "../glossary/words";
 import {
   settingCandidates,
   type SettingCandidate,
@@ -35,7 +35,10 @@ export interface MakeSettingPlacement {
   readonly componentId: string;
   /** The component's name, as the panel titles it. */
   readonly label: string;
-  /** How many pages place the component, where the library can say. */
+  /**
+   * How many saved pages place the component, where the library can say: the
+   * stored count, which leaves out this page until it is saved with it.
+   */
   readonly usedOn: number | undefined;
   /** The component, or `undefined` where it could not be read. */
   readonly definition: ComponentDocument | undefined;
@@ -71,13 +74,21 @@ function RowNote({ note }: { note: MadeNote }): React.JSX.Element {
 /** Said where the editor refused the binding's edit. */
 const EDIT_REFUSED = "The page refused this edit, so nothing changed.";
 
-/** What the section says the change reaches, once, above its rows. */
-function reachLine(label: string, usedOn: number | undefined): string {
+/**
+ * What the section says the change reaches, once, above its rows. Only what
+ * is known: a component whose pages are not counted yet (a new one) claims
+ * no other pages. The count is the library's, of SAVED pages, so it may not
+ * include this page while it is unsaved: only a count of none says "only on
+ * this page"; one saved page may be another page, so it is said as a count.
+ */
+export function reachLine(usedOn: number | undefined): string {
   const where =
     usedOn === undefined
-      ? `${label} is placed on other pages too`
-      : `${label} is used on ${usedOn} ${usedOn === 1 ? "page" : "pages"}`;
-  return `${where}. A new setting keeps showing what each one shows now, until a page binds it or sets it.`;
+      ? "Not counted yet"
+      : usedOn === 0
+        ? "Only on this page"
+        : `Used on ${usedOn} ${usedOn === 1 ? "page" : "pages"}`;
+  return `${where}. A new setting keeps showing what each one shows now, until a page connects it to a field or sets it.`;
 }
 
 /**
@@ -105,9 +116,7 @@ export function MakeSettingSection(
       <h3 id={headingId} className="nx-inspector__heading">
         {PROPERTY_WORDS.makeProperty}
       </h3>
-      <p className="nx-inspector__note">
-        {reachLine(props.label, props.usedOn)}
-      </p>
+      <p className="nx-inspector__note">{reachLine(props.usedOn)}</p>
       <div className="nx-inspector__fields">
         {candidates.map(candidate => (
           <CandidateRow
@@ -189,7 +198,7 @@ function CandidateRow({
       return;
     }
     setNote({
-      text: `“${picked.label}” is a setting of ${placement.label} now, bound to that field here. The change to ${placement.label} is saved with the page.`,
+      text: `“${picked.label}” is a setting of ${placement.label} now, connected to that field here. The change to ${placement.label} is saved with the page.`,
       tone: "kept",
     });
   };
@@ -205,8 +214,8 @@ function CandidateRow({
           <button
             type="button"
             className="nx-binding-row__bind"
-            aria-label={`Make ${name} a setting, bound to a field`}
-            title={`Make ${name} a setting, bound to a field`}
+            aria-label={letEachPageChange(name)}
+            title={letEachPageChange(name)}
             disabled={pending}
             data-open={open ? "" : undefined}
           >

@@ -1,6 +1,8 @@
 /*
  * The Colours tab's named groups: a group's ⋯ beside its name, the name
- * field that renames it in place, and "+ New group" under the last group.
+ * field that renames it in place, and the tab's pinned foot with "+ Add
+ * color", "New group" and "Show built-in colors"; colours chosen as several
+ * at once, and the bar that takes the foot's place while they are.
  */
 .nx-colour-group__more {
   flex: none;
@@ -30,6 +32,165 @@
   cursor: grab;
 }
 
-.nx-colour-group__new {
-  margin-top: 0.25rem;
+/*
+ * The foot, pinned under the list while it scrolls, on the editor's own
+ * surface so the rows pass under it unseen.
+ */
+.nx-colours-foot {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  margin-top: 0.5rem;
+  padding: 0.5rem 0 0.25rem;
+  border-top: 1px solid var(--nx-border);
+  background: var(--nx-builder-surface);
+}
+
+/* "+ Add color" and "New group" side by side, each half the row. */
+.nx-colours-foot__adds {
+  display: flex;
+  gap: 0.25rem;
+}
+
+.nx-colours-foot__add,
+.nx-colours-foot__adds > .nx-colour-group__new {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.nx-colours-foot .nx-built-in-colours {
+  margin: 0;
+}
+
+/*
+ * A colour chosen as one of several: a wash in the focus colour, a bar down
+ * its start edge, and a tick where its ⋯ was. Drawn on the line, so the row
+ * and its tick read as one.
+ */
+.nx-vars__item[data-chosen] > .nx-vars__line {
+  position: relative;
+  background: color-mix(in oklch, var(--nx-ring) 14%, transparent);
+}
+
+.nx-vars__item[data-chosen] > .nx-vars__line::before {
+  content: "";
+  position: absolute;
+  inset-block: 4px;
+  inset-inline-start: 0;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--nx-ring);
+}
+
+.nx-vars__tick {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  margin-inline: 4px;
+  border-radius: 50%;
+  background: var(--nx-ring);
+  color: var(--nx-background);
+}
+
+/*
+ * The bar that takes the foot's place while several colours are chosen,
+ * pinned as the foot is, on a wash of the focus colour.
+ */
+.nx-colour-selection {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+  padding: 0.625rem 0.5rem 0.5rem;
+  border-top: 1px solid var(--nx-border);
+  background:
+    linear-gradient(
+      color-mix(in oklch, var(--nx-ring) 10%, transparent),
+      color-mix(in oklch, var(--nx-ring) 10%, transparent)
+    ),
+    var(--nx-builder-surface);
+}
+
+.nx-colour-selection__top {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.nx-colour-selection__count {
+  flex: 1;
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+/* "Move to group ▸" and "Remove…" share the row, and wrap at narrow width. */
+.nx-colour-selection__acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+}
+
+.nx-colour-selection__acts > * {
+  flex: 1 1 auto;
+}
+
+.nx-colour-selection__hint {
+  font-size: var(--text-xs);
+  color: var(--nx-muted-foreground);
+}
+
+/* "New group…" asked for in the move menu itself. */
+.nx-colour-selection__new {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0 0.5rem 0.5rem;
+}
+
+.nx-colour-selection__new-acts,
+.nx-colour-selection__confirm-acts {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.375rem;
+}
+
+/* "Remove…"'s question, what stays and why, and what the site answered. */
+.nx-colour-selection__confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  width: 17rem;
+  max-width: calc(100vw - 2rem);
+  padding: 0.75rem;
+}
+
+.nx-colour-selection__confirm-title {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.nx-colour-selection__stays {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin: 0;
+  padding-inline-start: 1rem;
+  font-size: var(--text-xs);
+  color: var(--nx-muted-foreground);
+}
+
+/* Why a new group's name cannot be used, under its field. */
+.nx-colour-selection__issue {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--nx-builder-danger);
 }

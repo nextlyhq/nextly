@@ -23,7 +23,10 @@ import {
   EDITOR_WORDS,
   FontChoicesContext,
   GroupToggle,
+  StyleGuideButton,
   stylesTabMatches,
+  tabOfItem,
+  useStyleGuide,
   type DesignTab,
   type FontChoices,
   type GroupFolds,
@@ -202,6 +205,70 @@ function focusWhenDrawn(
 /** The tab the panel shows, where focus lands when nothing nearer is drawn. */
 const SHOWN_TAB = '[role="tab"][aria-selected="true"]';
 
+/** The header's end: the style guide's button, then the tab's controls. */
+const HEAD_END: React.CSSProperties = {
+  display: "flex",
+  alignItems: "center",
+  gap: 4,
+};
+
+/**
+ * Opens the group an item asked for from the style guide is listed in, once
+ * its tab is the one open, with the search put away, since a search can
+ * hide the row, and brings it into view, so its editor opens beside its row.
+ * The part listing the item opens the editor itself.
+ */
+function useGuideUnfolds(
+  root: React.RefObject<HTMLElement | null>,
+  current: DesignView,
+  folds: GroupFolds,
+  setSearch: (search: string) => void
+): void {
+  const { request } = useStyleGuide();
+  const done = React.useRef<number | undefined>(undefined);
+  React.useEffect(() => {
+    if (request === undefined || done.current === request.count) return;
+    if (tabOfItem(request.item) !== current) return;
+    done.current = request.count;
+    setSearch("");
+    const fold = request.item.fold;
+    if (fold === undefined) return;
+    if (folds.folded.has(fold)) folds.onFold(fold, false);
+    // Once drawn: a search just put away, or a fold just opened, draws the
+    // group on a later render.
+    scrollWhenDrawn(root, fold, REVEAL_TRIES);
+  }, [request, current, folds, setSearch, root]);
+}
+
+/**
+ * Brings the group kept under `fold` into view once it is drawn, looking
+ * again 50ms apart, as a reveal looks for its group; focus stays where the
+ * guide left it.
+ */
+function scrollWhenDrawn(
+  root: React.RefObject<HTMLElement | null>,
+  fold: string,
+  tries: number
+): void {
+  window.setTimeout(
+    () => {
+      if (root.current === null) return;
+      const section = [
+        ...root.current.querySelectorAll<HTMLElement>("[data-group]"),
+      ].find(
+        element =>
+          element.dataset.fold === fold || element.dataset.group === fold
+      );
+      if (section === undefined) {
+        if (tries > 1) scrollWhenDrawn(root, fold, tries - 1);
+        return;
+      }
+      section.scrollIntoView?.({ block: "nearest" });
+    },
+    tries === REVEAL_TRIES ? 0 : 50
+  );
+}
+
 /**
  * A request from outside the panel to show one group of one tab, such as the
  * block panel's "Edit block styles" asking for a block type's styles. Counted,
@@ -282,6 +349,7 @@ export function DesignPanel({
   frame = noFrame,
   fonts,
   foldStore,
+  firstGroups,
   revealRequest,
   onRevealed,
 }: {
@@ -302,6 +370,13 @@ export function DesignPanel({
   tabs: Record<DesignView, () => React.ReactNode>;
   /** Where the author's folded groups are kept. Absent: they are not kept. */
   foldStore?: PreferenceStore;
+  /**
+   * The group a first visit opens in a tab whose first group is drawn by a
+   * part fetched later than the rest, by tab: named here, the choice is made
+   * once, rather than first falling on a group drawn below it and then moving
+   * when the part arrives. Absent for a tab: the group it draws first.
+   */
+  firstGroups?: Partial<Record<DesignView, string>>;
   /**
    * What surrounds every tab, mounted for as long as the panel is: the place
    * for state the header and the tabs share, so changing tab neither drops
@@ -326,7 +401,7 @@ export function DesignPanel({
   const searchRef = React.useRef<HTMLInputElement>(null);
   const root = React.useRef<HTMLElement>(null);
   const [matches, setMatches] = React.useState<DesignMatches>({});
-  const first = useFirstGroup(root, current, fontsOpen);
+  const first = useFirstGroup(root, current, fontsOpen, firstGroups?.[current]);
   const folds = useDesignFolds(foldStore, current, first);
   // Parts report the counts they list; only the counts that changed land.
   const reportMatches = React.useCallback((reported: DesignMatches) => {
@@ -340,6 +415,7 @@ export function DesignPanel({
   }, []);
   const reveal = useReveal(root, folds);
   useRevealRequest(revealRequest, current, reveal, setSearch, onRevealed);
+  useGuideUnfolds(root, current, folds, setSearch);
   const browse = React.useMemo(
     () => ({ search, setSearch, searchRef, reveal, folds, reportMatches }),
     [search, reveal, folds, reportMatches]
@@ -391,11 +467,15 @@ export function DesignPanel({
         <div className="nx-pb-design__head">
           <div className="nx-pb-design__title-row">
             <h2 className="nx-pb-design__title">{EDITOR_WORDS.design}</h2>
-            <div
-              className="nx-pb-design__actions"
-              ref={setSlot}
-              inert={settling}
-            />
+            <div style={HEAD_END}>
+              {/* The whole kit on the canvas, beside the tab's own controls. */}
+              <StyleGuideButton />
+              <div
+                className="nx-pb-design__actions"
+                ref={setSlot}
+                inert={settling}
+              />
+            </div>
           </div>
           <TabsList
             aria-label={EDITOR_WORDS.design}
@@ -458,7 +538,9 @@ export function DesignPanel({
 function useFirstGroup(
   root: React.RefObject<HTMLElement | null>,
   tab: DesignView,
-  fontsOpen: boolean
+  fontsOpen: boolean,
+  /** The tab's first group as its host names it, which then always is. */
+  declared: string | undefined
 ): FirstGroup {
   const [found, setFound] = React.useState<{
     readonly tab: DesignView;
@@ -480,13 +562,18 @@ function useFirstGroup(
   // Read again when asked, as a reveal sent from another tab asks before
   // this tab's first look has landed.
   const now = React.useCallback(
-    () => (root.current === null ? undefined : firstGroupIn(root.current)),
-    [root]
+    () =>
+      declared ??
+      (root.current === null ? undefined : firstGroupIn(root.current)),
+    [root, declared]
   );
   // Only what was found in this tab: one found in the tab before is not it.
   return React.useMemo(
-    () => ({ shown: found.tab === tab ? found.group : undefined, now }),
-    [found, tab, now]
+    () => ({
+      shown: declared ?? (found.tab === tab ? found.group : undefined),
+      now,
+    }),
+    [found, tab, now, declared]
   );
 }
 

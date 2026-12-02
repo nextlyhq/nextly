@@ -70,7 +70,11 @@ import {
 } from "./release-documents";
 import { releaseErrorMessage } from "./release-error";
 import { describeUnshownNeedFix } from "./release-hidden";
-import { describeMemberActions, documentCount } from "./release-list";
+import {
+  describeMemberActions,
+  documentCount,
+  type ReleaseRowStatus,
+} from "./release-list";
 import { memberControls, type MemberControls } from "./release-member-controls";
 import { readinessHeadline } from "./release-page";
 import {
@@ -89,6 +93,11 @@ export interface ReadinessState {
   isPending: boolean;
   isError: boolean;
   refetch: () => void;
+  /**
+   * Where the release stands, as its page's header reads it, or `null` while
+   * that is not known: an overdue release's panel says it missed its time.
+   */
+  status: ReleaseRowStatus | null;
 }
 
 /** The id the first document needing a fix is reached by, from the panel. */
@@ -181,7 +190,15 @@ export function ReleaseDocuments(props: ReleaseDocumentsProps): JSX.Element {
       aria-labelledby="release-documents"
       className="flex flex-col gap-4"
     >
-      {readiness.ahead && view.total > 0 ? (
+      {/* Drawn while there is something to check, and for an overdue
+          release even with nothing in it: its panel says it missed its time.
+          Only once its documents are read: until then nothing counts as in
+          it, and what to do next would be said of an empty release. */}
+      {readiness.ahead &&
+      (view.total > 0 ||
+        (readiness.status === "overdue" &&
+          !props.membersPending &&
+          !props.membersFailed)) ? (
         <ReadinessPanel
           release={release}
           total={view.total}
@@ -372,7 +389,12 @@ function ReadinessPanel({
     }
     return <Skeleton className="h-[60px] w-full rounded-lg" aria-busy="true" />;
   }
-  const headline = readinessHeadline(release, total, readiness.data);
+  const headline = readinessHeadline(
+    release,
+    total,
+    readiness.data,
+    readiness.status
+  );
   const Icon = headline.tone === "ready" ? CheckCircle2 : AlertCircle;
   return (
     <div
@@ -398,13 +420,17 @@ function ReadinessPanel({
             <span className="text-muted-foreground"> {headline.detail}</span>
           ) : null}
         </p>
-        <Progress
-          value={headline.summary.ready}
-          max={headline.summary.total}
-          variant="success"
-          className="h-1.5 w-full max-w-xs"
-          aria-label={`${headline.summary.ready} of ${headline.summary.total} documents ready`}
-        />
+        {/* Nothing to count in an empty release, so no bar of how many are
+            ready. */}
+        {headline.summary.total > 0 ? (
+          <Progress
+            value={headline.summary.ready}
+            max={headline.summary.total}
+            variant="success"
+            className="h-1.5 w-full max-w-xs"
+            aria-label={`${headline.summary.ready} of ${headline.summary.total} documents ready`}
+          />
+        ) : null}
       </div>
       {firstProblemId ? (
         <Button

@@ -2,7 +2,7 @@
  * The Content panel is one list: collections under a Collections heading,
  * then Singles under a Singles heading, each with its count, under one
  * search. These pin what a person relies on: the order and the counts, the
- * `sidebarGroup` sub-headings, the search across both headings and its empty
+ * Content menu group sub-headings, the search across both headings and its empty
  * line, folds remembered for the person, the icons, and that a kind the
  * reader may not read has no heading.
  *
@@ -30,7 +30,12 @@ type FixtureCollection = {
   id: string;
   name: string;
   label: string;
-  admin?: { sidebarGroup?: string; icon?: string; order?: number };
+  admin?: {
+    group?: string;
+    sidebarGroup?: string;
+    icon?: string;
+    order?: number;
+  };
   workflow?: { slug: string; label: string } | null;
 };
 type FixtureSingle = {
@@ -265,7 +270,9 @@ describe("ContentPanel", () => {
     expect(screen.queryByRole("tab")).not.toBeInTheDocument();
   });
 
-  it("lists each sidebarGroup under its own sub-heading, groups as they first appear, then the ungrouped", () => {
+  it("lists each Content menu group under its own sub-heading, groups as they first appear, then the ungrouped", () => {
+    // Each collection's group as the server answers it: `admin.group`, the
+    // code's own or a `sidebarGroup` it has already named.
     lists.collections = [
       // Out of order on purpose: the panel's order comes from admin.order,
       // then the name, not from the order the server sent.
@@ -273,31 +280,30 @@ describe("ContentPanel", () => {
         id: "c1",
         name: "newsletters",
         label: "Newsletters",
-        admin: { sidebarGroup: "marketing", order: 30 },
+        admin: { group: "Marketing", order: 30 },
       },
       {
         id: "c2",
         name: "products",
         label: "Products",
-        admin: { sidebarGroup: "shop", order: 20 },
+        // A `sidebarGroup` the server named through the site's custom groups.
+        admin: { sidebarGroup: "shop", group: "Online shop", order: 20 },
       },
       { id: "c3", name: "posts", label: "Posts", admin: { order: 40 } },
       {
         id: "c4",
         name: "case-studies",
         label: "Case Studies",
-        admin: { sidebarGroup: "marketing", order: 10 },
+        admin: { group: "Marketing", order: 10 },
       },
       {
         id: "c5",
         name: "pages",
         label: "Pages",
+        // Naming the built-in section is naming no group: no `group` answered.
         admin: { sidebarGroup: "collections", order: 50 },
       },
     ];
-    lists.branding = {
-      customGroups: [{ slug: "shop", name: "Online shop" }],
-    };
     renderPanel();
 
     expect(outline()).toEqual([
@@ -306,10 +312,10 @@ describe("ContentPanel", () => {
       "Marketing",
       "Case Studies",
       "Newsletters",
-      // A group named in the site's custom groups shows that name.
+      // The group's name as answered, not its slug.
       "Online shop",
       "Products",
-      // The ungrouped last; naming the built-in section is naming no group.
+      // The ungrouped last.
       "Posts",
       "Pages",
       "Singles 2",
@@ -331,6 +337,69 @@ describe("ContentPanel", () => {
     expect(region).not.toContainElement(
       screen.getByRole("link", { name: "Posts" })
     );
+  });
+
+  it("lists a collection under the group its code sets with admin.group", () => {
+    // `admin: { group: "Blog" }`, as the code writes it and the server answers it.
+    lists.collections = [
+      { id: "c1", name: "posts", label: "Posts", admin: { group: "Blog" } },
+      { id: "c2", name: "authors", label: "Authors", admin: { group: "Blog" } },
+      { id: "c3", name: "pages", label: "Pages" },
+    ];
+    renderPanel();
+
+    expect(outline()).toEqual([
+      "Collections 3",
+      "Blog",
+      "Authors",
+      "Posts",
+      "Pages",
+      "Singles 2",
+      "Footer",
+      "Homepage",
+    ]);
+  });
+
+  it("lists every spelling of one group under one heading, with its collections", () => {
+    // An older save stored "blog"; a newer one stores "Blog".
+    lists.collections = [
+      { id: "c1", name: "posts", label: "Posts", admin: { group: "blog" } },
+      { id: "c2", name: "authors", label: "Authors", admin: { group: "Blog" } },
+    ];
+    renderPanel();
+
+    expect(outline()).toEqual([
+      "Collections 2",
+      "Blog",
+      "Authors",
+      "Posts",
+      "Singles 2",
+      "Footer",
+      "Homepage",
+    ]);
+  });
+
+  it("never groups by a sidebarGroup slug itself: only the group the server answers", () => {
+    // A slug the server did not answer as a group (as for a built-in section)
+    // leaves the collection ungrouped, whatever the site's custom groups say.
+    lists.collections = [
+      {
+        id: "c1",
+        name: "products",
+        label: "Products",
+        admin: { sidebarGroup: "shop" },
+      },
+    ];
+    lists.branding = { customGroups: [{ slug: "shop", name: "Online shop" }] };
+    renderPanel();
+
+    expect(outline()).toEqual([
+      "Collections 1",
+      "Products",
+      "Singles 2",
+      "Footer",
+      "Homepage",
+    ]);
   });
 
   it("filters both headings with the one search, and counts what each lists", async () => {
@@ -457,7 +526,7 @@ describe("ContentPanel", () => {
       id: "c3",
       name: "products",
       label: "Products",
-      admin: { sidebarGroup: "shop" },
+      admin: { group: "Shop" },
     });
     const user = userEvent.setup();
     const first = renderPanel();

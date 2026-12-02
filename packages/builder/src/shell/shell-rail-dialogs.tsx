@@ -152,6 +152,17 @@ const KeptRailAndDialogs = React.memo(function RailAndDialogsKept({
     settings.setOpen,
     active
   );
+  // The rail's element, where Settings' own button is found for a dialog a
+  // request opened.
+  const railElement = React.useRef<HTMLElement | null>(null);
+  const { railRef: toRail } = rail;
+  const railRef = React.useCallback(
+    (element: HTMLElement | null) => {
+      railElement.current = element;
+      toRail(element);
+    },
+    [toRail]
+  );
   const openHelp = useOpening(help);
   const openSettings = useOpening(settings);
   const { opener: helpOpener } = help;
@@ -176,6 +187,7 @@ const KeptRailAndDialogs = React.memo(function RailAndDialogsKept({
     <>
       <KeptEditorRail
         {...rail}
+        railRef={railRef}
         keysOn={keysOn}
         keysLayer={keysLayer}
         // Help always, and Settings where the host draws a Settings dialog.
@@ -195,6 +207,7 @@ const KeptRailAndDialogs = React.memo(function RailAndDialogsKept({
         open={settings.open}
         onOpenChange={settings.setOpen}
         opener={settings.opener}
+        rail={railElement}
       />
     </>
   );
@@ -205,23 +218,35 @@ const KeptRailAndDialogs = React.memo(function RailAndDialogsKept({
  * Memoised, so the host's `renderSettings` is called again only when it is a
  * new function or the dialog opens or closes: a host that keeps it as one
  * function while what Settings shows is unchanged has none of it drawn again.
+ *
+ * Focus goes back to the button that opened it; or, where a request opened
+ * it (the command search, a page's row, a page check's fix) and no button
+ * did, or that button is gone, to the rail's Settings button, where Settings
+ * lives, never to the page's body.
  */
 const HostSettings = React.memo(function HostSettings({
   render,
   open,
   onOpenChange,
   opener,
+  rail,
 }: {
   render: BuilderShellProps["renderSettings"];
   open: boolean;
   onOpenChange: (open: boolean) => void;
   opener: React.RefObject<HTMLElement | null>;
+  rail: React.RefObject<HTMLElement | null>;
 }): React.ReactNode {
   if (render === undefined) return null;
   return render({
     open,
     onOpenChange,
-    returnFocus: () => opener.current,
+    returnFocus: () =>
+      opener.current?.isConnected === true
+        ? opener.current
+        : (rail.current?.querySelector<HTMLElement>(
+            '[data-rail-action="settings"]'
+          ) ?? null),
   });
 });
 

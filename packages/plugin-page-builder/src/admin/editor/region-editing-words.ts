@@ -54,9 +54,17 @@ export function editingWords(
   area: RegionArea,
   reach: RegionReach,
   /** When the latest version's unpublished changes were made, if it has any. */
-  unpublishedFrom: string | undefined
+  unpublishedFrom: string | undefined,
+  /**
+   * The header & footer the region comes from. The site default's is the
+   * site header; any other's is named for it: "the Pricing header".
+   */
+  source?: { readonly title: string; readonly isDefault: boolean }
 ): { bar: string; entered: string } {
-  const word = areaWord(area);
+  const word =
+    source === undefined || source.isDefault
+      ? `site ${areaWord(area)}`
+      : `${source.title} ${areaWord(area)}`;
   const pages = pagesPhrase(reach);
   const shows =
     pages === undefined
@@ -67,8 +75,8 @@ export function editingWords(
       ? ""
       : ` · Unpublished changes from ${changedWhen(unpublishedFrom)}`;
   return {
-    bar: `Editing the site ${word} · ${shows}${draft}`,
-    entered: `Editing the site ${word}. ${capitalized(shows)}.`,
+    bar: `Editing the ${word} · ${shows}${draft}`,
+    entered: `Editing the ${word}. ${capitalized(shows)}.`,
   };
 }
 
@@ -108,7 +116,7 @@ export function publishToLabel(reach: RegionReach): string {
 }
 
 /** Done's other answers, and a failed save's way on. */
-export const SAVE_AS_DRAFT = "Save as draft";
+export const SAVE_DRAFT = "Save draft";
 export const DISCARD = "Discard";
 export const KEEP_EDITING = "Keep editing";
 export const TRY_AGAIN = "Try again";
@@ -156,6 +164,31 @@ export function storedWords(
   return intent === "publish"
     ? `The ${areaWord(area)} is published.`
     : `The ${areaWord(area)} is saved as a draft.`;
+}
+
+/**
+ * Why a store of the region didn't happen when a setting made on a part in
+ * it couldn't be written first, said after "Not saved:"; the setting says
+ * its own reason.
+ */
+export function heldSettingRefused(area: RegionArea): string {
+  return `a setting in the ${areaWord(area)} couldn't be saved first.`;
+}
+
+/** Why a store of the region was refused, where the server gave no reason. */
+export function storeRefused(area: RegionArea): string {
+  return `the ${areaWord(area)} couldn't be stored.`;
+}
+
+/** What Publish says while a publish of the region is under way. */
+export const PUBLISHING = "Publishing…";
+
+/** What Publish says, quietly, once the live region matches what is stored. */
+export const PUBLISHED = "Published";
+
+/** Published's tooltip: the live region matches the version edited. */
+export function liveMatchesWords(area: RegionArea): string {
+  return `The live ${areaWord(area)} matches this version`;
 }
 
 function capitalized(text: string): string {

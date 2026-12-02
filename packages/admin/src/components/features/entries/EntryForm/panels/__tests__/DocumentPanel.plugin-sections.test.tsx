@@ -1,10 +1,10 @@
 /**
- * Sections a plugin adds to the document panel: drawn after Details, under a
+ * Sections a plugin adds to the document panel: drawn above Details, under a
  * heading the panel draws as it does its own, and handed the document's id,
  * its collection, what holds it, and how to say the section changed it.
  *
  * The property separating this from a plausible broken panel is that the
- * section is the panel's own `section` landmark, after Details, with the
+ * section is the panel's own `section` landmark, above Details, with the
  * plugin's component inside it and given these props — not a component drawn
  * somewhere on the page with a heading of its own.
  */
@@ -84,9 +84,9 @@ function sectionTitles(): string[] {
 }
 
 describe("a plugin's document panel section", () => {
-  it("is drawn after Details, as one of the panel's own sections", () => {
+  it("is drawn above Details, which ends the panel, as one of its own sections", () => {
     panel();
-    expect(sectionTitles()).toEqual(["Details", "Used by"]);
+    expect(sectionTitles()).toEqual(["Used by", "Details"]);
     const section = screen.getByRole("region", { name: "Used by" });
     // The panel draws the heading, in the style its own sections use.
     expect(

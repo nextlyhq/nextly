@@ -1,6 +1,7 @@
 /**
  * A collection's top-level blocks fields: what a template's Entry content
- * block may draw.
+ * block may draw; and its rich-text fields stored the same way, which its
+ * note offers to connect a Rich text block to where there are none.
  *
  * One reading of a collection's registry record, shared by the template
  * preview's list (the editor's Field menu), the save's judgement of a
@@ -27,11 +28,17 @@ import {
 import { labelOf, pluralLabelOf } from "../collection-labels";
 import { isBlocksField } from "../fields/blocksHelper";
 
-/** One top-level blocks field: its name, and what the admin calls it. */
-export interface EntryBlocksField {
+/** One field stored on the entry itself: its name, and what the admin calls it. */
+interface EntryField {
   readonly name: string;
   readonly label: string;
 }
+
+/** One top-level blocks field. */
+export type EntryBlocksField = EntryField;
+
+/** One rich-text field stored on the entry itself. */
+export type EntryRichTextField = EntryField;
 
 /** What an author calls a field: its label, or its name in words. */
 function wordsOf(field: {
@@ -55,24 +62,48 @@ function storedOnTheEntry(container: { readonly type?: unknown }): boolean {
 }
 
 /**
- * The top-level blocks fields a collection's registry record declares, in
- * its order. None for a record that is not one.
+ * The fields a collection's registry record declares stored on the entry
+ * itself, that `kind` accepts, in its order, each named as the admin names
+ * it. None for a record that is not one. The one walk both readings below
+ * are derived from, so a blocks field and a rich-text field are "the
+ * entry's own" by the same rule.
  */
-export function entryBlocksFieldsOf(record: unknown): EntryBlocksField[] {
+function entryFieldsOf(
+  record: unknown,
+  kind: (field: { readonly type?: unknown }) => boolean
+): EntryField[] {
   if (typeof record !== "object" || record === null) return [];
   const fields = (record as { fields?: unknown }).fields;
-  const found: EntryBlocksField[] = [];
+  const found: EntryField[] = [];
   for (const field of addressableFields(fields, {
     descendInto: storedOnTheEntry,
   })) {
     if (typeof field.name !== "string" || field.name === "") continue;
-    if (!isBlocksField(field)) continue;
+    if (!kind(field)) continue;
     found.push({
       name: field.name,
-      label: wordsOf(field),
+      label: wordsOf({ name: field.name, label: field.label }),
     });
   }
   return found;
+}
+
+/**
+ * The top-level blocks fields a collection's registry record declares, in
+ * its order. None for a record that is not one.
+ */
+export function entryBlocksFieldsOf(record: unknown): EntryBlocksField[] {
+  return entryFieldsOf(record, isBlocksField);
+}
+
+/**
+ * The rich-text fields a collection's registry record declares stored on
+ * the entry itself, in its order: what a Rich text block in a template may
+ * be connected to where the collection has no blocks field. None for a
+ * record that is not one.
+ */
+export function entryRichTextFieldsOf(record: unknown): EntryRichTextField[] {
+  return entryFieldsOf(record, field => field.type === "richText");
 }
 
 /** A collection's blocks fields and its name, as the save names it. */

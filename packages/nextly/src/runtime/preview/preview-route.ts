@@ -390,6 +390,14 @@ export interface PreviewSession {
    * minted before the claim existed.
    */
   minter?: string;
+  /**
+   * Present, and `true`, when the link was minted to also show the drafts of
+   * what its document embeds. Not a grant by itself: a route asks, per
+   * embedded document, whether the sharer may preview that draft.
+   *
+   * @experimental
+   */
+  embeddedDrafts?: true;
 }
 
 /**
@@ -438,6 +446,7 @@ export async function readPreviewSession(
   return {
     scope: verified.scope,
     ...(verified.minter === undefined ? {} : { minter: verified.minter }),
+    ...(verified.embeddedDrafts === true ? { embeddedDrafts: true } : {}),
   };
 }
 

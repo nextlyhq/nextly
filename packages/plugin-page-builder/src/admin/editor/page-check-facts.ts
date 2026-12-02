@@ -9,7 +9,13 @@
  *
  * @module admin/editor/page-check-facts
  */
-import type { BlockDocument } from "@nextlyhq/blocks-engine";
+import {
+  resolveComponentInstances,
+  walkNodes,
+  type BlockDocument,
+  type DefinitionsById,
+} from "@nextlyhq/blocks-engine";
+import { menuLinksOf } from "@nextlyhq/blocks-react";
 import type {
   BindingToFix,
   DoubledRegionFact,
@@ -17,6 +23,7 @@ import type {
   PageFacts,
   UnpublishedPart,
 } from "@nextlyhq/builder";
+import { readPickedPages, type PickedRef } from "@nextlyhq/builder/shell";
 import { useDocumentActions } from "@nextlyhq/plugin-sdk/admin";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -26,6 +33,7 @@ import { changeSentence, whereBound } from "../bindings-report/words";
 import { askReadiness } from "../publish-offer";
 
 import type { PageDataCount } from "./page-read-meter";
+import { findSitePagesIn } from "./site-pages-client";
 import {
   pageAsDrawn,
   regionsShownTwice,
@@ -57,6 +65,97 @@ export interface PageCheckFactsInputs {
     readonly layout: string | null;
     readonly siteDefault: boolean;
   };
+  /** The header and footer drawn around the page, whose menus are read too. */
+  readonly regions?: readonly {
+    readonly document: BlockDocument;
+    readonly definitions?: DefinitionsById;
+  }[];
+  /** The language being edited, which pages are read in. */
+  readonly locale?: string | undefined;
+  /**
+   * The definitions the page's own component placements are drawn from, so
+   * a Menu inside a component the page places is read as the checks read it.
+   */
+  readonly definitions?: DefinitionsById | undefined;
+}
+
+/** The Menu block's type, as stored on its node. */
+const MENU_TYPE = "core/menu";
+
+/**
+ * Every page the menus of these documents pick, each once: the page's own
+ * and those its header and footer draw, read through their components.
+ */
+export function menuPicksOf(
+  documents: readonly {
+    readonly document: BlockDocument;
+    readonly definitions?: DefinitionsById;
+  }[]
+): PickedRef[] {
+  const picks = new Map<string, PickedRef>();
+  for (const { document, definitions } of documents) {
+    const drawn =
+      definitions === undefined
+        ? document
+        : resolveComponentInstances(document, definitions).document;
+    walkNodes(drawn.nodes, node => {
+      if (node.type !== MENU_TYPE) return;
+      for (const link of menuLinksOf(node.props.links).flatMap(each => [
+        each,
+        ...each.children,
+      ])) {
+        if (link.entryCollection === undefined || link.entryId === undefined)
+          continue;
+        picks.set(`${link.entryCollection}\u0000${link.entryId}`, {
+          collection: link.entryCollection,
+          id: link.entryId,
+        });
+      }
+    });
+  }
+  return [...picks.values()];
+}
+
+/**
+ * Where the pages the page's menus pick stand, read once for the whole page
+ * whenever the set of them changes, and kept with the other facts: every
+ * check run reads this one answer. `undefined` while unread or where the
+ * read failed, and the checks then judge no picked page.
+ */
+export function useLinkedPages(
+  picks: readonly PickedRef[],
+  locale: string | undefined
+): PageFacts["linkedPages"] {
+  const set = picks
+    .map(pick => `${pick.collection}\u0000${pick.id}`)
+    .sort()
+    .join("\u0001");
+  // The language with the pages: an answer read in one language never
+  // stands in for another, whose titles may differ.
+  const key = set === "" ? "" : `${locale ?? ""}\u0002${set}`;
+  const latest = useRef(picks);
+  latest.current = picks;
+  const [read, setRead] = useState<{
+    readonly key: string;
+    readonly pages: NonNullable<PageFacts["linkedPages"]>;
+  }>();
+  useEffect(() => {
+    if (key === "") return;
+    const controller = new AbortController();
+    readPickedPages(
+      findSitePagesIn(locale),
+      latest.current,
+      controller.signal
+    ).then(
+      pages => {
+        if (!controller.signal.aborted) setRead({ key, pages });
+      },
+      () => undefined
+    );
+    return () => controller.abort();
+  }, [key, locale]);
+  if (key === "") return undefined;
+  return read?.key === key ? read.pages : undefined;
 }
 
 /** The page's data count as a fact: counted, still counting, or failed. */
@@ -163,6 +262,16 @@ export function usePageCheckFacts(inputs: PageCheckFactsInputs): PageFacts {
   );
   const { document, applied, regionCards, areaOf, currentPage, pageData } =
     inputs;
+  const { regions, locale, definitions } = inputs;
+  const picks = useMemo(
+    () =>
+      menuPicksOf([
+        { document, ...(definitions === undefined ? {} : { definitions }) },
+        ...(regions ?? []),
+      ]),
+    [document, definitions, regions]
+  );
+  const linkedPages = useLinkedPages(picks, locale);
   // Read again only when what it is read from changes.
   const doubledRegions = useMemo(
     () =>
@@ -188,6 +297,15 @@ export function usePageCheckFacts(inputs: PageCheckFactsInputs): PageFacts {
       ...(data === undefined ? {} : { pageData: data }),
       ...(unpublished === undefined ? {} : { unpublished }),
       ...(doubledRegions === undefined ? {} : { doubledRegions }),
+      ...(linkedPages === undefined ? {} : { linkedPages }),
     };
-  }, [bindingsToFix, counted, report, retry, unpublished, doubledRegions]);
+  }, [
+    bindingsToFix,
+    counted,
+    report,
+    retry,
+    unpublished,
+    doubledRegions,
+    linkedPages,
+  ]);
 }
