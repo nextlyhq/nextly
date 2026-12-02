@@ -70,6 +70,31 @@ function passwordChangeErrors(
   return errors;
 }
 
+/**
+ * The field a refused change belongs on, with what to say there: a wrong
+ * current password on that field, a new password the server's rules refused
+ * on the new one. Null for any other failure, which belongs to the form.
+ */
+function refusedField(
+  error: unknown,
+  t: Translate
+): { field: PasswordField; message: string } | null {
+  switch (passwordChangeRefusal(error)) {
+    case "current-password":
+      return {
+        field: "currentPassword",
+        message: t("nextly.account.currentPasswordWrong"),
+      };
+    case "password-rules":
+      return {
+        field: "newPassword",
+        message: t("nextly.account.passwordRefused"),
+      };
+    default:
+      return null;
+  }
+}
+
 export interface AccountPassword {
   values: PasswordValues;
   setValue: (field: PasswordField, value: string) => void;
@@ -97,6 +122,34 @@ export interface AccountPassword {
 /** The form's fields, top to bottom. */
 const FIELDS = Object.keys(EMPTY) as PasswordField[];
 
+/**
+ * What each field shows: the server's answer about it while it stands, else
+ * the browser's complaint once the field has been left or the form sent.
+ */
+function shownErrors(
+  found: PasswordErrors,
+  refused: PasswordErrors,
+  shown: ReadonlySet<PasswordField>
+): PasswordErrors {
+  const errors: PasswordErrors = {};
+  for (const field of FIELDS) {
+    const message =
+      refused[field] ?? (shown.has(field) ? found[field] : undefined);
+    if (message !== undefined) errors[field] = message;
+  }
+  return errors;
+}
+
+/** `errors` without `field`'s message; the same object when it had none. */
+function withoutField(
+  errors: PasswordErrors,
+  field: PasswordField
+): PasswordErrors {
+  if (errors[field] === undefined) return errors;
+  const { [field]: _gone, ...rest } = errors;
+  return rest;
+}
+
 export function useAccountPassword(): AccountPassword {
   const t = useT();
   const change = useChangePassword();
@@ -115,20 +168,11 @@ export function useAccountPassword(): AccountPassword {
   } | null>(null);
 
   const found = passwordChangeErrors(values, t);
-  const errors: PasswordErrors = {};
-  for (const field of FIELDS) {
-    const message =
-      refused[field] ?? (shown.has(field) ? found[field] : undefined);
-    if (message !== undefined) errors[field] = message;
-  }
+  const errors = shownErrors(found, refused, shown);
 
   function setValue(field: PasswordField, value: string): void {
     setValues(previous => ({ ...previous, [field]: value }));
-    setRefused(previous => {
-      if (previous[field] === undefined) return previous;
-      const { [field]: _gone, ...rest } = previous;
-      return rest;
-    });
+    setRefused(previous => withoutField(previous, field));
     setFormError(null);
   }
 
@@ -168,22 +212,17 @@ export function useAccountPassword(): AccountPassword {
           void logout({ message: t("nextly.account.passwordChanged") });
         },
         onError: error => {
-          const refusal = passwordChangeRefusal(error);
-          if (refusal === "current-password") {
-            setRefused({
-              currentPassword: t("nextly.account.currentPasswordWrong"),
-            });
-            setFocusRequest({ field: "currentPassword" });
-          } else if (refusal === "password-rules") {
-            setRefused({ newPassword: t("nextly.account.passwordRefused") });
-            setFocusRequest({ field: "newPassword" });
-          } else {
-            // What failed, then the server's own reason when it gave one
-            // (too many requests, a session that already ended, …).
-            setFormError(
-              `${t("nextly.account.passwordChangeFailed")} ${apiErrorMessage(error, "")}`.trim()
-            );
+          const onField = refusedField(error, t);
+          if (onField !== null) {
+            setRefused({ [onField.field]: onField.message });
+            setFocusRequest({ field: onField.field });
+            return;
           }
+          // What failed, then the server's own reason when it gave one
+          // (too many requests, a session that already ended, …).
+          setFormError(
+            `${t("nextly.account.passwordChangeFailed")} ${apiErrorMessage(error, "")}`.trim()
+          );
         },
       }
     );
