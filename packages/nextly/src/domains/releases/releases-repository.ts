@@ -1806,47 +1806,84 @@ export class ReleasesRepository {
     if (release === undefined) return false;
     const data = notice.data(release);
     const onRepeat = notice.onRepeat ?? "replace";
-    const creator = release.createdBy;
-    if (
-      creator !== null &&
-      notice.creatorTold !== true &&
-      (await existingUsers(tx, [creator])).has(creator)
-    ) {
-      const recorded = await this.notices.record(
-        {
-          kind: notice.kind,
-          userId: creator,
-          subjectId: releaseId,
-          occurrence: notice.occurrence,
-          data,
-          onRepeat,
-        },
-        tx
-      );
-      if (recorded.created && recorded.id !== null) {
-        await enqueueReleaseNoticeEmail(tx, recorded.id, new Date());
-      }
+    if (notice.creatorTold !== true) {
+      await this.tellCreator(tx, release.createdBy, releaseId, {
+        kind: notice.kind,
+        occurrence: notice.occurrence,
+        data,
+        onRepeat,
+      });
     }
-    const key = notice.kind.key;
-    const json = asJson(data);
-    if (
-      this.noticesSeen &&
-      (key === "releases.stopped" || key === "releases.overdue") &&
-      json !== undefined
-    ) {
-      await enqueueReleasePublisherAlerts(
-        tx,
-        {
-          kind: key,
-          releaseId,
-          occurrence: notice.occurrence,
-          data: json,
-          onRepeat,
-        },
-        new Date()
-      );
-    }
+    await this.queuePublisherAlerts(tx, releaseId, {
+      key: notice.kind.key,
+      occurrence: notice.occurrence,
+      data,
+      onRepeat,
+    });
     return true;
+  }
+
+  /**
+   * The creator's alert of {@link tellAlert}, with its email job, on `tx`:
+   * nobody when the release records no creator or their account is gone.
+   */
+  private async tellCreator<TData>(
+    tx: ReleasesTxApi,
+    creator: string | null,
+    releaseId: string,
+    notice: {
+      kind: OperationalNoticeKind<TData>;
+      occurrence: string;
+      data: TData;
+      onRepeat: "replace" | "keep";
+    }
+  ): Promise<void> {
+    if (
+      creator === null ||
+      !(await existingUsers(tx, [creator])).has(creator)
+    ) {
+      return;
+    }
+    const recorded = await this.notices.record(
+      { ...notice, userId: creator, subjectId: releaseId },
+      tx
+    );
+    if (recorded.created && recorded.id !== null) {
+      await enqueueReleaseNoticeEmail(tx, recorded.id, new Date());
+    }
+  }
+
+  /**
+   * Queue the publishers' job of {@link tellAlert} on `tx`, with the
+   * creator's snapshot: only for the release alerts, only once the notices
+   * table was found, and only for a snapshot JSON holds as it is.
+   */
+  private async queuePublisherAlerts(
+    tx: ReleasesTxApi,
+    releaseId: string,
+    alert: {
+      key: string;
+      occurrence: string;
+      data: unknown;
+      onRepeat: "replace" | "keep";
+    }
+  ): Promise<void> {
+    const key = alert.key;
+    if (!this.noticesSeen) return;
+    if (key !== "releases.stopped" && key !== "releases.overdue") return;
+    const json = asJson(alert.data);
+    if (json === undefined) return;
+    await enqueueReleasePublisherAlerts(
+      tx,
+      {
+        kind: key,
+        releaseId,
+        occurrence: alert.occurrence,
+        data: json,
+        onRepeat: alert.onRepeat,
+      },
+      new Date()
+    );
   }
 
   /**

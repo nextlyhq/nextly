@@ -73,37 +73,54 @@ export async function enqueueReleasePublisherAlerts(
  * `undefined` are dropped, as `JSON.stringify` drops them.
  */
 export function asJson(value: unknown): JsonValue | undefined {
+  if (isJsonScalar(value)) return value;
+  if (Array.isArray(value)) return jsonArray(value);
   if (
+    typeof value === "object" &&
+    value !== null &&
+    Object.getPrototypeOf(value) === Object.prototype
+  ) {
+    return jsonObject(value);
+  }
+  return undefined;
+}
+
+/** A value JSON holds as it is: text, a finite number, a boolean or null. */
+function isJsonScalar(
+  value: unknown
+): value is string | number | boolean | null {
+  return (
     value === null ||
     typeof value === "string" ||
     typeof value === "boolean" ||
     (typeof value === "number" && Number.isFinite(value))
-  ) {
-    return value;
+  );
+}
+
+/** {@link asJson} of each item, or `undefined` if any item is not JSON. */
+function jsonArray(value: readonly unknown[]): JsonValue[] | undefined {
+  const items: JsonValue[] = [];
+  for (const item of value) {
+    const json = asJson(item);
+    if (json === undefined) return undefined;
+    items.push(json);
   }
-  if (Array.isArray(value)) {
-    const items: JsonValue[] = [];
-    for (const item of value) {
-      const json = asJson(item);
-      if (json === undefined) return undefined;
-      items.push(json);
-    }
-    return items;
+  return items;
+}
+
+/**
+ * {@link asJson} of each field, leaving out the ones that are `undefined`,
+ * or `undefined` if any other field is not JSON.
+ */
+function jsonObject(value: object): { [key: string]: JsonValue } | undefined {
+  const out: { [key: string]: JsonValue } = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (item === undefined) continue;
+    const json = asJson(item);
+    if (json === undefined) return undefined;
+    out[key] = json;
   }
-  if (
-    typeof value === "object" &&
-    Object.getPrototypeOf(value) === Object.prototype
-  ) {
-    const out: { [key: string]: JsonValue } = {};
-    for (const [key, item] of Object.entries(value)) {
-      if (item === undefined) continue;
-      const json = asJson(item);
-      if (json === undefined) return undefined;
-      out[key] = json;
-    }
-    return out;
-  }
-  return undefined;
+  return out;
 }
 
 /** Whether a stored input is one this job can act on. */
