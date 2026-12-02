@@ -297,6 +297,28 @@ describe("the collection chips", () => {
   });
 });
 
+describe("what marks a picked row and a chip", () => {
+  // A site's brand may make the accent token a strong colour, which leaves a
+  // row's muted lines unreadable on it; picked rows and unpressed chips' hover
+  // use the light primary wash the admin's lists mark a selection with.
+  it("marks a picked row with the primary wash, never accent", async () => {
+    open();
+    const row = box("First post").closest("li");
+    expect(row).not.toHaveClass("bg-primary/5");
+    await userEvent.click(box("First post"));
+    expect(row).toHaveClass("bg-primary/5");
+    expect(row?.className).not.toMatch(/\bbg-accent\b/);
+  });
+
+  it("gives an unpressed chip the primary wash on hover, never accent", () => {
+    open();
+    const chip = screen.getByRole("button", { name: "Posts" });
+    expect(chip).toHaveAttribute("aria-pressed", "false");
+    expect(chip).toHaveClass("hover:bg-primary/5");
+    expect(chip.className).not.toMatch(/\bhover:bg-accent\b/);
+  });
+});
+
 describe("each document's state", () => {
   it("is a chip with words: Draft, Changed or Published", () => {
     state.documents = [
