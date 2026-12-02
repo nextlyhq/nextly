@@ -640,6 +640,17 @@ async function recordFor(
 }
 
 /**
+ * What a restore's answer says, the same through every door: restored, or
+ * the values taken since named, to be freed before restoring again, since a
+ * restore takes no new value.
+ */
+export function restoreMessageOf(result: { restored: boolean }): string {
+  return result.restored
+    ? "Restored from the trash, as a draft where it had been published."
+    : "A value this entry held is taken by another entry now: free it on the entry that holds it now, then restore again.";
+}
+
+/**
  * Refuses new values given to a restore, which it no longer takes: a value
  * the entry held that another entry holds now is answered as a conflict,
  * and the restore is asked again once the value is free. Said plainly

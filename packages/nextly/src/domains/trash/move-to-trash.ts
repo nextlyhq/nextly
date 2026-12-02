@@ -141,22 +141,25 @@ export async function moveEntryToTrash(
   if (captured === undefined) return { trashed: false };
   const trashedAt = input.now ?? new Date();
   const trashId = randomUUID();
+  // Hidden and password values left out, as every delivery leaves them out:
+  // the copy kept, and the label a list shows, are both taken from it.
+  const document = sanitizedChange({
+    data: input.document,
+    sensitiveFields: sensitiveFieldPaths(input.sensitiveFields),
+  }).data;
   await tx.insert(TRASH_TABLE, {
     id: trashId,
     kind: "entry",
     scopeSlug: input.collection,
     collectionId: input.collectionId ?? null,
     itemId: input.entryId,
-    label: trashLabelOf(input.collection, input.document, input.fields),
+    label: trashLabelOf(input.collection, document, input.fields),
     stored: {
       ...captured,
       ...(input.collectionId === undefined
         ? {}
         : { collectionId: input.collectionId }),
-      document: sanitizedChange({
-        data: input.document,
-        sensitiveFields: sensitiveFieldPaths(input.sensitiveFields),
-      }).data,
+      document,
     },
     storageKey: null,
     madePrivate: false,

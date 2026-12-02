@@ -18,6 +18,7 @@ import {
   emptyTrashFor,
   listTrashFor,
   refuseNewValues,
+  restoreMessageOf,
   restoreFor,
   trashItemRefOf,
   type TrashCaller,
@@ -129,9 +130,7 @@ export function createTrashNamespace(ctx: NextlyContext): TrashNamespace {
           trashItemRefOf(callArgs)
         );
         return {
-          message: item.restored
-            ? "Restored from the trash."
-            : "A value this entry held is taken; give a new one and restore it again.",
+          message: restoreMessageOf(item),
           item,
         };
       }),

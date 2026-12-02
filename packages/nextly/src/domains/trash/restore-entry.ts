@@ -44,7 +44,10 @@ import {
 import { fieldsStoredOnRow } from "../schema/services/field-column-descriptor";
 import { expandComponentFields } from "../webhooks/expand-component-fields";
 import { recordMutationEvent } from "../webhooks/record-mutation-event";
-import type { SensitiveFieldSource } from "../webhooks/sensitive-fields";
+import {
+  sensitiveFieldPaths,
+  type SensitiveFieldSource,
+} from "../webhooks/sensitive-fields";
 
 import { fieldHasReadRule } from "./field-read-rule";
 import { keptColumn, rowGivenBack } from "./kept-values";
@@ -1026,18 +1029,34 @@ async function targetTablesOf(
 
 /**
  * The conflicts as the caller is answered: a value is left out where its
- * field has its own read rule, which no row is there to judge.
+ * field has its own read rule, which no row is there to judge, and where it
+ * is hidden or a password (`sensitive`, the paths every delivery strips).
  */
 function conflictsAnswered(
   collection: string,
   conflicts: readonly TrashConflict[],
-  fields: readonly RestoreField[]
+  fields: readonly RestoreField[],
+  sensitive: ReadonlySet<string>
 ): TrashConflict[] {
   return conflicts.map(conflict => {
-    if (!fieldHasReadRule(collection, conflict.field, fields)) return conflict;
+    if (
+      !fieldHasReadRule(collection, conflict.field, fields) &&
+      !withinSensitive(conflict.field, sensitive)
+    ) {
+      return conflict;
+    }
     const { value: _hidden, ...rest } = conflict;
     return rest;
   });
+}
+
+/**
+ * Whether `path` (`meta.code`) is a sensitive path or lies inside one: a
+ * hidden group is named once, at its own path, for everything under it.
+ */
+function withinSensitive(path: string, sensitive: ReadonlySet<string>) {
+  const parts = path.split(".");
+  return parts.some((_, at) => sensitive.has(parts.slice(0, at + 1).join(".")));
 }
 
 /**
@@ -1128,7 +1147,8 @@ export async function restoreTrashedEntry(
         conflicts: conflictsAnswered(
           record.scopeSlug,
           conflicts,
-          collection.fields
+          collection.fields,
+          new Set(sensitiveFieldPaths(eventFields))
         ),
       };
     }

@@ -58,7 +58,8 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
     collections: [
       defineCollection({
         slug: POSTS,
-        fields: [text({ name: "title" })],
+        // `code` is unique, for a restore that meets a value taken since.
+        fields: [text({ name: "title" }), text({ name: "code", unique: true })],
       }),
       defineCollection({
         slug: NOTES,
@@ -164,6 +165,38 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     });
     const after = await rest("GET", ["trash"]);
     expect(after.body.items).toEqual([]);
+  });
+
+  it("a REST restore that meets a taken value says to free it, then restore again", async () => {
+    const t = await boot(dialect);
+    const made = await t.nextly.create({
+      collection: POSTS,
+      data: { title: "Held", code: "taken" },
+    });
+    const id = String(made.item.id);
+    await rest("DELETE", ["collections", POSTS, "entries", id]);
+    await t.nextly.create({
+      collection: POSTS,
+      data: { title: "Taker", code: "taken" },
+    });
+
+    const refused = await rest("POST", ["trash", "restore"], {
+      body: { id },
+    });
+
+    expect(refused.status).toBe(200);
+    expect(refused.body.item).toEqual({
+      restored: false,
+      // With the language the value is kept in, where fields are per language.
+      conflicts: [expect.objectContaining({ field: "code", value: "taken" })],
+    });
+    // A restore takes no new value, so the answer never asks for one.
+    expect(refused.body.message).toContain(
+      "free it on the entry that holds it now, then restore again"
+    );
+    expect(String(refused.body.message).toLowerCase()).not.toMatch(
+      /choose a new|give a new/
+    );
   });
 
   it("an entry relating to a trashed one reads none of its content, and reads it again once it is restored", async () => {

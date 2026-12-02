@@ -30,6 +30,7 @@ import {
   emptyTrashFor,
   listTrashFor,
   refuseNewValues,
+  restoreMessageOf,
   restoreFor,
   trashItemRefOf,
   type TrashCaller,
@@ -146,16 +147,7 @@ export const restoreFromTrashRoute = privateToSession(
     const result = await restoreFor(caller, trashItemRefOf(body));
     // The canonical mutation envelope, with the item the Direct API answers:
     // the restored entry, or the values taken since.
-    if (!result.restored) {
-      return respondMutation(
-        "A value this entry held has been taken by another entry since it was deleted. Choose a new one and restore it again.",
-        result
-      );
-    }
-    return respondMutation(
-      "Restored from the trash, as a draft where it had been published.",
-      result
-    );
+    return respondMutation(restoreMessageOf(result), result);
   })
 );
 

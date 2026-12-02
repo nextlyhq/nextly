@@ -33,6 +33,7 @@ import {
   defineFieldGroup,
   defineSingle,
   fieldGroup,
+  password,
   relationship,
   text,
 } from "../../../config";
@@ -79,6 +80,7 @@ const TAGS = "trashref_tags";
 const PAGES = "trashref_pages";
 const NOTES = "trashref_notes";
 const PRIVATE = "trashref_private";
+const SECRET = "trashref_secret";
 const META = "trashref_meta";
 // A field group of notes, relating to a page from inside a note.
 const LINKS = "trashref_links";
@@ -225,6 +227,20 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
             localized: false,
             access: { read: () => false },
           }),
+        ],
+      }),
+      // Hidden and password values, with no read rule of their own.
+      defineCollection({
+        slug: SECRET,
+        fields: [
+          text({ name: "title", admin: { hidden: true } }),
+          text({
+            name: "slug",
+            localized: false,
+            unique: true,
+            admin: { hidden: true },
+          }),
+          password({ name: "pin", unique: true }),
         ],
       }),
     ],
@@ -1464,6 +1480,55 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       restored: false,
       conflicts: [{ field: "slug" }],
     });
+  });
+
+  it("never shows a hidden title, or a hidden value taken since", async () => {
+    const t = await boot(dialect);
+    const id = await make(t, SECRET, {
+      title: "Hidden title",
+      slug: "hidden-slug",
+    });
+    await t.nextly.delete({ collection: SECRET, id });
+    await make(t, SECRET, { title: "Another", slug: "hidden-slug" });
+
+    expect((await trashed(t, id)).label).toBeNull();
+    const listed = JSON.stringify(
+      (await t.nextly.trash.list({ collection: SECRET })).items
+    );
+    expect(listed).not.toContain("Hidden title");
+    expect(listed).not.toContain("hidden-slug");
+    expect(await restoreOf(t, { id })).toEqual({
+      restored: false,
+      conflicts: [{ field: "slug" }],
+    });
+  });
+
+  it("never answers a password value taken since", async () => {
+    const t = await boot(dialect);
+    const id = await make(t, SECRET, {
+      slug: "pin-one",
+      pin: "first-pin-1234",
+    });
+    const [kept] = await t.adapter.select<{ pin: string }>(`dc_${SECRET}`, {
+      where: { and: [{ column: "id", op: "=", value: id }] },
+    });
+    await t.nextly.delete({ collection: SECRET, id });
+    const other = await make(t, SECRET, {
+      slug: "pin-two",
+      pin: "second-pin-5678",
+    });
+    // Each hash is salted, so no write through the API gives two rows one
+    // value: the other row takes the kept hash directly, as a copied row would.
+    await t.adapter.update(
+      `dc_${SECRET}`,
+      { pin: kept.pin },
+      { and: [{ column: "id", op: "=", value: other }] }
+    );
+
+    const answer = await restoreOf(t, { id });
+
+    expect(answer).toEqual({ restored: false, conflicts: [{ field: "pin" }] });
+    expect(JSON.stringify(answer)).not.toContain(kept.pin);
   });
 });
 

@@ -427,8 +427,14 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     await t.nextly.delete({ collection: POSTS, id: first });
     const second = await post(t, "taken");
 
-    const refused = await restoreOf(t, { id: first });
+    const answer = await t.nextly.trash.restore({ id: first });
+    const refused = answer.item;
 
+    // A restore takes no new value, so the answer never asks for one.
+    expect(answer.message).toContain(
+      "free it on the entry that holds it now, then restore again"
+    );
+    expect(answer.message.toLowerCase()).not.toMatch(/choose a new|give a new/);
     expect(refused).toEqual({
       restored: false,
       // The collection keeps its fields per language, the slug included.
