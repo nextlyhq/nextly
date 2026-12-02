@@ -24,12 +24,15 @@ export interface DocumentActionConfirmationsProps {
   entry?: EntryData | null;
   /** Whether a write is in flight, which the questions show as progress. */
   isSubmitting?: boolean;
+  /** Unpublish's question in a plugin's words for this document. */
+  unpublishQuestion?: { readonly title: string; readonly text: string };
 }
 
 export function DocumentActionConfirmations({
   confirmations,
   entry,
   isSubmitting = false,
+  unpublishQuestion,
 }: DocumentActionConfirmationsProps): JSX.Element {
   const entryLabel =
     typeof entry?.title === "string" && entry.title.trim().length > 0
@@ -49,6 +52,9 @@ export function DocumentActionConfirmations({
           if (!open) unpublish.dismiss();
         }}
         entryLabel={entryLabel}
+        {...(unpublishQuestion === undefined
+          ? {}
+          : { question: unpublishQuestion })}
         onConfirm={() => {
           void unpublish.confirm();
         }}
