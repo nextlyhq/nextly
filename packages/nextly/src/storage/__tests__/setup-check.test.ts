@@ -250,6 +250,18 @@ describe("what the server log is told of a failure", () => {
     expect(logged()).toContain("Access denied for token");
   });
 
+  it("never logs a short key's value that the storage quoted, read from the environment", async () => {
+    // Too short to look opaque: only the environment says it is a key.
+    const short = "pw-7Hq2x";
+    const bucket = new Bucket("s3");
+    bucket.upload = async () => {
+      throw new Error(`Signature for ${short} does not match`);
+    };
+    await checkStorage(bucket, { AWS_SECRET_ACCESS_KEY: short });
+    expect(logged()).not.toContain(short);
+    expect(logged()).toContain("does not match");
+  });
+
   it("keeps a logged reason short", async () => {
     const bucket = new Bucket("s3");
     bucket.upload = async () => {
