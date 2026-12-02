@@ -126,10 +126,6 @@
     "count": 1,
     "digests": ["a532c6cee9e6e280"]
   },
-  "packages/nextly/src/cli/commands/migrate-check.ts": {
-    "count": 3,
-    "digests": ["1e69da4e9a7faed6", "ac4363b1f74caedb", "b0fd26dbfaf30d0a"]
-  },
   "packages/nextly/src/cli/commands/migrate-create.ts": {
     "count": 5,
     "digests": [
