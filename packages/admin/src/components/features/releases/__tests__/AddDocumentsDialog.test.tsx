@@ -23,6 +23,8 @@ const { state } = vi.hoisted(() => ({
     granted: [] as string[],
     documents: [] as PickerDocument[],
     singlesUnfiltered: false,
+    /** What the picker last asked its sources for. */
+    filters: null as unknown,
   },
 }));
 
@@ -33,17 +35,21 @@ vi.mock("@admin/hooks/useCurrentUserPermissions", () => ({
 }));
 
 vi.mock("../useAddDocumentsSources", () => ({
-  useAddDocumentsSources: () => ({
-    scopes: [
-      { kind: "collection", slug: "posts", label: "Posts" },
-      { kind: "collection", slug: "pages", label: "Pages" },
-    ],
-    documents: state.documents,
-    truncated: [],
-    singlesUnfiltered: state.singlesUnfiltered,
-    isPending: false,
-    isError: false,
-  }),
+  useAddDocumentsSources: (filters: unknown) => {
+    state.filters = filters;
+    return {
+      scopes: [
+        { kind: "collection", slug: "posts", label: "Posts" },
+        { kind: "collection", slug: "pages", label: "Pages" },
+        { kind: "single", slug: "homepage", label: "Homepage" },
+      ],
+      documents: state.documents,
+      truncated: [],
+      singlesUnfiltered: state.singlesUnfiltered,
+      isPending: false,
+      isError: false,
+    };
+  },
 }));
 
 // Linked documents are named by the release page's own read; here, by id.
@@ -219,6 +225,98 @@ describe("which documents may be picked", () => {
     await userEvent.click(screen.getByRole("radio", { name: "Comes down" }));
     expect(screen.getByText("1 picked")).toBeInTheDocument();
     expect(box("First post")).not.toBeChecked();
+  });
+});
+
+describe("the collection chips", () => {
+  const chips = () =>
+    screen
+      .getByRole("group", { name: "Collection" })
+      .querySelectorAll("button");
+
+  it("offers All, each collection the reader may act on, and the Singles, with All chosen", () => {
+    open();
+    expect([...chips()].map(chip => chip.textContent)).toEqual([
+      "All collections",
+      "Posts",
+      "Pages",
+      "Singles",
+    ]);
+    expect(
+      screen.getByRole("button", { name: "All collections" })
+    ).toHaveAttribute("aria-pressed", "true");
+    expect(state.filters).toMatchObject({ scope: { kind: "all" } });
+  });
+
+  it("narrows the list to the chosen collection, and says which is chosen", async () => {
+    open();
+    await userEvent.click(screen.getByRole("button", { name: "Posts" }));
+    expect(state.filters).toMatchObject({
+      scope: { kind: "collection", slug: "posts" },
+    });
+    expect(screen.getByRole("button", { name: "Posts" })).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
+    expect(
+      screen.getByRole("button", { name: "All collections" })
+    ).toHaveAttribute("aria-pressed", "false");
+
+    await userEvent.click(screen.getByRole("button", { name: "Singles" }));
+    expect(state.filters).toMatchObject({ scope: { kind: "singles" } });
+  });
+
+  it("turns Has unpublished changes on and off as a chip of its own", async () => {
+    open();
+    const pending = screen.getByRole("button", {
+      name: "Has unpublished changes",
+    });
+    expect(pending).toHaveAttribute("aria-pressed", "false");
+    await userEvent.click(pending);
+    expect(pending).toHaveAttribute("aria-pressed", "true");
+    expect(state.filters).toMatchObject({ pendingOnly: true });
+    // The collection chosen is kept: the two narrow together.
+    expect(state.filters).toMatchObject({ scope: { kind: "all" } });
+  });
+});
+
+describe("each document's state", () => {
+  it("is a chip with words: Draft, Changed or Published", () => {
+    state.documents = [
+      doc("posts", "p1", "Not yet out"),
+      {
+        ...doc("posts", "p2", "Live with edits"),
+        status: "published",
+        pendingChange: true,
+      },
+      {
+        ...doc("pages", "g1", "Live and quiet"),
+        status: "published",
+        pendingChange: false,
+      },
+    ];
+    open();
+    const rowOf = (title: string) => box(title).closest("li");
+    expect(rowOf("Not yet out")).toHaveTextContent(/Draft$/);
+    expect(rowOf("Live with edits")).toHaveTextContent(/Changed$/);
+    expect(rowOf("Live and quiet")).toHaveTextContent(/Published$/);
+  });
+});
+
+describe("the sheet", () => {
+  it("names the release it adds to, and opens on the search", () => {
+    open();
+    expect(screen.getByRole("dialog")).toHaveAccessibleName("Add documents");
+    expect(screen.getByRole("dialog")).toHaveAccessibleDescription(
+      "to “Autumn”"
+    );
+    expect(screen.getByLabelText("Find a document")).toHaveFocus();
+  });
+
+  it("closes on Escape", async () => {
+    const { onOpenChange } = open();
+    await userEvent.keyboard("{Escape}");
+    expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 });
 

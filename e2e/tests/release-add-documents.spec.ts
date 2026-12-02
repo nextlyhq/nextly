@@ -1,8 +1,10 @@
 /**
  * Adding several documents from inside a release, in a real browser: the
- * picker lists documents across collections, adds the selection in one
- * action, and, for documents going live, offers the documents they link to
- * that are not published, before it closes.
+ * picker opens as a sheet from the right with the release beside it (the
+ * whole width of a phone), narrows by collection chips, lists documents
+ * across collections, adds the selection in one action, and, for documents
+ * going live, offers the documents they link to that are not published,
+ * before it closes.
  *
  * Each test writes documents and releases of its own, named with a stamp, and
  * cancels the releases it made. The linked-documents tests share one
@@ -11,7 +13,12 @@
  * `playwright.config.ts`). The picker and its linked-documents screen are
  * checked with axe, and the picker gives focus back when it closes.
  */
-import { expect, type APIRequestContext, type Page } from "@playwright/test";
+import {
+  expect,
+  type APIRequestContext,
+  type Locator,
+  type Page,
+} from "@playwright/test";
 
 import { STORAGE_STATE } from "../global-setup";
 
@@ -132,6 +139,106 @@ test("holds focus while open, gives it back on Escape, and passes axe", async ({
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
     await expect(opener).toBeFocused();
+  } finally {
+    await cancel(page, releaseId).catch(() => undefined);
+  }
+});
+
+/** The picker's box on the page, once it has finished sliding in. */
+async function settledBox(dialog: Locator) {
+  // The sheet slides in from the right, so its box is read once it stops.
+  let last = "";
+  await expect
+    .poll(async () => {
+      const box = await dialog.boundingBox();
+      const now = JSON.stringify(box);
+      const settled = box !== null && now === last;
+      last = now;
+      return settled;
+    })
+    .toBe(true);
+  const box = await dialog.boundingBox();
+  if (box === null) throw new Error("The picker has no box on the page.");
+  return box;
+}
+
+test("opens as a sheet from the right with the release beside it, narrows by chip, and adds two", async ({
+  page,
+}) => {
+  const stamp = stamped();
+  const first = await post(page, `${stamp}-a`);
+  const second = await post(page, `${stamp}-b`);
+  await author(page, `Release e2e author ${stamp}`);
+  const title = `Sheet ${stamp}`;
+  const releaseId = await emptyRelease(page, title);
+  try {
+    const dialog = await openPicker(page, releaseId, stamp);
+    // About 560 px wide, against the window's right edge, with the release's
+    // own heading still on screen to its left.
+    const box = await settledBox(dialog);
+    expect(box.width).toBeGreaterThan(540);
+    expect(box.width).toBeLessThan(580);
+    expect(Math.round(box.x + box.width)).toBe(1440);
+    const heading = page.locator("h1", { hasText: title });
+    await expect(heading).toBeVisible();
+    const headingBox = await heading.boundingBox();
+    expect(headingBox).not.toBeNull();
+    expect(headingBox!.x + Math.min(headingBox!.width, 100)).toBeLessThan(
+      box.x
+    );
+
+    // The Posts chip leaves only posts, each with its state in words.
+    const chips = dialog.getByRole("group", { name: "Collection" });
+    await expect(
+      chips.getByRole("button", { name: "All collections" })
+    ).toHaveAttribute("aria-pressed", "true");
+    await chips.getByRole("button", { name: "Posts" }).click();
+    await expect(chips.getByRole("button", { name: "Posts" })).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
+    await expect(
+      dialog.getByRole("checkbox", { name: `Release e2e author ${stamp}` })
+    ).toHaveCount(0);
+    const rows = dialog.getByRole("list", { name: "Documents" });
+    await expect(rows.getByRole("listitem")).toHaveCount(2);
+    for (const row of await rows.getByRole("listitem").all()) {
+      await expect(row).toContainText(/Draft|Changed|Published/);
+    }
+    await expectNoAxeViolations(page, { include: '[role="dialog"]' });
+
+    await dialog
+      .getByRole("checkbox", { name: `Release e2e ${stamp}-a` })
+      .click();
+    await dialog
+      .getByRole("checkbox", { name: `Release e2e ${stamp}-b` })
+      .click();
+    await dialog.getByRole("button", { name: "Add 2 documents" }).click();
+    await expect(dialog).toHaveCount(0);
+
+    const members = await membersOf(page, releaseId);
+    expect(members.map(member => member.entryId).sort()).toEqual(
+      [first, second].sort()
+    );
+  } finally {
+    await cancel(page, releaseId).catch(() => undefined);
+  }
+});
+
+test("fills a phone's width", async ({ page }) => {
+  const stamp = stamped();
+  await post(page, `${stamp}-a`);
+  const releaseId = await emptyRelease(page, `Phone ${stamp}`);
+  try {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const dialog = await openPicker(page, releaseId, stamp);
+    const box = await settledBox(dialog);
+    expect(Math.round(box.x)).toBe(0);
+    expect(Math.round(box.width)).toBe(390);
+    await expect(
+      dialog.getByRole("checkbox", { name: `Release e2e ${stamp}-a` })
+    ).toBeVisible();
+    await expectNoAxeViolations(page, { include: '[role="dialog"]' });
   } finally {
     await cancel(page, releaseId).catch(() => undefined);
   }
