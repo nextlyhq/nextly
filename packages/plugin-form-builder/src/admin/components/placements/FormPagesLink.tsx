@@ -17,7 +17,7 @@ import {
   PopoverTrigger,
 } from "@nextlyhq/ui";
 import { FileText } from "lucide-react";
-import type { JSX } from "react";
+import { useId, type JSX } from "react";
 
 import { followWithinAdmin } from "../editor/form-editor-address";
 
@@ -103,6 +103,7 @@ export interface FormPagesLinkProps {
 export function FormPagesLink({
   placements,
 }: FormPagesLinkProps): JSX.Element | null {
+  const describedBy = useId();
   if (placements === undefined || !isPlaced(placements)) return null;
   const label = usedOnLabel(placements);
   const hidden = hiddenNote(placements);
@@ -113,15 +114,21 @@ export function FormPagesLink({
           type="button"
           variant="ghost"
           size="sm"
-          aria-label={label}
+          aria-describedby={describedBy}
           className="hidden gap-1.5 px-2 md:inline-flex"
         >
           <FileText aria-hidden="true" className="size-4" />
-          {/* The full words where they fit; a compact form keeps Save on the bar. */}
+          {/* The full words where they fit; a compact form keeps Save on the
+              bar. The button is named by the words it shows, as a label must
+              be (WCAG 2.5.3), and described by the full ones, which also head
+              the list it opens. */}
           <span className="xl:hidden">{compactUsedOnLabel(placements)}</span>
           <span className="hidden xl:inline">{label}</span>
         </Button>
       </PopoverTrigger>
+      <span id={describedBy} className="sr-only">
+        {label}
+      </span>
       <PopoverContent align="end" className="w-80 p-0">
         <p className="border-b border-border px-3 py-2 text-sm font-medium">
           {label}

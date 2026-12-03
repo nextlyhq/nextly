@@ -71,7 +71,8 @@ export interface FormPagesCellProps {
 export function pagesCellText(count: Count): string {
   if (count === null) return "—";
   const sets = count.layouts > 0 ? setsPhrase(count.layouts) : "";
-  if (count.count === 0) return sets === "" ? "—" : sets;
+  // None found while still counting is a floor, not none.
+  if (count.count === 0 && count.complete) return sets === "" ? "—" : sets;
   const pages = count.complete
     ? String(count.count)
     : `at least ${count.count}`;

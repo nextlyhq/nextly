@@ -127,7 +127,7 @@ describe("the pages a form is on, in the editor", () => {
   it("says how many, and lists them with whether each is published", async () => {
     const user = view(PLACED);
     const link = await within(bar()).findByRole("button", {
-      name: "Used on 2 pages",
+      name: /Used on 2 pages$/,
     });
     await user.click(link);
     const contact = await screen.findByRole("link", { name: /Contact/ });
@@ -142,7 +142,7 @@ describe("the pages a form is on, in the editor", () => {
     const user = view({ ...PLACED, hidden: 1, complete: false });
     await user.click(
       await within(bar()).findByRole("button", {
-        name: "Used on at least 3 pages",
+        name: /Used on at least 3 pages$/,
       })
     );
     expect(
@@ -166,7 +166,7 @@ describe("the pages a form is on, in the editor", () => {
 
   it("names the pages before Delete", async () => {
     const user = view(PLACED);
-    await within(bar()).findByRole("button", { name: "Used on 2 pages" });
+    await within(bar()).findByRole("button", { name: /Used on 2 pages$/ });
     await user.click(within(bar()).getByRole("button", { name: "More" }));
     await user.click(
       await screen.findByRole("menuitem", { name: "Delete form…" })
@@ -186,7 +186,7 @@ describe("the pages a form is on, in the editor", () => {
 
   it("asks before a live form on pages moves to draft, and keeps it live if told", async () => {
     const user = view(PLACED);
-    await within(bar()).findByRole("button", { name: "Used on 2 pages" });
+    await within(bar()).findByRole("button", { name: /Used on 2 pages$/ });
     await pickStatus(user, /^Draft/);
     const dialog = await screen.findByRole("alertdialog");
     expect(dialog.textContent).toContain("Move this form to draft?");
@@ -217,7 +217,7 @@ describe("the pages a form is on, in the editor", () => {
       defaultOptions: { queries: { staleTime: 5 * 60_000 } },
     });
     view(PLACED, client);
-    await within(bar()).findByRole("button", { name: "Used on 2 pages" });
+    await within(bar()).findByRole("button", { name: /Used on 2 pages$/ });
     cleanup();
     // The author placed it on a third page meanwhile.
     const third = {
@@ -228,17 +228,24 @@ describe("the pages a form is on, in the editor", () => {
     };
     view({ ...PLACED, pages: [...PLACED.pages, third] }, client);
     expect(
-      await within(bar()).findByRole("button", { name: "Used on 3 pages" })
+      await within(bar()).findByRole("button", { name: /Used on 3 pages$/ })
     ).toBeTruthy();
   });
 
   it("lists a header & footer placing it apart from the pages, the default said", async () => {
     const user = view(IN_A_SET);
     const link = await within(bar()).findByRole("button", {
-      name: "Used on 2 pages + header & footer",
+      name: /Used on 2 pages \+ header & footer/,
     });
-    // Where the full words don't fit the bar, a compact form keeps Save on it.
+    // Where the full words don't fit the bar, a compact form keeps Save on
+    // it, and the button is named by what it shows (both are in the DOM; CSS
+    // shows one).
     expect(link.textContent).toContain("On 2 pages +1");
+    expect(link.getAttribute("aria-label")).toBeNull();
+    // A screen reader still hears the full words, as the button's description.
+    expect(link).toHaveAccessibleDescription(
+      "Used on 2 pages + header & footer"
+    );
     await user.click(link);
     expect(
       await screen.findByText("Used on 2 pages + header & footer", {
@@ -256,7 +263,7 @@ describe("the pages a form is on, in the editor", () => {
   it("names the header & footer before Delete, and says every default page shows it", async () => {
     const user = view(IN_A_SET);
     await within(bar()).findByRole("button", {
-      name: "Used on 2 pages + header & footer",
+      name: /Used on 2 pages \+ header & footer/,
     });
     await user.click(within(bar()).getByRole("button", { name: "More" }));
     await user.click(
@@ -274,7 +281,7 @@ describe("the pages a form is on, in the editor", () => {
   it("asks before a form only in a header & footer moves to draft", async () => {
     const user = view({ ...IN_A_SET, pages: [] });
     await within(bar()).findByRole("button", {
-      name: "Used in the header & footer",
+      name: /Used in the header & footer/,
     });
     await pickStatus(user, /^Draft/);
     const dialog = await screen.findByRole("alertdialog");
@@ -308,6 +315,9 @@ describe("the Forms list's Pages column", () => {
     expect(cell(2, 1)).toBe("2 + header & footer");
     expect(cell(0, 1)).toBe("header & footer");
     expect(cell(1, 2)).toBe("1 + 2 headers & footers");
+    // Still counting: none found yet is not none.
+    expect(cell(0, 0, false)).toBe("at least 0");
+    expect(cell(0, 1, false)).toBe("at least 0 + header & footer");
     // No page builder: the column, declared with the plugin, says none.
     expect(pagesCellText(null)).toBe("—");
   });
