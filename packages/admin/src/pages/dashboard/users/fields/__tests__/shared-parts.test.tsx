@@ -100,11 +100,11 @@ describe("user custom fields on the shared picker and panel", () => {
     await choose(user, "phone", "Mobile number");
 
     // The panel opens on the new field, its name taken from the label.
-    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue(
-      "mobile_number"
-    );
+    expect(
+      screen.getByRole("textbox", { name: /^Name in the database and API/ })
+    ).toHaveValue("mobile_number");
     await user.type(
-      screen.getByRole("textbox", { name: "Description" }),
+      screen.getByRole("textbox", { name: "Help text" }),
       "For delivery calls"
     );
     await user.click(screen.getByRole("switch", { name: "Required" }));
@@ -134,7 +134,9 @@ describe("user custom fields on the shared picker and panel", () => {
         onSubmit={vi.fn()}
       />
     );
-    expect(screen.getByRole("textbox", { name: "Name" })).toBeDisabled();
+    expect(
+      screen.getByRole("textbox", { name: /^Name in the database and API/ })
+    ).toBeDisabled();
     expect(
       screen.getAllByText(/cannot change once the field exists/).length
     ).toBeGreaterThan(0);
@@ -156,7 +158,9 @@ describe("user custom fields on the shared picker and panel", () => {
     expect(
       screen.queryByText(/cannot change once the field exists/)
     ).toBeNull();
-    expect(screen.getByRole("textbox", { name: "Name" })).toBeEnabled();
+    expect(
+      screen.getByRole("textbox", { name: /^Name in the database and API/ })
+    ).toBeEnabled();
 
     await user.click(screen.getByRole("button", { name: "Change type…" }));
     const picker = screen.getByRole("dialog");
@@ -185,7 +189,9 @@ describe("user custom fields on the shared picker and panel", () => {
       screen.getByRole("button", { name: "Choose a field type" })
     );
     await choose(user, "text", "Nickname");
-    const name = screen.getByRole("textbox", { name: "Name" });
+    const name = screen.getByRole("textbox", {
+      name: /^Name in the database and API/,
+    });
     await user.clear(name);
     await user.type(name, "handle");
 
