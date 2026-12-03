@@ -426,7 +426,7 @@ async function submitPost(
   // Every file the submission did not claim goes: all of them when it was
   // refused, or turned away by the submission limit while answered as sent;
   // none when it was stored, as a submission or as spam.
-  await discardUploads(context, files.mediaIds).catch(() => undefined);
+  await discardUploads(context, files.fileIds).catch(() => undefined);
   return acceptResultOf(result);
 }
 

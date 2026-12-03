@@ -2,7 +2,9 @@
  * Which files a submission holds, decided inside the transaction that stores
  * it, whatever stored it.
  *
- * A file answer names media ids. A submission a request writes (a visitor
+ * A file answer names file ids (`form-files`), or, in a submission from
+ * before visitors' files were private, media ids; an upload's record names
+ * whichever it is, and both are claimed alike. A submission a request writes (a visitor
  * submitting, or staff over the API) may only name uploads the plugin's
  * upload route issued for the same form and field, that no other submission
  * has claimed; anything else (another form's upload, one already claimed, a
@@ -33,7 +35,7 @@
  */
 import { NextlyError, type PluginContext } from "@nextlyhq/plugin-sdk";
 
-import { mediaIdsOf } from "../utils/upload-rules";
+import { fileIdsOf } from "../utils/upload-rules";
 
 import { DELETE_PAGE } from "./forget-sends";
 import { formIdOf } from "./form-closing-hold";
@@ -70,9 +72,11 @@ export interface UploadClaimSlugs {
   uploads: string;
 }
 
-/** An upload as recorded. */
+/** An upload as recorded: its private file, or a media item from before. */
 interface UploadRow {
   id: unknown;
+  file?: unknown;
+  media?: unknown;
   form?: unknown;
   field?: unknown;
   submission?: unknown;
@@ -196,11 +200,11 @@ function heldBy(upload: UploadRow, terms: ClaimTerms, field: string): boolean {
 }
 
 /** The refusal of a file answer naming what it may not. */
-function notClaimable(field: string, mediaId: string, terms: ClaimTerms) {
+function notClaimable(field: string, fileId: string, terms: ClaimTerms) {
   return NextlyError.validation({
     errors: [{ path: field, code: "INVALID", message: UPLOAD_NOT_CLAIMABLE }],
     logContext: {
-      mediaId,
+      fileId,
       formId: terms.formId,
       reason: "upload-not-claimable",
     },
@@ -208,7 +212,15 @@ function notClaimable(field: string, mediaId: string, terms: ClaimTerms) {
 }
 
 /**
- * Hold the upload of `mediaId` for the submission: claim the record the
+ * The column a record names its file in: `file` for a private file, `media`
+ * for an upload from before visitors' files were private.
+ */
+function fileColumnOf(upload: UploadRow): "file" | "media" {
+  return upload.file ? "file" : "media";
+}
+
+/**
+ * Hold the upload of `fileId` for the submission: claim the record the
  * route issued, refuse a request write anything else, and record a trusted
  * write as one more holder of a file another submission holds.
  */
@@ -218,7 +230,7 @@ async function claimOne(
   uploadsSlug: string,
   terms: ClaimTerms,
   field: string,
-  mediaId: string
+  fileId: string
 ): Promise<void> {
   // For update: a second submission naming this upload, and a deletion
   // releasing it, wait here until this one commits or rolls back, then
@@ -227,7 +239,9 @@ async function claimOne(
     write.transaction,
     uploadsSlug,
     {
-      where: { media: { equals: mediaId } },
+      where: {
+        or: [{ file: { equals: fileId } }, { media: { equals: fileId } }],
+      },
       pagination: { limit: DELETE_PAGE },
       depth: 0,
     },
@@ -246,15 +260,17 @@ async function claimOne(
     );
     return;
   }
-  if (terms.strict) throw notClaimable(field, mediaId, terms);
+  if (terms.strict) throw notClaimable(field, fileId, terms);
   // Trusted, naming a file another submission holds: recorded as this
-  // submission's too, so deleting either keeps it while the other names it.
-  if (uploads.some(live)) {
+  // submission's too, so deleting either keeps it while the other names it,
+  // in the column the file's other records name it in.
+  const held = uploads.find(live);
+  if (held) {
     await deps.collections.createEntryInTransaction(
       write.transaction,
       uploadsSlug,
       {
-        media: mediaId,
+        [fileColumnOf(held)]: fileId,
         form: terms.formId,
         field,
         submission: terms.submissionId,
@@ -269,8 +285,8 @@ function newIdsIn(
   answers: Record<string, unknown>,
   stored: Record<string, unknown>
 ): string[] {
-  const kept = new Set(mediaIdsOf(stored[field]));
-  return [...new Set(mediaIdsOf(answers[field]))].filter(id => !kept.has(id));
+  const kept = new Set(fileIdsOf(stored[field]));
+  return [...new Set(fileIdsOf(answers[field]))].filter(id => !kept.has(id));
 }
 
 /**
@@ -328,8 +344,8 @@ async function claimUploads(
     (await fileFieldsInTransaction(deps, write, slugs.forms, formId));
   const terms = termsOf(write, row, formId, marker);
   for (const field of fields) {
-    for (const mediaId of newIdsIn(field, answers, stored)) {
-      await claimOne(deps, write, slugs.uploads, terms, field, mediaId);
+    for (const fileId of newIdsIn(field, answers, stored)) {
+      await claimOne(deps, write, slugs.uploads, terms, field, fileId);
     }
   }
 }

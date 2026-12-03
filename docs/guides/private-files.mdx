@@ -207,8 +207,26 @@ export async function keepStatement(
 - `store(collection, { bytes, filename, mimeType?, data? })` judges the file as a confirmed upload is judged: its name, its type (`mimeType`, or from the name's extension) against `accept`, its size against `maxSize`, and its bytes against that type. Nothing is written before that. The file is then kept and its entry created as `ready`, with `uploadedByKind: "plugin"` and the plugin's name as `uploadedById`; `data` fills the collection's own fields. Should the entry not be written, the bytes are removed again.
 - `read(collection, id)` answers a ready file with its bytes, or `null`.
 - `delete(collection, id)` deletes the entry, and its bytes with it. Deleting one that is not there is not an error.
+- `storageOf(collection)` answers where the collection's files are kept, `{ type, local }`: the storage's type, as the start's log names it, and whether it is the server's own disk. A plugin can then say when that disk will not keep them, on a serverless host for instance, and refuse files rather than lose them. It is refused, as `store` is, when the collection's storage cannot keep files private.
 
 Each call takes only the plugin's own collections, as `ctx.self.collections` names them; another plugin's or the app's is refused with `403`. People still open these files only through the checked download below, under the collection's `access`.
+
+### Attaching a file to an email
+
+A plugin's sends (`ctx.services.email`) may attach one of its own collection's files, named by collection and id beside the media items an attachment names by `mediaId`:
+
+```ts
+await ctx.services.email.queueWithTemplate("statement-ready", to, variables, {
+  attachments: [
+    {
+      file: { collection: ctx.self.collections["vault-documents"], id },
+      filename: "statement.pdf",
+    },
+  ],
+});
+```
+
+The file's bytes are read from its storage when the email is sent, and count toward the attachment limits as a media item's do. A send naming another plugin's or the app's collection is refused with a validation error (`EMAIL_ATTACHMENT_NOT_ALLOWED`) before anything is read or queued, and so is a template's default attachments naming any private file: a template is site content, and a private file goes only with a send that names it. A file no longer there, or not ready, is refused as a missing media item is. This shape is **experimental**.
 
 ## Who may call
 
