@@ -106,8 +106,10 @@ from Nextly, it lists the call instead of rewriting it. Change those by hand:
 - a call on a namespace taken off the instance (`const { users } = nextly`,
   `const media = nextly.media`), and a method chosen at run time on a namespace or a plugin
   service;
-- options given as a variable or containing a spread, since they may set `overrideAccess` or name
-  a person;
+- options given as a variable or containing a spread, a `new Nextly({ ...options })`'s included,
+  since they may set `overrideAccess` or name a person;
+- a plugin service taken out of `.services` with a default (`const { media = fallback } =
+  ctx.services`), since the name may hold the default;
 - a name the file also uses for something else;
 - `collections.<method>` called outside `.services`;
 - a `.services` call in a file that imports nothing from Nextly (`nextly`, a `nextly/...` subpath
