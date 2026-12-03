@@ -175,9 +175,11 @@ describe.each(getConfiguredTestDialects())(
             : { "content-type": "application/json" }),
           ...headers,
         },
+        // Raw bytes copied into a plain ArrayBuffer-backed array, which is
+        // what a request body is typed to take.
         ...(body === undefined
           ? {}
-          : { body: raw ? body : JSON.stringify(body) }),
+          : { body: raw ? Uint8Array.from(body) : JSON.stringify(body) }),
       });
       const context = { params: Promise.resolve({ params: path }) };
       if (method === "GET") return handlers.GET(request, context);
