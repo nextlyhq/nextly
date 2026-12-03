@@ -436,9 +436,12 @@ async function settleCopied(
   sourceStats: Stats,
   targetStats: Stats
 ): Promise<"identical" | "conflict"> {
+  // Only a plain file is a copy: a link there reads the original's bytes
+  // through itself, and deleting the original would leave it pointing at
+  // nothing.
   if (
-    targetStats.dev === sourceStats.dev &&
-    targetStats.ino === sourceStats.ino
+    !targetStats.isFile() ||
+    (targetStats.dev === sourceStats.dev && targetStats.ino === sourceStats.ino)
   ) {
     return "conflict";
   }

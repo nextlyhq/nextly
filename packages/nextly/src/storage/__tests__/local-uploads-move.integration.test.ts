@@ -17,6 +17,7 @@ import {
   mkdir,
   readdir,
   readFile,
+  rename,
   rm,
   stat,
   symlink,
@@ -266,10 +267,18 @@ describe.each(getConfiguredTestDialects())(
       await writeFile(join(previous, clash), pdfDocument("old"));
       await writeFile(join(current, clash), pdfDocument("new"));
 
+      // A link at the new place reads the original's bytes, but is no copy.
+      const linked = "2025/02/linked-not-copied.pdf";
+      await writeFile(join(previous, linked), pdfDocument("linked"));
+      await symlink(join(previous, linked), join(current, linked));
+
       const result = await runUploadsMove(options("forward"));
 
       expect(result.identical).toEqual([resumed]);
-      expect(result.conflicts).toEqual([clash]);
+      expect(result.conflicts.sort()).toEqual([linked, clash].sort());
+      expect(await readFile(join(previous, linked))).toEqual(
+        pdfDocument("linked")
+      );
       expect(existsSync(join(previous, resumed))).toBe(false);
       expect(await readFile(join(current, resumed))).toEqual(same);
       expect(await readFile(join(previous, clash))).toEqual(pdfDocument("old"));
@@ -277,8 +286,13 @@ describe.each(getConfiguredTestDialects())(
     });
 
     it("moves everything back with --back, and the site writes to public/uploads again", async () => {
-      // The conflict is settled by hand first, as the command asks.
+      // The conflicts are settled by hand first, as the command asks.
       await rm(join(previous, "2025/02/two-versions.pdf"));
+      await rm(join(current, "2025/02/linked-not-copied.pdf"));
+      await rename(
+        join(previous, "2025/02/linked-not-copied.pdf"),
+        join(current, "2025/02/linked-not-copied.pdf")
+      );
       const tagsBefore = await everyAddressAnswers();
       const inCurrent = await storedBelow(current);
 
