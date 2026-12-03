@@ -141,10 +141,11 @@ vi.mock("@admin/lib/api/protectedApi", () => {
   };
 });
 
-vi.mock("@admin/components/ui", async () => {
-  const actual = await vi.importActual<typeof import("@admin/components/ui")>(
-    "@admin/components/ui"
-  );
+// The Inbox takes toast from its own module, so that is the one watched.
+vi.mock("@admin/components/ui/toaster", async () => {
+  const actual = await vi.importActual<
+    typeof import("@admin/components/ui/toaster")
+  >("@admin/components/ui/toaster");
   return { ...actual, toast: { ...actual.toast, error: vi.fn() } };
 });
 vi.mock("@admin/lib/navigation", () => ({ navigateTo: vi.fn() }));
@@ -155,7 +156,7 @@ vi.mock("@admin/hooks/useCurrentUserPermissions", () => ({
   useCurrentUserPermissions: () => ({ isSuperAdmin: true, isLoading: false }),
 }));
 
-import { toast } from "@admin/components/ui";
+import { toast } from "@admin/components/ui/toaster";
 import { protectedApi } from "@admin/lib/api/protectedApi";
 import {
   getGlobalDateTimeConfig,

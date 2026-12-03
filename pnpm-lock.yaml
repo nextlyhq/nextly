@@ -1162,6 +1162,9 @@ importers:
       '@babel/parser':
         specifier: ^7.29.7
         version: 7.29.7
+      '@clack/core':
+        specifier: 1.1.0
+        version: 1.1.0
       '@clack/prompts':
         specifier: ^1.1.0
         version: 1.1.0

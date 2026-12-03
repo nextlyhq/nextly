@@ -1,0 +1,428 @@
+/**
+ * The AI task registry: what a start records from the plugins it starts, the
+ * refusals that stop a start, and the context a task's result function gets.
+ */
+import { afterEach, describe, expect, it } from "vitest";
+import { z } from "zod";
+
+import { recordedAITasks } from "../../../domains/ai/ai-task-list";
+import { apiKeyScope } from "../../../auth/authenticated-scope";
+import { NextlyError } from "../../../errors/nextly-error";
+import type { AuthUserId } from "../../../types/auth";
+import type { PluginDefinition } from "../../plugin-context";
+import {
+  collectAITasks,
+  createAITaskContext,
+  forgetAITaskRegistry,
+  keepAITasksOf,
+  recordStartedAITasks,
+  registeredAITask,
+} from "../registry";
+import type { AITaskDeclaration } from "../types";
+
+function task(over: Partial<AITaskDeclaration> = {}): AITaskDeclaration {
+  return {
+    name: "alt-text",
+    version: 1,
+    title: "Alt text",
+    description: "Describes an image for people who can't see it.",
+    input: z.object({ image: z.string() }),
+    output: z.object({ alt: z.string() }),
+    role: "vision",
+    instructions: "Describe the image in one sentence.",
+    resultGoesTo: "suggestion",
+    ...over,
+  };
+}
+
+function plugin(
+  name: string,
+  aiTasks: unknown[],
+  over: Partial<PluginDefinition> = {}
+): PluginDefinition {
+  return {
+    name,
+    version: "1.0.0",
+    nextly: ">=0.0.1",
+    contributes: { aiTasks: aiTasks as AITaskDeclaration[] },
+    ...over,
+  } as PluginDefinition;
+}
+
+/** The refusal's reason and what it names, for the start that throws it. */
+function refusalOf(fn: () => unknown): Record<string, unknown> | undefined {
+  try {
+    fn();
+  } catch (error) {
+    if (NextlyError.is(error)) return error.logContext ?? {};
+    throw error;
+  }
+  return undefined;
+}
+
+/**
+ * A start's two steps for `plugins`, all of them started: the check before
+ * any database work, then recording what it checked.
+ */
+function start(plugins: PluginDefinition[]): void {
+  recordStartedAITasks(
+    collectAITasks(plugins),
+    plugins.map(p => p.name)
+  );
+}
+
+afterEach(() => forgetAITaskRegistry());
+
+describe("the AI tasks a start records", () => {
+  it("keeps two owners' tasks of one name apart, by owner-qualified name", () => {
+    const tasks = collectAITasks([
+      plugin("@test/seo", [task()]),
+      plugin("@test/media", [task({ resultGoesTo: "caller" })]),
+    ]);
+    expect(tasks.map(t => [t.owner, t.name])).toEqual([
+      ["@test/seo", "alt-text"],
+      ["@test/media", "alt-text"],
+    ]);
+  });
+
+  it("records them for the AI contract, with where each result goes", () => {
+    start([
+      plugin("@test/seo", [task()]),
+      plugin("@test/media", [
+        task({ name: "caption", resultGoesTo: "caller" }),
+      ]),
+    ]);
+    expect(recordedAITasks()).toEqual([
+      {
+        owner: "@test/seo",
+        name: "alt-text",
+        role: "vision",
+        writesToTarget: true,
+      },
+      {
+        owner: "@test/media",
+        name: "caption",
+        role: "vision",
+        writesToTarget: false,
+      },
+    ]);
+    // Frozen, so code handed one (a provider, a status reader) can't change
+    // what later runs see.
+    expect(recordedAITasks().every(ref => Object.isFrozen(ref))).toBe(true);
+    // Looked up by owner and name, so the other owner's task is never the one found.
+    expect(registeredAITask("@test/media", "caption")?.resultGoesTo).toBe(
+      "caller"
+    );
+    expect(registeredAITask("@test/media", "alt-text")).toBeUndefined();
+  });
+
+  it("leaves out a turned-off plugin's tasks, and forgets the last start's", () => {
+    start([plugin("@test/seo", [task()])]);
+    start([
+      plugin("@test/seo", [task()], { enabled: false }),
+      plugin("@test/media", [task({ name: "caption" })]),
+    ]);
+    expect(recordedAITasks().map(t => `${t.owner}/${t.name}`)).toEqual([
+      "@test/media/caption",
+    ]);
+    expect(registeredAITask("@test/seo", "alt-text")).toBeUndefined();
+  });
+
+  it("records what the start checked, of the plugins that started, whatever their declarations say afterwards", () => {
+    const seo = plugin("@test/seo", [task()]);
+    const late = plugin("@test/late", [task({ name: "caption" })]);
+    const checked = collectAITasks([seo, late]);
+    // After the check, as a plugin's init might: one task broken, one added.
+    const declared = seo.contributes?.aiTasks ?? [];
+    (declared[0] as { output?: unknown }).output = undefined;
+    declared.push(task({ name: "added" }));
+    // `@test/late` did not start.
+    recordStartedAITasks(checked, ["@test/seo"]);
+    expect(recordedAITasks().map(t => `${t.owner}/${t.name}`)).toEqual([
+      "@test/seo/alt-text",
+    ]);
+    expect(registeredAITask("@test/seo", "alt-text")?.output).toBeDefined();
+  });
+
+  it("records none for a start whose plugins declare none", () => {
+    start([plugin("@test/seo", [task()])]);
+    start([plugin("@test/plain", [])]);
+    expect(recordedAITasks()).toEqual([]);
+  });
+});
+
+describe("a start refuses", () => {
+  it("one owner's two tasks of the same name, naming both", () => {
+    expect(
+      refusalOf(() =>
+        collectAITasks([plugin("@test/seo", [task(), task({ version: 2 })])])
+      )
+    ).toMatchObject({
+      reason: "ai-task-name-taken",
+      plugin: "@test/seo",
+      task: "alt-text",
+    });
+  });
+
+  it.each([
+    ["no name", undefined],
+    ["an empty name", ""],
+  ])("a task with %s, naming its owner", (_what, name) => {
+    expect(
+      refusalOf(() =>
+        collectAITasks([plugin("@test/seo", [task({ name: name as never })])])
+      )
+    ).toMatchObject({ reason: "ai-task-no-name", plugin: "@test/seo" });
+  });
+
+  it("a task with no input shape, naming it and its owner", () => {
+    expect(
+      refusalOf(() =>
+        collectAITasks([
+          plugin("@test/seo", [task({ input: undefined as never })]),
+        ])
+      )
+    ).toMatchObject({
+      reason: "ai-task-no-input",
+      plugin: "@test/seo",
+      task: "alt-text",
+    });
+  });
+
+  it("a task with no output shape, naming it and its owner", () => {
+    expect(
+      refusalOf(() =>
+        collectAITasks([
+          plugin("@test/seo", [task({ output: undefined as never })]),
+        ])
+      )
+    ).toMatchObject({
+      reason: "ai-task-no-output",
+      plugin: "@test/seo",
+      task: "alt-text",
+    });
+  });
+
+  it.each([
+    ["none", undefined],
+    ["one no model answers", "telepathy"],
+  ])("a task with %s as its role, naming it and its owner", (_what, role) => {
+    expect(
+      refusalOf(() =>
+        collectAITasks([plugin("@test/seo", [task({ role: role as never })])])
+      )
+    ).toMatchObject({
+      reason: "ai-task-no-role",
+      plugin: "@test/seo",
+      task: "alt-text",
+    });
+  });
+
+  it("nothing from a turned-off plugin, whose tasks are not read", () => {
+    expect(
+      refusalOf(() =>
+        collectAITasks([
+          plugin("@test/seo", [task(), task()], { enabled: false }),
+        ])
+      )
+    ).toBeUndefined();
+  });
+});
+
+describe("the context a task's result function gets", () => {
+  const person = { id: "u1" as AuthUserId, email: "ana@example.test" };
+
+  /** A collection service whose every method records how it was called. */
+  function service() {
+    const calls: Array<[string, unknown[]]> = [];
+    const method =
+      (name: string) =>
+      async (...args: unknown[]) => {
+        calls.push([name, args]);
+        return name === "count" ? 0 : { items: [] };
+      };
+    const content = Object.fromEntries(
+      [
+        "listEntries",
+        "findEntryById",
+        "count",
+        "createEntry",
+        "updateEntry",
+        "deleteEntry",
+        "rewriteField",
+      ].map(name => [name, method(name)])
+    );
+    return { calls, content };
+  }
+
+  it("reads as the person, whatever the task passes after its own arguments", async () => {
+    const { calls, content } = service();
+    const ctx = createAITaskContext({
+      content: content as never,
+      person,
+      scope: null,
+    });
+    const reader = ctx.content as unknown as Record<
+      string,
+      (...args: unknown[]) => Promise<unknown>
+    >;
+    // A task asking to read as the system: the extra argument is not read.
+    await reader.listEntries("posts", { where: { a: 1 } }, { as: "system" });
+    await reader.findEntryById("posts", "p1", { as: "system" });
+    await reader.count("posts", { search: "x" }, { as: "system" });
+    const asPerson = { as: "user", user: person };
+    expect(calls).toEqual([
+      ["listEntries", ["posts", { where: { a: 1 } }, asPerson]],
+      ["findEntryById", ["posts", "p1", asPerson]],
+      ["count", ["posts", { search: "x" }, asPerson]],
+    ]);
+  });
+
+  it("reads with an API key's own scope, on every read, when the run acts for a key", async () => {
+    const { calls, content } = service();
+    // Narrower than its owner: judged on this, not on the owner's roles.
+    const scope = apiKeyScope([
+      { slug: "read-notes", action: "read", resource: "notes" },
+    ]);
+    const ctx = createAITaskContext({
+      content: content as never,
+      person,
+      scope,
+    });
+    await ctx.content.listEntries("posts");
+    await ctx.content.findEntryById("posts", "p1");
+    await ctx.content.count("posts");
+    const asKey = { as: "user", user: person, authenticatedScope: scope };
+    expect(calls).toEqual([
+      ["listEntries", ["posts", undefined, asKey]],
+      ["findEntryById", ["posts", "p1", asKey]],
+      ["count", ["posts", undefined, asKey]],
+    ]);
+  });
+
+  it("refuses to build one whose caller's scope isn't stated", () => {
+    const { content } = service();
+    let refused: unknown;
+    try {
+      createAITaskContext({
+        content: content as never,
+        person,
+        scope: undefined as never,
+      });
+    } catch (error) {
+      refused = error;
+    }
+    expect(NextlyError.is(refused) && refused.logContext?.reason).toBe(
+      "ai-task-context-without-scope"
+    );
+  });
+
+  it("holds three reads and no write, and nothing that reaches a model, a key or the network", async () => {
+    const { calls, content } = service();
+    const ctx = createAITaskContext({
+      content: content as never,
+      person,
+      scope: null,
+    });
+    // A task that goes looking for anything beyond the three reads.
+    const looking = task({
+      toResult: (_output, context) => {
+        const found: string[] = [];
+        const seen = context as unknown as Record<string, unknown>;
+        for (const key of Object.keys(seen))
+          if (key !== "content") found.push(key);
+        for (const name of [
+          "provider",
+          "key",
+          "apiKey",
+          "fetch",
+          "env",
+          "services",
+          "plugins",
+        ]) {
+          if (name in seen) found.push(name);
+        }
+        const reader = context.content as unknown as Record<string, unknown>;
+        for (const name of [
+          "createEntry",
+          "updateEntry",
+          "deleteEntry",
+          "rewriteField",
+        ]) {
+          if (name in reader) found.push(`content.${name}`);
+        }
+        return found;
+      },
+    });
+    expect(await looking.toResult?.({ alt: "x" }, ctx)).toEqual([]);
+    expect(Object.keys(ctx)).toEqual(["content"]);
+    expect(Object.keys(ctx.content).sort()).toEqual([
+      "count",
+      "findEntryById",
+      "listEntries",
+    ]);
+    // Not the service itself, which a task could call with its own options.
+    expect(ctx.content).not.toBe(content);
+    // Frozen, so a task cannot add what it was not given.
+    expect(Object.isFrozen(ctx)).toBe(true);
+    expect(Object.isFrozen(ctx.content)).toBe(true);
+    expect(calls).toEqual([]);
+  });
+
+  it.each([
+    ["no person", undefined],
+    ["a person with no id", { email: "ana@example.test" }],
+  ])(
+    "refuses to build one for %s, which would read as the system",
+    (_what, who) => {
+      const { content } = service();
+      let refused: unknown;
+      try {
+        createAITaskContext({
+          content: content as never,
+          person: who as never,
+          scope: null,
+        });
+      } catch (error) {
+        refused = error;
+      }
+      expect(NextlyError.is(refused) && refused.code).toBe("AUTH_REQUIRED");
+    }
+  );
+});
+
+describe("a configuration reload that turns a plugin off", () => {
+  it("stops listing and running its tasks, and brings them back when it is on again", () => {
+    start([
+      plugin("@test/seo", [task()]),
+      plugin("@test/media", [task({ name: "caption" })]),
+    ]);
+    keepAITasksOf(new Set(["@test/media"]));
+    expect(recordedAITasks().map(t => `${t.owner}/${t.name}`)).toEqual([
+      "@test/media/caption",
+    ]);
+    expect(registeredAITask("@test/seo", "alt-text")).toBeUndefined();
+
+    keepAITasksOf(new Set(["@test/seo", "@test/media"]));
+    expect(recordedAITasks().map(t => `${t.owner}/${t.name}`)).toEqual([
+      "@test/seo/alt-text",
+      "@test/media/caption",
+    ]);
+    expect(registeredAITask("@test/seo", "alt-text")?.owner).toBe("@test/seo");
+  });
+
+  it("adds nothing for a plugin the start did not record", () => {
+    start([plugin("@test/media", [task({ name: "caption" })])]);
+    keepAITasksOf(new Set(["@test/media", "@test/late"]));
+    expect(recordedAITasks().map(t => `${t.owner}/${t.name}`)).toEqual([
+      "@test/media/caption",
+    ]);
+  });
+
+  it("is undone by the next start, which records its own tasks unsuspended", () => {
+    start([plugin("@test/seo", [task()])]);
+    keepAITasksOf(new Set());
+    start([plugin("@test/seo", [task()])]);
+    expect(recordedAITasks().map(t => t.owner)).toEqual(["@test/seo"]);
+  });
+});

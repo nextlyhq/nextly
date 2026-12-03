@@ -19,6 +19,7 @@ import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import {
   fetchContentMenu,
   type ContentMenu,
+  type ContentMenuGroup,
 } from "@admin/services/collectionApi";
 import type { ApiCollection, ApiSingle } from "@admin/types/entities";
 
@@ -54,5 +55,22 @@ export function useContentMenuSingles({
     select: (menu: ContentMenu) => menu.singles,
     staleTime: CONTENT_MENU_STALE_MS,
     enabled,
+  });
+}
+
+/**
+ * The Content menu's headings, in order, as the server arranges them for the
+ * reader: the panel draws these rather than grouping the types itself, so
+ * every surface that draws the menu draws one arrangement.
+ */
+export function useContentMenuGroups(): UseQueryResult<
+  ContentMenuGroup[],
+  Error
+> {
+  return useQuery({
+    queryKey: contentMenuKey(),
+    queryFn: ({ signal }) => fetchContentMenu(signal),
+    select: (menu: ContentMenu) => menu.groups,
+    staleTime: CONTENT_MENU_STALE_MS,
   });
 }

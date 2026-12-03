@@ -13,7 +13,7 @@
  * @packageDocumentation
  */
 
-import type { PluginContext } from "nextly";
+import type { PluginContext, AITaskDeclaration, AITaskShape } from "nextly";
 
 /** @public The plugin entry point — wraps a definition for `defineConfig({ plugins })`. */
 export { definePlugin } from "nextly";
@@ -1757,3 +1757,37 @@ export { TrustedHtml } from "nextly";
  *   marked a value.
  */
 export type { EmailTemplateData } from "nextly";
+
+/**
+ * @experimental AI tasks.
+ *
+ * A plugin declares what an AI task needs (its input and output shapes, a
+ * model role, fixed instructions, the fields it reads and where its result
+ * goes) and lists it in `contributes.aiTasks`. The AI package's run pipeline
+ * calls the model, checks the answer and writes the result; the task's
+ * `toResult` gets only the checked output and reads of content as the person
+ * the run acts as, never a write, a provider, a key or a network client. Held experimental until the first AI feature
+ * has shipped and been used.
+ */
+export type {
+  AITaskAbilities,
+  AITaskContentReader,
+  AITaskContext,
+  AITaskCostHint,
+  AITaskDeclaration,
+  AITaskPerson,
+  AITaskResultTarget,
+  AITaskShape,
+} from "nextly";
+
+/**
+ * @experimental Declare an AI task for `contributes.aiTasks`. Returns the
+ *   task as given; it exists so the task's `toResult` is typed by its own
+ *   output shape.
+ */
+export function defineAITask<
+  Input extends AITaskShape,
+  Output extends AITaskShape,
+>(task: AITaskDeclaration<Input, Output>): AITaskDeclaration<Input, Output> {
+  return task;
+}

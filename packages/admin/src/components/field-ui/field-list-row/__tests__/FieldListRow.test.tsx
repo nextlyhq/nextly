@@ -6,6 +6,7 @@
 import { describe, expect, it } from "vitest";
 
 import { render, screen, within } from "@admin/__tests__/utils";
+import { userFieldRowBadges } from "@admin/pages/dashboard/users/fields/user-field-rows";
 
 import { FieldListRow, type FieldListRowBadge } from "../FieldListRow";
 import { fieldTypeMark } from "../type-marks";
@@ -134,7 +135,13 @@ describe("one field on each surface", () => {
       { key: "condition", text: "Has a condition" },
       { key: "default", text: "Default value" },
     ],
-    "user fields": [{ key: "origin", text: "Defined in code" }],
+    // The user fields page's own configuration, as it draws a field defined
+    // in code.
+    "user fields": userFieldRowBadges({
+      origin: "code",
+      required: false,
+      isActive: true,
+    }),
   };
 
   it("draws the same mark, label, type and name, with each surface's own badges", () => {
@@ -165,5 +172,47 @@ describe("one field on each surface", () => {
     expect(within(rows[1]).queryByText("Required")).toBeNull();
     expect(within(rows[2]).getByText("Defined in code")).toBeInTheDocument();
     expect(within(rows[2]).queryByText("Default value")).toBeNull();
+  });
+});
+
+describe("a user field's width", () => {
+  // User fields store a width only once their width control is turned on;
+  // the row is tested with widths given.
+  it.each([
+    ["25%", "quarter width"],
+    ["33%", "third width"],
+    ["50%", "half width"],
+    ["66%", "two-thirds width"],
+    ["75%", "three-quarters width"],
+  ])("shows %s as a badge, read as %s", (width, spoken) => {
+    render(
+      <FieldListRow
+        data-testid="row"
+        type="text"
+        label="Company"
+        typeName="Text"
+        name="company"
+        badges={userFieldRowBadges({
+          origin: "ui",
+          required: false,
+          isActive: true,
+          width,
+        })}
+      />
+    );
+    const row = screen.getByTestId("row");
+    expect(within(row).getByText(width)).toHaveAttribute("aria-hidden", "true");
+    expect(within(row).getByText(spoken)).toHaveClass("sr-only");
+  });
+
+  it("shows no badge for a full-width field", () => {
+    expect(
+      userFieldRowBadges({
+        origin: "ui",
+        required: false,
+        isActive: true,
+        width: "100%",
+      })
+    ).toEqual([]);
   });
 });

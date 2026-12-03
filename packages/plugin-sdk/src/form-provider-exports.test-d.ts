@@ -14,6 +14,7 @@ import type {
   FormAcceptResult,
   FormAccess,
   FormDescription,
+  FormFieldDescription,
   FormFieldKind,
   FormProvider,
   FormProviderService,
@@ -56,3 +57,14 @@ expectTypeOf<FormAcceptResult["kind"]>().toEqualTypeOf<
 // A described field is one of the plain HTML controls, and nothing else.
 expectTypeOf<"colour">().not.toExtend<FormFieldKind>();
 expectTypeOf<"email">().toExtend<FormFieldKind>();
+
+// A field's width is one of the six shares of a row, and optional, so a
+// provider that never says one still describes a field.
+expectTypeOf<FormFieldDescription["width"]>().toEqualTypeOf<
+  "25%" | "33%" | "50%" | "66%" | "75%" | "100%" | undefined
+>();
+expectTypeOf<{
+  name: "email";
+  label: "Email";
+  kind: "email";
+}>().toExtend<FormFieldDescription>();

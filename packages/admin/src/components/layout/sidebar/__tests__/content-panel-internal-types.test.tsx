@@ -128,6 +128,46 @@ const POSTS = collection("posts", "Posts");
 const FORM_UPLOADS = collection("form-uploads", "Form uploads");
 const HOMEPAGE = { id: "homepage", slug: "homepage", label: "Homepage" };
 
+/**
+ * The read's answer for these types, with the headings a server that sets no
+ * groups arranges over them: Collections, then Singles, each by label.
+ */
+function menu(
+  collections: Array<{ name: string; label: string }>,
+  singles: Array<{ slug: string; label: string }>
+) {
+  const byLabel = <T extends { label: string }>(items: T[]) =>
+    [...items].sort((a, b) => a.label.localeCompare(b.label));
+  return {
+    collections,
+    singles,
+    groups: [
+      ...(collections.length > 0
+        ? [
+            {
+              kind: "collections",
+              items: byLabel(collections).map(c => ({
+                kind: "collection",
+                slug: c.name,
+              })),
+            },
+          ]
+        : []),
+      ...(singles.length > 0
+        ? [
+            {
+              kind: "singles",
+              items: byLabel(singles).map(single => ({
+                kind: "single",
+                slug: single.slug,
+              })),
+            },
+          ]
+        : []),
+    ],
+  };
+}
+
 function newClient(): QueryClient {
   return new QueryClient({ defaultOptions: { queries: { retry: false } } });
 }
@@ -169,10 +209,7 @@ beforeEach(() => {
   fetchContentMenu.mockReset();
   fixtures.generalList = [POSTS, FORM_UPLOADS];
   // The server leaves the internal collection out of the content menu.
-  fetchContentMenu.mockResolvedValue({
-    collections: [POSTS],
-    singles: [HOMEPAGE],
-  });
+  fetchContentMenu.mockResolvedValue(menu([POSTS], [HOMEPAGE]));
 });
 
 afterEach(cleanup);
@@ -186,7 +223,7 @@ describe("the Content panel, from the content-menu read", () => {
         "Collections 1",
         "Posts",
         "Singles 1",
-        "Homepage",
+        "Homepage Single",
       ])
     );
     expect(fetchContentMenu).toHaveBeenCalled();
@@ -196,10 +233,7 @@ describe("the Content panel, from the content-menu read", () => {
   it("lists a collection the content menu does answer, so the one above is left out by the read", async () => {
     // The positive control: the same collection, answered by the read, is
     // drawn under its label, so its absence above is the read's doing.
-    fetchContentMenu.mockResolvedValue({
-      collections: [POSTS, FORM_UPLOADS],
-      singles: [HOMEPAGE],
-    });
+    fetchContentMenu.mockResolvedValue(menu([POSTS, FORM_UPLOADS], [HOMEPAGE]));
     renderPanel();
 
     await waitFor(() =>
@@ -208,7 +242,7 @@ describe("the Content panel, from the content-menu read", () => {
         "Form uploads",
         "Posts",
         "Singles 1",
-        "Homepage",
+        "Homepage Single",
       ])
     );
   });
@@ -224,10 +258,7 @@ describe("the Content panel when the content-menu read fails", () => {
       await screen.findByText("Couldn't load your content")
     ).toBeInTheDocument();
     const asked = fetchContentMenu.mock.calls.length;
-    fetchContentMenu.mockResolvedValue({
-      collections: [POSTS],
-      singles: [HOMEPAGE],
-    });
+    fetchContentMenu.mockResolvedValue(menu([POSTS], [HOMEPAGE]));
     fireEvent.click(screen.getByRole("button", { name: /try again/i }));
     await waitFor(() => expect(outline()).toContain("Posts"));
     expect(fetchContentMenu.mock.calls.length).toBeGreaterThan(asked);

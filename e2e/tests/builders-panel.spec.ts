@@ -91,23 +91,18 @@ test.describe("the user fields pages under Builders", () => {
     await expect(trail.getByText("User fields")).toBeVisible();
   });
 
-  for (const [old, now] of [
-    ["/users/fields", /\/admin\/builder\/user-fields$/],
-    ["/users/fields/create", /\/admin\/builder\/user-fields\/create$/],
-  ] as const) {
-    test(`send ${old} to its address under Builders`, async ({ page }) => {
+  // Fields are added and edited on the page itself, so every other address
+  // it had arrives there.
+  for (const old of [
+    "/users/fields",
+    "/users/fields/create",
+    "/users/fields/edit/00000000-0000-4000-8000-000000000000",
+    "/builder/user-fields/create",
+    "/builder/user-fields/edit/00000000-0000-4000-8000-000000000000",
+  ]) {
+    test(`send ${old} to the user fields page`, async ({ page }) => {
       await gotoAdmin(page, old);
-      await expect(page).toHaveURL(now);
+      await expect(page).toHaveURL(/\/admin\/builder\/user-fields$/);
     });
   }
-
-  test("send a field's old edit address to its edit page under Builders", async ({
-    page,
-  }) => {
-    const id = "00000000-0000-4000-8000-000000000000";
-    await gotoAdmin(page, `/users/fields/edit/${id}`);
-    await expect(page).toHaveURL(
-      new RegExp(`/admin/builder/user-fields/edit/${id}$`)
-    );
-  });
 });

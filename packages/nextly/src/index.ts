@@ -1349,6 +1349,21 @@ export type {
 export { runJobsPass } from "./domains/jobs/jobs-runner";
 export type { RunJobsPassOptions } from "./domains/jobs/jobs-runner";
 export type { RunJobsResult } from "./domains/jobs/run-jobs";
+// @experimental What an AI task declares in a plugin's `contributes.aiTasks`:
+// its shapes, role, instructions and where its result goes, and the context
+// its `toResult` is handed. Types only, from the root rather than
+// `nextly/runtime`, so reading them brings in no Next.js types; the plugin
+// SDK defines `defineAITask` over them. See `plugins/ai-tasks/types`.
+export type {
+  AITaskAbilities,
+  AITaskContentReader,
+  AITaskContext,
+  AITaskCostHint,
+  AITaskDeclaration,
+  AITaskPerson,
+  AITaskResultTarget,
+  AITaskShape,
+} from "./plugins/ai-tasks/types";
 // The QUEUE side. `nextly.jobs.queue` is the call almost every application
 // makes; everything above it is the machinery that then runs the work, and only
 // an application assembling its own runner needs those.
