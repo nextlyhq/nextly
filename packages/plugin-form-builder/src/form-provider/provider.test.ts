@@ -49,7 +49,8 @@ const CONTACT = {
 /** A provider over forms `rows`, recording each read and who it was read as. */
 function provider(
   rows: Record<string, unknown>[],
-  options: Parameters<typeof formBuilder>[0] = {}
+  options: Parameters<typeof formBuilder>[0] = {},
+  overrides: Record<string, unknown> = {}
 ) {
   const reads: { where?: unknown; access: unknown }[] = [];
   const count = vi.fn(async () => 0);
@@ -90,6 +91,9 @@ function provider(
       },
       ownCollections: { count },
     },
+    // A site whose visitors' files a private storage keeps.
+    files: { storageOf: () => ({ local: false }) },
+    ...overrides,
   };
   const { config } = formBuilder(options);
   return {
@@ -262,7 +266,8 @@ describe("the forms plugin as a provider", () => {
     };
     expect(described.script).toEqual({
       module: `/admin/api/plugins/@nextlyhq/plugin-form-builder${BOT_CHECK_SCRIPT_PATH}`,
-      reason: "Draws the form's bot check and its browser token.",
+      reason:
+        "Draws the form's bot check and its browser token, and uploads its files as they are picked.",
     });
     expect(described.fields.at(-1)).toEqual({
       name: "cf-turnstile-response",
@@ -291,6 +296,60 @@ describe("the forms plugin as a provider", () => {
     expect(described.script?.module).toBe(
       `/admin/api/plugins/@nextlyhq/plugin-form-builder${BOT_CHECK_SCRIPT_PATH}`
     );
+  });
+
+  it("asks for its script on a form with a file field, which then uploads each file as it is picked", async () => {
+    const { forms } = provider([
+      {
+        ...CONTACT,
+        fields: [
+          ...CONTACT.fields,
+          { type: "file", name: "cv", label: "CV", multiple: true },
+        ],
+      },
+    ]);
+    const described = (await forms.describe("f1", PUBLIC)) as {
+      script?: { module: string };
+      fields: { name: string; kind: string; provider?: unknown }[];
+    };
+    expect(described.script?.module).toBe(
+      `/admin/api/plugins/@nextlyhq/plugin-form-builder${BOT_CHECK_SCRIPT_PATH}`
+    );
+    // The address its files go to as they are picked, and nothing else the
+    // script needs: the plain post still carries the file without it.
+    expect(described.fields.find(field => field.name === "cv")).toMatchObject({
+      kind: "file",
+      provider: {
+        "forms-upload":
+          "/admin/api/plugins/@nextlyhq/plugin-form-builder/forms/contact/upload",
+      },
+    });
+  });
+
+  it("leaves a file field plain, with no script, where the site cannot keep visitors' files private", async () => {
+    const { forms } = provider(
+      [
+        {
+          ...CONTACT,
+          fields: [
+            ...CONTACT.fields,
+            { type: "file", name: "cv", label: "CV" },
+          ],
+        },
+      ],
+      {},
+      { files: undefined }
+    );
+    const described = (await forms.describe("f1", PUBLIC)) as {
+      fields: { name: string; provider?: Record<string, string> }[];
+    };
+    // Posted with the form, which says in plain words why it refuses it.
+    expect(described).not.toHaveProperty("script");
+    expect(
+      described.fields.find(field => field.name === "cv")?.provider?.[
+        "forms-upload"
+      ]
+    ).toBeUndefined();
   });
 
   it("needs no script for a form without a bot check", async () => {
@@ -359,6 +418,29 @@ describe("a native post, accepted", () => {
       },
     });
     expect(context.pluginConfig.formOverrides.slug).toBe("forms");
+  });
+
+  it("sends every file a file field's answer names, as the page's script uploaded them", async () => {
+    submitForm.mockResolvedValue({ success: true, outcome: "accepted" });
+    const { forms } = provider([
+      {
+        ...CONTACT,
+        fields: [
+          ...CONTACT.fields,
+          { type: "file", name: "cv", label: "CV", multiple: true },
+        ],
+      },
+    ]);
+    await forms.accept(
+      "f1",
+      post([
+        ["email", ["a@b.co"]],
+        ["cv", ["file-1", "file-2"]],
+      ])
+    );
+    expect(submitForm.mock.calls[0]?.[0].data).toMatchObject({
+      cv: ["file-1", "file-2"],
+    });
   });
 
   it("sends a hidden field's own value, from the stored form", async () => {

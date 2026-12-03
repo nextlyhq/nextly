@@ -33,9 +33,11 @@ import { formAvailability, trustedClientIp, type PluginContext } from "nextly";
 import { publicBotCheck } from "../handlers/bot-check";
 import { publicOneResponse } from "../handlers/one-response";
 import { submitForm } from "../handlers/submit-form";
+import { fileStoreProblem } from "../handlers/visitor-file-store";
 import {
   discardUploads,
   keepSentFiles,
+  uploadsEnabled,
   type SentFiles,
 } from "../handlers/visitor-upload";
 import type {
@@ -199,9 +201,26 @@ function afterSendingOf(settings: FormSettings): FormAfterSending {
 }
 
 /**
+ * Where a file field's files go as they are picked: the form's own upload
+ * route, which keeps each as a private file a submission then claims. None
+ * where the site takes no files, or cannot keep them private: the field is
+ * then a plain file input, posted with the form, which says why it refuses.
+ */
+function uploadAddressOf(
+  parts: FormsProviderParts,
+  row: FormRow
+): string | undefined {
+  const slug = textOf(row.slug);
+  if (slug === undefined || !uploadsEnabled(parts.config)) return undefined;
+  if (fileStoreProblem(parts.context()) !== undefined) return undefined;
+  return `${API_MOUNT}/plugins/${PLUGIN_NAME}/forms/${encodeURIComponent(slug)}/upload`;
+}
+
+/**
  * The described fields, with the hidden answers the plugin's own script
- * fills: the bot check's token, and the browser's for one response per
- * browser. `script` says whether the form needs that script at all.
+ * fills (the bot check's token, and the browser's for one response per
+ * browser) and the address each file field's files upload to as they are
+ * picked. `script` says whether the form needs that script at all.
  */
 function describedFields(
   parts: FormsProviderParts,
@@ -210,10 +229,23 @@ function describedFields(
   const stored = Array.isArray(row.fields)
     ? (row.fields as AnyFormField[])
     : [];
+  const upload = uploadAddressOf(parts, row);
   const fields = stored.flatMap(field => {
     const described = describeField(field, parts.config.uploads);
-    return described === undefined ? [] : [described];
+    if (described === undefined) return [];
+    // Read by the script alone: without it the file is posted with the form.
+    return described.kind === "file" && upload !== undefined
+      ? [
+          {
+            ...described,
+            provider: { ...described.provider, "forms-upload": upload },
+          },
+        ]
+      : [described];
   });
+  const uploads = fields.some(
+    field => field.provider?.["forms-upload"] !== undefined
+  );
   const oneResponse = publicOneResponse(normalizeFormSettings(row.settings));
   if (oneResponse !== undefined) {
     fields.push({
@@ -225,7 +257,7 @@ function describedFields(
   }
   const check = publicBotCheck(row.settings, parts.config.spamProtection);
   if (check === undefined || check === null) {
-    return { fields, script: oneResponse !== undefined };
+    return { fields, script: oneResponse !== undefined || uploads };
   }
   // The answer the bot check's widget fills in, posted with the form. The
   // plugin's own script draws the widget; the block never reads these.
@@ -319,7 +351,9 @@ function submittedData(
     if (field.kind === "checkbox" && field.options === undefined) {
       // A ticked box, as the plugin reads one.
       data[field.name] = "on";
-    } else if (field.kind === "checkbox") {
+    } else if (field.kind === "checkbox" || field.kind === "file") {
+      // Every one sent: a file field's are the ids of the files the page's
+      // script uploaded as they were picked, as the JSON address takes them.
       data[field.name] = values;
     } else {
       // The last one sent: a widget filling the answer writes after the page's
@@ -495,7 +529,8 @@ export function formsProvider(parts: FormsProviderParts): FormProvider {
         ? {
             script: {
               module: `${API_MOUNT}/plugins/${PLUGIN_NAME}${BOT_CHECK_SCRIPT_PATH}`,
-              reason: "Draws the form's bot check and its browser token.",
+              reason:
+                "Draws the form's bot check and its browser token, and uploads its files as they are picked.",
             },
           }
         : {}),
