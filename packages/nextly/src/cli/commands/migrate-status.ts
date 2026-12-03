@@ -37,6 +37,7 @@ import type { Command } from "commander";
 
 import {
   isPluginLedgerRow,
+  ledgerFilename,
   pluginOfLedgerRow,
   scopeLedgerRows,
 } from "../../domains/schema/events/ledger-scope";
@@ -869,11 +870,20 @@ export function failedRollbacksSinceApply(
   applied: readonly MigrationRecord[],
   rollbacks: SchemaEventRow[]
 ): FailedRollback[] {
-  const newestFailure = newestEventsByFilename(rollbacks);
+  // Keyed by the ledger key (`ledgerFilename`) on both sides: an early release recorded an app
+  // migration bare, and `migrate:down` records its rollback with `.sql`, and the two are one
+  // migration, as every reader of the applied set takes them.
+  const newestFailure = newestEventsByFilename(
+    rollbacks.map(row =>
+      row.filename === null
+        ? row
+        : { ...row, filename: ledgerFilename(row.filename) }
+    )
+  );
   const failures: FailedRollback[] = [];
   for (const record of applied) {
     if (record.status !== "applied") continue;
-    const failure = newestFailure.get(record.filename);
+    const failure = newestFailure.get(ledgerFilename(record.filename));
     // Only a newest rollback that failed or stopped is one: an attempt that
     // ended with nothing applied resolved it, and the failures before it.
     if (

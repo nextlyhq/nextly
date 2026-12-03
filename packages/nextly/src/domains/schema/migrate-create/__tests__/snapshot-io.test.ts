@@ -13,6 +13,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { modeBitsDenyReads } from "../../../../__tests__/helpers/unreadable-files";
 import {
   computeMigrationHash,
   EMPTY_SNAPSHOT,
@@ -688,25 +689,29 @@ describe("snapshot-io", () => {
       await rm(parent, { recursive: true, force: true });
     });
 
-    it("rethrows a snapshot that is there and cannot be read, rather than calling it missing", async () => {
-      const sql = "CREATE TABLE foo (id text);";
-      await writeSnapshot(
-        metaDir,
-        "20260429_154500_001_test",
-        { tables: [] },
-        sql
-      );
-      const path = join(metaDir, "20260429_154500_001_test.snapshot.json");
-      await chmod(path, 0o000);
-      try {
-        // A missing snapshot is a finding; one that cannot be read is a check that could not run.
-        await expect(
-          verifyMigrationHash(metaDir, "20260429_154500_001_test.sql", sql)
-        ).rejects.toMatchObject({ code: "EACCES" });
-      } finally {
-        await chmod(path, 0o644);
+    // Where mode bits refuse no read (Windows, or root), the snapshot cannot be made unreadable.
+    it.skipIf(!modeBitsDenyReads)(
+      "rethrows a snapshot that is there and cannot be read, rather than calling it missing",
+      async () => {
+        const sql = "CREATE TABLE foo (id text);";
+        await writeSnapshot(
+          metaDir,
+          "20260429_154500_001_test",
+          { tables: [] },
+          sql
+        );
+        const path = join(metaDir, "20260429_154500_001_test.snapshot.json");
+        await chmod(path, 0o000);
+        try {
+          // A missing snapshot is a finding; one that cannot be read is a check that could not run.
+          await expect(
+            verifyMigrationHash(metaDir, "20260429_154500_001_test.sql", sql)
+          ).rejects.toMatchObject({ code: "EACCES" });
+        } finally {
+          await chmod(path, 0o644);
+        }
       }
-    });
+    );
   });
 
   describe("EMPTY_SNAPSHOT", () => {

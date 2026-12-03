@@ -24,6 +24,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defineCollection, defineConfig, text } from "../../../config";
 import { _resetEnvCache } from "../../../shared/lib/env";
 
+import { modeBitsDenyReads } from "../../../__tests__/helpers/unreadable-files";
+
 import { pendingProject } from "./helpers/pending-project";
 
 /**
@@ -208,8 +210,8 @@ describe("could not run", () => {
     expect(ran.said.join("\n")).not.toContain("migrate:check OK");
   });
 
-  // Root reads a folder whatever its mode, so there the folder cannot be made unreadable.
-  it.skipIf(process.getuid?.() === 0)(
+  // Where mode bits refuse no read (Windows, or root), the folder cannot be made unreadable.
+  it.skipIf(!modeBitsDenyReads)(
     "a migrations folder that cannot be read: exit 1, nothing reported as pending",
     async () => {
       expect((await create(project("title"))).code).toBeUndefined();
@@ -227,24 +229,27 @@ describe("could not run", () => {
     }
   );
 
-  it("an older snapshot that is there and cannot be read: exit 1, not reported as missing", async () => {
-    expect((await create(project("title"))).code).toBeUndefined();
-    expect((await create(project("title", "summary"))).code).toBeUndefined();
-    const meta = join(dir, "migrations", "meta");
-    const [older] = readdirSync(meta)
-      .filter(name => name.endsWith(".snapshot.json"))
-      .sort();
-    // The older one, so the newest is still read. Both the hash check and the history-line read
-    // meet the file; whichever does first, the answer is could-not-run. That the hash check
-    // itself rethrows is `snapshot-io.test.ts`'s to show.
-    chmodSync(join(meta, older), 0o000);
+  it.skipIf(!modeBitsDenyReads)(
+    "an older snapshot that is there and cannot be read: exit 1, not reported as missing",
+    async () => {
+      expect((await create(project("title"))).code).toBeUndefined();
+      expect((await create(project("title", "summary"))).code).toBeUndefined();
+      const meta = join(dir, "migrations", "meta");
+      const [older] = readdirSync(meta)
+        .filter(name => name.endsWith(".snapshot.json"))
+        .sort();
+      // The older one, so the newest is still read. Both the hash check and the history-line read
+      // meet the file; whichever does first, the answer is could-not-run. That the hash check
+      // itself rethrows is `snapshot-io.test.ts`'s to show.
+      chmodSync(join(meta, older), 0o000);
 
-    const ran = await check(project("title", "summary"));
-    const said = ran.said.join("\n");
+      const ran = await check(project("title", "summary"));
+      const said = ran.said.join("\n");
 
-    expect(ran.code).toBe(1);
-    expect(said).not.toContain("(MISSING_SNAPSHOT)");
-  });
+      expect(ran.code).toBe(1);
+      expect(said).not.toContain("(MISSING_SNAPSHOT)");
+    }
+  );
 
   it("a migrations path that is a file, not a folder: exit 1, nothing reported as pending", async () => {
     writeFileSync(join(dir, "migrations"), "");

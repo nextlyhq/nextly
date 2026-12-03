@@ -341,6 +341,28 @@ describe("ledgerRecords", () => {
     ).toEqual([]);
   });
 
+  it("finds a failed rollback of a migration an early release recorded without .sql", () => {
+    // An early release recorded app migrations bare; `migrate:down` records its rollback under
+    // the ledger key, with `.sql`. Both spellings are one migration, as every reader takes them.
+    const applied = ledgerRecords([
+      event("0001_a", "applied", 1000),
+      event("0002_b.sql", "applied", 1000),
+    ]);
+    const rollback = (filename: string) => ({
+      ...event(filename, "failed", 2000),
+      eventType: "file_rollback" as const,
+      note: `${NO_TRANSACTION_ROLLBACK_NOTE} migrate:down failed: x`,
+    });
+    const failures = failedRollbacksSinceApply(applied, [
+      rollback("0001_a.sql"),
+      rollback("0002_b"),
+    ]);
+    expect(failures.map(f => [f.filename, f.possiblyPartial]).sort()).toEqual([
+      ["0001_a", true],
+      ["0002_b.sql", true],
+    ]);
+  });
+
   it("lists a rollback that recorded no outcome as stopped and possibly partial", () => {
     const applied = ledgerRecords([event("0001_a.sql", "applied", 1000)]);
     const failures = failedRollbacksSinceApply(applied, [
