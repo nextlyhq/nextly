@@ -6,7 +6,8 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { BOT_CHECK_SCRIPT } from "./bot-check-script";
+import { BOT_CHECK_SCRIPT, botCheckScriptRoute } from "./bot-check-script";
+import { UPLOAD_SCRIPT } from "./upload-script";
 
 // A browser runs the module once per page; these tests run it once per test
 // in one document. Each run's observer is recorded so it stops with its test,
@@ -207,5 +208,14 @@ describe("a form with a field named submit", () => {
       send.mockRestore();
       delete (window as unknown as Record<string, unknown>).turnstile;
     }
+  });
+});
+
+describe("the module the plugin serves", () => {
+  it("is the bot check and the file uploads, in one module", async () => {
+    const route = botCheckScriptRoute();
+    const answer = await (route.handler as () => Response)();
+    expect(answer.headers.get("content-type")).toContain("javascript");
+    expect(await answer.text()).toBe(`${BOT_CHECK_SCRIPT}${UPLOAD_SCRIPT}`);
   });
 });

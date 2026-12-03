@@ -315,15 +315,22 @@ describe("the forms plugin as a provider", () => {
     expect(described.script?.module).toBe(
       `/admin/api/plugins/@nextlyhq/plugin-form-builder${BOT_CHECK_SCRIPT_PATH}`
     );
-    // The address its files go to as they are picked, and nothing else the
-    // script needs: the plain post still carries the file without it.
-    expect(described.fields.find(field => field.name === "cv")).toMatchObject({
-      kind: "file",
-      provider: {
-        "forms-upload":
-          "/admin/api/plugins/@nextlyhq/plugin-form-builder/forms/contact/upload",
-      },
+    // The address its files go to as they are picked, with the limits it
+    // judges them by first: the plain post still carries the file without it.
+    const cv = described.fields.find(field => field.name === "cv") as {
+      kind: string;
+      maxSize?: number;
+      maxFiles?: number;
+      provider?: Record<string, string>;
+    };
+    expect(cv.kind).toBe("file");
+    expect(cv.provider).toEqual({
+      "forms-upload": "/admin/api/forms/contact/upload",
+      "forms-max-size": String(cv.maxSize),
+      "forms-max-files": String(cv.maxFiles),
     });
+    expect(cv.maxSize).toBeGreaterThan(0);
+    expect(cv.maxFiles).toBeGreaterThan(1);
   });
 
   it("leaves a file field plain, with no script, where the site cannot keep visitors' files private", async () => {

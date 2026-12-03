@@ -213,7 +213,9 @@ function uploadAddressOf(
   const slug = textOf(row.slug);
   if (slug === undefined || !uploadsEnabled(parts.config)) return undefined;
   if (fileStoreProblem(parts.context()) !== undefined) return undefined;
-  return `${API_MOUNT}/plugins/${PLUGIN_NAME}/forms/${encodeURIComponent(slug)}/upload`;
+  // The upload route is mounted at the API's root, beside the other form
+  // endpoints, not under the plugin's own prefix.
+  return `${API_MOUNT}/forms/${encodeURIComponent(slug)}/upload`;
 }
 
 /**
@@ -234,11 +236,22 @@ function describedFields(
     const described = describeField(field, parts.config.uploads);
     if (described === undefined) return [];
     // Read by the script alone: without it the file is posted with the form.
+    // The field's limits too, so a file larger than it takes, or one too
+    // many, is refused before it is sent.
     return described.kind === "file" && upload !== undefined
       ? [
           {
             ...described,
-            provider: { ...described.provider, "forms-upload": upload },
+            provider: {
+              ...described.provider,
+              "forms-upload": upload,
+              ...(described.maxSize === undefined
+                ? {}
+                : { "forms-max-size": String(described.maxSize) }),
+              ...(described.maxFiles === undefined
+                ? {}
+                : { "forms-max-files": String(described.maxFiles) }),
+            },
           },
         ]
       : [described];
@@ -351,9 +364,13 @@ function submittedData(
     if (field.kind === "checkbox" && field.options === undefined) {
       // A ticked box, as the plugin reads one.
       data[field.name] = "on";
-    } else if (field.kind === "checkbox" || field.kind === "file") {
-      // Every one sent: a file field's are the ids of the files the page's
-      // script uploaded as they were picked, as the JSON address takes them.
+    } else if (
+      field.kind === "checkbox" ||
+      (field.kind === "file" && field.maxFiles !== undefined)
+    ) {
+      // Every one sent: a file field taking several takes the ids of every
+      // file the page's script uploaded as they were picked, as the JSON
+      // address takes them; one taking a single file, its last.
       data[field.name] = values;
     } else {
       // The last one sent: a widget filling the answer writes after the page's

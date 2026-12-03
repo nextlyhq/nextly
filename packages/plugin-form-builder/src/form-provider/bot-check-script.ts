@@ -16,6 +16,8 @@
  */
 import type { PluginRoute } from "nextly";
 
+import { UPLOAD_SCRIPT } from "./upload-script";
+
 /** Where the module is served, within the plugin's routes. */
 export const BOT_CHECK_SCRIPT_PATH = "/page-forms/bot-check.js";
 
@@ -128,14 +130,19 @@ ready();
 new MutationObserver(ready).observe(document.documentElement, { childList: true, subtree: true });
 `;
 
-/** The public route serving {@link BOT_CHECK_SCRIPT}. */
+/**
+ * The public route serving the plugin's one page module: the bot check and
+ * browser token ({@link BOT_CHECK_SCRIPT}), then the file uploads
+ * (`upload-script`). Each part readies only the inputs it is for, so one
+ * module serves every form that needs any of them.
+ */
 export function botCheckScriptRoute(): PluginRoute {
   return {
     method: "GET",
     path: BOT_CHECK_SCRIPT_PATH,
     public: true,
     handler: () =>
-      new Response(BOT_CHECK_SCRIPT, {
+      new Response(`${BOT_CHECK_SCRIPT}${UPLOAD_SCRIPT}`, {
         status: 200,
         headers: {
           "content-type": "text/javascript; charset=utf-8",
