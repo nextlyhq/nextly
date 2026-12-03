@@ -418,13 +418,13 @@ export function addressRecord(ctx: PluginContext): PublicAddressParticipant {
   /**
    * Leave a permanent redirect from each address `update`'s page let go of
    * to the address it holds now in the same language, as a save of a moved
-   * page would want. None from a language's home root, which is the site's
-   * own whoever leaves it, where the page holds nothing in that language now,
-   * or where another page holds the old address once every claim stands: the
-   * redirect's own claim is refused there, which is also why two pages
-   * swapping addresses in one batch make none. A
-   * redirect that cannot be saved fails the save, naming the address, so the
-   * page keeps its old one.
+   * page would want, by the rule a deploy's move follows too
+   * (`movedRedirect`: none from a language's home root, nor where the page
+   * holds nothing in that language now). None where another page holds the
+   * old address once every claim stands either: the redirect's own claim is
+   * refused there, which is also why two pages swapping addresses in one
+   * batch make none. A redirect that cannot be saved fails the save, naming
+   * the address, so the page keeps its old one.
    */
   async function redirectReleased(
     transaction: Transaction,
@@ -432,10 +432,6 @@ export function addressRecord(ctx: PluginContext): PublicAddressParticipant {
     released: readonly HeldAddress[]
   ): Promise<void> {
     for (const old of released) {
-      // A language's home root is the site's own, whoever is served there:
-      // a page leaving it (the homepage no longer chosen) gives the root
-      // back rather than sending every visitor of the home page after it.
-      if (old.range !== true && old.path === "/") continue;
       const input = movedRedirect(old, update.holds);
       if (input === undefined) continue;
       let outcome: Awaited<ReturnType<typeof putRedirect>>;
