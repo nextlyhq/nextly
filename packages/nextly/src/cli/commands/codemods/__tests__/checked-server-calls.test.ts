@@ -142,8 +142,10 @@ describe("a Direct API call that relied on the trusted default", () => {
 
   it("finds the Direct API by every name a site reaches it through", () => {
     const source = [
-      // A site's server file, which imports from Nextly.
+      // A site's server file, which imports the getters it calls.
       'import { getNextly, getCachedNextly } from "nextly";',
+      'import { requireNextly } from "nextly/runtime";',
+      'import { getNextlyInstance } from "@/lib/nextly";',
       "const api = await getNextly({ config });",
       "await api.find({ collection: 'a' });",
       "await (await getCachedNextly()).findByID({ collection: 'a', id });",
@@ -251,6 +253,7 @@ describe("a Direct API call that relied on the trusted default", () => {
 
   it("lists a call on requireNextly(config)'s instance, whose default it cannot see, and never trusts it", () => {
     const source = [
+      'import { requireNextly } from "nextly/runtime";',
       "const api = requireNextly({ overrideAccess: false });",
       "await api.find({ collection: 'orders', user });",
       "await requireNextly(config).users.find({ limit: 1 });",
@@ -263,6 +266,10 @@ describe("a Direct API call that relied on the trusted default", () => {
     expect(unrewritable.map(site => site.call)).toEqual([
       "api.find",
       "requireNextly(config).users.find",
+    ]);
+    expect(unrewritable.map(site => site.reason)).toEqual([
+      expect.stringContaining("`requireNextly(config)`'s instance"),
+      expect.stringContaining("`requireNextly(config)`'s instance"),
     ]);
   });
 
@@ -285,7 +292,7 @@ describe("a Direct API call that relied on the trusted default", () => {
 
   it("follows the Direct API through a second name for it", () => {
     const source = [
-      'import { nextly as cms } from "nextly";',
+      'import { nextly as cms, getNextly } from "nextly";',
       "const alias = cms;",
       "let later;",
       "later = await getNextly();",
@@ -295,7 +302,7 @@ describe("a Direct API call that relied on the trusted default", () => {
     ].join("\n");
     expect(run(source).output).toBe(
       [
-        'import { nextly as cms } from "nextly";',
+        'import { nextly as cms, getNextly } from "nextly";',
         "const alias = cms;",
         "let later;",
         "later = await getNextly();",
@@ -772,7 +779,7 @@ describe("access the codemod cannot be sure of", () => {
     }
   });
 
-  it("lists, rather than rewrites, calls through a getter's name in a file that imports nothing from Nextly", () => {
+  it("lists, rather than rewrites, calls through a getter's name that is not Nextly's", () => {
     // Another library's `getNextly`, a function of the file's own, or a
     // client's member of that name: what it returns is not known to be the
     // Direct API, so its calls' options are not Nextly's to change.
@@ -788,9 +795,9 @@ describe("access the codemod cannot be sure of", () => {
       expect(
         unrewritable.map(site => site.reason),
         source
-      ).toEqual([expect.stringContaining("imports nothing from Nextly")]);
+      ).toEqual([expect.stringContaining("returns")]);
     }
-    // The same calls in a file that imports from Nextly are rewritten.
+    // The same calls on a getter imported from Nextly are rewritten.
     expect(
       run(
         `import { getNextly } from "nextly";\nconst api = await getNextly();\nawait api.find({ collection: "a" });`
@@ -839,13 +846,72 @@ describe("access the codemod cannot be sure of", () => {
     }
   });
 
+  it("reads a getter by where its name comes from, not by the file it is in", () => {
+    // In a file that imports from Nextly for another reason, a function of
+    // its own named `getNextly`, another object's `getNextly`, or a parameter
+    // shadowing the imported getter is not the Direct API's getter.
+    for (const source of [
+      `import type { NextlyConfig } from "nextly/config";\nfunction getNextly() { return store; }\nawait getNextly().find({ collection: "a" });`,
+      `import type { NextlyConfig } from "nextly/config";\nawait client.getNextly().find({ collection: "a" });`,
+      `import { getNextly } from "nextly";\nfunction load(getNextly) { return getNextly().find({ collection: "a" }); }`,
+    ]) {
+      const { output, rewritten, unrewritable } = run(source);
+      expect(output, source).toBe(source);
+      expect(rewritten, source).toEqual([]);
+      expect(
+        unrewritable.map(site => site.reason),
+        source
+      ).toEqual([expect.stringContaining("returns")]);
+    }
+    // Found: a getter imported from Nextly, the helper `nextly init` writes,
+    // and a getter of a whole-module import of Nextly.
+    for (const [source, call] of [
+      [
+        `import { requireNextly } from "nextly/runtime";\nawait requireNextly().find({ collection: "a" });`,
+        "requireNextly().find",
+      ],
+      [
+        `import { getNextlyInstance } from "@/lib/nextly";\nawait (await getNextlyInstance()).find({ collection: "a" });`,
+        "(await getNextlyInstance()).find",
+      ],
+      [
+        `import * as runtime from "nextly/runtime";\nawait runtime.requireNextly().find({ collection: "a" });`,
+        "runtime.requireNextly().find",
+      ],
+    ]) {
+      expect(
+        run(source).rewritten.map(site => site.call),
+        source
+      ).toEqual([call]);
+    }
+  });
+
+  it("lists a construction whose Nextly name the file also declares as something else", () => {
+    // A parameter, a variable, a function or a class of that name may be
+    // what a given `new` reaches: the file is read as a whole, not scope by
+    // scope, so such constructions are listed, never rewritten.
+    for (const source of [
+      `import { Nextly as CMS } from "nextly";\nfunction make(CMS) { return new CMS(); }`,
+      `import { Nextly } from "nextly";\nfunction make() { const Nextly = Other; return new Nextly({ a }); }`,
+      `import { Nextly } from "nextly";\nclass Wrapper { make() { class Nextly {} return new Nextly(); } }`,
+    ]) {
+      const { output, rewritten, unrewritable } = run(source);
+      expect(output, source).toBe(source);
+      expect(rewritten, source).toEqual([]);
+      expect(
+        unrewritable.map(site => site.reason),
+        source
+      ).toEqual([expect.stringContaining("also names something else")]);
+    }
+  });
+
   it("lists requireNextly asked for trust as its default, which now throws", () => {
-    const source = `const api = requireNextly({ overrideAccess: true });\nawait api.find({ collection: "a", overrideAccess: true });`;
+    const source = `import { requireNextly } from "nextly/runtime";\nconst api = requireNextly({ overrideAccess: true });\nawait api.find({ collection: "a", overrideAccess: true });`;
     const { output, unrewritable } = run(source);
     expect(output).toBe(source);
     expect(unrewritable.map(site => site.reason)).toEqual([
       expect.stringContaining("INVALID_INPUT"),
     ]);
-    expect(unrewritable[0]?.line).toBe(1);
+    expect(unrewritable[0]?.line).toBe(2);
   });
 });

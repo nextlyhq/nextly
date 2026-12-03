@@ -167,6 +167,19 @@ describe.each(getConfiguredTestDialects())(
       expect(page.length).toBeGreaterThan(0);
     });
 
+    it("reads an empty language as none named, as REST's list does", async () => {
+      // `locale: ""` is no language: the readable ones are listed, and the
+      // empty one is not also applied as a filter matching no language.
+      expect(
+        where(await versions.list(ref, { locale: "" }, asReader()))
+      ).toEqual(where(await versions.list(ref, {}, asReader())));
+      expect(
+        (await versions.list(ref, { locale: "" }, asReader())).map(
+          row => row.locale
+        )
+      ).toContain("en");
+    });
+
     it("answers nothing for a language the reader may not read, named alone", async () => {
       expect(
         await versions.list(ref, { limit: 2, locale: "fr" }, asReader())

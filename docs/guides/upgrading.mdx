@@ -87,7 +87,8 @@ npx nextly codemods run checked-server-calls
 ```
 
 The first run changes nothing and lists the calls it would rewrite. The second rewrites them, then
-lists the calls it found but could not rewrite safely. Change those by hand:
+lists the calls it found but could not rewrite safely. When the codemod can't prove a name comes
+from Nextly, it lists the call instead of rewriting it. Change those by hand:
 
 - `requireNextly({ overrideAccess: true })` itself, which now throws: take the trust off it and
   ask for it on each call;
@@ -111,17 +112,23 @@ lists the calls it found but could not rewrite safely. Change those by hand:
 - `collections.<method>` called outside `.services`;
 - a `.services` call in a file that imports nothing from Nextly (`nextly`, a `nextly/...` subpath
   or an `@nextlyhq` package), since it may be another API's;
-- a call on what `getNextly()`, `getCachedNextly()`, `requireNextly()` or `getNextlyInstance()`
-  returns in such a file, such as a page that reaches Nextly only through your own
-  `@/lib/nextly`, since another library or a function of your own may share the name;
+- a call on what a function named `getNextly`, `getCachedNextly` or `requireNextly` returns when
+  the file doesn't import it from `nextly` or `nextly/runtime`: a function of your own, another
+  library's, or another object's (`client.getNextly()`), when its method is one only the Direct
+  API has or its options name a `collection` or a `slug`;
+- a call on a name imported from a module of your own (`import { cms } from "@/lib/cms"`), when
+  its method is one only the Direct API has or its options name a `collection` or a `slug`;
+- a `new` whose `Nextly` the file also declares as something else, such as a parameter of that
+  name;
 - a `nextly` imported from a module other than the `nextly` package, such as a site's own
   `@/lib/nextly`, and a parameter or object property named `nextly`.
 
-It finds calls made on `nextly`, `getNextly()`, `getCachedNextly()`, `requireNextly()` and
-`getNextlyInstance()`, on a name your code gives one of those (`const cms = nextly`,
-`import { nextly as cms }`, `import { requireNextly as loadCms } from "nextly/runtime"`), and on
-`ctx.services` in a file that imports from Nextly, and puts trust on `new Nextly()` where the file
-imports `Nextly` from `nextly`. It does not follow an instance handed into a
+It rewrites calls made on `nextly`, on `getNextly()`, `getCachedNextly()` and `requireNextly()`
+imported from `nextly` or `nextly/runtime` (under any name: `import { requireNextly as loadCms }`,
+or `runtime.requireNextly()` of `import * as runtime`), on `getNextlyInstance()`, the helper
+`nextly init` writes, imported from your own module, on a name your code gives one of those
+(`const cms = nextly`, `import { nextly as cms }`), and on `ctx.services` in a file that imports
+from Nextly, and puts trust on `new Nextly()` where the file imports `Nextly` from `nextly`. It does not follow an instance handed into a
 function of your own under another name (`loadSettings({ cms })`), a method taken off the instance
 (`const { find } = nextly`), nor a call on what a function of your own returns whose method another
 API could share and whose options name no collection or Single (`api.find(query)`): search for

@@ -610,6 +610,17 @@ async function listLanguages(
   return historyListLanguages(named, readable);
 }
 
+/**
+ * `options` without the language they name, which {@link listLanguages}
+ * answers in its place: an empty one reads as none, so it must not also reach
+ * the read as a filter matching no language.
+ */
+function withoutLocale(options: VersionListOptions): VersionListOptions {
+  const { locale, ...rest } = options;
+  void locale;
+  return rest;
+}
+
 /** The history reads, checked as {@link PluginVersionReads} says. */
 export function pluginVersionReads(
   versions: () => VersionsService
@@ -632,7 +643,7 @@ export function pluginVersionReads(
         // A checked list never includes recovery points, as REST's history
         // list never does: they are their authors' own (`getAutosave`).
         const rows = await versions().list(ref, {
-          ...options,
+          ...withoutLocale(options),
           includeAutosave: false,
           ...languages,
         });
