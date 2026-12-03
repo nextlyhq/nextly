@@ -8,6 +8,7 @@ import { resolveCollectionTableName } from "../../schema/utils/resolve-table-nam
 import { isFieldLocalized } from "../classify-fields";
 import { storesPerLanguage } from "../per-language-storage";
 import {
+  hasTranslationColumn,
   keepsTranslationsInside,
   type StructuredField,
 } from "../shared-structure";
@@ -105,8 +106,9 @@ export function deriveCompanionTableSpec(
 
 /**
  * Whether an entity has a translations table at all: one whose translatable values live per
- * language (`storesPerLanguage`) and that has a field kept per language, or a repeater or group
- * keeping translations inside, the two things `deriveCompanionTableSpec` builds that table from.
+ * language (`storesPerLanguage`) and that has a field with a column on that table
+ * (`hasTranslationColumn`): one kept per language, or a repeater or group keeping translations
+ * inside, the two things `deriveCompanionTableSpec` builds that table from.
  * An entity with neither never has one while its fields stay as they are, so a reader can answer
  * "no translations table" from its definition without asking the database, where a table that is
  * not there is asked about again on every read.
@@ -118,10 +120,10 @@ export function hasTranslationsTable(entity: {
   if (!storesPerLanguage(entity)) return false;
   // The fields stored on the row, those of a group with no name among them: such a group only
   // lays its fields out, and a translatable one inside it is kept per language like any other.
-  return fieldsStoredOnRow(entity.fields ?? []).some(
-    field =>
-      isFieldLocalized(field as FieldLike, true) ||
-      keepsTranslationsInside(field as StructuredField, true)
+  // A field with a column on the translation table is the storage paths' own question
+  // (`hasTranslationColumn`), asked here rather than answered a second time.
+  return fieldsStoredOnRow(entity.fields ?? []).some(field =>
+    hasTranslationColumn(field as StructuredField & { name: string }, true)
   );
 }
 
