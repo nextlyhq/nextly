@@ -44,12 +44,15 @@ function accountService(db: unknown): UserAccountService {
 }
 
 function profileWithRoles(roles: string[] | null) {
-  vi.spyOn(UserQueryService.prototype, "getUserById").mockResolvedValue({
+  // The profile's one read of the person, which also answers whether the
+  // account has a password.
+  vi.spyOn(UserQueryService.prototype, "getOwnUserById").mockResolvedValue({
     id: "u-1",
     email: "ada@example.com",
     name: "Ada",
     image: null,
     roles,
+    hasPassword: true,
   });
 }
 
