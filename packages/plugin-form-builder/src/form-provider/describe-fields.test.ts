@@ -351,3 +351,68 @@ describe("a choice's description, described", () => {
     );
   });
 });
+
+describe("a choice field's pictures, Other choice and layout, described", () => {
+  const OPTIONS = [
+    { label: "Red", value: "red", image: "media-red", icon: "lucide:heart" },
+    { label: "Blue", value: "blue" },
+  ];
+  const radio = (extras: Record<string, unknown>) =>
+    describeField({
+      type: "radio",
+      name: "colour",
+      label: "Colour",
+      options: OPTIONS,
+      ...extras,
+    } as AnyFormField);
+
+  it("carries each choice's picture of the kind the field draws", () => {
+    expect(radio({ choicePictures: "images" })?.options).toEqual([
+      { value: "red", label: "Red", image: "media-red" },
+      { value: "blue", label: "Blue" },
+    ]);
+    expect(radio({ choicePictures: "icons" })?.options).toEqual([
+      { value: "red", label: "Red", icon: "lucide:heart" },
+      { value: "blue", label: "Blue" },
+    ]);
+    // None asked for: words alone, whatever the choices keep.
+    expect(radio({})?.options).toEqual([
+      { value: "red", label: "Red" },
+      { value: "blue", label: "Blue" },
+    ]);
+  });
+
+  it("carries the layout, and nothing for a list", () => {
+    expect(radio({ choiceLayout: "3-columns" })?.layout).toBe("3-columns");
+    expect(radio({ choiceLayout: "list" })).not.toHaveProperty("layout");
+    expect(radio({ choiceLayout: "diagonal" })).not.toHaveProperty("layout");
+  });
+
+  it("carries the Other choice, with what it sends and where its box posts", () => {
+    expect(radio({ otherChoice: { label: "Something else" } })?.other).toEqual({
+      label: "Something else",
+      placeholder: "Please say",
+      value: "__other",
+      textName: "colour:other",
+    });
+    expect(radio({})).not.toHaveProperty("other");
+  });
+
+  it("gives a one-choice dropdown none of them", () => {
+    const dropdown = describeField({
+      type: "select",
+      name: "colour",
+      label: "Colour",
+      options: OPTIONS,
+      choicePictures: "images",
+      choiceLayout: "inline",
+      otherChoice: {},
+    } as AnyFormField);
+    expect(dropdown?.options).toEqual([
+      { value: "red", label: "Red" },
+      { value: "blue", label: "Blue" },
+    ]);
+    expect(dropdown).not.toHaveProperty("layout");
+    expect(dropdown).not.toHaveProperty("other");
+  });
+});

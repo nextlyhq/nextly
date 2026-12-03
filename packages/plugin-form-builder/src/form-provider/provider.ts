@@ -49,6 +49,7 @@ import { fieldsHiddenByCondition } from "../utils/condition-visibility";
 import { formAvailabilityNow } from "../utils/form-closing";
 import { normalizeFormSettings } from "../utils/form-settings";
 import { transformFormData } from "../utils/generate-schema";
+import { foldOtherAnswer } from "../utils/other-choice";
 
 import { BOT_CHECK_SCRIPT_PATH } from "./bot-check-script";
 import { describeField } from "./describe-fields";
@@ -349,6 +350,21 @@ function hiddenValuesOf(row: FormRow | undefined): Map<string, string> {
   return values;
 }
 
+/**
+ * What a post sent for a field, empty ones left out. A field offering Other
+ * sends its tick and its box apart; they are one answer, what was typed,
+ * before anything checks it.
+ */
+function postedValues(
+  field: FormFieldDescription,
+  answers: FormPost["answers"]
+): readonly string[] {
+  const sent = (answers.get(field.name) ?? []).filter(value => value !== "");
+  return field.other === undefined
+    ? sent
+    : foldOtherAnswer(sent, answers.get(field.other.textName)?.at(-1));
+}
+
 /** A post's answers as the plugin's JSON address takes a submission's `data`. */
 function submittedData(
   fields: readonly FormFieldDescription[],
@@ -357,9 +373,7 @@ function submittedData(
 ): Record<string, unknown> {
   const data: Record<string, unknown> = Object.fromEntries(hidden);
   for (const field of fields) {
-    const values = (answers.get(field.name) ?? []).filter(
-      value => value !== ""
-    );
+    const values = postedValues(field, answers);
     if (values.length === 0) continue;
     if (field.kind === "checkbox" && field.options === undefined) {
       // A ticked box, as the plugin reads one.

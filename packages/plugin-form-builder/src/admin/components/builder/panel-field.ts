@@ -207,19 +207,27 @@ export function fromPanelField(field: FieldSettingsField): AnyFormField {
 
 /**
  * A choice as the form stores it: its words and value, and its description
- * where it has one. The panel's options carry the description through
- * unchanged, though its own type has no place for it.
+ * and picture where it has them. The panel's options carry them through
+ * unchanged, though its own type has no place for them.
  */
 function storedOption(option: { label: string; value: string }): {
   label: string;
   value: string;
   description?: string;
+  image?: string;
+  icon?: string;
 } {
-  const { description } = option as { description?: unknown };
+  const { description, image, icon } = option as {
+    description?: unknown;
+    image?: unknown;
+    icon?: unknown;
+  };
   return {
     label: option.label,
     value: option.value,
     ...(typeof description === "string" ? { description } : {}),
+    ...(typeof image === "string" ? { image } : {}),
+    ...(typeof icon === "string" ? { icon } : {}),
   };
 }
 

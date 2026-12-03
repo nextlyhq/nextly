@@ -640,3 +640,9 @@ expectTypeOf<adminEntry.SchemaTemplateField["pluginOptions"]>().toEqualTypeOf<
 // What a template needs is read from its fields, so a declaration has no
 // separate list of what it needs to keep in agreement with them.
 expectTypeOf<adminEntry.SchemaTemplate>().not.toHaveProperty("needs");
+
+// The admin's icon set, loaded on demand, is the source ui's icon field and
+// glyph read: a plugin draws an icon by id from the same chunk.
+expectTypeOf(adminEntry.loadLucideIcons).toEqualTypeOf<
+  () => Promise<import("@nextlyhq/ui").IconSource>
+>();

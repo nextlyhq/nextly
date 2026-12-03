@@ -38,8 +38,12 @@ import type {
 
 import { INTERACTIVE } from "./categories";
 import {
+  type ChoicePictures,
+  choicePictureIds,
   drawFieldRows,
   drawResults,
+  FORM_CHOICE_CSS,
+  FORM_CHOICE_STYLE_KEY,
   FORM_REFUSALS,
   FORM_RESULT_CSS,
   FORM_RESULT_STYLE_KEY,
@@ -54,7 +58,7 @@ import {
   type FormFieldSpec,
 } from "./form-fields";
 import { FORM_BASE_STYLES, FORM_PARTS } from "./form-parts";
-import { LINK_PROPS, oneOf, text, url } from "./props";
+import { LINK_PROPS, oneOf, readClaimOf, text, url } from "./props";
 
 export {
   FORM_FIELD_TYPES,
@@ -198,6 +202,8 @@ interface FormSpec {
   readonly sentMessage: string;
   readonly multipart: boolean;
   readonly script?: FormDrawing["script"];
+  /** The choices' pictures, read ahead; none where absent. */
+  readonly pictures?: ChoicePictures;
 }
 
 /**
@@ -276,7 +282,11 @@ function drawForm(
   // each copy's ids its own, and is the fragment a send comes back to.
   const stem =
     ctx.itemPosition === undefined ? node.id : `${node.id}-${ctx.itemPosition}`;
-  const fields = drawFieldRows(spec.fields, { stem, partClass });
+  const fields = drawFieldRows(spec.fields, {
+    stem,
+    partClass,
+    ...(spec.pictures === undefined ? {} : { pictures: spec.pictures }),
+  });
   return (
     <form
       className={className}
@@ -284,6 +294,9 @@ function drawForm(
       // The form is the width its rows read (`FORM_ROW_CSS`), only where it
       // has a row of fields side by side.
       {...(fields.rows ? { "data-nx-form-widths": "" } : {})}
+      // And the width its choices' columns read (`FORM_CHOICE_CSS`), only
+      // where a field lays its choices out.
+      {...(fields.choices ? { "data-nx-form-choices": "" } : {})}
     >
       {/* Hoisted and deduped by React: one copy per page. */}
       <style href={FORM_RESULT_STYLE_KEY} precedence="default">
@@ -292,6 +305,11 @@ function drawForm(
       {fields.rows ? (
         <style href={FORM_ROW_STYLE_KEY} precedence="default">
           {FORM_ROW_CSS}
+        </style>
+      ) : null}
+      {fields.choices ? (
+        <style href={FORM_CHOICE_STYLE_KEY} precedence="default">
+          {FORM_CHOICE_CSS}
         </style>
       ) : null}
       {drawResults({
@@ -402,9 +420,44 @@ async function renderPicked(
       sentMessage: providerSentMessage(props, drawing),
       multipart: drawing.encoding === "multipart",
       ...(drawing.script === undefined ? {} : { script: drawing.script }),
+      pictures: await readChoicePictures(drawing.fields, args),
     },
     args
   );
+}
+
+/**
+ * The pictures a form's choices draw, each read once: an image as an Image
+ * block reads its own, claimed as this block's, and an icon from the page's
+ * set. One that fails, or isn't there, reads as `null`, so its choice draws
+ * its label alone and the page still renders.
+ */
+async function readChoicePictures(
+  fields: readonly FormFieldDrawing[],
+  { ctx, node }: BlockRenderArgs<FormProps>
+): Promise<ChoicePictures> {
+  const { images, icons } = choicePictureIds(fields);
+  const claim = readClaimOf(node);
+  const [readImages, readIcons] = await Promise.all([
+    Promise.all(
+      images.map(
+        async id =>
+          [id, await ctx.resolveMedia(id, claim).catch(() => null)] as const
+      )
+    ),
+    Promise.all(
+      icons.map(
+        async id =>
+          [
+            id,
+            ctx.resolveIcon === undefined
+              ? null
+              : await ctx.resolveIcon(id).catch(() => null),
+          ] as const
+      )
+    ),
+  ]);
+  return { images: new Map(readImages), icons: new Map(readIcons) };
 }
 
 /**

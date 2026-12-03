@@ -32,15 +32,20 @@ import {
   TabsList,
   TabsTrigger,
   Textarea,
+  IconField,
 } from "@nextlyhq/ui";
 import { useState, useCallback, useMemo, type JSX } from "react";
 
+import { loadLucideIcons } from "@admin/components/features/entries/fields/special/lucide-icon-source";
 import {
   positionInList,
   sortableAnnouncements,
 } from "@admin/components/features/entries/fields/structured/field-array-helpers";
+import { MediaPickerDialog } from "@admin/components/features/media-library/MediaPickerDialog";
 import * as Icons from "@admin/components/icons";
+import { useMediaItem } from "@admin/hooks/queries/useMedia";
 import { generateSlug } from "@admin/lib/fields";
+import { mediaImageSrc } from "@admin/lib/media-utils";
 
 /**
  * One choice in a select/radio-style option list. `id` is a stable key the
@@ -65,7 +70,20 @@ export interface FieldOption {
    * one is open and not yet typed.
    */
   description?: string;
+  /**
+   * A media item drawn with the option, by id, on a surface that offers
+   * images (`pictures: "images"`).
+   */
+  image?: string;
+  /**
+   * An icon drawn with the option (`"lucide:star"`), on a surface that offers
+   * icons (`pictures: "icons"`).
+   */
+  icon?: string;
 }
+
+/** One option's picture: its image or its icon, or neither. */
+type OptionPictureValue = Pick<FieldOption, "image" | "icon">;
 
 /**
  * Props for {@link FieldOptionsEditor}. Deliberately narrow: this component
@@ -103,6 +121,12 @@ export interface FieldOptionsEditorProps {
    * select) is unchanged.
    */
   descriptions?: boolean;
+  /**
+   * Offer a picture with each option: an image from the media library
+   * (`"images"`) or an icon (`"icons"`), set on a line under its label.
+   * Off by default, so a surface whose options are words alone is unchanged.
+   */
+  pictures?: "images" | "icons";
 }
 
 /** Mint a collision-resistant option id under the given prefix. */
@@ -124,6 +148,8 @@ export function withOptionIds(
     label: string;
     value: string;
     description?: string;
+    image?: string;
+    icon?: string;
   }>,
   idPrefix = "opt"
 ): FieldOption[] {
@@ -131,10 +157,13 @@ export function withOptionIds(
     id: `${idPrefix}_seed_${index}`,
     label: option.label,
     value: option.value,
-    // Carried where stored, so a surface offering descriptions reads them.
+    // Carried where stored, so a surface offering descriptions or pictures
+    // reads them.
     ...(option.description === undefined
       ? {}
       : { description: option.description }),
+    ...(option.image === undefined ? {} : { image: option.image }),
+    ...(option.icon === undefined ? {} : { icon: option.icon }),
   }));
 }
 
@@ -234,6 +263,11 @@ interface SortableOptionRowProps {
    * it (`undefined`).
    */
   onDescriptionChange?: (id: string, description: string | undefined) => void;
+  /** Where the surface offers pictures: which kind, and set or remove one. */
+  pictures?: {
+    readonly kind: "images" | "icons";
+    readonly onChange: (id: string, picture: OptionPictureValue) => void;
+  };
 }
 
 /** How an option is named to a screen reader: its label, value, or "option". */
@@ -298,6 +332,144 @@ function OptionDescription({
   );
 }
 
+/**
+ * An option's picture, under its label: an image from the media library,
+ * shown small with ways to change and remove it, or an icon field. A quiet
+ * "Add image" where it has none yet.
+ */
+function OptionPicture({
+  option,
+  disabled,
+  kind,
+  onChange,
+}: {
+  option: FieldOption;
+  disabled: boolean;
+  kind: "images" | "icons";
+  onChange: (id: string, picture: OptionPictureValue) => void;
+}): JSX.Element {
+  const name = optionName(option);
+  if (kind === "icons") {
+    return (
+      <IconField
+        value={option.icon ?? null}
+        // Cleared to no icon at all, so the option is stored as words alone.
+        onChange={icon => onChange(option.id, icon === null ? {} : { icon })}
+        loadIcons={loadLucideIcons}
+        label={`Icon of ${name}`}
+        disabled={disabled}
+      />
+    );
+  }
+  return (
+    <OptionImage
+      option={option}
+      name={name}
+      disabled={disabled}
+      onChange={onChange}
+    />
+  );
+}
+
+/** An option's image: picked from the library, shown, changed, removed. */
+function OptionImage({
+  option,
+  name,
+  disabled,
+  onChange,
+}: {
+  option: FieldOption;
+  name: string;
+  disabled: boolean;
+  onChange: (id: string, picture: OptionPictureValue) => void;
+}): JSX.Element {
+  const [picking, setPicking] = useState(false);
+  // Why the last pick wasn't kept: the library's type filter can be switched
+  // to videos or documents, and a choice draws its picture as an image.
+  const [refused, setRefused] = useState(false);
+  const item = useMediaItem(option.image);
+  const picker = (
+    <>
+      <MediaPickerDialog
+        mode="single"
+        open={picking}
+        onOpenChange={setPicking}
+        accept="image/*"
+        onSelect={media => {
+          const picked = media[0];
+          const image = picked?.mimeType?.startsWith("image/") === true;
+          setRefused(picked !== undefined && !image);
+          if (picked !== undefined && image) {
+            onChange(option.id, { image: picked.id });
+          }
+          setPicking(false);
+        }}
+      />
+      {refused ? (
+        <p role="alert" className="text-xs text-destructive">
+          Choose an image file.
+        </p>
+      ) : null}
+    </>
+  );
+  if (option.image === undefined) {
+    return (
+      <>
+        <button
+          type="button"
+          disabled={disabled}
+          // The visible words begin its name; the option's tells rows apart.
+          aria-label={`Add image to ${name}`}
+          onClick={() => setPicking(true)}
+          className="self-start rounded-sm text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <span aria-hidden="true">+ </span>
+          Add image
+        </button>
+        {picker}
+      </>
+    );
+  }
+  const src =
+    item.data === undefined
+      ? undefined
+      : mediaImageSrc(item.data, { purpose: "tile" });
+  return (
+    <div className="flex items-center gap-2">
+      <span className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-sm border border-border bg-muted">
+        {src === undefined ? (
+          <Icons.Image className="h-3.5 w-3.5 text-muted-foreground" />
+        ) : (
+          <img src={src} alt="" className="h-full w-full object-cover" />
+        )}
+      </span>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        aria-label={`Change the image of ${name}`}
+        disabled={disabled}
+        onClick={() => setPicking(true)}
+        className="h-7 px-2 text-xs"
+      >
+        Change
+      </Button>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        aria-label={`Remove the image of ${name}`}
+        disabled={disabled}
+        onClick={() => onChange(option.id, {})}
+        className="h-7 w-7 text-muted-foreground hover:text-foreground"
+      >
+        <Icons.X className="h-3.5 w-3.5" />
+      </Button>
+      {picker}
+    </div>
+  );
+}
+
 function SortableOptionRow({
   option,
   disabled,
@@ -305,6 +477,7 @@ function SortableOptionRow({
   onValueChange,
   onDelete,
   onDescriptionChange,
+  pictures,
 }: SortableOptionRowProps) {
   const {
     attributes,
@@ -371,7 +544,7 @@ function SortableOptionRow({
       </Button>
     </>
   );
-  if (onDescriptionChange === undefined) {
+  if (onDescriptionChange === undefined && pictures === undefined) {
     return (
       <div
         ref={setNodeRef}
@@ -382,7 +555,8 @@ function SortableOptionRow({
       </div>
     );
   }
-  // The description sits under the label, lined up with it past the handle.
+  // The picture and the description sit under the label, lined up with it
+  // past the handle.
   return (
     <div
       ref={setNodeRef}
@@ -390,14 +564,52 @@ function SortableOptionRow({
       className="group flex flex-col gap-1.5 rounded-md border border-border bg-background p-2"
     >
       <div className="flex items-center gap-2">{line}</div>
-      <div className="flex flex-col pl-8 pr-9">
-        <OptionDescription
-          option={option}
-          disabled={disabled}
-          onChange={onDescriptionChange}
-        />
+      <div className="flex flex-col gap-1.5 pl-8 pr-9">
+        {pictures === undefined ? null : (
+          <OptionPicture
+            option={option}
+            disabled={disabled}
+            kind={pictures.kind}
+            onChange={pictures.onChange}
+          />
+        )}
+        {onDescriptionChange === undefined ? null : (
+          <OptionDescription
+            option={option}
+            disabled={disabled}
+            onChange={onDescriptionChange}
+          />
+        )}
       </div>
     </div>
+  );
+}
+
+/**
+ * What each row needs to set its option's picture, where the surface offers
+ * pictures: an option's picture is replaced whole, an image or an icon or
+ * neither, so a removed one leaves no empty key behind.
+ */
+function usePictureRow(
+  options: readonly FieldOption[],
+  onOptionsChange: (options: FieldOption[]) => void,
+  pictures: FieldOptionsEditorProps["pictures"]
+): SortableOptionRowProps["pictures"] {
+  const onChange = useCallback(
+    (id: string, picture: OptionPictureValue) => {
+      onOptionsChange(
+        options.map(option => {
+          if (option.id !== id) return option;
+          const { image: _image, icon: _icon, ...rest } = option;
+          return { ...rest, ...picture };
+        })
+      );
+    },
+    [options, onOptionsChange]
+  );
+  return useMemo(
+    () => (pictures === undefined ? undefined : { kind: pictures, onChange }),
+    [pictures, onChange]
   );
 }
 
@@ -425,6 +637,7 @@ export function FieldOptionsEditor({
   allowImport = true,
   idPrefix = "opt",
   descriptions = false,
+  pictures,
 }: FieldOptionsEditorProps): JSX.Element {
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [importText, setImportText] = useState("");
@@ -525,6 +738,8 @@ export function FieldOptionsEditor({
     },
     [options, onOptionsChange]
   );
+
+  const pictureRow = usePictureRow(options, onOptionsChange, pictures);
 
   const handleDragEnd = useCallback(
     (event: DragEndEvent) => {
@@ -628,6 +843,9 @@ export function FieldOptionsEditor({
                   {...(descriptions
                     ? { onDescriptionChange: handleDescriptionChange }
                     : {})}
+                  {...(pictureRow === undefined
+                    ? {}
+                    : { pictures: pictureRow })}
                 />
               ))}
             </div>

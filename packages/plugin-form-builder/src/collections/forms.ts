@@ -24,6 +24,7 @@ import {
 
 import { FORM_EDITOR_VIEW } from "../form-pages";
 import type { ResolvedFormBuilderConfig } from "../types";
+import { choiceImageReferences } from "../utils/choice-images";
 import {
   documentReachability,
   parseRedirectReference,
@@ -1020,6 +1021,9 @@ export function formsCollection(
         description:
           "Form field configuration. Managed by the Form Builder UI.",
       },
+      // A choice names its picture by the media item's id, which the media
+      // library counts as used only where the field says so.
+      mediaReferences: choiceImageReferences,
     }),
 
     // ============================================================

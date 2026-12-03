@@ -194,6 +194,10 @@ interface TodayFieldOption {
   value: string;
   /** Added, optional: an option's second line, on a surface that offers one. */
   description?: string;
+  /** Added, optional: an option's image, by media id, where pictures are offered. */
+  image?: string;
+  /** Added, optional: an option's icon, where pictures are offered. */
+  icon?: string;
 }
 
 interface TodayFieldOptionsEditorProps {
@@ -204,6 +208,8 @@ interface TodayFieldOptionsEditorProps {
   idPrefix?: string;
   /** Added, optional and off by default: offer option descriptions. */
   descriptions?: boolean;
+  /** Added, optional and off by default: offer an image or an icon per option. */
+  pictures?: "images" | "icons";
 }
 
 interface TodayConditionRange {
@@ -381,6 +387,8 @@ type FieldUiVerdicts = {
         label: string;
         value: string;
         description?: string;
+        image?: string;
+        icon?: string;
       }>,
       idPrefix?: string
     ) => TodayFieldOption[],

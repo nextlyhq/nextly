@@ -203,6 +203,25 @@ can carry a `description`: a second line under its label, such as
 In the builder, each such option has **+ Add description** under it. A one-choice
 dropdown's options show one line, so it offers none.
 
+A `radio` list and a `select` with `allowMultiple` can also take, in the builder under their
+choices (all experimental):
+
+- **Pictures**: `choicePictures: "images"` draws each option's `image` (a media item's id)
+  above its label, and `"icons"` its `icon` (such as `"lucide:star"`). Each option sets its
+  picture on its own row: **+ Add image**, or an icon picker. A choice without one, or whose
+  image can't be read, shows its label alone. Turning images on lays the choices out three to
+  a row.
+- **+ Add "Other" choice**: `otherChoice: { label?, placeholder? }` adds a last choice,
+  "Other" unless worded otherwise, with a text box beside it, "Please say" unless worded
+  otherwise. What the visitor types is saved as the field's answer, as they typed it (beside
+  the other picks of a set of checkboxes), up to 200 characters. Other picked with nothing
+  typed is refused with "Please say what your other answer is." A required field with Other
+  is checked when it is sent rather than by the browser, since words typed with nothing
+  picked are an answer.
+- **Layout**: `choiceLayout` sets how the choices sit: `"list"` (one under another, the
+  default), `"2-columns"`, `"3-columns"`, or `"inline"` (side by side, wrapping). Columns
+  become one on a form narrower than 640 px.
+
 ## Creating Forms
 
 ### Visual form builder (admin UI)
@@ -912,6 +931,13 @@ same validation, storage, emails, honeypot, rate limit, bot check and one-respon
   first choice reads its `placeholder`, and `startEmpty: false` leaves it out. An option's
   `description` is drawn under its label, in quieter text, and read by a screen reader as
   the choice's description. Its style parts are `choice-label` and `choice-description`.
+- A choice field's **layout**, **pictures** and **Other** choice all work without
+  JavaScript. A choice with a picture is drawn as a card (style parts `choice-card` and
+  `choice-picture`), its radio or checkbox kept in sight; the chosen card's border takes the
+  site's primary colour, and a card with keyboard focus shows a ring. Its image is read as
+  an Image block reads its own, and is decoration: the label names the choice. The Other
+  box is always shown beside its choice (style part `choice-other`); words typed with
+  nothing picked count as Other.
 - A second answer to a **one-response** form is answered as "This form isn't taking answers
   right now."
 - **Conditional fields** all show on the page, and the plugin ignores the answers to any

@@ -1559,6 +1559,16 @@ export { useMediaSearcher } from "@nextlyhq/admin/kit/core";
 export { adminMediaSrc } from "@nextlyhq/admin/kit/core";
 
 /**
+ * Loads the icon set the admin's icon fields offer (`lucide:<name>` ids), on
+ * demand: the same chunk the admin's own icon picker loads, loaded once. Hand
+ * it to `@nextlyhq/ui`'s `IconField` as `loadIcons`, or resolve an icon by id
+ * from the source it returns and draw it with `IconGlyph`.
+ *
+ * @experimental
+ */
+export { loadLucideIcons } from "@nextlyhq/admin/kit/core";
+
+/**
  * @experimental The media library as a dialog a plugin can open: browse,
  * search and upload, then hand back the chosen items. The page builder's
  * inspector opens it to choose an image; a plugin's own inspector may do the
