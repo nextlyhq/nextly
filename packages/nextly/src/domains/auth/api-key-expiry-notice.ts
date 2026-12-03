@@ -93,9 +93,9 @@ export function apiKeyExpiryWords(
   };
 }
 
-/** A key's page in the admin, as a path. */
+/** A key's page in the admin, as a path: the id encoded as one segment. */
 function apiKeyAdminPath(id: string): string {
-  return `/admin/settings/api-keys/edit/${id}`;
+  return `/admin/settings/api-keys/edit/${encodeURIComponent(id)}`;
 }
 
 /** The adapter's reads, and the dialect they run on. */
@@ -143,7 +143,7 @@ export function isStoredTrue(value: unknown): boolean {
 }
 
 /** Ids per statement: SQLite's lowest per-statement parameter limit is 999. */
-export const ID_CHUNK = 500;
+const ID_CHUNK = 500;
 
 /** `ids` in runs of {@link ID_CHUNK}. */
 export function idChunks<T>(ids: readonly T[]): T[][] {

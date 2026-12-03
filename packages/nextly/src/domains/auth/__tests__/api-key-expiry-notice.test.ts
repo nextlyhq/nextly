@@ -227,6 +227,20 @@ describe("who may read an alert", () => {
   });
 });
 
+describe("the alert's link", () => {
+  it("leads to the key's page, its id encoded as one path segment, and to none for a key gone", async () => {
+    vi.spyOn(container, "has").mockReturnValue(true);
+    vi.spyOn(container, "get").mockReturnValue({
+      select: async () => [{ id: "key/1 ?x" }],
+    });
+    const links = await API_KEY_EXPIRY_NOTICE.link?.(["key/1 ?x", "gone"]);
+    expect(links?.get("key/1 ?x")).toBe(
+      "/admin/settings/api-keys/edit/key%2F1%20%3Fx"
+    );
+    expect(links?.has("gone")).toBe(false);
+  });
+});
+
 describe("which keys' alerts are over", () => {
   it("reads at most 500 keys a statement, however many alerts are open", async () => {
     const ids = Array.from({ length: 1201 }, (_, at) => `key-${at}`);

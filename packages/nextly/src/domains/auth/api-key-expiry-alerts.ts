@@ -43,6 +43,7 @@ import {
   API_KEY_EXPIRY_NOTICE,
   API_KEYS_TABLE,
   apiKeysNoLongerExpiring,
+  type ApiKeyExpiryNoticeData,
   expiryStage,
   FIRST_MARK_MS,
   idChunks,
@@ -231,11 +232,19 @@ function report(stage: unknown, expiresAt: unknown): string {
 
 /**
  * What a stored snapshot reports: its JSON text on SQLite, a value elsewhere.
- * A snapshot it cannot read reports nothing a check would write, so the
- * check writes it again.
+ * A snapshot it cannot read, malformed text included, reports nothing a check
+ * would write, so the check writes it again rather than one bad row stopping
+ * every run.
  */
 function storedReport(value: unknown): string {
-  const parsed: unknown = typeof value === "string" ? JSON.parse(value) : value;
+  let parsed: unknown = value;
+  if (typeof value === "string") {
+    try {
+      parsed = JSON.parse(value);
+    } catch {
+      return "";
+    }
+  }
   if (typeof parsed !== "object" || parsed === null) return "";
   return report(
     "stage" in parsed ? parsed.stage : undefined,
@@ -288,6 +297,60 @@ async function reportedNow(
   return reported;
 }
 
+/** A key near its expiry, as `keysNearExpiry` reads it. */
+type NearKey = Awaited<ReturnType<typeof keysNearExpiry>>[number];
+
+/** One person's alert about one key, as the run is to write it. */
+interface AlertToWrite {
+  userId: string;
+  keyId: string;
+  data: ApiKeyExpiryNoticeData;
+}
+
+/**
+ * The alerts a run owes at `now`: for each key, its super admins and its
+ * owner (while their account is active), less those who have it already at
+ * this stage and expiry. Read, not written, so the writes that follow can be
+ * stopped between any two.
+ */
+async function alertsToWrite(
+  adapter: DrizzleAdapter,
+  keys: readonly NearKey[],
+  now: Date
+): Promise<AlertToWrite[]> {
+  const admins = await superAdmins(adapter);
+  const owners = await activeAccounts(
+    adapter,
+    keys.map(key => key.userId)
+  );
+  const reported = await reportedNow(
+    adapter,
+    keys.map(key => key.id)
+  );
+  const owed: AlertToWrite[] = [];
+  for (const key of keys) {
+    const stage = expiryStage(key.expiresAt, now);
+    if (stage === null) continue;
+    const data = {
+      name: key.name,
+      expiresAt: key.expiresAt.toISOString(),
+      stage,
+    };
+    const people = new Set(admins);
+    // Recorded under the account's own spelling of its id, the one the
+    // owner's Inbox is read by.
+    const owner = accountNamed(owners, key.userId, adapter.dialect);
+    if (owner !== undefined) people.add(owner);
+    const reporting = report(stage, data.expiresAt);
+    for (const userId of people) {
+      if (reported.get(personKey(userId, key.id)) !== reporting) {
+        owed.push({ userId, keyId: key.id, data });
+      }
+    }
+  }
+  return owed;
+}
+
 /**
  * One run of the check at `now`: close the alerts whose key is no longer a
  * problem, then record the alerts of keys near their expiry. Read and written
@@ -321,44 +384,20 @@ export async function recordApiKeyExpiryAlerts(
   }
 
   const keys = await keysNearExpiry(deps.adapter, now);
-  if (keys.length > 0) {
-    const admins = await superAdmins(deps.adapter);
-    const owners = await activeAccounts(
-      deps.adapter,
-      keys.map(key => key.userId)
-    );
-    const reported = await reportedNow(
-      deps.adapter,
-      keys.map(key => key.id)
-    );
-    for (const key of keys) {
-      const stage = expiryStage(key.expiresAt, now);
-      if (stage === null) continue;
-      const people = new Set(admins);
-      // Recorded under the account's own spelling of its id, the one the
-      // owner's Inbox is read by.
-      const owner = accountNamed(owners, key.userId, deps.adapter.dialect);
-      if (owner !== undefined) people.add(owner);
-      const reporting = report(stage, key.expiresAt.toISOString());
-      for (const userId of people) {
-        if (reported.get(personKey(userId, key.id)) === reporting) continue;
-        if (!hasTime()) return result;
-        const written = await deps.notices.record({
-          kind: API_KEY_EXPIRY_NOTICE,
-          userId,
-          subjectId: key.id,
-          occurrence: OCCURRENCE,
-          data: {
-            name: key.name,
-            expiresAt: key.expiresAt.toISOString(),
-            stage,
-          },
-          // The site's own check, not anyone's act.
-          actor: null,
-        });
-        if (written.created || written.replaced === true) result.recorded += 1;
-      }
-    }
+  const owed =
+    keys.length > 0 ? await alertsToWrite(deps.adapter, keys, now) : [];
+  for (const alert of owed) {
+    if (!hasTime()) return result;
+    const written = await deps.notices.record({
+      kind: API_KEY_EXPIRY_NOTICE,
+      userId: alert.userId,
+      subjectId: alert.keyId,
+      occurrence: OCCURRENCE,
+      data: alert.data,
+      // The site's own check, not anyone's act.
+      actor: null,
+    });
+    if (written.created || written.replaced === true) result.recorded += 1;
   }
   result.finished = true;
   return result;

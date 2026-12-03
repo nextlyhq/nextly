@@ -20,7 +20,9 @@
  * writes, and the next run carries on where it stopped. A super admin by a
  * role built on the super-admin role is told as one holding it directly. On
  * MySQL, a key whose row spells its owner's id in another case is still the
- * owner's: they are told, and may read it.
+ * owner's: they are told, and may read it. A key whose maker's account is
+ * deactivated is told to the super admins alone, and a stored alert that
+ * cannot be read is written again rather than stopping the run.
  *
  * Runs against whichever dialects the integration run configures; CI covers
  * SQLite, PostgreSQL and MySQL.
@@ -575,6 +577,52 @@ describe.each(getConfiguredTestDialects())(
         [admin, owner].sort()
       );
     });
+
+    it("tells only the super admins of a key whose maker's account is deactivated", async () => {
+      const t = await boot(dialect);
+      const { admin, owner } = await people(t);
+      const start = wholeSecond();
+      const key = await keyExpiringAt(
+        t,
+        owner,
+        "Zapier",
+        new Date(start.getTime() + 10 * DAY)
+      );
+      await writeColumn(t, "users", owner, { isActive: false });
+
+      await check(t, start);
+      expect((await alerts(t, key)).map(row => row.userId)).toEqual([admin]);
+    });
+
+    it.runIf(dialect === "sqlite")(
+      "writes again a stored alert it cannot read, and carries on",
+      async () => {
+        const t = await boot(dialect);
+        const { admin, owner } = await people(t);
+        const start = wholeSecond();
+        const key = await keyExpiringAt(
+          t,
+          owner,
+          "Zapier",
+          new Date(start.getTime() + 10 * DAY)
+        );
+        await check(t, start);
+        const before = await alerts(t, key);
+        expect(before).toHaveLength(2);
+        // SQLite keeps the snapshot as text, so a damaged row can be made;
+        // the other dialects' JSON columns refuse one.
+        const damaged = before.find(row => row.userId === admin);
+        await writeColumn(t, NOTICES_TABLE, String(damaged?.id), {
+          data: "{not json",
+        });
+
+        const run = await check(t, new Date(start.getTime() + DAY));
+        expect(run).toEqual({ recorded: 1, closed: 0, finished: true });
+        for (const row of await alerts(t, key)) {
+          expect(row.data.stage).toBe("14-days");
+        }
+      }
+    );
 
     it.runIf(dialect === "mysql")(
       "on MySQL, tells and shows the owner a key whose row spells their id in another case",
