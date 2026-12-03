@@ -20,7 +20,12 @@ import {
   DEFAULT_ALLOWED_MIME_TYPES,
 } from "../services/upload-validation/mime";
 import { isGeneratedStorageKey } from "../storage/adapters/base-adapter";
-import type { OpenedStoredFile } from "../storage/adapters/local-adapter";
+// The stream every opened local file is handed over through, one for the
+// uploads route and the private store alike.
+import {
+  openedFileStream,
+  type OpenedStoredFile,
+} from "../storage/adapters/local-adapter";
 import { getSvgSecurityHeaders, isSvgMimeType } from "../storage/svg-security";
 
 import { buildErrorResponse } from "./error-response";
@@ -222,39 +227,6 @@ function fileHeaders(
   return headers;
 }
 
-/**
- * The bytes from `start` to `end` inclusive, read from the open descriptor
- * as the client takes them, and the descriptor closed when the last one is
- * sent or the client goes away. Memory holds one chunk at a time, whatever
- * the file's size.
- */
-function bodyStream(
-  file: OpenedStoredFile,
-  start: number,
-  end: number
-): ReadableStream<Uint8Array> {
-  const stream = file.handle.createReadStream({ start, end, autoClose: true });
-  return new ReadableStream<Uint8Array>({
-    start(controller) {
-      stream.on("data", (chunk: Buffer | string) => {
-        const bytes = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
-        controller.enqueue(new Uint8Array(bytes));
-        // Paused until the client asks for more, so a slow reader is not
-        // fed the file faster than it can take it.
-        if ((controller.desiredSize ?? 0) <= 0) stream.pause();
-      });
-      stream.once("end", () => controller.close());
-      stream.once("error", error => controller.error(error));
-    },
-    pull() {
-      stream.resume();
-    },
-    cancel() {
-      stream.destroy();
-    },
-  });
-}
-
 /** The span a range answer sends, the whole file when it names none. */
 function spanOf(
   range: RangeAnswer,
@@ -349,5 +321,5 @@ export async function answerWithStoredFile(
   if (!options.withBody || file.size === 0) {
     return headersOnly(file, status, headers);
   }
-  return new Response(bodyStream(file, start, end), { status, headers });
+  return new Response(openedFileStream(file, start, end), { status, headers });
 }

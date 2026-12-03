@@ -49,7 +49,8 @@ import type { AuthorableFieldConfig, FieldConfig } from "../fields/types";
 import type { TextFieldConfig } from "../fields/types/text";
 
 import {
-  fileSystemFields,
+  fileFieldsFor,
+  filesAdminHidden,
   type CollectionFilesConfig,
 } from "./collection-files";
 import {
@@ -1388,7 +1389,7 @@ export function defineCollection<
   // A collection of files is judged with the fields it gains for them, as the
   // start judges it, so a field of the author's taking one of their names is
   // refused here too.
-  const fileFields = config.files === undefined ? [] : fileSystemFields();
+  const fileFields = fileFieldsFor(config.files);
   const accepted = validateCollectionConfig({
     ...config,
     fields: [...fileFields, ...asDeclaredFields(config.fields)],
@@ -1438,8 +1439,7 @@ export function defineCollection<
         hidden:
           config.internal === true
             ? true
-            : (config.admin?.hidden ??
-              (config.files === undefined ? undefined : true)),
+            : filesAdminHidden(config.files, config.admin?.hidden),
         pagination: {
           defaultLimit: config.admin?.pagination?.defaultLimit ?? 10,
           limits: config.admin?.pagination?.limits ?? [10, 25, 50, 100],
