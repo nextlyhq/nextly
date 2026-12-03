@@ -155,7 +155,7 @@ describe("the Content navigation's removed-from-code mark", () => {
  * listing them all, as a server that sets no groups answers, searched by
  * nothing, every page arrived.
  */
-function panelProps(collections: Array<{ name: string }>) {
+function panelProps(collections: ReadonlyArray<Record<string, unknown>>) {
   const types = {
     collections: collections as never,
     singles: [],
@@ -165,9 +165,10 @@ function panelProps(collections: Array<{ name: string }>) {
     groups: [
       {
         kind: "collections" as const,
+        // The fixture's records carry each collection's slug as its name.
         items: collections.map(c => ({
           kind: "collection" as const,
-          slug: c.name,
+          slug: String(c.name),
         })),
       },
     ],
