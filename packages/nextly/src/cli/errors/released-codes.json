@@ -104,7 +104,7 @@
   "MIGRATION_CREATE_CANCELLED": "A prompt of `nextly migrate:create` was cancelled, so it wrote no migration.",
   "MIGRATION_DRIFT": "The database matches neither the state a migration starts from nor the state it produces.",
   "MIGRATION_HISTORY_FORKED": "Migrations were written without each other, and no migration yet records them together, so the command applied none of them that was not applied already.",
-  "MIGRATION_HISTORY_UNVERIFIABLE": "A hand-written migration changes the schema and no snapshot accounts for it, so the changes not yet in a migration cannot be told from what it makes: `migrate:check` lists none of them, and `migrate:create` writes nothing.",
+  "MIGRATION_HISTORY_UNVERIFIABLE": "A hand-written migration changes the schema and no snapshot accounts for it, so the changes not yet in a migration cannot be listed: `migrate:check` lists none, and `migrate:create` writes nothing.",
   "MIGRATION_IRREVERSIBLE": "A migration to roll back has no `-- DOWN` section.",
   "MIGRATION_LANGUAGE_DIFFERS": "A migration fills or deletes entries by their values in one language, and that language is not recorded as this project's default language, so the command refused it before any of its statements.",
   "MIGRATION_MISSING": "A migration recorded as applied has no file in the migrations folder.",

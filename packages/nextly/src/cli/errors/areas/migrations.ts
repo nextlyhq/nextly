@@ -1457,7 +1457,7 @@ export const MIGRATION_CODES = defineCodes({
   },
   MIGRATION_HISTORY_UNVERIFIABLE: {
     cause:
-      "A hand-written migration changes the schema and no snapshot accounts for it, so the changes not yet in a migration cannot be told from what it makes: `migrate:check` lists none of them, and `migrate:create` writes nothing.",
+      "A hand-written migration changes the schema and no snapshot accounts for it, so the changes not yet in a migration cannot be listed: `migrate:check` lists none, and `migrate:create` writes nothing.",
   },
   SCHEMA_DRIFT: {
     cause:
