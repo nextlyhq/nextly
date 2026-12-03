@@ -128,13 +128,17 @@ async function removeIfHeldBy(
  * is held, no other command removes the lock, and none can make a new one
  * while it stands, so the lock looked at here is the lock removed. One that
  * cannot take the guard leaves the lock alone and tries again; a guard left
- * by a stopped process is cleared the same way as any abandoned lock.
+ * by a stopped process is cleared the same way as any abandoned lock. That
+ * clearing is itself a read and then a removal, so three commands meeting a
+ * guard whose holder died inside it could still interleave: accepted, as it
+ * needs a process to die in the few milliseconds the guard is held.
+ * Whether the lock was removed, so the caller tries for it again at once.
  */
 async function takeOverAbandoned(
   path: string,
   staleMs: number,
   remove: (path: string) => Promise<void>
-): Promise<void> {
+): Promise<boolean> {
   const guard = `${path}.takeover`;
   const own = `${process.pid} ${randomUUID()}`;
   if (!(await tryTake(guard, own))) {
@@ -145,13 +149,15 @@ async function takeOverAbandoned(
     ) {
       await removeIfHeldBy(guard, guardHolder, remove);
     }
-    return;
+    return false;
   }
   try {
     const holder = await holderOf(path);
     if (holder !== null && (await isAbandoned(path, holder, staleMs))) {
       await remove(path);
+      return true;
     }
+    return false;
   } finally {
     await removeIfHeldBy(guard, own, remove);
   }
@@ -206,19 +212,24 @@ async function withLock<T>(
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   const deadline = Date.now() + (options.waitMs ?? DEFAULT_WAIT_MS);
   const own = `${process.pid} ${randomUUID()}`;
+  const staleMs = options.staleMs ?? DEFAULT_STALE_MS;
   while (!(await tryTake(path, own))) {
     const holder = await holderOf(path);
+    // A lock gone since the try is tried again at once.
     if (holder === null) continue;
-    const staleMs = options.staleMs ?? DEFAULT_STALE_MS;
-    if (await isAbandoned(path, holder, staleMs)) {
-      await takeOverAbandoned(path, staleMs, remove);
+    if (
+      (await isAbandoned(path, holder, staleMs)) &&
+      (await takeOverAbandoned(path, staleMs, remove))
+    ) {
       continue;
     }
+    // Every other turn waits, and ends at the deadline: a takeover can be
+    // held up by another command's guard, whose holder may be stopped.
     if (Date.now() > deadline) {
       throw NextlyError.internal({
         logContext: {
           reason: refusal.reason,
-          remedy: `${refusal.busy} If none is running, remove ${path}.`,
+          remedy: `${refusal.busy} If none is running, remove ${path}, and ${path}.takeover if it is there.`,
         },
       });
     }

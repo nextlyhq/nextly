@@ -11,6 +11,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CliSignInDetails } from "@admin/services/cliSignInApi";
 
 const calls: string[] = [];
+/** What an approval answers; by default at once. */
+let approval: () => Promise<void>;
 /** What a lookup of a request or code answers; by default the same sign-in. */
 let details: (key: string) => Promise<CliSignInDetails>;
 
@@ -19,9 +21,10 @@ vi.mock("@admin/services/cliSignInApi", () => ({
     calls.push(`describe ${id}`);
     return details(id);
   },
-  approveBrowserSignIn: (id: string) => {
+  approveBrowserSignIn: async (id: string) => {
     calls.push(`approve ${id}`);
-    return Promise.resolve("http://127.0.0.1:49152/callback?code=c&state=s");
+    await approval();
+    return "http://127.0.0.1:49152/callback?code=c&state=s";
   },
   denyBrowserSignIn: (id: string) => {
     calls.push(`deny ${id}`);
@@ -33,9 +36,9 @@ vi.mock("@admin/services/cliSignInApi", () => ({
     calls.push(`find ${code}`);
     return details(code);
   },
-  approvePhoneSignIn: (code: string) => {
+  approvePhoneSignIn: async (code: string) => {
     calls.push(`approve-code ${code}`);
-    return Promise.resolve();
+    await approval();
   },
   denyPhoneSignIn: (code: string) => {
     calls.push(`deny-code ${code}`);
@@ -60,6 +63,7 @@ let assigned: string[];
 
 beforeEach(() => {
   details = () => Promise.resolve(asking);
+  approval = () => Promise.resolve();
   assigned = [];
   vi.spyOn(window, "location", "get").mockReturnValue({
     ...window.location,
@@ -253,5 +257,42 @@ describe("a decision is about the sign-in the page shows", () => {
     fireEvent.click(screen.getByRole("button", { name: "Approve" }));
     await screen.findByText(/command line signed in/i);
     expect(calls).toContain("approve-code LMNP-QRST");
+  });
+});
+
+describe("an approval that answers after the page has moved on", () => {
+  it("never shows the code page's earlier sign-in as approved over the one it now shows", async () => {
+    const answer = later();
+    approval = () => answer.promise.then(() => undefined);
+    details = code =>
+      Promise.resolve(
+        on(code === "BCDF-GHJK" ? "first-laptop" : "second-laptop")
+      );
+    const { rerender } = render(
+      <CliSignInCodePage searchParams={{ code: "BCDF-GHJK" }} />
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    rerender(<CliSignInCodePage searchParams={{ code: "LMNP-QRST" }} />);
+    expect(await screen.findByText("second-laptop")).toBeTruthy();
+    answer.settle(on("first-laptop"));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(screen.queryByText(/command line signed in/i)).toBeNull();
+    expect(screen.getByText("second-laptop")).toBeTruthy();
+  });
+
+  it("never takes the browser page's newer request off the screen", async () => {
+    const answer = later();
+    approval = () => answer.promise.then(() => undefined);
+    details = id =>
+      Promise.resolve(on(id === "ncr_1" ? "first-laptop" : "second-laptop"));
+    const { rerender } = render(
+      <CliSignInPage searchParams={{ request: "ncr_1" }} />
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    rerender(<CliSignInPage searchParams={{ request: "ncr_2" }} />);
+    expect(await screen.findByText("second-laptop")).toBeTruthy();
+    answer.settle(on("first-laptop"));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(screen.getByText("second-laptop")).toBeTruthy();
   });
 });

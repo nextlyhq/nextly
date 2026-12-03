@@ -175,6 +175,21 @@ describe("renewing a sign-in", () => {
     expect(most).toBe(1);
   });
 
+  it("gives up at its deadline, waiting between tries, while a stopped command holds the takeover guard", async () => {
+    // The lock is abandoned, but another command took the guard to take it
+    // over and was stopped there (Ctrl-Z): its process still runs, so the
+    // guard is not abandoned. Waiting must still end, with its remedy.
+    const path = plantLock(lockOf(stoppedPid()), 0);
+    writeFileSync(`${path}.takeover`, lockOf(process.pid));
+    const started = Date.now();
+    await expect(
+      withRenewalLock(folder, site, async () => "never", { waitMs: 200 })
+    ).rejects.toMatchObject({
+      logContext: { reason: "sign-in-renewal-lock-busy" },
+    });
+    expect(Date.now() - started).toBeLessThan(3_000);
+  }, 10_000);
+
   it("never takes over a lock its holder is still running under, however old", async () => {
     // This test's own process stands for another command still renewing:
     // the lock's token is not the one this call would write.

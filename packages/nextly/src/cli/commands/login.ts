@@ -320,6 +320,17 @@ export async function runLogin(
     // revoke it now with the access token just issued, then end with why
     // it could not be kept.
     await signOutKeptNowhere(stored, deps).catch(() => undefined);
+    // Nor is the revoked sign-in left where a write got far enough to put it.
+    if (await stillHeld(store, stored)) {
+      await store.remove(stored.issuer).catch(() => false);
+    }
+    // A write can fail after replacing the earlier sign-in (the keychain
+    // took it, and the fallback file after it failed): with no copy of the
+    // earlier one kept any more, it is signed out on the site too. One the
+    // store still holds is left as it was.
+    if (earlier !== null && !(await stillHeld(store, earlier))) {
+      await signOutEarlier(earlier, deps).catch(() => undefined);
+    }
     throw error;
   }
   if (earlier !== null) await signOutEarlier(earlier, deps);
@@ -361,6 +372,15 @@ async function signOutEarlier(
     `Your earlier sign-in to ${earlier.site} could not be revoked: ${because}. ` +
       "It ends on its own 90 days after it was made, or after 30 days unused."
   );
+}
+
+/** Whether `store` still holds `signIn`; one it cannot read holds nothing. */
+async function stillHeld(
+  store: Pick<SignInStore, "read">,
+  signIn: StoredSignIn
+): Promise<boolean> {
+  const held = await store.read(signIn.issuer).catch(() => null);
+  return held?.credentialId === signIn.credentialId;
 }
 
 /** Sign out, on the site, a sign-in made just now that could not be kept. */

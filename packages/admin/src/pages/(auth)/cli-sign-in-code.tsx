@@ -138,12 +138,18 @@ export default function CliSignInCodePage({
 
   async function decide(choice: "approve" | "deny"): Promise<void> {
     if (shownCode === null) return;
+    // The answer is shown only while the page is still on this code: once a
+    // later lookup has begun, it owns the page, and the decision, sent for
+    // the code that was on screen, is not drawn over it.
+    const lookup = latest.current;
     setBusy(choice);
     try {
       if (choice === "approve") await approvePhoneSignIn(shownCode);
       else await denyPhoneSignIn(shownCode);
+      if (lookup !== latest.current) return;
       setState({ kind: choice === "approve" ? "approved" : "denied" });
     } catch (error: unknown) {
+      if (lookup !== latest.current) return;
       setState({ kind: "refused", message: apiErrorMessage(error, NOT_FOUND) });
     } finally {
       setBusy(null);

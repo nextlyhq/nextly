@@ -535,6 +535,62 @@ describe("nextly login", () => {
     expect(printedSecrets()).toEqual([]);
   });
 
+  it("revokes the earlier sign-in too when keeping the new one replaced it and then failed", async () => {
+    // A keychain that takes the new sign-in, over the earlier one, and then
+    // fails on what follows (a damaged fallback file left beside it): no
+    // copy of the earlier sign-in is kept any more, so it is signed out on
+    // the site with the new one.
+    await runLogin(site, {}, deps());
+    const first = await store.read(site);
+    if (!first) throw new Error("not signed in");
+    const halfDone: SignInStore = {
+      ...store,
+      write: async signIn => {
+        await store.write(signIn);
+        throw new Error("the fallback file is damaged");
+      },
+    };
+    expect(
+      await failure(
+        runLogin(
+          site,
+          {},
+          deps({ openStore: async () => ({ store: halfDone, warning: null }) })
+        )
+      )
+    ).toBe("UNEXPECTED_ERROR");
+    expect(
+      await credentials.verify(first.accessToken, "command")
+    ).toMatchObject({ ok: false });
+    expect(await credentials.listFor(person)).toEqual([]);
+    // Nor is the revoked new sign-in left where the write put it.
+    expect(await store.read(site)).toBeNull();
+    expect(printedSecrets()).toEqual([]);
+  });
+
+  it("leaves the earlier sign-in standing when the new one could not be written at all", async () => {
+    await runLogin(site, {}, deps());
+    const first = await store.read(site);
+    if (!first) throw new Error("not signed in");
+    const refusing: SignInStore = {
+      ...store,
+      write: async () => {
+        throw new Error("the keychain refused the write");
+      },
+    };
+    await failure(
+      runLogin(
+        site,
+        {},
+        deps({ openStore: async () => ({ store: refusing, warning: null }) })
+      )
+    );
+    expect(await store.read(site)).toEqual(first);
+    expect(
+      await credentials.verify(first.accessToken, "command")
+    ).toMatchObject({ ok: true });
+  });
+
   it("opens where it keeps sign-ins before starting one, so a refusal there leaves nothing live on the site", async () => {
     writeFileSync(store.location, "{damaged", { mode: 0o600 });
     expect(await failure(runLogin(site, {}, deps()))).toBe(

@@ -70,6 +70,19 @@ export default function CliSignInPage({
     };
   }, [requestId]);
 
+  /**
+   * Record a decision's answer for `decided`, only while the page still holds
+   * that request: one the address has moved on from since is not drawn over
+   * the request now shown.
+   */
+  function settle(decided: string, next: CliSignInPageState): void {
+    setShown(current =>
+      current?.requestId === decided
+        ? { requestId: decided, state: next }
+        : current
+    );
+  }
+
   /** Send the choice, then the browser on to the command line with it. */
   async function decide(choice: "approve" | "deny"): Promise<void> {
     // The request whose details are on screen, never one the address has
@@ -82,15 +95,12 @@ export default function CliSignInPage({
         choice === "approve"
           ? await approveBrowserSignIn(decided)
           : await denyBrowserSignIn(decided);
-      setShown({
-        requestId: decided,
-        state: { kind: choice === "approve" ? "approved" : "denied" },
-      });
+      settle(decided, { kind: choice === "approve" ? "approved" : "denied" });
       if (redirect) window.location.assign(redirect);
     } catch (error: unknown) {
-      setShown({
-        requestId: decided,
-        state: { kind: "refused", message: apiErrorMessage(error, ENDED) },
+      settle(decided, {
+        kind: "refused",
+        message: apiErrorMessage(error, ENDED),
       });
     } finally {
       setBusy(null);
