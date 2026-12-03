@@ -10,7 +10,7 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -312,6 +312,46 @@ describe("the preview's choice extras", () => {
     expect(screen.getByRole("radio", { name: "Something else" })).toBeChecked();
     await user.click(submit());
     expect(screen.getByText("Thanks, we'll be in touch.")).toBeVisible();
+  });
+
+  const EXTRAS = {
+    type: "select",
+    name: "extras",
+    label: "Extras",
+    allowMultiple: true,
+    options: [
+      { label: "Milk", value: "milk" },
+      { label: "Sugar", value: "sugar" },
+    ],
+    otherChoice: {},
+    choiceLayout: "inline",
+  } as AnyFormField;
+
+  it("draws a set of checkboxes with its layout and Other, as the page does", async () => {
+    const { user } = view([EXTRAS]);
+    const group = screen.getByRole("group", { name: "Extras" });
+    expect(group.className).toContain("flex-wrap");
+    await user.click(screen.getByRole("checkbox", { name: "Milk" }));
+    await user.type(screen.getByRole("textbox", { name: "Other" }), "Honey");
+    // Typing ticks Other, beside the picks.
+    expect(screen.getByRole("checkbox", { name: "Other" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Milk" })).toBeChecked();
+    await user.click(submit());
+    expect(screen.getByText("Thanks, we'll be in touch.")).toBeVisible();
+  });
+
+  it("draws a choice's icon from the admin's own icon set", async () => {
+    view([
+      {
+        type: "radio",
+        name: "mood",
+        label: "Mood",
+        choicePictures: "icons",
+        options: [{ label: "Love", value: "love", icon: "lucide:heart" }],
+      } as AnyFormField,
+    ]);
+    const choice = screen.getByRole("radio", { name: "Love" }).parentElement;
+    await waitFor(() => expect(choice?.querySelector("svg")).not.toBeNull());
   });
 
   it("asks for the Other answer where Other is picked and nothing typed", async () => {

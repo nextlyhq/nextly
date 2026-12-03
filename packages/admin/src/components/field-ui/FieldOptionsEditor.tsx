@@ -384,19 +384,33 @@ function OptionImage({
   onChange: (id: string, picture: OptionPictureValue) => void;
 }): JSX.Element {
   const [picking, setPicking] = useState(false);
+  // Why the last pick wasn't kept: the library's type filter can be switched
+  // to videos or documents, and a choice draws its picture as an image.
+  const [refused, setRefused] = useState(false);
   const item = useMediaItem(option.image);
   const picker = (
-    <MediaPickerDialog
-      mode="single"
-      open={picking}
-      onOpenChange={setPicking}
-      accept="image/*"
-      onSelect={media => {
-        const picked = media[0];
-        if (picked !== undefined) onChange(option.id, { image: picked.id });
-        setPicking(false);
-      }}
-    />
+    <>
+      <MediaPickerDialog
+        mode="single"
+        open={picking}
+        onOpenChange={setPicking}
+        accept="image/*"
+        onSelect={media => {
+          const picked = media[0];
+          const image = picked?.mimeType?.startsWith("image/") === true;
+          setRefused(picked !== undefined && !image);
+          if (picked !== undefined && image) {
+            onChange(option.id, { image: picked.id });
+          }
+          setPicking(false);
+        }}
+      />
+      {refused ? (
+        <p role="alert" className="text-xs text-destructive">
+          Choose an image file.
+        </p>
+      ) : null}
+    </>
   );
   if (option.image === undefined) {
     return (

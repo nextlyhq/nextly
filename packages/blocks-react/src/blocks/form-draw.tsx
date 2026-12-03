@@ -508,6 +508,21 @@ function drawChoices(
 }
 
 /**
+ * Whether the browser itself asks for a pick: a required radio group's, but
+ * not one offering Other, whose box may hold the answer with nothing picked,
+ * which the browser would refuse before it is sent. Its provider checks the
+ * requirement then, and the label says "(required)" either way.
+ */
+function nativelyRequired(
+  field: FormFieldDrawing,
+  type: "radio" | "checkbox"
+): boolean {
+  return (
+    type === "radio" && field.required === true && field.other === undefined
+  );
+}
+
+/**
  * One choice: its control and its words, with its description under them
  * and, as a card, its picture above them. `args.id` is the choice's own.
  */
@@ -537,7 +552,7 @@ function drawChoice(
       // One required radio makes the group required, which the browser
       // checks. A group of checkboxes cannot say "at least one" without
       // script, so its provider checks that on the server.
-      required={type === "radio" && field.required === true}
+      required={nativelyRequired(field, type)}
     />
   );
   const words =
@@ -652,7 +667,7 @@ function drawOther(
           {...(defaultsOf(field).includes(other.value)
             ? { defaultChecked: true }
             : {})}
-          required={type === "radio" && field.required === true}
+          required={nativelyRequired(field, type)}
         />
         <span id={wordsId}>{other.label}</span>
       </label>

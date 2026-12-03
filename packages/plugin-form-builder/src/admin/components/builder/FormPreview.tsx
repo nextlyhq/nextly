@@ -13,10 +13,16 @@
  * @module admin/components/builder/FormPreview
  */
 
-import { adminMediaSrc, useMediaItem } from "@nextlyhq/plugin-sdk/admin";
+import {
+  adminMediaSrc,
+  loadLucideIcons,
+  useMediaItem,
+} from "@nextlyhq/plugin-sdk/admin";
 import {
   Button,
   Checkbox,
+  IconGlyph,
+  type IconSourceIcon,
   Input,
   Label,
   RadioGroup,
@@ -30,7 +36,13 @@ import {
   Textarea,
 } from "@nextlyhq/ui";
 import { Eye, Monitor, Paperclip, RotateCcw, Smartphone } from "lucide-react";
-import { type CSSProperties, type JSX, useMemo, useState } from "react";
+import {
+  type CSSProperties,
+  type JSX,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 
 import type {
   AnyFormField,
@@ -90,6 +102,17 @@ function PreviewFieldInput({
         />
       );
     case "select": {
+      // Taking several, it is a set of checkboxes on the page.
+      if (field.allowMultiple === true) {
+        return (
+          <PreviewCheckboxes
+            field={field}
+            id={id}
+            value={value}
+            onChange={onChange}
+          />
+        );
+      }
       const options = "options" in field ? (field.options ?? []) : [];
       return (
         <Select
@@ -203,7 +226,6 @@ function PreviewRadio({
   const picked = options.some(option => option.value === answer);
   const otherPicked = other !== undefined && answer !== "" && !picked;
   const typed = otherPicked && answer !== OTHER_VALUE ? answer : "";
-  const images = field.choicePictures === "images";
   return (
     <RadioGroup
       value={otherPicked ? OTHER_VALUE : answer}
@@ -215,9 +237,7 @@ function PreviewRadio({
       {options.map(option => (
         <div key={option.value} className="flex items-center gap-2">
           <RadioGroupItem value={option.value} id={`${id}-${option.value}`} />
-          {images && option.image !== undefined ? (
-            <PreviewChoiceImage mediaId={option.image} />
-          ) : null}
+          <PreviewChoicePicture field={field} option={option} />
           <Label htmlFor={`${id}-${option.value}`} className="font-normal">
             {option.label}
           </Label>
@@ -249,6 +269,143 @@ function PreviewRadio({
       )}
     </RadioGroup>
   );
+}
+
+/**
+ * A set of checkboxes as the page draws it: laid out as the form says, each
+ * choice with its picture, and an "Other" choice last with its box. What is
+ * typed in the box is one of the answers, and typing ticks Other; Other ticked
+ * with nothing typed sends the tick the submission's own checks refuse.
+ */
+function PreviewCheckboxes({
+  field,
+  id,
+  value,
+  onChange,
+}: {
+  field: Extract<FormField, { type: "select" }>;
+  id: string;
+  value: unknown;
+  onChange: (value: unknown) => void;
+}): JSX.Element {
+  const options = field.options ?? [];
+  const other = otherChoiceOf(field);
+  const answers = Array.isArray(value)
+    ? value.filter((each): each is string => typeof each === "string")
+    : [];
+  const isChoice = (each: string) =>
+    options.some(option => option.value === each);
+  const picks = answers.filter(isChoice);
+  const otherAnswer =
+    other === undefined ? undefined : answers.find(each => !isChoice(each));
+  const typed =
+    otherAnswer === undefined || otherAnswer === OTHER_VALUE ? "" : otherAnswer;
+  const withOther = (next: string[], answer: string | undefined) =>
+    onChange(answer === undefined ? next : [...next, answer]);
+  return (
+    <div
+      role="group"
+      aria-labelledby={`${id}-label`}
+      className={PREVIEW_CHOICE_LAYOUT[field.choiceLayout ?? "list"]}
+    >
+      {options.map(option => (
+        <div key={option.value} className="flex items-center gap-2">
+          <Checkbox
+            id={`${id}-${option.value}`}
+            checked={picks.includes(option.value)}
+            onCheckedChange={checked =>
+              withOther(
+                checked === true
+                  ? [...picks, option.value]
+                  : picks.filter(each => each !== option.value),
+                otherAnswer
+              )
+            }
+          />
+          <PreviewChoicePicture field={field} option={option} />
+          <Label htmlFor={`${id}-${option.value}`} className="font-normal">
+            {option.label}
+          </Label>
+        </div>
+      ))}
+      {other === undefined ? null : (
+        <div className="flex flex-col gap-1.5">
+          <div className="flex items-center gap-2">
+            <Checkbox
+              id={`${id}-other`}
+              checked={otherAnswer !== undefined}
+              onCheckedChange={checked =>
+                withOther(
+                  picks,
+                  checked === true ? typed || OTHER_VALUE : undefined
+                )
+              }
+            />
+            <Label
+              id={`${id}-other-label`}
+              htmlFor={`${id}-other`}
+              className="font-normal"
+            >
+              {other.label}
+            </Label>
+          </div>
+          <Input
+            aria-labelledby={`${id}-other-label`}
+            value={typed}
+            placeholder={other.placeholder}
+            onChange={event =>
+              withOther(
+                picks,
+                event.target.value === "" ? OTHER_VALUE : event.target.value
+              )
+            }
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** A choice's picture in the preview, of the kind its field draws, if any. */
+function PreviewChoicePicture({
+  field,
+  option,
+}: {
+  field: { choicePictures?: "images" | "icons" };
+  option: { image?: string; icon?: string };
+}): JSX.Element | null {
+  if (field.choicePictures === "images" && option.image !== undefined) {
+    return <PreviewChoiceImage mediaId={option.image} />;
+  }
+  if (field.choicePictures === "icons" && option.icon !== undefined) {
+    return <PreviewChoiceIcon iconId={option.icon} />;
+  }
+  return null;
+}
+
+/**
+ * A choice's icon, read from the admin's own icon set (the one its icon
+ * fields load, so no second set ships) and drawn as ui draws one. Nothing
+ * while it loads, or where the set doesn't draw it.
+ */
+function PreviewChoiceIcon({ iconId }: { iconId: string }): JSX.Element | null {
+  const [icon, setIcon] = useState<IconSourceIcon | null>(null);
+  useEffect(() => {
+    let live = true;
+    loadLucideIcons()
+      .then(source => source.resolve(iconId))
+      .then(found => {
+        if (live) setIcon(found);
+      })
+      .catch(() => {
+        if (live) setIcon(null);
+      });
+    return () => {
+      live = false;
+    };
+  }, [iconId]);
+  if (icon === null) return null;
+  return <IconGlyph icon={icon} className="h-5 w-5 shrink-0" />;
 }
 
 /** A choice's image, small, beside its words, read as the library reads it. */
@@ -478,7 +635,7 @@ function PreviewFieldRow({
 }): JSX.Element {
   if (!isKnownFormField(field)) return <PluginFieldPreview field={field} />;
   const label = (
-    <Label htmlFor={`preview-${field.name}`}>
+    <Label id={`preview-${field.name}-label`} htmlFor={`preview-${field.name}`}>
       {field.label || field.name}
       {field.required && <span className="ml-1 text-destructive">*</span>}
     </Label>

@@ -269,8 +269,13 @@ describe("an Other choice", () => {
     ]);
     const tick = choiceOf(out, "colour", "__other");
     expect(tick).toContain("Something else");
-    // Required with the rest of the group, so the browser asks for one pick.
-    expect(tick).toContain("required");
+    // Words typed in the box with nothing picked are an answer, which the
+    // browser's own "pick one" would refuse before it is sent: a group
+    // offering Other leaves "required" to the provider, and its label still
+    // says it.
+    expect(tick).not.toContain("required");
+    expect(choiceOf(out, "colour", "red")).not.toContain("required");
+    expect(out).toContain("(required)");
     // After the field's own choices.
     expect(out.indexOf('value="__other"')).toBeGreaterThan(
       out.indexOf('value="blue"')

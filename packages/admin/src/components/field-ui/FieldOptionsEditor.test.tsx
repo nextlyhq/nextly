@@ -13,6 +13,8 @@ import {
 // The library's picker, stood in by one that picks "m1" at a press, and the
 // item read, answered at once: what the editor does with a pick is what these
 // cover, not the library.
+/** The type of the file the stand-in picker hands back, per test. */
+const picked = vi.hoisted(() => ({ mimeType: "image/png" }));
 vi.mock("@admin/components/features/media-library/MediaPickerDialog", () => ({
   MediaPickerDialog: ({
     open,
@@ -20,14 +22,14 @@ vi.mock("@admin/components/features/media-library/MediaPickerDialog", () => ({
     accept,
   }: {
     open: boolean;
-    onSelect: (media: { id: string }[]) => void;
+    onSelect: (media: { id: string; mimeType: string }[]) => void;
     accept?: string;
   }) =>
     open ? (
       <button
         type="button"
         data-accept={accept}
-        onClick={() => onSelect([{ id: "m1" }])}
+        onClick={() => onSelect([{ id: "m1", mimeType: picked.mimeType }])}
       >
         Pick m1
       </button>
@@ -536,6 +538,26 @@ describe("FieldOptionsEditor's option pictures (opt-in)", () => {
     fireEvent.click(pick);
     const next = onOptionsChange.mock.lastCall?.[0] as FieldOption[];
     expect(next[0]).toMatchObject({ label: "Red", value: "red", image: "m1" });
+  });
+
+  it("keeps a file that isn't an image off the choice, and says so", () => {
+    picked.mimeType = "video/mp4";
+    try {
+      const onOptionsChange = vi.fn();
+      render(
+        <FieldOptionsEditor
+          options={optionsOf(["Red", "red"])}
+          onOptionsChange={onOptionsChange}
+          pictures="images"
+        />
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Add image to Red" }));
+      fireEvent.click(screen.getByRole("button", { name: "Pick m1" }));
+      expect(onOptionsChange).not.toHaveBeenCalled();
+      expect(screen.getByText("Choose an image file.")).toBeInTheDocument();
+    } finally {
+      picked.mimeType = "image/png";
+    }
   });
 
   it("shows a choice's image, and changes or removes it", () => {

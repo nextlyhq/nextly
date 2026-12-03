@@ -215,7 +215,9 @@ choices (all experimental):
   "Other" unless worded otherwise, with a text box beside it, "Please say" unless worded
   otherwise. What the visitor types is saved as the field's answer, as they typed it (beside
   the other picks of a set of checkboxes), up to 200 characters. Other picked with nothing
-  typed is refused with "Please say what your other answer is."
+  typed is refused with "Please say what your other answer is." A required field with Other
+  is checked when it is sent rather than by the browser, since words typed with nothing
+  picked are an answer.
 - **Layout**: `choiceLayout` sets how the choices sit: `"list"` (one under another, the
   default), `"2-columns"`, `"3-columns"`, or `"inline"` (side by side, wrapping). Columns
   become one on a form narrower than 640 px.

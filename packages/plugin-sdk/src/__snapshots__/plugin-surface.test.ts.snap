@@ -354,6 +354,7 @@ exports[`plugin-sdk public export surface > \`./admin\` surface is unchanged 1`]
   "humanizeFieldName (value)",
   "isApiError (value)",
   "loadInlineRichTextEditor (value)",
+  "loadLucideIcons (value)",
   "loadRichTextEditorKit (value)",
   "navigateTo (value)",
   "onSchemaChange (value)",

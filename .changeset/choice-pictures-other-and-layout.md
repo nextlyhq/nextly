@@ -36,4 +36,6 @@ Choice fields in Forms can now show a picture with each choice, offer an "Other"
 - **"Other" choice**: "+ Add “Other” choice" adds a last choice with a text box beside it, always shown, so it works without JavaScript. What the visitor types is saved as the answer (beside a set's other picks), up to 200 characters, and Other picked with nothing typed is refused with "Please say what your other answer is."
 - **Layout**: List, 2 columns, 3 columns or Inline. Columns become one on a form narrower than 640 px, and an inline row wraps with each choice kept whole.
 
-Forms saved before these settings draw exactly as before. For plugin and provider authors: the options editor takes an opt-in `pictures` prop, options may carry `image` and `icon`, and a described form field may carry `layout` and `other` (all experimental).
+A group offering Other leaves "required" to the server rather than the browser, since words typed in the box with nothing picked are an answer; its label still says it is required. The Form Builder preview draws all three, for a set of checkboxes too, its icons from the admin's own icon set.
+
+Forms saved before these settings draw exactly as before. For plugin and provider authors: the options editor takes an opt-in `pictures` prop, options may carry `image` and `icon`, and a described form field may carry `layout` and `other` (all experimental). `@nextlyhq/plugin-sdk/admin` has a new experimental export, `loadLucideIcons`: the icon set the admin's icon fields load, for drawing an icon by id with ui's `IconGlyph` from the same chunk.
