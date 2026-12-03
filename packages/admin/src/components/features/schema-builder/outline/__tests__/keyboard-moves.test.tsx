@@ -169,6 +169,12 @@ describe("moving a field by key", () => {
     );
   });
 
+  it("names the keys that open its actions once, though the row moves too", () => {
+    setup(TODAY);
+    const description = described(row("body"));
+    expect(description.match(/Shift\+F10/g)).toHaveLength(1);
+  });
+
   it("names the key that adds below it and the keys that open its actions", () => {
     setup(TODAY);
     const description = described(row("body"));

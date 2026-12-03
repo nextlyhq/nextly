@@ -455,10 +455,12 @@ function OutlineMoves({
   return (
     <>
       {refusedHere && <p className="text-sm text-destructive">{refusedHere}</p>}
+      {/* The keys that open a row's actions are named once, by every row's
+          own description (`OutlineTree`), so not here. */}
       <p id={keysId} hidden>
         Alt+Up and Alt+Down move the field; Alt+Left moves it out of its
-        container, Alt+Right into the container above it. Shift+F10 opens its
-        actions, Move to… among them.
+        container, Alt+Right into the container above it; its actions offer Move
+        to….
       </p>
       {state.moveToFor !== null && (
         <MoveToDialog

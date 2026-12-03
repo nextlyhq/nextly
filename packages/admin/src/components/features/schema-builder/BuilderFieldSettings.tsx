@@ -405,13 +405,22 @@ export function BuilderFieldSettings({
   // The drawer as drawn, docked or as a sheet, for placing focus within it.
   const drawer = useRef<HTMLElement | null>(null);
   // A field just added opens with focus in its Label, so a keyboard user
-  // names it and goes on. Docked, there is no dialog to place it, so here; a
-  // sheet places it as it opens (`onOpenAutoFocus` below).
+  // names it and goes on. Once: a later change of placement (the window
+  // resized across the docking width) must not pull focus back to Label.
+  // Docked, there is no dialog to place it, so here; a sheet places it as it
+  // opens (`onOpenAutoFocus` below).
+  const labelFocusPending = useRef(focusOnOpen === "label");
+  const focusLabelOnce = (): boolean => {
+    if (!labelFocusPending.current) return false;
+    const label = drawer.current?.querySelector<HTMLElement>("#field-label");
+    if (!label) return false;
+    labelFocusPending.current = false;
+    label.focus();
+    return true;
+  };
   useEffect(() => {
-    if (focusOnOpen === "label" && opensAs === "docked") {
-      drawer.current?.querySelector<HTMLElement>("#field-label")?.focus();
-    }
-  }, [focusOnOpen, opensAs]);
+    if (opensAs === "docked") focusLabelOnce();
+  });
   const placement = findFieldPlacement(fields, fieldId) ?? fallbackPlacement;
   if (!placement) return null;
 
@@ -535,13 +544,7 @@ export function BuilderFieldSettings({
             }}
             // A field just added opens with focus in its Label.
             onOpenAutoFocus={event => {
-              if (focusOnOpen !== "label") return;
-              const label =
-                drawer.current?.querySelector<HTMLElement>("#field-label");
-              if (label) {
-                event.preventDefault();
-                label.focus();
-              }
+              if (focusLabelOnce()) event.preventDefault();
             }}
             // Closed by ✕, Escape, Back or Close, focus returns to the
             // field's row, where it is still drawn.

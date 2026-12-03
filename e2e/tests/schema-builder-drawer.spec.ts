@@ -15,6 +15,7 @@ import { gotoAdmin } from "./support/admin";
 import { LOCK } from "./support/locks";
 import {
   createRuntimeCollection,
+  removeMigrationsOf,
   removeRuntimeCollection,
 } from "./support/runtime-collection";
 import { test } from "./support/test";
@@ -52,6 +53,8 @@ test.beforeAll(async ({ request }) => {
 
 test.afterAll(async ({ request }) => {
   await removeRuntimeCollection(request, slug);
+  // The migrations its apply wrote go when the run ends.
+  await removeMigrationsOf(slug);
 });
 
 /** The docked drawer, and the drawer drawn over the list or as a sheet. */

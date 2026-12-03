@@ -16,6 +16,7 @@ import { expectNoAxeViolations } from "./support/axe";
 import { LOCK } from "./support/locks";
 import {
   createRuntimeCollection,
+  removeMigrationsOf,
   removeRuntimeCollection,
 } from "./support/runtime-collection";
 import { test } from "./support/test";
@@ -41,6 +42,8 @@ test.beforeAll(async ({ request }) => {
 
 test.afterAll(async ({ request }) => {
   await removeRuntimeCollection(request, slug);
+  // The migrations its apply wrote go when the run ends.
+  await removeMigrationsOf(slug);
 });
 
 async function openBuilder(page: Page, theme: Theme = "light") {

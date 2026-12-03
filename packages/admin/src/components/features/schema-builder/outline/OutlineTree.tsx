@@ -17,6 +17,7 @@ import type { BuilderFieldError } from "@admin/lib/builder/field-validators";
 import type { FieldInsertPosition } from "@admin/lib/builder/insert-field";
 import {
   isFieldGroupOwnRow,
+  type OutlineNode,
   type VisibleRow,
 } from "@admin/lib/builder/outline/outline-model";
 import { isPendingDelete } from "@admin/lib/builder/outline/pending-rows";
@@ -123,8 +124,7 @@ export function OutlineTree({
                     isFieldGroupOwnRow(node))
                 }
                 movesDescribedBy={movesDescribedBy}
-                addDescribedBy={offersAddBeside(node) ? addKeysId : undefined}
-                menuDescribedBy={menuKeysId}
+                {...rowKeysDescribedBy(node, addKeysId, menuKeysId)}
                 onSelect={actions.select}
                 onToggle={onToggle}
                 registerRow={registerRow}
@@ -144,4 +144,20 @@ export function OutlineTree({
       </SortableContext>
     </>
   );
+}
+
+/**
+ * What a row's description names besides its move keys: "/", where it adds a
+ * field below (`offersAddBeside`), and the keys that open its actions, where
+ * it has a menu (a row marked for delete has none until it is back).
+ */
+function rowKeysDescribedBy(
+  node: OutlineNode,
+  addKeysId: string,
+  menuKeysId: string
+): { addDescribedBy?: string; menuDescribedBy?: string } {
+  return {
+    addDescribedBy: offersAddBeside(node) ? addKeysId : undefined,
+    menuDescribedBy: isPendingDelete(node) ? undefined : menuKeysId,
+  };
 }
