@@ -216,16 +216,53 @@ async function readCounted(
  * `public/uploads-private` begins with `public/uploads`. Every check that a
  * path stays inside the storage folder goes through this one test.
  *
+ * Exported so the private store kept beside the uploads folder asks the same
+ * question of its own folder, rather than a second spelling of it.
+ *
  * @param base - An absolute, resolved folder
  * @param candidate - An absolute, resolved path
  */
-function isWithin(base: string, candidate: string): boolean {
+export function isWithin(base: string, candidate: string): boolean {
   const relative = path.relative(base, candidate);
   return (
     relative !== ".." &&
     !relative.startsWith(`..${path.sep}`) &&
     !path.isAbsolute(relative)
   );
+}
+
+/**
+ * The bytes of an opened file from `start` to `end` inclusive, read from its
+ * open descriptor as the client takes them, and the descriptor closed when
+ * the last one is sent or the client goes away. Memory holds one chunk at a
+ * time, whatever the file's size. Kept here, beside {@link OpenedStoredFile},
+ * so the uploads route and the private store hand files over one way.
+ */
+export function openedFileStream(
+  file: OpenedStoredFile,
+  start: number,
+  end: number
+): ReadableStream<Uint8Array> {
+  const stream = file.handle.createReadStream({ start, end, autoClose: true });
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      stream.on("data", (chunk: Buffer | string) => {
+        const bytes = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+        controller.enqueue(new Uint8Array(bytes));
+        // Paused until the client asks for more, so a slow reader is not
+        // fed the file faster than it can take it.
+        if ((controller.desiredSize ?? 0) <= 0) stream.pause();
+      });
+      stream.once("end", () => controller.close());
+      stream.once("error", error => controller.error(error));
+    },
+    pull() {
+      stream.resume();
+    },
+    cancel() {
+      stream.destroy();
+    },
+  });
 }
 
 // ============================================================
