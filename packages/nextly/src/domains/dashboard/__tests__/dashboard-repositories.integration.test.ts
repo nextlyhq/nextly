@@ -166,7 +166,9 @@ describe.each(getConfiguredTestDialects())(
       // after its first has run: the first must be rolled back with it.
       const db = t.adapter as unknown as {
         transaction<T>(
-          work: (tx: Record<string, (...args: never[]) => unknown>) => T
+          work: (
+            tx: Record<string, (...args: never[]) => unknown>
+          ) => Promise<T>
         ): Promise<T>;
       };
       let writes = 0;

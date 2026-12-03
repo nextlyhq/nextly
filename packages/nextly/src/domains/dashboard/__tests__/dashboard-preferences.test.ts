@@ -8,7 +8,11 @@ import { describe, expect, it } from "vitest";
 
 import { DashboardPreferences } from "../dashboard-preferences";
 
-/** A database whose `failing` key refuses its write, inside a transaction or not. */
+/**
+ * A database whose `failing` key refuses its write, inside a transaction or
+ * not. Handed to the repository as `never`: its writes answer nothing, where
+ * the adapter's are generic over a result the repository never reads.
+ */
 function database(failing?: string) {
   const committed = new Map<string, string>();
   let transactions = 0;
@@ -20,23 +24,26 @@ function database(failing?: string) {
     into.set(`${String(userId)}:${String(key)}`, String(value));
     return Promise.resolve();
   };
+  const into =
+    (rows: Map<string, string>) =>
+    (_table: string, data: Record<string, unknown>) =>
+      write(rows, data);
+  const select = () => Promise.resolve([]);
+  interface Transaction {
+    upsert: ReturnType<typeof into>;
+    select: typeof select;
+    lockRow: () => Promise<void>;
+  }
   const db = {
     tableExists: () => Promise.resolve(true),
-    select: () => Promise.resolve([]),
-    upsert: (_table: string, data: Record<string, unknown>) =>
-      write(committed, data),
-    async transaction<T>(
-      work: (tx: {
-        upsert: typeof db.upsert;
-        select: typeof db.select;
-        lockRow: () => Promise<void>;
-      }) => Promise<T>
-    ): Promise<T> {
+    select,
+    upsert: into(committed),
+    async transaction<T>(work: (tx: Transaction) => Promise<T>): Promise<T> {
       transactions += 1;
       const pending = new Map<string, string>();
       const result = await work({
-        upsert: (_table, data) => write(pending, data),
-        select: db.select,
+        upsert: into(pending),
+        select,
         lockRow: () => Promise.resolve(),
       });
       for (const [at, value] of pending) committed.set(at, value);
@@ -49,7 +56,7 @@ function database(failing?: string) {
 describe("setting several of a reader's preferences at once", () => {
   it("writes every value", async () => {
     const { db, committed } = database();
-    await new DashboardPreferences(db).setMany(
+    await new DashboardPreferences(db as never).setMany(
       "ana",
       new Map([
         ["setup-skipped-invite", "false"],
@@ -67,7 +74,7 @@ describe("setting several of a reader's preferences at once", () => {
   it("writes none when one of them fails, so the reader keeps the state they had", async () => {
     const { db, committed } = database("setup-retired");
     await expect(
-      new DashboardPreferences(db).setMany(
+      new DashboardPreferences(db as never).setMany(
         "ana",
         new Map([
           ["setup-skipped-invite", "false"],
@@ -81,7 +88,7 @@ describe("setting several of a reader's preferences at once", () => {
   it("refuses a value too long before anything is written", async () => {
     const { db, committed, transactions } = database();
     await expect(
-      new DashboardPreferences(db).setMany(
+      new DashboardPreferences(db as never).setMany(
         "ana",
         new Map([
           ["setup-skipped-invite", "false"],
