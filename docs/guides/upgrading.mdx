@@ -70,6 +70,15 @@ Code that needs to skip the rules says so: `overrideAccess: true` on a Direct AP
 `as: "system"` on a plugin service call. A seed script, a background job, or a read of settings
 that visitors may not see are the usual cases.
 
+Two things are not checked, as before:
+
+- `getNextly()` also returns `userService` and `mediaService`, the core services themselves,
+  beside `adapter` and `storage`, which reach the database and the files directly. They check no
+  access: a call through them runs trusted whatever it names. For a checked call, use
+  `nextly.users` and `nextly.media`.
+- `nextly.forms` reads and submits as a signed-out visitor whatever its options say: it does not
+  pass `overrideAccess` or `user` on.
+
 Run the codemod once, after upgrading the packages, to spell out the trust your code relied on:
 
 ```bash

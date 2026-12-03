@@ -332,6 +332,10 @@ describe("a Direct API call that relied on the trusted default", () => {
       `nextly.principals.byId(kind, id);`,
       // Asks about a person it names, and takes no access options.
       `nextly.access.check({ userId, resource, operation });`,
+      // Runs as a visitor whatever its options say, so trust would change
+      // nothing: the forms namespace passes neither trust nor a user on.
+      `nextly.forms.find({ status: "published" });`,
+      `nextly.forms.submit({ form: "contact", data });`,
       `repository.find({ collection: "posts" });`,
       `db.users.find({ id });`,
     ]) {
@@ -339,6 +343,7 @@ describe("a Direct API call that relied on the trusted default", () => {
     }
     expect(DIRECT_NAMESPACES.has("jobs")).toBe(false);
     expect(DIRECT_NAMESPACES.has("access")).toBe(false);
+    expect(DIRECT_NAMESPACES.has("forms")).toBe(false);
   });
 });
 
@@ -802,6 +807,35 @@ describe("access the codemod cannot be sure of", () => {
     ]) {
       expect(run(source).output, source).toBe(source);
       expect(run(source).rewritten, source).toEqual([]);
+    }
+  });
+
+  it("lists a Direct API call on a name imported from a module of the site's own", () => {
+    // `@/lib/cms` may export the shared instance under a name of its own,
+    // which this file cannot see: such a call is listed, never left unseen.
+    for (const source of [
+      `import { cms } from "@/lib/cms";\nawait cms.find({ collection: "posts" });`,
+      `import cms from "@/lib/cms";\nawait cms.findByID({ collection: "posts", id });`,
+      `import * as site from "@/lib/cms";\nawait site.findSingle({ slug: "settings" });`,
+      `import { cms } from "@/lib/cms";\nawait cms.users.find({ limit: 1 });`,
+    ]) {
+      const { output, rewritten, unrewritable } = run(source);
+      expect(output, source).toBe(source);
+      expect(rewritten, source).toEqual([]);
+      expect(
+        unrewritable.map(site => site.reason),
+        source
+      ).toEqual([expect.stringContaining("imported from `@/lib/cms`")]);
+    }
+    // Another library's method of a shared name, asked of no collection or
+    // Single, is left alone, as on any other object.
+    for (const source of [
+      `import _ from "lodash";\n_.find(items, match);`,
+      `import { db } from "./db";\nawait db.find(query);`,
+    ]) {
+      const { output, unrewritable } = run(source);
+      expect(output, source).toBe(source);
+      expect(unrewritable, source).toEqual([]);
     }
   });
 

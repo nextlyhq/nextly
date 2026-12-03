@@ -106,9 +106,11 @@ const DIRECT_METHODS: ReadonlySet<string> = new Set([
 /**
  * The Direct API namespaces whose methods read the default, each taking one
  * options object. `jobs`, `notices`, `files` and `principals` are not judged
- * by it (a person's notices and a private file always name their caller), and
- * `access` asks about a person it names and takes no access options, so their
- * calls are left alone.
+ * by it (a person's notices and a private file always name their caller),
+ * `access` asks about a person it names and takes no access options, and
+ * `forms` runs as a visitor whatever its options say, passing neither trust
+ * nor a user on, so trust put on its calls would change nothing. Their calls
+ * are left alone.
  */
 export const DIRECT_NAMESPACES: ReadonlySet<string> = new Set([
   "apiKeys",
@@ -118,7 +120,6 @@ export const DIRECT_NAMESPACES: ReadonlySet<string> = new Set([
   "emailProviders",
   "emailTemplates",
   "fieldGroups",
-  "forms",
   "media",
   "permissions",
   "releases",
@@ -348,6 +349,12 @@ interface Bound {
    * `const api = await getNextly()`.
    */
   viaGetter: Map<string, string>;
+  /**
+   * Values the file imports from a module other than Nextly's, by the module:
+   * `cms` of `import { cms } from "@/lib/cms"`, which may be the shared
+   * instance exported under a name of the site's own.
+   */
+  imported: Map<string, string>;
 }
 
 /** Whether `node` is `new Nextly(…)`: an instance whose default its own options set. */
@@ -503,15 +510,18 @@ function importsFromNextlyIn(root: SyntaxNode): boolean {
   let found = false;
   walk(root, node => {
     const module = importedNames(node)?.module;
-    if (
-      module === NEXTLY_PACKAGE ||
-      module?.startsWith(`${NEXTLY_PACKAGE}/`) === true ||
-      module?.startsWith("@nextlyhq/") === true
-    ) {
-      found = true;
-    }
+    if (module !== undefined && isNextlyModule(module)) found = true;
   });
   return found;
+}
+
+/** Whether `module` is one of Nextly's: `nextly`, a subpath of it, or an `@nextlyhq` package. */
+function isNextlyModule(module: string): boolean {
+  return (
+    module === NEXTLY_PACKAGE ||
+    module.startsWith(`${NEXTLY_PACKAGE}/`) ||
+    module.startsWith("@nextlyhq/")
+  );
 }
 
 /** The modules of Nextly's own package that export a getter. */
@@ -636,6 +646,13 @@ function readImport(
     }
     elsewhere.add(local);
     if (local === "nextly") bound.nextly.delete(local);
+    // A value of the site's own module, which a call may reach the shared
+    // instance through; a type brings in no value to call.
+    const typeOnly =
+      node.importKind === "type" || specifier.importKind === "type";
+    if (!typeOnly && !isNextlyModule(imports.module)) {
+      bound.imported.set(local, imports.module);
+    }
   }
 }
 
@@ -658,6 +675,7 @@ function boundNames(root: SyntaxNode): Bound {
     getters: gettersOf(root),
     importsFromNextly: importsFromNextlyIn(root),
     viaGetter: new Map(),
+    imported: new Map(),
   };
   // Every name the file also declares as something else.
   const declaredElsewhere = new Set<string>();
@@ -1284,19 +1302,8 @@ function handleListing(
   // A Direct API method it can tell from another API's: one only the Direct
   // API has, or one asked of a collection or a Single by name.
   const recognisable = DISTINCT_DIRECT_METHODS.has(method) || namesTarget(call);
-  // `const api = await getCms(); api.findSingle(…)`.
-  const held = handles.find(
-    handle =>
-      isNode(handle) &&
-      handle.type === "Identifier" &&
-      bound.unknown.has(handle.name as string)
-  );
-  if (held !== undefined && (held === ofNamespace || recognisable)) {
-    return {
-      kind: "list",
-      reason: `it is made on what \`${bound.unknown.get((held as SyntaxNode).name as string)}()\` returns: if that is the shared instance, add \`overrideAccess: true\``,
-    };
-  }
+  const held = heldListing({ top, ofNamespace }, recognisable, bound);
+  if (held) return held;
   // `(await instance()).findByID(...)`, `instance().users.find(...)`.
   const source =
     unknownSource(ofNamespace, bound.getters) ??
@@ -1306,6 +1313,36 @@ function handleListing(
     kind: "list",
     reason: `it is made on what \`${source}()\` returns: if that is the shared instance, add \`overrideAccess: true\``,
   };
+}
+
+/**
+ * A call on a name holding what this file cannot see into: what a function of
+ * its own returns (`const api = await getCms(); api.findSingle(…)`), or a
+ * value imported from a module of the site's own (`import { cms } from
+ * "@/lib/cms"; cms.find({ collection })`). Listed when it is a namespace's
+ * method, or a method the Direct API can be told by (`recognisable`).
+ */
+function heldListing(
+  { top, ofNamespace }: { top: unknown; ofNamespace: unknown },
+  recognisable: boolean,
+  bound: Bound
+): Decision | undefined {
+  for (const handle of [ofNamespace, top]) {
+    if (!isNode(handle) || handle.type !== "Identifier") continue;
+    if (handle !== ofNamespace && !recognisable) continue;
+    const name = handle.name as string;
+    const source = bound.unknown.get(name);
+    const module = bound.imported.get(name);
+    if (source === undefined && module === undefined) continue;
+    return {
+      kind: "list",
+      reason:
+        source !== undefined
+          ? `it is made on what \`${source}()\` returns: if that is the shared instance, add \`overrideAccess: true\``
+          : `it is made on \`${name}\`, imported from \`${module}\`: if that is the shared instance, add \`overrideAccess: true\``,
+    };
+  }
+  return undefined;
 }
 
 /**
