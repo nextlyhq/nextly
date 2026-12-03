@@ -56,6 +56,7 @@
     "page.dashboard.plugins.index": 32166,
     "page.dashboard.redirects.EmailSettingsRedirect": 569,
     "page.dashboard.redirects.FieldGroupsLandingRedirect": 261,
+    "page.dashboard.redirects.UserFieldsRedirect": 461,
     "page.dashboard.releases._id_": 45681,
     "page.dashboard.releases.index": 52257,
     "page.dashboard.roles": 34277,
