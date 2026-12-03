@@ -166,6 +166,17 @@ async function serveStoredFile(
 }
 
 /**
+ * Whether a local storage gives out addresses like `urlPath` (it is under
+ * one's `baseUrl`), whether or not a file is there: the same lookup every
+ * answer here starts from.
+ *
+ * @experimental
+ */
+export function isStoredAddress(urlPath: string): boolean {
+  return findStoredPath(urlPath) !== null;
+}
+
+/**
  * Answer with the local file a stored address names (`/uploads/<key>`), or
  * null when no local storage holds a file there. The one way a stored local
  * file is found and sent, for the uploads route and for any route that has

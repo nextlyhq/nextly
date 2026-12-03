@@ -118,7 +118,7 @@ import {
   respondList,
   respondMutation,
 } from "./response-shapes";
-import { answerForStoredAddress } from "./uploads";
+import { answerForStoredAddress, isStoredAddress } from "./uploads";
 import { withErrorHandler } from "./with-error-handler";
 import { nextlyValidationFromZod } from "./zod-to-nextly-error";
 
@@ -307,12 +307,8 @@ async function gateMediaRoute(
  * caller read media: the admin's way of drawing local media, since its
  * session never reaches the uploads route. Kept by the browser alone and
  * revalidated by its `ETag` on each use. Only the gated mount has it: the
- * public one's visitors use the uploads route itself.
- *
- * An address no local storage holds a file at (an image kept on another
- * host, a file in `public/`) is sent on to itself, so one helper can turn
- * any stored address into this one. Only a path on this site is followed;
- * anything that could name another host is refused.
+ * public one's visitors use the uploads route itself. Any other address on
+ * this site was already sent on to itself ({@link sentOnToItself}).
  */
 async function serveStoredFileOnMount(
   request: Request,
@@ -325,9 +321,20 @@ async function serveStoredFileOnMount(
     cacheControl: "private, no-cache",
   });
   if (answer !== null) return answer;
+  throw NextlyError.notFound();
+}
+
+/**
+ * The redirect of an address no local storage gives out back to itself, or
+ * null for one that is a stored file's (served, after the gate, by
+ * {@link serveStoredFileOnMount}). Only a path on this site is followed:
+ * anything that could name another host is refused.
+ */
+function sentOnToItself(request: Request, address: string): Response | null {
+  if (isStoredAddress(address)) return null;
   if (!/^\/[^/\\]/.test(address)) throw NextlyError.notFound();
   // The address's own query goes with it (an optimized image's `?url=&w=`);
-  // only the path was used to look for a stored file.
+  // only the path was used to tell a stored file's address.
   const query = new URL(request.url).search;
   return new Response(null, {
     status: 302,
@@ -1275,6 +1282,14 @@ export function createMediaHandlers(options?: MediaHandlerOptions) {
             mayRead: () =>
               passesReadGate(request, route, resolvedParams.path, requireAuth),
           });
+        }
+        // An address no local storage gives out (a public image of the
+        // site's own) is sent on to itself before the gate: it is no media
+        // file, so whether the caller may read media says nothing about it.
+        if (route.type === "serve-stored-file" && requireAuth) {
+          await ensureInitialized();
+          const away = sentOnToItself(request, route.address!);
+          if (away !== null) return away;
         }
         const gate = await gateMediaRoute(
           request,

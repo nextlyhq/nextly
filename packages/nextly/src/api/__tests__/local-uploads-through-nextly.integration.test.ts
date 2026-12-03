@@ -336,6 +336,15 @@ describe.each(getConfiguredTestDialects())(
         expect(refused.status).toBe(403);
         const visitor = await getThroughMount(item.url, { gated: true });
         expect([401, 403]).toContain(visitor.status);
+
+        // A public image of the site's own is no media file: it is sent on
+        // to itself whoever asks, rather than refused for want of media.
+        const logo = await getThroughMount("/images/logo.png", {
+          gated: true,
+          headers: await sessionOf(stranger.id, [stranger.roleId]),
+        });
+        expect(logo.status).toBe(302);
+        expect(logo.headers.get("location")).toBe("/images/logo.png");
       });
 
       it("has no such path on the public mount", async () => {
