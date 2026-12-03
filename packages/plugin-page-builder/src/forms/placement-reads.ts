@@ -1,7 +1,7 @@
 /**
  * The placements reads over one installed site: the form and component
  * usage indexes in the plugin's own tables, their health from the backfill
- * host, and the entries a provider's asker may read, through the services
+ * host, and the entries a provider's asker may read, through the Direct API
  * with that asker's rights.
  *
  * @module forms/placement-reads
@@ -32,33 +32,56 @@ function titleOf(row: Record<string, unknown>, id: string): string {
   return id;
 }
 
+/**
+ * The Direct API options that read as `access`: the signed-in author with
+ * their own rights (and an API key's own scope), drafts included; or a
+ * visitor, who reads published entries only.
+ */
+function readingAs(access: FormAccess) {
+  if (access.as === "public") {
+    return { overrideAccess: false as const, status: "published" as const };
+  }
+  return {
+    overrideAccess: false as const,
+    // Spread, so the Direct API takes it as its open user shape.
+    user: { ...access.user },
+    ...(access.authenticatedScope === undefined
+      ? {}
+      : { actor: access.authenticatedScope }),
+    // Drafts too: a page only in draft places the form as much as a
+    // published one, and its author is the one to be told.
+    status: "all" as const,
+  };
+}
+
 /** The entries `ids` of `collection` `access` may read. */
 async function readableEntries(
-  ctx: Pick<PluginContext, "services">,
   collection: string,
   ids: readonly string[],
   access: FormAccess
 ): Promise<ReadableEntry[]> {
+  // Imported at call time: this module is reached from the plugin's entry,
+  // which must not load the server runtime until it reads.
+  const { requireNextly } = await import("nextly/runtime");
+  const nextly = requireNextly();
   const entries: ReadableEntry[] = [];
   for (const batch of chunked(ids, IDS_PER_READ)) {
-    let data: unknown[];
+    let items: readonly unknown[];
     try {
-      ({ data } = await ctx.services.collections.listEntries(
+      ({ items } = await nextly.find({
         collection,
-        {
-          where: { id: { in: [...batch] } },
-          pagination: { limit: batch.length },
-          depth: 0,
-        },
-        access
-      ));
+        where: { id: { in: [...batch] } },
+        limit: batch.length,
+        depth: 0,
+        ...readingAs(access),
+      }));
     } catch (error) {
       // Someone who may not read the collection reads none of its entries:
       // they are counted, never named.
       if (NextlyError.isForbidden(error)) return [];
       throw error;
     }
-    for (const row of data as Array<Record<string, unknown>>) {
+    for (const row of items as ReadonlyArray<Record<string, unknown>>) {
       const id = String(row.id);
       entries.push({
         id,
@@ -73,7 +96,7 @@ async function readableEntries(
 
 /** The placements reads over the site `ctx` was started for. */
 export function placementReadsOf(
-  ctx: Pick<PluginContext, "db" | "services" | "self">,
+  ctx: Pick<PluginContext, "db" | "self">,
   requireInstalled: () => BackfillHost
 ): PlacementReads {
   return {
@@ -88,6 +111,6 @@ export function placementReadsOf(
     componentsSlug: () =>
       ctx.self.collections[COMPONENTS_SLUG] ?? COMPONENTS_SLUG,
     readable: (collection, ids, access) =>
-      readableEntries(ctx, collection, ids, access),
+      readableEntries(collection, ids, access),
   };
 }

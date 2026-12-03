@@ -78,12 +78,12 @@ function formBlock(id: string, provider: string, ref: string) {
 }
 
 /** A page whose content is `nodes`. */
-function page(title: string, nodes: unknown[]) {
+function page(title: string, nodes: unknown[], status = "published") {
   return {
     title,
     slug: title.toLowerCase().replaceAll(" ", "-"),
     content: { formatVersion: 1, kind: "page", nodes },
-    status: "published",
+    status,
   };
 }
 
@@ -156,6 +156,10 @@ describe.each(getConfiguredTestDialects())(
       const careers = await create(
         page("Careers", [formBlock("c", "acme", "form-1")])
       );
+      // Only in draft: placed all the same, and named as a draft.
+      const drafted = await create(
+        page("Drafted", [formBlock("f", "acme", "form-1")], "draft")
+      );
       // Controls: another form, and the same ref from another provider.
       await create(page("Newsletter", [formBlock("d", "acme", "form-2")]));
       await create(page("Elsewhere", [formBlock("e", "other", "form-1")]));
@@ -188,20 +192,27 @@ describe.each(getConfiguredTestDialects())(
       expect(placed.pages.map(entry => entry.title).sort()).toEqual([
         "Careers",
         "Contact",
+        "Drafted",
       ]);
       expect(placed.pages.map(entry => entry.id).sort()).toEqual(
-        [careers, contact].sort()
+        [careers, contact, drafted].sort()
       );
+      expect(
+        placed.pages.find(entry => entry.title === "Drafted")?.published
+      ).toBe(false);
+      expect(
+        placed.pages.find(entry => entry.title === "Contact")?.published
+      ).toBe(true);
       expect(placed).toMatchObject({ hidden: 0, complete: true });
       expect(
         (
           await service!.countPlacements("acme", ["form-1", "form-2", "none"])
         ).get("form-1")
-      ).toEqual({ count: 2, complete: true });
+      ).toEqual({ count: 3, complete: true });
 
       // Someone who may not read the pages: counted, not named.
       const unseen = await placements("acme", "form-1", nobody);
-      expect(unseen).toMatchObject({ pages: [], hidden: 2 });
+      expect(unseen).toMatchObject({ pages: [], hidden: 3 });
 
       // Careers stops placing it.
       await t.nextly.update({
@@ -215,7 +226,10 @@ describe.each(getConfiguredTestDialects())(
         overrideAccess: true,
       } as never);
       const after = await placements("acme", "form-1");
-      expect(after.pages.map(entry => entry.title)).toEqual(["Contact"]);
+      expect(after.pages.map(entry => entry.title).sort()).toEqual([
+        "Contact",
+        "Drafted",
+      ]);
     });
   }
 );
