@@ -413,8 +413,10 @@ export function formBuilder(
         }),
         // Moves visitors' files sent before they were private out of the
         // media library (`handlers/visitor-file-move`).
-        moveVisitorFilesJob(async deadline => {
-          if (moveContext) await moveWhereKept(moveContext, moveDeps, deadline);
+        moveVisitorFilesJob(async (deadline, from) => {
+          if (moveContext) {
+            await moveWhereKept(moveContext, moveDeps, deadline, from);
+          }
         }),
       ],
       // Runs the retention pass each night.

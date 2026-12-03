@@ -4,6 +4,7 @@
  * nothing when none are left or when counting fails. The run it is said in
  * is never held up or failed by it.
  */
+import { NextlyError } from "@nextlyhq/plugin-sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { retentionCursorOf } from "./retention";
@@ -11,6 +12,7 @@ import {
   announceMove,
   freeMovedOriginals,
   moveMediaItem,
+  moveWhereKept,
   type MoveDeps,
 } from "./visitor-file-move";
 
@@ -219,6 +221,7 @@ function fakeMove(
     filesSlug: "form-files",
     submissionsSlug: "form-submissions",
     sendsSlug: "form-submission-sends",
+    jobs: { queue: vi.fn(async () => ({ id: "job" })) },
     accepted: new Set(["application/pdf"]),
     maxSize: 1024,
   } as unknown as MoveDeps;
@@ -277,6 +280,58 @@ describe("the nightly pass over originals a move kept", () => {
     ).toEqual({
       uploadsDone: true,
       afterOriginal: "0001",
+    });
+  });
+});
+
+describe("a record naming an original the move already freed", () => {
+  it("is pointed at the copy made of it, not left naming nothing", async () => {
+    const { deps, updateEntry } = fakeMove(
+      [{ id: "0009", media: "m1", submission: "s9" }],
+      { earlier: "f-copy" }
+    );
+    vi.mocked(deps.media.findById).mockRejectedValue(
+      NextlyError.notFound({ logContext: { mediaId: "m1" } })
+    );
+    await expect(moveMediaItem(deps, "m1")).resolves.toBe("moved");
+    expect(deps.files.store).not.toHaveBeenCalled();
+    expect(updateEntry).toHaveBeenCalledWith(
+      "form-uploads",
+      "0009",
+      expect.objectContaining({ file: "f-copy" }),
+      expect.anything()
+    );
+  });
+});
+
+describe("a move stopped at its deadline", () => {
+  it("queues its continuation from where it stopped, once per place", async () => {
+    const holders = Array.from({ length: 3 }, (_, i) => ({
+      id: `000${i}`,
+      media: `m${i}`,
+      submission: `s${i}`,
+    }));
+    const { deps } = fakeMove(holders);
+    // Each file takes a while: the deadline passes after the first.
+    vi.mocked(deps.media.findById).mockImplementation(async () => {
+      await new Promise(resolve => setTimeout(resolve, 30));
+      return {
+        filename: "cv.pdf",
+        originalFilename: "cv.pdf",
+        mimeType: "image/svg+xml",
+        size: 10,
+      } as never;
+    });
+    const ctx = {
+      self: { name: "@nextlyhq/plugin-form-builder", collections: {} },
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+      files: { storageOf: () => ({ type: "s3", local: false }) },
+    } as unknown as Parameters<typeof moveWhereKept>[0];
+    await moveWhereKept(ctx, deps, new Date(Date.now() + 10));
+    expect(deps.jobs.queue).toHaveBeenCalledWith({
+      task: "form-builder:move-visitor-files",
+      input: { after: "0000" },
+      dedupeKey: "form-builder:move-visitor-files:0000",
     });
   });
 });

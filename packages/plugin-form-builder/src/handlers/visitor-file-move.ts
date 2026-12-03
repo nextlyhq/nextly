@@ -84,6 +84,8 @@ export interface MoveDeps {
   submissionsSlug: string;
   /** The notifications each submission queued, and where each stands. */
   sendsSlug: string;
+  /** What queues the move's continuation. */
+  jobs: Pick<PluginContext["services"]["jobs"], "queue">;
   /** The types `form-files` takes. */
   accepted: ReadonlySet<string>;
   /** The largest file `form-files` takes. */
@@ -240,10 +242,18 @@ async function verifiedCopy(
   mediaId: string,
   holder: UploadRow
 ): Promise<{ copy: string } | { stays: StaysBecause } | "failed"> {
-  const original = await readOriginal(deps, mediaId);
-  if ("stays" in original) return original;
-
   const earlier = await earlierCopy(deps, mediaId);
+  const original = await readOriginal(deps, mediaId);
+  if ("stays" in original) {
+    // The original is gone, but a copy was made before it went: a record
+    // that came to name it later (a submission claiming it while the move
+    // freed it) is pointed at that copy rather than left naming nothing.
+    if (original.stays === "missing" && earlier !== undefined) {
+      return { copy: earlier };
+    }
+    return original;
+  }
+
   if (earlier !== undefined) {
     if (await copyMatches(deps, earlier, original.hash)) {
       return { copy: earlier };
@@ -502,19 +512,32 @@ function noteStaying(deps: MoveDeps, mediaId: string, outcome: MoveOutcome) {
 
 /**
  * Move the claimed visitors' files still in the media library, until
- * `deadline`. A media item that stays (a type or size `form-files` cannot
- * take, bytes not its type, gone) is passed over, and stays in the library;
- * the sweep's next run starts afresh.
+ * `deadline`, from just after the record `from`. A media item that stays (a
+ * type or size `form-files` cannot take, bytes not its type, gone) is passed
+ * over, and stays in the library. A run stopped at its deadline queues its
+ * continuation from where it stopped, so files past a long run of ones that
+ * stay are reached; one continuation per place, by its dedupe key.
  */
-async function runMove(deps: MoveDeps, deadline: Date): Promise<void> {
-  await eachMediaItem(
+async function runMove(
+  deps: MoveDeps,
+  deadline: Date,
+  from?: string
+): Promise<void> {
+  const walked = await eachMediaItem(
     deps,
     { file: { exists: false }, submission: { exists: true } },
     async mediaId => {
       noteStaying(deps, mediaId, await moveMediaItem(deps, mediaId));
     },
-    deadline
+    deadline,
+    from
   );
+  if (walked.complete || walked.after === undefined) return;
+  await deps.jobs.queue({
+    task: MOVE_VISITOR_FILES_JOB,
+    input: { after: walked.after },
+    dedupeKey: `${MOVE_VISITOR_FILES_JOB}:${walked.after}`,
+  });
 }
 
 /**
@@ -564,6 +587,7 @@ export function moveDepsOf(
     filesSlug: formFilesSlug(ctx),
     submissionsSlug: installed(config.formSubmissionOverrides.slug),
     sendsSlug: sendsSlugOf(ctx),
+    jobs: ctx.services.jobs,
     accepted: new Set(formFileTypes(config.uploads.allowedMimeTypes)),
     maxSize: formFilesMaxSize(config),
   };
@@ -571,13 +595,18 @@ export function moveDepsOf(
 
 /** The move's sweep, run by `run` until the deadline the runner gives it. */
 export function moveVisitorFilesJob(
-  run: (deadline: Date) => Promise<void>
+  run: (deadline: Date, from: string | undefined) => Promise<void>
 ): JobDefinition {
-  return defineJob({
+  return defineJob<{ after?: string } | null>({
     slug: MOVE_VISITOR_FILES_JOB,
     sweep: true,
-    handler: async (_input, context) => {
-      await run(context.deadline);
+    // The sweep starts afresh; a continuation carries on after a record.
+    handler: async (input, context) => {
+      const after =
+        input !== null && typeof input.after === "string"
+          ? input.after
+          : undefined;
+      await run(context.deadline, after);
     },
   });
 }
@@ -686,7 +715,8 @@ let announced = false;
 export async function moveWhereKept(
   ctx: MoveContext,
   deps: MoveDeps | undefined,
-  deadline: Date
+  deadline: Date,
+  from?: string
 ): Promise<void> {
   if (deps === undefined) return;
   if (!announced) {
@@ -694,7 +724,7 @@ export async function moveWhereKept(
     announceMove(ctx, deps);
   }
   if (fileStoreProblem(ctx) !== undefined) return;
-  await runMove(deps, deadline);
+  await runMove(deps, deadline, from);
 }
 
 /**
