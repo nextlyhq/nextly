@@ -155,6 +155,58 @@ describe.each(getConfiguredTestDialects())(
       ).toEqual(["pages", "posts"]);
     });
 
+    it("sets several of a reader's values together, or none when one write fails", async () => {
+      const t = await boot();
+      const ana = await account(t, "ana@example.com");
+      const preferences = new DashboardPreferences(t.adapter as never);
+      await preferences.set(ana, "setup-skipped-invite", "true");
+      await preferences.set(ana, "setup-retired", "2026-12-03T00:00:00.000Z");
+
+      // The database as the repository is handed it, but the transaction's second write fails
+      // after its first has run: the first must be rolled back with it.
+      const db = t.adapter as unknown as {
+        transaction<T>(
+          work: (tx: Record<string, (...args: never[]) => unknown>) => T
+        ): Promise<T>;
+      };
+      let writes = 0;
+      const failingSecond = {
+        tableExists: (table: string) => t.adapter.tableExists(table),
+        transaction: <T>(
+          work: (tx: Record<string, unknown>) => Promise<T>
+        ): Promise<T> =>
+          db.transaction(tx =>
+            work({
+              lockRow: (...args: never[]) => tx.lockRow(...args),
+              select: (...args: never[]) => tx.select(...args),
+              upsert: (...args: never[]) => {
+                writes += 1;
+                if (writes === 2) {
+                  return Promise.reject(new Error("connection reset"));
+                }
+                return tx.upsert(...args);
+              },
+            })
+          ),
+      };
+      const restore = new Map([
+        ["setup-skipped-invite", "false"],
+        ["setup-retired", ""],
+      ] as const);
+      await expect(
+        new DashboardPreferences(failingSecond as never).setMany(ana, restore)
+      ).rejects.toThrow("connection reset");
+      expect(writes).toBe(2);
+      expect(await preferences.get(ana, "setup-skipped-invite")).toBe("true");
+      expect(await preferences.get(ana, "setup-retired")).toBe(
+        "2026-12-03T00:00:00.000Z"
+      );
+
+      await preferences.setMany(ana, restore);
+      expect(await preferences.get(ana, "setup-skipped-invite")).toBe("false");
+      expect(await preferences.get(ana, "setup-retired")).toBe("");
+    });
+
     it("deletes a reader's pins and preferences with the reader", async () => {
       const t = await boot();
       const pins = new DashboardPins(t.adapter as never);

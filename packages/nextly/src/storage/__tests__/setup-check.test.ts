@@ -20,6 +20,7 @@ import { LocalStorageAdapter } from "../adapters/local-adapter";
 import {
   checkStorage,
   lastCheckedStorage,
+  mediaUploadRoute,
   missingKeyVariables,
   recordStorageCheck,
   STORAGE_CHECK_KEY,
@@ -447,5 +448,41 @@ describe("which storage a success was through", () => {
     expect(storagePlace(one).storage).toBe("s3");
     expect(storagePlace(one)).not.toEqual(storagePlace(other));
     expect(storagePlace(one)).toEqual(storagePlace(new Bucket("s3")));
+  });
+
+  it("tells one storage's folders apart: a new media prefix is a place not yet checked", () => {
+    // A key may reach one folder of a bucket and not another, so the folder uploads go to is
+    // part of where they go.
+    const bucket = new Bucket("s3");
+    expect(storagePlace(bucket, "site-a/")).not.toEqual(
+      storagePlace(bucket, "site-b/")
+    );
+    expect(storagePlace(bucket, "site-a/")).not.toEqual(storagePlace(bucket));
+    expect(storagePlace(bucket, "site-a/")).toEqual(
+      storagePlace(new Bucket("s3"), "site-a/")
+    );
+  });
+
+  it("reads the media collection's storage and its folder there as uploads do", () => {
+    const bucket = new Bucket("s3");
+    const asked: string[] = [];
+    const media = {
+      getAdapterForCollection: (collection: string) => {
+        asked.push(collection);
+        return bucket;
+      },
+      getCollectionConfig: (collection: string) => {
+        asked.push(collection);
+        return { prefix: "site-a/" };
+      },
+    };
+    expect(mediaUploadRoute(media)).toEqual({
+      adapter: bucket,
+      folder: "site-a/",
+    });
+    expect(asked).toEqual(["media", "media"]);
+    expect(
+      mediaUploadRoute({ ...media, getCollectionConfig: () => undefined })
+    ).toEqual({ adapter: bucket });
   });
 });

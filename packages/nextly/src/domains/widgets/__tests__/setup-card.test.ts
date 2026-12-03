@@ -5,8 +5,10 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { superAdmin, stored, held, reads, steps } = vi.hoisted(() => ({
+const { superAdmin, stored, held, refused, reads, steps } = vi.hoisted(() => ({
   superAdmin: vi.fn(),
+  // A write to one of these keys is refused, as a database that drops a connection does.
+  refused: new Set<string>(),
   // The read numbered `failing` (from 1) rejects, as a database that drops a connection does.
   reads: { count: 0, failing: 0 },
   stored: new Map<string, string>(),
@@ -47,8 +49,23 @@ vi.mock("../../dashboard/dashboard-preferences", () => ({
       const at = `${userId}:${key}`;
       const hold = held.get(at) ?? Promise.resolve();
       return hold.then(() => {
+        if (refused.has(at)) throw new Error("connection reset");
         stored.set(at, value);
       });
+    }
+    // Every value or none, as the repository's one transaction writes them.
+    async setMany(
+      userId: string,
+      values: ReadonlyMap<string, string>
+    ): Promise<void> {
+      const at = (key: string) => `${userId}:${key}`;
+      await Promise.all(
+        [...values.keys()].map(key => held.get(at(key)) ?? Promise.resolve())
+      );
+      if ([...values.keys()].some(key => refused.has(at(key)))) {
+        throw new Error("connection reset");
+      }
+      for (const [key, value] of values) stored.set(at(key), value);
     }
   },
 }));
@@ -107,6 +124,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   stored.clear();
   held.clear();
+  refused.clear();
   reads.count = 0;
   reads.failing = 0;
   superAdmin.mockResolvedValue(true);
@@ -331,6 +349,22 @@ describe('"You\'re all set", once', () => {
     await setupCardData(person, now);
     expect(stored.get("ana:setup-retired") ?? "").toBe("");
     expect(await setupShownTo(person)).toBe(true);
+  });
+
+  it("keeps the reader's state from before a restore that cannot clear the retirement", async () => {
+    // Restored but still retired, the step would be open on a card nobody is shown: the skip and
+    // the retirement's clear are written together or not at all, so a failed restore changes
+    // nothing and can be tried again.
+    await changeSetupState("ana", { skip: { kind: "invite", skipped: true } });
+    expect((await setupCardData(person, now)).allSet).toBe(true);
+    refused.add("ana:setup-retired");
+    await expect(
+      changeSetupState("ana", { skip: { kind: "invite", skipped: false } })
+    ).rejects.toThrow("connection reset");
+    expect(stored.get("ana:setup-skipped-invite")).toBe("true");
+    refused.clear();
+    expect((await setupCardData(person, now)).allSet).toBe(true);
+    expect(await setupShownTo(person)).toBe(false);
   });
 
   it("keeps the card retired when a step is skipped rather than restored", async () => {

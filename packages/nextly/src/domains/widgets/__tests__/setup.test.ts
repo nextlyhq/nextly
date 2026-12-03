@@ -70,7 +70,11 @@ vi.mock("../../../services/lib/permissions", () => ({
 }));
 // The storage images go to: the project's folder unless a case says.
 const { storage } = vi.hoisted(() => ({
-  storage: { type: "local", name: undefined as string | undefined },
+  storage: {
+    type: "local",
+    name: undefined as string | undefined,
+    prefix: undefined as string | undefined,
+  },
 }));
 vi.mock("../../../storage/storage", () => ({
   getMediaStorage: () => ({
@@ -80,12 +84,20 @@ vi.mock("../../../storage/storage", () => ({
         storage.name === undefined
           ? undefined
           : { type: storage.type, name: storage.name },
+      getPublicUrl: (path: string) => `https://media.example.com/${path}`,
     }),
+    getCollectionConfig: () =>
+      storage.prefix === undefined ? undefined : { prefix: storage.prefix },
   }),
 }));
 
 import { currentRuleLanguage } from "../../../auth/access/rule-language";
-import { STORAGE_CHECK_KEY } from "../../../storage/setup-check";
+import {
+  mediaUploadRoute,
+  STORAGE_CHECK_KEY,
+  storagePlace,
+} from "../../../storage/setup-check";
+import { getMediaStorage } from "../../../storage/storage";
 import type { ConditionProbe } from "../condition-probe";
 import type { ContentAnswer } from "../reader-content";
 import {
@@ -173,6 +185,7 @@ beforeEach(() => {
   configured.plugins = [];
   storage.type = "local";
   storage.name = undefined;
+  storage.prefix = undefined;
   superAdmin.mockResolvedValue(true);
   vi.unstubAllEnvs();
   vi.stubEnv("VERCEL", "");
@@ -721,10 +734,15 @@ describe("checking image storage", () => {
 
   it("reads the storage in use, the host's own variable and the last success", async () => {
     storage.type = "vercel-blob";
+    // A success as the check route records it: the storage, and where it points.
+    const { adapter, folder } = mediaUploadRoute(getMediaStorage());
+    const record = {
+      ...storagePlace(adapter, folder),
+      at: "2026-11-30T00:00:00.000Z",
+    };
+    expect(record.storage).toBe("vercel-blob");
     services.metaService.get.mockImplementation(async (key: string) =>
-      key === STORAGE_CHECK_KEY
-        ? { storage: "vercel-blob", at: "2026-11-30T00:00:00.000Z" }
-        : null
+      key === STORAGE_CHECK_KEY ? record : null
     );
     expect((await stepsFor({})).byKind.storage).toEqual({
       kind: "storage",
@@ -736,6 +754,22 @@ describe("checking image storage", () => {
     expect((await stepsFor({})).byKind).not.toHaveProperty("storage");
     vi.stubEnv("VERCEL", "1");
     expect((await stepsFor({})).byKind.storage?.lostOnDeploy).toBe(true);
+  });
+
+  it("is open again once the media collection's folder changed, the storage the same", async () => {
+    // A success recorded as the check route records it, through the folder uploads went to.
+    storage.type = "s3";
+    storage.prefix = "site-a/";
+    const { adapter, folder } = mediaUploadRoute(getMediaStorage());
+    const record = { ...storagePlace(adapter, folder), at: "2026-12-03" };
+    services.metaService.get.mockImplementation(async (key: string) =>
+      key === STORAGE_CHECK_KEY ? record : null
+    );
+    expect((await stepsFor({})).byKind.storage?.status).toBe("done");
+
+    // The same bucket, uploads now under another folder its key may not reach.
+    storage.prefix = "site-b/";
+    expect((await stepsFor({})).byKind.storage?.status).toBe("open");
   });
 
   it("makes the whole answer not known when the last success could not be read", async () => {

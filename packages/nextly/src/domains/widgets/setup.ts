@@ -26,6 +26,7 @@ import { isSuperAdminOrRefuse } from "../../services/lib/permissions";
 import { isBuilderEnabled } from "../../shared/builder-access";
 import {
   lastCheckedStorage,
+  mediaUploadRoute,
   storageInUse,
   storagePlace,
   type StorageInUse,
@@ -255,13 +256,15 @@ async function storageStep(
 ): Promise<StepAnswer> {
   if (!(await siteSetup)) return undefined;
   signal.throwIfAborted();
-  const adapter = getMediaStorage().getAdapterForCollection("media");
+  // The storage and folder the check writes through, so the place read here
+  // is the one a success there recorded.
+  const { adapter, folder } = mediaUploadRoute(getMediaStorage());
   const inUse = storageInUse(adapter);
   const onVercel = runsOnVercel();
   if (inUse.type === "local" && !onVercel) return undefined;
   signal.throwIfAborted();
   const checked = await lastCheckedStorage(getService("metaService"));
-  const { place } = storagePlace(adapter);
+  const { place } = storagePlace(adapter, folder);
   return storageStepOf({
     ...inUse,
     ...(place === undefined ? {} : { place }),

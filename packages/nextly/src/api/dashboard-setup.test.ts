@@ -70,6 +70,9 @@ vi.mock("../storage/setup-check", async importOriginal => ({
   checkStorage: storage.check,
 }));
 
+import { mediaUploadRoute, storagePlace } from "../storage/setup-check";
+import { getMediaStorage } from "../storage/storage";
+
 import { putDashboardSetup } from "./dashboard-setup";
 
 const untouched = {
@@ -180,12 +183,16 @@ describe("the image storage check", () => {
     expect(res.status).toBe(200);
     const body = (await res.json()) as { item: { check: unknown } };
     expect(body.item.check).toEqual({ ok: true });
+    // Where it points, the media collection's folder included, as the card reads it: another
+    // bucket of the type, or another folder of this one, is not this one.
+    const { adapter, folder } = mediaUploadRoute(getMediaStorage());
+    expect(folder).toBe("site-a/");
     expect(meta.set).toHaveBeenCalledWith("setup.storage-check", {
       storage: "vercel-blob",
-      // Where it points, as a digest: another bucket of the type is not this one.
-      place: expect.stringMatching(/^[0-9a-f]{16}$/),
+      place: storagePlace(adapter, folder).place,
       at: expect.any(String),
     });
+    expect(storagePlace(adapter, folder)).not.toEqual(storagePlace(adapter));
     // Under the media collection's own folder, as its uploads are.
     expect(storage.check).toHaveBeenCalledWith(
       expect.anything(),

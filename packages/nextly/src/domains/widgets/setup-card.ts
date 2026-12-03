@@ -15,7 +15,10 @@
 
 import { getNextlyLogger } from "../../observability/logger";
 import type { ReadCaller } from "../../services/dashboard/readable-resources";
-import type { DashboardPreferences } from "../dashboard/dashboard-preferences";
+import type {
+  DashboardPreferenceKey,
+  DashboardPreferences,
+} from "../dashboard/dashboard-preferences";
 
 import { conditionProbe } from "./condition-probe";
 import { provideSetupCard } from "./core-widgets/setup";
@@ -166,20 +169,27 @@ export async function changeSetupState(
     );
   }
   if (change.skip !== undefined) {
-    // Its own key, written alone: no read of the other step's skip, so a skip
-    // of the other step written at the same moment is never overwritten.
+    // Its own key: no read of the other step's skip, so a skip of the other
+    // step written at the same moment is never overwritten.
     const { kind, skipped } = change.skip;
-    const skip = repository.set(userId, skipKey(kind), skipped ? YES : NO);
     // A step restored, "You're all set" among others, is open again: the
-    // retirement is undone, so the card is shown with it. The next load that
-    // finds every step done or skipped records it again. Undone only once the
-    // skip has landed: a load that records the retirement before then reads
-    // the skip still there, and this clear comes after its record; one that
-    // records it after reads the step open and undoes its own record.
+    // retirement is undone with it, so the card is shown with the step. The
+    // next load that finds every step done or skipped records it again. The
+    // two are written together or not at all: a restore without the clear
+    // would leave an open step on a card nobody is shown. A load that records
+    // the retirement before they land reads the skip still there, and the
+    // clear comes after its record; one that records it after reads the step
+    // open and undoes its own record.
     writes.push(
       skipped
-        ? skip
-        : skip.then(() => repository.set(userId, "setup-retired", ""))
+        ? repository.set(userId, skipKey(kind), YES)
+        : repository.setMany(
+            userId,
+            new Map<DashboardPreferenceKey, string>([
+              [skipKey(kind), NO],
+              ["setup-retired", ""],
+            ])
+          )
     );
   }
   await Promise.all(writes);

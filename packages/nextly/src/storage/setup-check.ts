@@ -44,18 +44,50 @@ interface StorageCheckRecord extends StoragePlace {
 /** The path whose address says where a storage points; never written. */
 const PLACE_PROBE = "nextly-storage-check";
 
+/** The media storage's two answers a check's route is made of. */
+interface MediaStorageRoutes {
+  getAdapterForCollection(collection: string): IStorageAdapter;
+  getCollectionConfig(collection: string): { prefix?: string } | undefined;
+}
+
+/** Where the media collection's uploads go: the storage, and its folder there. */
+export interface MediaUploadRoute {
+  adapter: IStorageAdapter;
+  folder?: string;
+}
+
 /**
- * Where `adapter` points: its type, and a digest of the address it would serve
- * a file from (the bucket, region and endpoint it is set up with). No address
+ * The storage and folder the media collection's uploads go to. The check
+ * writes there and the card reads where it points from there, so both ask
+ * this one question the same way.
+ */
+export function mediaUploadRoute(media: MediaStorageRoutes): MediaUploadRoute {
+  const adapter = media.getAdapterForCollection("media");
+  const folder = media.getCollectionConfig("media")?.prefix;
+  return folder === undefined ? { adapter } : { adapter, folder };
+}
+
+/**
+ * Where `adapter` points, for uploads under `folder`: its type, and a digest
+ * of the address it would serve a file from (the bucket, region and endpoint
+ * it is set up with) and the folder. A key may reach one folder of a bucket
+ * and not another, so a new folder is a place not yet checked. No address
  * that can be formed says nothing of where it points, and only its type is kept.
  */
-export function storagePlace(adapter: IStorageAdapter): StoragePlace {
+export function storagePlace(
+  adapter: IStorageAdapter,
+  folder?: string
+): StoragePlace {
   const { type } = storageInUse(adapter);
   try {
     const address = adapter.getPublicUrl(PLACE_PROBE);
+    const digest = createHash("sha256").update(address);
+    // A NUL between them: no address or folder holds one, so no two pairs
+    // run together into the same text.
+    if (folder !== undefined) digest.update("\u0000").update(folder);
     return {
       storage: type,
-      place: createHash("sha256").update(address).digest("hex").slice(0, 16),
+      place: digest.digest("hex").slice(0, 16),
     };
   } catch {
     return { storage: type };
