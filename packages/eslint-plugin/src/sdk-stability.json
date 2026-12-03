@@ -450,6 +450,7 @@
       "FormFieldDescription",
       "FormFieldKind",
       "FormFieldOption",
+      "FormLayoutPlacement",
       "FormListing",
       "FormPlacement",
       "FormPlacementCount",

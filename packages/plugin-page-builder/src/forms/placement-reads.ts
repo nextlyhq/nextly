@@ -1,35 +1,65 @@
 /**
  * The placements reads over one installed site: the form and component
  * usage indexes in the plugin's own tables, their health from the backfill
- * host, and the entries a provider's asker may read, through the Direct API
- * with that asker's rights.
+ * host, the header & footer sets read live as the system, and the entries a
+ * provider's asker may read, through the Direct API with that asker's rights.
  *
  * @module forms/placement-reads
  */
 import { NextlyError, type PluginContext } from "@nextlyhq/plugin-sdk";
 import type { FormAccess } from "@nextlyhq/plugin-sdk/blocks";
 
+import { setBuilderPath } from "../admin/editor/set-address";
 import { COMPONENTS_SLUG } from "../collections/components";
+import { LAYOUTS_SLUG } from "../collections/layouts";
 import { indexHostFinder } from "../component-hosts";
 import { componentUsageIndex } from "../component-usage";
+import { PAGE_BUILDER_SETTINGS_SLUG } from "../default-layout/settings-single";
+import { readLayoutSettings, relationId } from "../default-layout/store";
+import { titleFieldIn } from "../entries-route";
+import { entryOf } from "../entry-reads";
 import { formUsageIndex } from "../form-usage";
 import { chunked } from "../id-batches";
+import { layoutPageReader } from "../layout-component-guard";
+import {
+  componentsNamedBy,
+  MAX_LAYOUTS_SCANNED,
+  type LayoutRecord,
+} from "../layout-component-usage";
 import type { BackfillHost } from "../usage-backfill-wiring";
 import { usageHealthService } from "../usage-health-service";
 import { usageTableOf, usageTableRows } from "../usage-index-tables";
 
-import type { PlacementReads, ReadableEntry } from "./placements";
+import type {
+  LayoutSet,
+  LayoutSets,
+  PlacementReads,
+  ReadableEntry,
+} from "./placements";
 
 /** How many entries one read names. */
 const IDS_PER_READ = 100;
 
-/** What an entry is called: its title, else its name or slug, else its id. */
-function titleOf(row: Record<string, unknown>, id: string): string {
-  for (const key of ["title", "name", "slug"]) {
-    const value = row[key];
-    if (typeof value === "string" && value.trim() !== "") return value;
+/**
+ * The field `collection` names its entries by, as the admin reads it, or
+ * `undefined` where it names none or cannot be read.
+ */
+async function titleFieldOf(
+  ctx: Pick<PluginContext, "services">,
+  collection: string
+): Promise<string | undefined> {
+  try {
+    const record: unknown = await ctx.services.collections.getCollection(
+      collection,
+      {}
+    );
+    return typeof record === "object" && record !== null
+      ? titleFieldIn(record)?.name
+      : undefined;
+  } catch (error) {
+    if (NextlyError.isNotFound(error)) return undefined;
+    throw error;
   }
-  return id;
 }
 
 /**
@@ -56,6 +86,7 @@ function readingAs(access: FormAccess) {
 
 /** The entries `ids` of `collection` `access` may read. */
 async function readableEntries(
+  ctx: Pick<PluginContext, "services">,
   collection: string,
   ids: readonly string[],
   access: FormAccess
@@ -64,6 +95,7 @@ async function readableEntries(
   // which must not load the server runtime until it reads.
   const { requireNextly } = await import("nextly/runtime");
   const nextly = requireNextly();
+  const titleField = await titleFieldOf(ctx, collection);
   const entries: ReadableEntry[] = [];
   for (const batch of chunked(ids, IDS_PER_READ)) {
     let items: readonly unknown[];
@@ -82,10 +114,11 @@ async function readableEntries(
       throw error;
     }
     for (const row of items as ReadonlyArray<Record<string, unknown>>) {
-      const id = String(row.id);
+      // Named as every other admin surface names the entry.
+      const entry = entryOf(row, titleField);
+      if (entry === undefined) continue;
       entries.push({
-        id,
-        title: titleOf(row, id),
+        ...entry,
         // A collection with no status publishes every entry it holds.
         published: row.status === undefined || row.status === "published",
       });
@@ -94,11 +127,44 @@ async function readableEntries(
   return entries;
 }
 
+/** The components a set's stored forms name: published, and any at all. */
+function layoutSetOf(record: LayoutRecord): LayoutSet | null {
+  const id = relationId(record.stored);
+  if (id === null) return null;
+  const stored = componentsNamedBy(record.stored);
+  const pending =
+    record.pending === null ? [] : componentsNamedBy(record.pending);
+  return {
+    id,
+    published: new Set(record.variant === "published" ? stored : []),
+    named: new Set([...stored, ...pending]),
+  };
+}
+
+/** Every header & footer set, read as the system, under the scan's bound. */
+async function readLayoutSets(collection: string): Promise<LayoutSets> {
+  const { requireNextly } = await import("nextly/runtime");
+  const read = layoutPageReader(requireNextly(), collection);
+  const sets: LayoutSet[] = [];
+  let scanned = 0;
+  for (let page = 1; ; page += 1) {
+    const answered = await read({ page });
+    for (const record of answered.items) {
+      scanned += 1;
+      if (scanned > MAX_LAYOUTS_SCANNED) return { sets, complete: false };
+      const set = layoutSetOf(record);
+      if (set !== null) sets.push(set);
+    }
+    if (!answered.hasNext) return { sets, complete: true };
+  }
+}
+
 /** The placements reads over the site `ctx` was started for. */
 export function placementReadsOf(
-  ctx: Pick<PluginContext, "db" | "self">,
+  ctx: Pick<PluginContext, "db" | "services" | "self">,
   requireInstalled: () => BackfillHost
 ): PlacementReads {
+  const layoutsSlug = () => ctx.self.collections[LAYOUTS_SLUG] ?? LAYOUTS_SLUG;
   return {
     rows: () => usageTableRows(ctx.db, usageTableOf(formUsageIndex)),
     health: () => usageHealthService(requireInstalled).read(formUsageIndex),
@@ -110,7 +176,20 @@ export function placementReadsOf(
       }),
     componentsSlug: () =>
       ctx.self.collections[COMPONENTS_SLUG] ?? COMPONENTS_SLUG,
+    layoutSets: () => readLayoutSets(layoutsSlug()),
+    siteDefault: async () => {
+      const { requireNextly } = await import("nextly/runtime");
+      const settings = await readLayoutSettings(requireNextly(), {
+        layouts: layoutsSlug(),
+        settings:
+          ctx.self.singles[PAGE_BUILDER_SETTINGS_SLUG] ??
+          PAGE_BUILDER_SETTINGS_SLUG,
+      });
+      return settings.defaultLayout;
+    },
+    layoutsSlug,
+    layoutEditHref: id => setBuilderPath(layoutsSlug(), id),
     readable: (collection, ids, access) =>
-      readableEntries(collection, ids, access),
+      readableEntries(ctx, collection, ids, access),
   };
 }

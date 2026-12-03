@@ -10,7 +10,10 @@
  *   not: an answer that matched on the ref alone would list it);
  * - each page is listed once, however many times it places the form;
  * - a page that stops placing the form stops being listed;
- * - a person who may not read the pages is told how many, never their names.
+ * - a person who may not read the pages is told how many, never their names;
+ * - a page is named as its collection names its entries (`useAsTitle`);
+ * - a header & footer set placing the form through a component is listed as
+ *   a set, apart from the pages, and the site's default is said to be it.
  */
 process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
@@ -27,8 +30,17 @@ import {
   type TestDialect,
   type TestNextly,
 } from "@nextlyhq/plugin-sdk/testing";
+import { defineCollection, text } from "nextly/config";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { LAYOUTS_SLUG } from "../collections/layouts";
+import { ensureDefaultLayout } from "../default-layout/ensure-default";
+import { PAGE_BUILDER_SETTINGS_SLUG } from "../default-layout/settings-single";
+import {
+  readLayoutSettings,
+  writeLayoutSettings,
+} from "../default-layout/store";
+import { BLOCKS_TYPE } from "../fields/blocksField";
 import { formUsageIndex } from "../form-usage";
 import { FORM_SERVICE } from "../forms/providers";
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
@@ -39,6 +51,8 @@ import {
   type UsageHealthService,
 } from "../usage-health-service";
 import { indexIsWhole } from "../usage-index-health";
+
+import { settleDefaultLayout } from "./settle-default-layout";
 
 /** A provider with no forms of its own to read: only its id matters here. */
 function provider(id: string): FormProvider {
@@ -88,6 +102,43 @@ function page(title: string, nodes: unknown[], status = "published") {
 }
 
 let current: TestNextly | undefined;
+
+/** A collection naming its entries by `heading`, which no convention guesses. */
+const ARTICLES = "fp_articles";
+const articles = defineCollection({
+  slug: ARTICLES,
+  admin: { useAsTitle: "heading" },
+  fields: [
+    text({ name: "heading" }),
+    { name: "content", type: BLOCKS_TYPE } as never,
+  ],
+});
+
+const SLUGS = {
+  layouts: LAYOUTS_SLUG,
+  settings: PAGE_BUILDER_SETTINGS_SLUG,
+} as const;
+
+const idOf = (created: unknown) =>
+  String((created as { item: { id: string | number } }).item.id);
+
+/** A person on the instance; the first made is its super-admin. */
+async function person(t: TestNextly, name: string) {
+  return {
+    as: "user" as const,
+    user: {
+      id: String(
+        (
+          await t.nextly.users.create({
+            email: `${name}@example.com`,
+            password: "Password123!",
+            data: { name, isActive: true },
+          })
+        ).item.id
+      ),
+    } as never,
+  };
+}
 
 /**
  * The form index swept over every stored document by the plugin's own
@@ -164,23 +215,8 @@ describe.each(getConfiguredTestDialects())(
       await create(page("Newsletter", [formBlock("d", "acme", "form-2")]));
       await create(page("Elsewhere", [formBlock("e", "other", "form-1")]));
 
-      // The instance's first user is its super-admin; the second holds no role.
-      const person = async (name: string) => ({
-        as: "user" as const,
-        user: {
-          id: String(
-            (
-              await t.nextly.users.create({
-                email: `${name}@example.com`,
-                password: "Password123!",
-                data: { name, isActive: true },
-              })
-            ).item.id
-          ),
-        } as never,
-      });
-      const owner = await person("owner");
-      const nobody = await person("nobody");
+      const owner = await person(t, "owner");
+      const nobody = await person(t, "nobody");
       const placements = (provider: string, ref: string, access = owner) =>
         service!.placementsOf(provider, ref, { access });
 
@@ -208,7 +244,7 @@ describe.each(getConfiguredTestDialects())(
         (
           await service!.countPlacements("acme", ["form-1", "form-2", "none"])
         ).get("form-1")
-      ).toEqual({ count: 3, complete: true });
+      ).toEqual({ count: 3, layouts: 0, complete: true });
 
       // Someone who may not read the pages: counted, not named.
       const unseen = await placements("acme", "form-1", nobody);
@@ -230,6 +266,105 @@ describe.each(getConfiguredTestDialects())(
         "Contact",
         "Drafted",
       ]);
+    });
+
+    it("names a page as its collection does, and lists the sets placing the form", async () => {
+      const plugin = pageBuilder();
+      current = await createTestNextly({
+        dialect,
+        plugins: [plugin, providers],
+        collections: [articles],
+        seedPublic: true,
+      });
+      const t = current;
+      await settleDefaultLayout(() =>
+        ensureDefaultLayout({ nextly: t.nextly, slugs: SLUGS, warn: () => {} })
+      );
+      const owner = await person(t, "owner");
+      const nobody = await person(t, "nobody");
+      const create = async (
+        collection: string,
+        data: Record<string, unknown>
+      ) =>
+        idOf(await t.nextly.create({ collection, data, overrideAccess: true }));
+
+      await create(ARTICLES, {
+        heading: "Launch notes",
+        content: {
+          formatVersion: 1,
+          kind: "page",
+          nodes: [formBlock("a", "acme", "form-9")],
+        },
+      });
+      const signup = await create("components", {
+        title: "Signup strip",
+        slug: "signup-strip",
+        content: {
+          formatVersion: 1,
+          kind: "component",
+          nodes: [formBlock("c", "acme", "form-9")],
+        },
+        status: "published",
+      });
+      // Unrelated: a set whose header places no form.
+      const plain = await create("components", {
+        title: "Plain",
+        slug: "plain",
+        content: { formatVersion: 1, kind: "component", nodes: [] },
+        status: "published",
+      });
+      const set = (slug: string, component: string, status: string) =>
+        create(LAYOUTS_SLUG, {
+          title: slug,
+          slug,
+          areas: [{ area: "footer", component }],
+          status,
+        });
+      const everywhere = await set("Everywhere", signup, "published");
+      await set("Unfinished", signup, "draft");
+      await set("Quiet", plain, "published");
+      await writeLayoutSettings(
+        t.nextly,
+        SLUGS,
+        await readLayoutSettings(t.nextly, SLUGS),
+        { defaultLayout: everywhere }
+      );
+      await indexSettled(plugin);
+
+      const placed = await service!.placementsOf("acme", "form-9", {
+        access: owner,
+      });
+      expect(placed.pages.map(entry => entry.title)).toEqual(["Launch notes"]);
+      expect(
+        placed.layouts.map(({ title, published, siteDefault }) => ({
+          title,
+          published,
+          siteDefault: siteDefault === true,
+        }))
+      ).toEqual([
+        { title: "Everywhere", published: true, siteDefault: true },
+        { title: "Unfinished", published: false, siteDefault: false },
+      ]);
+      expect(placed.layouts[0]?.editHref).toContain(everywhere);
+      expect(placed).toMatchObject({
+        hidden: 0,
+        hiddenLayouts: 0,
+        complete: true,
+      });
+      expect(
+        (await service!.countPlacements("acme", ["form-9"])).get("form-9")
+      ).toEqual({ count: 1, layouts: 2, complete: true });
+
+      // Someone who may open neither: counted, not named.
+      const unseen = await service!.placementsOf("acme", "form-9", {
+        access: nobody,
+      });
+      expect(unseen).toMatchObject({
+        pages: [],
+        layouts: [],
+        hidden: 1,
+        hiddenLayouts: 2,
+      });
     });
   }
 );

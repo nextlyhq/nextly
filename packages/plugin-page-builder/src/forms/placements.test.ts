@@ -11,6 +11,7 @@ import { formRefOf } from "../form-usage";
 import {
   countPlacements,
   placementsOf,
+  type LayoutSet,
   type PlacementReads,
 } from "./placements";
 
@@ -32,7 +33,9 @@ function row(id: string, entity: string, entityKey: string, formRef: string) {
 function reads(
   rows: unknown[],
   hostsOf: Record<string, HostRef[]>,
-  readableIds: ReadonlySet<string>
+  readableIds: ReadonlySet<string>,
+  componentIndexWhole = true,
+  sets: LayoutSet[] = []
 ): PlacementReads {
   return {
     rows: () => async () => ({ items: rows, hasNext: false }),
@@ -41,8 +44,12 @@ function reads(
       anyUndetermined: false,
     }),
     componentsSlug: () => "components",
+    layoutSets: async () => ({ sets, complete: true }),
+    siteDefault: async () => "main",
+    layoutsSlug: () => "layouts",
+    layoutEditHref: id => `/sets/${id}`,
     hosts: () => ({
-      whole: async () => true,
+      whole: async () => componentIndexWhole,
       placing: async ids => ({
         hosts: ids.flatMap(id => hostsOf[id] ?? []),
         complete: true,
@@ -92,6 +99,7 @@ describe("the pages a form is placed on, through components", () => {
     expect(answer.complete).toBe(true);
     expect((await countPlacements(placed, "acme", ["f1"])).get("f1")).toEqual({
       count: 3,
+      layouts: 0,
       complete: true,
     });
   });
@@ -107,6 +115,85 @@ describe("the pages a form is placed on, through components", () => {
       "f1",
       { as: "public" }
     );
-    expect(answer).toEqual({ pages: [], hidden: 1, complete: true });
+    expect(answer).toEqual({
+      pages: [],
+      layouts: [],
+      hidden: 1,
+      hiddenLayouts: 0,
+      complete: true,
+    });
+  });
+
+  it("says at least while the component index it follows is not whole", async () => {
+    const formRef = formRefOf("acme", "f1");
+    const rows = [
+      row("1", "pages", "home", formRef),
+      row("2", "components", "card", formRef),
+    ];
+    const hosts = { card: [page("a")] };
+    const following = reads(rows, hosts, new Set(["home", "a"]), false);
+    expect(
+      (await countPlacements(following, "acme", ["f1"])).get("f1")
+    ).toEqual({ count: 2, layouts: 0, complete: false });
+    // A form placed on pages only follows no component, so that index's
+    // health is not its business.
+    const direct = reads([rows[0]], hosts, new Set(["home"]), false);
+    expect((await countPlacements(direct, "acme", ["f1"])).get("f1")).toEqual({
+      count: 1,
+      layouts: 0,
+      complete: true,
+    });
+  });
+
+  it("lists the sets naming a component it reached, the default said", async () => {
+    const formRef = formRefOf("acme", "f1");
+    const placed = reads(
+      [row("1", "components", "card", formRef)],
+      // The card sits in the footer strip, which two sets name.
+      { card: [component("strip")] },
+      new Set(["main", "promo"]),
+      true,
+      [
+        {
+          id: "main",
+          published: new Set(["strip"]),
+          named: new Set(["strip"]),
+        },
+        // Only its unpublished edit names the strip.
+        { id: "promo", published: new Set(), named: new Set(["strip"]) },
+        {
+          id: "quiet",
+          published: new Set(["other"]),
+          named: new Set(["other"]),
+        },
+      ]
+    );
+    const answer = await placementsOf(placed, "acme", "f1", {
+      as: "user",
+      user: { id: "u1" } as never,
+    });
+    expect(answer.pages).toEqual([]);
+    expect(answer.layouts).toEqual([
+      {
+        collection: "layouts",
+        id: "main",
+        title: "layouts main",
+        published: true,
+        siteDefault: true,
+        editHref: "/sets/main",
+      },
+      {
+        collection: "layouts",
+        id: "promo",
+        title: "layouts promo",
+        published: false,
+        editHref: "/sets/promo",
+      },
+    ]);
+    expect((await countPlacements(placed, "acme", ["f1"])).get("f1")).toEqual({
+      count: 0,
+      layouts: 2,
+      complete: true,
+    });
   });
 });
