@@ -20,6 +20,7 @@ import { buildAuditLogWriter } from "../domains/audit/audit-log-writer";
 import { NextlyError } from "../errors/nextly-error";
 import { getCachedNextly } from "../init";
 import { env } from "../lib/env";
+import { ensureServicesInitialized } from "../route-handler";
 import { readProxyTrustSettings } from "../utils/proxy-trust";
 
 import {
@@ -86,11 +87,19 @@ async function liveDeps(): Promise<CliSignInRouteDeps> {
 
 const handlers = createCliSignInHandlers(liveDeps);
 
-/** Serve one of the command line's sign-in routes, as the route table named it. */
-export function handleCliSignInRequest(
+/**
+ * Serve one of the command line's sign-in routes, as the route table named
+ * it, booting the site first whatever the request carries. A sign-in's
+ * start, poll, exchange and renewal present neither a session nor a bearer
+ * token by design, so the route handler's credential-gated boot never runs
+ * for them, and on a cold handler they would reach services nothing had
+ * started.
+ */
+export async function handleCliSignInRequest(
   request: Request,
   method: string,
   routeParams: Record<string, string> | undefined
 ): Promise<Response> {
+  await ensureServicesInitialized();
   return dispatchCliSignIn(handlers, request, method, routeParams ?? {});
 }

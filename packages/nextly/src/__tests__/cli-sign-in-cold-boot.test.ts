@@ -10,10 +10,11 @@
  * services before anything had started them, and the first sign-in after a
  * cold start would fail.
  *
- * What serves the request is mocked, so what is asserted is only the order:
- * the boot, then the route. The rest of the service graph is mocked empty to
- * keep this file under the module budget's heavy line; a request that
- * reached any of it would fail on Vitest's missing-export error.
+ * The routes' handlers are mocked behind their real wiring, so what is
+ * asserted is only the order: the boot, then the route. The rest of the
+ * service graph is mocked empty to keep this file under the module budget's
+ * heavy line; a request that reached any of it would fail on Vitest's
+ * missing-export error.
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -27,8 +28,9 @@ vi.mock("../route-handler", async importOriginal => ({
   }),
 }));
 
-vi.mock("../api/cli-sign-in-wiring", () => ({
-  handleCliSignInRequest: vi.fn(async () => {
+vi.mock("../api/cli-sign-in", () => ({
+  createCliSignInHandlers: () => ({}),
+  dispatchCliSignIn: vi.fn(async () => {
     order.push("sign-in route");
     return new Response("{}", { status: 201 });
   }),
