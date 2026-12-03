@@ -6,7 +6,7 @@
  * collection made at runtime, as the Schema Builder makes one, whose main
  * field is a blocks field opens the same way with no restart, on its first
  * blocks field, asking nothing. In the builder, the top bar's ⋯ menu holds
- * "Open as form", which carries an unsaved edit to the form and back without
+ * "Open in the content editor", which carries an unsaved edit to the form and back without
  * asking, as the same words at the bottom of Page settings do, and "Pin to
  * dashboard", the entry page's own pin. The back arrow is
  * "Back to Pages", asking first while work is unsaved; on a post, which opens
@@ -216,17 +216,19 @@ test.describe("where a page opens", () => {
 });
 
 test.describe("the builder's ⋯ menu", () => {
-  test("Open as form carries an unsaved edit to the form and back, asking nothing", async ({
+  test("Open in the content editor carries an unsaved edit to the form and back, asking nothing", async ({
     page,
   }) => {
-    const title = `Open as form ${RUN}`;
+    const title = `Open in the content editor ${RUN}`;
     const id = await savePage(page.request, title);
     await gotoAdmin(page, `${LIST}/${id}/builder?field=content`);
     await builderOpen(page);
     await deleteSecondHeading(page);
 
     await moreMenu(page);
-    await page.getByRole("menuitem", { name: "Open as form" }).click();
+    await page
+      .getByRole("menuitem", { name: "Open in the content editor" })
+      .click();
     await expect(page).toHaveURL(formAt(id));
     await expect(leaveQuestion(page)).toHaveCount(0);
     // The form holds the edit, unsaved.
@@ -242,10 +244,10 @@ test.describe("the builder's ⋯ menu", () => {
     await expect(await block(page, SECOND)).toHaveCount(0);
   });
 
-  test("Open as form at the bottom of Page settings does the same", async ({
+  test("Open in the content editor at the bottom of Page settings does the same", async ({
     page,
   }) => {
-    const title = `Open as form from settings ${RUN}`;
+    const title = `Open in the content editor from settings ${RUN}`;
     const id = await savePage(page.request, title);
     await gotoAdmin(page, `${LIST}/${id}/builder?field=content`);
     await builderOpen(page);
@@ -259,7 +261,9 @@ test.describe("the builder's ⋯ menu", () => {
     await expect(
       settings.getByText("Saved with the page when you Save or Publish.")
     ).toBeVisible();
-    await settings.getByRole("button", { name: "Open as form" }).click();
+    await settings
+      .getByRole("button", { name: "Open in the content editor" })
+      .click();
     await expect(page).toHaveURL(formAt(id));
     await expect(leaveQuestion(page)).toHaveCount(0);
     await expect(

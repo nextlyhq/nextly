@@ -62,7 +62,7 @@ describe("DesignPanel", () => {
     const { mounted } = renderPanel("type");
 
     expect(
-      screen.getByRole("tab", { name: "Type" }).getAttribute("aria-selected")
+      screen.getByRole("tab", { name: "Text" }).getAttribute("aria-selected")
     ).toBe("true");
     expect(screen.getByText("type content")).toBeTruthy();
     expect(mounted).toEqual(["type"]);
@@ -209,11 +209,11 @@ describe("a style change undone behind the open tab", () => {
 });
 
 describe("the panel's header", () => {
-  it("is titled Design, above the tabs Colours, Type, Spacing and Styles", () => {
+  it("is titled Design, above the tabs Colors, Text, Spacing and Styles", () => {
     renderPanel("colours");
     const heading = screen.getByRole("heading", { name: "Design" });
     const tabs = screen.getAllByRole("tab").map(tab => tab.textContent);
-    expect(tabs).toEqual(["Colors", "Type", "Spacing", "Styles"]);
+    expect(tabs).toEqual(["Colors", "Text", "Spacing", "Styles"]);
     expect(
       heading.compareDocumentPosition(screen.getByRole("tablist")) &
         Node.DOCUMENT_POSITION_FOLLOWING
@@ -336,7 +336,7 @@ describe("the Design panel's search and folds", () => {
     expect(tabText("Colors")).toBe("Colors");
     fireEvent.change(search, { target: { value: "brand" } });
     expect(tabText("Colors")).toBe("Colors, 3 matches");
-    expect(tabText("Type")).toBe("Type, 1 match");
+    expect(tabText("Text")).toBe("Text, 1 match");
     expect(tabText("Spacing")).toBe("Spacing, 0 matches");
     // A tab that reports nothing shows no count.
     expect(tabText("Styles")).toBe("Styles");
@@ -477,6 +477,42 @@ describe("the Design panel's search and folds", () => {
     });
   });
 
+  it("opens the tab's declared first group on a first visit, though a part drawn above it arrives late", async () => {
+    /** Fonts, a part whose code arrives after the rest of the tab. */
+    function LateFonts(): React.JSX.Element | null {
+      const [arrived, setArrived] = React.useState(false);
+      React.useEffect(() => {
+        const timer = window.setTimeout(() => setArrived(true), 20);
+        return () => window.clearTimeout(timer);
+      }, []);
+      return arrived ? <Group id="font-roles" rows="font rows" /> : null;
+    }
+    const tabs = {
+      colours: () => null,
+      type: () => (
+        <>
+          <LateFonts />
+          <Group id="site-text" rows="site text rows" />
+        </>
+      ),
+      spacing: () => null,
+      styles: () => null,
+    };
+    render(
+      <DesignPanel
+        view={{ current: "type", choose: vi.fn() }}
+        tabs={tabs}
+        foldStore={memoryStore()}
+        firstGroups={{ type: "font-roles" }}
+      />
+    );
+    // Before Fonts arrives, the group drawn first is not the one a first
+    // visit opens, so it is never shown open.
+    expect(screen.queryByText("site text rows")).toBeNull();
+    await screen.findByText("font rows");
+    expect(screen.queryByText("site text rows")).toBeNull();
+  });
+
   it("reads the author's folds when their store arrives after the panel opened, and builds on them", () => {
     const tabs = {
       colours: () => <Reporting />,
@@ -487,9 +523,16 @@ describe("the Design panel's search and folds", () => {
     const view = { current: "colours", choose: vi.fn() };
     const { rerender } = render(<DesignPanel view={view} tabs={tabs} />);
     expect(screen.getByText("brand rows")).toBeTruthy();
-    // The author becomes known: their store holds the groups they opened.
+    // The author becomes known: their store holds the groups they opened,
+    // and the first one, which they folded.
     const store = memoryStore();
-    store.write(JSON.stringify({ colours: ["surfaces"], type: ["fonts"] }));
+    store.write(
+      JSON.stringify({
+        colours: ["surfaces"],
+        type: ["fonts"],
+        "~folded": { colours: ["brand"] },
+      })
+    );
     rerender(<DesignPanel view={view} tabs={tabs} foldStore={store} />);
     expect(screen.queryByText("brand rows")).toBeNull();
     expect(screen.getByText("surface rows")).toBeTruthy();
@@ -609,7 +652,7 @@ describe("Manage fonts… from a Font control in Design", () => {
     rerender(FONTS_SCREEN_VIEW);
     expect(screen.getByRole("region", { name: "Fonts" })).toBeTruthy();
     // Over the tabs: none of Design's own controls are left beside it.
-    expect(screen.queryByRole("tab", { name: "Type" })).toBeNull();
+    expect(screen.queryByRole("tab", { name: "Text" })).toBeNull();
     expect(screen.queryByText("type rows")).toBeNull();
   });
 
@@ -659,7 +702,7 @@ describe("Manage fonts… from a Font control in Design", () => {
     await waitFor(
       () =>
         expect(document.activeElement).toBe(
-          screen.getByRole("tab", { name: "Type" })
+          screen.getByRole("tab", { name: "Text" })
         ),
       { timeout: 4000 }
     );

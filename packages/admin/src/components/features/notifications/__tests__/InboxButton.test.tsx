@@ -16,6 +16,7 @@ import {
 } from "@tanstack/react-query";
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -44,7 +45,13 @@ const server = vi.hoisted(() => ({
       body?: string;
       subject: { type: string; id: string; link: string | null; gone: boolean };
       createdAt: string;
+      updatedAt: string;
       readAt: string | null;
+      intent: "activity" | "operational";
+      critical: boolean;
+      resolvedAt: string | null;
+      doneAt: string | null;
+      group: { key: string; count: number } | null;
     }>
   >,
   /** Every request, as `GET /path` or `POST /path`. */
@@ -61,12 +68,18 @@ vi.mock("@admin/lib/api/protectedApi", () => {
     inTab(tab).filter(item => item.readAt === null).length;
   const named = (body: Record<string, unknown>, id: string) =>
     Array.isArray(body.ids) && body.ids.includes(id);
-  /** Read the named items, or every unread one in the tab, as the route does. */
+  /**
+   * Read the named items, or every unread one in the tab, as the route does;
+   * with `open`, only alerts still open.
+   */
   const markRead = (body: Record<string, unknown>): number => {
     const pool = body.all === true ? inTab(body.tab) : all();
     const marked = pool.filter(
       item =>
-        item.readAt === null && (body.all === true || named(body, item.id))
+        item.readAt === null &&
+        (body.open !== true ||
+          (item.intent === "operational" && item.resolvedAt === null)) &&
+        (body.all === true || named(body, item.id))
     );
     for (const item of marked) item.readAt = new Date().toISOString();
     return marked.length;
@@ -84,14 +97,28 @@ vi.mock("@admin/lib/api/protectedApi", () => {
       get: vi.fn(async (path: string) => {
         server.asked.push(`GET ${path}`);
         const url = new URL(path, "https://admin.test");
+        const openAlerts = () =>
+          server.items.alerts.filter(entry => entry.resolvedAt === null);
         if (url.pathname === "/notices/count") {
           // One answer for the button and both tabs, as the route gives it.
-          return { total: unread(null), alerts: unread("alerts") };
+          // An alert counts as unread only while it is open.
+          return {
+            total:
+              unread("for-you") +
+              openAlerts().filter(entry => entry.readAt === null).length,
+            forYou: unread("for-you"),
+            alerts: openAlerts().length,
+            critical: openAlerts().filter(entry => entry.critical).length,
+          };
         }
         if (url.pathname === "/notices") {
           const tab = url.searchParams.get("tab");
           const items =
-            tab === "for-you" || tab === "alerts" ? server.items[tab] : all();
+            tab === "alerts" && url.searchParams.get("open") === "true"
+              ? openAlerts()
+              : tab === "for-you" || tab === "alerts"
+                ? server.items[tab]
+                : all();
           // Copies, as a real answer is: a later change on the server must
           // not reach an answer the admin already holds.
           return {
@@ -114,10 +141,11 @@ vi.mock("@admin/lib/api/protectedApi", () => {
   };
 });
 
-vi.mock("@admin/components/ui", async () => {
-  const actual = await vi.importActual<typeof import("@admin/components/ui")>(
-    "@admin/components/ui"
-  );
+// The Inbox takes toast from its own module, so that is the one watched.
+vi.mock("@admin/components/ui/toaster", async () => {
+  const actual = await vi.importActual<
+    typeof import("@admin/components/ui/toaster")
+  >("@admin/components/ui/toaster");
   return { ...actual, toast: { ...actual.toast, error: vi.fn() } };
 });
 vi.mock("@admin/lib/navigation", () => ({ navigateTo: vi.fn() }));
@@ -128,8 +156,12 @@ vi.mock("@admin/hooks/useCurrentUserPermissions", () => ({
   useCurrentUserPermissions: () => ({ isSuperAdmin: true, isLoading: false }),
 }));
 
-import { toast } from "@admin/components/ui";
+import { toast } from "@admin/components/ui/toaster";
 import { protectedApi } from "@admin/lib/api/protectedApi";
+import {
+  getGlobalDateTimeConfig,
+  setGlobalDateTimeConfig,
+} from "@admin/lib/dates/format";
 import { navigateTo } from "@admin/lib/navigation";
 
 import { InboxButton } from "../InboxButton";
@@ -144,24 +176,42 @@ function item(
     read?: boolean;
     link?: string | null;
     hoursAgo?: number;
+    critical?: boolean;
+    fixed?: boolean;
+    grouped?: number;
   } = {}
 ): Notice {
   const link =
     options.link === undefined ? `/admin/things/${id}` : options.link;
+  const at = new Date(
+    Date.now() - (options.hoursAgo ?? 2) * HOUR
+  ).toISOString();
   return {
     id,
     kind: options.kind ?? "workflows.assigned",
     title,
     subject: { type: "thing", id: `s-${id}`, link, gone: false },
-    createdAt: new Date(
-      Date.now() - (options.hoursAgo ?? 2) * HOUR
-    ).toISOString(),
+    createdAt: at,
+    updatedAt: at,
     readAt: options.read ? new Date().toISOString() : null,
+    // Filed by the tab it is put in (`fill`).
+    intent: "activity",
+    critical: options.critical ?? false,
+    resolvedAt: options.fixed ? new Date().toISOString() : null,
+    doneAt: null,
+    group:
+      options.grouped === undefined
+        ? null
+        : { key: "orders.example.com", count: options.grouped },
   };
 }
 
+/** A tab's items, each filed under the intent that tab lists. */
 function fill(tab: InboxTab, items: Notice[]): void {
-  server.items[tab] = items;
+  server.items[tab] = items.map(entry => ({
+    ...entry,
+    intent: tab === "alerts" ? "operational" : "activity",
+  }));
 }
 
 const unreadOnServer = (): number =>
@@ -188,6 +238,11 @@ function wrapper(gcTime = 0): (props: { children: ReactNode }) => ReactElement {
 
 function renderInbox(gcTime?: number): void {
   render(<InboxButton />, { wrapper: wrapper(gcTime) });
+}
+
+/** Take the Inbox down, to render it again from the server as it now is. */
+function cleanupInbox(): void {
+  cleanup();
 }
 
 /** The button, once the count is in. */
@@ -242,15 +297,15 @@ describe("the Inbox button", () => {
     fill("for-you", [item("n1", "Spring launch was assigned to you")]);
     renderInbox();
     await button("Inbox, 1 unread");
-    expect(server.asked).toEqual(["GET /notices/count?unread=true"]);
+    expect(server.asked).toEqual(["GET /notices/count"]);
 
     await openInbox();
     await screen.findByText("Spring launch was assigned to you");
     // Opening asks the same count once more, for both tabs at once, and the
     // shown tab's items.
     expect(server.asked).toEqual([
-      "GET /notices/count?unread=true",
-      "GET /notices/count?unread=true",
+      "GET /notices/count",
+      "GET /notices/count",
       "GET /notices?tab=for-you&page=1&limit=20",
     ]);
     expect(server.asked.some(request => request.includes("journal"))).toBe(
@@ -307,7 +362,7 @@ describe("the Inbox button", () => {
 });
 
 describe("the Inbox popover", () => {
-  it("is headed Inbox, with Mark all read and two tabs, each with its unread count", async () => {
+  it("is headed Inbox, with Mark all read and two tabs, For you with its unread count and Alerts with its open alerts", async () => {
     fill("for-you", [item("n1", "One"), item("n2", "Two")]);
     fill("alerts", [
       item("a1", "Email isn't sending", { kind: "email.not-sending" }),
@@ -320,7 +375,7 @@ describe("the Inbox popover", () => {
       within(tabs)
         .getAllByRole("tab")
         .map(tab => tab.textContent)
-    ).toEqual(["For you 2 unread", "Alerts 1 unread"]);
+    ).toEqual(["For you 2 unread", "Alerts 1 open"]);
   });
 
   it.each([
@@ -345,7 +400,8 @@ describe("the Inbox popover", () => {
 
   it("stays on the tab it opened on as its items are read", async () => {
     // Opened on Alerts for its one unread alert; reading that alert where it
-    // is empties the Alerts count, and the person is still on Alerts.
+    // is leaves Alerts with no unread item, which would open For you, and
+    // the person is still on Alerts. The alert stays, open, until it is fixed.
     fill("for-you", [item("n1", "Assigned")]);
     fill("alerts", [
       item("a1", "Job failed", { kind: "jobs.failed", link: null }),
@@ -356,10 +412,10 @@ describe("the Inbox popover", () => {
       "Alerts"
     );
     fireEvent.click(await screen.findByRole("button", { name: /Job failed/ }));
-    await waitFor(() =>
-      expect(
-        within(tabs).getByRole("tab", { name: /Alerts/ })
-      ).toHaveTextContent(/^Alerts$/)
+    await waitFor(() => expect(unreadOnServer()).toBe(1));
+    await button("Inbox, 1 unread");
+    expect(within(tabs).getByRole("tab", { name: /Alerts/ })).toHaveTextContent(
+      "Alerts 1 open"
     );
     expect(within(tabs).getByRole("tab", { selected: true })).toHaveTextContent(
       "Alerts"
@@ -760,5 +816,149 @@ describe("the Inbox popover", () => {
     expect(
       screen.getByRole("button", { name: "More actions for One" })
     ).toBeInTheDocument();
+  });
+});
+
+describe("Inbox alerts", () => {
+  it("says an open alert stays until fixed, read or not, and since when", async () => {
+    fill("alerts", [
+      item("a1", "Email isn't sending.", { critical: true, hoursAgo: 0.5 }),
+      item("a2", "A key expires in 3 days", { read: true, hoursAgo: 30 }),
+    ]);
+    renderInbox();
+    const tabs = await openInbox();
+    fireEvent.mouseDown(within(tabs).getByRole("tab", { name: /Alerts/ }));
+    const rows = await screen.findAllByTestId("inbox-open-alert");
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      expect(row.textContent).toContain("stays until fixed");
+      expect(row.textContent).toMatch(/since /);
+    }
+    // A critical one is drawn as needing attention; the other is not.
+    expect(rows[0]!.className).toContain("bg-danger-surface");
+    expect(rows[1]!.className).not.toContain("bg-danger-surface");
+  });
+
+  it("says since when in the admin's time zone, not the browser's", async () => {
+    // Noon on 1 March in UTC is still 1 March from UTC-12 to UTC+11, and
+    // already 2 March in the admin's zone, UTC+14.
+    const began = "2026-03-01T12:00:00.000Z";
+    const before = getGlobalDateTimeConfig();
+    setGlobalDateTimeConfig({
+      ...before,
+      timezone: "Pacific/Kiritimati",
+      locale: "en-US",
+    });
+    try {
+      fill("alerts", [
+        { ...item("a1", "Email isn't sending."), createdAt: began },
+      ]);
+      renderInbox();
+      const tabs = await openInbox();
+      fireEvent.mouseDown(within(tabs).getByRole("tab", { name: /Alerts/ }));
+      const row = await screen.findByTestId("inbox-open-alert");
+      expect(row.textContent).toContain("since Mar 2");
+    } finally {
+      setGlobalDateTimeConfig(before);
+    }
+  });
+
+  it("takes a fixed alert out of the popover, and out of the Alerts count", async () => {
+    fill("alerts", [
+      item("a1", "Release stopped", { fixed: true }),
+      item("a2", "Webhook failed"),
+    ]);
+    renderInbox();
+    const tabs = await openInbox();
+    const alerts = within(tabs).getByRole("tab", { name: /Alerts/ });
+    expect(alerts.textContent).toBe("Alerts 1 open");
+    fireEvent.mouseDown(alerts);
+    const list = await screen.findByRole("list", { name: "Alerts" });
+    expect(within(list).queryByText("Release stopped")).toBeNull();
+    expect(within(list).getByText("Webhook failed")).toBeTruthy();
+    expect(server.asked).toContain(
+      "GET /notices?tab=alerts&open=true&page=1&limit=20"
+    );
+  });
+
+  it("marks read only the open alerts it shows, never a fixed one it left out", async () => {
+    fill("alerts", [
+      item("a1", "Release stopped", { fixed: true }),
+      item("a2", "Webhook failed"),
+    ]);
+    renderInbox();
+    const tabs = await openInbox();
+    fireEvent.mouseDown(within(tabs).getByRole("tab", { name: /Alerts/ }));
+    await screen.findByRole("list", { name: "Alerts" });
+    fireEvent.click(screen.getByRole("button", { name: "Mark all read" }));
+    await waitFor(() =>
+      expect(
+        server.items.alerts.find(entry => entry.id === "a2")?.readAt
+      ).not.toBeNull()
+    );
+    expect(
+      server.items.alerts.find(entry => entry.id === "a1")?.readAt
+    ).toBeNull();
+  });
+
+  it.each([
+    [1, false],
+    [2, true],
+    [50, true],
+  ])(
+    "draws a group of %i as one row, said to be grouped only when it holds more than one",
+    async (count, grouped) => {
+      const title =
+        count === 1
+          ? "A delivery to orders.example.com failed"
+          : `${count} deliveries to orders.example.com failed`;
+      fill("alerts", [item("g", title, { grouped: count, hoursAgo: 40 / 60 })]);
+      renderInbox();
+      const tabs = await openInbox();
+      fireEvent.mouseDown(within(tabs).getByRole("tab", { name: /Alerts/ }));
+      const row = await screen.findByTestId("inbox-open-alert");
+      expect(screen.getAllByTestId("inbox-open-alert")).toHaveLength(1);
+      expect(row.textContent).toContain(title);
+      // The newest one's time, then "grouped", then that it stays until fixed:
+      // a group of alerts stays until fixed as each of its alerts does.
+      if (grouped) {
+        expect(row.textContent).toMatch(/ago · grouped · stays until fixed/);
+      } else {
+        expect(row.textContent).not.toContain("grouped");
+        expect(row.textContent).toMatch(/since .* · stays until fixed/);
+      }
+    }
+  );
+
+  it("marks the Inbox button while a critical alert is open, and says so, even with nothing unread", async () => {
+    fill("for-you", [item("f1", "Assigned"), item("f2", "Approved")]);
+    fill("alerts", [item("a1", "Email isn't sending.", { critical: true })]);
+    renderInbox();
+    await button("Inbox, 3 unread, 1 critical alert");
+    expect(screen.getByTestId("inbox-critical-mark")).toBeTruthy();
+    cleanupInbox();
+
+    // Read, but still open: no unread count, and still the red mark.
+    for (const entry of [...server.items["for-you"], ...server.items.alerts]) {
+      entry.readAt = new Date().toISOString();
+    }
+    renderInbox();
+    await button("Inbox, 1 critical alert");
+    expect(screen.getByTestId("inbox-critical-mark")).toBeTruthy();
+    expect(screen.queryByTestId("inbox-badge")).toBeNull();
+    cleanupInbox();
+
+    // Fixed: no mark, and the name says nothing of it.
+    server.items.alerts[0]!.resolvedAt = new Date().toISOString();
+    renderInbox();
+    await button("Inbox");
+    expect(screen.queryByTestId("inbox-critical-mark")).toBeNull();
+  });
+
+  it("does not mark the button for an open alert that is not critical", async () => {
+    fill("alerts", [item("a1", "Webhook failed", { read: true })]);
+    renderInbox();
+    await button("Inbox");
+    expect(screen.queryByTestId("inbox-critical-mark")).toBeNull();
   });
 });

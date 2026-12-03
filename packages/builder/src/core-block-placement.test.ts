@@ -61,8 +61,8 @@ function placesOf(block: (typeof coreBlocks)[number]): SettingPlace[] {
 }
 
 describe("the core blocks' settings", () => {
-  it("covers all 23 core blocks", () => {
-    expect(coreBlocks).toHaveLength(23);
+  it("covers all 24 core blocks", () => {
+    expect(coreBlocks).toHaveLength(24);
   });
 
   it("are each where the fixture places them", () => {

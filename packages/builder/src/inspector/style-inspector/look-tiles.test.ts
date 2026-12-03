@@ -14,7 +14,6 @@ import {
   lookTiles,
   lookStageStyle,
   lookTileStyle,
-  withLook,
   wornLook,
 } from "./look-tiles";
 
@@ -125,11 +124,14 @@ describe("wearing a look", () => {
 
   it("swaps the look and keeps the shared style", () => {
     const looks = [outline, secondary];
-    expect(withLook([card.id, outline.id], looks, secondary.id)).toEqual([
-      secondary.id,
-      card.id,
-    ]);
-    expect(withLook([card.id, outline.id], looks, null)).toEqual([card.id]);
+    expect(lookChoice([card.id, outline.id], looks, secondary.id)).toEqual({
+      kind: "apply",
+      classes: [secondary.id, card.id],
+    });
+    expect(lookChoice([card.id, outline.id], looks, null)).toEqual({
+      kind: "apply",
+      classes: [card.id],
+    });
   });
 });
 

@@ -1,3 +1,4 @@
+import { startMediaFirstPage } from "../components/features/media-library/media-first-page";
 import { WORKFLOW_SETTINGS_READ } from "../components/features/settings/workflows/workflow-permissions";
 import { settingsPanelSlugs } from "../components/layout/sidebar/lib/settings-nav";
 import {
@@ -33,7 +34,6 @@ import {
 import { apiKeyGrantsFor } from "../lib/permissions/api-key-actions";
 import {
   CHANGE_SETTINGS,
-  CREATE_SETTINGS,
   READ_SETTINGS,
 } from "../lib/permissions/system-policy";
 import type { PageProps } from "../lib/routing";
@@ -96,7 +96,12 @@ const FieldGroupsPage = lazyRoute(
 );
 const DashboardPage = lazyRoute(() => import("./dashboard/index"));
 const AccountPage = lazyRoute(() => import("./dashboard/account/index"));
-const MediaLibraryPage = lazyRoute(() => import("./dashboard/media/index"));
+// Media's first page is asked for beside its code, rather than after it
+// arrives and the screen mounts.
+const MediaLibraryPage = lazyRoute(
+  () => import("./dashboard/media/index"),
+  startMediaFirstPage
+);
 const PluginDetailPage = lazyRoute(() => import("./dashboard/plugins/[slug]"));
 const PluginSettingsPage = lazyRoute(
   () => import("./dashboard/plugins/[slug]/settings")
@@ -119,6 +124,9 @@ const EmailSettingsRedirect = lazyRoute(
 );
 const FieldGroupsLandingRedirect = lazyRoute(
   () => import("./dashboard/redirects/FieldGroupsLandingRedirect")
+);
+const UserFieldsRedirect = lazyRoute(
+  () => import("./dashboard/redirects/UserFieldsRedirect")
 );
 const SinglesOverviewPage = lazyRoute(
   () => import("./dashboard/content/singles")
@@ -183,12 +191,6 @@ const TranslationsPage = lazyRoute(
 );
 const CreateUserPage = lazyRoute(() => import("./dashboard/users/create"));
 const EditUserPage = lazyRoute(() => import("./dashboard/users/edit"));
-const CreateUserFieldPage = lazyRoute(
-  () => import("./dashboard/users/fields/create")
-);
-const EditUserFieldPage = lazyRoute(
-  () => import("./dashboard/users/fields/edit/[id]")
-);
 const UserFieldsPage = lazyRoute(
   () => import("./dashboard/users/fields/index")
 );
@@ -933,28 +935,60 @@ export const routeConfig: Record<string, RouteConfig> = {
     section: "plugins",
   },
 
+  // Custom user fields change the database's schema, so their pages are the
+  // builder's, under Builders: never offered in production, nor where
+  // `showBuilder` is false.
   [ROUTES.USERS_FIELDS]: {
     component: UserFieldsPage,
     screenName: USER_FIELDS_NAME,
     type: "private",
+    requiresBuilder: true,
     requiredPermission: READ_SETTINGS,
-    section: overridableBy("settings"),
+    section: builderSection("settings"),
   },
+  // The pages a field was once created and edited on, and where the user
+  // fields pages were under Users: each sends its visitor on to the page,
+  // where fields are added and edited in place. Builder routes like it, so
+  // where the Builder is not offered they leave as any Builder address does.
   [ROUTES.USERS_FIELDS_CREATE]: {
-    component: CreateUserFieldPage,
+    component: UserFieldsRedirect,
     screenName: USER_FIELDS_NAME,
     type: "private",
-    requiredPermission: CREATE_SETTINGS,
-    section: overridableBy("settings"),
-  },
-  // Opened on read, since the page first loads what it shows and that read
-  // asks `read-settings`; the form is read-only without `update-settings`.
-  [ROUTES.USERS_FIELDS_EDIT]: {
-    component: EditUserFieldPage,
-    screenName: USER_FIELDS_NAME,
-    type: "private",
+    requiresBuilder: true,
     requiredPermission: READ_SETTINGS,
-    section: overridableBy("settings"),
+    section: builderSection("settings"),
+  },
+  [ROUTES.USERS_FIELDS_EDIT]: {
+    component: UserFieldsRedirect,
+    screenName: USER_FIELDS_NAME,
+    type: "private",
+    requiresBuilder: true,
+    requiredPermission: READ_SETTINGS,
+    section: builderSection("settings"),
+  },
+  [ROUTES.USERS_FIELDS_LEGACY]: {
+    component: UserFieldsRedirect,
+    screenName: USER_FIELDS_NAME,
+    type: "private",
+    requiresBuilder: true,
+    requiredPermission: READ_SETTINGS,
+    section: builderSection("settings"),
+  },
+  [ROUTES.USERS_FIELDS_CREATE_LEGACY]: {
+    component: UserFieldsRedirect,
+    screenName: USER_FIELDS_NAME,
+    type: "private",
+    requiresBuilder: true,
+    requiredPermission: READ_SETTINGS,
+    section: builderSection("settings"),
+  },
+  [ROUTES.USERS_FIELDS_EDIT_LEGACY]: {
+    component: UserFieldsRedirect,
+    screenName: USER_FIELDS_NAME,
+    type: "private",
+    requiresBuilder: true,
+    requiredPermission: READ_SETTINGS,
+    section: builderSection("settings"),
   },
 };
 

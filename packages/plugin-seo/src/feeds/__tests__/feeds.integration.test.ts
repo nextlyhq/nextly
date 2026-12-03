@@ -394,6 +394,29 @@ describe.each(getConfiguredTestDialects())("RSS feeds (%s)", dialect => {
     expect(after?.guid).toBe(before?.guid);
   });
 
+  it("gives each item its canonical address as a permalink guid where the feed asks for addresses", async () => {
+    const t = await boot(dialect, {
+      feeds: {
+        site: { path: "/feed.xml", sources: ["posts", releases], guid: "link" },
+      },
+    });
+    await post(t, "hello", "published", {
+      publishedAt: "2026-11-25T09:00:00.000Z",
+    });
+
+    const site = await feed("/feed.xml");
+    expect(rssProblems(site.body, `${SITE}/feed.xml`, xml)).toEqual([]);
+    const items = itemsOf(site.body);
+    expect(items.map(item => [item.link, item.guid])).toEqual([
+      [`${SITE}/blog/hello`, `${SITE}/blog/hello`],
+      [`${SITE}/changelog#1.1.0`, `${SITE}/changelog#1.1.0`],
+    ]);
+    expect(site.body.match(/<guid isPermaLink="[a-z]+">/g)).toEqual([
+      '<guid isPermaLink="true">',
+      '<guid isPermaLink="true">',
+    ]);
+  });
+
   it("are linked from the head of the pages they belong to, and named in llms.txt", async () => {
     const t = await boot(dialect);
     const hello = await post(t, "hello", "published");

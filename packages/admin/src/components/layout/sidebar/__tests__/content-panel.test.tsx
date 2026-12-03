@@ -2,7 +2,7 @@
  * The Content panel is one list: collections under a Collections heading,
  * then Singles under a Singles heading, each with its count, under one
  * search. These pin what a person relies on: the order and the counts, the
- * `sidebarGroup` sub-headings, the search across both headings and its empty
+ * Content menu group sub-headings, the search across both headings and its empty
  * line, folds remembered for the person, the icons, and that a kind the
  * reader may not read has no heading.
  *
@@ -24,20 +24,26 @@ import {
   drawnText,
   nameHoldsDrawnText,
 } from "@admin/__tests__/helpers/label-in-name";
+import type { ContentMenuGroup } from "@admin/services/collectionApi";
 import type { AdminBranding } from "@admin/types/branding";
 
 type FixtureCollection = {
   id: string;
   name: string;
   label: string;
-  admin?: { sidebarGroup?: string; icon?: string; order?: number };
+  admin?: {
+    group?: string;
+    sidebarGroup?: string;
+    icon?: string;
+    order?: number;
+  };
   workflow?: { slug: string; label: string } | null;
 };
 type FixtureSingle = {
   id: string;
   slug: string;
   label: string;
-  admin?: { icon?: string };
+  admin?: { icon?: string; group?: string };
 };
 
 const lists = vi.hoisted(() => ({
@@ -46,6 +52,65 @@ const lists = vi.hoisted(() => ({
   singlesComplete: true,
   collectionsComplete: true,
   branding: {} as AdminBranding,
+  /** The headings the server answers; null derives them from the lists. */
+  groups: null as ContentMenuGroup[] | null,
+  /** The slugs the reader has pinned. */
+  pinned: [] as string[],
+}));
+
+/**
+ * The headings a server arranging these fixtures answers, for the cases that
+ * do not set them: each `admin.group` where its first type falls, in the
+ * fixtures' order, then the ungrouped collections, then the ungrouped Singles.
+ * The arrangement itself is the server's and is tested there.
+ */
+function derivedGroups(): ContentMenuGroup[] {
+  const groups = new Map<string, ContentMenuGroup & { kind: "group" }>();
+  const collections: ContentMenuGroup = { kind: "collections", items: [] };
+  const singles: ContentMenuGroup = { kind: "singles", items: [] };
+  const place = (
+    kind: "collection" | "single",
+    slug: string,
+    group: string | undefined
+  ) => {
+    const name = group?.trim();
+    if (!name) {
+      (kind === "collection" ? collections : singles).items.push({
+        kind,
+        slug,
+      });
+      return;
+    }
+    const key = name.toLowerCase();
+    const heading = groups.get(key) ?? {
+      kind: "group" as const,
+      key,
+      name,
+      items: [],
+    };
+    heading.items.push({ kind, slug });
+    groups.set(key, heading);
+  };
+  // By label, as a server arranging fixtures that set no order and are not
+  // declared in code lists them.
+  const byLabel = <T extends { label: string }>(items: readonly T[]) =>
+    [...items].sort((a, b) => a.label.localeCompare(b.label));
+  for (const c of byLabel(lists.collections))
+    place("collection", c.name, c.admin?.group);
+  for (const s of byLabel(lists.singles))
+    place("single", s.slug, s.admin?.group);
+  return [...groups.values(), collections, singles].filter(
+    g => g.items.length > 0
+  );
+}
+
+vi.mock("@admin/hooks/queries/useContentMenu", async importOriginal => ({
+  ...(await importOriginal<object>()),
+  useContentMenuGroups: () => ({
+    data: lists.groups ?? derivedGroups(),
+    isPending: false,
+    isError: false,
+  }),
 }));
 
 vi.mock("@admin/hooks/useSidebarContentLists", async () => {
@@ -75,7 +140,7 @@ vi.mock("@admin/hooks/useSidebarContentLists", async () => {
         isLoading: false,
         isComplete: lists.collectionsComplete,
         error: null,
-        isPinned: () => false,
+        isPinned: (slug: string) => lists.pinned.includes(slug),
         togglePin: () => {},
       };
     },
@@ -86,7 +151,7 @@ vi.mock("@admin/hooks/useSidebarContentLists", async () => {
       }),
       isLoading: false,
       isComplete: lists.singlesComplete,
-      isPinned: () => false,
+      isPinned: (slug: string) => lists.pinned.includes(slug),
       togglePin: () => {},
     }),
   };
@@ -211,6 +276,8 @@ beforeEach(() => {
     { id: "s2", slug: "footer", label: "Footer" },
   ];
   lists.singlesComplete = true;
+  lists.groups = null;
+  lists.pinned = [];
   lists.collectionsComplete = true;
   lists.branding = {};
   scope.reviews = false;
@@ -250,8 +317,8 @@ describe("ContentPanel", () => {
       "Authors",
       "Posts",
       "Singles 2",
-      "Footer",
-      "Homepage",
+      "Footer Single",
+      "Homepage Single",
     ]);
     expect(heading("Collections")).toHaveAttribute("aria-expanded", "true");
     expect(heading("Singles")).toHaveAttribute("aria-expanded", "true");
@@ -265,72 +332,142 @@ describe("ContentPanel", () => {
     expect(screen.queryByRole("tab")).not.toBeInTheDocument();
   });
 
-  it("lists each sidebarGroup under its own sub-heading, groups as they first appear, then the ungrouped", () => {
+  it("draws the server's headings in its order, each group's collections and Singles together", () => {
     lists.collections = [
-      // Out of order on purpose: the panel's order comes from admin.order,
-      // then the name, not from the order the server sent.
-      {
-        id: "c1",
-        name: "newsletters",
-        label: "Newsletters",
-        admin: { sidebarGroup: "marketing", order: 30 },
-      },
-      {
-        id: "c2",
-        name: "products",
-        label: "Products",
-        admin: { sidebarGroup: "shop", order: 20 },
-      },
-      { id: "c3", name: "posts", label: "Posts", admin: { order: 40 } },
-      {
-        id: "c4",
-        name: "case-studies",
-        label: "Case Studies",
-        admin: { sidebarGroup: "marketing", order: 10 },
-      },
-      {
-        id: "c5",
-        name: "pages",
-        label: "Pages",
-        admin: { sidebarGroup: "collections", order: 50 },
-      },
+      { id: "1", name: "posts", label: "Posts" },
+      { id: "2", name: "pages", label: "Pages" },
+      { id: "3", name: "media-kit", label: "Media kit" },
     ];
-    lists.branding = {
-      customGroups: [{ slug: "shop", name: "Online shop" }],
-    };
+    lists.singles = [
+      { id: "s1", slug: "homepage", label: "Homepage" },
+      { id: "s2", slug: "footer", label: "Footer" },
+    ];
+    lists.groups = [
+      {
+        kind: "group",
+        key: "site",
+        name: "Site",
+        items: [
+          { kind: "collection", slug: "pages" },
+          { kind: "single", slug: "homepage" },
+        ],
+      },
+      {
+        kind: "group",
+        key: "blog",
+        name: "Blog",
+        items: [{ kind: "collection", slug: "posts" }],
+      },
+      {
+        kind: "collections",
+        items: [{ kind: "collection", slug: "media-kit" }],
+      },
+      { kind: "singles", items: [{ kind: "single", slug: "footer" }] },
+    ];
     renderPanel();
 
+    // A Single says so in words beside its name, among the collections.
     expect(outline()).toEqual([
-      "Collections 5",
-      // Marketing's first collection (order 10) comes before Shop's (20).
-      "Marketing",
-      "Case Studies",
-      "Newsletters",
-      // A group named in the site's custom groups shows that name.
-      "Online shop",
-      "Products",
-      // The ungrouped last; naming the built-in section is naming no group.
-      "Posts",
+      "Site 2",
       "Pages",
-      "Singles 2",
-      "Footer",
-      "Homepage",
+      "Homepage Single",
+      "Blog 1",
+      "Posts",
+      "Collections 1",
+      "Media kit",
+      "Singles 1",
+      "Footer Single",
     ]);
-    const marketing = within(contentNav()).getByRole("button", {
-      name: "Marketing",
+    // A Single opens its editor directly, named as before and described by
+    // its mark, so a screen reader hears it is a Single.
+    const homepage = within(contentNav()).getByRole("link", {
+      name: "Homepage",
     });
-    expect(marketing).toHaveAttribute("aria-expanded", "true");
-    // A group's collections sit in its own region, under its sub-heading;
-    // the ungrouped ones do not.
-    const region = document.getElementById(
-      marketing.getAttribute("aria-controls") ?? ""
-    );
-    expect(region).toContainElement(
-      screen.getByRole("link", { name: "Case Studies" })
-    );
-    expect(region).not.toContainElement(
-      screen.getByRole("link", { name: "Posts" })
-    );
+    expect(homepage).toHaveAttribute("href", "/admin/singles/homepage");
+    expect(homepage).toHaveAccessibleDescription("Single");
+  });
+
+  it("draws a plugin's group folded, named as the rail names the plugin, with its count", async () => {
+    lists.branding = {
+      plugins: [
+        {
+          name: "@acme/shop",
+          placement: "collections",
+          appearance: { label: "Shop" },
+        },
+      ],
+    } as unknown as AdminBranding;
+    lists.collections = [
+      { id: "1", name: "posts", label: "Posts" },
+      { id: "2", name: "products", label: "Products" },
+      { id: "3", name: "orders", label: "Orders" },
+    ];
+    lists.singles = [];
+    lists.groups = [
+      { kind: "collections", items: [{ kind: "collection", slug: "posts" }] },
+      {
+        kind: "plugin",
+        plugin: "@acme/shop",
+        items: [
+          { kind: "collection", slug: "products" },
+          { kind: "collection", slug: "orders" },
+        ],
+      },
+    ];
+    const user = userEvent.setup();
+    renderPanel();
+
+    expect(heading("Shop")).toHaveAttribute("aria-expanded", "false");
+    expect(outline()).toEqual(["Collections 1", "Posts", "Shop 2"]);
+    await user.click(heading("Shop"));
+    expect(heading("Shop")).toHaveAttribute("aria-expanded", "true");
+    expect(outline()).toEqual([
+      "Collections 1",
+      "Posts",
+      "Shop 2",
+      "Products",
+      "Orders",
+    ]);
+  });
+
+  it("lifts a pinned row to the top of its heading, the rest in the server's order", () => {
+    lists.collections = [
+      { id: "1", name: "posts", label: "Posts" },
+      { id: "2", name: "pages", label: "Pages" },
+      { id: "3", name: "authors", label: "Authors" },
+    ];
+    lists.singles = [];
+    lists.groups = [
+      {
+        kind: "collections",
+        items: [
+          { kind: "collection", slug: "posts" },
+          { kind: "collection", slug: "pages" },
+          { kind: "collection", slug: "authors" },
+        ],
+      },
+    ];
+    lists.pinned = ["authors"];
+    renderPanel();
+
+    expect(outline()).toEqual(["Collections 3", "Authors", "Posts", "Pages"]);
+  });
+
+  it("draws no heading for a group whose types the reader's lists do not hold", () => {
+    lists.collections = [{ id: "1", name: "posts", label: "Posts" }];
+    lists.singles = [];
+    lists.groups = [
+      {
+        kind: "group",
+        key: "shop",
+        name: "Shop",
+        items: [{ kind: "collection", slug: "products" }],
+      },
+      { kind: "collections", items: [{ kind: "collection", slug: "posts" }] },
+    ];
+    renderPanel();
+
+    expect(outline()).toEqual(["Collections 1", "Posts"]);
   });
 
   it("filters both headings with the one search, and counts what each lists", async () => {
@@ -347,7 +484,7 @@ describe("ContentPanel", () => {
       "Collections 1",
       "Authors",
       "Singles 1",
-      "Homepage",
+      "Homepage Single",
     ]);
     expect(screen.getByRole("status")).toBeEmptyDOMElement();
   });
@@ -457,27 +594,24 @@ describe("ContentPanel", () => {
       id: "c3",
       name: "products",
       label: "Products",
-      admin: { sidebarGroup: "shop" },
+      admin: { group: "Shop" },
     });
     const user = userEvent.setup();
     const first = renderPanel();
     await user.click(heading("Singles"));
-    await user.click(
-      within(contentNav()).getByRole("button", { name: "Shop" })
-    );
+    await user.click(heading("Shop"));
     first.unmount();
 
     // A reload: the page's memory is gone, the device's preferences stay.
     resetDeviceMemoryForTests();
     const second = renderPanel();
     expect(heading("Singles")).toHaveAttribute("aria-expanded", "false");
-    expect(
-      within(contentNav()).getByRole("button", { name: "Shop" })
-    ).toHaveAttribute("aria-expanded", "false");
+    expect(heading("Shop")).toHaveAttribute("aria-expanded", "false");
     expect(heading("Collections")).toHaveAttribute("aria-expanded", "true");
+    // The group is a heading of its own, before the ungrouped collections.
     expect(outline()).toEqual([
-      "Collections 3",
-      "Shop",
+      "Shop 1",
+      "Collections 2",
       "Authors",
       "Posts",
       "Singles 2",
@@ -534,7 +668,11 @@ describe("ContentPanel", () => {
   it("shows a reader of Singles alone no Collections heading", () => {
     renderPanel({ hasCollections: false });
 
-    expect(outline()).toEqual(["Singles 2", "Footer", "Homepage"]);
+    expect(outline()).toEqual([
+      "Singles 2",
+      "Footer Single",
+      "Homepage Single",
+    ]);
   });
 
   it("shows a reader of collections alone no Singles heading", () => {

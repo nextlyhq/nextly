@@ -204,6 +204,26 @@ function openPicker(name = /^Color for Color/): void {
 const variables = (): HTMLElement =>
   screen.getByRole("listbox", { name: "Site colors" });
 
+/**
+ * The Text section's Color field. Background's own row is "Color" too, the
+ * group naming whose, so the field is found inside its own section.
+ */
+function queryTextColour(): HTMLElement | null {
+  const text = document.querySelector<HTMLElement>(
+    '[data-section="typography"]'
+  );
+  // The section is there whatever the field shows: an absent field is then
+  // the field's own absence, never the section's.
+  if (text === null) throw new Error("no Text section");
+  return within(text).queryByRole("textbox", { name: "Color" });
+}
+
+function textColour(): HTMLElement {
+  const field = queryTextColour();
+  if (field === null) throw new Error("no Text › Color field");
+  return field;
+}
+
 describe("the picker leads with the site's colour variables", () => {
   it("opens on the variables by name, each with its light and dark pair", () => {
     mount(styles(), PAIRED);
@@ -375,7 +395,7 @@ describe("a colour leaf draws a colour control", () => {
     // beside it is the regression this holds: the control is a colour surface
     // rather than a string box that happens to hold a colour.
     expect(swatch("Color for Color")).toBeDefined();
-    expect(screen.getByRole("textbox", { name: "Color" })).toHaveProperty(
+    expect(textColour()).toHaveProperty(
       "value",
       "#3b82f6"
     );
@@ -395,7 +415,7 @@ describe("a colour leaf draws a colour control", () => {
     const button = swatch("Color for Color");
     expect(button.style.getPropertyValue("--nx-swatch")).toBe("");
     expect(button.getAttribute("data-empty")).toBe("");
-    expect(screen.getByRole("textbox", { name: "Color" })).toHaveProperty(
+    expect(textColour()).toHaveProperty(
       "value",
       "oklch(0.7 0.1 200)"
     );
@@ -413,7 +433,7 @@ describe("a colour leaf draws a colour control", () => {
 
   it("writes a typed colour as it is typed, before blur", () => {
     const editor = mount(styles("#3b82f6"));
-    const field = screen.getByRole("textbox", { name: "Color" });
+    const field = textColour();
     fireEvent.change(field, { target: { value: "#ff0000" } });
     expect(editor.applyAll).toHaveBeenCalledTimes(1);
     // The selected block's text colour, not merely some write of the value.
@@ -434,7 +454,7 @@ describe("a colour leaf draws a colour control", () => {
 
   it("CLEARS rather than storing an empty colour", () => {
     const editor = mount(styles("#3b82f6"));
-    const field = screen.getByRole("textbox", { name: "Color" });
+    const field = textColour();
     fireEvent.change(field, { target: { value: "" } });
     fireEvent.blur(field);
     const op = editor.applyAll.mock.calls[0]?.[0]?.[0] as { patch?: unknown };
@@ -520,17 +540,17 @@ describe("a stored token reference", () => {
 describe("the contrast readout", () => {
   it("reports a ratio when both halves of the pair can be read", () => {
     mount(styles("#000000", "#ffffff"));
-    expect(screen.getAllByText(/Contrast 21\.0:1/).length).toBeGreaterThan(0);
+    expect(
+      screen.getAllByText(/Readable as text · 21\.00:1/).length
+    ).toBeGreaterThan(0);
   });
 
   it("says a failing pair fails, without refusing the value", () => {
     mount(styles("#777777", "#888888"));
-    expect(
-      screen.getAllByText(/below AA for body text/).length
-    ).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Low contrast · /).length).toBeGreaterThan(0);
     // Still editable: a low ratio is a warning about a valid value, never a
     // refusal. The same position Gutenberg's contrast checker takes.
-    expect(screen.getByRole("textbox", { name: "Color" })).toHaveProperty(
+    expect(textColour()).toHaveProperty(
       "value",
       "#777777"
     );
@@ -539,7 +559,7 @@ describe("the contrast readout", () => {
   it("measures a pair written as TOKENS, by resolving both sides", () => {
     mount(styles({ $token: "color.ink" }, { $token: "color.primary" }));
     expect(
-      screen.getAllByText(/Contrast 1[0-9]\.[0-9]:1/).length
+      screen.getAllByText(/Readable as text · 1[0-9]\.[0-9]{2}:1/).length
     ).toBeGreaterThan(0);
   });
 
@@ -547,12 +567,16 @@ describe("the contrast readout", () => {
     // The honest half. A colour on its own has no contrast, and inventing a
     // background to measure against would be a number an author acts on.
     mount(styles("#000000"));
-    expect(screen.queryByText(/Contrast/)).toBeNull();
+    expect(
+      screen.queryByText(/Readable as text|Large text only|Low contrast/)
+    ).toBeNull();
   });
 
   it("reports nothing when either half cannot be read", () => {
     mount(styles("var(--brand)", "#ffffff"));
-    expect(screen.queryByText(/Contrast/)).toBeNull();
+    expect(
+      screen.queryByText(/Readable as text|Large text only|Low contrast/)
+    ).toBeNull();
   });
 
   it("appears on the BACKGROUND control too, not only the foreground", () => {
@@ -563,11 +587,19 @@ describe("the contrast readout", () => {
     // is itself worth knowing: an author never sees both controls together.
     mount(styles("#000000", "#ffffff"));
     openSection(/^Background/);
+    // Background's own row is "Color", the group already saying whose; its
+    // swatch is still named by the whole property.
+    const background = document.querySelector<HTMLElement>(
+      '[data-section="background"]'
+    );
+    if (background === null) throw new Error("no Background section");
     expect(
-      screen.getByRole("textbox", { name: "Background color" })
+      within(background).getByRole("textbox", { name: "Color" })
     ).toHaveProperty("value", "#ffffff");
     expect(swatch("Color for Background color")).toBeDefined();
-    expect(screen.getAllByText(/Contrast 21\.0:1/).length).toBeGreaterThan(0);
+    expect(
+      screen.getAllByText(/Readable as text · 21\.00:1/).length
+    ).toBeGreaterThan(0);
   });
 });
 
@@ -578,7 +610,7 @@ describe("a value no colour surface can represent", () => {
     // value goes on compiling — and the one action that would remove it, Clear,
     // is the one the field does not offer.
     mount(styles({ value: "#fff" }));
-    expect(screen.queryByRole("textbox", { name: "Color" })).toBeNull();
+    expect(queryTextColour()).toBeNull();
     expect(
       screen.queryByRole("button", { name: "Color for Color" })
     ).toBeNull();
@@ -606,7 +638,7 @@ describe("the contrast verdict is reachable from the control it describes", () =
     expect(note).not.toBeNull();
     const noteId = note?.getAttribute("id");
     expect(noteId).toBeTruthy();
-    const field = screen.getByRole("textbox", { name: "Color" });
+    const field = textColour();
     const swatchButton = screen.getByRole("button", {
       name: "Color for Color",
     });
@@ -619,8 +651,7 @@ describe("the contrast verdict is reachable from the control it describes", () =
   it("describes nothing when there is no verdict to describe", () => {
     mount(styles("#000000"));
     expect(
-      screen
-        .getByRole("textbox", { name: "Color" })
+      textColour()
         .getAttribute("aria-describedby")
     ).toBeNull();
   });
@@ -683,20 +714,22 @@ describe("the contrast readout keeps up with the picker", () => {
     mount(styles("#000000", "#ffffff"));
     // The text colour's own section: Background, open as well since it
     // holds a value, says its own verdict on what is stored.
-    const field = screen.getByRole("textbox", { name: "Color" });
+    const field = textColour();
     const section = field.closest<HTMLElement>("[data-section]");
     if (section === null) throw new Error("no section");
     expect(
-      within(section).getAllByText(/Contrast 21\.0:1/).length
+      within(section).getAllByText(/Readable as text · 21\.00:1/).length
     ).toBeGreaterThan(0);
 
     // Type a low-contrast colour without committing it.
     fireEvent.change(field, { target: { value: "#f0f0f0" } });
 
     // The verdict follows immediately, and the old one is gone.
-    expect(within(section).queryByText(/Contrast 21\.0:1/)).toBeNull();
     expect(
-      within(section).getAllByText(/below AA for body text/).length
+      within(section).queryByText(/Readable as text · 21\.00:1/)
+    ).toBeNull();
+    expect(
+      within(section).getAllByText(/Low contrast · /).length
     ).toBeGreaterThan(0);
   });
 });
@@ -707,7 +740,7 @@ describe("a contrast verdict is not a complaint", () => {
     // invalidity from having a description announced a perfectly good colour
     // with a passing 21:1 result as invalid.
     mount(styles("#000000", "#ffffff"));
-    const field = screen.getByRole("textbox", { name: "Color" });
+    const field = textColour();
     // Described...
     expect(field.getAttribute("aria-describedby")).toBeTruthy();
     // ...and still valid.
@@ -756,7 +789,9 @@ describe("a verdict is withheld while something else decides the pixels", () => 
         },
       },
     });
-    expect(screen.queryByText(/Contrast/)).toBeNull();
+    expect(
+      screen.queryByText(/Readable as text|Large text only|Low contrast/)
+    ).toBeNull();
   });
 
   it("reports the pair when nothing stands between them", () => {
@@ -765,7 +800,9 @@ describe("a verdict is withheld while something else decides the pixels", () => 
     render_with({
       base: { base: { color: "#000000", backgroundColor: "#ffffff" } },
     });
-    expect(screen.getAllByText(/Contrast 21\.0:1/).length).toBeGreaterThan(0);
+    expect(
+      screen.getAllByText(/Readable as text · 21\.00:1/).length
+    ).toBeGreaterThan(0);
   });
 });
 
@@ -819,7 +856,7 @@ describe("a picker gesture survives the field being replaced", () => {
     // the flush exists.
     const hex = screen
       .getAllByRole("textbox")
-      .find(input => input !== screen.getByRole("textbox", { name: "Color" }));
+      .find(input => input !== textColour());
     expect(hex).toBeDefined();
     if (hex === undefined) return;
     fireEvent.change(hex, { target: { value: "#ff0000" } });
@@ -856,7 +893,7 @@ describe("a discrete choice supersedes an unfinished gesture", () => {
 
     const hex = screen
       .getAllByRole("textbox")
-      .find(input => input !== screen.getByRole("textbox", { name: "Color" }));
+      .find(input => input !== textColour());
     expect(hex).toBeDefined();
     if (hex === undefined) return;
     fireEvent.change(hex, { target: { value: "#ff0000" } });
@@ -919,7 +956,7 @@ describe("a superseded gesture stays superseded even when the choice is refused"
     fireEvent.click(screen.getByRole("button", { name: "Custom color…" }));
     const hex = screen
       .getAllByRole("textbox")
-      .find(input => input !== screen.getByRole("textbox", { name: "Color" }));
+      .find(input => input !== textColour());
     expect(hex).toBeDefined();
     if (hex === undefined) return;
     fireEvent.change(hex, { target: { value: "#ff0000" } });
@@ -1032,7 +1069,7 @@ describe("a dismissal that is NOT a superseding control", () => {
     await settle();
     const hex = screen
       .getAllByRole("textbox")
-      .find(input => input !== screen.getByRole("textbox", { name: "Color" }));
+      .find(input => input !== textColour());
     expect(hex).toBeDefined();
     if (hex === undefined) return;
     fireEvent.change(hex, { target: { value: "#ff0000" } });
@@ -1100,7 +1137,9 @@ describe("an ancestor's effects reach the readout", () => {
     // The control. Without it the assertion below passes for any panel that
     // never shows a readout at all.
     mountNested(undefined);
-    expect(screen.getAllByText(/Contrast 21\.0:1/).length).toBeGreaterThan(0);
+    expect(
+      screen.getAllByText(/Readable as text · 21\.00:1/).length
+    ).toBeGreaterThan(0);
   });
 
   it("withholds it when a PARENT fades the whole subtree", () => {
@@ -1109,7 +1148,51 @@ describe("an ancestor's effects reach the readout", () => {
     // node reports the figure and is wrong — the one direction this guard
     // must not fail in.
     mountNested({ base: { base: { opacity: "0.1" } } });
-    expect(screen.queryByText(/Contrast/)).toBeNull();
+    expect(
+      screen.queryByText(/Readable as text|Large text only|Low contrast/)
+    ).toBeNull();
+  });
+});
+
+describe("the readout's words", () => {
+  it("are the Design panel's, the ratio after them", () => {
+    mount(styles("#777777", "#888888"));
+    const note = document.querySelector(".nx-style-inspector__contrast");
+    expect(note?.querySelector("[data-contrast-words]")?.textContent).toBe(
+      "Low contrast · 1.26:1"
+    );
+  });
+
+  it("keep the AA and AAA detail in a tooltip", async () => {
+    mount(styles("#000000", "#ffffff"));
+    const words = document.querySelector<HTMLElement>(
+      ".nx-style-inspector__contrast [data-contrast-words]"
+    );
+    if (words === null) throw new Error("no readout");
+    fireEvent.pointerMove(words);
+    // Text color and Background color both read the pair: each draws one.
+    const tips = await screen.findAllByRole("tooltip", {}, { timeout: 2000 });
+    expect(tips.map(tip => tip.textContent).join(" ")).toContain(
+      "Meets AAA for body text"
+    );
+  });
+
+  it("keep the detail for a screen reader, which the tooltip does not reach", () => {
+    mount(styles("#777777", "#888888"));
+    const note = document.querySelector(".nx-style-inspector__contrast");
+    expect(note?.textContent).toContain("Below AA");
+  });
+});
+
+describe("the room a colour's notes take", () => {
+  it("is kept under a colour that has a contrast pair, with nothing to say yet", () => {
+    // Text color alone: no verdict yet, and its room is there all the same,
+    // so the verdict arriving with a background moves nothing below.
+    render_with({ base: { base: { color: "#000000" } } });
+    const notes = textColour()
+      .closest(".nx-inspector__field")
+      ?.querySelector(".nx-style-inspector__colour-notes");
+    expect(notes?.getAttribute("data-reserve")).toBe("2");
   });
 });
 
@@ -1137,7 +1220,7 @@ describe("the readout announces itself while the picker moves", () => {
     expect(spoken.length).toBeGreaterThan(0);
     for (const note of spoken) {
       expect(note.getAttribute("aria-live")).toBe("polite");
-      expect(note.textContent).toContain("Contrast 21.0:1");
+      expect(note.textContent).toContain("Readable as text · 21.00:1");
     }
   });
 });
@@ -1243,7 +1326,7 @@ describe("a malformed stored document does not take the Style tab down", () => {
     // The guard must skip the broken tier, not abandon the read. A document
     // with one bad address and one good one must still show the good value.
     render_with({ base: { base: { color: "#3b82f6" } }, hover: null });
-    expect(screen.getByRole("textbox", { name: "Color" })).toHaveProperty(
+    expect(textColour()).toHaveProperty(
       "value",
       "#3b82f6"
     );

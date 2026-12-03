@@ -12,60 +12,38 @@
  * and are deleted with it.
  *
  * Refused unless the form exists and is open now (the reading `GET
- * /api/forms/:slug` and submitting make), the named field is one of its file
- * fields, and the file is one the field takes: its types (`accept`, or the
- * plugin's `uploads.allowedMimeTypes`), and its size (`maxFileSize`, never
- * above the plugin's `uploads.maxFileSize`). The body is read only up to that
- * ceiling, so an oversized request is refused without being held in memory.
- * The media library then judges the file as it judges every upload: its
- * contents against its claimed type, blocked types, and its name. Its type
- * is checked against the field again on what the library stored.
- *
- * Limited per visitor and form, in the window submissions are, at
- * {@link UPLOADS_PER_SUBMISSION} times their number: a form may have several
- * file fields, each taking several files. An upload no submission claims is
- * deleted after a day.
+ * /api/forms/:slug` and submitting make) and the named field is one of its
+ * file fields. The body is read only up to the plugin's
+ * `uploads.maxFileSize`, so an oversized request is refused without being
+ * held in memory. The file is then judged, stored and recorded as a plain
+ * form post's files are (`handlers/visitor-upload`): its type, its size, the
+ * media library's own checks of its contents, and the visitor's upload
+ * limit. An upload no submission claims is deleted after a day.
  *
  * @module routes/form-upload
  */
 import {
   NextlyError,
   respondAction,
-  trustedClientIp,
   type PluginRoute,
   type PluginRouteContext,
 } from "@nextlyhq/plugin-sdk";
 import { z } from "zod";
 
-import { FORM_UPLOADS_SLUG } from "../collections/uploads";
-import { countAgainstLimit } from "../handlers/spam-detection";
-import type { ResolvedFormBuilderConfig } from "../types";
 import {
-  acceptPatternsOf,
-  fileMatchesAccept,
-  readableBytes,
-  safeUploadName,
-  uploadLimitOf,
-} from "../utils/upload-rules";
+  fileFieldsOf,
+  holdUploadRate,
+  storeVisitorFile,
+  tooLargeMessage,
+  uploadsEnabled,
+  type FileField,
+} from "../handlers/visitor-upload";
+import type { ResolvedFormBuilderConfig } from "../types";
 
 import { formAt, noSuchForm, type PublicForm } from "./public-forms";
 
-/** How many uploads a visitor may make per submission the limit allows. */
-const UPLOADS_PER_SUBMISSION = 5;
-
 /** Room in a request body for the multipart framing and the field's name. */
 const MULTIPART_OVERHEAD = 64 * 1024;
-
-/** What a visitor is told about a file of a type the field does not take. */
-const TYPE_REFUSED = "This type of file is not accepted here.";
-
-/** A file field of a form, as the form stores it. */
-interface FileField {
-  type: "file";
-  name: string;
-  accept?: unknown;
-  maxFileSize?: unknown;
-}
 
 /** The multipart body's text part: which field the file is for. */
 const UPLOAD_PARTS = z.object({ field: z.string().trim().min(1).max(200) });
@@ -79,11 +57,7 @@ function refusal(path: string, code: string, message: string, log = {}) {
 }
 
 function tooLarge(limit: number): NextlyError {
-  return refusal(
-    "file",
-    "SIZE_EXCEEDED",
-    `This file is too large. The limit is ${readableBytes(limit)}.`
-  );
+  return refusal("file", "SIZE_EXCEEDED", tooLargeMessage(limit));
 }
 
 /** The form at `slug` if it takes submissions now, refused as submit is. */
@@ -104,35 +78,6 @@ async function openFormAt(
     throw noSuchForm(slug);
   }
   return doc as PublicForm & { id: string };
-}
-
-/**
- * Count this upload against the visitor's limit for the form, refusing one
- * over it. A visitor whose address cannot be trusted is not limited, as
- * their submissions are not: one shared window for every such visitor would
- * let the first bot lock out everyone behind an untrusted proxy.
- */
-async function holdUploadRate(
-  req: Request,
-  formId: string,
-  config: ResolvedFormBuilderConfig
-): Promise<void> {
-  const limit = config.spamProtection.rateLimit;
-  const ip = trustedClientIp(req);
-  if (!limit || !ip) return;
-  const result = await countAgainstLimit(
-    `form-upload:${formId}:${ip}`,
-    limit.maxSubmissions * UPLOADS_PER_SUBMISSION,
-    limit.windowMs
-  );
-  if (result.allowed) return;
-  throw NextlyError.rateLimited({
-    retryAfterSeconds: Math.max(
-      1,
-      Math.ceil((result.resetAt.getTime() - Date.now()) / 1000)
-    ),
-    logContext: { formId, reason: "form-upload-rate" },
-  });
 }
 
 /**
@@ -178,14 +123,8 @@ async function readUploadBody(req: Request, limit: number): Promise<FormData> {
 /** The form's file field named `name`, or a refusal naming `field`. */
 function fileFieldOf(form: PublicForm, name: unknown): FileField {
   const parsed = UPLOAD_PARTS.safeParse({ field: name });
-  const fields = Array.isArray(form.fields) ? (form.fields as unknown[]) : [];
   const found = parsed.success
-    ? fields.find(field => {
-        const candidate = (field ?? {}) as Partial<FileField>;
-        return (
-          candidate.type === "file" && candidate.name === parsed.data.field
-        );
-      })
+    ? fileFieldsOf(form.fields).find(field => field.name === parsed.data.field)
     : undefined;
   if (!found) {
     throw refusal(
@@ -194,7 +133,7 @@ function fileFieldOf(form: PublicForm, name: unknown): FileField {
       "This form has no file field by that name."
     );
   }
-  return found as FileField;
+  return found;
 }
 
 /** The one file the body carries, or a refusal. */
@@ -208,66 +147,6 @@ function theFile(body: FormData): File {
     throw refusal("file", "INVALID", "This file is empty.");
   }
   return file;
-}
-
-/** Whether this install lets visitors upload files at all. */
-function uploadsEnabled(config: ResolvedFormBuilderConfig): boolean {
-  return config.features.fileUploads !== false && config.fields.file !== false;
-}
-
-/** Delete a stored file the upload then refused; one already gone is fine. */
-async function discard(
-  ctx: PluginRouteContext,
-  mediaId: string
-): Promise<void> {
-  try {
-    await ctx.services.media.delete(mediaId, { as: "system" });
-  } catch (error) {
-    if (!NextlyError.isNotFound(error)) throw error;
-  }
-}
-
-/** Store the file, judged by the field again on the type the library kept. */
-async function storeFile(
-  ctx: PluginRouteContext,
-  file: File,
-  patterns: readonly string[]
-) {
-  const buffer = Buffer.from(await file.arrayBuffer());
-  const stored = await ctx.services.media.upload(
-    {
-      buffer,
-      filename: safeUploadName(file.name),
-      mimeType: file.type,
-      size: buffer.length,
-    },
-    { as: "system" }
-  );
-  const kept = { name: stored.originalFilename, type: stored.mimeType };
-  if (!fileMatchesAccept(kept, patterns)) {
-    await discard(ctx, stored.id);
-    throw refusal("file", "INVALID_TYPE", TYPE_REFUSED, {
-      mimeType: stored.mimeType,
-    });
-  }
-  return stored;
-}
-
-/** Record the upload, or take its file back when it cannot be recorded. */
-async function recordUpload(
-  ctx: PluginRouteContext,
-  upload: { media: string; form: string; field: string }
-): Promise<void> {
-  const slug = ctx.self.collections[FORM_UPLOADS_SLUG] ?? FORM_UPLOADS_SLUG;
-  try {
-    await ctx.services.collections.createEntry(slug, {
-      ...upload,
-      submission: null,
-    });
-  } catch (error) {
-    await discard(ctx, upload.media);
-    throw error;
-  }
 }
 
 async function acceptUpload(
@@ -284,26 +163,20 @@ async function acceptUpload(
   const body = await readUploadBody(req, config.uploads.maxFileSize);
   const field = fileFieldOf(form, body.get("field"));
   const file = theFile(body);
-  const limit = uploadLimitOf(field, config.uploads);
-  if (file.size > limit) throw tooLarge(limit);
-  const patterns = acceptPatternsOf(field, config.uploads);
-  if (!fileMatchesAccept({ name: file.name, type: file.type }, patterns)) {
-    throw refusal("file", "INVALID_TYPE", TYPE_REFUSED);
-  }
-  const stored = await storeFile(ctx, file, patterns);
-  await recordUpload(ctx, {
-    media: stored.id,
-    form: form.id,
-    field: field.name,
+  const stored = await storeVisitorFile(ctx, config, {
+    formId: form.id,
+    field,
+    file,
   });
+  if (!stored.ok) throw refusal("file", stored.code, stored.message);
   // What the visitor's form puts in the field's answer is `mediaId`; the
   // rest is for showing the visitor what they uploaded.
   return respondAction(
     "File uploaded.",
     {
-      mediaId: stored.id,
+      mediaId: stored.mediaId,
       field: field.name,
-      filename: stored.originalFilename,
+      filename: stored.filename,
       mimeType: stored.mimeType,
       size: stored.size,
     },

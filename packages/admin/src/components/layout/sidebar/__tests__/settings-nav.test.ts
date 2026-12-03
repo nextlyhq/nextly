@@ -230,12 +230,12 @@ describe("which destination is highlighted", () => {
   }
 
   /*
-   * The user fields screens have no entry of their own and are reached from
-   * the Users page, so Users is where the reader is, as the trail says.
+   * The user fields screens live under Builders, beside the entities they sit
+   * with, so no Settings destination is highlighted there.
    */
-  it("highlights Users on the user fields screens", () => {
-    expect(activeAt(ROUTES.USERS_FIELDS)).toEqual(["users"]);
-    expect(activeAt(ROUTES.USERS_FIELDS_CREATE)).toEqual(["users"]);
+  it("highlights no Settings destination on the user fields screens", () => {
+    expect(activeAt(ROUTES.USERS_FIELDS)).toEqual([]);
+    expect(activeAt(ROUTES.USERS_FIELDS_CREATE)).toEqual([]);
   });
 
   it("highlights Users on its own list, and nothing else", () => {

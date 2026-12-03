@@ -76,8 +76,8 @@ const SERVER = process.env.E2E_SERVER === "production" ? "production" : "dev";
  *   Builder's, which a production build turns off.
  * - `builder-field-gates`, `builder-runtime-collection`, `builder-nested-field`,
  *   `builder-repeater-row`, `release-add-documents`, `template-addresses`,
- *   `builder-design-card-address`: each makes its collection through the
- *   Schema Builder's own calls.
+ *   `builder-design-card-address`, `builder-entry-content-rich-text`: each
+ *   makes its collection through the Schema Builder's own calls.
  * - `builder-fonts` and `builder-fonts-network`: their stand-in font
  *   catalogue is plain http on localhost, which only a development server may
  *   reach; a production server rightly refuses it.
@@ -99,6 +99,7 @@ const DEV_SPECS = [
   "**/release-add-documents.spec.ts",
   "**/template-addresses.spec.ts",
   "**/builder-design-card-address.spec.ts",
+  "**/builder-entry-content-rich-text.spec.ts",
   "**/builder-canvas-embed.spec.ts",
   "**/removed-from-code-singles-list.spec.ts",
   "**/builder-fonts.spec.ts",
@@ -134,6 +135,47 @@ const LANGUAGES_UNLOCKED_SPECS = ["**/*-languages-unlocked.spec.ts"];
 
 /** Only the specs of a site whose languages are kept in Settings. */
 const LANGUAGES_UNLOCKED_ONLY = process.env.E2E_LANGUAGES_UNLOCKED_ONLY === "1";
+
+/**
+ * The page builder's specs (`builder-*`, so a new one joins them). They are
+ * about two fifths of the suite's tests and most of its time, since each one
+ * opens the editor, so CI runs them apart from the rest, and shards each
+ * half by itself (`--shard`). Playwright cuts a run into shards as
+ * consecutive runs of files by test count, and these files sit together in
+ * the suite's order, so sharding the whole suite at once would give one
+ * shard most of the editor's tests and take twice as long as another.
+ */
+const PAGE_BUILDER_SPECS = ["**/builder-*.spec.ts"];
+
+/**
+ * `E2E_PAGE_BUILDER_SPECS`: `only` runs the page builder's specs and nothing
+ * else, `without` runs everything else; unset, a run takes both. A
+ * production run of each covers the suite once between them.
+ */
+const PAGE_BUILDER_SELECTION = pageBuilderSelection(
+  process.env.E2E_PAGE_BUILDER_SPECS
+);
+
+function pageBuilderSelection(value: string | undefined) {
+  if (value === undefined || value === "") return "both";
+  if (value === "only" || value === "without") return value;
+  // A misspelt value would otherwise run the whole suite in each leg that
+  // set it, twice the work, and report as if the split held.
+  throw new Error(
+    `E2E_PAGE_BUILDER_SPECS is "${value}"; expected "only" or "without"`
+  );
+}
+
+// `only` sets `testMatch`, which a mode run beside it sets too, and only one
+// of the two can apply: say so rather than run the wrong specs.
+if (
+  PAGE_BUILDER_SELECTION === "only" &&
+  (DEV_SPECS_ONLY || HEADER_FOOTER_IN_CODE_ONLY || LANGUAGES_UNLOCKED_ONLY)
+) {
+  throw new Error(
+    "E2E_PAGE_BUILDER_SPECS=only cannot be combined with a run of one mode's specs"
+  );
+}
 
 /**
  * Where a run writes its results and report. The dev specs' run has its own,
@@ -192,7 +234,11 @@ export default defineConfig({
     ...(SERVER === "production" ? DEV_SPECS : []),
     ...(HEADER_FOOTER_IN_CODE_ONLY ? [] : HEADER_FOOTER_IN_CODE_SPECS),
     ...(LANGUAGES_UNLOCKED_ONLY ? [] : LANGUAGES_UNLOCKED_SPECS),
+    ...(PAGE_BUILDER_SELECTION === "without" ? PAGE_BUILDER_SPECS : []),
   ],
+  ...(PAGE_BUILDER_SELECTION === "only"
+    ? { testMatch: PAGE_BUILDER_SPECS }
+    : {}),
   ...(DEV_SPECS_ONLY ? { testMatch: DEV_SPECS } : {}),
   ...(HEADER_FOOTER_IN_CODE_ONLY
     ? { testMatch: HEADER_FOOTER_IN_CODE_SPECS }

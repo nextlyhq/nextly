@@ -16,7 +16,7 @@ import {
   type LayersRegionRow,
   type RegionSelection,
 } from "@nextlyhq/builder/shell";
-import { useCallback, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Control, FieldValues } from "react-hook-form";
 
 import {
@@ -26,6 +26,7 @@ import {
 } from "../page-layout";
 
 import type { EditedLook, LookEditingState } from "./look-editing";
+import { partFromSearch } from "./set-address";
 import { useSetRegions, type SetMode } from "./set-regions";
 
 /** The selected region and what reads it. */
@@ -76,6 +77,35 @@ export function useLookBesideRegion(
     [region, selectRegion]
   );
   return { lookEditing, selection };
+}
+
+/**
+ * Select `part` once, as soon as it is drawn: a set's screen opened from a
+ * "Site header" or "Site footer" row opens with that part selected. Once
+ * only, so what the author selects afterwards stays theirs.
+ */
+export function useOpenAtPart(
+  part: RegionArea | undefined,
+  areas: readonly RegionArea[],
+  select: (area: RegionArea) => void
+): void {
+  const done = useRef(false);
+  const drawn = part !== undefined && areas.includes(part);
+  useEffect(() => {
+    if (done.current || !drawn || part === undefined) return;
+    done.current = true;
+    select(part);
+  }, [drawn, part, select]);
+}
+
+/** The part a set's own address names, read once as the screen opens. */
+function usePartAsked(set: SetMode | undefined): RegionArea | undefined {
+  const [part] = useState(() =>
+    set === undefined || typeof window === "undefined"
+      ? undefined
+      : partFromSearch(window.location.search)
+  );
+  return part;
 }
 
 /** What follows from the region selected, for the regions drawn. */
@@ -158,6 +188,7 @@ export function usePageRegions<T extends FieldValues>(
   );
   const region = useRegionSelection(editors.page, areas);
   const { lookEditing, selection } = useLookBesideRegion(look, region);
+  useOpenAtPart(usePartAsked(set), areas, selection.select);
   const selectedRegion = useSelectedRegion(editors, drawn, selection);
   return useMemo(
     () => ({ ...drawn, selectedRegion, lookEditing }),

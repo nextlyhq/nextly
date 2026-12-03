@@ -131,7 +131,8 @@ describe("the admin entry's component registration", () => {
         .map(contribution =>
           "component" in contribution ? contribution.component : undefined
         );
-      expect(cells.length).toBe(2);
+      // The libraries' two Reuse cells and the Pages list's homepage badge.
+      expect(cells.length).toBe(3);
       for (const path of cells) {
         expect(registered[path ?? ""], path).toBeTypeOf("function");
       }

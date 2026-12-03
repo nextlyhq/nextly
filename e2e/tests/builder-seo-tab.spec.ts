@@ -31,7 +31,7 @@ const seoTab = (scope: Page | ReturnType<typeof settingsDialog>) =>
   scope.getByRole("tab", { name: /^SEO\b/ });
 const pagePanel = (page: Page) =>
   page
-    .getByRole("complementary", { name: "Inspector" })
+    .getByRole("complementary", { name: "Right panel" })
     .getByRole("region", { name: "Page settings" });
 
 async function openBuilder(page: Page, path: string): Promise<void> {
@@ -131,7 +131,7 @@ test("where the SEO plugin edits the page's type, the builder's SEO tab is the e
   // On the form, the entry page's SEO tab holds what was typed, unsaved.
   await openPageSettings(page);
   await settingsDialog(page)
-    .getByRole("button", { name: "Open as form" })
+    .getByRole("button", { name: "Open in the content editor" })
     .click();
   await expect(page).toHaveURL(
     new RegExp(`/admin/collections/seo-pages/${id}(\\?.*)?$`)

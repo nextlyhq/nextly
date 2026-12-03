@@ -16,7 +16,9 @@ import {
   type UseQueryResult,
 } from "@tanstack/react-query";
 
-import { toast } from "@admin/components/ui";
+// From its own module: the kit's index also brings the form parts, which the
+// admin's shell, where the Inbox lives, must not carry.
+import { toast } from "@admin/components/ui/toaster";
 
 import {
   noticesApi,
@@ -53,8 +55,8 @@ export function useNoticeList(
 }
 
 /**
- * How many items are unread, in all and in Alerts: one request that the Inbox
- * button and both tab counts read, so they always agree. It is asked again when
+ * The Inbox's counts (`InboxCounts`): one request that the Inbox button and
+ * both tab counts read, so they always agree. It is asked again when
  * the admin's browser tab regains focus and every minute while it is visible,
  * so a read in another browser or a new item shows without a reload.
  *
@@ -78,13 +80,29 @@ export function useUnreadNoticeCounts({
   });
 }
 
-/** A tab's share of the counts: Alerts is counted, For you is the rest. */
+/**
+ * The number a tab draws beside its name: For you its unread items, Alerts
+ * its alerts still open, read or not, since an alert stays until it is fixed.
+ */
+export function tabCount(
+  counts: InboxCounts | undefined,
+  tab: InboxTab
+): number {
+  if (counts === undefined) return 0;
+  return tab === "alerts" ? counts.alerts : counts.forYou;
+}
+
+/**
+ * A tab's unread items: what "Mark all read" there would mark, and, for
+ * Alerts, whether the Inbox opens on it. Alerts' is the unread rest of the
+ * total.
+ */
 export function tabUnread(
   counts: InboxCounts | undefined,
   tab: InboxTab
 ): number {
   if (counts === undefined) return 0;
-  return tab === "alerts" ? counts.alerts : counts.total - counts.alerts;
+  return tab === "alerts" ? counts.total - counts.forYou : counts.forYou;
 }
 
 /**

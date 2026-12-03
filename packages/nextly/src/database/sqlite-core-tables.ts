@@ -69,6 +69,8 @@ export function generateSqliteCoreTableStatements(): string[] {
     )`,
     `CREATE INDEX IF NOT EXISTS "users_created_at_idx"
       ON "users" ("created_at")`,
+    `CREATE INDEX IF NOT EXISTS "users_image_idx"
+      ON "users" ("image")`,
     `CREATE TABLE IF NOT EXISTS "password_reset_tokens" (
       "id" INTEGER PRIMARY KEY AUTOINCREMENT,
       "identifier" TEXT NOT NULL,
@@ -921,7 +923,13 @@ export function generateSqliteCoreTableStatements(): string[] {
       "dedupe_key" TEXT NOT NULL,
       "data" TEXT,
       "created_at" INTEGER NOT NULL,
-      "read_at" INTEGER
+      "read_at" INTEGER,
+      "intent" TEXT NOT NULL DEFAULT 'activity',
+      "group_key" TEXT,
+      "resolved_at" INTEGER,
+      "done_at" INTEGER,
+      "updated_at" INTEGER,
+      "critical" INTEGER NOT NULL DEFAULT 0
     )`,
     `CREATE UNIQUE INDEX IF NOT EXISTS "nextly_notices_dedupe_uidx"
       ON "${NOTICES_TABLE}" ("dedupe_key")`,
@@ -933,6 +941,10 @@ export function generateSqliteCoreTableStatements(): string[] {
       ON "${NOTICES_TABLE}" ("subject_type", "subject_id")`,
     `CREATE INDEX IF NOT EXISTS "nextly_notices_created_idx"
       ON "${NOTICES_TABLE}" ("created_at")`,
+    `CREATE INDEX IF NOT EXISTS "nextly_notices_tab_idx"
+      ON "${NOTICES_TABLE}" ("user_id", "intent", "done_at", "updated_at", "id")`,
+    `CREATE INDEX IF NOT EXISTS "nextly_notices_open_idx"
+      ON "${NOTICES_TABLE}" ("user_id", "intent", "resolved_at")`,
     // Each reader's pinned entries and Singles. Columns match
     // schemas/dashboard-pins/sqlite.ts; a Single's `entry_id` is "" so the
     // unique index holds without a partial index.

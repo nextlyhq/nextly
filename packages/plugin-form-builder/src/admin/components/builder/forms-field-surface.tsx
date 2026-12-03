@@ -7,7 +7,9 @@
  * width, default value, the validation rules, placeholder); this module adds
  * what only a form has, and narrows what a form does not honour:
  * - a dropdown's and a radio group's choices, stored as plain label and value
- *   pairs, and whether a dropdown takes several;
+ *   pairs with a description line where they are drawn as radios or
+ *   checkboxes, whether a dropdown takes several, and a one-choice
+ *   dropdown's placeholder and whether it starts empty;
  * - a checkbox as one yes or no, with no list of choices;
  * - a text area's rows, a file's accepted types and several files, a date's
  *   bounds, a number's step and a hidden field's value;
@@ -150,7 +152,11 @@ function FormChoices(props: FieldSettingsControlProps): JSX.Element {
   const changeRows = useCallback(
     (next: KitOption[]) => {
       setRows(next);
-      const options = next.map(({ label, value }) => ({ label, value }));
+      const options = next.map(({ label, value, description }) => ({
+        label,
+        value,
+        ...(description === undefined ? {} : { description }),
+      }));
       const form = fromPanelField({ ...field, options });
       onChange(
         toPanelField(
@@ -167,10 +173,18 @@ function FormChoices(props: FieldSettingsControlProps): JSX.Element {
     },
     [field, onChange]
   );
+  // A radio list, or a dropdown taking several (drawn as checkboxes), shows
+  // a second line under each choice; a one-choice dropdown's options show
+  // one, and it has an empty first choice instead.
+  const several = field.type === "select" && field.hasMany === true;
   return (
     <div className="space-y-4">
       <fieldset disabled={readOnly} className="contents">
-        <FieldOptionsEditor options={rows} onOptionsChange={changeRows} />
+        <FieldOptionsEditor
+          options={rows}
+          onOptionsChange={changeRows}
+          descriptions={field.type === "radio" || several}
+        />
       </fieldset>
       {field.type === "select" && (
         <Toggle
@@ -182,6 +196,76 @@ function FormChoices(props: FieldSettingsControlProps): JSX.Element {
           onChange={hasMany => onChange({ ...field, hasMany })}
         />
       )}
+      {field.type === "select" && !several && <EmptyChoice {...props} />}
+    </div>
+  );
+}
+
+/**
+ * A one-choice dropdown's empty first choice: its words (the placeholder,
+ * "Choose…" where there are none), and whether the dropdown starts on it at
+ * all. Off, it opens on the default choice, or the first one, and has no
+ * words to set.
+ */
+function EmptyChoice(props: FieldSettingsControlProps): JSX.Element {
+  const { field, readOnly, onChange } = props;
+  const form = fromPanelField(field) as Extract<
+    AnyFormField,
+    { type: "select" }
+  >;
+  const startEmpty = form.startEmpty !== false;
+  const placeholderId = `${field.id}-placeholder`;
+  const switchId = `${field.id}-start-empty`;
+  return (
+    <div className="space-y-4">
+      <div className="space-y-2">
+        <Label htmlFor={placeholderId}>Placeholder</Label>
+        <Input
+          id={placeholderId}
+          aria-describedby={`${placeholderId}-help`}
+          value={field.admin?.placeholder ?? ""}
+          placeholder="Choose…"
+          disabled={readOnly || !startEmpty}
+          onChange={event =>
+            onChange({
+              ...field,
+              admin: {
+                ...field.admin,
+                placeholder:
+                  event.target.value === "" ? undefined : event.target.value,
+              },
+            })
+          }
+        />
+        <p
+          id={`${placeholderId}-help`}
+          className="text-xs text-muted-foreground"
+        >
+          Shown until a choice is made. Not sent with the answer.
+        </p>
+      </div>
+      <div className="flex items-start justify-between gap-4">
+        <div className="space-y-1">
+          <Label htmlFor={switchId}>Start empty</Label>
+          <p id={`${switchId}-help`} className="text-xs text-muted-foreground">
+            Visitors must pick. Off: it opens on the default choice, or the
+            first one.
+          </p>
+        </div>
+        <Switch
+          id={switchId}
+          aria-describedby={`${switchId}-help`}
+          checked={startEmpty}
+          disabled={readOnly}
+          // On is the default, stored as nothing, as a dropdown saved before
+          // the setting is.
+          onCheckedChange={on =>
+            onChange(
+              withFormOnly(field, { startEmpty: on ? undefined : false })
+            )
+          }
+        />
+      </div>
     </div>
   );
 }
@@ -525,6 +609,13 @@ export const FORMS_FIELD_SURFACE: FieldSettingsSurface = {
   ],
   extraSettings: { general: FormTypeSettings, validation: FileSizeSetting },
   conditions: FormConditions,
+  // Visitors fill a form's fields in, and each submission keeps the answers.
+  words: {
+    labelHelp:
+      "What visitors see above the field. Left blank, the name is shown.",
+    requiredHelp: "Visitors can't submit the form without it",
+    defaultValueHelp: "Filled in when a visitor opens the form.",
+  },
   // Offered only where the form's checks read the rule for that type: a rule
   // nothing enforces would let an author set a limit visitors never meet.
   validationRules: (type, allowed) => {

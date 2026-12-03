@@ -26,7 +26,9 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
 }));
 
 const { PageBuilderCanvas } = await import("../../canvas");
+const { CanvasFrame } = await import("@nextlyhq/builder/shell");
 const {
+  CanvasLoading,
   canvasPathFor,
   readCanvasPath,
   siteCanvasSource,
@@ -167,6 +169,43 @@ describe("the editor's site canvas", () => {
     expect(result.current.canvasSource).toBe(first);
   });
 
+  it("tries the route again, as a source of its own, when asked to", () => {
+    const { result } = renderHook(() =>
+      useSiteCanvas({ canvasPath: "/page-builder-canvas" })
+    );
+    const first = result.current.canvasSource;
+    act(() => result.current.onCanvasFallback("not-ready"));
+    act(() => result.current.retryCanvas());
+    // A new source, so the frame holds no refusal against it and loads the
+    // route again; nothing said about a fallback while it does.
+    const again = result.current.canvasSource;
+    expect(again).not.toBe(first);
+    expect(again !== undefined && "src" in again && again.src).toBe(
+      "/page-builder-canvas"
+    );
+    expect(result.current.canvasFallback).toBeNull();
+  });
+
+  it("tries the route afresh for a language left and come back to, whatever was retried before", () => {
+    locale = { rtl: false, code: "en" };
+    const { result, rerender } = renderHook(() =>
+      useSiteCanvas({ canvasPath: "/{locale}/page-builder-canvas" })
+    );
+    act(() => result.current.retryCanvas());
+    const retried = result.current.canvasSource;
+    locale = { rtl: false, code: "fr" };
+    rerender();
+    locale = { rtl: false, code: "en" };
+    rerender();
+    // Not the source retried earlier, which the frame may hold a refusal
+    // against: back on a language, its route is loaded as on any other.
+    const back = result.current.canvasSource;
+    expect(back).not.toBe(retried);
+    expect(back !== undefined && "src" in back && back.src).toBe(
+      "/en/page-builder-canvas"
+    );
+  });
+
   it("writes the page in the direction of the language being edited", () => {
     locale = { rtl: true };
     const { result, rerender } = renderHook(() => useSiteCanvas({}));
@@ -183,14 +222,44 @@ describe("the note above a canvas without the site's layout", () => {
     expect(container.childNodes).toHaveLength(0);
   });
 
+  it("says the blocks are shown without the site's styles when the site took too long, with a way to try again", () => {
+    const retry = vi.fn();
+    render(<SiteLayoutNote fallback="not-ready" onRetry={retry} />);
+    const note = screen.getByRole("status");
+    expect(note.textContent).toBe(
+      "Showing your blocks without the site’s styles. The site took too long to answer. Try again Details"
+    );
+    screen.getByRole("button", { name: "Try again" }).click();
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers to try again where the site answered with another page, since that can pass", () => {
+    const retry = vi.fn();
+    render(<SiteLayoutNote fallback="not-served" onRetry={retry} />);
+    expect(screen.getByRole("status").textContent).toBe(
+      "Shown without your site’s header, footer and styles. The site’s canvas page didn’t load. Try again Details"
+    );
+    screen.getByRole("button", { name: "Try again" }).click();
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers to try again where the page could not be reached, as when the site's server is down a moment", () => {
+    // A request that failed leaves the frame a page it cannot reach, as a
+    // page on another origin does: the frame cannot tell the two apart.
+    const retry = vi.fn();
+    render(<SiteLayoutNote fallback="other-origin" onRetry={retry} />);
+    expect(screen.getByRole("status").textContent).toBe(
+      "Shown without your site’s header, footer and styles. The site’s canvas page didn’t load. Try again Details"
+    );
+    screen.getByRole("button", { name: "Try again" }).click();
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
+
   it.each(["other-origin", "not-served", "not-ready"] as const)(
-    "says what is shown, in the author's words, with the docs one press away, for %s",
+    "keeps the help for developers behind Details, never the only way on, for %s",
     fallback => {
-      render(<SiteLayoutNote fallback={fallback} />);
+      render(<SiteLayoutNote fallback={fallback} onRetry={vi.fn()} />);
       const note = screen.getByRole("status");
-      expect(note.textContent).toBe(
-        "Shown without your site’s header, footer and styles. The site’s canvas page didn’t load. Details"
-      );
       // The reason stays on the note, for a test or whoever debugs it.
       expect(note.getAttribute("data-canvas-state")).toBe(
         `site-layout-${fallback}`
@@ -202,4 +271,40 @@ describe("the note above a canvas without the site's layout", () => {
       expect(details.getAttribute("target")).toBe("_blank");
     }
   );
+});
+
+describe("the canvas while the site's page is on its way", () => {
+  it("says it is loading the site's styles and components", () => {
+    render(<CanvasLoading />);
+    expect(
+      screen.getByText("Loading this site’s styles and components…")
+    ).toBeDefined();
+  });
+
+  it("stands in the page's place, never a blank canvas, until the site's page is ready", () => {
+    vi.useFakeTimers();
+    try {
+      const { container } = render(
+        <CanvasFrame
+          width={1280}
+          title="Home"
+          source={siteCanvasSource("/page-builder-canvas")}
+          waiting={<CanvasLoading />}
+        >
+          <div className="nx-canvas" />
+        </CanvasFrame>
+      );
+      act(() => {
+        vi.advanceTimersByTime(1_000);
+      });
+      expect(
+        screen.getByText("Loading this site’s styles and components…")
+      ).toBeDefined();
+      expect(container.querySelector("iframe")?.style.visibility).toBe(
+        "hidden"
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

@@ -44,13 +44,15 @@ async function seed(page: Page, nodes: unknown[]): Promise<void> {
   );
 }
 
-/** The ⋯ menu's Open as form, the builder's way to the document's form. */
+/** The ⋯ menu's Open in the content editor, the builder's way to the document's form. */
 async function openAsForm(page: Page): Promise<void> {
   await page
     .locator('[data-topbar="end"]')
     .getByRole("button", { name: "More actions" })
     .click();
-  await page.getByRole("menuitem", { name: "Open as form" }).click();
+  await page
+    .getByRole("menuitem", { name: "Open in the content editor" })
+    .click();
 }
 
 function block(page: Page, id: string) {
@@ -80,13 +82,15 @@ test.describe("the Page Builder's own screen", () => {
     await expect(block(page, "kept")).toBeVisible({ timeout: 30_000 });
   });
 
-  test("goes back to the document's form by Open as form", async ({ page }) => {
+  test("goes back to the document's form by Open in the content editor", async ({
+    page,
+  }) => {
     await seed(page, [heading("h", "Back to the form")]);
     await openBuilder(page);
     await expect(block(page, "h")).toBeVisible({ timeout: 30_000 });
 
     // The Homepage opens in the builder, so its arrow leaves for the Content
-    // screen; the ⋯ menu's Open as form is the way to its form.
+    // screen; the ⋯ menu's Open in the content editor is the way to its form.
     await openAsForm(page);
 
     await expect(page).toHaveURL(/\/admin\/singles\/homepage$/);
@@ -102,7 +106,7 @@ test.describe("the Page Builder's own screen", () => {
   }) => {
     await seed(page, [heading("stays", "Stays"), heading("goes", "Goes")]);
     // Arrived by clicks from elsewhere in the admin, as an author does: the
-    // Content screen's row opens the Homepage's builder, Open as form its
+    // Content screen's row opens the Homepage's builder, Open in the content editor its
     // form, and the card the builder again. The history holds somewhere off
     // the page, then the page's builder, its form and its builder.
     await gotoAdmin(page, "/content");
@@ -191,8 +195,9 @@ test.describe("the Page Builder's own screen", () => {
         .filter({ hasText: /You have unsaved changes from/ })
     ).toHaveCount(0);
 
-    // Save says what is waiting, and keeps it.
-    await save.click();
+    // Save says what is waiting, and keeps it: its offer opens by itself as
+    // the page opens, so it is in front of the author before Save is
+    // pressed (pressing Save would close it again).
     const offer = page.getByRole("dialog");
     await expect(
       offer.getByText("Changes from your last visit aren't saved yet.")

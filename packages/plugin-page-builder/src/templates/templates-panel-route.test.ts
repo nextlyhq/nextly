@@ -74,7 +74,7 @@ describe("the Pages panel's templates read", () => {
         collectionLabel: "Blog posts",
         published: true,
         document: doc("n1"),
-        use: { entries: 10 },
+        use: { entries: 10, total: 12, own: 2 },
         address: "/blog",
       },
       {
@@ -84,7 +84,7 @@ describe("the Pages panel's templates read", () => {
         collectionLabel: "Events",
         published: false,
         document: null,
-        use: { entries: 3 },
+        use: { entries: 3, total: 3, own: 0 },
         address: null,
       },
     ]);

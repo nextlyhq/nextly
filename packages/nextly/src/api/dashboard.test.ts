@@ -359,11 +359,60 @@ describe("getDashboardActivity", () => {
     expect(options).not.toHaveProperty("agentSessionId");
   });
 
+  it("narrows the feed to agents only, to one person's agents, or to one door", async () => {
+    const getRecentActivity = vi
+      .fn()
+      .mockResolvedValue({ activities: [], hasMore: false });
+    serviceStub = { getRecentActivity };
+
+    await getDashboardActivity(
+      makeReq(
+        "http://x/api/dashboard/activity?agents=only&for=5a1c7e0e-0b7a-4c55-9d3e-6f1e2a3b4c5d&door=chat-app"
+      )
+    );
+    expect(getRecentActivity).toHaveBeenCalledWith(
+      expect.objectContaining({
+        agentsOnly: true,
+        // A user's id is stored as it was given, so it is matched as given,
+        // as the feed's own user filter matches it.
+        agentsFor: "5a1c7e0e-0b7a-4c55-9d3e-6f1e2a3b4c5d",
+        door: "chat-app",
+      })
+    );
+  });
+
   it.each([
+    "Imported-User-7",
+    // An id from another sign-in system: an underscore, and past 32 characters.
+    "auth_user_0123456789abcdefghijklmnopqrstuvwxyz",
+    // Longer than MySQL's 191: PostgreSQL and SQLite keep any length.
+    `opaque-${"x".repeat(250)}`,
+  ])("hands a person's id %s on as given, never respelled", async id => {
+    const getRecentActivity = vi
+      .fn()
+      .mockResolvedValue({ activities: [], hasMore: false });
+    serviceStub = { getRecentActivity };
+    const res = await getDashboardActivity(
+      makeReq(`http://x/api/dashboard/activity?for=${id}`)
+    );
+    expect(res.status).toBe(200);
+    expect(getRecentActivity).toHaveBeenCalledWith(
+      expect.objectContaining({ agentsFor: id })
+    );
+  });
+
+  it.each([
+    ["an agents value other than only", "agents=all"],
+    ["an empty person", "for="],
+    ["a person's id holding a NUL", "for=u1%00"],
+    ["a door there is none of", "door=fax"],
     ["an empty agent", "agent="],
     ["an agent name too long to be stored", `agent=${"x".repeat(192)}`],
     ["a session that is not an id", "session=nx_live_abc_def"],
-    ["a session shaped like a short credential", "session=glpat-AbCdEfGhIjKlMnOpQrSt"],
+    [
+      "a session shaped like a short credential",
+      "session=glpat-AbCdEfGhIjKlMnOpQrSt",
+    ],
     ["an agent name holding a NUL", "agent=%00"],
   ])("refuses %s rather than answering everything", async (_, query) => {
     const getRecentActivity = vi.fn();

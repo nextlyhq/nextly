@@ -275,5 +275,42 @@ describe.each(getConfiguredTestDialects())(
       expect(answer.status, answer.text).toBe(200);
       expect(answer.body.pages).toEqual({ count: 5, complete: true });
     });
+
+    it("counts exactly five pages on the default header beside a page with its own, once the index is whole", async () => {
+      const t = await boot();
+      const header = await component(t, "site-header");
+      const other = await component(t, "welcome-header");
+      const everywhere = await set(t, "everywhere", header);
+      const own = await set(t, "welcome-own", other);
+      await writeLayoutSettings(
+        t.nextly,
+        SLUGS,
+        await readLayoutSettings(t.nextly, SLUGS),
+        { defaultLayout: everywhere }
+      );
+      // Five pages following the site's header, and one with a set of its
+      // own: exactly five pages show it.
+      for (const slug of ["home", "about", "work", "blog", "contact"]) {
+        await page(t, slug, {});
+      }
+      await page(t, "welcome", { layout: own });
+
+      // Before the index has swept the documents stored, the count may be a
+      // floor: a document not swept yet may place the header too. Whether
+      // it is depends on how far indexing on write and the sweep have got,
+      // so only what holds either way is asserted: a floor never exceeds the
+      // true count, and an answer that calls itself complete is exact.
+      const cookie = await author(t);
+      const early = await facts(cookie, header);
+      expect(early.status, early.text).toBe(200);
+      const earlyCount = early.body.pages?.count ?? 0;
+      expect(earlyCount).toBeLessThanOrEqual(5);
+      if (early.body.pages?.complete === true) expect(earlyCount).toBe(5);
+
+      await indexSettled();
+      const answer = await facts(cookie, header);
+      expect(answer.status, answer.text).toBe(200);
+      expect(answer.body.pages).toEqual({ count: 5, complete: true });
+    });
   }
 );

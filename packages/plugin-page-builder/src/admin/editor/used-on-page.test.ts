@@ -232,4 +232,49 @@ describe("the variables the open page uses", () => {
       ),
     ]).toEqual(["color.border"]);
   });
+
+  it("reads the block style a component copy wears through its Style, not the component's own", () => {
+    const style = (id: string, colour: string): NamedClass => ({
+      id,
+      slug: id,
+      orderIndex: 0,
+      blockType: "core/text",
+      styles: { base: { base: { color: { $token: colour } } } },
+    });
+    const library = [
+      style("plain", "color.primary"),
+      style("loud", "color.accent"),
+    ];
+    const chip = {
+      ...document(
+        [{ ...coloured("t", "#111111"), classes: ["plain"] }],
+        "component"
+      ),
+      exposed: [
+        {
+          id: "look",
+          label: "Style",
+          nodeId: "t",
+          propPath: "blockStyle",
+          type: "style" as const,
+        },
+      ],
+    };
+    const page = document([
+      {
+        ...placed("p", "chip"),
+        props: { componentId: "chip", overrides: { look: "loud" } },
+      },
+    ]);
+    expect(
+      [
+        ...usedOnPage(
+          [{ document: page, components: new Map([["chip", chip]]) }],
+          DEFAULT_LIMITS,
+          TOKENS,
+          library
+        ),
+      ].sort()
+    ).toEqual(["color.accent"]);
+  });
 });

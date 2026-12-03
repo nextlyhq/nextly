@@ -86,19 +86,41 @@ export interface FormFieldDrawing {
   readonly required?: boolean;
   /** A line of help under the control. */
   readonly help?: string;
+  /** Example text in an empty control; a `select`'s empty first choice. */
   readonly placeholder?: string;
+  /**
+   * What the control starts with: an option's value, several for a group
+   * of checkboxes, `true` for a lone checkbox ticked, or a field's text.
+   */
+  readonly defaultValue?: string | readonly string[] | boolean;
+  /** `false` draws a `select` with no empty first choice. */
+  readonly startEmpty?: boolean;
   /** The choices of a `select`, `radio` or `checkbox` field. */
   readonly options?: readonly {
     readonly value: string;
     readonly label: string;
+    /** A second line under a radio's or a checkbox's label. */
+    readonly description?: string;
   }[];
   /** The file types a `file` field takes. */
   readonly accept?: string;
+  /** The largest file, in bytes, a `file` field takes. */
+  readonly maxSize?: number;
+  /** How many files a `file` field takes; more than one picks several. */
+  readonly maxFiles?: number;
   readonly min?: number;
   readonly max?: number;
   readonly pattern?: string;
   /** Opaque values the provider's own script reads, drawn as `data-*`. */
   readonly provider?: Readonly<Record<string, string>>;
+  /**
+   * The field's share of its row: fields flow in order and share a row while
+   * their widths fit; a field with none is full width. Every field is full
+   * width while the form is narrower than 640 px.
+   *
+   * @experimental Settles with the form provider contract.
+   */
+  readonly width?: "25%" | "33%" | "50%" | "66%" | "75%" | "100%";
 }
 
 /**

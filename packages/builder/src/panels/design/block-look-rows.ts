@@ -45,6 +45,19 @@ export interface LookKey {
   readonly blockType: string;
 }
 
+/**
+ * The block type a key names for a shared style, which no block type owns:
+ * opened from Design's Shared styles, it is edited as a look is.
+ *
+ * @experimental Settles with the style editors' samples.
+ */
+export const SHARED_LOOK_TYPE = "";
+
+/** Whether a look, or a key, names a shared style rather than a block style. */
+export function isSharedLook(look: Pick<LookKey, "blockType">): boolean {
+  return look.blockType === SHARED_LOOK_TYPE;
+}
+
 /** Whether a row is the look a key names. */
 export function sameLook(
   row: LookKey,

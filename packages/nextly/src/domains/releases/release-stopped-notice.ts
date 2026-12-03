@@ -20,6 +20,7 @@ import { defineNoticeKind } from "../notices/notice-kinds";
 import {
   mayReadReleaseNotices,
   releaseNoticeLinks,
+  releasesNoLongerNeedingAttention,
 } from "./release-notice-links";
 
 /** What the notice keeps of its release, so it reads after a deletion. */
@@ -40,6 +41,11 @@ export type ReleaseStoppedNoticeData = z.infer<typeof stoppedData>;
 export const RELEASE_STOPPED_NOTICE =
   defineNoticeKind<ReleaseStoppedNoticeData>({
     key: "releases.stopped",
+    // A site problem: an alert, open until the release is sorted, and
+    // critical, so the Inbox button is marked while it is open.
+    intent: "operational",
+    critical: true,
+    label: "Release stopped",
     subjectType: "release",
     data: stoppedData,
     // The cause is not recorded, and a release is also stopped when it shares
@@ -55,4 +61,6 @@ export const RELEASE_STOPPED_NOTICE =
     // only for a person who may still read releases: as every release notice.
     link: releaseNoticeLinks,
     visible: mayReadReleaseNotices,
+    // Fixed once the release has left Needs attention for this reason.
+    resolve: ids => releasesNoLongerNeedingAttention(ids, "stopped"),
   });

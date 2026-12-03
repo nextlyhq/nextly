@@ -26,20 +26,31 @@ const supplied = { onlyInALanguage: false };
 /** The languages served on a domain of their own, by language. */
 const domains: Record<string, string> = {};
 
+/** Each entry's address, as the fake declaration below gives it. */
+function fakeAddressOf(
+  entry: Readonly<Record<string, unknown>> | undefined,
+  locale: string | undefined
+) {
+  if (supplied.onlyInALanguage && locale === undefined) {
+    return { status: "none" };
+  }
+  return entry === undefined
+    ? { status: "unavailable" }
+    : { status: "resolved", path: `/${String(entry.slug)}` };
+}
+
 vi.mock("@nextlyhq/plugin-sdk", async importOriginal => ({
   ...(await importOriginal<typeof import("@nextlyhq/plugin-sdk")>()),
   publicAddressOf: async (
     _type: PublicAddressType,
     entry?: Readonly<Record<string, unknown>>,
     locale?: string
-  ) => {
-    if (supplied.onlyInALanguage && locale === undefined) {
-      return { status: "none" };
-    }
-    return entry === undefined
-      ? { status: "unavailable" }
-      : { status: "resolved", path: `/${String(entry.slug)}` };
-  },
+  ) => fakeAddressOf(entry, locale),
+  publicAddressesOf: async (
+    _type: PublicAddressType,
+    entries: readonly Readonly<Record<string, unknown>>[],
+    locale?: string
+  ) => entries.map(entry => fakeAddressOf(entry, locale)),
   // Every language under its code, or on the domain `domains` gives it.
   languageAddressOf: async (path: string, locale: string) =>
     domains[locale] === undefined

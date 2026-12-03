@@ -21,7 +21,7 @@ import {
   useDocumentIdentity,
   type DocumentField,
 } from "@nextlyhq/plugin-sdk/admin";
-import { Button, Input, Label } from "@nextlyhq/ui";
+import { Badge, Button, Input, Label } from "@nextlyhq/ui";
 import { Check, Copy } from "lucide-react";
 import {
   useEffect,
@@ -34,6 +34,12 @@ import {
 } from "react";
 import type { Control, FieldValues } from "react-hook-form";
 
+import {
+  HOMEPAGE_BADGE,
+  homePageAddressLine,
+  OWN_ADDRESS_LABEL,
+} from "../../home-page/words";
+import { useIsHomePage } from "../home-page-client";
 import { PageLayoutPicker } from "../page-layout";
 
 import { useSavedAddress, type SettingsAddress } from "./settings-address";
@@ -97,15 +103,9 @@ export function DocumentSettingsPanel({
   const words = DOCUMENT_SETTINGS_WORDS[kind];
   const headingId = useId();
   const title = useDocumentField(TITLE_FIELD);
-  const slug = useDocumentField(SLUG_FIELD);
-  const page = kind === "page";
   // A Single's title and slug are fixed by its configuration, and its slug
   // is not its address: only an entry of a collection edits them here.
   const fixed = useDocumentIdentity()?.kind !== "collection";
-  // Held as the title is: a past version on screen, someone else's claim, a
-  // reader who may not edit. The picker writes the form directly, so it is
-  // told, rather than trusted to ask.
-  const held = title !== null && !title.writable;
   return (
     <section
       aria-labelledby={headingId}
@@ -119,20 +119,16 @@ export function DocumentSettingsPanel({
         {words.heading}
       </h2>
       {title === null ? null : <TitleRow field={title} fixed={fixed} />}
-      {page && !fixed && slug !== null && typeof slug.value === "string" ? (
-        <AddressRow field={slug} address={address} />
-      ) : null}
-      {page ? <PageLayoutPicker control={control} disabled={held} /> : null}
-      {page ? (
-        <SearchPlace
+      {kind === "page" ? (
+        <PageRows
+          title={title}
+          fixed={fixed}
+          control={control}
+          address={address}
           place={place}
-          at="panel"
-          plain={
-            <SearchSummary title={titleText(title?.value)} address={address} />
-          }
+          pageData={pageData}
         />
       ) : null}
-      {page ? pageData : null}
       {own}
       <Button
         type="button"
@@ -144,6 +140,59 @@ export function DocumentSettingsPanel({
         {words.all}
       </Button>
     </section>
+  );
+}
+
+/**
+ * A page's rows after its title: its address, its header & footer, its
+ * search result and its data line. The homepage is reached at `/`: its
+ * address and its search result say so, and its own address is the one
+ * edited, kept for when another page is the homepage.
+ */
+function PageRows({
+  title,
+  fixed,
+  control,
+  address,
+  place,
+  pageData,
+}: Pick<
+  DocumentSettingsPanelProps,
+  "control" | "address" | "place" | "pageData"
+> & {
+  title: DocumentField | null;
+  fixed: boolean;
+}): JSX.Element {
+  const slug = useDocumentField(SLUG_FIELD);
+  const home = useIsHomePage(address?.page);
+  // Held as the title is: a past version on screen, someone else's claim, a
+  // reader who may not edit. The picker writes the form directly, so it is
+  // told, rather than trusted to ask.
+  const held = title !== null && !title.writable;
+  return (
+    <>
+      {home ? <HomeAddressRow address={address} /> : null}
+      {!fixed && slug !== null && typeof slug.value === "string" ? (
+        <AddressRow
+          field={slug}
+          address={address}
+          label={home ? OWN_ADDRESS_LABEL : "Address"}
+        />
+      ) : null}
+      <PageLayoutPicker control={control} disabled={held} />
+      <SearchPlace
+        place={place}
+        at="panel"
+        plain={
+          <SearchSummary
+            title={titleText(title?.value)}
+            address={address}
+            home={home}
+          />
+        }
+      />
+      {pageData}
+    </>
   );
 }
 
@@ -199,16 +248,19 @@ function TitleRow({
 function AddressRow({
   field,
   address,
+  label,
 }: {
   field: DocumentField;
   address: SettingsAddress | null;
+  /** What the slug is named: its address, or the homepage's own address. */
+  label: string;
 }): JSX.Element {
   const id = useId();
   const noteId = `${id}-note`;
   const saved = useSavedAddress(address, true).data?.path ?? null;
   return (
     <div className="nx-inspector__field">
-      <Label htmlFor={id}>Address</Label>
+      <Label htmlFor={id}>{label}</Label>
       <div className="flex min-w-0 items-center gap-1">
         <Input
           id={id}
@@ -231,6 +283,33 @@ function AddressRow({
           The address changes when you save the page.
         </p>
       ) : null}
+    </div>
+  );
+}
+
+/**
+ * The homepage's address as visitors reach it, `/`, read-only and badged,
+ * with the line saying its own address (edited below) redirects there.
+ */
+function HomeAddressRow({
+  address,
+}: {
+  address: SettingsAddress | null;
+}): JSX.Element {
+  const id = useId();
+  const own = useSavedAddress(address, true).data?.path ?? null;
+  return (
+    <div className="nx-inspector__field" role="group" aria-labelledby={id}>
+      <p id={id} className="nx-inspector__field-name">
+        Address
+      </p>
+      <p className="m-0 flex items-center gap-2 text-[13px]">
+        <span className="font-mono">/</span>
+        <Badge variant="outline">{HOMEPAGE_BADGE}</Badge>
+      </p>
+      {own === null || own === "/" ? null : (
+        <p className="nx-inspector__note">{homePageAddressLine(own)}</p>
+      )}
     </div>
   );
 }
@@ -274,20 +353,26 @@ function CopyAddress({ path }: { path: string }): JSX.Element {
 function SearchSummary({
   title,
   address,
+  home,
 }: {
   title: string;
   address: SettingsAddress | null;
+  /** Whether the page is the homepage, whose result names `/`. */
+  home: boolean;
 }): JSX.Element {
   const saved = useSavedAddress(address, true).data?.path ?? null;
+  // The homepage's canonical address is the root, which search engines are
+  // given; its own address redirects there.
+  const shown = home ? "/" : saved;
   return (
     <section aria-label="Search result" className="nx-inspector__field">
       <p className="nx-inspector__field-name" aria-hidden="true">
         Search result
       </p>
       <div className="border-[color:var(--nx-builder-border)] min-w-0 rounded-md border px-2.5 py-2">
-        {saved === null ? null : (
+        {shown === null ? null : (
           <p className="text-[color:var(--nx-builder-text-muted)] m-0 truncate font-mono text-[11px]">
-            {saved}
+            {shown}
           </p>
         )}
         <p className="m-0 truncate text-[13px] font-medium text-info-text">

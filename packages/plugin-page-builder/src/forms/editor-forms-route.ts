@@ -117,6 +117,12 @@ const FORM_FIELD_DRAWING = z.object({
   max: z.number().optional(),
   pattern: z.string().max(2000).optional(),
   provider: z.record(z.string(), z.string()).optional(),
+  // A field's share of its row. One the canvas cannot read is left out, so
+  // the field draws full width rather than the whole form being refused.
+  width: z
+    .enum(["25%", "33%", "50%", "66%", "75%", "100%"])
+    .optional()
+    .catch(undefined),
 });
 
 const FORM_DRAWING = z.object({

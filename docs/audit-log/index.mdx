@@ -47,25 +47,37 @@ Each activity and audit record can also hold:
 | Agent | The agent's name, such as "Claude Code", and the agent session the call belongs to |
 | Door | How the call arrived: the command line on the person's own machine (`local`), the site's command door (`command`), a chat app (`chat-app`), the REST API with a key marked as an agent's (`rest-key`), or a deploy pipeline (`deploy`) |
 | Credential | The agent's pass, the chat app's connection or the key, by id |
-| Approval | The approval request the call ran under, who approved it, and where: on a phone, in the browser or in the admin |
+| Approval | The approval request behind the call, who decided it, where (on a phone, in the browser or in the admin), and whether it was approved or refused. A refused request ran nothing, so its decision belongs on the audit log as a record of its own, written by the approval requests that decide it; the activity log and Team activity list only what ran. A record written before decisions were recorded names none and reads as approved |
 | Grant | The standing "always allow" rule that let the call run without asking |
 | Undo | The agent session that an undo put back |
 | Deployment | The host and commit of a deploy pipeline, read as "Deployment (Vercel build, commit 3f2a1c9)", or the machine it ran from |
 
 Work at the command line on the person's own machine reads "Sara Malik, from the command line".
 
-Records hold ids only: a uuid, or a short id of at most 32 letters, digits and hyphens. A value
+Records hold ids only: a uuid, a short id of at most 32 letters, digits and hyphens, or a
+command-line sign-in's or agent pass's own id (`ncc_` and 32 lowercase hex digits). A value
 shaped like a token, a whole API key or a signed value is refused wherever an id belongs, and the
 rest of the record is still written. A deployment is recorded only on the deployment's own records,
 never on a record whose actor is a person.
 
-The dashboard's activity read takes `agent` (an agent's name) and `session` (an agent session's
-id) to show only that agent's or that session's records:
+The dashboard's activity read narrows to what agents did:
+
+| Parameter | Shows only |
+|---|---|
+| `agents=only` | records an agent acted on, whichever agent |
+| `agent` | one agent, by its name |
+| `for` | the agents that acted for one person, by the person's user id |
+| `door` | one door: `local`, `command`, `chat-app`, `rest-key` or `deploy` |
+| `session` | one agent session, by its id |
 
 ```
 GET /api/dashboard/activity?agent=Claude%20Code
+GET /api/dashboard/activity?for=<user id>&door=chat-app
 GET /api/dashboard/activity?session=<session id>
 ```
+
+A value no record could hold (a door there is none of, an id shaped like a credential) is refused
+rather than answered with nothing.
 
 Records written before these fields existed hold none of them, and read as they always did.
 

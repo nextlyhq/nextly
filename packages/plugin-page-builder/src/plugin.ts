@@ -25,6 +25,7 @@ import {
   runningBlocks,
 } from "./blocks/registration-service";
 import { collectionReach } from "./collection-reach";
+import { ensureCompositionGraphRow } from "./composition-graph-lock";
 import {
   SITE_CSS_SERVICE,
   siteCssReader,
@@ -103,6 +104,7 @@ import { pluginJobs, pluginServices } from "./plugin-definition/services";
 import { routesForSiteCode } from "./plugin-definition/site-code";
 import {
   installSiteStyleLocks,
+  judgeDesignStarter,
   routesForSiteStyle,
 } from "./plugin-definition/site-style";
 import {
@@ -425,7 +427,12 @@ export const pageBuilder = (
     // Seed the default Layout once the system is assembled, so a fresh site
     // has one before its first page is drawn. Deliberately not awaited:
     // `seedDefaultLayoutAtStart` says why, and catches every failure itself.
-    onReady: async () => {
+    onReady: async ctx => {
+      // The graph lock's row, where no data migration put it, in place before
+      // the site serves a write and before the seed below writes, so the
+      // first writes made at once take turns at it.
+      await ensureCompositionGraphRow(ctx.db, ctx.dialect);
+      await judgeDesignStarter(ctx, def);
       await startAddressClaims(state);
       const setup = state.defaultLayoutSetup;
       if (setup !== null) void seedDefaultLayoutAtStart(setup);
@@ -507,7 +514,7 @@ export const pageBuilder = (
       // formats, and only this one is a format anything else understands.
       // Built against the configured breakpoints, so a document write is
       // validated against the same set the canvas draws with. With none
-      // configured this is the empty set, which the engine treats permissively.
+      // configured this is the built-in screen sizes, as on the canvas.
       fieldTypes: [
         blocksFieldType(
           siteBreakpoints(configStyle),
@@ -585,6 +592,7 @@ export const pageBuilder = (
         pages.pageAddress,
         pages.addressWaiting,
         ...pages.pagesWrite,
+        ...pages.homePage,
         // The starter pages an empty page offers.
         starterPages.starterPages,
         layouts.makeDefault,

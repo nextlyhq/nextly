@@ -39,10 +39,21 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
   Input,
+  toast,
 } from "@nextlyhq/ui";
-import { FileText, MoreHorizontal, Plus, Search } from "lucide-react";
+import { FileText, House, MoreHorizontal, Plus, Search } from "lucide-react";
 import * as React from "react";
 
+import {
+  HOME_PAGE_CHOSEN,
+  HOME_PAGE_DELETE_HINT,
+  HOME_PAGE_PUBLISH_FIRST_HINT,
+  HOMEPAGE_BADGE,
+  SET_AS_HOMEPAGE,
+  SET_HOMEPAGE_ACTION,
+  setHomepageText,
+  setHomepageTitle,
+} from "../../home-page/words";
 import { PAGE_BUILDER_PLUGIN_NAME } from "../../library-contract";
 import {
   pagesSearchPath,
@@ -55,16 +66,25 @@ import {
   HEADER_FOOTER_IN_CODE_LINE,
   useHeaderFooterInCode,
 } from "../header-footer-in-code";
+import {
+  useHomePage,
+  useSetHomePage,
+  type HomePageState,
+} from "../home-page-client";
 import { useNewPageDialog } from "../new-page/new-page-dialog";
 import { deletePage, duplicatePage, renamePage } from "../pages-client";
 
 import { builderAddress } from "./builder-address";
-import { CollectionTemplatesGroup } from "./collection-templates-group";
+import {
+  CollectionTemplatesGroup,
+  TEMPLATES_GROUP,
+} from "./collection-templates-group";
 import { SITE_HEADER_FOOTER_DOCS_HREF } from "./double-header-notice";
 import { pagesFoldsStoreFor } from "./editor-preference-stores";
 import { useGroupFolds } from "./group-folds";
 import { HeaderFooterGroup } from "./header-footer-group";
 import { RenameField } from "./rename-field";
+import { whenDrawn } from "./when-drawn";
 
 /** How long typing must pause before the list is searched. */
 const SEARCH_DEBOUNCE_MS = 150;
@@ -95,6 +115,12 @@ export interface PagesPanelMount {
    * brought into view, as "Manage headers & footers" leads there.
    */
   revealSets: () => void;
+  /**
+   * Asks the panel to show its Collection templates: the group unfolded,
+   * brought into view and its heading focused, as the command search's
+   * "Collection templates" leads there.
+   */
+  revealTemplates: () => void;
 }
 
 /**
@@ -138,45 +164,96 @@ export function usePagesPanel(
     () => setRevealRequest(count => count + 1),
     []
   );
+  // The same, for Collection templates.
+  const [templatesRequest, setTemplatesRequest] = React.useState(0);
+  const templatesMet = React.useRef(0);
+  const revealTemplates = React.useCallback(
+    () => setTemplatesRequest(count => count + 1),
+    []
+  );
   return {
     currentPage,
     settingsRequest,
     openSettings,
     revealSets,
+    revealTemplates,
     renderPagesPanel: ({ unsavedWork }) => (
       <PagesPanel
         current={currentPage}
         unsavedWork={unsavedWork}
         onOpenSettings={openSettings}
-        reveal={{ count: revealRequest, met: revealsMet }}
+        reveals={{
+          sets: { count: revealRequest, met: revealsMet },
+          templates: { count: templatesRequest, met: templatesMet },
+        }}
         {...(currentSetId === undefined ? {} : { currentSetId })}
       />
     ),
   };
 }
 
+/** A request to show one group, counted, and the last count met. */
+type RevealRequest =
+  | { readonly count: number; readonly met: { current: number } }
+  | undefined;
+
 /**
- * Meets a request to show the Header & footer sets once: the group unfolded
- * (an author's own fold gives way to their asking for it) and scrolled into
- * view, after the unfold has drawn it.
+ * Meets a request to show one group once: the group unfolded (an author's
+ * own fold gives way to their asking for it), then `show` brings it into
+ * view. A panel opened again later replays no request it has met.
  */
-function useRevealSets(
-  reveal: PagesPanelProps["reveal"],
+function useRevealGroup(
+  reveal: RevealRequest,
   folds: ReturnType<typeof useGroupFolds>,
-  sets: React.RefObject<HTMLDivElement | null>
+  group: string,
+  show: () => void
 ): void {
   const count = reveal?.count ?? 0;
+  // The latest `show`, so a new function each render asks nothing again.
+  const latest = React.useRef(show);
+  latest.current = show;
   React.useEffect(() => {
     if (reveal === undefined || count === 0 || reveal.met.current === count) {
       return;
     }
     reveal.met.current = count;
-    if (folds.folded.has(SETS_GROUP)) folds.onFold(SETS_GROUP, false);
-    // After the unfold is drawn, so the whole group comes into view.
+    if (folds.folded.has(group)) folds.onFold(group, false);
+    latest.current();
+  }, [count, reveal, folds, group]);
+}
+
+/**
+ * The panel's two reveals: the Header & footer sets ("Manage headers &
+ * footers"), scrolled into view after the unfold is drawn; and Collection
+ * templates (the command search's "Go to"), scrolled to and its heading
+ * focused once drawn, which is once its read lands, so a keyboard author
+ * lands on it. Answers the sets' element, which the sets are drawn in.
+ */
+function usePanelReveals(
+  reveals: PagesPanelProps["reveals"],
+  folds: ReturnType<typeof useGroupFolds>
+): React.RefObject<HTMLDivElement | null> {
+  const setsRef = React.useRef<HTMLDivElement>(null);
+  useRevealGroup(reveals?.sets, folds, SETS_GROUP, () => {
     requestAnimationFrame(() =>
-      sets.current?.scrollIntoView({ block: "start" })
+      setsRef.current?.scrollIntoView({ block: "start" })
     );
-  }, [count, reveal, folds, sets]);
+  });
+  useRevealGroup(reveals?.templates, folds, TEMPLATES_GROUP, () => {
+    // Not stopped when the folds change, since the unfold changes them; a
+    // panel gone has no group, so the look finds nothing and stops.
+    whenDrawn(
+      () =>
+        document.querySelector<HTMLElement>(
+          `[data-pages-group="${TEMPLATES_GROUP}"]`
+        ),
+      group => {
+        group.scrollIntoView({ block: "start" });
+        group.querySelector<HTMLElement>("button")?.focus();
+      }
+    );
+  });
+  return setsRef;
 }
 
 /** The Header & footer group's key in the panel's fold memory. */
@@ -196,7 +273,11 @@ interface PagesPanelProps {
   /** Opens this page's Settings dialog. */
   onOpenSettings: () => void;
   /** Requests to show the Header & footer sets, and the last one met. */
-  reveal?: { readonly count: number; readonly met: { current: number } };
+  reveals?: {
+    readonly sets?: RevealRequest;
+    /** Requests to show Collection templates, and the last one met. */
+    readonly templates?: RevealRequest;
+  };
   /** The header & footer set whose own screen this is, by id, if any. */
   currentSetId?: string;
 }
@@ -205,7 +286,7 @@ function PagesPanel({
   current,
   unsavedWork,
   onOpenSettings,
-  reveal,
+  reveals,
   currentSetId,
 }: PagesPanelProps): React.JSX.Element {
   const [query, setQuery] = React.useState("");
@@ -214,7 +295,11 @@ function PagesPanel({
   // was read can have given it unpublished changes the list doesn't show.
   const liveStatus = useDocumentStatus();
   const [deleting, setDeleting] = React.useState<PageItem | null>(null);
+  const [homing, setHoming] = React.useState<PageItem | null>(null);
   const [problem, setProblem] = React.useState<string | null>(null);
+  // Which page is the homepage, pinned first with a house, and whether the
+  // site lets an author set it (not where its code serves `/`).
+  const home = homeFacts(useHomePage());
 
   const act = useActions({
     current,
@@ -227,8 +312,7 @@ function PagesPanel({
   const foldStore = React.useMemo(() => pagesFoldsStoreFor(userId), [userId]);
   const folds = useGroupFolds(foldStore);
   const pagesOpen = !folds.folded.has(PAGES_GROUP);
-  const setsRef = React.useRef<HTMLDivElement>(null);
-  useRevealSets(reveal, folds, setsRef);
+  const setsRef = usePanelReveals(reveals, folds);
   // What the document open here is called: said by the New page dialog, and
   // by Back on a set's own screen opened from here.
   const onScreenTitle = useOnScreenTitle(list, current);
@@ -257,34 +341,17 @@ function PagesPanel({
           />
         </div>
         {pagesOpen ? (
-          <>
-            <label className="relative block">
-              <span className="sr-only">Search pages</span>
-              <Search
-                aria-hidden="true"
-                className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
-              />
-              <Input
-                value={query}
-                onChange={event => setQuery(event.target.value)}
-                placeholder="Search pages"
-                className="h-8 pl-7 text-sm"
-              />
-            </label>
-            {problem === null ? null : (
-              <p role="alert" className="text-sm text-destructive">
-                {problem}
-              </p>
-            )}
-            <PageList
-              list={list}
-              query={query}
-              current={current}
-              unsavedWork={unsavedWork}
-              liveStatus={liveStatus}
-              actions={{ ...act, remove: setDeleting }}
-            />
-          </>
+          <PagesGroupBody
+            query={query}
+            onQuery={setQuery}
+            problem={problem}
+            list={list}
+            current={current}
+            unsavedWork={unsavedWork}
+            liveStatus={liveStatus}
+            home={home}
+            actions={{ ...act, remove: setDeleting, setHome: setHoming }}
+          />
         ) : null}
       </section>
       <HeaderFooterSets
@@ -296,15 +363,51 @@ function PagesPanel({
       />
       <CollectionTemplatesGroup folds={folds} />
       {newPage.dialog}
-      <DeletePageDialog
-        page={deleting}
-        onCancel={() => setDeleting(null)}
-        onConfirm={page => {
-          setDeleting(null);
-          void act.remove(page);
-        }}
+      <RowQuestions
+        homing={homing}
+        deleting={deleting}
+        homeTitle={home.title}
+        onHoming={setHoming}
+        onDeleting={setDeleting}
+        act={act}
       />
     </div>
+  );
+}
+
+/** The Pages group's body while it is open: search, a refusal, the list. */
+function PagesGroupBody({
+  query,
+  onQuery,
+  problem,
+  ...listProps
+}: {
+  query: string;
+  onQuery: (query: string) => void;
+  problem: string | null;
+} & Omit<React.ComponentProps<typeof PageList>, "query">): React.JSX.Element {
+  return (
+    <>
+      <label className="relative block">
+        <span className="sr-only">Search pages</span>
+        <Search
+          aria-hidden="true"
+          className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
+        />
+        <Input
+          value={query}
+          onChange={event => onQuery(event.target.value)}
+          placeholder="Search pages"
+          className="h-8 pl-7 text-sm"
+        />
+      </label>
+      {problem === null ? null : (
+        <p role="alert" className="text-sm text-destructive">
+          {problem}
+        </p>
+      )}
+      <PageList query={query} {...listProps} />
+    </>
   );
 }
 
@@ -411,6 +514,43 @@ interface RowActions {
   duplicate: (page: PageItem) => Promise<void>;
   settings: (page: PageItem) => void;
   remove: (page: PageItem) => void;
+  /** Asks to set the page as the homepage. */
+  setHome: (page: PageItem) => void;
+}
+
+/** What the panel knows about the site's homepage. */
+interface HomeFacts {
+  /** The homepage, by collection and id, or null while there is none. */
+  readonly page: PageReference | null;
+  /** Its title, for the question that replaces it. */
+  readonly title: string | null;
+  /** Whether an author may set the homepage here. */
+  readonly settable: boolean;
+  /** The collection the homepage is chosen from, once read. */
+  readonly pages: string | null;
+}
+
+/** The panel's reading of the homepage read: nothing until it answers. */
+function homeFacts(home: HomePageState): HomeFacts {
+  if (home.state !== "ready") {
+    return { page: null, title: null, settable: false, pages: null };
+  }
+  const page = home.page;
+  return {
+    page: page === null ? null : { collection: page.collection, id: page.id },
+    title: page === null ? null : page.title.trim() || "Untitled",
+    settable: home.mode === "pages",
+    pages: home.pages,
+  };
+}
+
+/** Whether `page` is the homepage. */
+function isHome(page: PageReference, home: HomeFacts): boolean {
+  return (
+    home.page !== null &&
+    page.collection === home.page.collection &&
+    page.id === home.page.id
+  );
 }
 
 /** The panel's actions, each reporting a refusal in plain words. */
@@ -424,9 +564,14 @@ function useActions({
   list: PagesList;
   onOpenSettings: () => void;
   report: (problem: string | null) => void;
-}): Omit<RowActions, "remove"> & {
+}): Omit<RowActions, "remove" | "setHome"> & {
   remove: (page: PageItem) => Promise<void>;
+  setHome: (page: PageItem) => Promise<void>;
 } {
+  // The route's own reason where it refuses, as the other actions report.
+  const setHomePage = useSetHomePage(error =>
+    report(`Couldn't set the homepage. ${apiErrorMessage(error, "")}`.trim())
+  );
   const attempt = async (what: string, work: () => Promise<void>) => {
     report(null);
     try {
@@ -454,6 +599,13 @@ function useActions({
       attempt(`delete "${page.title}"`, async () => {
         await deletePage(page);
         list.reload();
+      }),
+    setHome: page =>
+      attempt(`set "${page.title}" as the homepage`, async () => {
+        // Undefined is a refusal, reported as the write fails.
+        if ((await setHomePage(page.id)) !== undefined) {
+          toast.success(HOME_PAGE_CHOSEN);
+        }
       }),
   };
 }
@@ -512,6 +664,7 @@ function PageList({
   current,
   unsavedWork,
   liveStatus,
+  home,
   actions,
 }: {
   list: PagesList;
@@ -519,6 +672,7 @@ function PageList({
   current: PageReference | null;
   unsavedWork: boolean;
   liveStatus: LiveStatus;
+  home: HomeFacts;
   actions: RowActions;
 }): React.JSX.Element {
   if (list.state === "failed") {
@@ -542,7 +696,7 @@ function PageList({
       </p>
     );
   }
-  const groups = groupsOf(list.items);
+  const groups = groupsOf(homeFirst(list.items, home));
   return (
     <div className="grid min-w-0 grid-cols-1 gap-2">
       {groups.map(group => (
@@ -572,6 +726,10 @@ function PageList({
                 editing={isCurrent(page, current)}
                 unsavedWork={unsavedWork}
                 liveStatus={liveStatus}
+                home={isHome(page, home)}
+                // The homepage is chosen among the Pages collection's own
+                // pages: another collection's entry listed here is not one.
+                homeSettable={home.settable && page.collection === home.pages}
                 actions={actions}
               />
             ))}
@@ -591,6 +749,22 @@ function PageList({
       ) : null}
     </div>
   );
+}
+
+/**
+ * The pages with the homepage first, as site builders pin it, and the rest in
+ * the order the route answered them.
+ */
+function homeFirst(
+  items: readonly PageItem[],
+  home: HomeFacts
+): readonly PageItem[] {
+  const at = items.findIndex(item => isHome(item, home));
+  if (at <= 0) return items;
+  const page = items[at];
+  return page === undefined
+    ? items
+    : [page, ...items.slice(0, at), ...items.slice(at + 1)];
 }
 
 /** The pages by collection, in the order the route answered them. */
@@ -630,6 +804,8 @@ function PageRow({
   editing,
   unsavedWork,
   liveStatus,
+  home,
+  homeSettable,
   actions,
 }: {
   page: PageItem;
@@ -638,6 +814,10 @@ function PageRow({
   unsavedWork: boolean;
   /** The editor's own status for the page being edited. */
   liveStatus: LiveStatus;
+  /** Whether this page is the homepage. */
+  home: boolean;
+  /** Whether an author may set the homepage on this site. */
+  homeSettable: boolean;
   actions: RowActions;
 }): React.JSX.Element {
   const [renaming, setRenaming] = React.useState(false);
@@ -650,10 +830,20 @@ function PageRow({
         editing ? "bg-background" : "hover:bg-background/60"
       }`}
     >
-      <FileText
-        aria-hidden="true"
-        className="size-4 shrink-0 text-muted-foreground"
-      />
+      {/* The homepage's house in place of the page icon, named for a
+          screen reader, which hears it before the title. */}
+      {home ? (
+        <House
+          role="img"
+          aria-label={HOMEPAGE_BADGE}
+          className="size-4 shrink-0 text-muted-foreground"
+        />
+      ) : (
+        <FileText
+          aria-hidden="true"
+          className="size-4 shrink-0 text-muted-foreground"
+        />
+      )}
       {renaming ? (
         <RenameField
           title={page.title}
@@ -687,6 +877,8 @@ function PageRow({
         editing={editing}
         unsavedHere={editing && unsavedWork}
         liveStatus={editing ? liveStatus : null}
+        home={home}
+        homeSettable={homeSettable}
         actions={actions}
         onRename={() => (editing ? actions.settings(page) : setRenaming(true))}
       />
@@ -703,6 +895,8 @@ function RowMenu({
   editing,
   unsavedHere,
   liveStatus,
+  home,
+  homeSettable,
   actions,
   onRename,
 }: {
@@ -712,6 +906,10 @@ function RowMenu({
   unsavedHere: boolean;
   /** The editor's status for this page, when it is the one being edited. */
   liveStatus: LiveStatus;
+  /** Whether this page is the homepage. */
+  home: boolean;
+  /** Whether an author may set the homepage on this site. */
+  homeSettable: boolean;
   actions: RowActions;
   onRename: () => void;
 }): React.JSX.Element {
@@ -782,28 +980,136 @@ function RowMenu({
         <DropdownMenuItem onSelect={() => actions.settings(page)}>
           Settings
         </DropdownMenuItem>
+        <SetHomepageItem
+          page={page}
+          home={home}
+          settable={homeSettable}
+          onSelect={() => actions.setHome(page)}
+        />
         <DropdownMenuSeparator />
-        {/* Not the page being edited: deleting it under the editor would
-            either leave the author on a page that no longer exists or, when
-            its unsaved work asks first, delete a page they chose to keep. */}
-        {editing ? (
-          <NotedItem
-            unavailable
-            note="Open another page to delete this one."
-            className="text-destructive focus:text-destructive"
-          >
-            Delete…
-          </NotedItem>
-        ) : (
-          <DropdownMenuItem
-            className="text-destructive focus:text-destructive"
-            onSelect={() => actions.remove(page)}
-          >
-            Delete…
-          </DropdownMenuItem>
-        )}
+        {/* Not the homepage: `/` would be left with nothing to serve, so
+            another page is set first. Not the page being edited: deleting it
+            under the editor would either leave the author on a page that no
+            longer exists or, when its unsaved work asks first, delete a page
+            they chose to keep. */}
+        <DeleteItem
+          home={home}
+          editing={editing}
+          onSelect={() => actions.remove(page)}
+        />
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+/** Why a page's Delete is unavailable, or null where it may be chosen. */
+function deleteHold(home: boolean, editing: boolean): string | null {
+  if (home) return HOME_PAGE_DELETE_HINT;
+  if (editing) return "Open another page to delete this one.";
+  return null;
+}
+
+/** A page's Delete…, unavailable with its reason where it can't be chosen. */
+function DeleteItem({
+  home,
+  editing,
+  onSelect,
+}: {
+  home: boolean;
+  editing: boolean;
+  onSelect: () => void;
+}): React.JSX.Element {
+  const hold = deleteHold(home, editing);
+  return hold === null ? (
+    <DropdownMenuItem
+      className="text-destructive focus:text-destructive"
+      onSelect={onSelect}
+    >
+      Delete…
+    </DropdownMenuItem>
+  ) : (
+    <NotedItem
+      unavailable
+      note={hold}
+      className="text-destructive focus:text-destructive"
+    >
+      Delete…
+    </NotedItem>
+  );
+}
+
+/**
+ * "Set as homepage…" on a page's menu: none on the homepage itself or on a
+ * site whose code serves `/`, and unavailable, saying why, on a page that has
+ * never been published, since only a published page can be the homepage.
+ */
+function SetHomepageItem({
+  page,
+  home,
+  settable,
+  onSelect,
+}: {
+  page: PageItem;
+  home: boolean;
+  settable: boolean;
+  onSelect: () => void;
+}): React.JSX.Element | null {
+  if (home || !settable) return null;
+  if (page.status === "draft") {
+    return (
+      <NotedItem unavailable note={HOME_PAGE_PUBLISH_FIRST_HINT}>
+        {SET_AS_HOMEPAGE}
+      </NotedItem>
+    );
+  }
+  return (
+    <DropdownMenuItem onSelect={onSelect}>{SET_AS_HOMEPAGE}</DropdownMenuItem>
+  );
+}
+
+/**
+ * Setting a page as the homepage asks first, naming the page and the
+ * homepage it replaces.
+ */
+function SetHomepageDialog({
+  page,
+  currentTitle,
+  onCancel,
+  onConfirm,
+}: {
+  page: PageItem | null;
+  currentTitle: string | null;
+  onCancel: () => void;
+  onConfirm: (page: PageItem) => void;
+}): React.JSX.Element {
+  return (
+    <AlertDialog
+      open={page !== null}
+      onOpenChange={open => {
+        if (!open) onCancel();
+      }}
+    >
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>
+            {setHomepageTitle(page?.title.trim() || "Untitled")}
+          </AlertDialogTitle>
+          <AlertDialogDescription>
+            {setHomepageText(currentTitle)}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction
+            onClick={() => {
+              if (page !== null) onConfirm(page);
+            }}
+          >
+            {SET_HOMEPAGE_ACTION}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }
 
@@ -881,6 +1187,48 @@ function NewPageButton({
       <Plus aria-hidden="true" className="size-3.5" />
       New page
     </Button>
+  );
+}
+
+/** The questions a row's actions ask first: set as homepage, and delete. */
+function RowQuestions({
+  homing,
+  deleting,
+  homeTitle,
+  onHoming,
+  onDeleting,
+  act,
+}: {
+  homing: PageItem | null;
+  deleting: PageItem | null;
+  homeTitle: string | null;
+  onHoming: (page: PageItem | null) => void;
+  onDeleting: (page: PageItem | null) => void;
+  act: {
+    setHome: (page: PageItem) => Promise<void>;
+    remove: (page: PageItem) => Promise<void>;
+  };
+}): React.JSX.Element {
+  return (
+    <>
+      <SetHomepageDialog
+        page={homing}
+        currentTitle={homeTitle}
+        onCancel={() => onHoming(null)}
+        onConfirm={page => {
+          onHoming(null);
+          void act.setHome(page);
+        }}
+      />
+      <DeletePageDialog
+        page={deleting}
+        onCancel={() => onDeleting(null)}
+        onConfirm={page => {
+          onDeleting(null);
+          void act.remove(page);
+        }}
+      />
+    </>
   );
 }
 

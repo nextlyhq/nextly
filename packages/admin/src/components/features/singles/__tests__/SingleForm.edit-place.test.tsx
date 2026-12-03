@@ -256,10 +256,10 @@ describe("the edit page's place in the Single editor", () => {
     renderEditor();
 
     const notes = screen.getByRole("region", { name: "Notes" });
-    // After Details' place, which a Single's panel fills with "For
-    // developers".
-    expect(notes.previousElementSibling).toBe(
-      screen.getByRole("region", { name: "For developers" })
+    // Placed after Details by the server, and drawn directly above it:
+    // Details ends the panel.
+    expect(notes.nextElementSibling).toBe(
+      screen.getByRole("region", { name: "Details" })
     );
     expect(
       JSON.parse(screen.getByTestId("plugin-section").textContent ?? "")

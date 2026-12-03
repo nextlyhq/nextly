@@ -38,6 +38,7 @@ import {
 import { actorFromAuthContext } from "@nextly/auth/request-actor";
 import type { DispatchRequest } from "@nextly/services/dispatcher";
 
+import { getAIStatus } from "./api/ai-status";
 import {
   listApiKeys,
   getApiKeyById,
@@ -48,6 +49,7 @@ import {
 } from "./api/api-keys";
 import { readAccessCaller, readCaller } from "./api/authenticated-read";
 import { handleContentEventsRequest } from "./api/content-events";
+import { getContentMenu } from "./api/content-menu";
 import {
   getDashboardStats,
   getDashboardContent,
@@ -88,6 +90,8 @@ import {
   getNotices,
   markNoticesRead,
   markNoticesUnread,
+  markNoticesDone,
+  markNoticesUndone,
 } from "./api/notices";
 import { getPluginPanelNumbers } from "./api/plugin-panel-numbers";
 import {
@@ -446,6 +450,7 @@ const DIRECT_DISPATCH_SERVICES = new Set<string>([
   "releases",
   "workflows",
   "notices",
+  "ai",
   "jobs",
   "generalSettings",
   "languages",
@@ -609,6 +614,27 @@ async function handleDocumentLockRequest(
 }
 
 // ============================================================================
+// AI Direct Dispatch
+// ============================================================================
+
+/** The AI routes. */
+async function handleAIRequest(
+  req: Request,
+  method: string
+): Promise<Response> {
+  switch (method) {
+    case "getAIStatus":
+      return getAIStatus(req);
+    default:
+      // Thrown, so the shared handler supplies the canonical envelope.
+      throw NextlyError.notFound({
+        message: `Unknown AI operation: ${method}`,
+        logContext: { reason: "unknown-ai-operation", method },
+      });
+  }
+}
+
+// ============================================================================
 // Notices Direct Dispatch
 // ============================================================================
 
@@ -626,6 +652,10 @@ async function handleNoticesRequest(
       return markNoticesRead(req);
     case "markNoticesUnread":
       return markNoticesUnread(req);
+    case "markNoticesDone":
+      return markNoticesDone(req);
+    case "markNoticesUndone":
+      return markNoticesUndone(req);
     default:
       // Thrown, not answered by hand, so the shared handler supplies the
       // canonical envelope, request id and status, as for the jobs routes.
@@ -1843,6 +1873,13 @@ async function serveServiceRequest(
     return handleNoticesRequest(req, method);
   }
 
+  // ==================== AI DIRECT DISPATCH ====================
+  // Owns its auth (requireAuthentication) and is read-only, so it intercepts
+  // before `req.text()`, as notices does.
+  if (service === "ai") {
+    return handleAIRequest(req, method);
+  }
+
   // ==================== SCHEMA DIRECT DISPATCH (F10 PR 4) ====================
   // Schema-journal handler owns its auth (requireAuthentication +
   // super-admin gate). Read-only GET — no body to consume.
@@ -2833,6 +2870,15 @@ async function handleGet(req: Request, params: string[]): Promise<Response> {
     params[1] === "plugin-panel-numbers"
   ) {
     return withinBuiltInLimit(() => getPluginPanelNumbers(req));
+  }
+  // The signed-in reader's content types, internal ones left out: matched here
+  // for the same reason, before the public payload's branch.
+  if (
+    params.length === 2 &&
+    params[0] === "admin-meta" &&
+    params[1] === "content-menu"
+  ) {
+    return withinBuiltInLimit(() => getContentMenu(req));
   }
   if (params[0] === "admin-meta") {
     return withinBuiltInLimit(() => handleAdminMetaRequest());

@@ -15,7 +15,9 @@ import type {
   FormFieldKind,
 } from "@nextlyhq/plugin-sdk/blocks";
 
+import { FILES_PER_FIELD } from "../handlers/visitor-upload";
 import type { AnyFormField } from "../types";
+import { uploadLimitOf, type UploadSettings } from "../utils/upload-rules";
 
 /** The control each of the plugin's own field types is drawn as. */
 export const FIELD_KINDS: Readonly<Record<string, FormFieldKind>> = {
@@ -47,16 +49,29 @@ function words(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() !== "" ? value : undefined;
 }
 
-/** A select's or radio's options, as stored, each with a value and its words. */
+/**
+ * A select's or radio's options, as stored, each with a value and its words,
+ * and its description where `described` (a radio list, or a dropdown taking
+ * several, drawn as checkboxes): a one-choice dropdown's options show one
+ * line, so it carries none.
+ */
 function optionsOf(
-  field: Record<string, unknown>
-): { value: string; label: string }[] {
+  field: Record<string, unknown>,
+  described: boolean
+): NonNullable<FormFieldDescription["options"]>[number][] {
   const stored = Array.isArray(field.options) ? field.options : [];
   return stored.flatMap(option => {
     if (typeof option !== "object" || option === null) return [];
-    const { value, label } = option as Record<string, unknown>;
+    const { value, label, description } = option as Record<string, unknown>;
     if (typeof value !== "string" || value === "") return [];
-    return [{ value, label: typeof label === "string" ? label : value }];
+    const line = described ? words(description) : undefined;
+    return [
+      {
+        value,
+        label: typeof label === "string" ? label : value,
+        ...(line === undefined ? {} : { description: line }),
+      },
+    ];
   });
 }
 
@@ -98,6 +113,57 @@ function browserPattern(pattern: string | undefined): string | undefined {
   }
 }
 
+/**
+ * The field types whose default a page never draws: consent is given by the
+ * visitor, never ticked for them; a hidden field's value is read from the
+ * stored form when it is sent; a file cannot be chosen for anyone.
+ */
+const NO_DEFAULT: ReadonlySet<string> = new Set(["consent", "hidden", "file"]);
+
+/**
+ * A field's default, as the control it is drawn as takes it: an option's
+ * value, several for a dropdown taking several (drawn as checkboxes), `true`
+ * for a lone checkbox ticked, or a text-like field's text. Nothing where
+ * none is set.
+ */
+function defaultOf(
+  field: AnyFormField,
+  raw: Record<string, unknown>,
+  many: boolean
+): Pick<FormFieldDescription, "defaultValue"> {
+  if (NO_DEFAULT.has(field.type)) return {};
+  const value = raw.defaultValue;
+  if (many) return listDefault(value);
+  if (field.type === "checkbox") {
+    return value === true ? { defaultValue: true } : {};
+  }
+  return textDefault(value);
+}
+
+/** A dropdown's several default options: its non-empty values. */
+function listDefault(
+  value: unknown
+): Pick<FormFieldDescription, "defaultValue"> {
+  const values = Array.isArray(value)
+    ? value.filter(
+        (each): each is string => typeof each === "string" && each !== ""
+      )
+    : [];
+  return values.length === 0 ? {} : { defaultValue: values };
+}
+
+/** One default option or a field's text, a number's as text. */
+function textDefault(
+  value: unknown
+): Pick<FormFieldDescription, "defaultValue"> {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return { defaultValue: String(value) };
+  }
+  return typeof value === "string" && value !== ""
+    ? { defaultValue: value }
+    : {};
+}
+
 /** The limits a control states: a number's bounds, a file's types, a pattern. */
 function limitsOf(
   field: AnyFormField,
@@ -118,11 +184,30 @@ function limitsOf(
 }
 
 /**
+ * What a file field takes in one post: its largest file, as the upload
+ * rules judge it, and several files only where it takes several. The page
+ * builder reads a plain form post only up to what these add up to.
+ */
+function fileLimitsOf(
+  field: AnyFormField,
+  raw: Record<string, unknown>,
+  uploads: UploadSettings | undefined
+): Pick<FormFieldDescription, "maxSize" | "maxFiles"> {
+  if (field.type !== "file" || uploads === undefined) return {};
+  return {
+    maxSize: uploadLimitOf(raw, uploads),
+    ...(raw.multiple === true ? { maxFiles: FILES_PER_FIELD } : {}),
+  };
+}
+
+/**
  * One of the plugin's fields as a description, or `undefined` for a field
- * no plain control can take (a type another plugin added).
+ * no plain control can take (a type another plugin added). `uploads` is the
+ * plugin's upload settings, which a file field's limits are judged by.
  */
 export function describeField(
-  field: AnyFormField
+  field: AnyFormField,
+  uploads?: UploadSettings
 ): FormFieldDescription | undefined {
   const raw = field as unknown as Record<string, unknown>;
   const kind = FIELD_KINDS[field.type];
@@ -139,10 +224,48 @@ export function describeField(
     // which the plugin's server judges; the browser would demand it always.
     ...(field.required === true && !conditional(raw) ? { required: true } : {}),
     ...wordingOf(field),
-    ...(choices ? { options: optionsOf(raw) } : {}),
+    ...(choices
+      ? { options: optionsOf(raw, field.type === "radio" || many) }
+      : {}),
+    ...defaultOf(field, raw, many),
+    // Only a single-choice dropdown has an empty first choice to leave out;
+    // absent, it starts empty, as every form saved before this setting does.
+    ...(field.type === "select" && !many && raw.startEmpty === false
+      ? { startEmpty: false }
+      : {}),
     ...limitsOf(field, raw),
+    ...fileLimitsOf(field, raw, uploads),
     ...providerData(raw),
+    ...widthOf(field),
   };
+}
+
+/** A share of a row a field may take, as the description names it. */
+type Width = NonNullable<FormFieldDescription["width"]>;
+
+/** Every share of a row a field may take. */
+const WIDTHS: ReadonlySet<string> = new Set<Width>([
+  "25%",
+  "33%",
+  "50%",
+  "66%",
+  "75%",
+  "100%",
+]);
+
+/** Whether `value` is one of the six shares a description can carry. */
+function isWidth(value: unknown): value is Width {
+  return typeof value === "string" && WIDTHS.has(value);
+}
+
+/**
+ * A field's stored width (`admin.width`), so the page draws it at its share
+ * of a row as the preview does. Nothing where none is stored, or where what
+ * is stored is not one of the six, so the field is drawn full width.
+ */
+function widthOf(field: AnyFormField): Pick<FormFieldDescription, "width"> {
+  const width: unknown = field.admin?.width;
+  return isWidth(width) ? { width } : {};
 }
 
 /** Whether a field's showing depends on a condition. */

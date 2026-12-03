@@ -164,6 +164,32 @@ export type CascadeAt = (
 ) => { value: string; breakpoint: string; own: boolean } | undefined;
 
 /**
+ * What the cascade applies to a block of the page, by its id, in its Normal
+ * state, at each device the page's styles are written for, widest first:
+ * `undefined` at a device where nothing sets the property.
+ */
+export type AppliedOnDevices = (
+  nodeId: string,
+  cssProperty: string
+) => readonly (string | undefined)[];
+
+/**
+ * The page's devices and what the cascade applies to any block on each, for
+ * a control whose edit depends on another block's values (Absolute, on
+ * whether the parent frames it, device by device).
+ */
+export interface BlocksOnDevices {
+  /** The devices the page's styles are written for, widest (the base) first. */
+  readonly devices: readonly string[];
+  /** What the cascade applies, or absent where the host compiles none. */
+  readonly applied: AppliedOnDevices | undefined;
+}
+
+/** {@link BlocksOnDevices} for the Style tab; absent outside one. */
+export const AppliedToBlocks: React.Context<BlocksOnDevices | undefined> =
+  React.createContext<BlocksOnDevices | undefined>(undefined);
+
+/**
  * Whether this field's form toggle is drawn just above it. A single control
  * there keeps its label for assistive technology and drops the visible copy:
  * the toggle's row already says the name.
@@ -209,4 +235,11 @@ export interface EditedAddress {
    * block a value came from. Absent, it is "an enclosing block".
    */
   readonly nameOf?: (nodeId: string) => string | undefined;
+  /**
+   * What the edited values are called where a value comes from them at
+   * another state or device: "this style" while a style is edited on its
+   * own, over a stand-in block carrying its values. "this block" when
+   * omitted.
+   */
+  readonly ownName?: string;
 }

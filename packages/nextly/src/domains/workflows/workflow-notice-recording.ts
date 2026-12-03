@@ -326,6 +326,8 @@ async function tellOne(
       // The part, its review cycle and its new revision: each part's move is its own occurrence.
       occurrence: JSON.stringify([notice.part, cycle, notice.revision]),
       data: await dataOf(tx, telling, notice),
+      // Whom the act counts as: the notices service tells nobody of their own.
+      actor: telling.accountable,
     },
     tx
   );

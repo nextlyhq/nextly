@@ -59,6 +59,7 @@ import { RemovalStatusRow, RemovalStepPanel } from "./breakpoint-removal-step";
 import { undoableHint } from "./breakpoint-undo-flow";
 import { UndoStatusRow, UndoStepPanel } from "./breakpoint-undo-step";
 import { ManageSetsContext } from "./manage-sets";
+import { HomepageSetting } from "./settings-homepage";
 import type { SiteCodeSection as SiteCodeSectionPart } from "./site-code-settings";
 import { SiteCssPrefixSetting } from "./site-css-prefix-setting";
 import {
@@ -514,6 +515,7 @@ function LaterSections({
 }): JSX.Element {
   return (
     <>
+      {codeOpen ? null : <HomepageSetting />}
       {codeOpen ? null : <SiteDefaultLine read={read} />}
       <SiteCodeSection {...code} />
       {codeOpen || read.prefix === undefined ? null : (

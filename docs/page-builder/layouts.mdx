@@ -101,7 +101,7 @@ has it: "Ana Diaz is editing this header. Try again when they're done." Leaving 
 reloading with unsaved header changes asks first, as it does for the page. If the browser
 closes, or someone else takes over the page while you edit its header, the header's changes are
 kept as its recovery point, offered when it is next opened. The header's variants are edited in
-its own view, not here: the inspector says so, and its **Edit component** button opens that view,
+its own view, not here: the right panel says so, and its **Edit component** button opens that view,
 asking first about unsaved header changes as **Done** does.
 
 ### Open a header & footer in the builder
@@ -170,10 +170,22 @@ published header & footer called **Main** (shown everywhere as **Site default**)
 as the footer), so the first page anyone opens already looks like a website:
 
 - the header shows the site's name from site settings (**Your site name** until you set one),
-  linking to the home page, links to up to five of your pages (oldest first), and a **Contact us**
-  button linking to `/contact`;
+  linking to the home page, a **Menu** linking to up to five of your published pages (oldest
+  first), and a **Contact us** button linking to `/contact`. On phones the Menu folds into a
+  **☰ Menu** button that opens its links as a panel;
 - the footer shows the site's name, a **Pages** column with links to up to four pages, and
   `© <current year> <site name>`.
+
+The Menu holds the pages your site had when the starter header was created, each picked by
+reference, so a renamed page shows its new title and address. A page you publish later isn't
+added by itself: add it to the Menu from its **Content › Links**. On a site with no pages yet the
+Menu starts with no links. The builder then shows grey **Page 1**, **Page 2** and **Page 3** links
+tagged **Sample** in its place, and the published page shows no menu. Once you add a link,
+the samples are gone for good: a Menu you empty again shows **No links yet · Add link**.
+
+A starter header created before the header held a Menu keeps its list of page links, which
+follows your pages: nothing rewrites a header you already have. **Create a header** (below) makes
+the same header with a Menu as a new site gets, on any site.
 
 The starter header and footer are built only from core blocks, and their colours and spacing come
 from your design variables, so they follow your site's light and dark colours. Edit them like any
@@ -190,7 +202,9 @@ fill the area:
 
 - **Create a header** makes a new published header with the starter header's design, called **Header**
   (or **Header 2**, and so on, when that name is taken), puts it in the default, and opens it for
-  editing in place.
+  editing in place. Its Menu links to up to five of your published pages, oldest first, as a new
+  site's starter header does; on a site with no published pages it shows the grey **Sample** links
+  until you add one.
 - **Use a component** lists the published components used as the header and puts the one you
   choose in the default.
 
@@ -486,7 +500,8 @@ If your site renamed the headers & footers collection or the `page-builder-setti
 pass the new names, or the route reads the old ones:
 `pageBuilderLayouts({ layoutsCollection: "frames", settingsSingle: "site-settings" })`.
 For a route that reads through its own Nextly instance, pass that reader as
-`nextly`. The option is not offered on a Single's route.
+`nextly`. The option is not offered on a Single's route. A homepage you serve from
+your pages wears its header & footer like any other page: see [Homepage](/docs/page-builder/home-page).
 
 ## A site that draws its header and footer in code
 

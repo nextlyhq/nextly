@@ -3,11 +3,22 @@
  * ones ("click here", "read more"), and a linked icon with no label. Called
  * over stored documents with no DOM.
  */
-import type { BlockDocument, BlockNode } from "@nextlyhq/blocks-engine";
-import { describe, expect, it } from "vitest";
+import {
+  clearBlocks,
+  registerBlocks,
+  type BlockDocument,
+  type BlockNode,
+} from "@nextlyhq/blocks-engine";
+import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { LINK_TEXT_CHECK } from "./link-text-check";
 import { runPageChecks } from "./page-checks";
+
+// The core blocks registered, as the editor registers them: a linked Box,
+// Card or Column is known by its definition, as the page's compile knows it.
+beforeEach(() => registerBlocks(coreBlocks as never, { source: "core" }));
+afterEach(() => clearBlocks());
 
 function block(
   id: string,
@@ -442,5 +453,85 @@ describe("the link text check", () => {
         fix: { tab: "content", id: "text" },
       }),
     ]);
+  });
+});
+
+describe("a linked Box, Card or Column", () => {
+  const heading = (id: string, text: string, extra = {}) =>
+    block(id, "core/heading", { text, level: "h3" }, extra);
+  const container = (
+    type: string,
+    props: Record<string, unknown>,
+    children: BlockNode[] = []
+  ) =>
+    block("c", `core/${type}`, props, {
+      ...(children.length === 0 ? {} : { slots: { children } }),
+    });
+
+  it.each([
+    ["box", "Linked box has no link text"],
+    ["card", "Linked card has no link text"],
+    ["column", "Linked column has no link text"],
+  ])(
+    "flags a linked %s that nothing but its address names, opening its Screen reader label",
+    (type, what) => {
+      expect(
+        findings(
+          container(type, { link: "/pricing" }, [
+            block("t", "core/text", { text: "Words" }),
+          ])
+        )
+      ).toEqual([
+        expect.objectContaining({
+          group: "accessibility",
+          nodeId: "c",
+          what,
+          todo: "Add link text so screen readers can name this link.",
+          fix: { tab: "content", id: "linkLabel" },
+        }),
+      ]);
+    }
+  );
+
+  it("flags one linked to an entry, which its entry's title alone would name", () => {
+    expect(
+      findings(container("card", { entryCollection: "pages", entryId: "p" }))
+    ).toEqual([expect.objectContaining({ nodeId: "c" })]);
+  });
+
+  it("leaves one named by its Screen reader label, a heading inside, or a bound label", () => {
+    expect(
+      findings(
+        container("card", { link: "/a", linkLabel: "Our pricing" }),
+        {
+          ...container("box", { link: "/b" }, [
+            block(
+              "i",
+              "core/box",
+              {},
+              {
+                slots: { children: [heading("h", "Pricing plans")] },
+              }
+            ),
+          ]),
+          id: "c2",
+        },
+        {
+          ...container("column", { link: "/c" }),
+          id: "c3",
+          bindings: { linkLabel: { $bind: "title" } },
+        }
+      )
+    ).toEqual([]);
+  });
+
+  it("leaves one that links nowhere, or somewhere the page refuses", () => {
+    expect(
+      findings(
+        container("card", {}),
+        { ...container("box", { link: "javascript:alert(1)" }), id: "c2" },
+        { ...container("section", { link: "/x" }), id: "c3" }
+      )
+    ).toEqual([]);
   });
 });

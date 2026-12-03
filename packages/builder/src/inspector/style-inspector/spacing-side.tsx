@@ -34,6 +34,7 @@ import {
   variableFor,
   variableLabel,
   variablesFor,
+  type SiteVariable,
 } from "../../styles/style-colour";
 import type { StyleControl } from "../../styles/style-controls";
 import {
@@ -41,7 +42,10 @@ import {
   type LogicalSide,
   type SideBox,
 } from "../../styles/style-sides";
+import { variableValueText } from "../../styles/style-variables";
+import { FieldHintWords, HintContent, OWN_TOOLTIP } from "../css-hint";
 
+import { InheritedSource } from "./inherited-value";
 import { variableRead } from "./site-default-source";
 import { SpacingSidePopover, type SideClose } from "./spacing-side-popover";
 import {
@@ -172,12 +176,38 @@ function inheritedText(
   mode: ReturnType<typeof useCanvasTokenMode>,
   tokenPrefix: string
 ): string {
-  const read = variableRead(inherited, tokenPrefix);
-  const variable =
-    read === undefined ? undefined : variableFor(read, tokens, mode);
+  const variable = variableReaching(inherited, tokens, mode, tokenPrefix);
   return variable === undefined
     ? inherited
     : variableLabel(variable, variablesFor(control.leaf, tokens, mode));
+}
+
+/** The site variable a value reaching a side reads whole, if it reads one. */
+function variableReaching(
+  inherited: string,
+  tokens: SiteTokenSet | undefined,
+  mode: ReturnType<typeof useCanvasTokenMode>,
+  tokenPrefix: string
+): SiteVariable | undefined {
+  const read = variableRead(inherited, tokenPrefix);
+  return read === undefined ? undefined : variableFor(read, tokens, mode);
+}
+
+/**
+ * The value in force on an unset side as its popover's number shows it: a
+ * site variable it reads by that variable's value, in words ("48 → 80 px"
+ * for a fluid one), never as the CSS that reads it; anything else as it was
+ * written.
+ */
+function useValueInForce(
+  inherited: string | undefined,
+  tokens: SiteTokenSet | undefined
+): string | undefined {
+  const mode = useCanvasTokenMode();
+  const tokenPrefix = React.useContext(TokenPrefixContext);
+  if (inherited === undefined) return undefined;
+  const variable = variableReaching(inherited, tokens, mode, tokenPrefix);
+  return variable === undefined ? inherited : variableValueText(variable);
 }
 
 /** A digit, a point or a minus sign: the start of a value typed on a side. */
@@ -227,9 +257,16 @@ export function SpacingSide(props: SpacingSideProps): React.JSX.Element {
   const box = React.useContext(SpacingRingContext);
   const [applyTo, setApplyTo] = useApplyTo();
   const shown = useSideText(control, stored, props.inherited, props.tokens);
+  const inForce = useValueInForce(props.inherited, props.tokens);
   const [opened, setOpened] = React.useState<Opened>(false);
   const button = React.useRef<HTMLButtonElement>(null);
   const truncated = useTruncated();
+  // The field's own words, so the side's tooltip leads with what the setting
+  // does, and where an inherited value comes from.
+  const hint = React.useContext(FieldHintWords);
+  const inheritedFrom = React.useContext(InheritedSource);
+  const source = shown.unset ? inheritedFrom : undefined;
+  const ownTip = truncated.is || source !== undefined;
   const valueId = `${id}-value`;
   const reset = (): void => {
     props.onCommit(null);
@@ -254,7 +291,16 @@ export function SpacingSide(props: SpacingSideProps): React.JSX.Element {
     >
       <ContextMenu>
         <TooltipProvider delayDuration={300}>
-          <ChromeTooltip content={shown.text} disabled={!truncated.is}>
+          <ChromeTooltip
+            content={
+              <HintContent
+                summary={hint?.summary}
+                details={sideDetails(shown, truncated.is, source)}
+                writes={hint?.writes}
+              />
+            }
+            disabled={!ownTip}
+          >
             <PopoverAnchor asChild>
               <ContextMenuTrigger asChild>
                 <button
@@ -264,6 +310,9 @@ export function SpacingSide(props: SpacingSideProps): React.JSX.Element {
                   className="nx-spacing-side"
                   data-bound={shown.bound ? "" : undefined}
                   data-unset={shown.unset ? "" : undefined}
+                  // Its own tooltip says the field's words, so the field's
+                  // stays closed over it.
+                  {...{ [OWN_TOOLTIP]: ownTip ? "" : undefined }}
                   data-open={opened === false ? undefined : ""}
                   aria-labelledby={`${labelledBy} ${valueId}`}
                   aria-describedby={describedBy}
@@ -303,6 +352,7 @@ export function SpacingSide(props: SpacingSideProps): React.JSX.Element {
           control={control}
           stored={stored}
           tokens={props.tokens}
+          inherited={inForce}
           seed={opened.seed}
           applyTo={applyTo}
           pairLabel={pairLabel(box, control)}
@@ -318,6 +368,22 @@ export function SpacingSide(props: SpacingSideProps): React.JSX.Element {
       )}
     </Popover>
   );
+}
+
+/**
+ * What a side's tooltip says between the setting's words and its CSS: the
+ * whole value where the side cuts it short, and where an inherited value
+ * comes from ("Comes from Site default: Section spacing").
+ */
+function sideDetails(
+  shown: SideText,
+  truncated: boolean,
+  source: string | undefined
+): string[] {
+  return [
+    ...(truncated ? [shown.text] : []),
+    ...(source === undefined ? [] : [source]),
+  ];
 }
 
 /**

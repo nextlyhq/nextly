@@ -21,7 +21,7 @@ import { EDITOR_WORDS } from "../editor-words";
 import { blockLabel } from "../panels/add/inserter";
 
 import {
-  duplicateBlockStylePlan,
+  duplicateStylePlan,
   newBlockStylePlan,
   renameBlockStylePlan,
   withDefaultBlockStyle,
@@ -205,7 +205,7 @@ export function blockStyleActionsOf(
       ),
     duplicate: id =>
       making(edit, existing =>
-        duplicateBlockStylePlan(existing, id, titleOf(existing, id))
+        duplicateStylePlan(existing, id, titleOf(existing, id))
       ),
     rename: (id, name) =>
       edit(

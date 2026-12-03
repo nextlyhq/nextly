@@ -5,8 +5,13 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { buildNameMap, TOOL_TABLE, toolNameProblem } from "../names";
-import { buildToolSet } from "../tool-set";
+import {
+  buildNameMap,
+  TOOL_TABLE,
+  toolNameProblem,
+  type ToolTableRow,
+} from "../names";
+import { toolSetWithTable } from "../tool-set";
 
 import {
   FIXTURE_OPERATIONS,
@@ -68,6 +73,20 @@ describe("the shape of a tool name", () => {
       expect(toolNameProblem(row.name), row.name).toBeUndefined();
   });
 
+  it("refuses a door adding a row to the table or filling one in", () => {
+    // `readonly` binds the type checker only; plain JavaScript can try both.
+    const rows = TOOL_TABLE as ToolTableRow[];
+    expect(() =>
+      rows.push({ name: "delete_everything", operation: "everything.delete" })
+    ).toThrow(TypeError);
+    const first = rows[0] as { operation: string | null };
+    expect(() => {
+      first.operation = "anything.run";
+    }).toThrow(TypeError);
+    expect(TOOL_TABLE.length).toBe(19);
+    expect(TOOL_TABLE[0]?.operation).toBeNull();
+  });
+
   it("holds every served fixture name to the rules", () => {
     const tools = fixtureToolSet().tools;
     expect(tools.length).toBeGreaterThan(5);
@@ -105,7 +124,11 @@ describe("the adapter's table maps names and operations both ways", () => {
   it("refuses to start with a served tool that has no row, naming the tool", () => {
     const table = FIXTURE_TABLE.filter(row => row.name !== "get_entry");
     expect(() =>
-      buildToolSet(fixtureSource(FIXTURE_OPERATIONS), { door: "chat", table })
+      toolSetWithTable(
+        fixtureSource(FIXTURE_OPERATIONS),
+        { door: "chat" },
+        table
+      )
     ).toThrow(
       /The tool "get_entry" \(operation "entries\.get"\) has no row in the adapter's tool table/
     );
@@ -116,7 +139,7 @@ describe("the adapter's table maps names and operations both ways", () => {
       row.name === "get_entry" ? { name: "get_entry", operation: null } : row
     );
     expect(() =>
-      buildToolSet(fixtureSource([GET_ENTRY]), { door: "chat", table: pending })
+      toolSetWithTable(fixtureSource([GET_ENTRY]), { door: "chat" }, pending)
     ).toThrow(
       /its row in the adapter's tool table names no operation yet; set it to "entries\.get"/
     );
@@ -127,7 +150,7 @@ describe("the adapter's table maps names and operations both ways", () => {
         : row
     );
     expect(() =>
-      buildToolSet(fixtureSource([GET_ENTRY]), { door: "chat", table: wrong })
+      toolSetWithTable(fixtureSource([GET_ENTRY]), { door: "chat" }, wrong)
     ).toThrow(
       /is served by operation "entries\.get", but its row in the adapter's tool table names "entries\.find"/
     );
@@ -145,10 +168,9 @@ describe("the adapter's table maps names and operations both ways", () => {
       toolNameOf: () => "get_thing",
     };
     expect(() =>
-      buildToolSet(source, {
-        door: "chat",
-        table: [{ name: "get_thing", operation: "things.get" }],
-      })
+      toolSetWithTable(source, { door: "chat" }, [
+        { name: "get_thing", operation: "things.get" },
+      ])
     ).toThrow(
       /"get_thing" is claimed by both "things\.get" and "things\.twin"/
     );

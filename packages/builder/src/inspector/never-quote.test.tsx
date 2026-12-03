@@ -103,9 +103,7 @@ describe("NeverQuote", () => {
     ["core/section", { as: "header" }],
     ["core/section", { as: "main" }],
     ["core/box", { as: "article" }],
-    ["core/box", { as: "div", link: "https://example.com" }],
     ["core/card", { as: "aside" }],
-    ["core/card", { as: "div", link: "https://example.com" }],
     ["core/columns", { as: "article" }],
     ["core/accordion", { as: "article" }],
     ["core/gallery", { as: "article" }],
@@ -127,6 +125,10 @@ describe("NeverQuote", () => {
     ["core/collection-loop", { as: "section" }],
     // An Entry content draws a <div>, which Google reads the mark on.
     ["core/entry-content", {}],
+    // A linked container keeps its own tag, its link drawn inside it.
+    ["core/box", { as: "div", link: "https://example.com" }],
+    ["core/card", { as: "section", link: "https://example.com" }],
+    ["core/column", { as: "div", link: "https://example.com" }],
   ])("says nothing more on %s with %j", (type, props) => {
     render(<Host document={pageWith(type, props, { nosnippet: true })} />);
     expect(

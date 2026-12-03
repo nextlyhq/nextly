@@ -284,8 +284,8 @@ const FIXED_GROUPS: Readonly<
     ],
     more: ["math-auto", "full-width", "full-size-kana"],
   },
-  // Cover first: the fit most images want. Original size and Shrink to fit
-  // are rarer, and wait under More.
+  // Cover first: the fit most images want. Original size and Shrink if too
+  // big are rarer, and wait under More.
   "object-fit": {
     entries: [
       { value: "cover", icon: "Crop" },

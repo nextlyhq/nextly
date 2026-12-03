@@ -61,7 +61,7 @@ export function FontsPage(): JSX.Element {
         </h1>
         <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
           The fonts your pages can use. The same screen opens in the builder
-          from Design → Type, “Manage fonts…”.
+          from Design → Text, “Manage fonts…”.
         </p>
       </div>
       {/* The builder's own tokens, so the screen draws as it does there. */}

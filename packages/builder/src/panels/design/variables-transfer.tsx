@@ -53,14 +53,33 @@ import { Ellipsis } from "lucide-react";
 import * as React from "react";
 
 import { ChromeTooltip } from "../../chrome-tooltip";
-import { DESIGN_ACTION_WORDS as WORDS } from "../../editor-words";
+import {
+  DESIGN_ACTION_WORDS as WORDS,
+  EDITOR_WORDS,
+  STYLE_GUIDE_WORDS,
+} from "../../editor-words";
+import { VARIABLE_WORDS } from "../../glossary/words";
+import { useStyleGuide } from "../../style-guide/style-guide-state";
 import type {
   ClassListEdit,
   EditClasses,
 } from "../../styles/block-style-actions";
 import { sharedStyleName } from "../../styles/shared-style-library";
 
+import { colourGroups } from "./colour-groups";
 import { FontChoicesContext, type FontChoices } from "./font-family-field";
+import {
+  PasteColoursItem,
+  usePasteColours,
+  type ColoursShared,
+} from "./paste-colours";
+import {
+  StarterRemovalOffer,
+  applyWithoutStarters,
+  offersStarterRemoval,
+  planWithoutStarters,
+  type StarterValuesSource,
+} from "./starter-values";
 import {
   applyImport,
   exportDtcgWithTheme,
@@ -73,9 +92,20 @@ import {
   type ImportPlan,
 } from "./tokens-transfer";
 import { siteDataLines, type ImportContext } from "./tokens-transfer-extras";
+import {
+  ImportColours,
+  ImportNotice,
+  useImportColours,
+} from "./variables-transfer-colours";
 import { MissingFonts, type ImportCatalogue } from "./variables-transfer-fonts";
 
 type ReadyPlan = Extract<ImportPlan, { ok: true }>;
+
+/** What an import said: a headline, and each value it names. */
+interface Notice {
+  readonly head: string;
+  readonly lines: readonly string[];
+}
 
 /** One of the menu's exports: what it makes, and how its toast names it. */
 interface ExportKind {
@@ -93,11 +123,11 @@ interface ExportKind {
 
 const DTCG_EXPORT: ExportKind = {
   make: exportDtcgWithTheme,
-  done: "Design tokens exported",
+  done: VARIABLE_WORDS.exported,
   // "variables, and dark values in a theme file": the second is a phrase
   // of its own, so a comma keeps the two apart.
   join: ", and ",
-  from: "From the design token files. A value kept for Nextly only is in the file as Nextly data: Nextly reads it back, and other design tools skip it.",
+  from: "From the variables files. A value kept for Nextly only is in the file as Nextly data: Nextly reads it back, and other design tools skip it.",
 };
 
 const FIGMA_EXPORT: ExportKind = {
@@ -124,6 +154,8 @@ export interface VariablesTransfer {
    * dialogs drawn over the editor, so where a host mounts this draws nothing.
    */
   overlays: React.JSX.Element;
+  /** The group last opened, and Paste colors, shared with the Colours tab. */
+  colours: ColoursShared;
 }
 
 /**
@@ -162,6 +194,7 @@ export function useVariablesTransfer({
   storeTokensNow,
   catalogue,
   breakpoints,
+  starter,
 }: {
   onChange: (tokens: SiteTokenSet) => void;
   currentTokens: () => SiteTokenSet | undefined;
@@ -190,11 +223,30 @@ export function useVariablesTransfer({
    * the site lacks are left out of an import, and the preview says so.
    */
   breakpoints?: BreakpointSet;
+  /**
+   * The host's starter spacing and radius, which an import bringing its own
+   * offers to remove while they are unchanged and unused. Absent: not
+   * offered.
+   */
+  starter?: StarterValuesSource;
 }): VariablesTransfer {
   // The site's fonts, from the host's Design frame: a font the file names
   // and none of these provide is listed as missing.
   const fonts = React.useContext(FontChoicesContext);
-  const [plan, setPlan] = React.useState<ReadyPlan | null>(null);
+  // The plan shown in the preview, with the site's color groups when it
+  // was read, which the preview offers for colors without a group.
+  const [plan, setPlan] = React.useState<{
+    plan: ReadyPlan;
+    groups: readonly string[];
+    /**
+     * The plan without the starter values, where the preview offers to
+     * remove them: shown and applied while the offer is ticked.
+     */
+    without?: ReadyPlan;
+  } | null>(null);
+  // What the last import said, kept in the panel until the author dismisses
+  // it or starts the next import.
+  const [notice, setNotice] = React.useState<Notice | null>(null);
   const [notExported, setNotExported] = React.useState<NotExported | null>(
     null
   );
@@ -211,6 +263,7 @@ export function useVariablesTransfer({
     onEditClasses,
     storeTokensNow,
     breakpoints,
+    starter,
   });
   React.useLayoutEffect(() => {
     latest.current = {
@@ -220,6 +273,7 @@ export function useVariablesTransfer({
       onEditClasses,
       storeTokensNow,
       breakpoints,
+      starter,
     };
   });
   // Which read is the current one: a later choice supersedes an earlier read
@@ -242,10 +296,13 @@ export function useVariablesTransfer({
     []
   );
 
-  const refuse = (headline: string, detail: readonly string[] = []): void =>
-    sayUntilDismissed("error", headline, detail);
+  const refuse = (headline: string, detail: readonly string[] = []): void => {
+    setNotice({ head: headline, lines: detail });
+  };
 
   const read = async (files: readonly File[]): Promise<void> => {
+    // A new import: the last one's messages go.
+    setNotice(null);
     const mine = reads.current + 1;
     reads.current = mine;
     let texts: { name: string; text: string }[];
@@ -276,10 +333,25 @@ export function useVariablesTransfer({
       refuse(planned.error, planned.skipped);
       return;
     }
-    setPlan(planned);
+    const without = await offeredWithoutStarters(
+      planned,
+      into,
+      latest.current.starter,
+      bare => planImport(texts, bare, importContext(latest.current, fonts))
+    );
+    if (mine !== reads.current) return;
+    setPlan({
+      plan: planned,
+      groups: colourGroups(into).map(group => group.name),
+      ...(without === undefined ? {} : { without }),
+    });
   };
 
-  const apply = (choices: ReadonlyMap<string, ConflictChoice>): void => {
+  const apply = (
+    choices: ReadonlyMap<string, ConflictChoice>,
+    ungroupedInto: string | undefined,
+    dropStarters: boolean
+  ): void => {
     if (plan === null) return;
     setPlan(null);
     const into = latest.current.currentTokens();
@@ -287,7 +359,19 @@ export function useVariablesTransfer({
       refuse("This site's variables are not loaded, so nothing was imported.");
       return;
     }
-    const result = applyImport(plan, into, choices);
+    const options = ungroupedInto === undefined ? {} : { ungroupedInto };
+    const { starter } = latest.current;
+    // Ticked in the preview: the starter values go with the same change.
+    const result =
+      dropStarters && plan.without !== undefined && starter !== undefined
+        ? applyWithoutStarters(
+            plan.without,
+            into,
+            choices,
+            options,
+            starter.values
+          )
+        : applyImport(plan.plan, into, choices, options);
     if (!result.ok) {
       refuse(result.error, result.skipped);
       return;
@@ -295,18 +379,15 @@ export function useVariablesTransfer({
     // What the toast says once the import is stored: only what arrived.
     const done = (textStyles: number): void => {
       const imported = importedWords(result.imported, textStyles);
-      if (result.skipped.length === 0) {
-        toast(imported);
-        return;
-      }
-      // Refused in part: what did not arrive is named, and stays named
-      // until the author has read it.
-      const refused = result.skipped.length;
-      sayUntilDismissed(
-        "warning",
-        `${imported} ${counted(refused, "value was", "values were")} refused:`,
-        result.skipped
-      );
+      toast(imported);
+      if (result.skipped.length === 0) return;
+      // Skipped in part: what did not arrive is named in the panel, and
+      // stays named until the author has read it.
+      const skipped = result.skipped.length;
+      setNotice({
+        head: `${imported} ${counted(skipped, "value was", "values were")} skipped:`,
+        lines: result.skipped,
+      });
     };
     const { onEditClasses: edit, storeTokensNow: storeNow } = latest.current;
     if (storeNow === undefined) {
@@ -432,6 +513,14 @@ export function useVariablesTransfer({
     }, refused);
   };
 
+  const guide = useStyleGuide();
+  // Paste colors, through the same write an import makes, and the group
+  // last opened, which it, the import and the Colours tab's add start on.
+  const paste = usePasteColours({
+    currentTokens: () => latest.current.currentTokens(),
+    onChange: next => latest.current.onChange(next),
+    readOnly,
+  });
   const menu = (
     <>
       <TooltipProvider delayDuration={300}>
@@ -456,8 +545,14 @@ export function useVariablesTransfer({
           <DropdownMenuContent align="end" className="nx-vars__menu">
             {readOnly ? null : (
               <>
-                <DropdownMenuItem onSelect={() => input.current?.click()}>
-                  {WORDS.importTokens}
+                <DropdownMenuItem
+                  onSelect={() => {
+                    // A new import starts: the last one's messages go.
+                    setNotice(null);
+                    input.current?.click();
+                  }}
+                >
+                  {VARIABLE_WORDS.import}
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
               </>
@@ -466,11 +561,11 @@ export function useVariablesTransfer({
                 name: every word drawn is in the name, so someone who says
                 what they see reaches the item. */}
             <DropdownMenuItem
-              aria-label={`${WORDS.exportTokens}, ${WORDS.exportTokensHint}`}
+              aria-label={`${VARIABLE_WORDS.export}, ${WORDS.exportTokensHint}`}
               className="nx-design-more__item"
               onSelect={() => send(DTCG_EXPORT)}
             >
-              <span>{WORDS.exportTokens}</span>
+              <span>{VARIABLE_WORDS.export}</span>
               <span className="nx-design-more__hint">
                 {WORDS.exportTokensHint}
               </span>
@@ -480,6 +575,20 @@ export function useVariablesTransfer({
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem onSelect={copy}>{WORDS.copyCss}</DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <PasteColoursItem colours={paste.shared} menuButton={trigger} />
+            {/* The whole kit on the canvas, as Design's header opens it. */}
+            <DropdownMenuItem
+              data-style-guide-toggle=""
+              // After the menu has given focus back to ⋯, so the guide
+              // takes it, and gives it back there when it closes.
+              onSelect={() => {
+                const open = !guide.open;
+                window.setTimeout(() => guide.setOpen(open), 0);
+              }}
+            >
+              {STYLE_GUIDE_WORDS.title}
+            </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       </TooltipProvider>
@@ -504,11 +613,20 @@ export function useVariablesTransfer({
           }}
         />
       )}
+      {paste.box}
     </>
   );
 
   const overlays = (
     <>
+      <ImportNotice
+        notice={notice}
+        onDismiss={() => {
+          setNotice(null);
+          // Back to the menu the import started from, not the page.
+          trigger.current?.focus();
+        }}
+      />
       {notExported === null ? null : (
         <NotExportedList
           list={notExported}
@@ -518,7 +636,10 @@ export function useVariablesTransfer({
       )}
       {plan === null ? null : (
         <ImportPreview
-          plan={plan}
+          plan={plan.plan}
+          groups={plan.groups}
+          startGroup={paste.shared.lastGroup}
+          {...(plan.without === undefined ? {} : { without: plan.without })}
           onCancel={() => setPlan(null)}
           onApply={apply}
           {...(catalogue === undefined ? {} : { catalogue })}
@@ -527,7 +648,28 @@ export function useVariablesTransfer({
     </>
   );
 
-  return { menu, overlays };
+  return { menu, overlays, colours: paste.shared };
+}
+
+/**
+ * The import planned without the starter values, where the preview offers
+ * to remove them ({@link offersStarterRemoval}); undefined where it doesn't.
+ */
+async function offeredWithoutStarters(
+  planned: ReadyPlan,
+  into: SiteTokenSet,
+  starter: StarterValuesSource | undefined,
+  replan: (into: SiteTokenSet) => ImportPlan
+): Promise<ReadyPlan | undefined> {
+  const offered = await offersStarterRemoval(
+    planned.incoming,
+    into,
+    starter,
+    new AbortController().signal
+  );
+  if (!offered || starter === undefined) return undefined;
+  const without = planWithoutStarters(planned, into, starter.values, replan);
+  return without.ok ? without : undefined;
 }
 
 /**
@@ -537,19 +679,42 @@ export function useVariablesTransfer({
  * files hold that this site cannot (listed, not dropped silently).
  */
 function ImportPreview({
-  plan,
+  plan: whole,
+  groups,
+  startGroup,
+  without,
   onCancel,
   onApply,
   catalogue,
 }: {
   plan: ReadyPlan;
+  /** The site's color groups, in the order the panel lists them. */
+  groups: readonly string[];
+  /** The group last opened in the Colours tab, which the question starts on. */
+  startGroup: string | undefined;
+  /**
+   * The plan without the starter spacing and radius, where the preview
+   * offers to remove them. Absent: not offered.
+   */
+  without?: ReadyPlan;
   onCancel: () => void;
-  onApply: (choices: ReadonlyMap<string, ConflictChoice>) => void;
+  onApply: (
+    choices: ReadonlyMap<string, ConflictChoice>,
+    ungroupedInto: string | undefined,
+    dropStarters: boolean
+  ) => void;
   catalogue?: ImportCatalogue;
 }): React.JSX.Element {
   const [choices, setChoices] = React.useState<Map<string, ConflictChoice>>(
     () => new Map()
   );
+  // Unticked until the author says: removing is never the default.
+  const [dropStarters, setDropStarters] = React.useState(false);
+  // Ticked, the preview shows what the import does without them.
+  const plan = dropStarters && without !== undefined ? without : whole;
+  // Where the colors without a group go, once the author has said; a new
+  // group's name while it is being typed.
+  const colours = useImportColours(plan, groups, startGroup);
   const styles = plan.extras.textStyles;
   const counts = [
     count(plan.added.length, "to add"),
@@ -577,7 +742,7 @@ function ImportPreview({
           <DialogDescription>{counts.join(" · ")}</DialogDescription>
         </DialogHeader>
         <div className="nx-vars-import__body">
-          <NameList title="New" names={plan.added.map(tokenDisplayLabel)} />
+          <ImportColours plan={plan} groups={groups} choice={colours} />
           <NameList
             title="Updated (a dark value, a name or a note this site lacks, or another tool's data)"
             names={plan.changed.map(tokenDisplayLabel)}
@@ -651,6 +816,12 @@ function ImportPreview({
               </ul>
             </section>
           )}
+          {without !== undefined ? (
+            <StarterRemovalOffer
+              checked={dropStarters}
+              onChange={setDropStarters}
+            />
+          ) : null}
           {plan.labelClashes.length === 0 ? null : (
             <section className="nx-vars-import__section">
               <h3>Names used twice</h3>
@@ -678,7 +849,11 @@ function ImportPreview({
           <Button type="button" variant="outline" onClick={onCancel}>
             Cancel
           </Button>
-          <Button type="button" onClick={() => onApply(choices)}>
+          <Button
+            type="button"
+            disabled={!colours.ready}
+            onClick={() => onApply(choices, colours.into, dropStarters)}
+          >
             Import
           </Button>
         </DialogFooter>
@@ -741,16 +916,17 @@ async function importInSteps(steps: {
     writers.storeNow,
     steps.variables,
     refuse,
-    "Only some of the variables were saved, so the text styles and Site text weren't imported."
+    `Only some of the variables were saved, so the text styles and ${EDITOR_WORDS.siteText} weren't imported.`
   );
   if (!stored) return "nothing";
   const refusal = await writers
     .edit(steps.classes)
     .catch(() => "The text styles couldn't be saved.");
   if (refusal !== undefined) {
-    refuse("The text styles weren't imported, so neither was Site text.", [
-      refusal,
-    ]);
+    refuse(
+      `The text styles weren't imported, so neither was ${EDITOR_WORDS.siteText}.`,
+      [refusal]
+    );
     return "variables";
   }
   const rows = steps.rows();
