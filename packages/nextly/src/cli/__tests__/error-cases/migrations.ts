@@ -76,6 +76,7 @@ import { refusalOf } from "../../commands/migrate-down";
 import { CliError, dataLossRefusal, type CliErrorCode } from "../../errors";
 import {
   migrationFileEdited,
+  migrationHistoryUnverifiable,
   migrationSnapshotInvalid,
   migrationSnapshotMissing,
   migrationsFolderUnreadable,
@@ -243,6 +244,10 @@ export const MIGRATION_CASES = {
       ],
       new Set(["20261020_120000_add_posts", "20261021_090000_add_tags"])
     ) as NextlyError,
+  // As `migrate:check` reports a hand-written migration that adds an index, which no snapshot
+  // accounts for.
+  MIGRATION_HISTORY_UNVERIFIABLE: () =>
+    migrationHistoryUnverifiable(["20261127_101500_000_add_slug_index.sql"]),
   // As `nextly migrate` refuses a file that drops a column a plugin's index stands on.
   FOREIGN_ELEMENT_REMOVED: () =>
     thrown(() =>

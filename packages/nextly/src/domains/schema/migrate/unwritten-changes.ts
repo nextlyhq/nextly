@@ -125,9 +125,10 @@ export interface UnwrittenChanges {
   besideNotRecorded?: readonly BesideFile[];
   /**
    * The hand-written migrations that change the schema with no snapshot accounting for them
-   * (`unaccountedHandWritten`), in the order they run. Present only where there is one, and then
-   * every list above is empty: the newest snapshot is not the schema the migrations make, so no
-   * difference from it is a change no migration records.
+   * (`unaccountedHandWritten`), each named by the file that runs on the dialect, in the order they
+   * run. Present only where there is one, and then every list above is empty: the newest snapshot
+   * is not the schema the migrations make, so no difference from it is a change no migration
+   * records.
    */
   unverifiable?: readonly string[];
 }

@@ -1455,6 +1455,10 @@ export const MIGRATION_CODES = defineCodes({
     cause:
       "`migrate:check` could not read the migrations folder: it may not list it, or a file stands where the folder should be.",
   },
+  MIGRATION_HISTORY_UNVERIFIABLE: {
+    cause:
+      "A hand-written migration changes the schema and no snapshot accounts for it, so the changes not yet in a migration cannot be told from what it makes: `migrate:check` lists none of them, and `migrate:create` writes nothing.",
+  },
   SCHEMA_DRIFT: {
     cause:
       "The configuration has schema changes that no migration file holds yet.",
@@ -1653,6 +1657,29 @@ export function migrationsFolderUnreadable(
     what: `The migrations folder \`${folder}\` could not be read.`,
     why: reason,
     next: "Make it a folder this user may read, or point `db.migrationsDir` in the configuration at the folder that holds the migrations, and run the check again.",
+  });
+}
+
+/**
+ * The migration history while hand-written migrations change the schema with no snapshot
+ * accounting for them (`unaccountedHandWritten`), each named by the file that runs. The newest
+ * snapshot is then not the schema the migrations make, so no change not yet in a migration can be
+ * told from what they make, and none is listed. `migrate:check` reports it as a finding;
+ * `migrate:create` ends on it having written nothing (`nothingWritten`), and says so.
+ */
+export function migrationHistoryUnverifiable(
+  files: readonly string[],
+  options: { nothingWritten?: boolean } = {}
+): CliError {
+  return new CliError("MIGRATION_HISTORY_UNVERIFIABLE", {
+    what: "The migration history is unverifiable.",
+    why: [
+      "No snapshot accounts for these hand-written migrations, which change schema:",
+      ...files.map(file => `  ${file}`),
+      "Pending schema changes can't be listed until one does, so none are.",
+      ...(options.nothingWritten === true ? ["Nothing was written."] : []),
+    ].join("\n"),
+    next: "Make the configuration describe what they make, then run `nextly migrations snapshot`.",
   });
 }
 

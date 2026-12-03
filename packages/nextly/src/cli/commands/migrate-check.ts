@@ -76,6 +76,7 @@ import {
   fileDeletions,
   functionsDefinedBy,
 } from "../../domains/schema/migrate/file-deletions";
+import { unaccountedHandWritten } from "../../domains/schema/migrate/hand-written-history";
 import {
   blankMigrationNames,
   forkedHistoryError,
@@ -139,6 +140,7 @@ import {
 import {
   builderDefinitionIgnored,
   migrationFileEdited,
+  migrationHistoryUnverifiable,
   migrationsFolderUnreadable,
   migrationSnapshotInvalid,
   migrationSnapshotMissing,
@@ -189,9 +191,9 @@ interface CheckFinding {
   /**
    * Set where the finding leaves the changes not yet in a migration unknowable: they are then not
    * computed, and this line says why, rather than a list read from inputs the finding says cannot
-   * be trusted.
+   * be trusted. `true` where the finding's own message already says why, so no line is added.
    */
-  withholdsPending?: string;
+  withholdsPending?: string | true;
 }
 
 // ============================================================================
@@ -440,6 +442,31 @@ async function unrecordedMergeFinding(
 }
 
 /**
+ * The finding, where hand-written migrations change the schema with no snapshot accounting for
+ * them (`unaccountedHandWritten`). The newest snapshot is then not the schema the migrations make,
+ * so the changes not yet in a migration are not computed: listed, what such a migration already
+ * makes would read as a change no migration records. The finding's own message says none are
+ * listed and why, so no line is added for it.
+ */
+async function unverifiableHistoryFinding(
+  migrationsDir: string,
+  dialect: SupportedDialect,
+  logger: CommandContext["logger"]
+): Promise<CheckFinding | undefined> {
+  let files: string[];
+  try {
+    files = await unaccountedHandWritten(migrationsDir, dialect);
+  } catch (error) {
+    return findingOrExit(error, logger);
+  }
+  if (files.length === 0) return undefined;
+  return {
+    error: migrationHistoryUnverifiable(files),
+    withholdsPending: true,
+  };
+}
+
+/**
  * How one migration file fails its pairing with its snapshot, or undefined where it passes:
  * the snapshot is malformed (INVALID_SNAPSHOT), missing (MISSING_SNAPSHOT), or records a hash
  * the file no longer has (CHECKSUM_MISMATCH). Its own function so `runChecks` stays one list of
@@ -550,8 +577,8 @@ export async function runChecks(args: {
    */
   unwritten: () => Promise<UnwrittenChanges>;
   /**
-   * The dialect the files will run on, for the statement check. Omitted, the
-   * check is skipped.
+   * The dialect the files will run on, for the statement check and for what the hand-written
+   * migrations run (`unaccountedHandWritten`). Omitted, both checks are skipped.
    */
   dialect?: SupportedDialect;
   /** What the declared schema names, which old Builder files are judged against. */
@@ -661,6 +688,17 @@ export async function runChecks(args: {
   const forked = await unrecordedMergeFinding(migrationsDir, logger);
   if (forked !== undefined) findings.push(forked);
 
+  // Hand-written migrations that change the schema with no snapshot accounting for them, read
+  // from the files that run on the dialect: while there is one, the history is unverifiable.
+  if (args.dialect !== undefined) {
+    const unverifiable = await unverifiableHistoryFinding(
+      migrationsDir,
+      args.dialect,
+      logger
+    );
+    if (unverifiable !== undefined) findings.push(unverifiable);
+  }
+
   // Statements a run would refuse, judged by the check the run makes, so CI
   // shows them before a deploy meets them. Warned rather than failed: this
   // check cannot tell a pending file from an applied one, which never runs
@@ -698,7 +736,7 @@ export async function runChecks(args: {
   )?.withholdsPending;
   if (withheld === undefined) {
     findings.push(...(await pendingFindings(args.unwritten, logger)));
-  } else {
+  } else if (withheld !== true) {
     logger.warn(withheld);
   }
 

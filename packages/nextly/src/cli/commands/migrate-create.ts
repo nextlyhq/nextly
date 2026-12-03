@@ -66,6 +66,7 @@ import {
   type Deletion,
 } from "../../domains/schema/migrate/data-loss-consent";
 import { countEntityRows } from "../../domains/schema/migrate/entity-shared-rows";
+import { unaccountedHandWritten } from "../../domains/schema/migrate/hand-written-history";
 import {
   blankLineHeader,
   blankLineIn,
@@ -128,6 +129,7 @@ import {
   migrationNameRequired,
   recordSnapshotNeedsAppMigration,
 } from "../errors/areas/migrate-create";
+import { migrationHistoryUnverifiable } from "../errors/areas/migrations";
 import {
   type CliError,
   configDeclarationError,
@@ -963,6 +965,18 @@ export async function runMigrateCreate(
         options.dryRun === true
       );
       return;
+    }
+
+    // While a hand-written migration changes the schema with no snapshot accounting for it, the
+    // newest snapshot is not the schema the migrations make, and a migration planned from it could
+    // make a second time what that one already makes: nothing is written, nor planned, a dry run
+    // included. A blank migration plans from no snapshot, so it is written above as ever.
+    const unverifiable = await unaccountedHandWritten(migrationsDir, dialect);
+    if (unverifiable.length > 0) {
+      exitWithError(
+        logger,
+        migrationHistoryUnverifiable(unverifiable, { nothingWritten: true })
+      );
     }
 
     // What the run writes from is what the project commits: a Builder definition file git

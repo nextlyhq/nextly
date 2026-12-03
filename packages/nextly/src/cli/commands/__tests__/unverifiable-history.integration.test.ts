@@ -13,6 +13,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -38,6 +39,7 @@ import { formatCliError } from "../../errors/render";
 import type { CommandContext } from "../../program";
 import { createLogger } from "../../utils/logger";
 import { runMigrate } from "../migrate";
+import { runMigrateCheck } from "../migrate-check";
 import { runMigrateCreate } from "../migrate-create";
 
 /** The configs the commands load, in the order they are started. */
@@ -135,9 +137,10 @@ function command(): { context: CommandContext; said: string[] } {
   };
 }
 
-/** How a command ended: whether it was refused, and all it said and printed. */
+/** How a command ended: whether it was refused, its exit code where it exited, and all it said. */
 interface Ended {
   refused: boolean;
+  exit?: number;
   said: string;
 }
 
@@ -154,11 +157,11 @@ async function run(
     await work(context);
     return { refused: false, said: all() };
   } catch (error) {
-    if (!/^exit \d+$/.test((error as Error).message)) {
-      said.push(formatCliError(toCliError(error)));
-    }
+    const exited = /^exit (\d+)$/.exec((error as Error).message);
+    if (exited === null) said.push(formatCliError(toCliError(error)));
     return {
       refused: (error as Error).message !== "exit 0",
+      ...(exited === null ? {} : { exit: Number(exited[1]) }),
       said: all(),
     };
   }
@@ -170,6 +173,8 @@ const migrateCreateBlank = (config: unknown, name: string) =>
   run(config, context =>
     runMigrateCreate(name, { cwd: dir, blank: true }, context)
   );
+const migrateCheck = (config: unknown, dialect: TestDialect) =>
+  run(config, context => runMigrateCheck({ cwd: dir, dialect }, context));
 const migrate = (config: unknown) =>
   run(config, context =>
     runMigrate({ cwd: dir, throwOnFailure: true }, context)
@@ -265,6 +270,99 @@ describe.each(getConfiguredTestDialects())(
       expect(refused.refused).toBe(true);
       expect(refused.said).toContain("SCHEMA_DRIFT");
       expect(await columns()).not.toContain("subtitle");
+    }, 120_000);
+
+    it("a hand-written migration adding a column the configuration declares: migrate:check exits 2, names it and `nextly migrations snapshot`, lists no pending change", async () => {
+      const file = await handWritten(
+        "add_subtitle",
+        `ALTER TABLE ${POSTS_TABLE} ADD COLUMN subtitle text;`
+      );
+
+      const checked = await migrateCheck(postsWith(["subtitle"]), dialect);
+
+      expect(checked.exit, checked.said).toBe(2);
+      expect(checked.said).toContain("(MIGRATION_HISTORY_UNVERIFIABLE)");
+      expect(checked.said).toContain(`  ${file}`);
+      expect(checked.said).toContain("run `nextly migrations snapshot`");
+      expect(checked.said).toContain(
+        "Pending schema changes can't be listed until one does, so none are."
+      );
+      // The column the migration adds is not listed as a change no migration records, which the
+      // backfill case below shows the same configuration is, where nothing makes it.
+      expect(checked.said).not.toContain("SCHEMA_DRIFT");
+      expect(checked.said).not.toContain("not in a migration");
+    }, 120_000);
+
+    it("migrate:create writes no file and exits 1", async () => {
+      const file = await handWritten(
+        "add_subtitle",
+        `ALTER TABLE ${POSTS_TABLE} ADD COLUMN subtitle text;`
+      );
+      const folder = () => [
+        ...readdirSync(join(dir, "migrations")),
+        ...readdirSync(join(dir, "migrations", "meta")),
+      ];
+      const before = folder().sort();
+      await pause(5);
+
+      const created = await migrateCreate(postsWith(["subtitle"]), "again");
+
+      expect(created.exit, created.said).toBe(1);
+      expect(created.said).toContain("(MIGRATION_HISTORY_UNVERIFIABLE)");
+      expect(created.said).toContain(`  ${file}`);
+      expect(created.said).toContain("Nothing was written.");
+      expect(folder().sort()).toEqual(before);
+    }, 120_000);
+
+    it("a hand-written backfill passes migrate:check", async () => {
+      await handWritten(
+        "backfill",
+        `UPDATE ${POSTS_TABLE} SET title = 'untitled' WHERE title IS NULL;`
+      );
+
+      const passed = await migrateCheck(BASE, dialect);
+
+      expect(passed.refused, passed.said).toBe(false);
+      expect(passed.said).toContain("migrate:check OK");
+      // And the history stays verifiable: a column the configuration adds is listed as a change
+      // no migration records, which no migration makes.
+      const listed = await migrateCheck(postsWith(["subtitle"]), dialect);
+      expect(listed.exit, listed.said).toBe(2);
+      expect(listed.said).toContain("SCHEMA_DRIFT");
+      expect(listed.said).not.toContain("MIGRATION_HISTORY_UNVERIFIABLE");
+    }, 120_000);
+
+    // Two branches from one snapshot: one adds a hand-written migration, the other generates a
+    // migration whose snapshot was recorded without it and whose name sorts after it. The later
+    // snapshot does not account for the hand-written migration, whatever the order of the names.
+    it("merge of a hand-written and a later-sorting generated migration from one snapshot is unverifiable", async () => {
+      const file = await handWritten(
+        "add_subtitle",
+        `ALTER TABLE ${POSTS_TABLE} ADD COLUMN subtitle text;`
+      );
+      // The other branch, which never had the hand-written migration.
+      const aside = join(dir, file);
+      renameSync(join(dir, "migrations", file), aside);
+      await pause(5);
+      const generated = await migrateCreate(
+        postsWith(["summary"]),
+        "add_summary"
+      );
+      expect(generated.refused, generated.said).toBe(false);
+      renameSync(aside, join(dir, "migrations", file));
+      const summary = fileOf("add_summary");
+      expect(sqlFiles()).toEqual([fileOf("base"), file, summary]);
+
+      const checked = await migrateCheck(
+        postsWith(["summary", "subtitle"]),
+        dialect
+      );
+
+      expect(checked.exit, checked.said).toBe(2);
+      expect(checked.said).toContain("(MIGRATION_HISTORY_UNVERIFIABLE)");
+      expect(checked.said).toContain(`  ${file}`);
+      expect(checked.said).not.toContain(`  ${summary}`);
+      expect(checked.said).not.toContain("SCHEMA_DRIFT");
     }, 120_000);
   }
 );

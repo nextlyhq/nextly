@@ -1192,6 +1192,15 @@ exports[`each code, as a command ends with it > MIGRATION_HISTORY_FORKED 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/migration-history-forked  (MIGRATION_HISTORY_FORKED)"
 `;
 
+exports[`each code, as a command ends with it > MIGRATION_HISTORY_UNVERIFIABLE 1`] = `
+"✗ The migration history is unverifiable.
+  Why:  No snapshot accounts for these hand-written migrations, which change schema:
+          20261127_101500_000_add_slug_index.sql
+        Pending schema changes can't be listed until one does, so none are.
+  Next: Make the configuration describe what they make, then run \`nextly migrations snapshot\`.
+  Docs: https://nextlyhq.com/docs/cli/errors/migration-history-unverifiable  (MIGRATION_HISTORY_UNVERIFIABLE)"
+`;
+
 exports[`each code, as a command ends with it > MIGRATION_IRREVERSIBLE 1`] = `
 "✗ 20261020_120000_add_posts.sql has no down SQL — it is irreversible.
   Why:  \`nextly migrate:down\` runs a migration's \`-- DOWN\` section, and this file's is empty.

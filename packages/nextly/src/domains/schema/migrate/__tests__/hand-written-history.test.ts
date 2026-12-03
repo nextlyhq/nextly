@@ -82,7 +82,7 @@ describe("unaccountedHandWritten", () => {
     );
 
     expect(await unaccountedHandWritten(dir, "postgresql")).toEqual([
-      "20261102_000000_000_add_slug",
+      "20261102_000000_000_add_slug.sql",
     ]);
   });
 
@@ -90,7 +90,7 @@ describe("unaccountedHandWritten", () => {
     handWritten("20261102_000000_000_add_slug", null, ADD_SLUG);
 
     expect(await unaccountedHandWritten(dir, "sqlite")).toEqual([
-      "20261102_000000_000_add_slug",
+      "20261102_000000_000_add_slug.sql",
     ]);
   });
 
@@ -128,7 +128,7 @@ describe("unaccountedHandWritten", () => {
     generated("20261103_000000_000_later", "20261102_000000_000_add_slug");
 
     expect(await unaccountedHandWritten(dir, "postgresql")).toEqual([
-      "20261102_000000_000_add_slug",
+      "20261102_000000_000_add_slug.sql",
     ]);
   });
 
@@ -165,7 +165,7 @@ describe("unaccountedHandWritten", () => {
     );
 
     expect(await unaccountedHandWritten(dir, "postgresql")).toEqual([
-      "20261102_000000_000_add_slug",
+      "20261102_000000_000_add_slug.sql",
     ]);
   });
 
@@ -178,7 +178,7 @@ describe("unaccountedHandWritten", () => {
     );
 
     expect(await unaccountedHandWritten(dir, "postgresql")).toEqual([
-      "20261102_000000_000_add_slug",
+      "20261102_000000_000_add_slug.sql",
     ]);
   });
 
@@ -194,7 +194,7 @@ describe("unaccountedHandWritten", () => {
     generated("20261103_000000_000_other_branch", "20261101_000000_000_first");
 
     expect(await unaccountedHandWritten(dir, "mysql")).toEqual([
-      "20261102_000000_000_add_slug",
+      "20261102_000000_000_add_slug.sql",
     ]);
   });
 
@@ -208,8 +208,8 @@ describe("unaccountedHandWritten", () => {
     handWritten("20261103_000000_000_backfill", null, BACKFILL);
 
     expect(await unaccountedHandWritten(dir, "postgresql")).toEqual([
-      "20261102_000000_000_add_slug",
-      "20261104_000000_000_index",
+      "20261102_000000_000_add_slug.sql",
+      "20261104_000000_000_index.sql",
     ]);
   });
 
@@ -224,7 +224,7 @@ describe("unaccountedHandWritten", () => {
     );
 
     expect(await unaccountedHandWritten(dir, "postgresql")).toEqual([
-      "20261102_000000_000_slug",
+      "20261102_000000_000_slug.postgresql.sql",
     ]);
     expect(await unaccountedHandWritten(dir, "sqlite")).toEqual([]);
   });
