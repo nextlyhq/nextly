@@ -58,19 +58,20 @@ test("every pointer target in the list is at least 24 by 24", async ({
   page,
 }) => {
   await openBuilder(page);
-  // Shown as a pointer would show them: the "+" between rows appears on hover.
-  await page.getByTestId("field-row-summary").hover();
+  // Every button in the list and each container's "Add field here". The "+"
+  // between two rows is left out on purpose: rows sit 6px apart, so a 24px
+  // target there would take clicks meant for them, and adding before a row
+  // has full-size equivalents (the row menu's Add above and Add below, and
+  // "/"), as WCAG 2.5.8 allows.
   const small = await page
     .locator(
-      '[role="tree"] button, [data-testid^="add-before-target-"], [data-testid^="add-inside-"]'
+      '[role="tree"] button:not([data-testid^="add-before-"]), [data-testid^="add-inside-"]'
     )
     .evaluateAll(elements =>
       elements
         .filter(element => {
           const style = getComputedStyle(element);
-          // What the pointer can reach: a band that passes the pointer to its
-          // target is measured by that target instead.
-          return style.pointerEvents !== "none" && style.display !== "none";
+          return style.display !== "none";
         })
         .map(element => {
           const box = element.getBoundingClientRect();
@@ -119,7 +120,11 @@ for (const theme of ["light", "dark"] as const) {
       expect(contrastRatio(edge, background)).toBeGreaterThanOrEqual(3);
     }
 
-    await page.keyboard.press("Escape");
+    // Closed by its own control, so the picker is checked on its own.
+    await drawer(page)
+      .getByRole("button", { name: "Close field settings" })
+      .click();
+    await expect(drawer(page)).toHaveCount(0);
     await page
       .getByTestId("builder-toolbar")
       .getByRole("button", { name: "Add field" })

@@ -66,23 +66,12 @@ async function chooseFromMenu(
 describe("adding a field", () => {
   it("between two rows, before the lower one, in its own container", async () => {
     const { probe, user } = setup();
-    // The "+" is clicked on its 24px target: the band around it takes the
-    // pointer only within the gap.
-    await user.click(screen.getByTestId("add-before-target-Subtitle"));
-    await user.click(screen.getByTestId("add-before-target-City"));
+    await user.click(screen.getByTestId("add-before-Subtitle"));
+    await user.click(screen.getByTestId("add-before-City"));
     expect(probe.addsAt).toEqual([
       { beforeFieldId: "f-subtitle" },
       { parentFieldId: "f-details", beforeFieldId: "f-city" },
     ]);
-  });
-
-  it('gives the "+" between two rows a target of at least 24 by 24', () => {
-    setup();
-    // jsdom lays nothing out, so this reads the size classes that draw it.
-    const target = screen.getByTestId("add-before-target-Subtitle");
-    expect(target.className).toMatch(/(^|\s)h-6(\s|$)/);
-    expect(target.className).toMatch(/(^|\s)w-6(\s|$)/);
-    expect(target.className).toMatch(/pointer-events-auto/);
   });
 
   it("at the end of a container, and at the end of the top level", async () => {

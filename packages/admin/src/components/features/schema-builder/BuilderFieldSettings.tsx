@@ -76,7 +76,7 @@ import { AdvancedTab } from "./builder-field-settings/AdvancedTab";
 import { RenameFieldAction } from "./builder-field-settings/RenameFieldAction";
 import { useOpenChangeType } from "./change-type-context";
 import { FieldErrorNotice } from "./FieldErrorNotice";
-import { focusFieldRow } from "./outline/focus-field-row";
+import { focusFieldRow, focusTreeTabStop } from "./outline/focus-field-row";
 import type { BuilderField } from "./types";
 
 /** The Builder's Advanced settings for one kind, which its help text names. */
@@ -419,9 +419,11 @@ export function BuilderFieldSettings({
   // Closing the docked drawer returns focus to the field's row, so a keyboard
   // user goes on from where they were; a sheet does the same as it closes
   // (`onCloseAutoFocus` below).
+  // Where the row is not drawn (filtered out, folded away), the outline's
+  // current row instead, never the page.
   const closeToRow = () => {
     onClose();
-    focusFieldRow(field.id);
+    if (!focusFieldRow(field.id)) focusTreeTabStop();
   };
   const saved = savedFieldIds.has(field.id);
   const state = panelStateOf(
@@ -544,7 +546,9 @@ export function BuilderFieldSettings({
             // Closed by ✕, Escape, Back or Close, focus returns to the
             // field's row, where it is still drawn.
             onCloseAutoFocus={event => {
-              if (focusFieldRow(field.id)) event.preventDefault();
+              if (focusFieldRow(field.id) || focusTreeTabStop()) {
+                event.preventDefault();
+              }
             }}
             side="right"
             // Over the list: 480px, or the window less 48px, so a strip of the

@@ -17,3 +17,18 @@ export function focusFieldRow(fieldId: string): boolean {
   row.focus();
   return true;
 }
+
+/**
+ * Moves focus to the outline's current row, the one its tab stop is on (the
+ * row last focused), for when the field's own row is not drawn (filtered out
+ * by Find, or inside a folded container) or the control that opened something
+ * has gone (a row menu's item). Returns whether there was one.
+ */
+export function focusTreeTabStop(): boolean {
+  const row = document.querySelector<HTMLElement>(
+    '[role="tree"] [role="treeitem"][tabindex="0"]'
+  );
+  if (!row) return false;
+  row.focus();
+  return true;
+}

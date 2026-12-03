@@ -57,7 +57,7 @@ import type { BuilderSettingsValues } from "./BuilderSettingsModal";
 import { FIELD_GROUP_BUILDER_CONFIG } from "./field-group-builder-config";
 import { FIELD_TYPES_CATALOG } from "./field-picker-modal/field-types-catalog";
 import { NewEntityDialog } from "./new-entity/NewEntityDialog";
-import { focusFieldRow } from "./outline/focus-field-row";
+import { focusFieldRow, focusTreeTabStop } from "./outline/focus-field-row";
 import type { BuilderField } from "./types";
 
 /** The Builder's types: the catalog rows a ui-schema can store, described once. */
@@ -335,8 +335,16 @@ export function BuilderFieldPicker({
       opener.current.focus();
       return;
     }
+    // Opened from a row's menu: the menu item is gone, and the row whose
+    // menu it was is the outline's current row.
+    if (opener.current?.closest('[role="menu"]') && focusTreeTabStop()) {
+      event.preventDefault();
+      return;
+    }
     const near = position.beforeFieldId ?? position.parentFieldId;
-    if (near && focusFieldRow(near)) event.preventDefault();
+    if ((near && focusFieldRow(near)) || focusTreeTabStop()) {
+      event.preventDefault();
+    }
   };
 
   return (

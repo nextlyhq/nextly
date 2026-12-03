@@ -58,7 +58,7 @@ type Props = {
   draggable: boolean;
   /** The element naming the keys that move a field, for a row that may move. */
   movesDescribedBy?: string;
-  /** The element naming "/", for a row it adds below (`offersAddBelow`). */
+  /** The element naming "/", for a row it adds below (`offersAddBeside`). */
   addDescribedBy?: string;
   /** The element naming the keys that open a row's actions, for every row. */
   menuDescribedBy?: string;

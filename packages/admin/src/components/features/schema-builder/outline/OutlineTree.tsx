@@ -25,7 +25,7 @@ import { AddPlace, withAddPlaces, type AddPlaceItem } from "./AddPlace";
 import type { OutlineActions } from "./outline-types";
 import { OutlineRow } from "./OutlineRow";
 import { menuMoveRefusal } from "./OutlineRowMenu";
-import { offersAddBelow } from "./useOutlineActions";
+import { offersAddBeside } from "./useOutlineActions";
 
 /** Where a pointer's add place puts the new field. */
 function positionOf(place: AddPlaceItem): FieldInsertPosition {
@@ -123,7 +123,7 @@ export function OutlineTree({
                     isFieldGroupOwnRow(node))
                 }
                 movesDescribedBy={movesDescribedBy}
-                addDescribedBy={offersAddBelow(node) ? addKeysId : undefined}
+                addDescribedBy={offersAddBeside(node) ? addKeysId : undefined}
                 menuDescribedBy={menuKeysId}
                 onSelect={actions.select}
                 onToggle={onToggle}

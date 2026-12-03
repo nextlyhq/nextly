@@ -468,6 +468,38 @@ describe("BuilderOverlays", () => {
       await waitFor(() => expect(row).toHaveFocus());
     });
 
+    it("goes to the row whose menu opened it, from a row menu's Add below", async () => {
+      // The tree, its current row the one whose menu was used.
+      const tree = document.createElement("div");
+      tree.setAttribute("role", "tree");
+      const current = document.createElement("div");
+      current.setAttribute("role", "treeitem");
+      current.tabIndex = 0;
+      tree.append(current);
+      document.body.append(tree);
+      // The menu's item had focus as the picker opened, and is gone after.
+      const menu = document.createElement("div");
+      menu.setAttribute("role", "menu");
+      const item = document.createElement("div");
+      item.setAttribute("role", "menuitem");
+      item.tabIndex = -1;
+      menu.append(item);
+      document.body.append(menu);
+      item.focus();
+      const user = userEvent.setup();
+      render(
+        <Host
+          initial={{
+            kind: "picker",
+            position: { beforeFieldId: "field_items" },
+          }}
+        />
+      );
+      menu.remove();
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(current).toHaveFocus());
+    });
+
     it("returns to the toolbar's Add field, which opened it", async () => {
       const { button } = page("toolbar");
       const user = userEvent.setup();

@@ -189,9 +189,11 @@ export function AddPlace({
   // its own, so showing it on hover or focus moves no row. It takes the
   // pointer only within the gap between the two rows' items, never over a
   // row, so a click near a row's edge still selects the row; the line and the
-  // "+" drawn beyond that band take no clicks. The "+" itself takes a 24px
-  // square around its dot, the smallest pointer target the admin draws, so it
-  // is not missed; the dot drawn inside it stays the board's size.
+  // "+" drawn beyond that band take no clicks. It stays that thin on purpose:
+  // rows sit 6px apart, so a 24px target here would take clicks meant for the
+  // rows on either side. Adding before a row has full-size targets of its own
+  // as well, the row menu's Add above and Add below and the "/" key, as WCAG
+  // 2.5.8 allows for a smaller target with an equivalent.
   return (
     <div
       role="none"
@@ -206,24 +208,15 @@ export function AddPlace({
         title={`Add a field before ${place.label}`}
         onClick={() => onAdd(place)}
         className={cn(
-          "pointer-events-none absolute inset-x-2 -top-3 z-10 flex h-6 items-center opacity-0",
+          "absolute inset-x-2 -top-0.5 z-10 flex h-1 items-center gap-1 opacity-0",
           "hover:opacity-100 focus-visible:opacity-100"
         )}
       >
-        <span className="pointer-events-auto flex h-1 flex-1 items-center">
-          <span className="h-px w-full bg-primary" />
+        <span className="pointer-events-none h-px flex-1 bg-primary" />
+        <span className="pointer-events-none flex h-3 w-3 items-center justify-center rounded-full bg-primary text-[10px] leading-none text-primary-foreground">
+          +
         </span>
-        <span
-          data-testid={`add-before-target-${place.label}`}
-          className="pointer-events-auto flex h-6 w-6 shrink-0 items-center justify-center"
-        >
-          <span className="flex h-3 w-3 items-center justify-center rounded-full bg-primary text-[10px] leading-none text-primary-foreground">
-            +
-          </span>
-        </span>
-        <span className="pointer-events-auto flex h-1 flex-1 items-center">
-          <span className="h-px w-full bg-primary" />
-        </span>
+        <span className="pointer-events-none h-px flex-1 bg-primary" />
       </button>
     </div>
   );

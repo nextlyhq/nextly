@@ -26,16 +26,27 @@ const SUMMARY: BuilderField = {
 function Page({
   opensAs,
   focusOnOpen,
+  rowDrawn = true,
 }: {
   opensAs: DrawerPlacement;
   focusOnOpen?: "label";
+  /** False: the field's row is out of sight, another row the tree's current. */
+  rowDrawn?: boolean;
 }) {
   const [open, setOpen] = useState(true);
   return (
     <>
-      <div role="treeitem" data-field-id="f-summary" tabIndex={-1}>
-        Summary
-      </div>
+      {rowDrawn ? (
+        <div role="treeitem" data-field-id="f-summary" tabIndex={-1}>
+          Summary
+        </div>
+      ) : (
+        <div role="tree">
+          <div role="treeitem" data-field-id="f-other" tabIndex={0}>
+            Other
+          </div>
+        </div>
+      )}
       {open && (
         <BuilderFieldSettings
           kind="collection"
@@ -94,6 +105,13 @@ describe("focus as the drawer closes", () => {
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(row()).toHaveFocus();
+  });
+
+  it("goes to the outline's current row where the field's row is not drawn", async () => {
+    const user = userEvent.setup();
+    render(<Page opensAs="docked" focusOnOpen="label" rowDrawn={false} />);
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("treeitem")).toHaveFocus();
   });
 
   it("returns to the field's row when the phone's Back closes it", async () => {
