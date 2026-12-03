@@ -95,6 +95,10 @@ export function OutlineRowMenu({
         <button
           type="button"
           aria-hidden="true"
+          // The menu is named from its trigger (Radix points the menu's
+          // labelling at it, ahead of the menu's own label), so the trigger
+          // carries the name a screen reader hears for the open menu.
+          aria-label={`Actions for ${subject}`}
           tabIndex={-1}
           className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent"
         >
