@@ -83,7 +83,7 @@ import { lateQueuedEmails } from "./queued-email-warning";
 import { LOG_PROVIDER_TYPE } from "./services/providers/log-provider";
 
 /** What the alert is about: the site's email as a whole. */
-export const EMAIL_SENDING_SUBJECT = "email-sending";
+const EMAIL_SENDING_SUBJECT = "email-sending";
 
 /**
  * Who receives the alert and sees the Needs attention item: everyone who may
