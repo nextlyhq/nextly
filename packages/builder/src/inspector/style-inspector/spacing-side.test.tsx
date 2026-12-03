@@ -27,7 +27,7 @@ import {
 import * as React from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { StyleInspectorPanel } from "./style-inspector-panel";
 
 afterEach(() => {

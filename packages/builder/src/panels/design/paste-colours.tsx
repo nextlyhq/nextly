@@ -30,7 +30,7 @@ import * as React from "react";
 import {
   IMPORT_COLOR_WORDS,
   PASTE_COLOR_WORDS as WORDS,
-} from "../../editor-words";
+} from "../../glossary/editor-words";
 
 import { colourGroups } from "./colour-groups";
 import {

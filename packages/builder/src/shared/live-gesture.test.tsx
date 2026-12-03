@@ -10,8 +10,8 @@ import { act, renderHook } from "@testing-library/react";
 import * as React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { useEditorState } from "./editor-state";
-import { TypingCancel } from "./live-draft";
+import { useEditorState } from "../store/editor-state";
+import { TypingCancel } from "../store/live-draft";
 import { useLiveGesture } from "./live-gesture";
 
 const box = (width: string): BlockNode => ({

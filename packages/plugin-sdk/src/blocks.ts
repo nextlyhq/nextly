@@ -828,6 +828,98 @@ export interface FormProvider {
 }
 
 /**
+ * One document a provider's form is placed on: a page, or any entry or
+ * Single whose blocks place the form, directly or through a component.
+ *
+ * @experimental The placements read is new; its shape may change until a
+ *   second provider has used it.
+ */
+export interface FormPlacement {
+  /** The collection's slug, or the Single's when {@link single} is set. */
+  readonly collection: string;
+  /** The entry's id; `null` for a Single, which has one document. */
+  readonly id: string | null;
+  /**
+   * What the asker reads it as: the field its collection names its entries
+   * by, as the admin names them, or "Untitled" where that is empty.
+   */
+  readonly title: string;
+  /** Whether the document is published; false for one only in draft. */
+  readonly published: boolean;
+  /** Set when {@link collection} names a Single. */
+  readonly single?: true;
+}
+
+/**
+ * A header & footer set whose header or footer places a provider's form,
+ * through a component: every page the set wraps shows the form.
+ *
+ * @experimental Carried by the placements read.
+ */
+export interface FormLayoutPlacement {
+  /** The sets collection's slug. */
+  readonly collection: string;
+  readonly id: string;
+  /** What the asker reads it as. */
+  readonly title: string;
+  /**
+   * Whether the set's published version places the form; false where only
+   * a draft, or a published set's unpublished edit, does.
+   */
+  readonly published: boolean;
+  /**
+   * Set when the set is the site's default: every page that follows the
+   * default shows the form.
+   */
+  readonly siteDefault?: true;
+  /** Where an author edits the set in the admin. */
+  readonly editHref: string;
+}
+
+/**
+ * The documents a provider's form is placed on, as one asker may see them.
+ *
+ * @experimental Carried by the placements read.
+ */
+export interface FormPlacements {
+  /** The documents the asker may open, at most a hundred, in title order. */
+  readonly pages: readonly FormPlacement[];
+  /**
+   * The header & footer sets the asker may open that place the form, in
+   * title order. Kept apart from {@link pages}: a set is not a page, and
+   * it shows the form on every page it wraps.
+   */
+  readonly layouts: readonly FormLayoutPlacement[];
+  /**
+   * How many more documents place the form: ones the asker may not open,
+   * and any past the first hundred. Counted, never named.
+   */
+  readonly hidden: number;
+  /** How many more sets place the form: ones the asker may not open. */
+  readonly hiddenLayouts: number;
+  /**
+   * Whether every document was read. False while the page builder is still
+   * recording the pages a site had before (`pages` and `hidden` are then a
+   * floor: "at least").
+   */
+  readonly complete: boolean;
+}
+
+/**
+ * How many documents place one form, and whether that is all of them.
+ *
+ * @experimental Carried by the placements read.
+ */
+export interface FormPlacementCount {
+  /** Documents placing the form, those the asker may not open included. */
+  readonly count: number;
+  /** Header & footer sets placing the form, apart from {@link count}. */
+  readonly layouts: number;
+  /** False while the counts are a floor: "at least". */
+  readonly complete: boolean;
+}
+
+/**
  * The page builder's cross-plugin `forms` service, as a provider plugin
  * reaches it: `ctx.services.plugins["@nextlyhq/plugin-page-builder"].forms`.
  * Resolve it from `init`. Registering an `id` already registered throws.
@@ -836,6 +928,31 @@ export interface FormProvider {
  */
 export interface FormProviderService {
   register(provider: FormProvider): void;
+  /**
+   * The documents placing form `ref` of provider `provider`, read with
+   * `access`'s rights: one the asker may not read is counted in `hidden`,
+   * never named. So a provider can say "Used on N pages" and list them
+   * before its form is deleted or unpublished.
+   *
+   * @experimental The placements read is new; its shape may change until a
+   *   second provider has used it.
+   */
+  placementsOf(
+    provider: string,
+    ref: string,
+    options: { readonly access: FormAccess }
+  ): Promise<FormPlacements>;
+  /**
+   * How many documents place each of `refs`, for a list of the provider's
+   * forms: one read for the list rather than one per form. Counts every
+   * document, whoever may open it; no title is read.
+   *
+   * @experimental Carried by the placements read.
+   */
+  countPlacements(
+    provider: string,
+    refs: readonly string[]
+  ): Promise<ReadonlyMap<string, FormPlacementCount>>;
 }
 
 /**

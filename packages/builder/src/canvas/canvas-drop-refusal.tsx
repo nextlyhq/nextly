@@ -11,7 +11,7 @@ import { findNode, type BlockDocument } from "@nextlyhq/blocks-engine";
 import { useIsomorphicLayoutEffect } from "@nextlyhq/ui";
 import { type JSX, useRef, useState } from "react";
 
-import { lockRefusalWording } from "../lock-refusal";
+import { lockRefusalWording } from "../store/lock-refusal";
 import { CANVAS_ROOT_CLASS } from "../shell-state";
 
 import { ownedNodeElement } from "./canvas-addressing";

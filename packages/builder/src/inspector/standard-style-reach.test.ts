@@ -19,13 +19,13 @@ import {
 } from "@nextlyhq/blocks-engine";
 import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
 
-import { placementOf } from "./inspector/inspector-sections";
-import { styleEntries } from "./inspector/settings-entries";
+import { placementOf } from "./inspector-sections";
+import { styleEntries } from "./settings-entries";
 import {
   addableRows,
   arrangeCssProperties,
-} from "./inspector/style-inspector/css-properties";
-import { inspectStyle } from "./inspector/style-inspector/style-inspector";
+} from "./style-inspector/css-properties";
+import { inspectStyle } from "./style-inspector/style-inspector";
 
 beforeEach(() => registerBlocks(coreBlocks as never, { source: "core" }));
 afterEach(() => clearBlocks());

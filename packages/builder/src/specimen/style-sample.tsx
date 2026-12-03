@@ -37,7 +37,7 @@ import {
 import { useIsomorphicLayoutEffect } from "@nextlyhq/ui";
 import * as React from "react";
 
-import { STYLE_SAMPLE_WORDS } from "../editor-words";
+import { STYLE_SAMPLE_WORDS } from "../glossary/editor-words";
 import { stateLabel } from "../inspector/style-inspector/state-switcher";
 import { deviceOptions, tierIcon } from "../shell/breakpoint-switcher";
 

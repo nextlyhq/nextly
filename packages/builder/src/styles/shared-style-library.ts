@@ -21,7 +21,7 @@ import {
   type StyleCompileContext,
 } from "@nextlyhq/blocks-engine";
 
-import { EDITOR_WORDS } from "../editor-words";
+import { EDITOR_WORDS } from "../glossary/editor-words";
 import type { TokenMode } from "../panels/design/font-library";
 
 import {

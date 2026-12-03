@@ -20,7 +20,7 @@
 import type { BlockDocument } from "@nextlyhq/blocks-engine";
 
 import type { LockRefusalFacts } from "./lock-refusal";
-import type { BuilderOp } from "./op-vocabulary";
+import type { BuilderOp } from "../op-vocabulary";
 
 /** One answer kept: `undefined` facts are kept too, as "no lock refuses it". */
 interface Kept {

@@ -24,7 +24,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { CssNamesContext } from "../../inspector/css-names-context";
 import { fluidValue } from "../../styles/fluid-size";
 import { FontChoicesContext } from "./font-family-field";
-import { labelNotInName } from "../../label-in-name.fixture";
+import { labelNotInName } from "../../shared/label-in-name.fixture";
 import { TokensPanel, type TokensPanelProps } from "./tokens-panel";
 
 type HostedProps = Omit<TokensPanelProps, "currentTokens" | "onChange"> &

@@ -37,7 +37,7 @@ import {
   type BlockDocument,
 } from "@nextlyhq/blocks-engine";
 
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { EMPTY_SELECTION } from "../../canvas/selection";
 import type { PreferenceStore } from "../../shell-state";
 

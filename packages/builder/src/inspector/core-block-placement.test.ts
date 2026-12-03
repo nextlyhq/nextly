@@ -16,8 +16,8 @@ import {
   CORE_SETTING_PLACES,
   type SettingPlace,
 } from "./core-block-placement.fixture";
-import { inspectSelection } from "./inspector/inspector";
-import { propLabel } from "./prop-label";
+import { inspectSelection } from "./inspector";
+import { propLabel } from "../prop-label";
 
 beforeEach(() => registerBlocks(coreBlocks as never, { source: "core" }));
 afterEach(() => clearBlocks());

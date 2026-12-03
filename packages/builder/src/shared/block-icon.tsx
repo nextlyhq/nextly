@@ -54,7 +54,7 @@ import {
 import type { LucideIcon } from "lucide-react";
 import type React from "react";
 
-import { REUSE_FAMILY_WORDS, type ReuseFamily } from "./glossary/words";
+import { REUSE_FAMILY_WORDS, type ReuseFamily } from "../glossary/words";
 
 /**
  * One drawing per concept in the engine's vocabulary.

@@ -40,7 +40,7 @@ import {
 } from "vitest";
 
 import { BLANK_PAGE_ATTRIBUTE } from "../canvas/canvas-frame-sheet";
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import type { SampleRender } from "../specimen/sample-document";
 import type { SharedStyleChange } from "../styles/shared-style-target";
 
