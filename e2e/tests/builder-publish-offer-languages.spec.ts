@@ -103,17 +103,21 @@ async function statusOf(api: APIRequestContext, id: string): Promise<unknown> {
   return body.item?.status ?? body.status;
 }
 
-/** "Choose what to publish…", from the Publish split's arrow, with English and the shared fields chosen. */
+/** "Choose what to publish…", from the Publish split's arrow, with English chosen and the shared fields a first publish takes. */
 async function choose(page: Page, id: string) {
   await gotoAdmin(page, `/collections/builder-first-pages/${id}`);
   await page.getByRole("button", { name: "More ways to publish" }).click();
   await page.getByRole("menuitem", { name: /Choose what to publish/ }).click();
   const dialog = page.getByRole("dialog", { name: "Choose what to publish" });
   await expect(dialog).toBeVisible();
-  for (const name of ["English", "Shared fields"]) {
-    const part = dialog.getByRole("checkbox", { name });
-    if (!(await part.isChecked())) await part.click();
-  }
+  // A first publish takes the shared fields itself: once the dialog has
+  // described the parts they are chosen and cannot be unticked, so only
+  // English is ticked by hand.
+  await expect(
+    dialog.getByText(/a first publish always takes them/)
+  ).toBeVisible();
+  const english = dialog.getByRole("checkbox", { name: "English" });
+  if (!(await english.isChecked())) await english.click();
   return dialog;
 }
 
