@@ -14,6 +14,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { consoleLogger } from "../../shared/types";
 import { isGeneratedStorageKey } from "../adapters/base-adapter";
 import {
+  firstFoundIn,
   LocalStorageAdapter,
   markLocalUploadsRouteLoaded,
   resetLocalAdapterState,
@@ -582,6 +583,30 @@ describe("LocalStorageAdapter with a previous folder", () => {
     await fs.symlink(elsewhere, current);
 
     expect(await adapter.openForServing("a.txt")).toBeNull();
+  });
+
+  it("asks the current folder again when both miss, as a move publishes there before it removes the original", async () => {
+    const asked: string[] = [];
+    // The current folder is asked before the copy arrives, the previous one
+    // after the original left: present throughout, missed by both.
+    let published = false;
+    const found = await firstFoundIn([current, previous], async folder => {
+      asked.push(folder);
+      if (folder === previous) published = true;
+      return folder === current && published ? "found" : null;
+    });
+    expect(found).toBe("found");
+    expect(asked).toEqual([current, previous, current]);
+  });
+
+  it("asks a single folder once", async () => {
+    let asks = 0;
+    const found = await firstFoundIn([current], async () => {
+      asks++;
+      return null;
+    });
+    expect(found).toBeNull();
+    expect(asks).toBe(1);
   });
 
   it("never serves the location record", async () => {

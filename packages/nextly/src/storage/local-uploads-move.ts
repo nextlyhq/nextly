@@ -102,6 +102,18 @@ export interface UploadsMoveResult {
   gone: string[];
 }
 
+/** How many times a move lists its source folder before it stops. */
+const MOVE_PASSES = 4;
+
+/** Whether `target`'s folder, links resolved, is inside `folder`'s real path. */
+async function staysInside(folder: string, target: string): Promise<boolean> {
+  const [realFolder, realParent] = await Promise.all([
+    realPathOf(folder),
+    realPathOf(path.dirname(target)),
+  ]);
+  return isWithin(realFolder, realParent);
+}
+
 /** The journal and the lock, beside the current folder in `.nextly/`. */
 function movePaths(currentFolder: string): { journal: string; lock: string } {
   const home = path.dirname(currentFolder);
@@ -469,6 +481,13 @@ async function moveOne(
     result.gone.push(stored);
     return;
   }
+  // The new place must sit inside the destination by its real path: a
+  // folder on the way there that is a link elsewhere would take the copy
+  // out of reach of the route that serves it, and the original with it.
+  if (!(await staysInside(to, target))) {
+    result.conflicts.push(stored);
+    return;
+  }
   const there = await statOrNull(target);
   if (there) {
     const settled = await settleCopied(source, target, before, there);
@@ -560,9 +579,27 @@ export async function runUploadsMove(
     };
     // Every file in `from` now, not only those planned: one uploaded since
     // the plan is moved too.
-    const { files } = await entriesBelow(from);
-    for (const file of files) {
-      await moveOne(file.path, from, to, journalFile, result, options.onCopied);
+    // Listed again after each pass, until one finds nothing new: an upload
+    // that chose the old folder just before the location record changed
+    // lands there after the first listing. A run that still leaves one (an
+    // upload finishing after the move) is said at the next start, and the
+    // move run again takes it.
+    const settled = new Set<string>();
+    for (let pass = 0; pass < MOVE_PASSES; pass++) {
+      const { files } = await entriesBelow(from);
+      const fresh = files.filter(file => !settled.has(file.path));
+      if (fresh.length === 0) break;
+      for (const file of fresh) {
+        settled.add(file.path);
+        await moveOne(
+          file.path,
+          from,
+          to,
+          journalFile,
+          result,
+          options.onCopied
+        );
+      }
     }
     await removeEmptyFolders(from);
     await journal(journalFile, {

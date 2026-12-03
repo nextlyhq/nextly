@@ -315,6 +315,28 @@ async function openRegularFile(
   }
 }
 
+/**
+ * The first answer `look` finds across `folders`, in their order. With two
+ * folders, the first is asked once more when neither had the file: a move
+ * running meanwhile puts a file in the current folder and only then removes
+ * it from the previous one, so a lookup that asked the current folder just
+ * before the file arrived, and the previous one just after it left, missed a
+ * file that was there throughout. The second ask finds it.
+ *
+ * @param folders - The folders to ask, the current one first
+ * @param look - Asks one folder; null when the file is not there
+ */
+export async function firstFoundIn<T>(
+  folders: readonly string[],
+  look: (folder: string) => Promise<T | null>
+): Promise<T | null> {
+  for (const folder of folders) {
+    const found = await look(folder);
+    if (found !== null) return found;
+  }
+  return folders.length > 1 ? look(folders[0]) : null;
+}
+
 // ============================================================
 // Adapter Implementation
 // ============================================================
@@ -518,15 +540,16 @@ export class LocalStorageAdapter extends BaseStorageAdapter {
    * Check if file exists on local disk.
    */
   async exists(filePath: string): Promise<boolean> {
-    for (const folder of this.readFolders()) {
+    const found = await firstFoundIn(this.readFolders(), async folder => {
       try {
         await fs.access(this.resolveAndValidate(filePath, folder));
         return true;
       } catch {
         // Not in this folder: the next is asked.
+        return null;
       }
-    }
-    return false;
+    });
+    return found === true;
   }
 
   /**
@@ -638,11 +661,9 @@ export class LocalStorageAdapter extends BaseStorageAdapter {
    * @param filePath - A stored path, relative to the storage folder
    */
   async openForServing(filePath: string): Promise<OpenedStoredFile | null> {
-    for (const folder of this.readFolders()) {
-      const opened = await this.openInFolder(filePath, folder);
-      if (opened !== null) return opened;
-    }
-    return null;
+    return firstFoundIn(this.readFolders(), folder =>
+      this.openInFolder(filePath, folder)
+    );
   }
 
   /** {@link openForServing}, asked of one folder. */
@@ -724,11 +745,9 @@ export class LocalStorageAdapter extends BaseStorageAdapter {
     filePath: string,
     options?: StorageReadOptions
   ): Promise<Buffer | null> {
-    for (const folder of this.readFolders()) {
-      const bytes = await this.readInFolder(filePath, folder, options);
-      if (bytes !== null) return bytes;
-    }
-    return null;
+    return firstFoundIn(this.readFolders(), folder =>
+      this.readInFolder(filePath, folder, options)
+    );
   }
 
   /** {@link read}, asked of one folder. */
