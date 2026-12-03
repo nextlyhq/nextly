@@ -36,23 +36,58 @@ function row(
   };
 }
 
+/** A reader over `rows` honouring the `where` a lookup sends. */
+function reader(rows: readonly unknown[], calls?: { count: number }) {
+  return async (args: {
+    where: Record<string, { equals: string } | { in: string[] }>;
+  }) => {
+    if (calls !== undefined) calls.count += 1;
+    const items = rows.filter(item =>
+      Object.entries(args.where).every(([column, predicate]) => {
+        const value = (item as Record<string, unknown>)[column];
+        return "equals" in predicate
+          ? value === predicate.equals
+          : predicate.in.includes(value as string);
+      })
+    );
+    return { items, hasNext: false };
+  };
+}
+
+/** The component index's rows for `hostsOf`: each component's placing documents. */
+function componentRowsOf(hostsOf: Record<string, HostRef[]>): unknown[] {
+  return Object.entries(hostsOf).flatMap(([componentId, hosts]) =>
+    hosts.map((host, index) => ({
+      id: `${componentId}-${index}`,
+      scope: "collection",
+      entity: host.slug,
+      entityKey: host.id,
+      field: host.field,
+      locale: "",
+      variant: "published",
+      kind: "reference",
+      componentId,
+    }))
+  );
+}
+
 function reads(
   rows: unknown[],
   hostsOf: Record<string, HostRef[]>,
   readableIds: ReadonlySet<string>,
   componentIndexWhole = true,
-  sets: LayoutSet[] = []
+  sets: LayoutSet[] = [],
+  componentCalls?: { count: number }
 ): PlacementReads {
   return {
-    rows: () => async () => ({ items: rows, hasNext: false }),
-    publishedRows: () => async () => ({
-      items: rows.filter(
-        item => (item as { variant: string }).variant === "published"
-      ),
-      hasNext: false,
-    }),
+    rows: () => reader(rows),
+    componentRows: () => reader(componentRowsOf(hostsOf), componentCalls),
     health: async () => ({
       coversExistingDocuments: true,
+      anyUndetermined: false,
+    }),
+    componentHealth: async () => ({
+      coversExistingDocuments: componentIndexWhole,
       anyUndetermined: false,
     }),
     componentsSlug: () => "components",
@@ -60,20 +95,6 @@ function reads(
     siteDefault: async () => "main",
     layoutsSlug: () => "layouts",
     layoutEditHref: id => `/sets/${id}`,
-    hosts: () => ({
-      whole: async () => componentIndexWhole,
-      placing: async ids => ({
-        hosts: ids.flatMap(id => hostsOf[id] ?? []),
-        complete: true,
-      }),
-    }),
-    publishedHosts: () => ({
-      whole: async () => componentIndexWhole,
-      placing: async ids => ({
-        hosts: ids.flatMap(id => hostsOf[id] ?? []),
-        complete: true,
-      }),
-    }),
     readable: async (collection, ids) =>
       ids
         .filter(id => readableIds.has(id))
@@ -233,5 +254,30 @@ describe("the pages a form is placed on, through components", () => {
     expect(answer.layouts.map(set => [set.id, set.published])).toEqual([
       ["main", false],
     ]);
+  });
+
+  it("walks every form asked about together, a level at a time", async () => {
+    const calls = { count: 0 };
+    const placed = reads(
+      [
+        row("1", "components", "card", formRefOf("acme", "f1")),
+        row("2", "components", "card", formRefOf("acme", "f2")),
+        row("3", "components", "banner", formRefOf("acme", "f3")),
+      ],
+      // Two levels: card and banner sit in a section, on two pages.
+      {
+        card: [component("section")],
+        banner: [component("section")],
+        section: [page("a"), page("b")],
+      },
+      new Set(),
+      true,
+      [],
+      calls
+    );
+    const counts = await countPlacements(placed, "acme", ["f1", "f2", "f3"]);
+    expect([...counts.values()].map(count => count.count)).toEqual([2, 2, 2]);
+    // One read of the component index per level, not per form.
+    expect(calls.count).toBe(2);
   });
 });

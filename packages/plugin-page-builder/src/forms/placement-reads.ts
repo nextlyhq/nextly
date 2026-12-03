@@ -12,7 +12,6 @@ import type { FormAccess } from "@nextlyhq/plugin-sdk/blocks";
 import { setBuilderPath } from "../builder-view";
 import { COMPONENTS_SLUG } from "../collections/components";
 import { LAYOUTS_SLUG } from "../collections/layouts";
-import { indexHostFinder } from "../component-hosts";
 import { componentUsageIndex } from "../component-usage";
 import { PAGE_BUILDER_SETTINGS_SLUG } from "../default-layout/settings-single";
 import { readLayoutSettings, relationId } from "../default-layout/store";
@@ -27,7 +26,6 @@ import {
   type LayoutRecord,
 } from "../layout-component-usage";
 import type { BackfillHost } from "../usage-backfill-wiring";
-import type { UsageRowReader } from "../usage-count";
 import { usageHealthService } from "../usage-health-service";
 import { usageTableOf, usageTableRows } from "../usage-index-tables";
 
@@ -166,15 +164,6 @@ async function readLayoutSets(collection: string): Promise<LayoutSets> {
   }
 }
 
-/** `rows`, narrowed to the rows of published content. */
-function publishedOnly(rows: UsageRowReader): UsageRowReader {
-  return args =>
-    rows({
-      ...args,
-      where: { ...args.where, variant: { equals: "published" } },
-    });
-}
-
 /** The placements reads over the site `ctx` was started for. */
 export function placementReadsOf(
   ctx: Pick<PluginContext, "db" | "services" | "self">,
@@ -188,15 +177,9 @@ export function placementReadsOf(
     usageHealthService(requireInstalled).read(componentUsageIndex);
   return {
     rows: formRows,
-    publishedRows: () => publishedOnly(formRows()),
+    componentRows,
     health: () => usageHealthService(requireInstalled).read(formUsageIndex),
-    hosts: () =>
-      indexHostFinder({ rows: componentRows, health: componentHealth }),
-    publishedHosts: () =>
-      indexHostFinder({
-        rows: () => publishedOnly(componentRows()),
-        health: componentHealth,
-      }),
+    componentHealth,
     componentsSlug: () =>
       ctx.self.collections[COMPONENTS_SLUG] ?? COMPONENTS_SLUG,
     layoutSets: () => readLayoutSets(layoutsSlug()),

@@ -29,7 +29,7 @@ import type {
   FormPlacements,
 } from "@nextlyhq/plugin-sdk/blocks";
 
-import type { HostFinder, HostRef } from "../fields/blocks-composition-setup";
+import { componentUsageIndex } from "../component-usage";
 import { formRefOf, formUsageIndex } from "../form-usage";
 import {
   listDocumentsUsingEach,
@@ -48,14 +48,12 @@ const MOST_COMPONENT_LEVELS = 5;
 export interface PlacementReads {
   /** The form index's rows, read as stored. */
   rows: () => UsageRowReader;
-  /** The form index's rows of published content only. */
-  publishedRows: () => UsageRowReader;
   /** What is known about the form index as a whole. */
   health: () => Promise<UsageIndexHealth>;
-  /** Who places a component, from the component index. */
-  hosts: () => HostFinder;
-  /** Who places a component in their published content only. */
-  publishedHosts: () => HostFinder;
+  /** The component index's rows, read as stored. */
+  componentRows: () => UsageRowReader;
+  /** What is known about the component index as a whole. */
+  componentHealth: () => Promise<UsageIndexHealth>;
   /** The components collection, as this site installed it. */
   componentsSlug: () => string;
   /** Every header & footer set, by the components it names, read as the system. */
@@ -145,11 +143,20 @@ function placedIn(listing: DocumentsUsing): {
   return { placed, complete };
 }
 
-/** Pages found so far, and the components still to follow. */
+/** One form's walk: pages found, components followed, and whether that is all. */
 interface Following {
   readonly pages: Map<string, Placed>;
   readonly seen: Set<string>;
   next: Set<string>;
+  complete: boolean;
+}
+
+/** What one form's walk found. */
+interface Walked {
+  readonly placed: Placed[];
+  /** The components followed: a set naming any of them shows the form. */
+  readonly components: ReadonlySet<string>;
+  readonly complete: boolean;
 }
 
 /** File `document`: a component to follow, once, or a page found. */
@@ -161,51 +168,91 @@ function file(following: Following, componentsSlug: string, document: Placed) {
   }
 }
 
-/** A component's host, as a placed document. */
-function placedHost(host: HostRef): Placed {
-  return { collection: host.slug, id: host.id, single: host.single === true };
+/** `rows`, narrowed to the rows of published content. */
+function publishedOnly(rows: UsageRowReader): UsageRowReader {
+  return args =>
+    rows({
+      ...args,
+      where: { ...args.where, variant: { equals: "published" } },
+    });
+}
+
+/** Where every form's walk goes next: the components any of them follows. */
+function frontierOf(walks: Iterable<Following>): string[] {
+  const frontier = new Set<string>();
+  for (const walk of walks) for (const id of walk.next) frontier.add(id);
+  return [...frontier];
+}
+
+/** One level of a walk: its frontier's placing documents, filed. */
+function step(
+  walk: Following,
+  listings: ReadonlyMap<string, DocumentsUsing>,
+  componentsSlug: string
+): void {
+  const components = [...walk.next];
+  walk.next = new Set();
+  for (const id of components) {
+    walk.seen.add(id);
+    const listing = listings.get(id) ?? { collections: [], complete: true };
+    const found = placedIn(listing);
+    walk.complete &&= found.complete;
+    for (const document of found.placed) {
+      file(walk, componentsSlug, document);
+    }
+  }
 }
 
 /**
- * `placed` with every document placing one of its components added, a level
- * at a time: a component's own document is not a page, so it is replaced by
- * the documents that place it.
+ * Each form's documents with every document placing one of its components
+ * added, a level at a time: a component's own document is not a page, so it
+ * is replaced by the documents that place it. Every form is walked together,
+ * so a level is one read of the component index however many forms are asked
+ * about, and a component two forms share is read once. A listing is whole
+ * only while the component index is (`health`).
  */
-async function throughComponents(
-  hosts: HostFinder,
+async function walkAll(
+  rows: UsageRowReader,
+  health: UsageIndexHealth,
   componentsSlug: string,
-  placed: readonly Placed[]
-): Promise<{ placed: Placed[]; components: Set<string>; complete: boolean }> {
-  const following: Following = {
-    pages: new Map(),
-    seen: new Set(),
-    next: new Set(),
-  };
-  for (const document of placed) file(following, componentsSlug, document);
-  // A host the component index has not recorded yet is a page this misses,
-  // so following any component is only whole while that index is.
-  let complete = following.next.size === 0 || (await hosts.whole());
-  for (let level = 0; following.next.size > 0; level += 1) {
-    if (level >= MOST_COMPONENT_LEVELS)
-      return {
-        placed: [...following.pages.values()],
-        components: following.seen,
-        complete: false,
-      };
-    const components = [...following.next];
-    following.next = new Set();
-    for (const id of components) following.seen.add(id);
-    const answer = await hosts.placing(components);
-    complete &&= answer.complete;
-    for (const host of answer.hosts) {
-      file(following, componentsSlug, placedHost(host));
-    }
+  starts: ReadonlyMap<string, readonly Placed[]>
+): Promise<Map<string, Walked>> {
+  const walks = new Map<string, Following>();
+  for (const [ref, placed] of starts) {
+    const walk: Following = {
+      pages: new Map(),
+      seen: new Set(),
+      next: new Set(),
+      complete: true,
+    };
+    for (const document of placed) file(walk, componentsSlug, document);
+    walks.set(ref, walk);
   }
-  return {
-    placed: [...following.pages.values()],
-    components: following.seen,
-    complete,
-  };
+  for (let level = 0; ; level += 1) {
+    const frontier = frontierOf(walks.values());
+    if (frontier.length === 0) break;
+    if (level >= MOST_COMPONENT_LEVELS) {
+      for (const walk of walks.values()) walk.complete &&= walk.next.size === 0;
+      break;
+    }
+    const listings = await listDocumentsUsingEach({
+      index: componentUsageIndex,
+      rows,
+      referenceIds: frontier,
+      health,
+    });
+    for (const walk of walks.values()) step(walk, listings, componentsSlug);
+  }
+  return new Map(
+    [...walks].map(([ref, walk]) => [
+      ref,
+      {
+        placed: [...walk.pages.values()],
+        components: walk.seen,
+        complete: walk.complete,
+      },
+    ])
+  );
 }
 
 /**
@@ -226,25 +273,76 @@ function setsNaming(
     .map(set => ({ id: set.id, published: names(set.published, live) }));
 }
 
-/** The components whose published content holds form `key`, followed through. */
-async function liveComponents(
-  reads: PlacementReads,
-  key: string,
-  health: UsageIndexHealth
-): Promise<ReadonlySet<string>> {
+/** Each form's documents, read from `rows` of the form index, by ref. */
+async function directly(
+  rows: UsageRowReader,
+  health: UsageIndexHealth,
+  provider: string,
+  refs: readonly string[]
+): Promise<Map<string, { placed: Placed[]; complete: boolean }>> {
   const listings = await listDocumentsUsingEach({
     index: formUsageIndex,
-    rows: reads.publishedRows(),
-    referenceIds: [key],
+    rows,
+    referenceIds: refs.map(ref => formRefOf(provider, ref)),
     health,
   });
-  const listing = listings.get(key) ?? { collections: [], complete: true };
-  const followed = await throughComponents(
-    reads.publishedHosts(),
-    reads.componentsSlug(),
-    placedIn(listing).placed
+  return new Map(
+    refs.map(ref => [
+      ref,
+      placedIn(
+        listings.get(formRefOf(provider, ref)) ?? {
+          collections: [],
+          complete: true,
+        }
+      ),
+    ])
   );
-  return followed.components;
+}
+
+/** What every form's walk reads with, read once for the request. */
+interface Indexes {
+  readonly formHealth: UsageIndexHealth;
+  readonly componentHealth: UsageIndexHealth;
+  readonly componentsSlug: string;
+}
+
+/** Each form's walk through `rows`: its documents and components followed. */
+async function walked(
+  reads: PlacementReads,
+  indexes: Indexes,
+  narrow: (rows: UsageRowReader) => UsageRowReader,
+  provider: string,
+  refs: readonly string[]
+): Promise<{
+  direct: Map<string, { placed: Placed[]; complete: boolean }>;
+  walks: Map<string, Walked>;
+}> {
+  const direct = await directly(
+    narrow(reads.rows()),
+    indexes.formHealth,
+    provider,
+    refs
+  );
+  const walks = await walkAll(
+    narrow(reads.componentRows()),
+    indexes.componentHealth,
+    indexes.componentsSlug,
+    new Map([...direct].map(([ref, found]) => [ref, found.placed]))
+  );
+  return { direct, walks };
+}
+
+/**
+ * Whether one form's answer is all of it: its direct read, its walk, and,
+ * where the walk reached a component, the read of the sets.
+ */
+function isWhole(
+  direct: { complete: boolean } | undefined,
+  walk: Walked,
+  sets: LayoutSets
+): boolean {
+  if (direct?.complete === false || !walk.complete) return false;
+  return walk.components.size === 0 || sets.complete;
 }
 
 /** The documents and sets placing each of `refs`, components followed through. */
@@ -253,43 +351,39 @@ async function placedEach(
   provider: string,
   refs: readonly string[]
 ): Promise<Map<string, Placements>> {
-  const keys = refs.map(ref => formRefOf(provider, ref));
-  const [health, hosts] = [await reads.health(), reads.hosts()];
-  const listings = await listDocumentsUsingEach({
-    index: formUsageIndex,
-    rows: reads.rows(),
-    referenceIds: keys,
-    health,
-  });
-  // The sets are read once, and only for a form inside a component.
-  let sets: Promise<LayoutSets> | undefined;
+  const indexes: Indexes = {
+    formHealth: await reads.health(),
+    componentHealth: await reads.componentHealth(),
+    componentsSlug: reads.componentsSlug(),
+  };
+  const all = await walked(reads, indexes, rows => rows, provider, refs);
+  const reached = [...all.walks.values()].some(
+    walk => walk.components.size > 0
+  );
+  // The sets are read once, and only for a form inside a component; the
+  // published walk only where a set names one.
+  const read = reached
+    ? await reads.layoutSets()
+    : { sets: [], complete: true };
+  const live =
+    read.sets.length === 0
+      ? undefined
+      : (await walked(reads, indexes, publishedOnly, provider, refs)).walks;
   const answers = new Map<string, Placements>();
   for (const ref of refs) {
-    const listing = listings.get(formRefOf(provider, ref)) ?? {
-      collections: [],
-      complete: true,
-    };
-    const direct = placedIn(listing);
-    const followed = await throughComponents(
-      hosts,
-      reads.componentsSlug(),
-      direct.placed
-    );
-    const read =
-      followed.components.size === 0
-        ? { sets: [], complete: true }
-        : await (sets ??= reads.layoutSets());
+    const walk = all.walks.get(ref);
+    if (walk === undefined) continue;
     answers.set(ref, {
-      placed: followed.placed,
+      placed: walk.placed,
       sets:
-        read.sets.length === 0
+        live === undefined
           ? []
           : setsNaming(
               read.sets,
-              followed.components,
-              await liveComponents(reads, formRefOf(provider, ref), health)
+              walk.components,
+              live.get(ref)?.components ?? new Set()
             ),
-      complete: direct.complete && followed.complete && read.complete,
+      complete: isWhole(all.direct.get(ref), walk, read),
     });
   }
   return answers;
