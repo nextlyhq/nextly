@@ -82,6 +82,9 @@ const SERVER = process.env.E2E_SERVER === "production" ? "production" : "dev";
  * - `builder-fonts` and `builder-fonts-network`: their stand-in font
  *   catalogue is plain http on localhost, which only a development server may
  *   reach; a production server rightly refuses it.
+ * - `admin-frame-renders`: it counts renders from React's own timings
+ *   (`actualStartTime`), which a development build keeps and a production
+ *   build drops, so there every count reads zero.
  * - `admin-hydration`: React reports invalid nesting in a development build
  *   only. The spec also watches the document itself, which holds anywhere.
  * - `builder-publish-requests`: it counts the engine's whole-document survey
@@ -107,6 +110,7 @@ const DEV_SPECS = [
   "**/removed-from-code-singles-list.spec.ts",
   "**/builder-fonts.spec.ts",
   "**/builder-fonts-network.spec.ts",
+  "**/admin-frame-renders.spec.ts",
   "**/admin-hydration.spec.ts",
   "**/builder-publish-requests.spec.ts",
 ];
