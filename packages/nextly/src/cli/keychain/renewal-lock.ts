@@ -10,14 +10,24 @@
  * the stored sign-in again inside the lock, since another may have renewed
  * it while it waited.
  *
- * A lock left by a process that stopped is taken over once it is older than
- * any renewal takes.
+ * The lock names its holder: its process id and a token of its own. It is
+ * taken over only from a holder whose process has stopped, never from one
+ * still running, however long its renewal takes, since two renewals at once
+ * are exactly what it prevents. A lock with no holder written (its maker
+ * stopped between making and writing it) is taken over once it is older
+ * than any renewal takes. A holder gives back only its own lock: the file is
+ * removed only while it still holds the holder's own token.
+ *
+ * The file sign-ins are kept in, where there is no keychain, is changed
+ * under the same kind of lock, one for the whole file: each change reads
+ * the file, changes one site and writes it all back, and two at once would
+ * each write back a copy without the other's change.
  *
  * @module cli/keychain/renewal-lock
  */
-import { createHash } from "node:crypto";
-import { mkdir, open, rm, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, open, readFile, rm, stat } from "node:fs/promises";
+import { dirname, join } from "node:path";
 
 import { NextlyError } from "../../errors/nextly-error";
 
@@ -26,6 +36,12 @@ export interface RenewalLockOptions {
   waitMs?: number;
   /** How old a lock is before it is taken as left by a stopped process. */
   staleMs?: number;
+  /**
+   * How a lock file is removed: the file system's own by default. A test
+   * passes its own to hold one command at the moment of removal, where two
+   * commands taking over one abandoned lock would interleave.
+   */
+  removeLock?: (path: string) => Promise<void>;
 }
 
 const DEFAULT_WAIT_MS = 30_000;
@@ -40,11 +56,11 @@ export function renewalLockPath(
   return join(settingsFolder, "locks", `sign-in-${name}.lock`);
 }
 
-/** Make the lock file, or false when another process holds it. */
-async function tryTake(path: string): Promise<boolean> {
+/** Make the lock file holding `holder`, or false when another holds it. */
+async function tryTake(path: string, holder: string): Promise<boolean> {
   try {
     const handle = await open(path, "wx", 0o600);
-    await handle.writeFile(String(process.pid));
+    await handle.writeFile(holder);
     await handle.close();
     return true;
   } catch (error) {
@@ -53,8 +69,37 @@ async function tryTake(path: string): Promise<boolean> {
   }
 }
 
-/** Whether the lock at `path` is older than `staleMs`, or gone. */
-async function isStale(path: string, staleMs: number): Promise<boolean> {
+/** What the lock at `path` holds, or null when it is gone. */
+async function holderOf(path: string): Promise<string | null> {
+  try {
+    return await readFile(path, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+/** Whether the process `pid` is running: one this user may not signal is. */
+function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/**
+ * Whether the lock holding `holder` was left by a holder that stopped: its
+ * process is gone, or, with no holder written, it is older than `staleMs`.
+ */
+async function isAbandoned(
+  path: string,
+  holder: string,
+  staleMs: number
+): Promise<boolean> {
+  const pid = /^(\d+) [0-9a-f-]{36}$/.exec(holder)?.[1];
+  if (pid !== undefined) return !isRunning(Number(pid));
   try {
     return Date.now() - (await stat(path)).mtimeMs > staleMs;
   } catch {
@@ -62,36 +107,126 @@ async function isStale(path: string, staleMs: number): Promise<boolean> {
   }
 }
 
+/**
+ * Remove the lock at `path` only while it still holds `holder`: how a holder
+ * gives back its own lock, which no other command removes while its process
+ * runs.
+ */
+async function removeIfHeldBy(
+  path: string,
+  holder: string,
+  remove: (path: string) => Promise<void>
+): Promise<void> {
+  if ((await holderOf(path)) === holder) await remove(path);
+}
+
+/**
+ * Remove an abandoned lock, holding a guard lock of its own while it looks
+ * again and removes. Two commands that both found the lock abandoned could
+ * otherwise interleave: one removes it and takes a new one, and the other,
+ * still acting on what it saw before, removes that new lock. While the guard
+ * is held, no other command removes the lock, and none can make a new one
+ * while it stands, so the lock looked at here is the lock removed. One that
+ * cannot take the guard leaves the lock alone and tries again; a guard left
+ * by a stopped process is cleared the same way as any abandoned lock.
+ */
+async function takeOverAbandoned(
+  path: string,
+  staleMs: number,
+  remove: (path: string) => Promise<void>
+): Promise<void> {
+  const guard = `${path}.takeover`;
+  const own = `${process.pid} ${randomUUID()}`;
+  if (!(await tryTake(guard, own))) {
+    const guardHolder = await holderOf(guard);
+    if (
+      guardHolder !== null &&
+      (await isAbandoned(guard, guardHolder, staleMs))
+    ) {
+      await removeIfHeldBy(guard, guardHolder, remove);
+    }
+    return;
+  }
+  try {
+    const holder = await holderOf(path);
+    if (holder !== null && (await isAbandoned(path, holder, staleMs))) {
+      await remove(path);
+    }
+  } finally {
+    await removeIfHeldBy(guard, own, remove);
+  }
+}
+
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 /** Run `renew` holding the lock of this site's sign-in. */
-export async function withRenewalLock<T>(
+export function withRenewalLock<T>(
   settingsFolder: string,
   issuer: string,
   renew: () => Promise<T>,
   options: RenewalLockOptions = {}
 ): Promise<T> {
-  const path = renewalLockPath(settingsFolder, issuer);
-  await mkdir(join(settingsFolder, "locks"), { recursive: true, mode: 0o700 });
+  return withLock(
+    renewalLockPath(settingsFolder, issuer),
+    {
+      reason: "sign-in-renewal-lock-busy",
+      busy: "Another command is renewing this sign-in.",
+    },
+    renew,
+    options
+  );
+}
+
+/** Run `change` holding the lock of the sign-in file in `settingsFolder`. */
+export function withSignInFileLock<T>(
+  settingsFolder: string,
+  change: () => Promise<T>,
+  options: RenewalLockOptions = {}
+): Promise<T> {
+  return withLock(
+    join(settingsFolder, "locks", "sign-in-file.lock"),
+    {
+      reason: "sign-in-file-lock-busy",
+      busy: "Another command is changing the sign-in file.",
+    },
+    change,
+    options
+  );
+}
+
+/** Run `work` holding the lock at `path`, made in its own locks folder. */
+async function withLock<T>(
+  path: string,
+  refusal: { reason: string; busy: string },
+  work: () => Promise<T>,
+  options: RenewalLockOptions
+): Promise<T> {
+  const remove =
+    options.removeLock ?? ((lock: string) => rm(lock, { force: true }));
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   const deadline = Date.now() + (options.waitMs ?? DEFAULT_WAIT_MS);
-  while (!(await tryTake(path))) {
-    if (await isStale(path, options.staleMs ?? DEFAULT_STALE_MS)) {
-      await rm(path, { force: true });
+  const own = `${process.pid} ${randomUUID()}`;
+  while (!(await tryTake(path, own))) {
+    const holder = await holderOf(path);
+    if (holder === null) continue;
+    const staleMs = options.staleMs ?? DEFAULT_STALE_MS;
+    if (await isAbandoned(path, holder, staleMs)) {
+      await takeOverAbandoned(path, staleMs, remove);
       continue;
     }
     if (Date.now() > deadline) {
       throw NextlyError.internal({
         logContext: {
-          reason: "sign-in-renewal-lock-busy",
-          remedy: `Another command is renewing this sign-in. If none is running, remove ${path}.`,
+          reason: refusal.reason,
+          remedy: `${refusal.busy} If none is running, remove ${path}.`,
         },
       });
     }
     await pause(25 + Math.floor(Math.random() * 50));
   }
   try {
-    return await renew();
+    return await work();
   } finally {
-    await rm(path, { force: true });
+    await removeIfHeldBy(path, own, remove);
   }
 }

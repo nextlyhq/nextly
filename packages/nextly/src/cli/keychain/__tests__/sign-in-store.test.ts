@@ -3,7 +3,14 @@
  * site's sign-in issuer; without one, a file only the person can read in
  * their own settings folder, with a warning. Never inside the project.
  */
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -84,6 +91,48 @@ describe("with a system keychain", () => {
 
     expect(await store.remove("https://site.example")).toBe(true);
     expect(await store.read("https://site.example")).toBeNull();
+  });
+
+  it("finds and removes a sign-in kept in the file while the keychain did not answer, once it does", async () => {
+    const noKeychain = await openSignInStore({
+      loadBinding: async () => {
+        throw new Error("no binding");
+      },
+      settingsFolder: home,
+      projectFolder: project,
+    });
+    await noKeychain.store.write(signIn);
+    const keychain = memoryKeychain();
+    const { store } = await openSignInStore({
+      loadBinding: async () => keychain.binding,
+      settingsFolder: home,
+      projectFolder: project,
+    });
+    expect(await store.read(signIn.issuer)).toEqual(signIn);
+    expect(await store.remove(signIn.issuer)).toBe(true);
+    expect(await store.read(signIn.issuer)).toBeNull();
+    expect(await noKeychain.store.read(signIn.issuer)).toBeNull();
+  });
+
+  it("moves a sign-in out of the file when it is next written to the keychain", async () => {
+    const noKeychain = await openSignInStore({
+      loadBinding: async () => {
+        throw new Error("no binding");
+      },
+      settingsFolder: home,
+      projectFolder: project,
+    });
+    await noKeychain.store.write(signIn);
+    const keychain = memoryKeychain();
+    const { store } = await openSignInStore({
+      loadBinding: async () => keychain.binding,
+      settingsFolder: home,
+      projectFolder: project,
+    });
+    const renewed = { ...signIn, refreshToken: `${signIn.refreshToken}.next` };
+    await store.write(renewed);
+    expect(await store.read(signIn.issuer)).toEqual(renewed);
+    expect(await noKeychain.store.read(signIn.issuer)).toBeNull();
   });
 
   it("asks Linux for its Secret Service, never the kernel keyring that forgets at reboot", async () => {
@@ -173,6 +222,60 @@ describe("without a system keychain", () => {
     );
   });
 
+  it("keeps every site's sign-in when several commands change the file at once", async () => {
+    // Each command opens its own store, as separate processes would; each
+    // reads the file, changes its own site and writes the whole file back.
+    const sites = Array.from({ length: 8 }, (_, i) => `https://s${i}.example`);
+    const stores = await Promise.all(
+      sites.map(() =>
+        openSignInStore({
+          loadBinding: async () => {
+            throw new Error("no binding");
+          },
+          settingsFolder: home,
+          projectFolder: project,
+        })
+      )
+    );
+    await Promise.all(
+      stores.map(({ store }, i) =>
+        store.write({ ...signIn, site: sites[i], issuer: sites[i] })
+      )
+    );
+    const [first] = stores;
+    for (const site of sites) {
+      expect(await first?.store.read(site)).toMatchObject({ issuer: site });
+    }
+  });
+
+  it.each([
+    ["a list where the sites should be", "[]"],
+    [
+      "a site whose sign-in lacks its tokens",
+      '{"https://site.example":{"site":1}}',
+    ],
+    ["nothing but a number", "42"],
+  ])(
+    "refuses a file holding %s, rather than reading it as no sign-in and writing over it",
+    async (_case, content) => {
+      const { store } = await openSignInStore({
+        loadBinding: async () => {
+          throw new Error("no binding");
+        },
+        settingsFolder: home,
+        projectFolder: project,
+      });
+      writeFileSync(store.location, content, { mode: 0o600 });
+      await expect(store.read(signIn.issuer)).rejects.toMatchObject({
+        code: "SIGN_IN_FILE_DAMAGED",
+      });
+      await expect(store.write(signIn)).rejects.toMatchObject({
+        code: "SIGN_IN_FILE_DAMAGED",
+      });
+      expect(readFileSync(store.location, "utf8")).toBe(content);
+    }
+  );
+
   it("writes a file only the person can read even over one a stopped write left", async () => {
     if (process.platform === "win32") return;
     const { store } = await openSignInStore({
@@ -183,7 +286,6 @@ describe("without a system keychain", () => {
       projectFolder: project,
     });
     // The half-written file a crash would leave, readable by anyone.
-    const { writeFileSync } = await import("node:fs");
     writeFileSync(`${store.location}.${process.pid}.next`, "{}", {
       mode: 0o644,
     });
@@ -213,6 +315,7 @@ describe("without a system keychain", () => {
 
 describe("the project folder", () => {
   it("never holds the file, even when the settings folder is inside it", async () => {
+    writeFileSync(join(project, "package.json"), "{}");
     await expect(
       openSignInStore({
         loadBinding: async () => {
@@ -228,6 +331,8 @@ describe("the project folder", () => {
 
   it("never holds it in a project inside the home folder either", async () => {
     const inHome = join(home, "code", "site");
+    mkdirSync(inHome, { recursive: true });
+    writeFileSync(join(inHome, "package.json"), "{}");
     await expect(
       openSignInStore({
         loadBinding: async () => {
@@ -240,6 +345,42 @@ describe("the project folder", () => {
     ).rejects.toMatchObject({
       logContext: { reason: "sign-in-store-inside-the-project" },
     });
+  });
+
+  it("never holds it in a project the command runs from a folder of", async () => {
+    // Run from the project's src folder: the project is the nearest folder
+    // above it with a package.json.
+    const inHome = join(home, "code", "site");
+    mkdirSync(join(inHome, "src"), { recursive: true });
+    writeFileSync(join(inHome, "package.json"), "{}");
+    await expect(
+      openSignInStore({
+        loadBinding: async () => {
+          throw new Error("no binding");
+        },
+        settingsFolder: join(inHome, ".nextly"),
+        projectFolder: join(inHome, "src"),
+        homeFolder: home,
+      })
+    ).rejects.toMatchObject({
+      logContext: { reason: "sign-in-store-inside-the-project" },
+    });
+  });
+
+  it("opens normally when run from a folder that holds the settings folder but is no project", async () => {
+    // ~/.config, say: below the home folder, above the settings folder,
+    // and with no package.json anywhere between it and the home folder.
+    const config = join(home, ".config");
+    mkdirSync(config, { recursive: true });
+    const { store } = await openSignInStore({
+      loadBinding: async () => {
+        throw new Error("no binding");
+      },
+      settingsFolder: join(config, "nextly"),
+      projectFolder: config,
+      homeFolder: home,
+    });
+    expect(store.kind).toBe("file");
   });
 
   // The settings folder is under the home folder on every system, so a

@@ -17,12 +17,15 @@
  *
  * @module cli/keychain
  */
+import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { isAbsolute, join, relative } from "node:path";
+import { dirname, isAbsolute, join, relative } from "node:path";
 
 import { NextlyError } from "../../errors/nextly-error";
 import { signInFileDamaged } from "../errors/areas/sign-in";
 import { readPrivateFile, writePrivateFile } from "../local-settings";
+
+import { withSignInFileLock } from "./renewal-lock";
 
 /** One site's sign-in, as the command line keeps it. */
 export interface StoredSignIn {
@@ -164,11 +167,19 @@ function fileStore(folder: string): SignInStore {
       // the error names the file and what to do, and nothing of its content.
       throw signInFileDamaged(file);
     }
+    // A file of the wrong shape is refused as damaged too: read as no
+    // sign-in, its sign-ins would be missed and then written over.
+    if (
+      typeof parsed !== "object" ||
+      parsed === null ||
+      Array.isArray(parsed)
+    ) {
+      throw signInFileDamaged(file);
+    }
     const all: Record<string, StoredSignIn> = {};
-    if (typeof parsed === "object" && parsed !== null) {
-      for (const [issuer, value] of Object.entries(parsed)) {
-        if (isStoredSignIn(value)) all[issuer] = value;
-      }
+    for (const [issuer, value] of Object.entries(parsed)) {
+      if (!isStoredSignIn(value)) throw signInFileDamaged(file);
+      all[issuer] = value;
     }
     return all;
   }
@@ -183,17 +194,53 @@ function fileStore(folder: string): SignInStore {
     async read(issuer) {
       return (await readAll())[issuer] ?? null;
     },
+    // Each change reads the whole file and writes it back, under the
+    // file's lock, so two commands changing it at once never write back a
+    // copy without the other's change.
     async write(signIn) {
-      const all = await readAll();
-      all[signIn.issuer] = signIn;
-      await writeAll(all);
+      await withSignInFileLock(folder, async () => {
+        const all = await readAll();
+        all[signIn.issuer] = signIn;
+        await writeAll(all);
+      });
     },
     async remove(issuer) {
-      const all = await readAll();
-      if (!(issuer in all)) return false;
-      delete all[issuer];
-      await writeAll(all);
-      return true;
+      return withSignInFileLock(folder, async () => {
+        const all = await readAll();
+        if (!(issuer in all)) return false;
+        delete all[issuer];
+        await writeAll(all);
+        return true;
+      });
+    },
+  };
+}
+
+/**
+ * The keychain, with the file the command line fell back to while it did
+ * not answer. A sign-in kept in the file then is still found, renewed and
+ * signed out once the keychain answers: read from the keychain first and
+ * the file after, removed from both, and moved into the keychain, out of
+ * the file, the next time it is written.
+ */
+function keychainWithFile(
+  keychain: SignInStore,
+  file: SignInStore
+): SignInStore {
+  return {
+    kind: "keychain",
+    location: keychain.location,
+    async read(issuer) {
+      return (await keychain.read(issuer)) ?? (await file.read(issuer));
+    },
+    async write(signIn) {
+      await keychain.write(signIn);
+      await file.remove(signIn.issuer);
+    },
+    async remove(issuer) {
+      const fromKeychain = await keychain.remove(issuer);
+      const fromFile = await file.remove(issuer);
+      return fromKeychain || fromFile;
     },
   };
 }
@@ -205,15 +252,36 @@ function insideFolder(folder: string, parent: string): boolean {
 }
 
 /**
+ * The project the command runs in: the nearest folder from `cwd` up that
+ * holds a package.json, looking no higher than below the home folder. Null
+ * when there is none: a command run from the home folder, from a folder
+ * above it, or from one such as ~/.config, runs in no project.
+ */
+async function projectRoot(cwd: string, home: string): Promise<string | null> {
+  let folder = cwd;
+  while (!insideFolder(home, folder)) {
+    try {
+      if ((await stat(join(folder, "package.json"))).isFile()) return folder;
+    } catch {
+      // No package.json here: look in the folder above.
+    }
+    const above = dirname(folder);
+    if (above === folder) return null;
+    folder = above;
+  }
+  return null;
+}
+
+/**
  * Open the place sign-ins are kept: the keychain when it answers, else the
  * file, with the warning to print. Refuses a settings folder inside the
- * project, so the fallback can never write a sign-in where it could be
- * committed.
+ * project the command runs in, so the fallback can never write a sign-in
+ * where it could be committed.
  *
- * The folder a command runs from is a project only when it is below the home
- * folder: the settings folder lives under the home folder on every system,
- * so a command run from the home folder itself, or from a folder above it,
- * always has the settings folder "inside" it, and is not refused for that.
+ * The settings folder lives under the home folder on every system, so the
+ * home folder and every folder above it always hold it: none of them is a
+ * project. A project is the nearest folder with a package.json below the
+ * home folder, which a command run from ~/.config, say, has none of.
  */
 export async function openSignInStore(deps: {
   settingsFolder: string;
@@ -221,11 +289,11 @@ export async function openSignInStore(deps: {
   homeFolder?: string;
   loadBinding?: () => Promise<KeychainBinding>;
 }): Promise<{ store: SignInStore; warning: string | null }> {
-  const home = deps.homeFolder ?? homedir();
-  if (
-    !insideFolder(home, deps.projectFolder) &&
-    insideFolder(deps.settingsFolder, deps.projectFolder)
-  ) {
+  const project = await projectRoot(
+    deps.projectFolder,
+    deps.homeFolder ?? homedir()
+  );
+  if (project !== null && insideFolder(deps.settingsFolder, project)) {
     throw NextlyError.internal({
       logContext: {
         reason: "sign-in-store-inside-the-project",
@@ -241,7 +309,13 @@ export async function openSignInStore(deps: {
     binding = null;
   }
   if (binding && (await keychainAnswers(binding))) {
-    return { store: keychainStore(binding), warning: null };
+    return {
+      store: keychainWithFile(
+        keychainStore(binding),
+        fileStore(deps.settingsFolder)
+      ),
+      warning: null,
+    };
   }
   const store = fileStore(deps.settingsFolder);
   return {
