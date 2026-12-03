@@ -152,7 +152,9 @@ export function LevelEnd({
         data-testid={testId}
         title={title}
         onClick={onAdd}
-        className="flex h-9 flex-1 items-center justify-center rounded-lg border border-dashed border-border bg-background text-sm font-medium text-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        // Its dashed edge at the controls' 3:1 boundary colour: it is a
+        // control, and its edge is what shows where it is.
+        className="flex h-9 flex-1 items-center justify-center rounded-lg border border-dashed border-control-border bg-background text-sm font-medium text-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         Add field here
       </button>
@@ -187,7 +189,11 @@ export function AddPlace({
   // its own, so showing it on hover or focus moves no row. It takes the
   // pointer only within the gap between the two rows' items, never over a
   // row, so a click near a row's edge still selects the row; the line and the
-  // "+" drawn beyond that band take no clicks.
+  // "+" drawn beyond that band take no clicks. It stays that thin on purpose:
+  // rows sit 6px apart, so a 24px target here would take clicks meant for the
+  // rows on either side. Adding before a row has full-size targets of its own
+  // as well, the row menu's Add above and Add below and the "/" key, as WCAG
+  // 2.5.8 allows for a smaller target with an equivalent.
   return (
     <div
       role="none"
