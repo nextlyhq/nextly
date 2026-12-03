@@ -24089,6 +24089,25 @@ export class CollectionMutationService extends BaseService {
     const companion = this.localization
       ? await this.fileManager.loadCompanionSchema(slug, executor)
       : null;
+    // Inside a transaction a translation table's readiness can only be read as
+    // it was resolved before the transaction opened (`warmLocalizedReadiness`,
+    // which `prepareRestore` asks). Unresolved reads as unusable, and writing on
+    // would put the translated values on the entry's own row, or leave its field
+    // groups' translations out of its versions without a word: so it refuses.
+    if (
+      companion &&
+      (await this.companionReadinessOf(companion, executor)) !== "ready"
+    ) {
+      throw NextlyError.conflict({
+        reason: "state",
+        message: companionNotReadyMessage("collection"),
+        logContext: {
+          cause: "restore-without-ready-translations",
+          collection: slug,
+          companionTable: companion.companionTableName,
+        },
+      });
+    }
     const shaped = restoredDocuments(entry, this.localization, !!companion);
     if ("issues" in shaped) return refused(shaped.issues);
     const issues = await this.restoreIssues(tx, {

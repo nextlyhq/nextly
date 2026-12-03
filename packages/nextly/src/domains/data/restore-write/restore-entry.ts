@@ -19,6 +19,24 @@ import { restoreWriteKey } from "./restore-write-key";
 import type { RestoredEntry, RestoreRun, RestoreWriteAnswer } from "./types";
 
 /**
+ * Make ready, before the transaction the restores run in opens, what a write
+ * inside it can only read as it was made ready: each collection's translation
+ * table and its field groups' (`warmLocalizedReadiness`). A restore into a
+ * collection with languages that was not prepared is refused, since inside the
+ * transaction its translations cannot be told usable.
+ */
+export async function prepareRestore(
+  targets: Iterable<Pick<RestoredEntry, "kind" | "slug">>
+): Promise<void> {
+  const entries = getService("collectionsHandler").getEntryService();
+  const slugs = new Set<string>();
+  for (const target of targets) {
+    if (target.kind === "collection") slugs.add(target.slug);
+  }
+  for (const slug of slugs) await entries.warmLocalizedReadiness(slug);
+}
+
+/**
  * Write `entry` back as it was, for `run`: written, or refused with every
  * field it was refused for and nothing of it written.
  */

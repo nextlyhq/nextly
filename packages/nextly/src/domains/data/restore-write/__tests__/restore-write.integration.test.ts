@@ -13,7 +13,7 @@ process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
   "test-secret-must-be-at-least-32-characters-long!!";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { perLanguageStorageSuite } from "../../../../__tests__/storage-layout";
 import { seedPermissionsAndRolePresets } from "../../../../init/seed-permissions";
@@ -27,7 +27,7 @@ import {
 } from "../../../../plugins/test-nextly";
 import { VERSIONS_TABLE } from "../../../../schemas/versions/types";
 import { collectionTableName } from "../../../collections/services/collection-utils";
-import { restoreEntry } from "../restore-entry";
+import { prepareRestore, restoreEntry } from "../restore-entry";
 import type { RestoredEntry, RestoreRun, RestoreWriteAnswer } from "../types";
 
 perLanguageStorageSuite();
@@ -35,6 +35,8 @@ perLanguageStorageSuite();
 // Integration files share fixed system-table names, so this file keeps its
 // own slugs.
 const POSTS = "rw_posts";
+// A collection made in the Schema Builder, as development makes one.
+const PAGES = "rw_pages";
 const LANGUAGES = { locales: ["en", "de"], defaultLocale: "en" };
 
 /** The run, for the site's first person: its super-admin. */
@@ -86,6 +88,7 @@ async function restore(
   t: TestNextly,
   entry: RestoredEntry
 ): Promise<RestoreWriteAnswer> {
+  await prepareRestore([entry]);
   return t.adapter.transaction(tx => restoreEntry(tx, entry, runOf()));
 }
 
@@ -399,5 +402,84 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
         importRunId: "run-1",
       },
     ]);
+  });
+
+  it("puts back an entry of a collection made in the Schema Builder, in two languages, every system value as given", async () => {
+    const t = await boot(dialect);
+    const handler = t.getService("collectionsHandler" as never) as unknown as {
+      createCollection(
+        data: Record<string, unknown>
+      ): Promise<{ success: boolean }>;
+    };
+    vi.stubEnv("NODE_ENV", "development");
+    try {
+      const made = await handler.createCollection({
+        name: PAGES,
+        label: "Page",
+        localized: true,
+        fields: [
+          { name: "heading", type: "text", localized: true },
+          { name: "rank", type: "number" },
+        ],
+      });
+      expect(made.success, JSON.stringify(made)).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    const id = "7d6e5f4a-3b2c-4d1e-8f0a-9b8c7d6e5f4a";
+    const base = postInTwoLanguages(id);
+    const entry: RestoredEntry = {
+      ...base,
+      slug: PAGES,
+      status: null,
+      firstPublishedAt: null,
+      values: { title: "Hi", slug: "hi", rank: 7 },
+      languages: {
+        en: { ...base.languages.en, status: null, values: { heading: "Hi" } },
+        de: {
+          ...base.languages.de,
+          status: null,
+          values: { heading: "Servus" },
+        },
+      },
+    };
+
+    expect(await restore(t, entry)).toEqual({ restored: true, id });
+
+    const table = await tableOf(t, PAGES);
+    const [row] = await t.adapter.select<Record<string, unknown>>(table, {
+      where: { and: [{ column: "id", op: "=", value: id }] },
+    });
+    expect({
+      createdAt: moment(row.created_at ?? row.createdAt),
+      updatedAt: moment(row.updated_at ?? row.updatedAt),
+      createdBy: row.created_by ?? row.createdBy,
+      revision: Number(row._revision),
+      changedById: row._changed_by_id,
+      changedAt: moment(row._changed_at),
+      rank: Number(row.rank),
+    }).toEqual({
+      createdAt: entry.createdAt.getTime(),
+      updatedAt: entry.updatedAt.getTime(),
+      createdBy: entry.createdBy,
+      revision: 9,
+      changedById: entry.changedBy?.id,
+      changedAt: entry.changedAt?.getTime(),
+      rank: 7,
+    });
+    const kept = await languageColumns(t, dialect, `${table}_locales`, id);
+    expect(Object.keys(kept).sort()).toEqual(["de", "en"]);
+    expect(kept.de).toMatchObject({
+      updatedAt: entry.languages.de.updatedAt.getTime(),
+      revision: 2,
+    });
+    for (const [locale, heading] of [
+      ["en", "Hi"],
+      ["de", "Servus"],
+    ] as const) {
+      expect(
+        await t.nextly.findByID({ collection: PAGES, id, locale })
+      ).toMatchObject({ id, heading, rank: 7 });
+    }
   });
 });
