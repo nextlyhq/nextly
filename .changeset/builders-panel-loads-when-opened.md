@@ -30,4 +30,4 @@
 "nextly": patch
 ---
 
-The Builders panel loads when the Builders rail is first opened, rather than with every admin page, so the code every page loads first is about 4.6 KB smaller (gzipped). Its placeholder is the panel's own frame, so nothing moves when it arrives.
+The Builders panel loads when the Builders rail is first opened, rather than with every admin page, so the code every page loads first is about 2.2 KB smaller (gzipped). Its placeholder is the panel's own frame, so nothing moves when it arrives.

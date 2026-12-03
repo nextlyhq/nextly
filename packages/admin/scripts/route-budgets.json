@@ -4,6 +4,7 @@
   "routes": {
     "AddDocumentsDialog": 50241,
     "AllPinsDialog": 15754,
+    "BuildersPanel": 3574,
     "auth-accept-invite": 36550,
     "auth-forgot-password": 29778,
     "auth-login": 40182,
