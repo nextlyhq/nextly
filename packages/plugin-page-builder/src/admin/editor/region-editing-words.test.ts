@@ -11,12 +11,16 @@ import {
   DONE,
   doneQuestion,
   editingWords,
+  heldSettingRefused,
   KEEP_EDITING,
+  liveMatchesWords,
   lockedBy,
   publishLabel,
   publishQuestion,
   publishToLabel,
-  SAVE_AS_DRAFT,
+  PUBLISHED,
+  PUBLISHING,
+  SAVE_DRAFT,
   saveLabel,
   TRY_AGAIN,
 } from "./region-editing-words";
@@ -32,6 +36,20 @@ describe("the words of editing a header in place", () => {
     expect(editingWords("footer", ELEVEN, undefined).bar).toBe(
       "Editing the site footer · changes show on 11 pages"
     );
+  });
+
+  it("names a header that is not the site's own by its header & footer, and the site's as the site header", () => {
+    const pricing = { title: "Pricing", isDefault: false };
+    expect(
+      editingWords("header", { count: 1, complete: true }, undefined, pricing)
+        .bar
+    ).toBe("Editing the Pricing header · changes show on 1 page");
+    expect(
+      editingWords("footer", ELEVEN, undefined, {
+        title: "Main",
+        isDefault: true,
+      }).bar
+    ).toBe("Editing the site footer · changes show on 11 pages");
   });
 
   it("says one page, and a floor while the count is not whole", () => {
@@ -62,8 +80,8 @@ describe("the words of editing a header in place", () => {
     );
     expect(doneQuestion("header")).toBe("Publish your header changes?");
     expect(publishToLabel(ELEVEN)).toBe("Publish to 11 pages");
-    expect([SAVE_AS_DRAFT, DISCARD, KEEP_EDITING, DONE, TRY_AGAIN]).toEqual([
-      "Save as draft",
+    expect([SAVE_DRAFT, DISCARD, KEEP_EDITING, DONE, TRY_AGAIN]).toEqual([
+      "Save draft",
       "Discard",
       "Keep editing",
       "Done",
@@ -78,6 +96,27 @@ describe("the words of editing a header in place", () => {
     );
     expect(lockedBy("header", null)).toBe(
       "Someone is editing this header. Try again when they're done."
+    );
+  });
+});
+
+describe("what the region's Publish says of where it stands", () => {
+  it("says Publishing… while publishing, and a quiet Published once the live region matches", () => {
+    expect(PUBLISHING).toBe("Publishing…");
+    expect(PUBLISHED).toBe("Published");
+    expect(liveMatchesWords("header")).toBe(
+      "The live header matches this version"
+    );
+    expect(liveMatchesWords("footer")).toBe(
+      "The live footer matches this version"
+    );
+  });
+});
+
+describe("a store refused before it starts", () => {
+  it("says a setting in the region couldn't be saved first", () => {
+    expect(heldSettingRefused("header")).toBe(
+      "a setting in the header couldn't be saved first."
     );
   });
 });

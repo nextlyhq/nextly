@@ -204,12 +204,12 @@ describe("a prop row in a component's view", () => {
 
     fireEvent.click(exposeButton("title"));
     const dialog = screen.getByRole("dialog", {
-      name: "Remove the field “Title”?",
+      name: "Remove the property “Title”?",
     });
     expect(fields(editor())).toHaveLength(1);
     act(() => {
       fireEvent.click(
-        within(dialog).getByRole("button", { name: "Remove field" })
+        within(dialog).getByRole("button", { name: "Remove property" })
       );
     });
     expect(fields(editor())).toEqual([]);
@@ -405,7 +405,7 @@ describe("the icon's words, in plain terms", () => {
       name.getAttribute("aria-describedby") ?? ""
     );
     expect(hint?.textContent).toBe(
-      "The name each page’s editor shows for this field."
+      "The name each page’s editor shows for this property."
     );
   });
 
@@ -460,19 +460,36 @@ describe("the component's fields, with nothing selected", () => {
     });
     // The whole name on hover, for one too long for the panel.
     expect(heading.getAttribute("title")).toBe("Feature card");
-    expect(screen.getByText("Component · 1 field · 1 variant")).toBeTruthy();
+    expect(screen.getByText("Component · 1 property · 1 variant")).toBeTruthy();
   });
 
   it("lists each field as a flat row: its type, its name, and where it comes from", () => {
     mount(exposedWithVariant, null);
-    const list = screen.getByRole("region", { name: "Fields" });
+    const list = screen.getByRole("region", { name: "Properties" });
     expect(
-      within(list).getByRole("textbox", { name: "Name of the field Title" })
+      within(list).getByRole("textbox", { name: "Name of the property Title" })
     ).toHaveProperty("value", "Title");
     expect(within(list).getByRole("img", { name: "Text" })).toBeTruthy();
     // Plain words: the block and its property, no stored names or ids.
     expect(list.textContent).toContain("Card title");
     expect(list.textContent).not.toMatch(/·\s*Title|Exposed/);
+  });
+
+  it("names a slot's row as the space where each page adds its own blocks", () => {
+    mount(
+      component({
+        slots: { body: { label: "Body", nodeId: "s1", slot: "body" } },
+      }),
+      null
+    );
+    const row = document.querySelector('[data-slot-id="body"]');
+    if (row === null) throw new Error("no slot row");
+    const mark = within(row as HTMLElement).getByRole("img", {
+      name: "Space where each page adds its own blocks",
+    });
+    expect(mark.getAttribute("title")).toBe(
+      "Space where each page adds its own blocks"
+    );
   });
 
   it("selects the field's block from its row", () => {
@@ -486,10 +503,10 @@ describe("the component's fields, with nothing selected", () => {
   it("asks before removing, naming the variant that loses its value", () => {
     const editor = mount(exposedWithVariant, null);
     fireEvent.click(
-      screen.getByRole("button", { name: "Remove the field Title" })
+      screen.getByRole("button", { name: "Remove the property Title" })
     );
     const dialog = screen.getByRole("dialog", {
-      name: "Remove the field “Title”?",
+      name: "Remove the property “Title”?",
     });
     expect(dialog.textContent).toMatch(
       /Night: loses its value, and with nothing left it shows the defaults/
@@ -499,7 +516,7 @@ describe("the component's fields, with nothing selected", () => {
 
     act(() => {
       fireEvent.click(
-        within(dialog).getByRole("button", { name: "Remove field" })
+        within(dialog).getByRole("button", { name: "Remove property" })
       );
     });
     expect(fields(editor())).toEqual([]);
@@ -512,7 +529,7 @@ describe("the component's fields, with nothing selected", () => {
   it("removes nothing when the dialog is cancelled", () => {
     const editor = mount(exposedWithVariant, null);
     fireEvent.click(
-      screen.getByRole("button", { name: "Remove the field Title" })
+      screen.getByRole("button", { name: "Remove the property Title" })
     );
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(fields(editor())).toHaveLength(1);
@@ -520,8 +537,8 @@ describe("the component's fields, with nothing selected", () => {
 
   it("says how to add the first field, pointing at the icon itself", () => {
     mount(component(), null, { name: "Promo band" });
-    const list = screen.getByRole("region", { name: "Fields" });
-    expect(list.textContent).toContain("No fields yet");
+    const list = screen.getByRole("region", { name: "Properties" });
+    expect(list.textContent).toContain("No properties yet");
     // The icon itself sits in the sentence, named for a screen reader.
     expect(list.textContent).toContain("Select a block, then use");
     expect(list.textContent).toContain(
@@ -530,7 +547,7 @@ describe("the component's fields, with nothing selected", () => {
     expect(
       within(list).getByRole("img", { name: "the component mark" })
     ).toBeTruthy();
-    expect(screen.getByText("Component · no fields yet")).toBeTruthy();
+    expect(screen.getByText("Component · no properties yet")).toBeTruthy();
   });
 
   it("says nothing of fields on a page", () => {
@@ -545,7 +562,7 @@ describe("the component's fields, with nothing selected", () => {
       return <InspectorPanel editor={editor} />;
     }
     render(<Host />);
-    expect(screen.queryByRole("region", { name: "Fields" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Properties" })).toBeNull();
     expect(
       document.querySelector('[data-empty="no-selection"]')
     ).not.toBeNull();

@@ -145,6 +145,14 @@ function describedBy(element: HTMLElement): string {
     .join(" ");
 }
 
+/** A group heading's own words, without the family mark it may carry. */
+function headingName(heading: Element | null): string | undefined {
+  if (heading === null) return undefined;
+  const copy = heading.cloneNode(true) as Element;
+  copy.querySelector(".nx-reuse-mark")?.remove();
+  return copy.textContent ?? undefined;
+}
+
 /** The popover beside the panel, or null while none is open. */
 function popover(): HTMLElement | null {
   return document.querySelector<HTMLElement>(".nx-insert-popover");
@@ -155,6 +163,22 @@ function popoverName(): string | null {
   return (
     popover()?.querySelector(".nx-insert-popover__name")?.textContent ?? null
   );
+}
+
+/**
+ * The Inside / After switch the line becomes with a block that holds blocks
+ * selected: its pressed half, and the place its live region says.
+ */
+function placeSwitch(): { pressed: string | null; status: string | null } {
+  const group = screen.queryByRole("group", {
+    name: "Where the next block goes",
+  });
+  return {
+    pressed: group?.querySelector('[aria-pressed="true"]')?.textContent ?? null,
+    status:
+      document.querySelector(".nx-insert-panel__placement [aria-live]")
+        ?.textContent ?? null,
+  };
 }
 
 /** The sentence under the search that says where the next block goes. */
@@ -707,6 +731,29 @@ describe("InsertPanel", () => {
     ).toHaveLength(0);
   });
 
+  it("clears the search with its × and puts the cursor back in it", () => {
+    registerBlocks(
+      [
+        { ...base, name: "acme/text", editor: { label: "Text" } },
+        { ...base, name: "acme/box", editor: { label: "Box" } },
+      ] as never,
+      { source: "acme" }
+    );
+    render(<InsertPanel editor={editorSpy(documentOf())} />);
+    const search = screen.getByPlaceholderText("Search blocks and components");
+    // Nothing to clear while the search is empty.
+    expect(screen.queryByRole("button", { name: "Clear search" })).toBeNull();
+
+    fireEvent.change(search, { target: { value: "Box" } });
+    expect(screen.queryAllByRole("option")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+
+    expect((search as HTMLInputElement).value).toBe("");
+    expect(screen.queryAllByRole("option")).toHaveLength(2);
+    expect(document.activeElement).toBe(search);
+    expect(screen.queryByRole("button", { name: "Clear search" })).toBeNull();
+  });
+
   it("says nothing matched, distinctly from nothing being placeable", () => {
     registerBlocks(
       [{ ...base, name: "acme/text", editor: { label: "Text" } }] as never,
@@ -725,6 +772,150 @@ describe("InsertPanel", () => {
       within(screen.getByRole("listbox")).getByText(/No blocks match/)
     ).toBeTruthy();
   });
+
+  it.each(["carousel", "slider"])(
+    "says there is no slider block yet for %s, and offers Gallery below",
+    word => {
+      registerBlocks(
+        [
+          { ...base, name: "acme/text", editor: { label: "Text" } },
+          {
+            ...base,
+            name: "core/gallery",
+            editor: { label: "Gallery", keywords: ["images", "grid"] },
+          },
+        ] as never,
+        { source: "acme" }
+      );
+      render(<InsertPanel editor={editorSpy(documentOf())} />);
+      fireEvent.change(
+        screen.getByPlaceholderText("Search blocks and components"),
+        { target: { value: word } }
+      );
+
+      expect(
+        screen.getByText(
+          "No slider block yet. Gallery shows pictures in a grid."
+        )
+      ).toBeTruthy();
+      expect(tile("Gallery")).toBeTruthy();
+      // Gallery alone: nothing else is offered as if it were a slider.
+      expect(screen.queryAllByRole("option")).toHaveLength(1);
+      expect(screen.queryByText(/No blocks match/)).toBeNull();
+    }
+  );
+
+  it("clears the search with Enter on its ×, inserting nothing", () => {
+    registerBlocks(
+      [{ ...base, name: "acme/box", editor: { label: "Box" } }] as never,
+      { source: "acme" }
+    );
+    const editor = editorSpy(documentOf());
+    render(<InsertPanel editor={editor} />);
+    const search = screen.getByPlaceholderText("Search blocks and components");
+    fireEvent.change(search, { target: { value: "Box" } });
+    const clear = screen.getByRole("button", { name: "Clear search" });
+    clear.focus();
+    // The palette takes Enter for its highlighted tile; on the × it clears.
+    fireEvent.keyDown(clear, { key: "Enter" });
+    expect((search as HTMLInputElement).value).toBe("");
+    expect(editor.apply).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(search);
+  });
+
+  it("keeps the slider line's status region in the page, empty, before a search fills it", () => {
+    // A live region that is in the page before its words arrive is the one a
+    // screen reader announces; one shown along with its words may not be.
+    registerBlocks(
+      [
+        {
+          ...base,
+          name: "core/gallery",
+          editor: { label: "Gallery", keywords: ["images", "grid"] },
+        },
+      ] as never,
+      { source: "acme" }
+    );
+    render(<InsertPanel editor={editorSpy(documentOf())} />);
+    const region = document.querySelector("[data-slider-notice]");
+    expect(region).not.toBeNull();
+    expect(region?.getAttribute("role")).toBe("status");
+    expect(region?.hasAttribute("hidden")).toBe(false);
+    expect(region?.textContent).toBe("");
+    fireEvent.change(
+      screen.getByPlaceholderText("Search blocks and components"),
+      { target: { value: "slider" } }
+    );
+    expect(document.querySelector("[data-slider-notice]")).toBe(region);
+    expect(region?.textContent).toBe(
+      "No slider block yet. Gallery shows pictures in a grid."
+    );
+  });
+
+  it("says nothing about a slider where no Gallery can be offered", () => {
+    // A library without Gallery: the line would point at a tile not there.
+    registerBlocks(
+      [{ ...base, name: "acme/text", editor: { label: "Text" } }] as never,
+      { source: "acme" }
+    );
+    render(<InsertPanel editor={editorSpy(documentOf())} />);
+    fireEvent.change(
+      screen.getByPlaceholderText("Search blocks and components"),
+      { target: { value: "slider" } }
+    );
+    expect(screen.queryByText(/No slider block yet/)).toBeNull();
+    expect(
+      within(screen.getByRole("listbox")).getByText(/No blocks match/)
+    ).toBeTruthy();
+  });
+
+  it("offers Gallery alone for a slider, not its variations", () => {
+    registerBlocks(
+      [
+        {
+          ...base,
+          name: "core/gallery",
+          editor: {
+            label: "Gallery",
+            keywords: ["images", "grid"],
+            variations: [{ name: "masonry", label: "Masonry gallery" }],
+          },
+        },
+      ] as never,
+      { source: "acme" }
+    );
+    render(<InsertPanel editor={editorSpy(documentOf())} />);
+    fireEvent.change(
+      screen.getByPlaceholderText("Search blocks and components"),
+      { target: { value: "carousel" } }
+    );
+    expect(screen.queryAllByRole("option")).toHaveLength(1);
+    expect(tile("Gallery")).toBeTruthy();
+  });
+
+  it.each(["nonexistent", "sliderule", "carouselling"])(
+    "says nothing matched, and offers no Gallery, for %s, which is not a slider search",
+    word => {
+      // A word that only begins like "slider" or "carousel" asks for neither.
+      registerBlocks(
+        [
+          {
+            ...base,
+            name: "core/gallery",
+            editor: { label: "Gallery", keywords: ["images", "grid"] },
+          },
+        ] as never,
+        { source: "acme" }
+      );
+      render(<InsertPanel editor={editorSpy(documentOf())} />);
+      fireEvent.change(
+        screen.getByPlaceholderText("Search blocks and components"),
+        { target: { value: word } }
+      );
+      expect(screen.queryByText(/No slider block yet/)).toBeNull();
+      expect(screen.queryAllByRole("option")).toHaveLength(0);
+    }
+  );
 
   it("keeps what the place refuses in view, says why, and inserts none of it", () => {
     /*
@@ -822,31 +1013,32 @@ describe("InsertPanel", () => {
     );
     render(<InsertPanel editor={editor} />);
 
-    // At rest the line names where a content block goes: after the
+    // At rest the switch shows where a content block goes: after the
     // Columns, since they hold only Column blocks.
-    expect(placementLine()).toBe("Adding after Columns");
+    expect(placeSwitch()).toEqual({
+      pressed: "After it",
+      status: "Adding after Columns",
+    });
     expect(tile("Column").getAttribute("data-refused")).toBeNull();
     expect(describedBy(tile("Column"))).toContain(
       "Goes inside Columns, at the end."
     );
 
-    // The line names the highlighted tile and where it goes, before the click.
+    // The switch follows the highlighted tile, before the click.
     const search = screen.getByRole("combobox", { name: "Insert a block" });
-    const live = () =>
-      document
-        .querySelector(".nx-insert-panel__placement")
-        ?.getAttribute("aria-live");
-    expect(live()).toBe("polite");
     fireEvent.keyDown(search, { key: "Home" });
     expect(popoverName()).toBe("Column");
-    expect(placementLine()).toBe("Column goes inside Columns, at the end");
-    // The tile's own description says it; the line is not announced twice.
-    expect(live()).toBe("off");
+    // The tile's own description says where it goes; the live region keeps
+    // to the switch's resting state, so nothing is announced twice.
+    expect(placeSwitch()).toEqual({
+      pressed: "Inside Columns",
+      status: "Adding after Columns",
+    });
     for (let step = 0; step < 6 && popoverName() !== "Text"; step++) {
       fireEvent.keyDown(search, { key: "ArrowDown" });
     }
     expect(popoverName()).toBe("Text");
-    expect(placementLine()).toBe("Text goes after Columns");
+    expect(placeSwitch().pressed).toBe("After it");
 
     fireEvent.click(tile("Column"));
     fireEvent.click(tile("Text"));
@@ -917,9 +1109,9 @@ describe("InsertPanel", () => {
     render(<InsertPanel editor={editor} />);
 
     expect(placementLine()).toBe("Adding after Text, inside Column");
-    // Every tile says where it goes to a screen reader; one that goes
-    // further than the line's place also says so in its popover. The Text,
-    // the control, goes where the line says.
+    // Every tile says where it goes, to a screen reader and on its card,
+    // whether it goes further than the line's place (the Image) or where
+    // the line says (the Text).
     expect(describedBy(tile("Image"))).toContain("Goes after Columns.");
     expect(describedBy(tile("Text"))).toContain(
       "Goes after Text, inside Column."
@@ -936,7 +1128,9 @@ describe("InsertPanel", () => {
       fireEvent.keyDown(search, { key: "ArrowDown" });
     }
     expect(popoverName()).toBe("Text");
-    expect(popover()?.querySelector(".nx-insert-popover__place")).toBeNull();
+    expect(
+      popover()?.querySelector(".nx-insert-popover__place")?.textContent
+    ).toBe("Goes after Text, inside Column");
 
     fireEvent.click(tile("Image"));
     fireEvent.click(tile("Text"));
@@ -984,11 +1178,12 @@ describe("the panel's frame", () => {
         .getAttribute("placeholder")
     ).toBe("Search blocks and components");
 
-    // The Saved sections tab searches saved sections, and says so.
+    // The Saved sections tab searches saved sections, and says so, by the
+    // name its list is reached by: "Add a saved section".
     openTab("Saved sections");
     expect(
       screen
-        .getByRole("combobox", { name: "Insert a block" })
+        .getByRole("combobox", { name: "Add a saved section" })
         .getAttribute("placeholder")
     ).toBe("Search saved sections");
     // An empty tab says so once, in the tab's own name.
@@ -1030,7 +1225,7 @@ describe("the panel's frame", () => {
       [...document.querySelectorAll("[cmdk-group-heading]")].map(
         heading => heading.textContent
       )
-    ).toEqual(["Layout", "Text", "Acme data", "More blocks"]);
+    ).toEqual(["Layout", "Text & lists", "Acme data", "More blocks"]);
   });
 });
 
@@ -1105,7 +1300,10 @@ describe("the line that says where the next block goes", () => {
     );
     render(<InsertPanel editor={editor} />);
 
-    expect(placementLine()).toBe("Adding inside Section, at the end");
+    expect(placeSwitch()).toEqual({
+      pressed: "Inside Section",
+      status: "Adding inside Section, at the end",
+    });
     fireEvent.click(tile("Heading"));
     expect(editor.apply.mock.calls[0][0].at).toEqual({
       parentId: "s",
@@ -1712,6 +1910,38 @@ describe("InsertPanel and the pattern tier", () => {
     expect(screen.queryByRole("option", { name: "Text" })).toBeNull();
   });
 
+  it("marks a saved section Copy, and its hover card says it is added as a copy", () => {
+    registerBlocks(
+      [{ ...base, name: "acme/text", editor: { label: "Text" } }] as never,
+      { source: "acme" }
+    );
+    render(
+      <InsertPanel
+        editor={editorSpy(documentOf())}
+        patterns={[
+          heroPattern(),
+          { ...heroPattern(), id: "faq", title: "FAQ", category: "Help" },
+        ]}
+      />
+    );
+
+    openTab("Saved sections");
+    const hero = tile("Hero");
+    expect(hero.querySelector(".nx-reuse-mark")?.textContent).toBe("Copy");
+    expect(describedBy(hero).endsWith("Copy")).toBe(true);
+    // Each group of saved sections says its family once.
+    const marks = [
+      ...document.querySelectorAll("[cmdk-group-heading] .nx-reuse-mark"),
+    ].map(mark => mark.textContent);
+    expect(marks).toEqual(["Copy", "Copy"]);
+
+    fireEvent.pointerMove(hero);
+    expect(
+      popover()?.querySelector(".nx-insert-popover__family")?.textContent
+    ).toBe("CopyAdded as a copy. Change it freely; nothing else changes.");
+    expect(popover()?.querySelector(".nx-insert-popover__reach")).toBeNull();
+  });
+
   it("places a chosen pattern as ONE edit, through the planner", () => {
     registerBlocks([{ ...base, name: "acme/text" }] as never, {
       source: "acme",
@@ -1964,25 +2194,105 @@ describe("the component tier", () => {
       />
     );
 
-    const groups = [...document.querySelectorAll("[cmdk-group]")].map(
-      group => ({
-        heading: group.querySelector("[cmdk-group-heading]")?.textContent,
+    const groups = [...document.querySelectorAll("[cmdk-group]")].map(group => {
+      const heading = group.querySelector("[cmdk-group-heading]");
+      return {
+        heading: headingName(heading),
+        mark: heading?.querySelector(".nx-reuse-mark")?.textContent,
         options: [...group.querySelectorAll("[role=option]")].map(option =>
           option.getAttribute("aria-label")
         ),
-      })
-    );
+      };
+    });
     expect(groups).toEqual([
-      { heading: "Layout", options: ["Box"] },
-      { heading: "Your components", options: ["Header"] },
-      { heading: "More blocks", options: ["Text"] },
+      { heading: "Layout", mark: undefined, options: ["Box"] },
+      { heading: "Your components", mark: "Linked", options: ["Header"] },
+      { heading: "More blocks", mark: undefined, options: ["Text"] },
     ]);
     const header = tile("Header");
     expect(header.querySelector(".nx-block-icon svg")).not.toBeNull();
     expect(header.querySelector(".nx-insert-panel__tier")).toBeNull();
+    // Marked as a component, which the stylesheet draws in the component
+    // colour; a block's tile is not.
+    expect(header.getAttribute("data-kind")).toBe("component");
+    expect(tile("Box").getAttribute("data-kind")).toBe("block");
     expect(describedBy(header)).toBe(
-      "Goes at the end of the page. The site header."
+      "Goes at the end of the page. The site header. Linked"
     );
+  });
+
+  it("marks a component Linked under its name, and its hover card says so with its reach", () => {
+    registerBlocks(
+      [{ ...base, name: "acme/text", editor: { label: "Text" } }] as never,
+      { source: "acme" }
+    );
+    const card = {
+      ...headerComponent(),
+      usedOn: 6,
+      document: {
+        ...headerComponent().document,
+        exposed: [
+          {
+            id: "f1",
+            label: "Title",
+            nodeId: "d1",
+            type: "text",
+            propPath: "text",
+          },
+          {
+            id: "f2",
+            label: "Hidden",
+            nodeId: "d1",
+            type: "visibility",
+          },
+        ],
+      } as unknown as ComponentDocument,
+    };
+    render(
+      <InsertPanel
+        editor={editorSpy(documentOf())}
+        components={[card]}
+        componentDefinitions={lookupFor(card)}
+      />
+    );
+
+    const header = tile("Header");
+    const mark = header.querySelector(
+      ".nx-insert-panel__named > .nx-reuse-mark"
+    );
+    expect(mark?.textContent).toBe("Linked");
+    expect(mark?.getAttribute("data-family")).toBe("linked");
+    // Its name is still the tile's name alone.
+    expect(header.getAttribute("aria-label")).toBe("Header");
+    // A block carries no mark.
+    expect(tile("Text").querySelector(".nx-reuse-mark")).toBeNull();
+
+    fireEvent.pointerMove(header);
+    expect(
+      popover()?.querySelector(".nx-insert-popover__family")?.textContent
+    ).toBe("LinkedEdit it once and every page updates.");
+    expect(
+      popover()?.querySelector(".nx-insert-popover__reach")?.textContent
+    ).toBe("Used on 6 pages · 2 properties");
+  });
+
+  it("says no reach the library did not count", () => {
+    registerBlocks(
+      [{ ...base, name: "acme/text", editor: { label: "Text" } }] as never,
+      { source: "acme" }
+    );
+    render(
+      <InsertPanel
+        editor={editorSpy(documentOf())}
+        components={[headerComponent()]}
+        componentDefinitions={lookupFor(headerComponent())}
+      />
+    );
+    fireEvent.pointerMove(tile("Header"));
+    expect(
+      popover()?.querySelector(".nx-insert-popover__family")
+    ).not.toBeNull();
+    expect(popover()?.querySelector(".nx-insert-popover__reach")).toBeNull();
   });
 
   it("finds a component by search, in the Blocks tab", () => {
@@ -2192,11 +2502,17 @@ describe("when the library was cut, or could not be read", () => {
   /** The notices, or none: they are status regions, so that is how they are found. */
   /** The library's notices: not the list's own line for "nothing matched". */
   function notices(): HTMLElement[] {
-    return screen
-      .queryAllByRole("status")
-      .filter(
-        status => status.getAttribute("data-slot") !== "command-empty-status"
-      );
+    return (
+      screen
+        .queryAllByRole("status")
+        // The palette's own regions, always in the page, are not notices:
+        // its empty state, and the slider line's region.
+        .filter(
+          status =>
+            status.getAttribute("data-slot") !== "command-empty-status" &&
+            !status.hasAttribute("data-slider-notice")
+        )
+    );
   }
 
   it("says nothing when every tier arrived whole, or is still arriving", () => {
@@ -2521,7 +2837,7 @@ describe("the panel answering an add control", () => {
   });
 
   it("opens the Saved sections tab a press asks for, with its search ready", () => {
-    // "Insert a saved section" on an empty page: the panel goes to the tab
+    // "Add a saved section" on an empty page: the panel goes to the tab
     // that holds saved sections, and its search takes focus.
     registerBlocks(
       [{ ...base, name: "acme/text", editor: { label: "Text" } }] as never,

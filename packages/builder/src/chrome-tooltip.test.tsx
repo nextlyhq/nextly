@@ -18,8 +18,15 @@ import {
   render,
   screen,
 } from "@testing-library/react";
-import { TooltipProvider } from "@nextlyhq/ui";
+import {
+  Checkbox,
+  RadioGroup,
+  RadioGroupItem,
+  Switch,
+  TooltipProvider,
+} from "@nextlyhq/ui";
 import type { Node as AstNode } from "oxc-parser";
+import * as React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ChromeTooltip } from "./chrome-tooltip";
@@ -115,6 +122,73 @@ describe("ChromeTooltip", () => {
     expect(screen.getByRole("tooltip")).toBeTruthy();
   });
 
+  it("does not open on the focus its control's own popup hands back, until the pointer moves on it or a later focus", async () => {
+    // The control keeps its tooltip closed while its popup is open, as a
+    // Design row does while its editor is, and the popup closing hands
+    // focus back to it.
+    function Held({ popup }: { popup: boolean }): React.JSX.Element {
+      return (
+        <TooltipProvider delayDuration={0}>
+          <ChromeTooltip content="Brand" popupOpen={popup}>
+            <button type="button">brand</button>
+          </ChromeTooltip>
+        </TooltipProvider>
+      );
+    }
+    const wait = (ms: number) =>
+      act(async () => {
+        await new Promise(resolve => window.setTimeout(resolve, ms));
+      });
+    const { rerender } = render(<Held popup />);
+    const button = screen.getByRole("button", { name: "brand" });
+    rerender(<Held popup={false} />);
+    await act(async () => {
+      button.focus();
+    });
+    await wait(50);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    // The pointer moving on it brings the tooltip back.
+    fireEvent.pointerMove(button, { pointerType: "mouse" });
+    expect((await screen.findByRole("tooltip")).textContent).toBe("Brand");
+
+    // Focus already on it as the popup closes: closed, and held.
+    rerender(<Held popup />);
+    rerender(<Held popup={false} />);
+    await wait(50);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    // A later focus, as Tab away and back is, opens it again.
+    await wait(450);
+    await act(async () => {
+      button.blur();
+      button.focus();
+    });
+    await wait(50);
+    expect(screen.queryByRole("tooltip")).not.toBeNull();
+  });
+
+  it("keeps a disabled tooltip's later focus working: only a popup's close holds it", async () => {
+    // A control whose tooltip is offered once there is something to say
+    // (a value cut short) opens it on the first focus after.
+    function Offered({ cut }: { cut: boolean }): React.JSX.Element {
+      return (
+        <TooltipProvider delayDuration={0}>
+          <ChromeTooltip content="A long value" disabled={!cut}>
+            <button type="button">value</button>
+          </ChromeTooltip>
+        </TooltipProvider>
+      );
+    }
+    const { rerender } = render(<Offered cut={false} />);
+    rerender(<Offered cut />);
+    const button = screen.getByRole("button", { name: "value" });
+    await act(async () => {
+      button.focus();
+    });
+    expect((await screen.findByRole("tooltip")).textContent).toBe(
+      "A long value"
+    );
+  });
+
   it("opens below its control unless told otherwise", async () => {
     // Above, it covered the value of the row before.
     const button = renderTip();
@@ -123,6 +197,88 @@ describe("ChromeTooltip", () => {
     await screen.findByRole("tooltip");
     const content = document.querySelector("[data-side]");
     expect(content?.getAttribute("data-side")).toBe("bottom");
+  });
+});
+
+describe("a tooltip that opens on a tap", () => {
+  function renderTapTip(opensOnTap = true): HTMLElement {
+    render(
+      <TooltipProvider delayDuration={300}>
+        <ChromeTooltip
+          content="Separate names with spaces."
+          opensOnTap={opensOnTap}
+        >
+          <input aria-label="CSS classes" />
+        </ChromeTooltip>
+      </TooltipProvider>
+    );
+    return screen.getByRole("textbox", { name: "CSS classes" });
+  }
+
+  /** A finger on the control: down, the focus it brings, up, and the click. */
+  function tap(control: HTMLElement): void {
+    fireEvent.pointerDown(control, { pointerType: "touch" });
+    act(() => control.focus());
+    fireEvent.pointerUp(control, { pointerType: "touch" });
+    fireEvent.click(control);
+  }
+
+  const tips = (): HTMLElement[] => screen.queryAllByRole("tooltip");
+
+  it("opens once on a tap, though the tap also focuses its control", async () => {
+    const control = renderTapTip();
+    tap(control);
+    await screen.findByRole("tooltip", {}, { timeout: 2000 });
+    expect(tips()).toHaveLength(1);
+    expect(tips()[0]?.textContent).toBe("Separate names with spaces.");
+  });
+
+  it("stays open after the click a tap ends with", async () => {
+    const control = renderTapTip();
+    tap(control);
+    await screen.findByRole("tooltip", {}, { timeout: 2000 });
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(tips()).toHaveLength(1);
+  });
+
+  it("closes on a second tap", async () => {
+    const control = renderTapTip();
+    tap(control);
+    await screen.findByRole("tooltip", {}, { timeout: 2000 });
+    tap(control);
+    expect(tips()).toHaveLength(0);
+  });
+
+  it("still closes on a mouse click, as every chrome tooltip does", async () => {
+    const control = renderTapTip();
+    fireEvent.pointerMove(control);
+    await screen.findByRole("tooltip", {}, { timeout: 2000 });
+    fireEvent.pointerDown(control, { pointerType: "mouse" });
+    fireEvent.pointerUp(control, { pointerType: "mouse" });
+    fireEvent.click(control);
+    expect(tips()).toHaveLength(0);
+  });
+
+  it("closes on a tap outside", async () => {
+    const control = renderTapTip();
+    tap(control);
+    await screen.findByRole("tooltip", {}, { timeout: 2000 });
+    fireEvent.pointerDown(document.body, { pointerType: "touch" });
+    expect(tips()).toHaveLength(0);
+  });
+
+  it("stays closed on a tap for a tooltip not asked to open on one", () => {
+    // Every other caller keeps hover and keyboard focus alone, as before.
+    const control = renderTapTip(false);
+    tap(control);
+    expect(tips()).toHaveLength(0);
+  });
+
+  it("still opens on keyboard focus, as every chrome tooltip does", async () => {
+    const control = renderTapTip();
+    fireEvent.keyDown(document.body, { key: "Tab" });
+    act(() => control.focus());
+    await screen.findByRole("tooltip", {}, { timeout: 2000 });
   });
 });
 
@@ -223,5 +379,131 @@ describe("the builder's chrome tooltips", () => {
         "inspector/style-inspector/icon-choice-field.tsx",
       ])
     );
+  });
+});
+
+describe("a control under the chrome's tooltip", () => {
+  /** The attributes a control draws its state by, and its classes. */
+  const drawn = (element: Element) => ({
+    state: element.getAttribute("data-state"),
+    checked: element.getAttribute("aria-checked"),
+    pressed: element.getAttribute("aria-pressed"),
+    className: element.getAttribute("class"),
+  });
+
+  /** One control's look alone, and under a tooltip, found by role and name. */
+  function alongside(control: React.ReactElement, role: string, name: string) {
+    // A radio item is drawn in its group, which stays outside the tooltip
+    // so the item itself is what the tooltip's trigger hands its props.
+    const inGroup = (inner: React.ReactElement) =>
+      role === "radio" && control.type === RadioGroupItem ? (
+        <RadioGroup value="a" aria-label="Pick">
+          {inner}
+        </RadioGroup>
+      ) : (
+        inner
+      );
+    const bare = render(inGroup(control));
+    const alone = drawn(bare.getByRole(role, { name }));
+    bare.unmount();
+    const tipped = render(
+      <TooltipProvider delayDuration={300}>
+        {inGroup(
+          <ChromeTooltip content="flex-wrap: wrap">{control}</ChromeTooltip>
+        )}
+      </TooltipProvider>
+    );
+    const underTip = drawn(tipped.getByRole(role, { name }));
+    tipped.unmount();
+    return { alone, underTip };
+  }
+
+  it.each([
+    [
+      "a switch that is on",
+      <Switch key="s" aria-label="Wrap" checked />,
+      "switch",
+      "Wrap",
+    ],
+    [
+      "a switch that is off",
+      <Switch key="s" aria-label="Wrap" checked={false} />,
+      "switch",
+      "Wrap",
+    ],
+    [
+      "a checkbox that is ticked",
+      <Checkbox key="c" aria-label="Tick" checked />,
+      "checkbox",
+      "Tick",
+    ],
+    [
+      "a radio that is chosen",
+      <RadioGroupItem key="r" value="a" aria-label="First" />,
+      "radio",
+      "First",
+    ],
+    [
+      "a segmented choice that is chosen",
+      <button key="b" type="button" role="radio" aria-checked="true">
+        Fit
+      </button>,
+      "radio",
+      "Fit",
+    ],
+    [
+      "a toggle that is pressed",
+      <button key="t" type="button" aria-pressed="true">
+        Bold
+      </button>,
+      "button",
+      "Bold",
+    ],
+  ] as const)("keeps the drawn state of %s", (_, control, role, name) => {
+    const { alone, underTip } = alongside(control, role, name);
+    expect(underTip).toEqual(alone);
+  });
+});
+
+describe("a control's own ref under the chrome's tooltip", () => {
+  it("calls the clean-up its callback ref returns when the control goes", () => {
+    const attached: (HTMLElement | null)[] = [];
+    const cleanup = vi.fn();
+    const { unmount } = render(
+      <TooltipProvider delayDuration={300}>
+        <ChromeTooltip content="flex-wrap: wrap">
+          <button
+            type="button"
+            ref={element => {
+              attached.push(element);
+              return cleanup;
+            }}
+          >
+            wrap
+          </button>
+        </ChromeTooltip>
+      </TooltipProvider>
+    );
+    expect(attached.at(-1)).toBeInstanceOf(HTMLButtonElement);
+    unmount();
+    expect(cleanup).toHaveBeenCalled();
+    // Cleaned up, not called again with nothing in its place.
+    expect(attached).not.toContain(null);
+  });
+
+  it("still empties an object ref when the control goes", () => {
+    const ref = React.createRef<HTMLButtonElement>();
+    const { unmount } = render(
+      <TooltipProvider delayDuration={300}>
+        <ChromeTooltip content="flex-wrap: wrap">
+          <button type="button" ref={ref}>
+            wrap
+          </button>
+        </ChromeTooltip>
+      </TooltipProvider>
+    );
+    expect(ref.current).toBeInstanceOf(HTMLButtonElement);
+    unmount();
+    expect(ref.current).toBeNull();
   });
 });

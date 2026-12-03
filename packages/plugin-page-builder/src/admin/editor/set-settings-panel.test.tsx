@@ -422,7 +422,7 @@ describe("a set's settings", () => {
     await userEvent.click(screen.getByRole("menuitem", { name: "Duplicate" }));
     expect(writes.duplicateLayout).toHaveBeenCalledWith("main");
     expect(toasts.success).toHaveBeenCalledWith(
-      "Copy of Main was made.",
+      "Header & footer: Copy of Main was made.",
       expect.objectContaining({
         action: expect.objectContaining({ label: "Open" }),
       })
@@ -436,7 +436,7 @@ describe("a set's settings", () => {
     );
     await userEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
     expect(toasts.error).toHaveBeenCalledWith(
-      "Main is the site default. Make another set the default before deleting it."
+      "This is the site default. Make another header & footer the default before deleting it."
     );
     expect(flows.remove).not.toHaveBeenCalled();
   });
@@ -457,7 +457,9 @@ describe("a set's settings", () => {
       { id: "promo", title: "Promo", header: "banner" },
     ]);
     render();
-    expect(screen.getByText("Also used by Landing")).toBeTruthy();
+    expect(
+      screen.getByText("Also used by Header & footer: Landing")
+    ).toBeTruthy();
     // The footer is this set's alone: nothing is said under it.
     expect(screen.getAllByText(/^Also used by/)).toHaveLength(1);
     await userEvent.click(
@@ -480,7 +482,7 @@ describe("a set's settings", () => {
     await userEvent.click(screen.getByLabelText("Header"));
     expect(
       screen.getByRole("option", { name: /Banner/ }).textContent
-    ).toContain("Also used by Promo");
+    ).toContain("Also used by Header & footer: Promo");
   });
 
   it("says nothing of other sets while no other set uses the header", () => {
@@ -499,7 +501,8 @@ describe("a set's settings", () => {
     choices = { ...cut, meta: { ...cut.meta, more: true } };
     render();
     expect(
-      screen.getAllByText("Other sets may use this header too.").length
+      screen.getAllByText("Other headers & footers may use this header too.")
+        .length
     ).toBeGreaterThan(0);
     expect(
       screen.getAllByRole("button", { name: "Make a separate copy" }).length
@@ -524,7 +527,7 @@ describe("a set's settings", () => {
     // Said, with the way to edit it in place.
     const [words, options2] = toasts.success.mock.calls.at(-1) ?? [];
     expect(words).toBe(
-      "Header 2 was created as this set's header. Save or publish the set to keep it."
+      "Header 2 was created as this header & footer's header. Save or publish the header & footer to keep it."
     );
     (options2 as { action: { onClick: () => void } }).action.onClick();
     expect(editArea).toHaveBeenCalledWith("header");

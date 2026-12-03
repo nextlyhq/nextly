@@ -23,6 +23,7 @@ import {
   type NestingSource,
 } from "@nextlyhq/blocks-engine";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -48,6 +49,11 @@ import { Canvas } from "./canvas";
 import { useEditorState, type EditorState } from "../editor-state";
 import { HoveredBlockProvider, useHoveredBlockSetter } from "./hovered-block";
 import { BlockKeyboardActions } from "../shell/keyboard-actions";
+import {
+  formatBar,
+  TEXT_FORMAT_ACTIONS,
+  type FormatTarget,
+} from "./format-bar-state";
 import { toolbarActions } from "./toolbar-actions";
 import { EDITING_ATTRIBUTE } from "./use-inline-text";
 import { VisitorUnreadableBadges } from "../shell/visitor-unreadable-badges";
@@ -1329,6 +1335,177 @@ describe("BlockToolbar", () => {
     }
   });
 
+  it("steps aside while words are selected in a block whose bar is inside it", () => {
+    // A header's Text at the top of the canvas: its bar is drawn inside it,
+    // over the words the format bar is drawn for.
+    const boxes = topBlockBoxes();
+    const words = (collapsed: boolean) => ({
+      collapsed,
+      bold: false,
+      italic: false,
+      link: null,
+    });
+    try {
+      render(
+        <div data-scroller="" style={{ overflowY: "auto" }}>
+          {tree(editorSpy(pair(), "a"), {})}
+        </div>
+      );
+      const bar = screen.getByRole("toolbar", { name: "Block actions" });
+      expect(bar.getAttribute("data-side")).toBe("inside");
+      const aside = () => bar.hasAttribute("data-typing");
+      const text = typedText("a");
+      const target: FormatTarget = {
+        element: text,
+        session: {
+          format: vi.fn(),
+          link: vi.fn(),
+          focus: vi.fn(),
+          selection: vi.fn(() => undefined),
+        },
+        actions: TEXT_FORMAT_ACTIONS,
+        finish: vi.fn(),
+      };
+
+      // The caret alone draws no format bar, and the bar stays.
+      act(() => {
+        formatBar.open(target);
+        formatBar.selected(words(true));
+      });
+      expect(aside()).toBe(false);
+
+      // Words selected: the format bar is drawn, and the bar steps aside.
+      act(() => formatBar.selected(words(false)));
+      expect(aside()).toBe(true);
+
+      // The selection goes: back, with no key or pointer move.
+      act(() => formatBar.selected(words(true)));
+      expect(aside()).toBe(false);
+
+      // Selected again, then a pointer move brings it back, as after typing.
+      act(() => formatBar.selected(words(false)));
+      expect(aside()).toBe(true);
+      fireEvent.pointerMove(document);
+      expect(aside()).toBe(false);
+
+      // Typing over selected words closes the format bar: the bar stays
+      // aside for the typing.
+      act(() => formatBar.selected(words(false)));
+      fireEvent.keyDown(text, { key: "h" });
+      act(() => formatBar.selected(words(true)));
+      expect(aside()).toBe(true);
+    } finally {
+      act(() => formatBar.close(typedText("a")));
+      boxes.mockRestore();
+    }
+  });
+
+  it("steps aside at once for words already selected when it is drawn again", () => {
+    // A drag hides the bar while the words stay selected: the bar drawn
+    // after it reads them as it starts listening, with no change to wait for.
+    const boxes = topBlockBoxes();
+    try {
+      const editor = editorSpy(pair(), "a");
+      const shown = (hidden: boolean) => (
+        <div data-scroller="" style={{ overflowY: "auto" }}>
+          {tree(editor, { hidden })}
+        </div>
+      );
+      const { rerender } = render(shown(false));
+      rerender(shown(true));
+      const text = typedText("a");
+      act(() => {
+        formatBar.open({
+          element: text,
+          session: {
+            format: vi.fn(),
+            link: vi.fn(),
+            focus: vi.fn(),
+            selection: vi.fn(() => undefined),
+          },
+          actions: TEXT_FORMAT_ACTIONS,
+          finish: vi.fn(),
+        });
+        formatBar.selected({
+          collapsed: false,
+          bold: false,
+          italic: false,
+          link: null,
+        });
+      });
+      rerender(shown(false));
+      const bar = screen.getByRole("toolbar", { name: "Block actions" });
+      expect(bar.getAttribute("data-side")).toBe("inside");
+      expect(bar.hasAttribute("data-typing")).toBe(true);
+    } finally {
+      act(() => formatBar.close(typedText("a")));
+      boxes.mockRestore();
+    }
+  });
+
+  it("stops listening to the format bar once it is gone", () => {
+    const boxes = topBlockBoxes();
+    const original = formatBar.subscribe;
+    const stops: ReturnType<typeof vi.fn>[] = [];
+    const subscribe = vi
+      .spyOn(formatBar, "subscribe")
+      .mockImplementation(listener => {
+        const stop = vi.fn(original(listener));
+        stops.push(stop);
+        return stop;
+      });
+    try {
+      const view = render(
+        <div data-scroller="" style={{ overflowY: "auto" }}>
+          {tree(editorSpy(pair(), "a"), {})}
+        </div>
+      );
+      expect(stops.length).toBeGreaterThan(0);
+      view.unmount();
+      for (const stop of stops) expect(stop).toHaveBeenCalledTimes(1);
+    } finally {
+      subscribe.mockRestore();
+      boxes.mockRestore();
+    }
+  });
+
+  it("stays when the words selected are in a block that is not selected", () => {
+    const boxes = topBlockBoxes();
+    try {
+      render(
+        <div data-scroller="" style={{ overflowY: "auto" }}>
+          {tree(editorSpy(pair(), "a"), {})}
+        </div>
+      );
+      const bar = screen.getByRole("toolbar", { name: "Block actions" });
+      expect(bar.getAttribute("data-side")).toBe("inside");
+      const other = typedText("b");
+      act(() => {
+        formatBar.open({
+          element: other,
+          session: {
+            format: vi.fn(),
+            link: vi.fn(),
+            focus: vi.fn(),
+            selection: vi.fn(() => undefined),
+          },
+          actions: TEXT_FORMAT_ACTIONS,
+          finish: vi.fn(),
+        });
+        formatBar.selected({
+          collapsed: false,
+          bold: false,
+          italic: false,
+          link: null,
+        });
+      });
+      expect(bar.hasAttribute("data-typing")).toBe(false);
+    } finally {
+      act(() => formatBar.close(typedText("b")));
+      boxes.mockRestore();
+    }
+  });
+
   it("steps aside again after a drag has hidden and redrawn the bar", () => {
     // A drag unmounts the bar's element and draws a new one after; the
     // selection, the side and the document stay as they were.
@@ -1476,6 +1653,396 @@ describe("BlockToolbar", () => {
       </HoveredBlockProvider>
     );
     expect(bar.hasAttribute("data-faded")).toBe(false);
+  });
+
+  describe("over a block it may cover, wherever it is drawn", () => {
+    // A small badge above a selected hero, or any block beside or below the
+    // bar: pointing at it must reach it through the faded bar. Pointing at the
+    // selection's own parent, which the bar always sits over, must not: there
+    // the faded buttons still catch the pointer, which is how they are reached.
+    function PointAt({ id }: { id: string | null }) {
+      const point = useHoveredBlockSetter();
+      React.useEffect(() => point(id), [id, point]);
+      return null;
+    }
+    const nested = () =>
+      documentOf([
+        {
+          id: "hero",
+          type: "acme/leaf",
+          version: 1,
+          props: {},
+          slots: {
+            children: [
+              { id: "badge", type: "acme/leaf", version: 1, props: {} },
+              { id: "title", type: "acme/leaf", version: 1, props: {} },
+            ],
+          },
+        } as BlockNode,
+      ]);
+    const barPointingAt = (
+      doc: BlockDocument,
+      selected: string,
+      at: string
+    ) => {
+      render(
+        <HoveredBlockProvider>
+          <PointAt id={at} />
+          {tree(editorSpy(doc, selected), {})}
+        </HoveredBlockProvider>
+      );
+      // Found by its attributes, not its role: a block nested in an
+      // `acme/leaf` is not drawn here, so its bar is mounted unmeasured and
+      // out of sight, where no accessible name is computed. The fade markers
+      // are set all the same.
+      const bar = document.querySelector(
+        '[role="toolbar"][aria-label="Block actions"]'
+      );
+      if (bar === null) throw new Error("no block toolbar mounted");
+      return bar;
+    };
+
+    it("lets the pointer through its buttons over a block beside the selection", () => {
+      const bar = barPointingAt(nested(), "title", "badge");
+      expect(bar.hasAttribute("data-faded")).toBe(true);
+      expect(bar.hasAttribute("data-lets-through")).toBe(true);
+    });
+
+    it("lets the pointer through over a block on the page's top level too", () => {
+      const bar = barPointingAt(pair(), "a", "b");
+      expect(bar.hasAttribute("data-lets-through")).toBe(true);
+    });
+
+    it("fades over the selection's own parent but keeps its buttons pressable", () => {
+      const bar = barPointingAt(nested(), "title", "hero");
+      expect(bar.hasAttribute("data-faded")).toBe(true);
+      expect(bar.hasAttribute("data-lets-through")).toBe(false);
+    });
+
+    it("neither fades nor lets through over the selection itself", () => {
+      const bar = barPointingAt(nested(), "title", "title");
+      expect(bar.hasAttribute("data-faded")).toBe(false);
+      expect(bar.hasAttribute("data-lets-through")).toBe(false);
+    });
+
+    /*
+     * A block the bar covers whole is never hovered first: the pointer meets
+     * the bar before it. jsdom lays nothing out, so what lies under the bar is
+     * given as a browser's hit test would report it: the bar, then block b.
+     */
+    afterEach(() => {
+      Reflect.deleteProperty(document, "elementsFromPoint");
+    });
+
+    /**
+     * The bar over block b, with the pointer having moved along `path` first:
+     * over a block by its id, or over the canvas's empty ground for `null`.
+     */
+    function barOverB(path: readonly (string | null)[]) {
+      render(
+        <HoveredBlockProvider>
+          {tree(editorSpy(pair(), "a"), {})}
+        </HoveredBlockProvider>
+      );
+      const bar = screen.getByRole("toolbar", { name: "Block actions" });
+      const covered = document.querySelector('[data-nx-node="b"]');
+      if (covered === null) throw new Error("block b is not drawn");
+      Object.defineProperty(document, "elementsFromPoint", {
+        configurable: true,
+        value: () => [bar, covered],
+      });
+      for (const step of path) {
+        const target =
+          step === null
+            ? document.querySelector(".nx-canvas")
+            : document.querySelector(`[data-nx-node="${step}"]`);
+        if (target === null) throw new Error(`nothing to move over: ${step}`);
+        fireEvent.pointerMove(target, { clientX: 5, clientY: 5 });
+      }
+      return bar;
+    }
+
+    it("steps aside for a block it covers whole, met from anywhere but the selection", () => {
+      const bar = barOverB([]);
+      fireEvent.pointerEnter(bar, { clientX: 10, clientY: 10 });
+      expect(bar.hasAttribute("data-lets-through")).toBe(true);
+    });
+
+    it("steps aside for it when the pointer left the selection for the empty canvas first", () => {
+      // From the selection over empty ground, then onto the bar: the last
+      // place the pointer was is no block, so it is not heading for a button.
+      const bar = barOverB(["a", null]);
+      fireEvent.pointerEnter(bar, { clientX: 10, clientY: 10 });
+      expect(bar.hasAttribute("data-lets-through")).toBe(true);
+    });
+
+    it("stays for a pen landing on it, which is aimed at the button there too", () => {
+      const bar = barOverB([]);
+      fireEvent.pointerEnter(bar, {
+        clientX: 10,
+        clientY: 10,
+        pointerType: "pen",
+      });
+      expect(bar.hasAttribute("data-lets-through")).toBe(false);
+    });
+
+    it("knows where the pointer came from when it was first drawn hidden", () => {
+      // Hidden first, then shown: the moves are watched from when it shows.
+      const editor = editorSpy(pair(), "a");
+      const view = render(
+        <HoveredBlockProvider>
+          {tree(editor, { hidden: true })}
+        </HoveredBlockProvider>
+      );
+      view.rerender(
+        <HoveredBlockProvider>
+          {tree(editor, { hidden: false })}
+        </HoveredBlockProvider>
+      );
+      const bar = screen.getByRole("toolbar", { name: "Block actions" });
+      const covered = document.querySelector('[data-nx-node="b"]');
+      const own = document.querySelector('[data-nx-node="a"]');
+      if (covered === null || own === null) throw new Error("blocks not drawn");
+      Object.defineProperty(document, "elementsFromPoint", {
+        configurable: true,
+        value: () => [bar, covered],
+      });
+      fireEvent.pointerMove(own, { clientX: 5, clientY: 5 });
+      fireEvent.pointerEnter(bar, { clientX: 10, clientY: 10 });
+      expect(bar.hasAttribute("data-lets-through")).toBe(false);
+    });
+
+    it("stays for a tap, which is aimed at the button it lands on", () => {
+      // A finger lands without a move before it, so nothing says where it
+      // came from; what it lands on is what it means to press.
+      const bar = barOverB([]);
+      fireEvent.pointerEnter(bar, {
+        clientX: 10,
+        clientY: 10,
+        pointerType: "touch",
+      });
+      expect(bar.hasAttribute("data-lets-through")).toBe(false);
+    });
+
+    it("stays for a pointer coming up from the selection, which is heading for a button", () => {
+      const bar = barOverB(["a"]);
+      fireEvent.pointerEnter(bar, { clientX: 10, clientY: 10 });
+      expect(bar.hasAttribute("data-lets-through")).toBe(false);
+      expect(bar.hasAttribute("data-faded")).toBe(false);
+    });
+  });
+
+  describe("over a block inside the selection that sticks out under it", () => {
+    // A Section selected with the bar drawn above it, and inside it a badge
+    // pulled up past its top (a negative margin) and a title clear of the
+    // bar. The bar is 200 x 40 and the Section starts 100px down, so the bar
+    // is drawn at 54 to 94, with the strip under it to 100.
+    function PointAt({ id }: { id: string | null }) {
+      const point = useHoveredBlockSetter();
+      React.useEffect(() => point(id), [id, point]);
+      return null;
+    }
+    function registerHolder() {
+      if (hasBlock("acme/holder")) return;
+      registerBlocks(
+        [
+          {
+            name: "acme/holder",
+            version: 1,
+            description: "A block that draws the blocks it holds.",
+            example: { props: {} },
+            editor: { label: "Holder" },
+            slots: { children: {} },
+            // `clip` draws it as a container that clips what sticks out.
+            // Its overflow is written out on each axis either way: jsdom
+            // computes none from the shorthand, and an unset one reads as a
+            // clip.
+            render: ({
+              className,
+              props,
+              renderSlot,
+            }: {
+              className: string;
+              props: { clip?: boolean };
+              renderSlot: (name: string) => React.ReactNode;
+            }) =>
+              React.createElement(
+                "section",
+                {
+                  className,
+                  style: {
+                    overflowX: props.clip === true ? "hidden" : "visible",
+                    overflowY: props.clip === true ? "hidden" : "visible",
+                  },
+                },
+                renderSlot("children")
+              ),
+          },
+        ] as never,
+        { source: "block-toolbar-test" }
+      );
+    }
+    const doc = (clip = false) =>
+      documentOf([
+        { id: "intro", type: "acme/leaf", version: 1, props: {} } as BlockNode,
+        {
+          id: "hero",
+          type: "acme/holder",
+          version: 1,
+          props: clip ? { clip } : {},
+          slots: {
+            children: [
+              { id: "badge", type: "acme/leaf", version: 1, props: {} },
+              { id: "title", type: "acme/leaf", version: 1, props: {} },
+            ],
+          },
+        } as BlockNode,
+      ]);
+    /** The boxes the page draws, with the badge's place and height as given. */
+    function heroBoxes(badge: { x?: number; y: number; height: number }) {
+      return vi
+        .spyOn(Element.prototype, "getBoundingClientRect")
+        .mockImplementation(function (this: Element) {
+          const box = (y: number, width: number, height: number) =>
+            new DOMRect(0, y, width, height);
+          if (this.matches("[data-scroller]")) return box(0, 1000, 900);
+          if (this.matches(".nx-canvas")) return box(0, 1000, 3000);
+          if (this.matches('[data-nx-node="intro"]')) return box(0, 1000, 100);
+          if (this.matches('[data-nx-node="hero"]')) return box(100, 1000, 300);
+          if (this.matches('[data-nx-node="badge"]')) {
+            const x = badge.x ?? 0;
+            return new DOMRect(x, badge.y, 1000 - x, badge.height);
+          }
+          if (this.matches('[data-nx-node="title"]')) return box(160, 1000, 60);
+          if (this.matches(".nx-block-toolbar")) return box(0, 200, 40);
+          // The page's own wrappers as large as the page, so the overflow
+          // jsdom leaves unset on them, which reads as a clip, cuts nothing.
+          return box(0, 1000, 3000);
+        });
+    }
+    function barOverHero(at: string | null, clip = false) {
+      registerHolder();
+      render(
+        <HoveredBlockProvider>
+          <PointAt id={at} />
+          <div data-scroller="" style={{ overflowY: "auto" }}>
+            {tree(editorSpy(doc(clip), "hero"), {})}
+          </div>
+        </HoveredBlockProvider>
+      );
+      const bar = screen.getByRole("toolbar", { name: "Block actions" });
+      expect(bar.getAttribute("data-side")).toBe("above");
+      expect(bar.style.top).toBe("54px");
+      return bar;
+    }
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+      Reflect.deleteProperty(document, "elementsFromPoint");
+    });
+
+    it("lets the pointer through over a block inside it that lies under the bar", () => {
+      // The badge is pulled 30px above the Section, to 70: under the bar.
+      heroBoxes({ y: 70, height: 40 });
+      const bar = barOverHero("badge");
+      expect(bar.hasAttribute("data-faded")).toBe(true);
+      expect(bar.hasAttribute("data-lets-through")).toBe(true);
+    });
+
+    it("lets the pointer through over one that reaches only into the strip under the bar", () => {
+      // The strip is the bar's, so a press on it would land on the bar too.
+      heroBoxes({ y: 97, height: 40 });
+      const bar = barOverHero("badge");
+      expect(bar.hasAttribute("data-lets-through")).toBe(true);
+    });
+
+    it("keeps its buttons pressable over a block inside it clear of the bar", () => {
+      // The control: a pointer moving up from the title is heading for the
+      // buttons, so the bar keeps catching it.
+      heroBoxes({ y: 70, height: 40 });
+      const bar = barOverHero("title");
+      expect(bar.hasAttribute("data-faded")).toBe(true);
+      expect(bar.hasAttribute("data-lets-through")).toBe(false);
+    });
+
+    it("keeps them pressable over one flush with the selection's top, which only touches the strip", () => {
+      heroBoxes({ y: 100, height: 40 });
+      const bar = barOverHero("badge");
+      expect(bar.hasAttribute("data-faded")).toBe(true);
+      expect(bar.hasAttribute("data-lets-through")).toBe(false);
+    });
+
+    it("keeps them pressable over one that sticks out beside the bar, clear of it", () => {
+      // Pulled up past the Section as far as the first case, but at its right,
+      // clear of the 200px bar.
+      heroBoxes({ x: 600, y: 70, height: 40 });
+      const bar = barOverHero("badge");
+      expect(bar.hasAttribute("data-faded")).toBe(true);
+      expect(bar.hasAttribute("data-lets-through")).toBe(false);
+    });
+
+    it("keeps them pressable over one that only meets the strip's edge, by less than a pixel", () => {
+      // The sums that place a bar leave slivers like this one at the strip's
+      // foot: 0.3px is touching, not lying under the bar.
+      heroBoxes({ y: 99.7, height: 40 });
+      const bar = barOverHero("badge");
+      expect(bar.hasAttribute("data-lets-through")).toBe(false);
+    });
+
+    it("keeps them pressable over one whose part under the bar the selection clips away", () => {
+      // The Section clips what sticks out of it, so none of the badge shows
+      // under the bar: the page there is the block before the Section.
+      heroBoxes({ y: 70, height: 20 });
+      const bar = barOverHero("badge", true);
+      expect(bar.hasAttribute("data-faded")).toBe(true);
+      expect(bar.hasAttribute("data-lets-through")).toBe(false);
+    });
+
+    it("keeps them pressable over a block at the top of a tall selection its bar is pinned over", () => {
+      // A 2000px Section scrolled 700px past its top: the bar is pinned to the
+      // screen's top, over the Section's own content, and so over the badge
+      // that heads it, which sticks out of nothing.
+      let scrolled = 0;
+      vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
+        function (this: Element) {
+          const box = (y: number, width: number, height: number) =>
+            new DOMRect(0, y, width, height);
+          if (this.matches("[data-scroller]")) return box(0, 1000, 900);
+          if (this.matches(".nx-canvas")) return box(-scrolled, 1000, 3000);
+          if (this.matches('[data-nx-node="hero"]'))
+            return box(100 - scrolled, 1000, 2000);
+          if (this.matches('[data-nx-node="badge"]'))
+            return box(700 - scrolled, 1000, 60);
+          if (this.matches(".nx-block-toolbar")) return box(0, 200, 40);
+          return box(-scrolled, 1000, 3000);
+        }
+      );
+      const bar = barOverHero("badge");
+      scrolled = 700;
+      const scroller = document.querySelector("[data-scroller]");
+      if (scroller === null) throw new Error("no scroller");
+      fireEvent.scroll(scroller);
+      expect(bar.getAttribute("data-side")).toBe("pinned");
+      expect(bar.hasAttribute("data-faded")).toBe(true);
+      expect(bar.hasAttribute("data-lets-through")).toBe(false);
+    });
+
+    it("steps aside for one it covers whole, met from outside the selection", () => {
+      // The badge lies wholly under the bar, so no move can point at it; a
+      // pointer coming down from the block before the Section looks beneath.
+      heroBoxes({ y: 60, height: 20 });
+      const bar = barOverHero(null);
+      const badge = document.querySelector('[data-nx-node="badge"]');
+      const intro = document.querySelector('[data-nx-node="intro"]');
+      if (badge === null || intro === null) throw new Error("blocks not drawn");
+      Object.defineProperty(document, "elementsFromPoint", {
+        configurable: true,
+        value: () => [bar, badge],
+      });
+      fireEvent.pointerMove(intro, { clientX: 5, clientY: 5 });
+      fireEvent.pointerEnter(bar, { clientX: 10, clientY: 70 });
+      expect(bar.hasAttribute("data-lets-through")).toBe(true);
+    });
   });
 
   it("keeps its height clear at the top of the scroller while it is drawn", () => {
@@ -1727,7 +2294,12 @@ describe("the rules the bar judges a save by", () => {
 
     const save = screen.getByLabelText("Save as section…");
     expect(save.getAttribute("aria-disabled")).toBeNull();
-    expect(save.getAttribute("title")).toBe("Save as section…");
+    // Its tooltip and description say it saves a copy; its name is the verb.
+    expect(save.getAttribute("title")).toBe("Save as section… · Copy");
+    const said = (save.getAttribute("aria-describedby") ?? "")
+      .split(" ")
+      .map(id => document.getElementById(id)?.textContent);
+    expect(said).toEqual(["Copy"]);
   });
 });
 
@@ -1793,6 +2365,22 @@ describe("Turn into, in the bar's More menu", () => {
       "—",
     ]);
     expect(rows.indexOf("Turn into component…")).toBeGreaterThan(at + 2);
+    // "Turn into component…" says it stays linked, its mark at the item's
+    // end and in its description, its name still the verb alone.
+    const turn = screen.getByRole("menuitem", {
+      name: "Turn into component…",
+    });
+    expect(turn.querySelector(".nx-reuse-mark")?.textContent).toBe("Linked");
+    expect(
+      document.getElementById(turn.getAttribute("aria-describedby") ?? "")
+        ?.textContent
+    ).toBe("Linked");
+    // A verb that makes no reusable thing carries no mark.
+    expect(
+      screen
+        .getByRole("menuitem", { name: /^Turn into Heading/ })
+        .querySelector(".nx-reuse-mark")
+    ).toBeNull();
     expect(
       screen.getByRole("menuitem", { name: /^Turn into Heading/ }).textContent
     ).toContain("Bold and links are removed");

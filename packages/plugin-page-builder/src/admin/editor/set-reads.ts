@@ -45,6 +45,8 @@ export function useSetAreaChoices(
     readonly selected?: string | undefined;
     readonly pictures?: boolean;
     readonly enabled?: boolean;
+    /** Text the titles must contain: a search past the first ones listed. */
+    readonly search?: string;
   }
 ): SetAreaChoicesRead {
   const locale = useDocumentLocale()?.code ?? null;
@@ -54,6 +56,7 @@ export function useSetAreaChoices(
       locale,
       selected: ask.selected ?? null,
       ...(ask.pictures === true ? { pictures: true } : {}),
+      ...(ask.search === undefined ? {} : { search: ask.search }),
     }),
     enabled: ask.enabled ?? true,
     staleTime: 0,

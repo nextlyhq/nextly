@@ -119,6 +119,28 @@ describe("the admin entry's component registration", () => {
   );
 
   it(
+    "registers the cell of every column the plugin declares on a list",
+    async () => {
+      await import("./index");
+      // Read from the plugin's own contributions, so a column declared
+      // without its cell registered here fails: its cells would draw the
+      // fallback on every row.
+      const { pageBuilder } = await import("../plugin");
+      const cells = (pageBuilder().contributes?.admin?.contributions ?? [])
+        .filter(contribution => contribution.kind === "column")
+        .map(contribution =>
+          "component" in contribution ? contribution.component : undefined
+        );
+      // The libraries' two Reuse cells and the Pages list's homepage badge.
+      expect(cells.length).toBe(3);
+      for (const path of cells) {
+        expect(registered[path ?? ""], path).toBeTypeOf("function");
+      }
+    },
+    IMPORT_GRAPH_BUDGET_MS
+  );
+
+  it(
     "registers the exact specifiers the template address and collection fields declare",
     async () => {
       await import("./index");

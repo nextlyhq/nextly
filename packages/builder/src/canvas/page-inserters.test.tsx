@@ -198,6 +198,12 @@ function mount(
 const gapButtons = () =>
   screen.queryAllByRole("button", { name: /^Add a block (between|after) / });
 
+/** Opens the folded starter pages, as an author pressing the line does. */
+const openStarters = () =>
+  fireEvent.click(
+    screen.getByRole("button", { name: /^Or start from a ready-made page/ })
+  );
+
 const gapNames = () =>
   gapButtons().map(button => button.getAttribute("aria-label"));
 
@@ -214,10 +220,12 @@ describe("an empty page", () => {
     const add = screen.getByRole("button", { name: "Add a block" });
     fireEvent.click(add);
     expect(onStart).toHaveBeenCalledWith(add);
-    fireEvent.click(
-      screen.getByRole("button", { name: "Insert a saved section" })
-    );
+    const saved = screen.getByRole("button", { name: "Add a saved section" });
+    // Its words are the ones it is named by: Add, never Insert.
+    expect(saved.textContent).toBe("Add a saved section");
+    fireEvent.click(saved);
     expect(onSavedSection).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/Insert/)).toBeNull();
     expect(gapButtons()).toHaveLength(0);
     // None of the old card's words.
     expect(screen.queryByText("Start your page")).toBeNull();
@@ -251,28 +259,82 @@ describe("an empty page", () => {
   it("offers no saved section where the host offers none", async () => {
     mount({ formatVersion: 1, kind: "component", nodes: [] } as never);
     await act(async () => undefined);
-    expect(
-      screen.queryByRole("button", { name: "Insert a saved section" })
-    ).toBeNull();
+    expect(screen.queryByRole("button", { name: /saved section/ })).toBeNull();
   });
 
-  it("draws starter pages under their heading, and none with none", async () => {
+  it("folds starter pages behind one line with their count, and draws none with none", async () => {
     const onStarter = vi.fn();
     const { unmount } = mount(page([]), { starters: [] });
     await act(async () => undefined);
-    expect(screen.queryByText("or start from a page")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /ready-made page/ })
+    ).toBeNull();
     unmount();
     mount(page([]), {
+      onSavedSection: () => undefined,
       starters: [
         { id: "home", title: "Home" },
         { id: "landing", title: "Landing page" },
+        { id: "contact", title: "Contact", unavailable: "No form here." },
       ],
       onStarter,
     });
     await act(async () => undefined);
-    expect(screen.getByText("or start from a page")).toBeTruthy();
+    // Folded: the start area's three ways in, then one line with the count,
+    // and no tile drawn.
+    expect(screen.getByRole("button", { name: "Add a block" })).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Add a saved section" })
+    ).toBeTruthy();
+    expect(screen.getByText("or drag a block here")).toBeTruthy();
+    const line = screen.getByRole("button", {
+      name: "Or start from a ready-made page (3)",
+    });
+    expect(line.getAttribute("aria-expanded")).toBe("false");
+    expect(document.querySelector(".nx-page-start__tiles")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Landing page" })).toBeNull();
+    // The old heading is gone.
+    expect(screen.queryByText("or start from a page")).toBeNull();
+    // Pressed, the tiles open in place under it, and it folds them again.
+    fireEvent.click(line);
+    const hide = screen.getByRole("button", { name: "Hide ready-made pages" });
+    expect(hide).toBe(line);
+    expect(hide.getAttribute("aria-expanded")).toBe("true");
+    const tiles = document.getElementById(
+      hide.getAttribute("aria-controls") ?? ""
+    );
+    expect(tiles?.classList.contains("nx-page-start__tiles")).toBe(true);
+    expect(tiles?.querySelectorAll("li")).toHaveLength(3);
     fireEvent.click(screen.getByRole("button", { name: "Landing page" }));
     expect(onStarter).toHaveBeenCalledWith("landing");
+    fireEvent.click(hide);
+    expect(
+      screen
+        .getByRole("button", { name: "Or start from a ready-made page (3)" })
+        .getAttribute("aria-expanded")
+    ).toBe("false");
+    expect(screen.queryByRole("button", { name: "Landing page" })).toBeNull();
+  });
+
+  it("opens folded each time the start area is drawn", async () => {
+    const starters = [{ id: "home", title: "Home" }];
+    const first = mount(page([]), { starters });
+    await act(async () => undefined);
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Or start from a ready-made page (1)",
+      })
+    );
+    expect(screen.getByRole("button", { name: "Home" })).toBeTruthy();
+    first.unmount();
+    mount(page([]), { starters });
+    await act(async () => undefined);
+    expect(screen.queryByRole("button", { name: "Home" })).toBeNull();
+    expect(
+      screen.getByRole("button", {
+        name: "Or start from a ready-made page (1)",
+      })
+    ).toBeTruthy();
   });
 
   it("names a starter by its title alone, not the words drawn in its picture", async () => {
@@ -299,11 +361,15 @@ describe("an empty page", () => {
       onStarter,
     });
     await act(async () => undefined);
-    // The picture is still drawn on the tile; only the name leaves it out.
-    const tile = screen.getByRole("button", { name: "Coming soon" });
-    expect(tile.textContent).toContain("Leave this empty");
+    openStarters();
+    // The picture is still drawn on the tile, beside its button; only the
+    // name leaves it out.
+    const button = screen.getByRole("button", { name: "Coming soon" });
+    const tile = button.closest(".nx-page-start__tile");
+    expect(tile?.textContent).toContain("Leave this empty");
+    expect(button.textContent).toBe("Coming soon");
     expect(screen.getByRole("button", { name: "Contact" })).toBeTruthy();
-    fireEvent.click(tile);
+    fireEvent.click(button);
     expect(onStarter).toHaveBeenCalledWith("coming-soon");
   });
 
@@ -318,14 +384,17 @@ describe("an empty page", () => {
       onStarter,
     });
     await act(async () => undefined);
+    openStarters();
     // Named by its title alone, and still reachable by Tab: aria-disabled,
     // not disabled, so a keyboard user can reach it and hear why.
-    const tile = screen.getByRole("button", { name: "Contact" });
-    expect(tile.getAttribute("aria-disabled")).toBe("true");
-    expect(tile.hasAttribute("disabled")).toBe(false);
+    const button = screen.getByRole("button", { name: "Contact" });
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    expect(button.hasAttribute("disabled")).toBe(false);
+    const tile = button.closest(".nx-page-start__tile");
+    if (tile === null) throw new Error("the button is not in a tile");
     expect(tile.textContent).toContain("Not available on this site");
     expect(tile.textContent).toContain(reason);
-    const described = (tile.getAttribute("aria-describedby") ?? "")
+    const described = (button.getAttribute("aria-describedby") ?? "")
       .split(" ")
       .map(id => document.getElementById(id)?.textContent ?? "")
       .join(" ");
@@ -340,7 +409,7 @@ describe("an empty page", () => {
     expect(box?.textContent).not.toContain("Contact");
     expect(tile.lastElementChild?.textContent).toBe("Contact");
     // Pressing it, by pointer or by Enter (a button's click), starts nothing.
-    fireEvent.click(tile);
+    fireEvent.click(button);
     expect(onStarter).not.toHaveBeenCalled();
     // The starter it can use is untouched.
     const home = screen.getByRole("button", { name: "Home" });
@@ -374,6 +443,31 @@ describe("an empty page", () => {
     // The body is held open by the area and its room above and below, in
     // the page's own pixels (jsdom draws the area 0px tall).
     expect(root.style.getPropertyValue("--nx-canvas-start-room")).toBe("64px");
+  });
+
+  it("holds the body open by the area's new height when the starter pages open and fold", async () => {
+    // jsdom lays nothing out: the area is 100px tall folded, and 300px with
+    // its tiles drawn.
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(
+      function (this: HTMLElement) {
+        if (!this.classList.contains("nx-page-start")) return 0;
+        return this.querySelector(".nx-page-start__tiles") === null ? 100 : 300;
+      }
+    );
+    mount(page([]), { starters: [{ id: "home", title: "Home" }] });
+    await act(async () => undefined);
+    const root = document.querySelector<HTMLElement>(".nx-canvas");
+    if (root === null) throw new Error("no canvas");
+    // The area and its room above and below (32px each).
+    expect(root.style.getPropertyValue("--nx-canvas-start-room")).toBe("164px");
+    openStarters();
+    await act(async () => undefined);
+    expect(root.style.getPropertyValue("--nx-canvas-start-room")).toBe("364px");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Hide ready-made pages" })
+    );
+    await act(async () => undefined);
+    expect(root.style.getPropertyValue("--nx-canvas-start-room")).toBe("164px");
   });
 
   it("lets go of the body once the page has a block", async () => {

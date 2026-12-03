@@ -100,7 +100,9 @@ const PAGE: BlockDocument = {
           [BASE_BREAKPOINT]: {
             padding: { blockStart: "8px" },
             color: "#0000ff",
-            width: "12px",
+            // A length the Style tab draws a row for in Size: a width is
+            // drawn under Inside its parent instead.
+            maxWidth: "12px",
           },
         },
       },
@@ -297,7 +299,9 @@ describe("the Content tab's typed fields", () => {
   it("leaves a Style field's composing Enter to the input method too", () => {
     mount();
     openStyle();
-    const field = row("width").getByLabelText("Width") as HTMLInputElement;
+    const field = row("maxWidth").getByLabelText(
+      "Max width"
+    ) as HTMLInputElement;
     act(() => field.focus());
     fireEvent.change(field, { target: { value: "" } });
     typeInto(field, "2");
@@ -305,7 +309,7 @@ describe("the Content tab's typed fields", () => {
       true
     );
     typeInto(field, "0", "2");
-    expect(styleOf("width")).toBe("20px");
+    expect(styleOf("maxWidth")).toBe("20px");
     expect(editor().undoDepth).toBe(1);
   });
 
@@ -459,40 +463,44 @@ describe("the Style tab's typed fields", () => {
   it("keeps a unit picked straight after typing in the same undo step", () => {
     mount();
     openStyle();
-    const field = row("width").getByLabelText("Width") as HTMLInputElement;
-    const unit = row("width").getByLabelText("Unit for Width");
+    const field = row("maxWidth").getByLabelText(
+      "Max width"
+    ) as HTMLInputElement;
+    const unit = row("maxWidth").getByLabelText("Unit for Max width");
     fireEvent.change(field, { target: { value: "" } });
     typeInto(field, "20");
-    expect(styleOf("width")).toBe("20px");
+    expect(styleOf("maxWidth")).toBe("20px");
     // Focus moves from the field to its unit menu, and rem is picked.
     fireEvent.blur(field, { relatedTarget: unit });
     fireEvent.click(unit);
     fireEvent.click(screen.getByRole("option", { name: "rem" }));
-    expect(styleOf("width")).toBe("20rem");
+    expect(styleOf("maxWidth")).toBe("20rem");
     expect(editor().undoDepth).toBe(1);
     act(() => {
       void editor().undo();
     });
-    expect(styleOf("width")).toBe("12px");
+    expect(styleOf("maxWidth")).toBe("12px");
   });
 
   it("shows the stored unit beside the number again once Escape puts it back", () => {
     mount();
     openStyle();
-    const field = row("width").getByLabelText("Width") as HTMLInputElement;
+    const field = row("maxWidth").getByLabelText(
+      "Max width"
+    ) as HTMLInputElement;
     act(() => field.focus());
     fireEvent.change(field, { target: { value: "" } });
     typeInto(field, "20");
-    expect(styleOf("width")).toBe("20px");
+    expect(styleOf("maxWidth")).toBe("20px");
     act(() => {
       escapeFieldEdit(field);
     });
-    expect(styleOf("width")).toBe("12px");
+    expect(styleOf("maxWidth")).toBe("12px");
     // "12" beside a "px" suffix, as before the edit, not "12px" alone.
     expect(field.value).toBe("12");
-    expect(row("width").getByLabelText("Unit for Width").textContent).toBe(
-      "px"
-    );
+    expect(
+      row("maxWidth").getByLabelText("Unit for Max width").textContent
+    ).toBe("px");
     expect(document.activeElement).toBe(field);
   });
 
@@ -676,8 +684,8 @@ describe("the Style tab's drags", () => {
     mount();
     openStyle();
     row("color");
-    fireEvent.click(screen.getByRole("button", { name: /^Colour for / }));
-    const custom = screen.queryByRole("button", { name: "Custom colour" });
+    fireEvent.click(screen.getByRole("button", { name: /^Color for / }));
+    const custom = screen.queryByRole("button", { name: "Custom color…" });
     if (custom?.getAttribute("aria-expanded") === "false") {
       fireEvent.click(custom);
     }
@@ -706,8 +714,8 @@ describe("the Style tab's drags", () => {
     mount();
     openStyle();
     row("color");
-    fireEvent.click(screen.getByRole("button", { name: /^Colour for / }));
-    const custom = screen.queryByRole("button", { name: "Custom colour" });
+    fireEvent.click(screen.getByRole("button", { name: /^Color for / }));
+    const custom = screen.queryByRole("button", { name: "Custom color…" });
     if (custom?.getAttribute("aria-expanded") === "false") {
       fireEvent.click(custom);
     }

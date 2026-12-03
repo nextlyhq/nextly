@@ -91,14 +91,16 @@ test.describe("where the builder shows a Single's values", () => {
     await gotoAdmin(page, `/collections/pages/${id}/builder?field=content`);
     await expect(await block(page, HEADING)).toBeVisible({ timeout: 60_000 });
     await clickBlock(page, HEADING);
-    await page.getByRole("button", { name: "Bind Text to a field" }).click();
+    await page.getByRole("button", { name: "Connect Text to a field" }).click();
     const picker = page.getByRole("listbox", { name: "Fields for Text" });
     await picker
       .getByRole("group", { name: /Homepage/ })
       .getByRole("option", { name: new RegExp(`^Title Welcome ${mark}`) })
       .click();
     await expect(
-      page.getByRole("button", { name: /^Text: bound to Title of Homepage/ })
+      page.getByRole("button", {
+        name: /^Text: connected to Title of Homepage/,
+      })
     ).toBeVisible();
     await pressSave(page);
     await expect(page.getByText(/^Saved/).first()).toBeVisible({

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 /**
- * "Make this a setting of the component" from a placement's inspector: the
+ * "Make this a property of the component" from a placement's inspector: the
  * component's text props that are not settings yet, each with a field
  * picker; a pick asks the host to add the setting and binds the placement's
  * new setting to the field in one edit, and a refusal is said and changes
@@ -38,6 +38,7 @@ import type {
 } from "./content/content-controls";
 import type { EditorState } from "../editor-state";
 import { InspectorPanel } from "./inspector-panel";
+import { reachLine } from "./make-component-setting-section";
 
 beforeAll(() => {
   const element = window.Element.prototype as unknown as Record<
@@ -200,7 +201,7 @@ function mount(
 async function pickTitleForKicker(): Promise<void> {
   fireEvent.click(
     screen.getByRole("button", {
-      name: "Make Kicker · Text a setting, bound to a field",
+      name: "Let each page change Kicker · Text",
     })
   );
   const list = await screen.findByRole("listbox", {
@@ -216,16 +217,16 @@ describe("making a component's prop a setting, from a placement", () => {
   it("lists the component's text props that are not settings yet", () => {
     mount({}, { makeComponentSetting: vi.fn() });
     const section = screen.getByRole("region", {
-      name: "Make this a setting of the component",
+      name: "Make this a property of the component",
     });
     // The Heading's text is the Title setting already, so the Kicker's alone.
     expect(
       within(section)
         .getAllByRole("button")
         .map(button => button.getAttribute("aria-label"))
-    ).toEqual(["Make Kicker · Text a setting, bound to a field"]);
+    ).toEqual(["Let each page change Kicker · Text"]);
     // Said once: the change reaches every page placing the component.
-    expect(section.textContent).toContain("Card is used on 3 pages");
+    expect(section.textContent).toContain("Used on 3 pages.");
   });
 
   it("adds the setting named after the field and binds the placement's new setting, in one edit", async () => {
@@ -293,7 +294,7 @@ describe("making a component's prop a setting, from a placement", () => {
     mount();
     expect(
       screen.queryByRole("region", {
-        name: "Make this a setting of the component",
+        name: "Make this a property of the component",
       })
     ).toBeNull();
   });
@@ -302,8 +303,31 @@ describe("making a component's prop a setting, from a placement", () => {
     mount({ locked: true }, { makeComponentSetting: vi.fn() });
     expect(
       screen.queryByRole("region", {
-        name: "Make this a setting of the component",
+        name: "Make this a property of the component",
       })
     ).toBeNull();
+  });
+});
+
+describe("what a change to the component reaches", () => {
+  it("says it is not counted yet while the count is unknown, as for a new component", () => {
+    expect(reachLine(undefined)).toMatch(/^Not counted yet\./);
+    // No claim that it is on other pages: nobody counted.
+    expect(reachLine(undefined)).not.toMatch(/other pages/);
+  });
+
+  it("says it is only on this page when no saved page uses it yet", () => {
+    expect(reachLine(0)).toMatch(/^Only on this page\./);
+  });
+
+  it("says one saved page as a count, since it may be another page", () => {
+    // The library counts saved pages; an unsaved page placing the component
+    // is not among them, so one counted page is no proof it is this one.
+    expect(reachLine(1)).toMatch(/^Used on 1 page\./);
+    expect(reachLine(1)).not.toMatch(/this page/);
+  });
+
+  it("says how many pages use it when more than one do", () => {
+    expect(reachLine(3)).toMatch(/^Used on 3 pages\./);
   });
 });

@@ -50,6 +50,7 @@ import {
   readSiteStyleRecord,
   tokensKeptAfterRefusal,
 } from "../../site-style-record";
+import { STARTER_DESIGN_VALUES } from "../../site-style-starter";
 import { sameStoredValue } from "../../stored-json";
 import { conflictWords } from "../conflict-words";
 import { PLUGIN_SOURCE } from "../plugin-source";
@@ -68,7 +69,7 @@ import {
 } from "../variables-client";
 
 import { useDesignBrowse, useDesignHeaderSlot } from "./design-panel";
-import { usedOnPage } from "./used-on-page";
+import { usedOnPage, type PageDocument } from "./used-on-page";
 
 /**
  * The tokens studio, and the state that belongs to it rather than to the editor.
@@ -115,7 +116,10 @@ export function TokensStudio({
    * it. Absent while they are being read.
    */
   classes?: readonly NamedClass[];
-  /** What an import's text styles are stored through and matched with. */
+  /**
+   * What an import's text styles are stored through and matched with, and
+   * the page its offer to remove the starter values reads.
+   */
   importing?: {
     /**
      * The editor's one class writer, which they are stored through, as one
@@ -124,6 +128,11 @@ export function TokensStudio({
     onEditClasses?: EditClasses;
     /** The site's breakpoints once read. Absent while being read. */
     breakpoints?: BreakpointSet;
+    /**
+     * The page open in the editor, as it is now, so the offer sees a use
+     * not yet saved. Absent: none.
+     */
+    openPage?: OpenPage;
   };
   /** Where a shared style or a block look using a variable opens. */
   opens?: StyleOpeners;
@@ -185,7 +194,13 @@ export function TokensStudio({
     storeTokensNow: commitNow,
     currentTokens,
     readOnly: !mayChange,
-    ...useTransferInputs({ classes, ...importing, mode }),
+    // An import bringing its own spacing offers to remove the starter's,
+    // while nothing uses them: counted, or on the page open now.
+    starter: starterForImport(usage.props.usage, importing.openPage, {
+      currentTokens,
+      classes,
+    }),
+    ...useTransferInputs({ classes, ...withoutPage(importing), mode }),
   });
   // Memoised, so a set whose prefix was replaced is the same object until
   // the edits or the read change, as `edits ?? editable` was.
@@ -211,6 +226,8 @@ export function TokensStudio({
     header,
     ...usage.props,
     ...cleanUpOffered(mayChange, uses, held.release, cleanUp),
+    // A new site's starter spacing and radius, for a site that has none.
+    starter: STARTER_DESIGN_VALUES,
   };
 
   return (
@@ -620,7 +637,7 @@ function useCleanUp(
 /** The answer of a clean-up the history never ran. */
 const NOT_ASKED: CleanUpResult = {
   kind: "refused",
-  reason: "The colours could not be removed. Try again.",
+  reason: "The colors could not be removed. Try again.",
 };
 
 /**
@@ -849,48 +866,98 @@ export function VariablesTab({
   );
 }
 
+/** An import's inputs other than the open page. */
+function withoutPage<T extends { readonly openPage?: OpenPage }>({
+  openPage: _page,
+  ...rest
+}: T): Omit<T, "openPage"> {
+  return rest;
+}
+
+/**
+ * The starter values an import offers to remove, with how widely each is
+ * used: counted by the routes, and on the page open now, where one is.
+ */
+function starterForImport(
+  usage: TokensPanelProps["usage"],
+  openPage: OpenPage | undefined,
+  site: {
+    /** The variables as they are at the moment the import reads them. */
+    readonly currentTokens: () => SiteTokenSet | undefined;
+    readonly classes: readonly NamedClass[] | undefined;
+  }
+) {
+  return {
+    values: STARTER_DESIGN_VALUES,
+    usage,
+    ...(openPage === undefined
+      ? {}
+      : {
+          onPage: () =>
+            usedOnPage(
+              pagePartsOf(openPage),
+              openPage.limits,
+              site.currentTokens(),
+              site.classes
+            ),
+        }),
+  };
+}
+
 /** No components, for a region that reaches none. */
 const NO_COMPONENTS: ComponentLookup = new Map();
 
-/**
- * The Colours tab, with what the open page and the components it places use,
- * read from the editor's document so it follows an edit before any save.
- */
-export function ColoursTab({
-  document,
-  components,
-  regions,
-  limits,
-}: {
-  document: BlockDocument;
-  components: ComponentLookup;
+/** The page open in the editor, as it is now, unsaved edits included. */
+export interface OpenPage {
+  readonly document: BlockDocument;
+  readonly components: ComponentLookup;
   /** The header and footer drawn around the page, each with its components. */
-  regions: readonly {
+  readonly regions: readonly {
     readonly document: BlockDocument;
     readonly definitions?: ComponentLookup;
   }[];
-  limits: DocumentLimits;
+  readonly limits: DocumentLimits;
+}
+
+/** Each document the open page draws, with the components it reaches. */
+function pagePartsOf(page: OpenPage): PageDocument[] {
+  return [
+    { document: page.document, components: page.components },
+    ...page.regions.map(region => ({
+      document: region.document,
+      components: region.definitions ?? NO_COMPONENTS,
+    })),
+  ];
+}
+
+/**
+ * A Variables tab with what the open page and the components it places use,
+ * read from the editor's document so it follows an edit before any save:
+ * the Colours tab's "Used on this page", and the Spacing tab's built-in
+ * values listed only while used.
+ */
+export function PageVariablesTab({
+  tab,
+  page,
+}: {
+  tab: "colours" | "spacing";
+  page: OpenPage;
 }): React.JSX.Element | null {
   const studio = useContext(VariablesStudio);
   const tokens = studio?.tokens;
   const classes = studio?.classes;
+  const { document, components, regions, limits } = page;
   const used = useMemo(
     () =>
       usedOnPage(
-        [
-          { document, components },
-          ...regions.map(region => ({
-            document: region.document,
-            components: region.definitions ?? NO_COMPONENTS,
-          })),
-        ],
+        pagePartsOf({ document, components, regions, limits }),
         limits,
         tokens,
         classes
       ),
     [document, components, regions, limits, tokens, classes]
   );
-  return <VariablesTab tab="colours" usedOnPage={used} />;
+  return <VariablesTab tab={tab} usedOnPage={used} />;
 }
 
 /**

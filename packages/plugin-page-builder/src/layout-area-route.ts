@@ -462,7 +462,9 @@ export function layoutAreaRoutes(
           directLayoutAreaWrites(ctx, store)
         );
         return respondMutation<WrittenArea>(
-          `${written.component.title} is now the ${AREA_WORDS[area]} of every page that uses the ${written.set.title} header & footer.`,
+          // The header & footer is not named: a stored name such as the
+          // seed's would stand where the site default is meant.
+          `${written.component.title} is now the ${AREA_WORDS[area]} of every page that uses this header & footer.`,
           written
         );
       },

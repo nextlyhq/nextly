@@ -92,6 +92,12 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
 }));
 
 // The one header & footer picker, tested where it lives.
+/** Whether the page on screen is the site's homepage. */
+const homepage = vi.hoisted(() => ({ is: false }));
+vi.mock("../home-page-client", () => ({
+  useIsHomePage: (page: unknown) => page !== undefined && homepage.is,
+}));
+
 vi.mock("../page-layout", () => ({
   PageLayoutPicker: ({ disabled }: { disabled?: boolean }) => (
     <p>
@@ -141,6 +147,7 @@ beforeEach(() => {
   live.savedPath = "/pricing";
   live.sets = [];
   live.identity = "collection";
+  homepage.is = false;
 });
 
 afterEach(cleanup);
@@ -192,6 +199,26 @@ describe("a page's settings in the right panel", () => {
     expect(
       within(view).getByRole("button", { name: "All page settings…" })
     ).toBeTruthy();
+  });
+
+  it("shows the homepage's address as /, badged and read-only, and its search result at /, with its own address edited below", () => {
+    homepage.is = true;
+    live.savedPath = "/home";
+    mount("page", {}, { title: "Home", slug: "home" });
+    const view = panel("Page settings");
+    const root = within(view).getByRole("group", { name: "Address" });
+    expect(root.textContent).toContain("/");
+    expect(root.textContent).toContain("Homepage");
+    expect(root.querySelector("input")).toBeNull();
+    expect(
+      within(root).getByText("This is your homepage. /home redirects here.")
+    ).toBeTruthy();
+    expect(
+      within(view).getByRole("textbox", { name: "Own address" })
+    ).toHaveProperty("value", "home");
+    const result = within(view).getByRole("region", { name: "Search result" });
+    expect(within(result).getByText("/")).toBeTruthy();
+    expect(within(result).queryByText("/home")).toBeNull();
   });
 
   it("writes the title through the document's own field, as typing in Settings does", () => {

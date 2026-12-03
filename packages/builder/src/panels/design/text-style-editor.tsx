@@ -1,22 +1,31 @@
 "use client";
 
 /**
- * A text style's parts, in the popup its row in Type → "Text styles" opens:
- * its font (the Body font, the Headings font or a family the site loads),
- * its size for each device (a type size, a typed size or a fluid one), its
- * line height, weight, letter spacing (with its unit, `em` unless another is
- * typed) and case. Every part but the font and the case can follow a
- * variable, picked from the variables that fit it, or hold a plain value.
+ * A text style's parts, in the popup its row in Text → "Text styles" opens,
+ * top to bottom: its Name; a live sample of the style at Desktop, Tablet
+ * and Mobile; its Font (Design's font picker); its Size, one device at a
+ * time through a Desktop / Tablet / Mobile switch (a type size, a typed
+ * size or a fluid one); its Line height and Letter spacing (`em` unless
+ * another unit is typed); its Weight (the font's own weights first); and
+ * its Case as four buttons. A text style holds no color. Every part but
+ * the font and the case can follow a variable, picked from the variables
+ * that fit it, or hold a plain value.
+ *
+ * A device with no size of its own says what it draws: "Same as Desktop
+ * (13)", or the nearest wider device's size where that one has its own, as
+ * the page's rules cascade. Typing gives it its own; clearing the field
+ * gives it up, and it follows again.
  *
  * Each change is one address-level change to the style's styles, handed to
  * the host, which stores it and keeps it as one step of undo; the fields
- * show it at once, before the store reads back.
+ * and the sample show it at once, before the store reads back.
  *
  * @module text-style-editor
  */
 import {
   isTokenRef,
   tokenRef,
+  DEFAULT_FLUID_RANGE,
   fluidValue,
   type FluidRangeWidths,
   type FluidSizes,
@@ -24,32 +33,42 @@ import {
   type SiteTokenSet,
   type StyleLeaf,
   type StyleValue,
+  type TokenMode,
 } from "@nextlyhq/blocks-engine";
 import {
+  Input,
   Select,
   SelectContent,
   SelectItem,
+  SelectSeparator,
   SelectTrigger,
   SelectValue,
 } from "@nextlyhq/ui";
 import * as React from "react";
 
+import { CanvasTokenModeProvider } from "../../canvas/prefers-dark";
+import {
+  sameAsDevice,
+  TEXT_STYLE_EDITOR_WORDS as WORDS,
+  TEXT_STYLE_FROM_BLOCK_WORDS,
+} from "../../editor-words";
+import { SegmentChoices } from "../../inspector/segment-choices";
 import { propertyVariableLeaf } from "../../inspector/style-inspector/style-value-fields";
+import type { SampleRender } from "../../specimen/sample-document";
+import { TextStyleSample } from "../../specimen/text-style-sample";
 import {
   sharedStyleChange,
   type SharedStyleChange,
 } from "../../styles/shared-style-target";
-import {
-  fontWeightOptions,
-  lineHeightFromText,
-} from "../../styles/style-folded";
+import { lineHeightFromText } from "../../styles/style-folded";
 
-import { FluidButton } from "./fluid-popover";
-import { FontChoicesContext } from "./font-family-field";
-import { roleFamilies } from "./site-font-roles-model";
+import { FontWeightItems } from "./font-choice-menu";
+import { FontChoicesContext, FontFamilyField } from "./font-family-field";
+import { NAMED_WEIGHTS, weightName, weightsDrawn } from "./font-library";
+import { firstFamily } from "./site-font-roles-model";
+import { pairWords, valueText } from "./site-text-rows";
 import {
-  fontChoiceOf,
-  fontValueOf,
+  followedSize,
   LETTER_SPACING_UNITS,
   letterSpacingParts,
   letterSpacingValue,
@@ -58,23 +77,57 @@ import {
   TEXT_STYLE_BASE,
   TEXT_STYLE_CASES,
   type TextStyleDevice,
+  type TextStyleTier,
 } from "./text-style-parts";
 import { fluidRangeOf, setFluidRange } from "./tokens-studio";
 import { VariableChip, VariableChoice } from "./variable-choice";
 import {
   CommitInput,
   LineHeightInput,
-  SizeInput,
+  SizeModes,
+  useDraft,
 } from "./variable-value-controls";
+
+/** What a text style's sample is drawn from: the canvas's own inputs. */
+export interface TextStyleSampleSource {
+  /** The canvas's render inputs, which the sample compiles from. */
+  readonly inputs: SampleRender;
+  /** The canvas root, whose frame each device's sample is drawn like. */
+  readonly canvasRoot?: HTMLElement | null | undefined;
+}
+
+/** A block on the open page wearing the text style, by its Layers name. */
+export interface TextStyleWearer {
+  readonly id: string;
+  readonly name: string;
+}
 
 /** What the editor is handed. */
 export interface TextStyleEditorProps {
+  /** The style's id in the site's library, which its sample wears. */
+  readonly id: string;
   /** The style's name, for the fields' names. */
   readonly name: string;
   /** Its styles as the edits on their way leave them. */
   readonly styles: NodeStyles;
   readonly tokens: SiteTokenSet | undefined;
+  /** The mode the panel reads a variable's value in. */
+  readonly mode?: TokenMode | undefined;
   readonly devices: readonly TextStyleDevice[];
+  /**
+   * Every width tier the site's sheet writes, in cascade order, which says
+   * what a device with no size of its own draws. Absent, the devices'.
+   */
+  readonly tiers?: readonly TextStyleTier[] | undefined;
+  /** Rename the style: the refusal in words, or nothing. Absent: shown only. */
+  readonly onRename?:
+    | ((name: string) => Promise<string | undefined>)
+    | undefined;
+  /**
+   * What the sample is drawn from. Absent, there is no canvas to draw it
+   * like, and no sample is drawn.
+   */
+  readonly sample?: TextStyleSampleSource | undefined;
   /** Why its parts can't be changed (a lock, a role), or `undefined`. */
   readonly heldBy: string | undefined;
   /** Store one change to its styles: the refusal in words, or nothing. */
@@ -94,6 +147,16 @@ export interface TextStyleEditorProps {
         sizes: FluidSizes,
         value: string
       ) => Promise<string | undefined>)
+    | undefined;
+  /**
+   * The blocks on the open page wearing it, listed on request, and the
+   * selection of one. Absent where no page is open: nothing is offered.
+   */
+  readonly wearers?:
+    | {
+        readonly blocks: readonly TextStyleWearer[];
+        readonly onSelect: (nodeId: string) => void;
+      }
     | undefined;
 }
 
@@ -135,67 +198,96 @@ export function TextStyleEditor(
   };
   const at = (property: string): StyleValue | undefined =>
     partAt(props.styles, TEXT_STYLE_BASE, property);
+  const tiers = props.tiers ?? tiersOf(props.devices);
+  const sizeWords = (value: StyleValue | undefined): string =>
+    pairWords(
+      valueText(value, props.tokens ?? { tokens: [] }, props.mode ?? "light"),
+      undefined
+    );
   return (
     <div
       className="nx-vars-editor__body nx-text-styles__editor"
       spellCheck={false}
     >
-      <p className="nx-vars-editor__label nx-site-text__title">{props.name}</p>
+      <NamePart
+        name={props.name}
+        readOnly={readOnly || props.onRename === undefined}
+        onRename={name =>
+          (props.onRename?.(name) ?? Promise.resolve(undefined)).then(answer =>
+            setRefusal(answer ?? null)
+          )
+        }
+      />
       {props.heldBy === undefined ? null : (
         <p className="nx-inspector__note">{props.heldBy}</p>
       )}
+      {props.sample === undefined ? null : (
+        <DeviceSamples
+          id={props.id}
+          name={props.name}
+          styles={props.styles}
+          devices={props.devices}
+          tiers={tiers}
+          source={props.sample}
+          sizeWords={sizeWords}
+        />
+      )}
       <FontPart
         value={at("fontFamily")}
+        tokens={props.tokens}
+        mode={props.mode ?? "light"}
         readOnly={readOnly}
         onValue={value => set(TEXT_STYLE_BASE, "fontFamily", value)}
       />
-      <fieldset className="nx-text-styles__sizes">
-        <legend className="nx-vars-editor__label">Size</legend>
-        {props.devices.map(device => (
-          <SizePart
-            key={device.id}
-            device={device}
-            value={partAt(props.styles, device.id, "fontSize")}
-            tokens={props.tokens}
-            readOnly={readOnly}
-            onValue={value => set(device.id, "fontSize", value)}
-            onClear={() => set(device.id, "fontSize", null)}
-            onTokens={props.onTokens}
-            made={props.fluidSizes?.[device.id]}
-            onFluid={
-              props.onFluid === undefined || readOnly
-                ? undefined
-                : (sizes, value) =>
-                    void props
-                      .onFluid?.(device.id, sizes, value)
-                      .then(answer => setRefusal(answer ?? null))
-            }
-          />
-        ))}
-      </fieldset>
-      <VariablePart
-        label="Line height"
-        leaf={LEAVES.lineHeight}
-        value={at("lineHeight")}
-        tokens={props.tokens}
+      <SizeParts
+        props={props}
+        tiers={tiers}
         readOnly={readOnly}
-        onValue={value => set(TEXT_STYLE_BASE, "lineHeight", value)}
-        onClear={() => set(TEXT_STYLE_BASE, "lineHeight", null)}
-      >
-        <LineHeightInput
-          label="Line height"
-          value={plain(at("lineHeight"))}
+        set={set}
+        sizeWords={sizeWords}
+        onRefused={setRefusal}
+      />
+      <div className="nx-text-styles__pair">
+        <VariablePart
+          label={WORDS.lineHeight}
+          leaf={LEAVES.lineHeight}
+          value={at("lineHeight")}
+          tokens={props.tokens}
           readOnly={readOnly}
-          onCommit={text => {
-            const typed = lineHeightFromText(text);
-            if (typeof typed === "string" || typeof typed === "number") {
-              set(TEXT_STYLE_BASE, "lineHeight", typed);
-            }
-          }}
-        />
-      </VariablePart>
+          onValue={value => set(TEXT_STYLE_BASE, "lineHeight", value)}
+          onClear={() => set(TEXT_STYLE_BASE, "lineHeight", null)}
+        >
+          <LineHeightInput
+            label={WORDS.lineHeight}
+            value={plain(at("lineHeight"))}
+            readOnly={readOnly}
+            onCommit={text => {
+              const typed = lineHeightFromText(text);
+              if (typeof typed === "string" || typeof typed === "number") {
+                set(TEXT_STYLE_BASE, "lineHeight", typed);
+              }
+            }}
+          />
+        </VariablePart>
+        <VariablePart
+          label={WORDS.letterSpacing}
+          leaf={LEAVES.letterSpacing}
+          value={at("letterSpacing")}
+          tokens={props.tokens}
+          readOnly={readOnly}
+          onValue={value => set(TEXT_STYLE_BASE, "letterSpacing", value)}
+          onClear={() => set(TEXT_STYLE_BASE, "letterSpacing", null)}
+        >
+          <SpacingPart
+            value={at("letterSpacing")}
+            readOnly={readOnly}
+            onValue={value => set(TEXT_STYLE_BASE, "letterSpacing", value)}
+            onRefused={setRefusal}
+          />
+        </VariablePart>
+      </div>
       <VariablePart
-        label="Weight"
+        label={WORDS.weight}
         leaf={LEAVES.fontWeight}
         value={at("fontWeight")}
         tokens={props.tokens}
@@ -205,24 +297,11 @@ export function TextStyleEditor(
       >
         <WeightPart
           value={at("fontWeight")}
+          font={at("fontFamily")}
+          tokens={props.tokens}
+          mode={props.mode ?? "light"}
           readOnly={readOnly}
           onValue={value => set(TEXT_STYLE_BASE, "fontWeight", value)}
-        />
-      </VariablePart>
-      <VariablePart
-        label="Letter spacing"
-        leaf={LEAVES.letterSpacing}
-        value={at("letterSpacing")}
-        tokens={props.tokens}
-        readOnly={readOnly}
-        onValue={value => set(TEXT_STYLE_BASE, "letterSpacing", value)}
-        onClear={() => set(TEXT_STYLE_BASE, "letterSpacing", null)}
-      >
-        <SpacingPart
-          value={at("letterSpacing")}
-          readOnly={readOnly}
-          onValue={value => set(TEXT_STYLE_BASE, "letterSpacing", value)}
-          onRefused={setRefusal}
         />
       </VariablePart>
       <CasePart
@@ -230,11 +309,262 @@ export function TextStyleEditor(
         readOnly={readOnly}
         onValue={value => set(TEXT_STYLE_BASE, "textTransform", value)}
       />
+      {props.wearers === undefined ? null : (
+        <WearersPart name={props.name} {...props.wearers} />
+      )}
       {refusal === null ? null : (
         <p className="nx-vars-editor__issue" role="alert">
           {refusal}
         </p>
       )}
+    </div>
+  );
+}
+
+/**
+ * "Show blocks that use it": the blocks on the open page wearing the style,
+ * by name, each selecting its block; a line saying none do where none do.
+ */
+function WearersPart({
+  name,
+  blocks,
+  onSelect,
+}: {
+  name: string;
+  blocks: readonly TextStyleWearer[];
+  onSelect: (nodeId: string) => void;
+}): React.JSX.Element {
+  const [shown, setShown] = React.useState(false);
+  const listId = React.useId();
+  return (
+    <div className="nx-vars-editor__field nx-text-styles__wearers">
+      <button
+        type="button"
+        className="nx-text-styles__wearers-toggle"
+        aria-expanded={shown}
+        {...(shown ? { "aria-controls": listId } : {})}
+        onClick={() => setShown(open => !open)}
+      >
+        {TEXT_STYLE_FROM_BLOCK_WORDS.showBlocks}
+      </button>
+      {!shown ? null : blocks.length === 0 ? (
+        <p className="nx-inspector__note" id={listId}>
+          {TEXT_STYLE_FROM_BLOCK_WORDS.noBlocks}
+        </p>
+      ) : (
+        <ul
+          className="nx-text-styles__wearers-list"
+          id={listId}
+          aria-label={TEXT_STYLE_FROM_BLOCK_WORDS.listOf(name)}
+        >
+          {blocks.map(block => (
+            <li key={block.id}>
+              <button
+                type="button"
+                className="nx-text-styles__wearer"
+                onClick={() => onSelect(block.id)}
+              >
+                {block.name}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** The devices as the tiers they stand for, where no tiers are handed in. */
+function tiersOf(devices: readonly TextStyleDevice[]): TextStyleTier[] {
+  return devices.map(device => ({
+    id: device.id,
+    label: device.label,
+    maxWidth: device.id === TEXT_STYLE_BASE ? undefined : device.preview,
+  }));
+}
+
+/** The style's name, renamed when the field is left or Enter is pressed. */
+function NamePart({
+  name,
+  readOnly,
+  onRename,
+}: {
+  name: string;
+  readOnly: boolean;
+  /** Rename it; settled once the store has answered. */
+  onRename: (name: string) => Promise<void>;
+}): React.JSX.Element {
+  const id = React.useId();
+  const [draft, setDraft] = useDraft(name);
+  // The name on its way, so Enter and then leaving the field rename once;
+  // let go once the store answers, so a refused name can be tried again
+  // and an undone one typed again.
+  const sent = React.useRef<string | null>(null);
+  const commit = (typed: string): void => {
+    const next = typed.trim();
+    if (readOnly || next === "" || next === name) {
+      setDraft(name);
+      return;
+    }
+    if (next === sent.current) return;
+    sent.current = next;
+    void onRename(next).finally(() => {
+      if (sent.current === next) sent.current = null;
+    });
+  };
+  return (
+    <div className="nx-vars-editor__field">
+      <label className="nx-vars-editor__label" htmlFor={id}>
+        {WORDS.name}
+      </label>
+      <Input
+        id={id}
+        autoComplete="off"
+        value={draft}
+        readOnly={readOnly}
+        onChange={event => setDraft(event.currentTarget.value)}
+        onBlur={event => commit(event.currentTarget.value)}
+        onKeyDown={event => {
+          if (event.key === "Enter") commit(event.currentTarget.value);
+        }}
+      />
+    </div>
+  );
+}
+
+/**
+ * The live sample: the style at each device's width, Desktop, Tablet and
+ * Mobile, each line named with the device and the size it draws there,
+ * drawn from the styles being edited, so it follows each change at once.
+ */
+function DeviceSamples({
+  id,
+  name,
+  styles,
+  devices,
+  tiers,
+  source,
+  sizeWords,
+}: {
+  id: string;
+  name: string;
+  styles: NodeStyles;
+  devices: readonly TextStyleDevice[];
+  tiers: readonly TextStyleTier[];
+  source: TextStyleSampleSource;
+  sizeWords: (value: StyleValue | undefined) => string;
+}): React.JSX.Element {
+  return (
+    <section
+      className="nx-text-styles__sample"
+      aria-label={`Sample of ${name} on each device`}
+      data-text-style-sample=""
+    >
+      <span className="nx-vars-editor__label" aria-hidden="true">
+        {WORDS.sample}
+      </span>
+      {devices.map(device => {
+        const followed = followedSize(styles, tiers, device.id);
+        const size = sizeWords(
+          followed?.value ?? partAt(styles, device.id, "fontSize")
+        );
+        const caption = [
+          device.label,
+          size,
+          followed === undefined ? "" : `same as ${followed.from.label}`,
+        ]
+          .filter(part => part !== "")
+          .join(" · ");
+        return (
+          <div
+            key={device.id}
+            className="nx-text-styles__sample-line"
+            data-sample-device={device.id}
+          >
+            <span className="nx-text-styles__sample-caption">{caption}</span>
+            <TextStyleSample
+              name={`${name} on ${device.label}`}
+              id={id}
+              styles={styles}
+              width={device.preview}
+              inputs={source.inputs}
+              canvasRoot={source.canvasRoot}
+            />
+          </div>
+        );
+      })}
+    </section>
+  );
+}
+
+/**
+ * Size, one device at a time: the Desktop / Tablet / Mobile switch, then the
+ * chosen device's size. A device with no size of its own says what it
+ * draws in its empty field; clearing a device's own size gives it up.
+ */
+function SizeParts({
+  props,
+  tiers,
+  readOnly,
+  set,
+  sizeWords,
+  onRefused,
+}: {
+  props: TextStyleEditorProps;
+  tiers: readonly TextStyleTier[];
+  readOnly: boolean;
+  set: (breakpoint: string, property: string, value: StyleValue | null) => void;
+  sizeWords: (value: StyleValue | undefined) => string;
+  onRefused: (words: string | null) => void;
+}): React.JSX.Element | null {
+  const labelId = React.useId();
+  const first = props.devices[0];
+  const [chosen, choose] = React.useState(first?.id ?? TEXT_STYLE_BASE);
+  const device =
+    props.devices.find(each => each.id === chosen) ?? props.devices[0];
+  if (device === undefined) return null;
+  const followed = followedSize(props.styles, tiers, device.id);
+  return (
+    <div className="nx-vars-editor__field nx-text-styles__sizes">
+      <div className="nx-text-styles__sizes-head">
+        <span className="nx-vars-editor__label" id={labelId}>
+          {WORDS.size}
+        </span>
+        {/* The switch moves read-only too, so each device's size is read. */}
+        <SegmentChoices
+          options={props.devices.map(each => each.id)}
+          on={device.id}
+          labels={Object.fromEntries(
+            props.devices.map(each => [each.id, each.label])
+          )}
+          labelId={labelId}
+          onChoose={choose}
+        />
+      </div>
+      <SizePart
+        key={device.id}
+        device={device}
+        value={partAt(props.styles, device.id, "fontSize")}
+        placeholder={
+          followed === undefined
+            ? undefined
+            : sameAsDevice(followed.from.label, sizeWords(followed.value))
+        }
+        tokens={props.tokens}
+        readOnly={readOnly}
+        onValue={value => set(device.id, "fontSize", value)}
+        onClear={() => set(device.id, "fontSize", null)}
+        onTokens={props.onTokens}
+        made={props.fluidSizes?.[device.id]}
+        onFluid={
+          props.onFluid === undefined || readOnly
+            ? undefined
+            : (sizes, value) =>
+                void props
+                  .onFluid?.(device.id, sizes, value)
+                  .then(answer => onRefused(answer ?? null))
+        }
+      />
     </div>
   );
 }
@@ -246,6 +576,7 @@ export function TextStyleEditor(
  */
 function VariablePart({
   label,
+  labelHidden = false,
   leaf,
   value,
   tokens,
@@ -255,6 +586,8 @@ function VariablePart({
   children,
 }: {
   label: string;
+  /** Said to assistive technology but not drawn, under a heading that says it. */
+  labelHidden?: boolean;
   leaf: StyleLeaf | undefined;
   value: StyleValue | undefined;
   tokens: SiteTokenSet | undefined;
@@ -275,7 +608,10 @@ function VariablePart({
   const times = isTokenRef(value) ? value.times : undefined;
   return (
     <div className="nx-vars-editor__field nx-text-styles__part">
-      <span className="nx-vars-editor__label" id={labelId}>
+      <span
+        className={labelHidden ? "nx-sr-only" : "nx-vars-editor__label"}
+        id={labelId}
+      >
         {label}
       </span>
       <div className="nx-text-styles__value">
@@ -330,50 +666,75 @@ function ResetPart({
   );
 }
 
-/** The font: the Body font, the Headings font, or a family the site loads. */
+/**
+ * The font, from Design's font picker: the site's own fonts named with the
+ * font each is ("Body font (Inter)"), the families it loads, then the
+ * system's, each drawn in itself, and "Manage fonts…" last.
+ */
 function FontPart({
   value,
+  tokens,
+  mode,
   readOnly,
   onValue,
 }: {
   value: StyleValue | undefined;
+  tokens: SiteTokenSet | undefined;
+  /** The mode the panel previews in, which a font variable is read in. */
+  mode: TokenMode;
   readOnly: boolean;
   onValue: (value: StyleValue) => void;
 }): React.JSX.Element {
   const fonts = React.useContext(FontChoicesContext);
   const id = React.useId();
-  const current = fontChoiceOf(value);
-  const families = roleFamilies(fonts?.faces ?? [], fonts?.fromCode ?? []);
-  const options: (readonly [string, string])[] = [
-    ["body", "Body font"],
-    ["heading", "Headings font"],
-    ...families.map(family => [family.stack, family.family] as const),
-  ];
-  // A stored font the list doesn't hold is shown as it is.
-  if (current !== "" && !options.some(([key]) => key === current)) {
-    options.push([current, current]);
-  }
-  // A style that sets no font says so, rather than showing Body font as
-  // chosen: it keeps the font of what it is laid on, and Body font has to be
-  // a choice the author can make.
-  if (current === "") options.unshift([UNSET_PART, "Not set"]);
+  const labelId = React.useId();
   return (
     <div className="nx-vars-editor__field nx-text-styles__part">
-      <label className="nx-vars-editor__label" htmlFor={id}>
-        Font
-      </label>
-      <PartSelect
-        id={id}
-        label="Font"
-        value={current === "" ? UNSET_PART : current}
-        options={options}
-        disabled={readOnly}
-        onChange={choice => {
-          if (choice !== UNSET_PART) onValue(fontValueOf(choice));
-        }}
-      />
+      <span className="nx-vars-editor__label" id={labelId}>
+        {WORDS.font}
+      </span>
+      {readOnly ? (
+        <CommitInput
+          id={id}
+          label={WORDS.font}
+          value={fontWords(value, tokens, mode)}
+          readOnly
+          onCommit={() => undefined}
+        />
+      ) : (
+        // The picker reads a font variable in the mode the panel previews,
+        // as the sample draws it, so Unlink keeps the family on screen.
+        <CanvasTokenModeProvider value={mode}>
+          <FontFamilyField
+            id={id}
+            labelledBy={labelId}
+            stored={value}
+            tokens={tokens}
+            faces={fonts?.faces}
+            fromCode={fonts?.fromCode ?? []}
+            onCommit={next => {
+              if (next !== null) onValue(next);
+            }}
+            {...(fonts?.onManageFonts === undefined
+              ? {}
+              : { onManageFonts: fonts.onManageFonts })}
+          />
+        </CanvasTokenModeProvider>
+      )}
     </div>
   );
+}
+
+/** A stored font in words, for a style shown but not changed. */
+function fontWords(
+  value: StyleValue | undefined,
+  tokens: SiteTokenSet | undefined,
+  mode: TokenMode
+): string {
+  if (value === undefined) return "";
+  return isTokenRef(value)
+    ? (valueText(value, tokens ?? { tokens: [] }, mode) ?? value.$token)
+    : plain(value);
 }
 
 /**
@@ -393,6 +754,7 @@ function sizesStillMaking(
 function SizePart({
   device,
   value,
+  placeholder,
   tokens,
   readOnly,
   onValue,
@@ -403,6 +765,8 @@ function SizePart({
 }: {
   device: TextStyleDevice;
   value: StyleValue | undefined;
+  /** What the empty field says the device draws: "Same as Desktop (13)". */
+  placeholder: string | undefined;
   tokens: SiteTokenSet | undefined;
   readOnly: boolean;
   onValue: (value: StyleValue) => void;
@@ -417,43 +781,69 @@ function SizePart({
   const range = tokens === undefined ? undefined : fluidRangeOf(tokens);
   const size = plain(value);
   const sizes = sizesStillMaking(made, range, size);
-  // A device other than Desktop holding a size of its own can give it up:
-  // an emptied field writes nothing, so this is the way back.
+  // The screen sizes a fluid size grows between: the site's, once read (the
+  // field is read-only until then).
+  const grownBetween = range ?? DEFAULT_FLUID_RANGE;
+  // A device other than Desktop holding a size of its own can give it up,
+  // by Reset or by clearing its field, and follows again.
   const own = !readOnly && device.id !== TEXT_STYLE_BASE && value !== undefined;
+  const label = `Size on ${device.label}`;
+  // The size field emptied and left: the field itself writes nothing for an
+  // empty value, so it is read here, before the field puts its value back.
+  const cleared = (event: React.SyntheticEvent): void => {
+    const field = event.target as HTMLInputElement;
+    if (!own || field.tagName !== "INPUT" || field.value.trim() !== "") return;
+    if (field.labels?.[0]?.textContent !== label) return;
+    onClear();
+  };
   return (
-    <>
+    <div
+      className="nx-text-styles__device-size"
+      onBlurCapture={cleared}
+      onKeyDownCapture={event => {
+        if (event.key === "Enter") cleared(event);
+      }}
+    >
       <VariablePart
-        label={device.label}
+        label={label}
+        labelHidden
         leaf={LEAVES.fontSize}
         value={value}
         tokens={tokens}
         readOnly={readOnly}
         onValue={onValue}
       >
-        <SizeInput
-          label={`Size on ${device.label}`}
+        {/* Fixed or Fluid, as every size editor reads: a fluid size is
+            its two sizes and the sentence they make, never its code. */}
+        <SizeModes
+          heading={device.label}
+          label={label}
           value={size}
-          readOnly={readOnly}
+          placeholder={placeholder}
+          // While the site's variables are still being read there is no
+          // range to grow between, so nothing is written until there is.
+          readOnly={readOnly || tokens === undefined}
           onCommit={onValue}
           css={`
             font-size: ${size};
           `}
+          fluid={{
+            sizes,
+            value: size,
+            range: grownBetween,
+            onFluid: next => {
+              const fluid = fluidValue(next, grownBetween);
+              if (onFluid === undefined) onValue(fluid);
+              else onFluid(next, fluid);
+            },
+            ...(tokens === undefined
+              ? {}
+              : {
+                  onRange: (next: FluidRangeWidths) =>
+                    onTokens?.(setFluidRange(tokens, next)),
+                }),
+          }}
         />
-        {readOnly || range === undefined || tokens === undefined ? null : (
-          <FluidButton
-            hook={{
-              sizes,
-              value: size,
-              range,
-              onFluid: next => {
-                const fluid = fluidValue(next, range);
-                if (onFluid === undefined) onValue(fluid);
-                else onFluid(next, fluid);
-              },
-              onRange: next => onTokens?.(setFluidRange(tokens, next)),
-            }}
-          />
-        )}
       </VariablePart>
       {own ? (
         <ResetPart
@@ -461,48 +851,122 @@ function SizePart({
           onClear={onClear}
         />
       ) : null}
-    </>
+    </div>
   );
 }
 
 /** The select key of a part the style leaves unset, apart from every value. */
-const UNSET_PART = "unset";
-const UNSET_WEIGHT = UNSET_PART;
+const UNSET_WEIGHT = "unset";
 
-/** The weight, by name: "Semibold 600". */
+/** The relative weights, kept beside the named ones. */
+const RELATIVE_WEIGHTS: ReadonlyArray<readonly [string, string]> = [
+  ["lighter", "Lighter"],
+  ["bolder", "Bolder"],
+];
+
+/** A stored weight the list names nowhere, listed by its own key. */
+const STORED_WEIGHT = "stored:";
+
+/** The select key a stored weight is listed under. */
+function weightKey(value: StyleValue | undefined): string {
+  if (value === undefined) return UNSET_WEIGHT;
+  if (typeof value === "number" && NAMED_WEIGHTS.includes(value)) {
+    return String(value);
+  }
+  if (
+    typeof value === "string" &&
+    RELATIVE_WEIGHTS.some(([key]) => key === value)
+  ) {
+    return value;
+  }
+  return `${STORED_WEIGHT}${plain(value)}`;
+}
+
+/** A weight key in words: "Semi bold 600", "Lighter", or as stored. */
+function weightWords(key: string): string {
+  if (key === UNSET_WEIGHT) return "Not set";
+  if (key.startsWith(STORED_WEIGHT)) return key.slice(STORED_WEIGHT.length);
+  const relative = RELATIVE_WEIGHTS.find(([each]) => each === key);
+  return relative?.[1] ?? weightName(Number(key));
+}
+
+/**
+ * The weights the style's font has files for, or `undefined` where that
+ * isn't known: no font chosen, or one the site loads no file of. A font
+ * role is read through its variable.
+ */
+function useFontWeights(
+  font: StyleValue | undefined,
+  tokens: SiteTokenSet | undefined,
+  mode: TokenMode
+): ReadonlySet<number> | undefined {
+  const fonts = React.useContext(FontChoicesContext);
+  if (font === undefined || fonts?.faces === undefined) return undefined;
+  const stack = isTokenRef(font)
+    ? valueText(font, tokens ?? { tokens: [] }, mode)
+    : plain(font);
+  const family = stack === undefined ? undefined : firstFamily(stack);
+  if (family === undefined) return undefined;
+  return weightsDrawn(
+    [...fonts.faces, ...fonts.fromCode].filter(
+      face => face.family.toLowerCase() === family
+    )
+  );
+}
+
+/**
+ * The weight, by name, from Design's weight menu: the style's font's own
+ * weights first, the others under "Not in this font", then Lighter and
+ * Bolder. "Not set" while the style sets none, so Regular is a choice.
+ */
 function WeightPart({
   value,
+  font,
+  tokens,
+  mode,
   readOnly,
   onValue,
 }: {
   value: StyleValue | undefined;
+  font: StyleValue | undefined;
+  tokens: SiteTokenSet | undefined;
+  mode: TokenMode;
   readOnly: boolean;
   onValue: (value: StyleValue) => void;
 }): React.JSX.Element {
-  const options = fontWeightOptions(value);
-  // A style that sets no weight says so, rather than showing Regular 400 as
-  // chosen: a heading following it keeps its own bold, and Regular has to be
-  // a choice the author can make, not one the list thinks already made.
-  const current =
-    value === undefined
-      ? UNSET_WEIGHT
-      : (options.find(option => option.value === value)?.key ?? UNSET_WEIGHT);
+  const own = useFontWeights(font, tokens, mode);
+  const current = weightKey(value);
+  const shown = weightWords(current);
   return (
-    <PartSelect
-      label="Weight"
+    <Select
       value={current}
-      options={[
-        ...(current === UNSET_WEIGHT
-          ? [[UNSET_WEIGHT, "Not set"] as const]
-          : []),
-        ...options.map(option => [option.key, option.label] as const),
-      ]}
       disabled={readOnly}
-      onChange={key => {
-        const picked = options.find(option => option.key === key);
-        if (picked !== undefined) onValue(picked.value);
+      onValueChange={next => {
+        if (next === current || next === UNSET_WEIGHT) return;
+        if (next.startsWith(STORED_WEIGHT)) return;
+        const relative = RELATIVE_WEIGHTS.find(([key]) => key === next);
+        onValue(relative === undefined ? Number(next) : relative[0]);
       }}
-    />
+    >
+      <SelectTrigger
+        className="nx-text-styles__select"
+        aria-label={`${WORDS.weight}, ${shown}`}
+      >
+        <SelectValue>{shown}</SelectValue>
+      </SelectTrigger>
+      <SelectContent>
+        {current === UNSET_WEIGHT || current.startsWith(STORED_WEIGHT) ? (
+          <SelectItem value={current}>{shown}</SelectItem>
+        ) : null}
+        <FontWeightItems own={own} />
+        <SelectSeparator />
+        {RELATIVE_WEIGHTS.map(([key, words]) => (
+          <SelectItem key={key} value={key}>
+            {words}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   );
 }
 
@@ -546,7 +1010,13 @@ function SpacingPart({
   );
 }
 
-/** The case: As typed, UPPERCASE, lowercase or Capitalised. */
+/**
+ * The case, as four buttons drawing what each does to "Aa": As typed,
+ * Uppercase, Lowercase and Capitalize, each named so on hover and to
+ * assistive technology. None is pressed while the style sets no case:
+ * "As typed" writes `none`, which overrides a case the block gets from
+ * elsewhere, so it must be a choice of its own.
+ */
 function CasePart({
   value,
   readOnly,
@@ -556,27 +1026,47 @@ function CasePart({
   readOnly: boolean;
   onValue: (value: StyleValue) => void;
 }): React.JSX.Element {
-  const name = React.useId();
-  // A style that sets no case checks none: "As typed" writes `none`, which
-  // overrides a case the block gets from elsewhere, so it must be choosable.
-  const current = typeof value === "string" ? value : undefined;
+  const labelId = React.useId();
+  const current = TEXT_STYLE_CASES.find(([stored]) => stored === value)?.[0];
   return (
-    <fieldset className="nx-site-text__sizes nx-text-styles__case">
-      <legend className="nx-vars-editor__label">Case</legend>
-      {TEXT_STYLE_CASES.map(([stored, words]) => (
-        <label key={stored} className="nx-site-text__option">
-          <input
-            type="radio"
-            name={name}
-            value={stored}
-            checked={current === stored}
-            disabled={readOnly}
-            onChange={() => onValue(stored)}
-          />
-          <span>{words}</span>
-        </label>
-      ))}
-    </fieldset>
+    <div className="nx-vars-editor__field nx-text-styles__case">
+      <span className="nx-vars-editor__label" id={labelId}>
+        {WORDS.case}
+      </span>
+      {/* Only for disabling the four buttons at once: the radio group
+          inside is the one named group. */}
+      <fieldset
+        // The Fixed / Fluid switch's own fieldset, which draws nothing.
+        className="nx-size-modes__switch nx-text-styles__case-buttons"
+        role="presentation"
+        disabled={readOnly}
+      >
+        <SegmentChoices
+          options={TEXT_STYLE_CASES.map(([stored]) => stored)}
+          on={current}
+          labels={Object.fromEntries(
+            TEXT_STYLE_CASES.map(([stored, drawn, name]) => [
+              stored,
+              // Named by its content, the drawn letters hidden from it: its
+              // name is the words, never "A A".
+              <>
+                <span aria-hidden="true" data-case={stored}>
+                  {drawn}
+                </span>
+                <span className="nx-sr-only">{name}</span>
+              </>,
+            ])
+          )}
+          summaries={Object.fromEntries(
+            TEXT_STYLE_CASES.map(([stored, , name]) => [stored, name])
+          )}
+          labelId={labelId}
+          onChoose={stored => {
+            if (!readOnly) onValue(stored);
+          }}
+        />
+      </fieldset>
+    </div>
   );
 }
 

@@ -1,6 +1,7 @@
 import type {
   ActiveNavSection,
   NavSection,
+  NoRailSection,
 } from "@admin/constants/nav-sections";
 
 import type { ApiCollection } from "./entities";
@@ -46,10 +47,12 @@ export interface RouteSectionContext {
  *
  * The literal arm is `NavSection` rather than `ActiveNavSection` so a
  * standalone id cannot be written as a static literal. The resolver arm returns
- * the wider type, because resolving one at runtime is exactly its job.
+ * the wider type, because resolving one at runtime is exactly its job. A route
+ * that belongs to no rail entry declares `NO_RAIL_SECTION` instead.
  */
 export type RouteSection =
   | NavSection
+  | NoRailSection
   | ((context: RouteSectionContext) => ActiveNavSection);
 
 /**

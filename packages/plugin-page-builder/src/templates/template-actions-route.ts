@@ -2,9 +2,14 @@
  * `POST /templates/actions`: the actions an author takes on a collection's
  * template, offered to an API client one at a time, each with a dry run.
  *
- * - **create-template** gives a collection its template: an empty template
- *   document, a draft unless `publish` is set. Refused when the collection
- *   cannot have one, or already has one, naming it.
+ * - **create-template** gives a collection its template, always a draft,
+ *   from the start asked (Article by default where the collection has a
+ *   title field, else Blank): Article is filled once with a layout connected
+ *   to the collection's own fields (`article-start`), Blank is empty. It is
+ *   made with the address asked where the caller
+ *   may manage template routing, which is asked before anything else.
+ *   Refused when the collection cannot have one, or already has one, naming
+ *   it, or when the address is one the guard would refuse.
  * - **publish-template** publishes a template, its working draft included,
  *   as the editor's Publish does.
  * - **delete-template** deletes a template by id, a collection's or an
@@ -30,16 +35,15 @@
  * @experimental Settles when collection templates ship.
  * @module templates/template-actions-route
  */
+import type { BlockDocument, ListFields } from "@nextlyhq/blocks-engine";
 import {
   templateActionJsonSchema,
   templateActionSchema,
 } from "@nextlyhq/builder/ops";
 import {
   getCachedNextly,
-  mayWriteEntry,
   NextlyError,
   readableTitleText,
-  respondDoc,
   respondMutation,
   type PluginCollectionTransaction,
   type PluginRouteContext,
@@ -68,34 +72,41 @@ import {
 import { documentVersionOf, withVersionFrom } from "../document-version";
 import { titleFieldIn } from "../entries-route";
 import { emptyBlockDocument } from "../fields/blocks-document";
+import { listFieldsFrom } from "../fields/list-query-judgement";
 import { JUDGEMENT_CONTEXT, judgeInTransaction } from "../judged-writes";
 import { readingAsUser } from "../library-route";
-import { parseRouteQuery } from "../route-query";
 
 import {
+  articleStartOf,
+  startReadsVisitorFields,
+  type ArticleStart,
+} from "./article-start";
+import {
   TEMPLATE_ACTIONS_ROUTE_PATH,
-  TEMPLATE_COLLECTION_RETARGET_ROUTE_PATH,
-  TEMPLATE_ROUTING_ROUTE_PATH,
   type TemplateAction,
   type TemplateActionRequest,
   type TemplateActionResult,
-  type TemplateCollectionRetarget,
-  type TemplateRoutingAccess,
+  type TemplateStart,
   type TemplateSummary,
 } from "./template-actions-contract";
 import {
   addressCollectionProblem,
   addressHolderProblem,
   ASKED_BEFORE_CONTEXT,
-  retargetVerdict,
   secondTemplateRefusal,
   templateCollectionProblem,
   type MayReadTemplate,
   type TemplateGuardSetup,
 } from "./template-guard";
 import {
+  publishReachOf,
+  reachedEntries,
+  type PublishReachReads,
+} from "./template-publish-reach";
+import {
   addressRefusal,
   heldAddressMessage,
+  servedAddressOf,
   storedAddressOf,
   storedAddressProblem,
   TEMPLATE_ADDRESS_FIELD,
@@ -144,7 +155,7 @@ export type TemplateActionsContext = CompositionRouteContext & {
  * route asks the questions the write's guard asks with the same functions.
  * Resolved per call, since they need the installed plugin.
  */
-export interface TemplateActionsSetup {
+export interface TemplateActionsSetup extends PublishReachReads {
   readonly guard: () => TemplateGuardSetup;
   /**
    * How many of `collection`'s entries wait for an address another document
@@ -166,7 +177,7 @@ export async function runTemplateAction(
     case "create-template":
       return createTemplate(ctx, action, dryRun, guard);
     case "publish-template":
-      return publishTemplate(ctx, action, dryRun, guard);
+      return publishTemplate(ctx, action, dryRun, guard, setup);
     case "give-entry-design":
       return giveEntryDesign(ctx, action, dryRun, guard);
     case "remove-entry-design":
@@ -242,23 +253,7 @@ async function giveEntryDesign(
     [TEMPLATE_CONTENT_FIELD]: base[TEMPLATE_CONTENT_FIELD],
   };
   if (dryRun) {
-    const collections = ctx.services.collections;
-    const judged = await judgeInTransaction(
-      run => collections.withTransaction(run),
-      (tx: PluginCollectionTransaction) =>
-        collections.createEntryInTransaction(tx, templates, data, {
-          ...asCaller(ctx),
-          context: { [JUDGEMENT_CONTEXT]: true },
-        })
-    );
-    return judged.refusal === null
-      ? dryRunAnswer(
-          "give-entry-design",
-          summaryOf(judged.written.item, asked),
-          [],
-          by
-        )
-      : dryRunAnswer("give-entry-design", asked, judged.refusal.messages, by);
+    return dryRunCreate(ctx, "give-entry-design", data, asked, by, templates);
   }
   const created = await createDesign(ctx, action, data, key, guard);
   return {
@@ -652,25 +647,31 @@ async function createTemplate(
   guard: TemplateGuardSetup
 ): Promise<ActionAnswer<TemplateActionResult>> {
   const templates = guard.templatesCollection;
-  const publishes = action.publish === true;
+  // An emptied address is none, as the guard reads one.
+  const address =
+    action.address === undefined || action.address === ""
+      ? null
+      : action.address;
   // Preconditions first, before anything about the collection is read: a
-  // caller who may not create templates learns nothing from this route.
-  // Asked of any entry: a create rule that limits which templates the caller
-  // may make is the write's to apply, made as the caller with the data.
-  const by = await actingCaller(
-    ctx,
-    [
-      ["create", templates],
-      ...(publishes ? ([["publish", templates]] as const) : []),
-    ],
-    { anyEntry: true }
-  );
+  // caller who may not set an address, or create templates, learns nothing
+  // from this route. The routing permission is asked first wherever an
+  // address is sent, whatever else the request holds, as
+  // `set-template-address` asks it. Asked of any entry: a create rule that
+  // limits which templates the caller may make is the write's to apply,
+  // made as the caller with the data.
+  if (address !== null) await actingCaller(ctx, [TEMPLATE_ROUTING_ASK]);
+  const by = await actingCaller(ctx, [["create", templates]], {
+    anyEntry: true,
+  });
 
-  const title = action.title ?? (await defaultTitle(ctx, action.collection));
+  const facts = await collectionFacts(ctx, action.collection);
+  const title = action.title ?? facts.defaultTitle;
+  const start = action.start ?? facts.defaultStart;
   const asked: TemplateSummary = {
     title,
     collection: action.collection,
-    status: publishes ? "published" : "draft",
+    status: "draft",
+    ...(address === null ? {} : { address }),
   };
 
   // The guard's own questions, asked up front so an apply refuses before
@@ -691,34 +692,46 @@ async function createTemplate(
         : await secondTemplateRefusal(action.collection, held, mayRead);
   if (refusal !== null) {
     if (!dryRun) throw refusal;
-    return dryRunAnswer("create-template", asked, refusalMessages(refusal), by);
+    return createAnswer(
+      dryRunAnswer("create-template", asked, refusalMessages(refusal), by),
+      start,
+      facts.article
+    );
+  }
+  // Asked here as well as by the write's guard, which skips the reads
+  // inside a dry run's transaction: the address's one spelling, that no
+  // other collection holds it in code or on its template, and that the
+  // collection's entries can be served under one.
+  const addressRefused =
+    address === null
+      ? null
+      : await addressProblem(
+          guard,
+          { [TEMPLATE_COLLECTION_FIELD]: action.collection },
+          address
+        );
+  if (addressRefused !== null) {
+    if (!dryRun) throw addressRefusal(addressRefused);
+    return createAnswer(
+      dryRunAnswer("create-template", asked, [addressRefused], by),
+      start,
+      facts.article
+    );
   }
 
   const data = {
     title,
     [TEMPLATE_COLLECTION_FIELD]: action.collection,
-    [TEMPLATE_CONTENT_FIELD]: emptyBlockDocument(["template"]),
-    ...(publishes ? { status: "published" } : {}),
+    [TEMPLATE_CONTENT_FIELD]: startDocument(start, facts.article),
+    ...(address === null ? {} : { [TEMPLATE_ADDRESS_FIELD]: address }),
   };
 
   if (dryRun) {
-    const collections = ctx.services.collections;
-    const judged = await judgeInTransaction(
-      run => collections.withTransaction(run),
-      (tx: PluginCollectionTransaction) =>
-        collections.createEntryInTransaction(tx, templates, data, {
-          ...asCaller(ctx),
-          context: { [JUDGEMENT_CONTEXT]: true },
-        })
+    return createAnswer(
+      await dryRunCreate(ctx, "create-template", data, asked, by, templates),
+      start,
+      facts.article
     );
-    return judged.refusal === null
-      ? dryRunAnswer(
-          "create-template",
-          summaryOf(judged.written.item, asked),
-          [],
-          by
-        )
-      : dryRunAnswer("create-template", asked, judged.refusal.messages, by);
   }
 
   let created: { item: unknown };
@@ -729,24 +742,110 @@ async function createTemplate(
       asCaller(ctx)
     );
   } catch (error) {
-    // Two creates that both passed the holder check above meet at the unique
-    // index, and the one that loses is refused there with no name. The
-    // winner has committed by then, so it is read and named.
-    if (!NextlyError.isCode(error, "DUPLICATE")) throw error;
-    const winner = await guard.holderOf(action.collection);
-    if (winner === null) throw error;
-    throw await secondTemplateRefusal(action.collection, winner, mayRead);
+    throw await createRaceRefusal(
+      error,
+      action.collection,
+      address,
+      guard,
+      mayRead
+    );
   }
-  return {
-    message: "The template was created.",
-    item: {
-      dryRun: false,
-      kind: "create-template",
-      template: summaryOf(created.item, asked),
-      refusals: [],
-      by,
+  return createAnswer(
+    {
+      message: "The template was created.",
+      item: {
+        dryRun: false,
+        kind: "create-template",
+        template: summaryOf(created.item, asked),
+        refusals: [],
+        by,
+      },
     },
+    start,
+    facts.article
+  );
+}
+
+/**
+ * What a new template's document starts as: Article is filled once with the
+ * layout its collection's fields give, Blank is empty. Either is the
+ * template's own from here on: nothing stored names the start, and nothing
+ * follows it later.
+ */
+function startDocument(
+  start: TemplateStart,
+  article: ArticleStart
+): BlockDocument {
+  return start === "article"
+    ? article.document
+    : emptyBlockDocument(["template"]);
+}
+
+/**
+ * A dry run of a template create: the write made as the caller, then
+ * rolled back, answering the template as it would be stored, or why not.
+ */
+async function dryRunCreate(
+  ctx: TemplateActionsContext,
+  kind: TemplateAction["kind"],
+  data: Record<string, unknown>,
+  asked: TemplateSummary,
+  by: TemplateActionResult["by"],
+  templates: string
+): Promise<ActionAnswer<TemplateActionResult>> {
+  const collections = ctx.services.collections;
+  const judged = await judgeInTransaction(
+    run => collections.withTransaction(run),
+    (tx: PluginCollectionTransaction) =>
+      collections.createEntryInTransaction(tx, templates, data, {
+        ...asCaller(ctx),
+        context: { [JUDGEMENT_CONTEXT]: true },
+      })
+  );
+  return judged.refusal === null
+    ? dryRunAnswer(kind, summaryOf(judged.written.item, asked), [], by)
+    : dryRunAnswer(kind, asked, judged.refusal.messages, by);
+}
+
+/**
+ * A create's answer, with the start it was made, or would be made, from, and
+ * the parts the collection's Article start connects, so a client names only
+ * those.
+ */
+function createAnswer(
+  answer: ActionAnswer<TemplateActionResult>,
+  start: TemplateStart,
+  article: ArticleStart
+): ActionAnswer<TemplateActionResult> {
+  return {
+    ...answer,
+    item: { ...answer.item, start, connects: article.connects },
   };
+}
+
+/**
+ * What a create that lost a race at a unique index is refused with. Two
+ * creates that both passed the checks above meet there, and the one that
+ * loses is refused with no name: the winner has committed by then, so it is
+ * read and named, the collection's template first, then the template that
+ * took the address. Anything else is the error itself.
+ */
+async function createRaceRefusal(
+  error: unknown,
+  collection: string,
+  address: string | null,
+  guard: TemplateGuardSetup,
+  mayRead: MayReadTemplate
+): Promise<unknown> {
+  if (!NextlyError.isCode(error, "DUPLICATE")) return error;
+  const winner = await guard.holderOf(collection);
+  if (winner !== null) {
+    return secondTemplateRefusal(collection, winner, mayRead);
+  }
+  const holder = address === null ? null : await guard.addressHolderOf(address);
+  return holder === null || address === null
+    ? error
+    : addressRefusal(heldAddressMessage(address, holder));
 }
 
 /** `publish-template`, as the module docblock describes. */
@@ -754,7 +853,8 @@ async function publishTemplate(
   ctx: TemplateActionsContext,
   action: Extract<TemplateAction, { kind: "publish-template" }>,
   dryRun: boolean,
-  guard: TemplateGuardSetup
+  guard: TemplateGuardSetup,
+  setup: TemplateActionsSetup
 ): Promise<ActionAnswer<TemplateActionResult>> {
   const templates = guard.templatesCollection;
   // Asked of any template: whether the caller may publish THIS one is the
@@ -796,22 +896,57 @@ async function publishTemplate(
   const data = withVersionFrom({ status: "published" }, documentVersionOf(row));
   const collections = ctx.services.collections;
   if (dryRun) {
+    // A collection's template, not an entry's own design: what its publish
+    // reaches is read in the same transaction, after its write.
+    const drawn = stringOf(row[TEMPLATE_COLLECTION_FIELD]);
+    const first =
+      drawn === null ? false : !(await everPublished(templates, action.id));
     const judged = await judgeInTransaction(
       run => collections.withTransaction(run),
-      (tx: PluginCollectionTransaction) =>
-        collections.updateEntryInTransaction(tx, templates, action.id, data, {
-          ...asCaller(ctx),
-          context: { [JUDGEMENT_CONTEXT]: true },
-        })
+      async (tx: PluginCollectionTransaction) => {
+        const written = await collections.updateEntryInTransaction(
+          tx,
+          templates,
+          action.id,
+          data,
+          { ...asCaller(ctx), context: { [JUDGEMENT_CONTEXT]: true } }
+        );
+        const reached =
+          drawn === null ? null : await reachedEntries(setup, drawn, first, tx);
+        return { written, reached };
+      }
     );
-    return judged.refusal === null
-      ? dryRunAnswer(
-          "publish-template",
-          summaryOf(judged.written.item, asked),
-          [],
-          by
-        )
-      : dryRunAnswer("publish-template", asked, judged.refusal.messages, by);
+    if (judged.refusal !== null) {
+      return dryRunAnswer(
+        "publish-template",
+        asked,
+        judged.refusal.messages,
+        by
+      );
+    }
+    const answer = dryRunAnswer(
+      "publish-template",
+      summaryOf(judged.written.written.item, asked),
+      [],
+      by
+    );
+    if (drawn === null || judged.written.reached === null) return answer;
+    const publishing = await publishReachOf(ctx, {
+      collection: drawn,
+      first,
+      reached: judged.written.reached,
+      // As the write left the template: a publish promotes its working
+      // draft, whose address may differ from the live one.
+      address: servedAddressOf(
+        guard.declaredAddresses,
+        drawn,
+        recordOf(judged.written.written.item)?.[TEMPLATE_ADDRESS_FIELD]
+      ),
+      storedAddress: storedAddressOf(
+        recordOf(judged.written.written.item)?.[TEMPLATE_ADDRESS_FIELD]
+      ),
+    });
+    return { ...answer, item: { ...answer.item, publishing } };
   }
   const published = await collections.updateEntry(
     templates,
@@ -1148,15 +1283,26 @@ const TITLE_MAX = 255;
 /** What a default title adds after the collection's name. */
 const TITLE_SUFFIX = " template";
 
+/** What a new template takes from its collection when the action does not say. */
+interface CollectionFacts {
+  /** Its name: after the collection's singular name, "Post template". */
+  readonly defaultTitle: string;
+  /** Article where the collection has a title field to connect, else Blank. */
+  readonly defaultStart: TemplateStart;
+  /** Its Article start, made from its fields, a new copy for each create. */
+  readonly article: ArticleStart;
+}
+
 /**
- * A new template's name when the action gives none: after its collection,
- * held to the length a given title is, so a long collection label is cut
- * rather than stored differently on each dialect.
+ * What a new template takes from `collection`, from one read of its record:
+ * its name, held to the length a given title is, so a long collection label
+ * is cut rather than stored differently on each dialect, its start, and
+ * its Article start.
  */
-async function defaultTitle(
+async function collectionFacts(
   ctx: TemplateActionsContext,
   collection: string
-): Promise<string> {
+): Promise<CollectionFacts> {
   const record = recordOf(
     await readOrNull(() =>
       ctx.services.collections.getCollection(collection, undefined as never)
@@ -1167,10 +1313,44 @@ async function defaultTitle(
     typeof labels?.singular === "string" && labels.singular.trim() !== ""
       ? labels.singular.trim()
       : collection;
-  return `${cutToTitleLength(
-    singular,
-    TITLE_MAX - TITLE_SUFFIX.length
-  ).trimEnd()}${TITLE_SUFFIX}`;
+  return {
+    defaultTitle: `${cutToTitleLength(
+      singular,
+      TITLE_MAX - TITLE_SUFFIX.length
+    ).trimEnd()}${TITLE_SUFFIX}`,
+    defaultStart:
+      record !== null && titleFieldIn(record) !== undefined
+        ? "article"
+        : "blank",
+    article: articleStartOf(
+      record,
+      record !== null && startReadsVisitorFields(record)
+        ? await visitorFieldsOf(collection, record)
+        : undefined
+    ),
+  };
+}
+
+/**
+ * What visitors may read of `collection`, as the save judges a block's
+ * condition against it, read from the record in hand; `undefined` where it
+ * cannot be read, and the Article start then shows both bodies to everyone
+ * rather than bring a condition nothing checked.
+ */
+async function visitorFieldsOf(
+  collection: string,
+  record: Record<string, unknown>
+): Promise<ListFields | undefined> {
+  const read = listFieldsFrom({
+    record: () => Promise.resolve(record),
+    readable: async slug => {
+      // Imported at call time, as the save's own reader imports it: this
+      // module is reached from the package root, which a browser imports.
+      const { bindingFieldShapes } = await import("nextly/runtime");
+      return bindingFieldShapes({ collection: slug });
+    },
+  });
+  return read(collection).catch(() => undefined);
 }
 
 /** A refusal of the action as a whole, with the reasons given. */
@@ -1196,6 +1376,33 @@ function idOf(item: unknown): string | undefined {
   return typeof id === "string" || typeof id === "number"
     ? String(id)
     : undefined;
+}
+
+/** A non-empty text value, or null. */
+function stringOf(value: unknown): string | null {
+  return typeof value === "string" && value !== "" ? value : null;
+}
+
+/**
+ * Whether the template `id` of `templates` has a published version, read as
+ * the system: a fact of the template the caller is publishing, which tells a
+ * first publish from a later one.
+ */
+async function everPublished(templates: string, id: string): Promise<boolean> {
+  return (
+    recordOf(
+      await readOrNull(async () =>
+        (await getCachedNextly()).findByID({
+          collection: templates,
+          id,
+          overrideAccess: true,
+          status: "published",
+          depth: 0,
+          select: { id: true },
+        })
+      )
+    ) !== null
+  );
 }
 
 function recordOf(value: unknown): Record<string, unknown> | null {
@@ -1230,179 +1437,12 @@ export function templateActionsRoute(setup: TemplateActionsSetup): {
   };
 }
 
-/**
- * Whether the caller may set or change a template address. A `null` caller
- * cannot be anybody, so it may not.
- */
-export async function readTemplateRoutingAccess(ctx: {
-  readonly caller: {
-    can(action: string, resource: string): Promise<boolean>;
-  } | null;
-}): Promise<TemplateRoutingAccess> {
-  return {
-    mayManageRouting:
-      ctx.caller === null
-        ? false
-        : await ctx.caller.can(...TEMPLATE_ROUTING_ASK),
-  };
-}
-
-/**
- * The routing question's route: what the template form asks before it offers
- * the address for editing. Authenticated, with no `requiredPermission`, since
- * the permission it reports on is the one asked about. It decides nothing:
- * the address field's rules and the template action do.
- */
-export function templateRoutingRoute(): {
-  method: "GET";
-  siteWide: false;
-  path: string;
-  handler: (req: Request, ctx: PluginRouteContext) => Promise<Response>;
-} {
-  return {
-    method: "GET",
-    path: TEMPLATE_ROUTING_ROUTE_PATH,
-    siteWide: false, // Acts on no site content; signing in is enough.
-    handler: async (_req, ctx) =>
-      Response.json(await readTemplateRoutingAccess(ctx)),
-  };
-}
-
-/**
- * The retarget question's query: one template id, bounded as a query's ids
- * are elsewhere in the plugin. Stated as a type so the parser's result is one.
- */
-const COLLECTION_RETARGET_QUERY: z.ZodType<
-  { template: string },
-  Record<string, string>
-> = z.object({ template: z.string().trim().min(1).max(512) });
-
-/** What the retarget question reads with, each read made as the caller. */
-export interface TemplateRetargetReads {
-  /** Template `id` as the caller may read it, with its working draft, or null. */
-  readonly templateAsCaller: (
-    id: string
-  ) => Promise<Record<string, unknown> | null>;
-  /** Whether the caller may change template `id`'s collection, by the update's own gates. */
-  readonly mayChangeCollection: (id: string) => Promise<boolean>;
-  /** Whether the caller may set or clear a template address. */
-  readonly mayManageRouting: () => Promise<boolean>;
-  /** The guard's own lookup of a collection, as the system. */
-  readonly readCollection: TemplateGuardSetup["readCollection"];
-}
-
-/**
- * Whether saved template `id` may be pointed at another collection, by the
- * guard's own rule over the collection and address it stores. The collection
- * list leaves out what the caller may not read, so the template form cannot
- * tell an unreadable collection from a removed one, and asks this.
- *
- * It names a template, not a collection, so it says nothing of a collection
- * the caller could not already see on a template they may change: the row is
- * read as the caller, and their right to change its collection asked, before
- * the collection is looked up. One they may not read is not found; one they
- * may read but not change is forbidden.
- */
-export async function readTemplateCollectionRetarget(
-  id: string,
-  reads: TemplateRetargetReads
-): Promise<TemplateCollectionRetarget> {
-  const row = await reads.templateAsCaller(id);
-  const collection = row?.[TEMPLATE_COLLECTION_FIELD];
-  // An own design draws no collection, so it has none to change.
-  if (typeof collection !== "string" || collection === "") {
-    throw NextlyError.notFound({
-      logContext: { reason: "template-retarget-missing-template" },
-    });
-  }
-  if (!(await reads.mayChangeCollection(id))) {
-    throw NextlyError.forbidden({
-      logContext: { route: TEMPLATE_COLLECTION_RETARGET_ROUTE_PATH },
-    });
-  }
-  const verdict = await retargetVerdict(
-    collection,
-    storedAddressOf(row?.[TEMPLATE_ADDRESS_FIELD]),
-    reads.readCollection
-  );
-  return verdict === "address-blocks"
-    ? { retarget: verdict, mayClearAddress: await reads.mayManageRouting() }
-    : { retarget: verdict };
-}
-
-/** The retarget question's reads for one request, as its caller. */
-function retargetReadsOf(
-  ctx: PluginRouteContext,
-  guard: TemplateGuardSetup
-): TemplateRetargetReads {
-  const templates = guard.templatesCollection;
-  const { caller } = ctx;
-  return {
-    templateAsCaller: async id =>
-      recordOf(
-        await readOrNull(async () =>
-          (await getCachedNextly()).findByID({
-            collection: templates,
-            id,
-            ...(await readingAsUser(ctx)),
-            status: "all",
-            // The form edits the working draft, so its stored collection
-            // and address are the draft's.
-            draft: true,
-            depth: 0,
-          })
-        )
-      ),
-    // Core's own update gate for this row and the collection field's rule,
-    // asked without writing; no person, no right.
-    mayChangeCollection: async id =>
-      ctx.user !== null &&
-      caller !== null &&
-      (await mayWriteEntry(await caller.identity(), {
-        collection: templates,
-        id,
-        fields: [TEMPLATE_COLLECTION_FIELD],
-      })),
-    mayManageRouting: async () =>
-      (await readTemplateRoutingAccess(ctx)).mayManageRouting,
-    readCollection: guard.readCollection,
-  };
-}
-
-/**
- * The retarget question's route: what the template form asks before it
- * offers a saved template's collection for change. Authenticated, with its
- * rights asked in the read above; the guard still judges the write.
- */
-export function templateCollectionRetargetRoute(setup: {
-  readonly guard: () => TemplateGuardSetup;
-}): {
-  method: "GET";
-  checksAccess: true;
-  path: string;
-  noStore: true;
-  handler: (req: Request, ctx: PluginRouteContext) => Promise<Response>;
-} {
-  return {
-    method: "GET",
-    path: TEMPLATE_COLLECTION_RETARGET_ROUTE_PATH,
-    checksAccess: true, // The handler judges each caller.
-    // A collection is added, renamed or removed, and an address cleared, at
-    // any time.
-    noStore: true,
-    handler: async (req, ctx) => {
-      const { template } = parseRouteQuery(
-        req.url,
-        ["template"],
-        COLLECTION_RETARGET_QUERY,
-        "template collection retarget route"
-      );
-      return respondDoc(
-        await readTemplateCollectionRetarget(
-          template,
-          retargetReadsOf(ctx, setup.guard())
-        )
-      );
-    },
-  };
-}
+// The routing and retarget questions, split out for size and re-exported so
+// every importer keeps reading them from here.
+export {
+  readTemplateCollectionRetarget,
+  readTemplateRoutingAccess,
+  templateCollectionRetargetRoute,
+  templateRoutingRoute,
+  type TemplateRetargetReads,
+} from "./template-questions-routes";

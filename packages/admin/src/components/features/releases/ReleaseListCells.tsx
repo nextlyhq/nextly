@@ -46,6 +46,10 @@ import type {
   ReleaseReadinessEntry,
 } from "@admin/types/releases";
 
+import {
+  zoneChoiceLabel,
+  type ReleaseZoneChoice,
+} from "./release-calendar-zones";
 import { describeHidden } from "./release-hidden";
 import {
   releaseOwnerView,
@@ -54,6 +58,7 @@ import {
   describeReadiness,
   RELEASE_ROW_STATUS,
   releaseWhenInstant,
+  releaseWhenZone,
   summariseReadiness,
   type ReleaseRowStatus,
 } from "./release-list";
@@ -145,6 +150,43 @@ export function ReleaseStatusMark({
 }
 
 /**
+ * What a view of releases says when it holds nothing while "Hide single
+ * documents" is on: the List's tab, a Board column or a calendar day's list.
+ * True whether or not a single-document release was left out, so it needs no
+ * second read to know.
+ */
+export const SINGLES_HIDDEN_EMPTY =
+  "Single-document releases are hidden, and there is nothing else here.";
+
+/**
+ * The mark of a release that holds one document, drawn the same wherever a
+ * release is listed: the list's row, a calendar chip, a day's list and a
+ * board tile. Its words are read out as part of what holds it, so a screen
+ * reader hears the same mark a sighted reader sees. Where it sits (its
+ * margin) is left to the caller, and so is a width cap: where the mark may
+ * not fit (a narrow calendar day), the caller caps it with `max-w-full` and
+ * its words end in an ellipsis rather than being cut off mid-word. A screen
+ * reader still hears them whole.
+ */
+export function SingleDocumentMark({
+  className,
+}: {
+  className?: string;
+}): JSX.Element {
+  return (
+    <span
+      className={cn(
+        "inline-flex shrink-0 items-center gap-1 rounded-sm border border-border px-1.5 py-px align-[1px] text-[11px] font-normal leading-4 text-muted-foreground",
+        className
+      )}
+    >
+      <FileText className="size-3 shrink-0" aria-hidden />
+      <span className="min-w-0 truncate">Single document</span>
+    </span>
+  );
+}
+
+/**
  * The release's title, its description, and the single-document mark.
  *
  * The table wraps this cell in the row's link, and a link underlines what it
@@ -161,16 +203,23 @@ export function ReleaseTitleCell({
       <span className="text-sm font-medium text-foreground">
         {release.title}
       </span>
+      {/* The spaces are for the row link's name: without them a screen
+          reader runs the title, the mark and the description together. The
+          mark's margin is narrowed by the space's width, so the gap a
+          sighted reader sees stays as it was. */}
       {release.kind === "single" ? (
-        <span className="ml-2 inline-flex items-center gap-1 rounded-sm border border-border px-1.5 py-px align-[1px] text-[11px] font-normal leading-4 text-muted-foreground">
-          <FileText className="size-3" aria-hidden />
-          Single document
-        </span>
+        <>
+          {" "}
+          <SingleDocumentMark className="ml-1" />
+        </>
       ) : null}
       {release.description ? (
-        <span className="mt-0.5 inline-block w-full truncate text-xs font-normal text-muted-foreground">
-          {release.description}
-        </span>
+        <>
+          {" "}
+          <span className="mt-0.5 inline-block w-full truncate text-xs font-normal text-muted-foreground">
+            {release.description}
+          </span>
+        </>
       ) : null}
     </span>
   );
@@ -179,39 +228,43 @@ export function ReleaseTitleCell({
 /**
  * When a release runs, ran, was due or was started, for the tab being read.
  *
- * The reader's time first, then how far away it is, then, only where the
- * release was scheduled on a clock that reads differently, the time it was
- * scheduled for there.
+ * In the zone chosen above the list first, then how far away it is, then,
+ * only where the release was scheduled on a clock that reads differently,
+ * the time it was scheduled for there.
  */
 export function ReleaseWhenCell({
   release,
   tab,
-  readerZone,
+  zone,
   now,
 }: {
   release: Release;
   tab: ReleaseListTab;
-  readerZone: string;
+  /** The zone the list's times are read in. */
+  zone: ReleaseZoneChoice;
   now: number;
 }): JSX.Element {
   const instant = releaseWhenInstant(release, tab);
-  // The scheduled zone belongs to the scheduled instant only. A draft's
-  // creation time or a run's finish was never "scheduled" anywhere.
-  const scheduledZone =
-    tab === "upcoming" || tab === "attention" ? release.timezone : null;
-  const text = releaseTimeText(instant, { readerZone, scheduledZone, now });
+  const text = releaseTimeText(instant, {
+    readerZone: zone.zone,
+    scheduledZone: releaseWhenZone(release, tab),
+    now,
+  });
   if (!text) {
     return <span className="text-sm text-muted-foreground">Not scheduled</span>;
   }
+  // "your time" only while the list is read on the reader's own clock;
+  // turned to another zone, the time is labelled with that zone's name.
+  const label = zoneChoiceLabel(zone);
   return (
     <span
       className="flex flex-col items-end gap-0.5 @md/table:min-w-[11rem] @md/table:items-start"
-      title={releaseTimeSentence(text)}
+      title={releaseTimeSentence(text, label)}
     >
       <span className="text-sm @md/table:whitespace-nowrap tabular-nums text-foreground">
         {text.local}
         {text.scheduled ? (
-          <span className="text-muted-foreground"> your time</span>
+          <span className="text-muted-foreground"> {label}</span>
         ) : null}
       </span>
       <span className="text-xs text-muted-foreground">{text.relative}</span>
@@ -332,7 +385,7 @@ function ReadinessLine({
       />
       <span className="text-muted-foreground">{label}</span>
       {summary.needFix > 0 ? (
-        <span className="flex items-center gap-1 font-medium text-destructive">
+        <span className="flex items-center gap-1 font-medium text-danger-text">
           <AlertCircle className="size-3" aria-hidden />
           {describeNeedFix(summary.needFix)}
         </span>

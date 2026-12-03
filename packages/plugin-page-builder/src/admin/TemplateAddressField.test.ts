@@ -22,7 +22,9 @@ describe("the template address control", () => {
     );
     expect(view.editable).toBe(false);
     expect(view.locked).toBe(true);
-    expect(view.note).toMatch(/manage template routing/);
+    expect(view.note).toBe(
+      "Only someone with the “Manage template routing” permission can set or change this address."
+    );
   });
 
   it("is read-only while the answer is coming, and when it failed", () => {

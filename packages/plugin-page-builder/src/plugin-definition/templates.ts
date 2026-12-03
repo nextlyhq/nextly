@@ -309,7 +309,8 @@ export function routesForTemplates(def: Definition): {
     // picture and the entries it draws.
     templatesPanel: templatesPanelRoute(
       componentStoreOf(opts),
-      () => opts.limits ?? DEFAULT_LIMITS
+      () => opts.limits ?? DEFAULT_LIMITS,
+      def.declaredPaths
     ),
   };
 }

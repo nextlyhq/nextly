@@ -451,7 +451,7 @@ test.describe("the inspector", () => {
         "Effects",
         "CSS properties",
       ]);
-    // Arrange draws the display in plain words, and its Space between is the
+    // Arrange draws the display in plain words, and its Gap is the
     // one CSS row Layout shows.
     expect(await shownProperties(page, "layout")).toEqual(["gap"]);
     await expect(

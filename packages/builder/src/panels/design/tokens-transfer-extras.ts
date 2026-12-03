@@ -31,6 +31,7 @@ import {
   type TokenRemap,
 } from "@nextlyhq/blocks-engine";
 
+import { EDITOR_WORDS } from "../../editor-words";
 import type { ClassListEdit } from "../../styles/block-style-actions";
 import { nextOrderIndex } from "../../styles/block-style-plans";
 import { sharedStyleName } from "../../styles/shared-style-library";
@@ -209,8 +210,8 @@ function withRowsItCanFollow(
     const name = named.get(followed);
     against.refused.push(
       name === undefined
-        ? `Site text: ${SITE_TEXT_LABELS[role]} kept this site's own settings, because the text style it follows isn't on this site.`
-        : `Site text: ${SITE_TEXT_LABELS[role]} kept this site's own settings, because the text style it follows in the file, “${name}”, wasn't imported.`
+        ? `${EDITOR_WORDS.siteText}: ${SITE_TEXT_LABELS[role]} kept this site's own settings, because the text style it follows isn't on this site.`
+        : `${EDITOR_WORDS.siteText}: ${SITE_TEXT_LABELS[role]} kept this site's own settings, because the text style it follows in the file, “${name}”, wasn't imported.`
     );
   }
   const { siteText: _all, ...rest } = site;
@@ -411,7 +412,7 @@ function withinBreakpoints(
   if (left.size === 0) return style;
   for (const breakpoint of left) {
     notes.push(
-      `“${name}”'s values for the “${breakpoint}” breakpoint were left out: this site has no such breakpoint.`
+      `“${name}”'s values for the “${breakpoint}” screen size were left out: this site has no such screen size.`
     );
   }
   return withoutFluidSizesAt({ ...style, styles }, left);
@@ -514,9 +515,10 @@ export function siteDataLines(site: DtcgSiteData | undefined): string[] {
     const rows = SITE_TEXT_ROLES.filter(role =>
       Object.hasOwn(site.siteText ?? {}, role)
     ).map(role => SITE_TEXT_LABELS[role]);
-    if (rows.length > 0) lines.push(`Site text: ${rows.join(", ")}`);
+    if (rows.length > 0)
+      lines.push(`${EDITOR_WORDS.siteText}: ${rows.join(", ")}`);
   }
-  if (site.order !== undefined) lines.push("The order of your colours");
+  if (site.order !== undefined) lines.push("The order of your colors");
   if (site.fluidRange !== undefined) {
     lines.push(
       `Fluid sizes grow from ${String(site.fluidRange.min)}px to ${String(site.fluidRange.max)}px wide`
@@ -525,8 +527,8 @@ export function siteDataLines(site: DtcgSiteData | undefined): string[] {
   if (site.builtInColoursShown !== undefined) {
     lines.push(
       site.builtInColoursShown
-        ? "Built-in colours are shown"
-        : "Built-in colours are hidden"
+        ? "Built-in colors are shown"
+        : "Built-in colors are hidden"
     );
   }
   return lines;

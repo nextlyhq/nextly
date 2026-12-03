@@ -78,9 +78,10 @@ their place.
 
 - The receiver's address assumes Nextly's handler is mounted at `/admin/api`, as a
   scaffolded project mounts it, under the app's `basePath` where it has one.
-- A plain form post through the page builder carries no file. A provider's form with a file
-  field says "This form needs JavaScript to send a file." beside the field, and the route
-  refuses a post to it with that sentence rather than sending it on without the file.
+- A form with a file field is sent in one request, its files with its answers. Some hosts
+  cap a request's body: Vercel Functions take at most 4.5 MB, so there a post carrying
+  more than that fails, whatever the field allows. The Forms plugin's own upload route
+  meets the same cap. Set a file field's limit below your host's.
 
 ## The receiving route
 
@@ -92,14 +93,14 @@ JavaScript.
 
 Beside the visitor's answers, a post carries these hidden fields:
 
-| Field     | What it holds                                                                                                                                                                                                                                                          |
-| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `_form`   | The document that defines the form: `page:<id>`, `template:<id>`, `component:<id>`, `layout:<id>:<area>` for the component a header & footer set places in an area, or `entry:<collection>:<id>` for a collection's entry drawn by its design, its own blocks included |
-| `_node`   | The form block's id in that document                                                                                                                                                                                                                                   |
-| `_return` | The path to come back to, such as `/contact`                                                                                                                                                                                                                           |
-| `_item`   | For a form repeated in a collection list, the item's position from 0, after those of the lists around it (`0-3`)                                                                                                                                                       |
-| `_locale` | The page's language, when the site has several                                                                                                                                                                                                                         |
-| `_hp`     | The spam trap. The Form block draws it hidden; a person leaves it empty                                                                                                                                                                                                |
+| Field     | What it holds                                                                                                                                                                                                                                                      |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `_form`   | The document that defines the form: `page:<id>`, `template:<id>`, `component:<id>`, `layout:<id>:<area>` for the component a header & footer places in an area, or `entry:<collection>:<id>` for a collection's entry drawn by its design, its own blocks included |
+| `_node`   | The form block's id in that document                                                                                                                                                                                                                               |
+| `_return` | The path to come back to, such as `/contact`                                                                                                                                                                                                                       |
+| `_item`   | For a form repeated in a collection list, the item's position from 0, after those of the lists around it (`0-3`)                                                                                                                                                   |
+| `_locale` | The page's language, when the site has several                                                                                                                                                                                                                     |
+| `_hp`     | The spam trap. The Form block draws it hidden; a person leaves it empty                                                                                                                                                                                            |
 
 The route answers with a `303` back to `_return`, with the outcome in the fragment:
 `#form-<id>-sent`, `#form-<id>-invalid`, `#form-<id>-closed` or `#form-<id>-error`. A form
@@ -113,6 +114,7 @@ In this order, each before the work it guards:
 
 1. A browser post that another site's page sent (`Sec-Fetch-Site: cross-site`) is refused.
 2. A post over 64 KB, or with more than 200 fields, is refused before it is read further.
+   A form with a file field is the exception: see below.
 3. A post with the spam trap filled is answered exactly as a success, and goes no further:
    nothing is read, counted, sent on or stored.
 4. Each visitor address may send 10 posts a minute. The count is kept in the deployment's
@@ -126,6 +128,28 @@ In this order, each before the work it guards:
 6. Only the fields the form has are passed on; any other name is dropped.
 7. `_return` is used only when it is a path of the same site. Anything else, such as
    `//elsewhere.example` or `https://elsewhere.example/`, sends the visitor to the site's root.
+
+### A form with a file field
+
+A form with a file field posts as `multipart/form-data`, with no JavaScript, and names
+itself in the address it posts to: its hidden fields (`_form`, `_node`, `_return`, and
+`_item` and `_locale` where it has them) are in the action's query too. So the route knows
+the form, and the most its post may hold, before it reads a byte of the post:
+
+1. The post is counted against the visitor's 10 a minute first, the spam trap's too.
+2. The form is read from the published document, and its description from its provider.
+3. The post is read only up to 64 KB plus what the form's file fields take together: each
+   field's largest file (`maxSize`) times the files it takes (`maxFiles`, one where
+   absent). A post over that, by its `Content-Length` or as it is read, sends the visitor
+   back to the form with the `-invalid` outcome, unread. A file field that states no
+   `maxSize` adds nothing to that allowance. The allowance is for the whole post, not each
+   file, so the provider still checks every file against its own field's limit: the Forms
+   plugin refuses a file larger than its field takes, whatever room the post had.
+4. The spam trap, then the provider, as for any post. Only files sent under the names of
+   the form's `file` fields reach the provider, and a file input left empty sends none.
+
+A post from a page drawn before forms named themselves is read as any other, up to 64 KB,
+files included.
 
 ## A simple form
 
@@ -157,7 +181,7 @@ The types come from `@nextlyhq/plugin-sdk/blocks`. Register the provider from yo
 `init`, through the page builder's `forms` service:
 
 ```ts
-import { definePlugin } from "@nextlyhq/plugin-sdk";
+import { definePlugin, entryIdTag } from "@nextlyhq/plugin-sdk";
 import type {
   FormProvider,
   FormProviderService,
@@ -185,6 +209,9 @@ const provider: FormProvider = {
           encoding: "urlencoded",
         }
       : { unavailable: "missing" },
+  // The cache tags a change to the form expires: here, the entry tag of the
+  // row it is stored in, which every write to that row expires.
+  cacheTags: ref => [entryIdTag("acme-forms", ref)],
   // One post, already trimmed to the fields `describe` gave.
   accept: async (_ref, post) =>
     post.answers.get("email")?.[0]
@@ -221,15 +248,39 @@ Registering an id that is already registered stops the site from starting.
 When a post arrives, the page builder asks `describe` for the form as the public sees it.
 A form that is `closed` answers with the `-closed` outcome and a `missing` one with
 `-error`, and `accept` is not called. Otherwise `accept` gets the answers to the described
-fields and the visitor's request, for the provider's own limits and checks. The page
-builder's own spam trap and per-address limit have already run.
+fields, the files sent for its `file` fields (`post.files`, by field name, where any were
+sent), and the visitor's request, for the provider's own limits and checks. The page
+builder's own spam trap and per-address limit have already run. The files are as the
+browser sent them: the provider judges each one's type, size and number, and stores it.
+
+Give each `file` field a `maxSize` (bytes) and, where it takes several files, a
+`maxFiles`: the page builder reads a post only up to what they add up to.
+
+### When a provider's form changes
+
+A page stores which form it places (the provider's `id` and the form's `ref`), never a copy
+of the form, and draws it from `describe` each time the page is rendered. A published page
+is cached, so it keeps the description too, under the tags `cacheTags` names for the form.
+A write that expires one of them refreshes every page that draws the form, its header and
+footer included, with no save of the pages:
+
+- A form stored as an entry of a collection names its entry tag, `entryIdTag(collection,
+ref)` from `@nextlyhq/plugin-sdk`. Every write to that entry expires it: an edit, a
+  publish or unpublish, and a delete, which then draws the form as `missing`.
+- A form kept anywhere else names tags of the plugin's own (`ctx.cache.tag(part)`) and
+  expires them with `ctx.cache.expire(part)` when the form changes.
+
+`cacheTags` is asked on every render, before anything is read, so it answers from `ref`
+alone. A kept description also runs out after about a minute, for what changes a form with
+no write (a closing time passing); a provider without `cacheTags` relies on that alone.
 
 ### How a provider's form is drawn
 
 The Form block draws a provider's form on the server, from what `describe` gives, with the
 same markup and style parts as a simple form, so the block's Style settings apply to both.
 Each described field is drawn as its `kind`'s HTML control, with its label, help,
-placeholder, options, `accept`, `min`, `max` and `pattern`. A field's `provider` values are
+placeholder, options, `accept`, `min`, `max` and `pattern`; a `file` field whose
+`maxFiles` is more than one picks several files. A field's `provider` values are
 drawn as `data-*` attributes on its control, for the provider's own script; the page
 builder never reads them. A form whose `encoding` is `multipart` posts as
 `multipart/form-data`.

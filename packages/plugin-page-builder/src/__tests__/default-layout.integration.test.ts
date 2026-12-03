@@ -590,7 +590,9 @@ describe.each(getConfiguredTestDialects())(
           })
         );
 
-        expect(messageOf(error)).toContain("Choose another default first");
+        expect(messageOf(error)).toContain(
+          "Make another header & footer the default before deleting it."
+        );
         expect((await rowOf(t, id)).status).toBe("published");
       });
 
@@ -608,7 +610,9 @@ describe.each(getConfiguredTestDialects())(
           })
         );
 
-        expect(messageOf(error)).toContain("Choose another default first");
+        expect(messageOf(error)).toContain(
+          "Make another header & footer the default before unpublishing it."
+        );
         expect((await rowOf(t, id)).status).toBe("published");
       });
 
@@ -785,7 +789,7 @@ describe.each(getConfiguredTestDialects())(
      */
     describe("batch writes inside a transaction", () => {
       const ONE_AT_A_TIME =
-        "delete or unpublish header & footer sets one at a time";
+        "delete or unpublish headers & footers one at a time";
 
       it("refuses a batch delete of the default and changes nothing", async () => {
         const t = await boot();

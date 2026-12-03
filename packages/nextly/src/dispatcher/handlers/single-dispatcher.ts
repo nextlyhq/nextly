@@ -163,6 +163,7 @@ import {
   readConfirmedDeletions,
   withCountedDrops,
 } from "../helpers/confirmed-deletions";
+import { withContentMenuGroups } from "../helpers/content-menu-groups";
 import { refuseChangeDefinedInCode } from "../helpers/defined-in-code";
 import { buildFullDesiredSchema } from "../helpers/desired-schema";
 import {
@@ -810,7 +811,7 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
       );
       // The site's own Singles or the plugins', as conditions on the same
       // query: the plugins' list only narrows what the reader may read.
-      const slugLists = await slugListsForOwner(owner, "singles", readable);
+      const slugLists = slugListsForOwner(owner, "singles", readable);
 
       const result = await svc.registry.listSingles({
         source: p.source as "code" | "ui" | "built-in" | undefined,
@@ -833,7 +834,11 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
       return respondList(
         await withRemovedFromCodeMarks(
           "single",
-          items as unknown as Record<string, unknown>[]
+          // Each Single's `admin.group` answered as the one Content menu
+          // group it is listed under, so the admin never reads `sidebarGroup`.
+          await withContentMenuGroups(
+            items as unknown as Record<string, unknown>[]
+          )
         ),
         offsetPaginationToMeta({
           total: result.total,
@@ -1321,6 +1326,10 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
             enrichedData as unknown as SingleWithFields
           ),
           ...draftSplitResponseFields(draftSplit),
+          // Which of `title` and `slug` are the author's own fields, so the
+          // editor saves them as stored or typed; the others it pins to the
+          // Single's label and slug.
+          ownIdentityFields: svc.registry.getOwnIdentityFields(slug),
           // The workflow that holds this Single's publishing, so the editor
           // knows whether a review state is coming before it reads one: one
           // with none publishes without waiting. `null` where none is

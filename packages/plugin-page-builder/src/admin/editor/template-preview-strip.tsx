@@ -1,9 +1,19 @@
 "use client";
 
 /**
- * The Previewing strip of a template's editor, pinned above the canvas:
- * "Previewing", then a chip naming the entry the template is drawn with and
- * its status, which opens a picker of the entries the author may preview.
+ * The bar of a collection template's editor, pinned above the canvas:
+ * "Editing the Post template · changes show on 40 posts · Previewing", then
+ * a chip naming the entry the template is drawn with and its status, which
+ * opens a picker of the entries the author may preview. Drawn as the bar
+ * over a header edited in place is, since an edit here reaches every post
+ * that follows the template.
+ *
+ * - The count is the Pages panel's "Used by N entries", read with it: the
+ *   collection's entries, less those a design of their own serves, counted
+ *   exactly. Hovering or focusing it says who it leaves out. Until it is
+ *   known, or where it could not be read, the bar leaves it out.
+ * - An entry's own design reaches its one entry, so it keeps a plain
+ *   "Previewing" row instead, naming that entry with nothing to choose.
  *
  * Above the canvas rather than in the top bar, so the entry's full title is
  * readable at every width the editor opens at; the top bar keeps the
@@ -17,7 +27,7 @@
  * - Shift+Alt+Down and Shift+Alt+Up preview the next and the previous entry
  *   in the list's order, wrapping, from the canvas or the panels but never
  *   while typing; each switch is said in a quiet toast.
- * - With no entry to preview, the chip says so, and a notice under the strip
+ * - With no entry to preview, the chip says so, and a notice under the bar
  *   says bound text shows its fallback meanwhile. The words are the same
  *   whether the collection is empty or the author may read none of it.
  *
@@ -28,6 +38,7 @@ import { keyHint } from "@nextlyhq/builder";
 import {
   PREVIEWED_ENTRY_KEYS,
   PreviewedEntryProvider,
+  RepeatedTextHint,
   useComposedEntryContent,
   type EntryContentLimits,
   type PreviewedCollection,
@@ -40,6 +51,7 @@ import {
   useCurrentUserId,
   useDocumentIdentity,
   useDocumentLocale,
+  usePluginRoute,
   useWidgetClock,
   type DocumentIdentity,
 } from "@nextlyhq/plugin-sdk/admin";
@@ -63,10 +75,12 @@ import {
   ChevronDown,
   Eye,
   Info,
+  LayoutTemplate,
   Plus,
   RotateCw,
 } from "lucide-react";
 import {
+  type ComponentProps,
   createContext,
   useContext,
   useEffect,
@@ -84,17 +98,25 @@ import {
   type Path,
 } from "react-hook-form";
 
+import { PAGE_BUILDER_PLUGIN_NAME } from "../../library-contract";
 import {
   TEMPLATE_ENTRY_ID_FIELD,
   TEMPLATE_TARGET_FIELDS,
   type PreviewCollectionLabels,
   type PreviewEntryItem,
 } from "../../templates/template-preview-contract";
+import {
+  TEMPLATES_PANEL_ROUTE_PATH,
+  type TemplatesPanelResponse,
+  type TemplateUse,
+} from "../../templates/templates-panel-contract";
+import { inSentence } from "../entry-designs-client";
 import { StatusPill } from "../status-pill";
 import { listPreviewEntries } from "../template-preview-client";
 
 import { entryCreatePath, entryEditPath } from "./builder-address";
 import { CanvasEntryProvider, type CanvasEntryRead } from "./canvas-entry";
+import { repeatedTextHintStoreFor } from "./editor-preference-stores";
 import {
   followingCanvas,
   useRefreshOnFocus,
@@ -202,14 +224,15 @@ export function TemplatePreviewScope<TFieldValues extends FieldValues>({
   const userId = useCurrentUserId();
   // The language the editor edits, as the editor's own reads take it.
   const locale = useDocumentLocale()?.code ?? undefined;
+  const templateId = templateIdOf(identity);
   const read = useTemplatePreview({
     collection,
-    templateId:
-      identity?.kind === "collection" ? identity.documentId : undefined,
+    templateId,
     userId,
     locale,
     entry,
   });
+  const reach = useTemplateReach(templateId, entry);
   // The canvas's own read of the entry, heard here and asked again with a
   // retry, so the strip and the seam name an entry only once both the entry
   // and the canvas's read of it have answered.
@@ -217,7 +240,7 @@ export function TemplatePreviewScope<TFieldValues extends FieldValues>({
     undefined
   );
   const [retry, setRetry] = useState(0);
-  const preview = useFollowedPreview(read, canvasRead, setRetry);
+  const preview = useFollowedPreview(read, canvasRead, setRetry, reach);
   // The entry the strip names, read by the canvas from the moment it is
   // chosen, so the two never name different entries; none where its own
   // read failed, so bound text draws its fallback as the strip says. Taken
@@ -268,14 +291,73 @@ export function TemplatePreviewScope<TFieldValues extends FieldValues>({
 function useFollowedPreview(
   read: TemplatePreview,
   canvasRead: CanvasEntryRead | undefined,
-  setRetry: (next: (count: number) => number) => void
+  setRetry: (next: (count: number) => number) => void,
+  reach: TemplateReachRead
 ): TemplatePreview {
-  const preview = useMemo(
-    () => followingCanvas(read, canvasRead, () => setRetry(count => count + 1)),
-    [read, canvasRead, setRetry]
-  );
+  const { use, refetch } = reach;
+  const preview = useMemo(() => {
+    const followed = followingCanvas(read, canvasRead, () =>
+      setRetry(count => count + 1)
+    );
+    return {
+      ...followed,
+      reach: use,
+      // The count is asked again with the list, so a post made in another
+      // tab is counted on return as it is listed.
+      refresh: () => {
+        followed.refresh();
+        refetch();
+      },
+    };
+  }, [read, canvasRead, setRetry, use, refetch]);
   useRefreshOnFocus(preview.refresh);
   return preview;
+}
+
+/** How far an edit of the template reaches, and how to ask again. */
+interface TemplateReachRead {
+  readonly use: TemplateUse | undefined;
+  readonly refetch: () => void;
+}
+
+/** The template's own id, from the document the editor edits. */
+function templateIdOf(identity: DocumentIdentity | null): string | undefined {
+  return identity?.kind === "collection" ? identity.documentId : undefined;
+}
+
+/**
+ * How far an edit of the template reaches, from the Pages panel's own read
+ * of the templates (one request between the two, by the admin's cache): its
+ * use, found by the template's id. Nothing is asked for an own design
+ * (`ownEntry`), which reaches its one entry, nor without an id.
+ */
+function useTemplateReach(
+  id: string | undefined,
+  ownEntry: string | undefined
+): TemplateReachRead {
+  const templateId = ownEntry === undefined ? id : undefined;
+  const read = usePluginRoute<TemplatesPanelResponse>({
+    plugin: PAGE_BUILDER_PLUGIN_NAME,
+    path: TEMPLATES_PANEL_ROUTE_PATH,
+    staleTime: 0,
+    enabled: templateId !== undefined,
+  });
+  // A failed read keeps its last answer beside the error: that count may be
+  // out of date, so none is said rather than an old one.
+  const use =
+    templateId === undefined || read.error !== null
+      ? undefined
+      : read.data?.items.find(item => item.id === templateId)?.use;
+  const { refetch } = read;
+  return useMemo(
+    () => ({
+      use,
+      refetch: () => {
+        if (templateId !== undefined) refetch();
+      },
+    }),
+    [use, refetch, templateId]
+  );
 }
 
 /**
@@ -287,7 +369,7 @@ function usePreviewedCollectionOf(
   collection: string | undefined,
   preview: TemplatePreview
 ): PreviewedCollection | undefined {
-  const { labels, blocksFields } = preview;
+  const { labels, blocksFields, richTextFields } = preview;
   return useMemo(
     (): PreviewedCollection | undefined =>
       collection === undefined
@@ -297,6 +379,9 @@ function usePreviewedCollectionOf(
             singular: inSentence(labels.singular),
             plural: labels.plural,
             blocksFields,
+            // What Entry content's note offers to connect a Rich text block
+            // to, where the collection has no blocks field.
+            ...(richTextFields === undefined ? {} : { richTextFields }),
             // Its label where the collection has the field, else its name
             // in the admin's words, for one the collection no longer has.
             fieldLabel: name =>
@@ -304,13 +389,49 @@ function usePreviewedCollectionOf(
               humanizeFieldName(name),
             entryHref: id => entryEditPath(collection, id),
           },
-    [collection, labels.singular, labels.plural, blocksFields]
+    [collection, labels.singular, labels.plural, blocksFields, richTextFields]
   );
 }
 
-/** A label in the words a sentence reads it in: "posts", "post". */
-function inSentence(label: string): string {
-  return label.toLowerCase();
+/**
+ * The word the repeated-text hint names an entry by ("post"), on a
+ * collection's template only: an own design's text shows on its one entry,
+ * and any other document repeats on nothing, so neither has the hint.
+ */
+export function repeatedTextEntryOf(
+  preview: TemplatePreview | undefined
+): string | undefined {
+  if (preview === undefined || preview.fixed) return undefined;
+  return inSentence(preview.labels.singular);
+}
+
+/**
+ * The value open for typing on the canvas that the repeated-text hint hears:
+ * plain text, as a heading's, or a line the rich-text editor edits, as a
+ * Text block's; none while a header or footer is edited in place, whose text
+ * is the site's, not the template's.
+ */
+export function typedValueOf<T>(
+  inline: { readonly editing: T | null; readonly editingRich: T | null },
+  target: string
+): T | null {
+  if (target !== "page") return null;
+  return inline.editing ?? inline.editingRich;
+}
+
+/**
+ * The one-time hint on plain text typed into a collection template, for the
+ * canvas's overlay: drawn on a collection's template only, and remembered
+ * for the author signed in.
+ */
+export function TemplateTextHint(
+  props: Omit<ComponentProps<typeof RepeatedTextHint>, "entry" | "seen">
+): JSX.Element | null {
+  const entry = repeatedTextEntryOf(useTemplatePreviewState());
+  const userId = useCurrentUserId();
+  const seen = useMemo(() => repeatedTextHintStoreFor(userId), [userId]);
+  if (entry === undefined) return null;
+  return <RepeatedTextHint {...props} entry={entry} seen={seen} />;
 }
 
 /** "No posts to preview", the same for an empty and an unreadable collection. */
@@ -376,7 +497,10 @@ function useSwitchKeys(preview: TemplatePreview): void {
   );
 }
 
-/** The strip, as the editor hands it to the shell's canvas strip slot. */
+/**
+ * The bar, as the editor hands it to the shell's canvas strip slot: a
+ * collection template's amber bar, or an own design's plain Previewing row.
+ */
 export function TemplatePreviewStrip({
   preview,
   visitor,
@@ -393,18 +517,103 @@ export function TemplatePreviewStrip({
     <div data-template-preview="">
       {/* An own design's one entry is not chosen, so no keys step through. */}
       {preview.fixed ? null : <SwitchKeys preview={preview} />}
-      <div className="nx-preview-strip">
-        {/* Never dropped: it keeps the template's status and the entry's apart. */}
-        <span>Previewing</span>
-        {preview.fixed ? (
+      {preview.fixed ? (
+        <div className="nx-preview-strip">
+          {/* Never dropped: it keeps the template's status and the entry's apart. */}
+          <span>Previewing</span>
           <FixedEntry preview={preview} />
-        ) : (
-          <EntryPicker preview={preview} />
-        )}
-      </div>
+        </div>
+      ) : (
+        <TemplateBar preview={preview} />
+      )}
       {visitor}
       <PreviewNotice preview={preview} />
     </div>
+  );
+}
+
+/** The dot between the bar's phrases, a pause to a screen reader. */
+function Dot(): JSX.Element {
+  return (
+    <>
+      {" "}
+      <span className="nx-template-bar__dot" aria-hidden="true">
+        ·
+      </span>{" "}
+    </>
+  );
+}
+
+/**
+ * The amber bar over a collection template's canvas: what is edited, how
+ * many entries it reaches, and the entry it is previewed with.
+ */
+function TemplateBar({
+  preview,
+}: {
+  readonly preview: TemplatePreview;
+}): JSX.Element {
+  const { labels, reach } = preview;
+  return (
+    <div
+      className="nx-region-bar nx-template-bar"
+      data-template-bar=""
+      role="region"
+      aria-label={`Editing the ${labels.singular} template`}
+    >
+      <LayoutTemplate
+        aria-hidden="true"
+        size={14}
+        className="nx-template-bar__icon"
+      />
+      <p className="nx-region-bar__words nx-template-bar__words">
+        Editing the <b>{labels.singular} template</b>
+        {reach === undefined ? null : (
+          <>
+            <Dot />
+            changes show on <ReachCount reach={reach} labels={labels} />
+          </>
+        )}
+        <Dot />
+      </p>
+      {/* Never cut: it keeps the template's status and the entry's apart. */}
+      <span className="nx-template-bar__previewing">Previewing</span>
+      <EntryPicker preview={preview} />
+    </div>
+  );
+}
+
+/** "40 posts", "1 post": a count with the collection's own name. */
+function countWords(count: number, labels: PreviewCollectionLabels): string {
+  return `${String(count)} ${inSentence(count === 1 ? labels.singular : labels.plural)}`;
+}
+
+/**
+ * The bar's count, exact. Where some entries have a design of their own, a
+ * hover or focus says so: "40 of 42 posts. 2 have their own design."
+ */
+function ReachCount({
+  reach,
+  labels,
+}: {
+  readonly reach: TemplateUse;
+  readonly labels: PreviewCollectionLabels;
+}): JSX.Element {
+  const shown = countWords(reach.entries, labels);
+  if (reach.own === 0) return <span>{shown}</span>;
+  const own = `${String(reach.own)} ${reach.own === 1 ? "has its" : "have their"} own design.`;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        {/* Focusable, so the keyboard reaches what a hover says. */}
+        <span className="nx-template-bar__count" tabIndex={0}>
+          {shown}
+        </span>
+      </TooltipTrigger>
+      <TooltipContent>
+        {`${String(reach.entries)} of ${countWords(reach.total, labels)}. ${own}`}
+      </TooltipContent>
+    </Tooltip>
   );
 }
 
@@ -430,8 +639,8 @@ function PreviewNotice({
       <Info aria-hidden="true" size={14} />
       <p>
         {unreadable === undefined
-          ? `${nothingToPreview(labels)}. Bound text shows its fallback until there is one.`
-          : `${unreadable.title} couldn’t be read. Bound text shows its fallback meanwhile.`}
+          ? `${nothingToPreview(labels)}. Connected text shows its fallback until there is one.`
+          : `${unreadable.title} couldn’t be read. Connected text shows its fallback meanwhile.`}
       </p>
       {unreadable === undefined ? null : (
         <button

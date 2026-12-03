@@ -29,6 +29,11 @@ import type {
   RequestedProperty,
 } from "@nextlyhq/blocks-engine";
 import {
+  REUSE_FAMILY_WORDS,
+  ReuseMark,
+  turnedIntoComponent,
+} from "@nextlyhq/builder";
+import {
   ExposurePicker,
   useModalKeyboardHold,
   type EditorState,
@@ -119,22 +124,28 @@ const DEFINITION_WAIT_MS = 8000;
 /** The form's one title, the menu item's own words. */
 const TITLE = "Turn into component";
 
-/** What the submit says and the toast reports, by the way chosen. */
+/** What the submit says, by the way chosen. */
 const COPY: Record<
   ComponentFromSelectionAction,
-  { submit: string; working: string; done: string }
+  { submit: string; working: string }
 > = {
   "save-as": {
     submit: "Save component",
     working: "Saving…",
-    done: "Component saved",
   },
   convert: {
     submit: "Turn into component",
     working: "Turning into a component…",
-    done: "Turned into a component. Edit it once and every page updates.",
   },
 };
+
+/**
+ * What the toast reports, by the way chosen: a convert names the component
+ * and says it stays linked.
+ */
+function doneWords(action: ComponentFromSelectionAction, name: string): string {
+  return action === "convert" ? turnedIntoComponent(name) : "Component saved";
+}
 
 /** The form, or nothing while no one has asked. */
 export function ComponentFromSelectionPrompt(
@@ -331,7 +342,7 @@ function ComponentForm(
   const [failed, setFailed] = React.useState(false);
   const [pending, setPending] = React.useState<PendingOps | null>(null);
   const check = useDryRun(writer.preview, asked, action);
-  usePendingApply(pending, props, copy.done);
+  usePendingApply(pending, props, doneWords(action, metadata.title.trim()));
   useModalKeyboardHold("component-from-selection-dialog", true);
 
   const unnamed = exposed.some(entry => entry.label.trim() === "");
@@ -374,7 +385,7 @@ function ComponentForm(
       setPending({ id: result.component.id, ops: result.pageOps });
       return;
     }
-    toast.success(copy.done);
+    toast.success(doneWords(action, metadata.title.trim()));
     onClose();
   };
 
@@ -397,10 +408,16 @@ function ComponentForm(
           aria-busy={busy || check.state === "checking"}
         >
           <DialogHeader>
-            <DialogTitle>{TITLE}</DialogTitle>
+            <DialogTitle className="nx-builder-tokens flex items-center gap-2">
+              {TITLE}
+              {/* The line under it says the family to a screen reader. */}
+              <span aria-hidden="true" className="flex">
+                <ReuseMark family="linked" />
+              </span>
+            </DialogTitle>
             <DialogDescription>
               {action === "convert"
-                ? `${asked.subject} will become a new component. Edit the component later and every page that uses it follows.`
+                ? `${REUSE_FAMILY_WORDS.turnIntoComponentLine} ${asked.subject} will become a new component.`
                 : `${asked.subject} will be saved as a new component. This page is not changed.`}
             </DialogDescription>
           </DialogHeader>

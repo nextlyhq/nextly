@@ -166,6 +166,26 @@ export {
 } from "../components/features/entries/EntryForm/DocumentSavePublish";
 
 /**
+ * What a status-carrying Save and Publish read, decided apart from drawing
+ * them: Save's "Save", "Saving…", "Retry save" or a quiet "✓ Saved", and
+ * Publish's "Publishing…", "Scheduled", "Publish", "Publish changes" or a
+ * quiet "Published", each first match wins, with the lifecycle Publish is
+ * decided from. Exported for the plugin surface, so a Save and Publish that
+ * store something other than the document (a header edited in place) read
+ * their states by the same rules as the document's own, rather than by a
+ * copy.
+ */
+export {
+  publishButtonView,
+  saveButtonView,
+  type PublishButtonInput,
+  type PublishButtonView,
+  type SaveButtonInput,
+  type SaveButtonView,
+} from "../components/features/entries/EntryForm/save-publish-state";
+export type { DocumentLifecycle } from "../components/features/entries/EntryForm/useDocumentActionBindings";
+
+/**
  * How a document view restores its own field from a recovery point, as an edit
  * it can undo. Exported for the plugin surface.
  */

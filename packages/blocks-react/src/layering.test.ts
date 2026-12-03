@@ -73,6 +73,10 @@ const NEXT_ONLY_IMPORTS = [
   // nothing extra and gets no unmet-peer warning.
   "nextly",
   "nextly/runtime",
+  // Core's rule for which field names an entry (`entryTitleField`), which a
+  // route asks when it gives a link its entry's title: one rule for the
+  // admin, the dashboard and a page, rather than a copy here.
+  "nextly/config",
 ];
 
 /** Files that are test harness rather than shipped code. */

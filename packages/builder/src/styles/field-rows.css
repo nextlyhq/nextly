@@ -197,36 +197,83 @@ fieldset.nx-inspector__fields {
 }
 
 /*
- * Where an inherited value comes from, in brief, always in sight: the value
- * the control shows greyed is half an answer without it. Muted and small, at
- * the end of the label's row. Up to two lines, since one line of the label
- * column cut "From section · Tablet" short; past two it ends in an ellipsis,
- * its whole sentence in its `title`.
+ * Where an inherited value comes from, in at most three words, always in
+ * sight: the value the control shows greyed is half an answer without it.
+ * A muted pill on the label's line, after the label's words, as the agreed
+ * design draws it beside a value. One line, so the row stays one line: it
+ * gives way before the label does (its shrink a hundred times the label's),
+ * ending in an ellipsis, its whole source in its tooltip and its name.
  */
-.nx-style-inspector__provenance-source {
-  display: -webkit-box;
+.nx-style-inspector__source-tag {
+  flex: 0 100 auto;
   min-width: 0;
-  margin-inline-start: auto;
   overflow: hidden;
-  overflow-wrap: anywhere;
-  text-overflow: ellipsis;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
-  font-size: var(--text-xs);
-  font-weight: 400;
+  padding: 0 0.375rem;
+  border: 1px solid var(--nx-builder-border);
+  border-radius: 999px;
+  font-size: 0.6875rem;
+  font-weight: 500;
+  line-height: 1.4;
   color: var(--nx-builder-text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /*
- * Beside its control, a label has a 7rem column, which it and its source
- * cannot share on one line: the source takes a line of its own under the
- * label there, which the 40px control beside it leaves room for, and the
- * stacked layout below puts it back on the label's row.
+ * An empty size field draws the value in force in its box and its tag
+ * beside it there, where the tag marks the value it belongs to. The label's
+ * own tag is then drawn out of sight, kept for the field's accessible name.
+ */
+.nx-style-inspector__in-field-tag {
+  display: flex;
+  flex: 0 100 auto;
+  /* A word of it at least, cut with an ellipsis, never a lone letter. */
+  min-width: 3.5rem;
+  padding-inline-end: 0.25rem;
+}
+
+/*
+ * The value in force said under a size field, where its words don't fit in
+ * the box: "Same as the text around it · 16 px". Quiet, as a hint is.
+ */
+.nx-style-inspector__inherited-note {
+  margin: 0.25rem 0 0;
+  color: var(--nx-builder-text-muted);
+  font-size: var(--text-xs);
+  line-height: 1.4;
+}
+
+/* Its place kept while the field's own value is typed over it. */
+.nx-style-inspector__in-field-tag[data-held] {
+  visibility: hidden;
+}
+
+.nx-inspector__field:has(.nx-style-inspector__in-field-tag)
+  > label
+  .nx-style-inspector__source-tag {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/*
+ * A label's words and its tag on one line: the words shrink only once the
+ * tag has given way.
  */
 .nx-style-inspector .nx-inspector__field > label {
-  flex-wrap: wrap;
-  row-gap: 0.125rem;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+
+.nx-style-inspector
+  .nx-inspector__field
+  > label
+  > .nx-style-inspector__field-label-text {
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
 /*
@@ -243,14 +290,6 @@ fieldset.nx-inspector__fields {
   /* A pen's horizontal drag is the scrub's, where the browser would take it
      and cancel the pointer; a finger still scrolls the panel and taps. */
   touch-action: pan-y;
-}
-
-.nx-style-inspector
-  .nx-inspector__field
-  > label
-  > .nx-style-inspector__provenance-source {
-  flex-basis: 100%;
-  margin-inline-start: 0;
 }
 
 /*
@@ -284,8 +323,9 @@ fieldset.nx-inspector__fields {
  * A style field's row: its label, its control, then a fixed slot for the
  * reset, on one line at the panel's default width as the design draws it.
  *
- * The label column is at most 7rem: wide enough for the longest common label
- * ("Justify content"), and narrow enough that the widest icon strip (five
+ * The label column is at most 7.5rem: wide enough for the longest common
+ * label beside its value dot ("Background color", which 7rem cut short at
+ * every width), and narrow enough that the widest icon strip (five
  * icons and More) beside it starts where every other control does at the
  * default width. It gives way to a control that needs more room:
  * an icon strip never shrinks, so its column is at least its own width, and a
@@ -296,7 +336,7 @@ fieldset.nx-inspector__fields {
  * ends at one edge and none changes width when a value is set or reset.
  */
 .nx-style-inspector .nx-inspector__field {
-  grid-template-columns: minmax(0, 7rem) minmax(min-content, 1fr) 1.5rem;
+  grid-template-columns: minmax(0, 7.5rem) minmax(min-content, 1fr) 1.5rem;
 }
 
 /*
@@ -395,7 +435,7 @@ label[data-named-above] .nx-style-inspector__field-label-text {
 /*
  * Narrow, a style field stacks: its label on a line of its own, then its
  * control with the reset's slot at that line's end. Only below 17rem, near the
- * inspector's narrowest (16rem of fields at its 280px minimum), where a 7rem
+ * inspector's narrowest (16rem of fields at its 280px minimum), where a 7.5rem
  * label beside a control leaves the control too little room. Above it, a wide
  * control narrows the label column instead.
  */
@@ -435,14 +475,36 @@ label[data-named-above] .nx-style-inspector__field-label-text {
   .nx-style-inspector .nx-inspector__field > .nx-inspector__error {
     grid-column: 1 / -1;
   }
+}
 
-  .nx-style-inspector
-    .nx-inspector__field
-    > label
-    > .nx-style-inspector__provenance-source {
-    flex-basis: auto;
-    margin-inline-start: auto;
-  }
+/*
+ * A shortcut's choices beside its label (a Button's Size, an Icon's Size):
+ * each choice keeps its words whole, so four of them ("Custom" among them)
+ * are too wide beside the label in a narrow panel. There the choices move
+ * under the label instead of cutting it to a few letters. With room, the
+ * label takes the label column first, up to its 7.5rem, so the choices
+ * start where every other control does, and they end where a reset's slot
+ * (1.5rem and its 0.5rem gap) begins.
+ */
+.nx-style-inspector .nx-inspector__field.nx-inspector__field--choices {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 0.5rem;
+}
+
+.nx-style-inspector
+  .nx-inspector__field.nx-inspector__field--choices
+  > .nx-inspector__field-name {
+  flex: 1000 0 auto;
+  max-inline-size: 7.5rem;
+}
+
+.nx-style-inspector
+  .nx-inspector__field.nx-inspector__field--choices
+  > .nx-segment {
+  flex: 1 0 auto;
+  margin-inline-end: 2rem;
 }
 
 /*
@@ -452,4 +514,212 @@ label[data-named-above] .nx-style-inspector__field-label-text {
  */
 .nx-style-inspector [data-slot="accordion-content"][data-state="open"] {
   overflow: visible;
+}
+
+/*
+ * A row's actions, the "Connect to a field" button on a setting, the ⋯
+ * on a sort key, and the ⋯ on a Design row or group heading, shown while
+ * the row is pointed at or anything in it has focus (a tap focuses it), and
+ * while the button's own popup or menu is open; a connected setting draws
+ * its chip in the button's place, always.
+ * At rest they are faded, never hidden, as the value dot above is: each
+ * keeps its place, so nothing in the row moves when it appears, and keeps
+ * its place in the keyboard order and its spoken name. The row at rest is
+ * named in the selector, so this outweighs a button's own disabled fade,
+ * which applies again once the row is pointed at.
+ */
+:is(
+    .nx-binding-row,
+    .nx-list-sort,
+    .nx-vars__line,
+    .nx-vars__group-head,
+    .nx-menu-links__head
+  ):not(:hover, :focus-within)
+  :is(.nx-binding-row__bind, .nx-list-sort__more, .nx-vars__more):not(
+    [data-open],
+    [data-state="open"]
+  ) {
+  opacity: 0;
+}
+
+:is(.nx-binding-row__bind, .nx-list-sort__more, .nx-vars__more) {
+  transition: opacity 120ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :is(.nx-binding-row__bind, .nx-list-sort__more, .nx-vars__more) {
+    transition: none;
+  }
+}
+
+/*
+ * A colour's notes, the contrast readout and the dark-mode note, in room kept
+ * for them across the whole row: a line for each note the colour can show
+ * (`data-reserve`), held while it says nothing, so a note that appears after
+ * a change moves nothing below it. Each note is one line, its detail in its
+ * tooltip.
+ */
+.nx-style-inspector .nx-inspector__field > .nx-style-inspector__colour-notes {
+  grid-column: 1 / -1;
+}
+
+.nx-style-inspector__colour-notes {
+  --nx-colour-note-line: calc(var(--text-xs) * 1.5);
+  display: grid;
+  align-content: start;
+  min-block-size: var(--nx-colour-note-line);
+}
+
+.nx-style-inspector__colour-notes[data-reserve="2"] {
+  min-block-size: calc(2 * var(--nx-colour-note-line));
+}
+
+.nx-style-inspector__colour-notes > * {
+  margin: 0;
+  overflow: hidden;
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/*
+ * The minimum and maximum of one dimension side by side ("Min width · Max
+ * width", "Min height · Max height") from a 320px panel (a 18.5rem field
+ * column), each with its label above its control; one under the other,
+ * as every other row, below that. The section's rows wrap rather than
+ * stack, every row but a pair taking the whole line, so only the pairs
+ * change. A row's setting slot draws no box of its own (`display:
+ * contents`), so the rows laid out are the slots' children. The section is
+ * found in `:where`, so the pairs' own rule below outweighs the whole-line
+ * one.
+ */
+.nx-inspector__fields:where(
+  :has(
+    > .nx-setting
+      > .nx-style-inspector__property:is(
+        [data-property="minWidth"],
+        [data-property="minHeight"]
+      )
+  )
+) {
+  flex-flow: row wrap;
+}
+
+.nx-inspector__fields:where(
+    :has(
+      > .nx-setting
+        > .nx-style-inspector__property:is(
+          [data-property="minWidth"],
+          [data-property="minHeight"]
+        )
+    )
+  )
+  > *,
+.nx-inspector__fields:where(
+    :has(
+      > .nx-setting
+        > .nx-style-inspector__property:is(
+          [data-property="minWidth"],
+          [data-property="minHeight"]
+        )
+    )
+  )
+  > .nx-setting
+  > * {
+  flex: 1 1 100%;
+  min-inline-size: 0;
+}
+
+@container nx-inspector-fields (min-width: 18.5rem) {
+  .nx-inspector__fields
+    > .nx-setting
+    > .nx-style-inspector__property:is(
+      [data-property="minWidth"],
+      [data-property="maxWidth"],
+      [data-property="minHeight"],
+      [data-property="maxHeight"]
+    ) {
+    flex-basis: calc(50% - var(--nx-builder-row-gap) / 2);
+  }
+
+  .nx-style-inspector__property:is(
+      [data-property="minWidth"],
+      [data-property="maxWidth"],
+      [data-property="minHeight"],
+      [data-property="maxHeight"]
+    )
+    > .nx-inspector__field {
+    grid-template-columns: minmax(0, 1fr) 1.5rem;
+  }
+
+  .nx-style-inspector__property:is(
+      [data-property="minWidth"],
+      [data-property="maxWidth"],
+      [data-property="minHeight"],
+      [data-property="maxHeight"]
+    )
+    > .nx-inspector__field
+    > * {
+    grid-column: 1;
+  }
+
+  .nx-style-inspector__property:is(
+      [data-property="minWidth"],
+      [data-property="maxWidth"],
+      [data-property="minHeight"],
+      [data-property="maxHeight"]
+    )
+    > .nx-inspector__field
+    > label {
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+
+  .nx-style-inspector__property:is(
+      [data-property="minWidth"],
+      [data-property="maxWidth"],
+      [data-property="minHeight"],
+      [data-property="maxHeight"]
+    )
+    > .nx-inspector__field
+    > [data-action="reset"] {
+    grid-column: 2;
+    grid-row: 2;
+  }
+}
+
+/*
+ * What a green value in the spacing box means: one small mark at the box's
+ * top corner, opposite its "Margin" label, whose tooltip says it. A hit area
+ * of 24px, the icon muted until it is pointed at or focused.
+ */
+.nx-spacing-box:has(> .nx-spacing-box__legend) {
+  position: relative;
+}
+
+.nx-spacing-box__legend {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  display: inline-grid;
+  place-items: center;
+  inline-size: 1.5rem;
+  block-size: 1.5rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--nx-builder-text-muted);
+  cursor: help;
+}
+
+.nx-spacing-box__legend:hover,
+.nx-spacing-box__legend:focus-visible {
+  color: var(--nx-foreground);
+}
+
+.nx-spacing-box__legend:focus-visible {
+  outline: 2px solid var(--nx-ring);
+  outline-offset: 1px;
 }

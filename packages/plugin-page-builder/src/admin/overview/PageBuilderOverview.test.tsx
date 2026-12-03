@@ -120,15 +120,15 @@ describe("the overview's bindings to fix", () => {
   it("leads the page while there are any, with a link to review them", () => {
     show({ libraries: LIBRARIES, usedIn: USES }, 2);
     const notice = screen.getByTestId("overview-bindings");
-    expect(notice.textContent).toContain("2 bindings to fix.");
+    expect(notice.textContent).toContain("2 connected fields to fix.");
     expect(notice.textContent).toContain(
-      "A field changed after these blocks were bound to it."
+      "A field changed after these blocks were connected to it."
     );
     expect(
       within(notice).getByRole("link", { name: "Review" }).getAttribute("href")
     ).toBe(BINDINGS_TO_FIX_PAGE_HREF);
     // First: before the libraries.
-    const library = screen.getByRole("region", { name: "Library" });
+    const library = screen.getByRole("region", { name: "Linked" });
     expect(
       notice.compareDocumentPosition(library) & Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
@@ -139,7 +139,7 @@ describe("the overview's bindings to fix", () => {
   it("says one binding in the singular", () => {
     show({ libraries: LIBRARIES, usedIn: USES }, 1);
     expect(screen.getByTestId("overview-bindings").textContent).toContain(
-      "1 binding to fix."
+      "1 connected field to fix."
     );
   });
 
@@ -147,7 +147,7 @@ describe("the overview's bindings to fix", () => {
     show({ libraries: LIBRARIES, usedIn: USES }, 0);
     expect(screen.queryByTestId("overview-bindings")).toBeNull();
     // The control: the rest of the page is drawn.
-    expect(screen.getByRole("region", { name: "Library" })).toBeDefined();
+    expect(screen.getByRole("region", { name: "Linked" })).toBeDefined();
   });
 });
 
@@ -204,12 +204,12 @@ describe("the overview's libraries", () => {
     expect(said).toEqual([
       [
         "Header & footer",
-        'The header and footer around your pages. A site can have more than one set, for example "Main" and "Landing".',
-        "New header & footer set",
+        "The header and footer around your pages.",
+        "New header & footer",
       ],
       [
         "Saved sections",
-        "Ready-made parts of a page. Insert one, then change it freely. Changes stay on that page.",
+        "Ready-made parts of a page. Add one, then change it freely.",
         "New saved section",
       ],
       [
@@ -223,6 +223,46 @@ describe("the overview's libraries", () => {
         "New collection template",
       ],
     ]);
+  });
+
+  it("groups the reusable things under Linked and Copies, explaining each in one line", () => {
+    show({ libraries: LIBRARIES, usedIn: USES }, 0);
+    const linked = screen.getByRole("region", { name: "Linked" });
+    const copies = screen.getByRole("region", { name: "Copies" });
+    const cardsIn = (group: HTMLElement) =>
+      [...group.querySelectorAll("[data-testid^='overview-library-']")]
+        .map(card => card.getAttribute("data-testid"))
+        .filter(id => id !== "overview-library-count");
+    expect(cardsIn(linked)).toEqual([
+      "overview-library-components",
+      "overview-library-layouts",
+      "overview-library-templates",
+    ]);
+    expect(cardsIn(copies)).toEqual(["overview-library-patterns"]);
+    // Each group's heading is its mark, and one line says what it means.
+    const heading = within(linked).getByRole("heading", { level: 2 });
+    expect(heading.querySelector(".nx-reuse-mark")?.textContent).toBe("Linked");
+    expect(
+      within(copies)
+        .getByRole("heading", { level: 2 })
+        .querySelector(".nx-reuse-mark")?.textContent
+    ).toBe("Copies");
+    expect(
+      within(linked).getByText(
+        "Change it once, and every page that uses it changes."
+      )
+    ).toBeTruthy();
+    expect(
+      within(copies).getByText(
+        "Added to a page as a copy. Change it there freely; nothing else changes. Starter pages work the same way."
+      )
+    ).toBeTruthy();
+  });
+
+  it("draws no group the reader can read nothing in", () => {
+    show({ libraries: LIBRARIES.slice(1), usedIn: USES }, 0);
+    expect(screen.getByRole("region", { name: "Linked" })).toBeDefined();
+    expect(screen.queryByRole("region", { name: "Copies" })).toBeNull();
   });
 
   it("offers no New where the reader may not create", () => {

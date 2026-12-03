@@ -99,7 +99,7 @@ async function storeAndApply(
  * the host hands it, answered as each new library arrives, and at most
  * {@link SAVE_AS_DRAWN_WAIT_MS}.
  */
-function useDrawnIn(
+export function useDrawnIn(
   library: readonly NamedClass[] | undefined
 ): (id: string) => Promise<void> {
   const latest = React.useRef(library);

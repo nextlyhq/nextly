@@ -4,7 +4,7 @@
  * The top bar's ⋯ menu, at its far end after Save and Publish: what the
  * document's own form holds that the builder doesn't, one step away.
  *
- * - "Open as form" opens the document's form, where its history, versions,
+ * - "Open in the content editor" opens the document's form, where its history, versions,
  *   languages, scheduling, releases and other plugins' panels are. It is the
  *   same move as the editor's own way back to the form, so unsaved work goes
  *   with it and nothing asks: both are views of one document.
@@ -17,6 +17,7 @@
  *
  * @module admin/editor/editor-more-menu
  */
+import { MESSAGE_WORDS } from "@nextlyhq/builder";
 import {
   PIN_TO_DASHBOARD_ACTION,
   useDocumentActions,
@@ -34,8 +35,8 @@ import { MoreHorizontal } from "lucide-react";
 /** The menu button's name, as the entry page's own ⋯ is named. */
 const MORE_ACTIONS = "More actions";
 
-/** The way to the document's form. */
-const OPEN_AS_FORM = "Open as form";
+/** The way to the document's form, the content editor, in the glossary's words. */
+const OPEN_AS_FORM = MESSAGE_WORDS.openInContentEditor;
 
 export function EditorMoreMenu({
   onOpenAsForm,

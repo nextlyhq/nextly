@@ -2,14 +2,17 @@
 
 /**
  * The Styles tab's Block styles section, driven as an author meets it: its
- * heading and line, one folding group per block type with its tiles and
- * "+ New <block> style", the ★ and Hidden chips, each row's ⋯ menu offering
- * what the style may do, and the keys that reach each action.
+ * heading and line, one folding group per block type with its cards and
+ * "+ New <block> style", "★ <default>" on a folded group, the ★ Default and
+ * Hidden badges, each card's use line in its tooltip and atop its ⋯ menu,
+ * the menu offering what the style may do, "Start from:" when making one,
+ * and the keys that reach each action.
  *
  * @module block-looks-group.test
  */
 import type { NamedClass } from "@nextlyhq/blocks-engine";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -23,6 +26,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { blockLookGroups } from "./block-look-rows";
 import { BlockLooksGroup } from "./block-looks-group";
 import type { BlockStyleActions } from "../../styles/block-style-actions";
+import type { SharedStyleReach } from "../../styles/shared-style-library";
 import { labelNotInName } from "../../label-in-name.fixture";
 
 afterEach(cleanup);
@@ -117,6 +121,26 @@ function accessibleNameOf(element: HTMLElement): string | undefined {
 const rowOf = (section: HTMLElement, name: string) =>
   within(section).getByRole("button", { name: new RegExp(`^${name}\\b`) });
 
+/** A worn style's reach on pages only, as the tab's usage read gives it. */
+const onPages = (
+  pages: number,
+  blocks: number,
+  complete = true
+): SharedStyleReach => ({
+  documents: pages,
+  byKind: { pages, components: 0, patterns: 0, layouts: 0 },
+  blocks,
+  complete,
+});
+
+/** What the tab's usage read has: Ghost on 2 pages, Text on none, the rest unread. */
+const reachOf = (row: { id: string }): SharedStyleReach | undefined =>
+  row.id === GHOST.id
+    ? onPages(2, 6)
+    : row.id === TEXT.id
+      ? onPages(0, 0)
+      : undefined;
+
 /** Open a row's ⋯ menu and answer its items' names. */
 async function menuOf(section: HTMLElement, name: string): Promise<string[]> {
   const more = within(section).getByRole("button", {
@@ -136,14 +160,14 @@ describe("the Block styles section", () => {
       within(section).getByRole("heading", { name: "Block styles" })
     ).toBeTruthy();
     const line =
-      "Saved looks for one kind of block. ★ is the look a block has until you pick another.";
+      "Saved styles for one kind of block. ★ Default is the style a block has until you pick another.";
     expect(within(section).getByText(line)).toBeTruthy();
     // The line describes the section to a screen reader too.
     const describedBy = section.getAttribute("aria-describedby") ?? "";
     expect(document.getElementById(describedBy)?.textContent).toBe(line);
   });
 
-  it("groups the styles by block type, each a tile, each type ending with its + New row", () => {
+  it("groups the styles by block type, each a card, each type ending with its New card", () => {
     const { section } = draw(LIBRARY, { actions: actionsOf() });
     const lists = ["Button", "Image", "Section"].map(title =>
       within(section).getByRole("list", { name: `${title} styles` })
@@ -152,26 +176,30 @@ describe("the Block styles section", () => {
       lists.map(list =>
         within(list)
           .getAllByRole("button", { pressed: false })
-          .map(row => row.querySelector(".nx-vars__name")?.textContent)
+          .map(row => row.querySelector(".nx-block-styles__name")?.textContent)
       )
     ).toEqual([
       ["Primary", "Text", "Ghost"],
       ["Square", "Circle"],
       ["Plain", "Hero"],
     ]);
-    // Each row draws the style on a sample of its block.
+    // Each card draws the style on a sample of its block, in its preview.
     expect(
-      lists.map(list => list.querySelectorAll(".nx-look-tile__specimen").length)
+      lists.map(
+        list =>
+          list.querySelectorAll(
+            ".nx-block-styles__preview .nx-look-tile__specimen"
+          ).length
+      )
     ).toEqual([3, 2, 2]);
+    // Each type's last card makes a new style of it.
     expect(
-      within(section)
-        .getAllByRole("button", { name: /^\+ New / })
-        .map(button => button.textContent)
-    ).toEqual([
-      "+ New button style",
-      "+ New image style",
-      "+ New section style",
-    ]);
+      lists.map(list => {
+        const cells = within(list).getAllByRole("listitem");
+        return within(cells.at(-1) as HTMLElement).getByRole("button")
+          .textContent;
+      })
+    ).toEqual(["New button style", "New image style", "New section style"]);
     // Each type's heading folds it, counting its styles.
     expect(
       within(section)
@@ -188,6 +216,13 @@ describe("the Block styles section", () => {
     expect(
       within(section).queryByRole("list", { name: "Image styles" })
     ).toBeNull();
+    // Folded, the type shows its default style; open, the cards say it.
+    const summaryOf = (type: string) =>
+      section.querySelector(
+        `[data-group="block-styles:core/${type}"] .nx-vars__group-summary`
+      )?.textContent;
+    expect(summaryOf("image")).toBe("★ Square");
+    expect(summaryOf("button")).toBeUndefined();
     fireEvent.click(within(section).getByRole("button", { name: "Image, 2" }));
     expect(onFold).toHaveBeenCalledWith("block-styles:core/image", false);
     fireEvent.click(within(section).getByRole("button", { name: "Button, 3" }));
@@ -214,22 +249,54 @@ describe("the Block styles section", () => {
     ).toBeTruthy();
   });
 
-  it("marks the block's own style ★ until another style carries it", () => {
+  it("marks the block's own style ★ Default until another style carries it", () => {
     const { section } = draw(LIBRARY);
     expect(within(section).getAllByText("★ Default")).toHaveLength(3);
     expect(accessibleNameOf(rowOf(section, "Primary"))).toBe(
-      "Primary, default"
+      "Primary, default, Every button starts from this style"
     );
     cleanup();
     const moved = draw(
       LIBRARY.map(entry =>
         entry === GHOST ? { ...GHOST, starred: true as const } : entry
+      ),
+      { folds: { folded: new Set(["block-styles:core/button"]), onFold() {} } }
+    ).section;
+    // Folded, the type names the style that now carries it.
+    expect(
+      moved.querySelector(
+        '[data-group="block-styles:core/button"] .nx-vars__group-summary'
+      )?.textContent
+    ).toBe("★ Ghost");
+    cleanup();
+    const open = draw(
+      LIBRARY.map(entry =>
+        entry === GHOST ? { ...GHOST, starred: true as const } : entry
       )
     ).section;
-    const button = within(moved).getByRole("list", { name: "Button styles" });
-    expect(accessibleNameOf(rowOf(button, "Ghost"))).toBe("Ghost, default");
-    expect(accessibleNameOf(rowOf(button, "Primary"))).toBe("Primary");
+    const button = within(open).getByRole("list", { name: "Button styles" });
+    expect(accessibleNameOf(rowOf(button, "Ghost"))).toBe(
+      "Ghost, default, Not counted yet"
+    );
+    expect(accessibleNameOf(rowOf(button, "Primary"))).toBe(
+      "Primary, Every button starts from this style"
+    );
     expect(within(button).getAllByText("★ Default")).toHaveLength(1);
+  });
+
+  it("draws a card's name in full, never cut, beside nothing that hides it", () => {
+    const long = {
+      ...look("button", "QA Primary outline for the summer sale"),
+      id: "long-id",
+      slug: "button-qa-primary-outline",
+    };
+    const { section } = draw([...LIBRARY, long]);
+    const card = rowOf(section, "QA Primary outline");
+    expect(card.querySelector(".nx-block-styles__name")?.textContent).toBe(
+      "QA Primary outline for the summer sale"
+    );
+    // No shortened copy of the name in a title: the name itself is whole.
+    expect(card.querySelector("[title]")).toBeNull();
   });
 
   it("names each row by its own text, with no label laid over the specimen it draws", () => {
@@ -245,7 +312,7 @@ describe("the Block styles section", () => {
       expect(labelNotInName(row)).toBeNull();
     }
     expect(accessibleNameOf(rowOf(section, "Primary"))).toBe(
-      "Primary, default"
+      "Primary, default, Every button starts from this style"
     );
   });
 
@@ -256,7 +323,7 @@ describe("the Block styles section", () => {
       )
     );
     expect(accessibleNameOf(rowOf(section, "Text"))).toBe(
-      "Text, hidden, built-in"
+      "Text, hidden, built-in, Not counted yet"
     );
     expect(within(section).getByText("Hidden")).toBeTruthy();
   });
@@ -273,7 +340,7 @@ describe("the Block styles section", () => {
       readOnly: true,
     });
     expect(
-      within(section).queryByRole("button", { name: /^\+ New / })
+      within(section).queryByRole("button", { name: /^New .* style$/ })
     ).toBeNull();
     expect(
       within(section).queryByRole("button", { name: /^More actions/ })
@@ -287,26 +354,145 @@ describe("the Block styles section", () => {
   });
 });
 
+describe("a block style's use line", () => {
+  it("is the card's tooltip, on focus, with the style's whole name", async () => {
+    const { section } = draw(LIBRARY, { reachOf });
+    const cases: [string, string][] = [
+      ["Ghost", "Used on 6 blocks on 2 pages"],
+      ["Text", "Not used"],
+      ["Circle", "Not counted yet"],
+    ];
+    for (const [name, line] of cases) {
+      const card = rowOf(section, name);
+      await act(async () => {
+        card.focus();
+      });
+      const tip = await screen.findByRole("tooltip");
+      expect(tip.textContent).toBe(`${name}${line}`);
+      await act(async () => {
+        card.blur();
+      });
+      await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
+    }
+    // Said to a screen reader in the card's name too.
+    expect(accessibleNameOf(rowOf(section, "Ghost"))).toBe(
+      "Ghost, Used on 6 blocks on 2 pages"
+    );
+  });
+
+  it("opens the card's ⋯ menu, before every action", async () => {
+    const { section } = draw(LIBRARY, { actions: actionsOf(), reachOf });
+    const cases: [string, string][] = [
+      ["Ghost", "Used on 6 blocks on 2 pages"],
+      ["Text", "Not used"],
+      ["Circle", "Not counted yet"],
+      ["Primary", "Every button starts from this style"],
+    ];
+    for (const [name, line] of cases) {
+      await menuOf(section, name);
+      const menu = screen.getByRole("menu");
+      expect(menu.firstElementChild?.textContent).toBe(line);
+      // A line to read, not an action.
+      expect(menu.firstElementChild?.getAttribute("role")).not.toBe("menuitem");
+      fireEvent.keyDown(menu, { key: "Escape" });
+      await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    }
+  });
+});
+
 describe("a block style's ⋯ menu", () => {
-  it("offers a style the site made Edit, ★, Rename, Duplicate and Remove", async () => {
+  it("offers a style the site made Edit, ★, Rename, Duplicate and Remove, Hide grayed saying why", async () => {
     const { section } = draw(LIBRARY, { actions: actionsOf() });
     expect(await menuOf(section, "Ghost")).toEqual([
       "Edit",
-      "Set as default ★",
+      "Set as default",
       "Rename",
       "Duplicate",
+      "Hide. Your own styles can be removed instead",
       "Remove",
     ]);
   });
 
-  it("offers a built-in style Edit, ★, Duplicate and Hide, never Rename or Remove", async () => {
+  it("offers a built-in style Edit, ★, Duplicate and Hide, with Rename and Remove grayed and saying why", async () => {
     const { section } = draw(LIBRARY, { actions: actionsOf() });
     expect(await menuOf(section, "Text")).toEqual([
       "Edit",
-      "Set as default ★",
+      "Set as default",
+      "Rename. Built-in styles keep their name",
       "Duplicate",
       "Hide",
+      "Remove. Built-in styles can be hidden, not removed",
     ]);
+    const menu = screen.getByRole("menu");
+    for (const name of [/^Rename/, /^Remove/]) {
+      const item = within(menu).getByRole("menuitem", { name });
+      expect(item.getAttribute("aria-disabled")).toBe("true");
+      // Grayed, not drawn as a danger it cannot be.
+      expect(item.hasAttribute("data-danger")).toBe(false);
+    }
+  });
+
+  it("offers the default, the block's own style, Edit alone, every other action grayed saying why", async () => {
+    const { section } = draw(LIBRARY, { actions: actionsOf() });
+    expect(await menuOf(section, "Primary")).toEqual([
+      "Edit",
+      "Set as default. Already the default",
+      "Rename. The block's own style keeps its name",
+      "Duplicate. Start a new style from it with + New button style",
+      "Hide. The block's own style can't be hidden",
+      "Remove. The block's own style can't be removed",
+    ]);
+    const menu = screen.getByRole("menu");
+    const grayed = within(menu)
+      .getAllByRole("menuitem")
+      .filter(item => item.getAttribute("aria-disabled") === "true")
+      .map(item => item.textContent?.split(".")[0]);
+    expect(grayed).toEqual([
+      "Set as default",
+      "Rename",
+      "Duplicate",
+      "Hide",
+      "Remove",
+    ]);
+  });
+
+  it("is drawn as every Design menu is: its use line, an icon each, lines between kinds, Remove last in the danger color", async () => {
+    const { section } = draw(LIBRARY, { actions: actionsOf(), reachOf });
+    await menuOf(section, "Ghost");
+    const menu = screen.getByRole("menu");
+    const drawn = [...menu.children].map(child =>
+      child.getAttribute("role") === "separator" ? "—" : child.textContent
+    );
+    expect(drawn).toEqual([
+      "Used on 6 blocks on 2 pages",
+      "—",
+      "Edit",
+      "Set as default",
+      "—",
+      "Rename",
+      "Duplicate",
+      "Hide. Your own styles can be removed instead",
+      "—",
+      "Remove",
+    ]);
+    const entries = within(menu).getAllByRole("menuitem");
+    for (const entry of entries) {
+      expect(entry.querySelector("svg.nx-vars__menu-icon")).not.toBeNull();
+    }
+    expect(entries.at(-1)?.hasAttribute("data-danger")).toBe(true);
+  });
+
+  it("grays Set as default on the style that is already the default, saying so", async () => {
+    const starred = LIBRARY.map(entry =>
+      entry === GHOST ? { ...GHOST, starred: true as const } : entry
+    );
+    const { section } = draw(starred, { actions: actionsOf() });
+    await menuOf(section, "Ghost");
+    const item = within(screen.getByRole("menu")).getByRole("menuitem", {
+      name: /^Set as default/,
+    });
+    expect(item.textContent).toBe("Set as default. Already the default");
+    expect(item.getAttribute("aria-disabled")).toBe("true");
   });
 
   it("moves ★, and gives it back to the block's own style", async () => {
@@ -316,10 +502,10 @@ describe("a block style's ⋯ menu", () => {
     );
     const { section } = draw(starred, { actions });
     await menuOf(section, "Text");
-    fireEvent.click(screen.getByRole("menuitem", { name: "Set as default ★" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Set as default" }));
     expect(actions.setDefault).toHaveBeenCalledWith("core/button", TEXT.id);
     await menuOf(section, "Primary");
-    fireEvent.click(screen.getByRole("menuitem", { name: "Set as default ★" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Set as default" }));
     expect(actions.setDefault).toHaveBeenCalledWith("core/button", null);
   });
 
@@ -400,63 +586,235 @@ describe("removing a block style the open page uses", () => {
   });
 });
 
-describe("making a block style", () => {
-  it("asks for a name, makes the style and opens it in the style editor", async () => {
-    const actions = actionsOf();
-    const { section, onEdit } = draw(LIBRARY, { actions });
-    fireEvent.click(
-      within(section).getByRole("button", { name: "+ New button style" })
-    );
-    const field = within(section).getByRole("textbox", {
-      name: "New button style name",
-    });
-    expect(document.activeElement).toBe(field);
-    fireEvent.change(field, { target: { value: "Ghost two" } });
-    fireEvent.keyDown(field, { key: "Enter" });
-    await waitFor(() =>
-      expect(onEdit).toHaveBeenCalledWith({
-        id: "new-id",
-        blockType: "core/button",
-      })
-    );
-    expect(actions.create).toHaveBeenCalledWith("core/button", "Ghost two");
+/** Open a type's "New … style" editor, answering it and its parts. */
+function openNew(section: HTMLElement, title: string) {
+  fireEvent.click(
+    within(section).getByRole("button", { name: `New ${title} style` })
+  );
+  const dialog = screen.getByRole("dialog", { name: `New ${title} style` });
+  const starts = within(dialog).getByRole("group", { name: "Start from:" });
+  return {
+    dialog,
+    name: within(dialog).getByRole("textbox", { name: "Name" }),
+    starts,
+    radios: () => within(starts).getAllByRole("radio") as HTMLInputElement[],
+    choose: (start: string) =>
+      fireEvent.click(
+        within(starts).getByRole("radio", { name: new RegExp(`^${start}\\b`) })
+      ),
+    create: within(dialog).getByRole("button", { name: "Create style" }),
+  };
+}
+
+/** Each start's name as drawn, and whether it is chosen. */
+const startsOf = (radios: readonly HTMLInputElement[]) =>
+  radios.map(radio => {
+    const option = radio.closest("label");
+    return [
+      option?.querySelector(".nx-block-styles__start-name")?.firstChild
+        ?.textContent,
+      option?.querySelector(".nx-block-styles__start-kind")?.textContent,
+      radio.checked,
+    ];
   });
 
-  it("keeps the field open with the refusal when the name can't be used", async () => {
-    const reason =
-      "Button already has a style named “Text”. Choose another name.";
+describe("making a block style", () => {
+  it("asks for a name and what to start from: every style of the type, each drawn as itself, and Blank, the default chosen", () => {
+    const { section } = draw(LIBRARY, { actions: actionsOf() });
+    const editor = openNew(section, "button");
+    expect(document.activeElement).toBe(editor.name);
+    expect(editor.name.getAttribute("placeholder")).toBe("e.g. Ghost");
+    expect(startsOf(editor.radios())).toEqual([
+      ["Primary", "Built in", true],
+      ["Text", "Built in", false],
+      ["Ghost", "Your own", false],
+      ["Blank", "No values of its own. The button’s base style shows.", false],
+    ]);
+    // Each start is drawn on its block; the default says so.
+    expect(
+      editor.starts.querySelectorAll(
+        ".nx-block-styles__preview .nx-look-tile__specimen"
+      ).length
+    ).toBe(4);
+    expect(within(editor.starts).getAllByText("★ Default")).toHaveLength(1);
+    // Each start is named by its name alone; its badge and kind describe it.
+    const primary = within(editor.starts).getByRole("radio", {
+      name: "Primary",
+    });
+    expect(primary.getAttribute("aria-describedby")?.split(" ")).toHaveLength(
+      2
+    );
+    expect(
+      within(editor.starts).getByRole("radio", { name: "Blank" })
+    ).toBeTruthy();
+    // Nothing is made until it has a name.
+    expect((editor.create as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("chooses a type's ★ style first once one carries it", () => {
+    const starred = LIBRARY.map(entry =>
+      entry === GHOST ? { ...GHOST, starred: true as const } : entry
+    );
+    const { section } = draw(starred, { actions: actionsOf() });
+    const editor = openNew(section, "button");
+    expect(
+      editor
+        .radios()
+        .find(radio => radio.checked)
+        ?.closest("label")
+        ?.querySelector(".nx-block-styles__start-name")?.firstChild?.textContent
+    ).toBe("Ghost");
+  });
+
+  it("makes the style from the start chosen and opens it in the style editor", async () => {
+    const actions = actionsOf();
+    const { section, onEdit } = draw(LIBRARY, { actions });
+    const cases = [
+      ["Text", { from: "style", id: TEXT.id }],
+      ["Blank", { from: "blank" }],
+      ["Primary", { from: "own" }],
+    ] as const;
+    for (const [start, sent] of cases) {
+      const editor = openNew(section, "button");
+      fireEvent.change(editor.name, { target: { value: "Ghost two" } });
+      editor.choose(start);
+      fireEvent.click(editor.create);
+      await waitFor(() =>
+        expect(actions.create).toHaveBeenLastCalledWith(
+          "core/button",
+          "Ghost two",
+          sent
+        )
+      );
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    }
+    expect(onEdit).toHaveBeenCalledWith({
+      id: "new-id",
+      blockType: "core/button",
+    });
+    expect(actions.create).toHaveBeenCalledTimes(3);
+  });
+
+  it("refuses, as it is typed, a name the type already has", () => {
+    const actions = actionsOf();
+    const { section } = draw(LIBRARY, { actions });
+    const editor = openNew(section, "button");
+    fireEvent.change(editor.name, { target: { value: "text" } });
+    expect(within(editor.dialog).getByRole("alert").textContent).toBe(
+      "Button already has a style named “text”. Choose another name."
+    );
+    expect(editor.name.getAttribute("aria-invalid")).toBe("true");
+    expect((editor.create as HTMLButtonElement).disabled).toBe(true);
+    // Another type's name is free here.
+    fireEvent.change(editor.name, { target: { value: "Circle" } });
+    expect(within(editor.dialog).queryByRole("alert")).toBeNull();
+    expect((editor.create as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("keeps the editor open with the write's refusal", async () => {
+    const reason = "This block style is no longer on the site.";
     const actions = actionsOf({
       create: vi.fn(async () => ({ ok: false as const, reason })),
     });
     const { section, onEdit } = draw(LIBRARY, { actions });
-    fireEvent.click(
-      within(section).getByRole("button", { name: "+ New button style" })
-    );
-    const field = within(section).getByRole("textbox", {
-      name: "New button style name",
-    });
-    fireEvent.change(field, { target: { value: "Text" } });
-    fireEvent.keyDown(field, { key: "Enter" });
-    expect((await within(section).findByRole("alert")).textContent).toBe(
+    const editor = openNew(section, "button");
+    fireEvent.change(editor.name, { target: { value: "Ghost two" } });
+    fireEvent.click(editor.create);
+    expect((await within(editor.dialog).findByRole("alert")).textContent).toBe(
       reason
     );
-    expect(field.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByRole("dialog")).toBeTruthy();
     expect(onEdit).not.toHaveBeenCalled();
+    // The refusal was for that start: choosing another may be tried.
+    editor.choose("Blank");
+    expect(within(editor.dialog).queryByRole("alert")).toBeNull();
+    expect((editor.create as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it("puts the field down on Escape, back on its + New row", async () => {
-    const { section } = draw(LIBRARY, { actions: actionsOf() });
-    fireEvent.click(
-      within(section).getByRole("button", { name: "+ New image style" })
-    );
-    const field = within(section).getByRole("textbox", {
-      name: "New image style name",
+  it("says a write that failed, keeping the editor open", async () => {
+    const actions = actionsOf({
+      create: vi.fn(async () => {
+        throw new Error("network");
+      }),
     });
-    fireEvent.keyDown(field, { key: "Escape" });
+    const { section } = draw(LIBRARY, { actions });
+    const editor = openNew(section, "button");
+    fireEvent.change(editor.name, { target: { value: "Ghost two" } });
+    fireEvent.click(editor.create);
+    expect((await within(editor.dialog).findByRole("alert")).textContent).toBe(
+      "This block style could not be saved."
+    );
+    expect(screen.getByRole("dialog")).toBeTruthy();
+  });
+
+  it("chooses the default again when the chosen start leaves the site while the editor is open", async () => {
+    const actions = actionsOf();
+    const { section, view, onEdit } = draw(LIBRARY, { actions });
+    const editor = openNew(section, "button");
+    editor.choose("Ghost");
+    const without = LIBRARY.filter(entry => entry !== GHOST);
+    view.rerender(
+      <BlockLooksGroup
+        groups={blockLookGroups(without, BUILT_IN)}
+        library={without}
+        tokens={undefined}
+        mode="light"
+        editing={null}
+        onEdit={onEdit}
+        actions={actions}
+        reachOf={() => undefined}
+        blocksOf={() => undefined}
+        chip={() => null}
+      />
+    );
+    expect(
+      (
+        within(editor.starts).getByRole("radio", {
+          name: "Primary",
+        }) as HTMLInputElement
+      ).checked
+    ).toBe(true);
+    fireEvent.change(editor.name, { target: { value: "Ghost two" } });
+    fireEvent.click(editor.create);
+    await waitFor(() =>
+      expect(actions.create).toHaveBeenCalledWith("core/button", "Ghost two", {
+        from: "own",
+      })
+    );
+  });
+
+  it("closes on Escape, back on its New card, having made nothing", async () => {
+    const actions = actionsOf();
+    const { section } = draw(LIBRARY, { actions });
+    const editor = openNew(section, "image");
+    fireEvent.keyDown(editor.name, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     const add = within(section).getByRole("button", {
-      name: "+ New image style",
+      name: "New image style",
     });
     await waitFor(() => expect(document.activeElement).toBe(add));
+    expect(actions.create).not.toHaveBeenCalled();
+  });
+
+  it("lists every style of the type while a search narrows the cards", () => {
+    const groups = blockLookGroups(LIBRARY, BUILT_IN).map(group =>
+      group.blockType === "core/button"
+        ? { ...group, rows: group.rows.filter(row => row.id === GHOST.id) }
+        : group
+    );
+    const { section } = draw(LIBRARY, {
+      actions: actionsOf(),
+      groups,
+      searching: true,
+    });
+    const editor = openNew(section, "button");
+    expect(startsOf(editor.radios())).toEqual([
+      // The search left these out, so which are built in isn't said.
+      ["Primary", undefined, true],
+      ["Text", undefined, false],
+      ["Ghost", "Your own", false],
+      ["Blank", "No values of its own. The button’s base style shows.", false],
+    ]);
   });
 });
 
@@ -476,6 +834,45 @@ describe("the keys on a block style's row", () => {
     await waitFor(() =>
       expect(document.activeElement).toBe(rowOf(section, "Ghost"))
     );
+  });
+
+  it("puts focus back on the card after a rename even when a frame comes before the card is drawn again", async () => {
+    // A browser may run the next frame before React has drawn the card in
+    // the field's place: modelled by a frame that runs at once.
+    const frame = vi
+      .spyOn(window, "requestAnimationFrame")
+      .mockImplementation(callback => {
+        callback(0);
+        return 0;
+      });
+    try {
+      const actions = actionsOf();
+      const { section } = draw(LIBRARY, { actions });
+      fireEvent.keyDown(rowOf(section, "Ghost"), { key: "F2" });
+      const field = within(section).getByRole("textbox", {
+        name: "Rename Ghost",
+      });
+      fireEvent.change(field, { target: { value: "Soft ghost" } });
+      fireEvent.keyDown(field, { key: "Enter" });
+      await waitFor(() =>
+        expect(actions.rename).toHaveBeenCalledWith(GHOST.id, "Soft ghost")
+      );
+      await waitFor(() =>
+        expect(document.activeElement).toBe(rowOf(section, "Ghost"))
+      );
+
+      // Put down with Escape: focus goes back to the card the same way.
+      fireEvent.keyDown(rowOf(section, "Ghost"), { key: "F2" });
+      fireEvent.keyDown(
+        within(section).getByRole("textbox", { name: "Rename Ghost" }),
+        { key: "Escape" }
+      );
+      await waitFor(() =>
+        expect(document.activeElement).toBe(rowOf(section, "Ghost"))
+      );
+    } finally {
+      frame.mockRestore();
+    }
   });
 
   it("puts a rename down, sending nothing, once the section may no longer write", async () => {

@@ -108,9 +108,6 @@ describe("HideOn", () => {
     expect(toggle("Tablet").textContent).toBe("Tablet");
     expect(toggle("Mobile").textContent).toBe("Mobile");
     expect(toggle("Desktop").querySelector("svg")).not.toBeNull();
-    expect(
-      screen.getByText("Hides only on the devices you pick, not smaller ones.")
-    ).toBeTruthy();
     // Nothing hidden: nothing pressed.
     expect(pressed()).toEqual({
       Desktop: "false",
@@ -160,14 +157,14 @@ describe("HideOn", () => {
   it("is held until the site's breakpoints are read", () => {
     render(<Host document={withDevices(undefined)} status="loading" />);
     expect(toggle("Desktop").hasAttribute("disabled")).toBe(true);
-    expect(screen.getByText("Reading the site's breakpoints…")).toBeTruthy();
+    expect(screen.getByText("Reading the site's screen sizes…")).toBeTruthy();
   });
 
   it("says so when the site's breakpoints could not be read, rather than that they are loading", () => {
     render(<Host document={withDevices(undefined)} status="unavailable" />);
     expect(toggle("Desktop").hasAttribute("disabled")).toBe(true);
     expect(screen.getByText(/could not be read/)).toBeTruthy();
-    expect(screen.queryByText("Reading the site's breakpoints…")).toBeNull();
+    expect(screen.queryByText("Reading the site's screen sizes…")).toBeNull();
   });
 
   it("is held on a locked block", () => {
@@ -240,5 +237,32 @@ describe("HiddenStatus", () => {
     );
     act(() => screen.getByRole("button", { name: "Change" }).click());
     expect(onChoose).toHaveBeenCalledWith("advanced");
+  });
+});
+
+describe("Hide on's explanation", () => {
+  const WORDS = "Hides only on the devices you pick, not smaller ones.";
+
+  it("shows under the toggles only once a device is pressed", () => {
+    render(<Host document={withDevices(undefined)} />);
+    expect(screen.queryByText(WORDS)).toBeNull();
+    act(() => toggle("Tablet").click());
+    expect(screen.getByText(WORDS)).toBeTruthy();
+  });
+
+  it("is each toggle's tooltip at other times", async () => {
+    render(<Host document={withDevices(undefined)} />);
+    act(() => {
+      toggle("Mobile").dispatchEvent(
+        new PointerEvent("pointermove", { bubbles: true })
+      );
+    });
+    const tip = await screen.findByRole("tooltip", {}, { timeout: 2000 });
+    expect(tip.textContent).toContain(WORDS);
+  });
+
+  it("still says why the toggles can't be used, whether or not one was pressed", () => {
+    render(<Host document={withDevices(undefined)} status="loading" />);
+    expect(screen.getByText("Reading the site's screen sizes…")).toBeTruthy();
   });
 });

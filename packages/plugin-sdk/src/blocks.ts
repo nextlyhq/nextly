@@ -103,6 +103,19 @@ export interface BlockSupportKeys {
   list: never;
   /** The icon a block's disclosure children show, and which side it sits on. */
   disclosure: never;
+  /**
+   * The size of an icon drawn beside a block's text, and the space between
+   * them (a Button's).
+   * @experimental
+   */
+  icon: never;
+  /**
+   * How a menu's parts look: the gap and alignment of its links, their
+   * colors in each state, the current link and area, a dropdown, the ☰
+   * button and the phone panel (a Menu's).
+   * @experimental
+   */
+  menu: never;
   /** Author-written CSS on this block. Gates a capability, not a style group. */
   customCss: never;
 }
@@ -365,6 +378,12 @@ export type { BlockInspectorProps } from "@nextlyhq/blocks-engine";
  * with, so a block author declares what their block is as HTML content
  * without importing the engine.
  *
+ * `BlockReplacedContent` is what `replacedContent` says: the picture, video or
+ * embedded frame a block renders, which the editor reads where no page has
+ * drawn the block (a style edited on its own) to offer a picture's settings
+ * only where they have an effect. A block that says nothing is judged as one
+ * that renders none there.
+ *
  * @experimental Carried by the same freeze as `defineBlock`.
  */
 export type {
@@ -373,6 +392,7 @@ export type {
   BlockIcon,
   BlockIsland,
   BlockPart,
+  BlockReplacedContent,
   BlockSeoContribution,
   BlockSeoImage,
   BlockVariation,
@@ -403,6 +423,19 @@ export type {
 // would otherwise bring the whole engine and its CSS parser to every admin
 // screen. The same module the root re-exports, so one registry either way.
 export { defineNamedQuery, param } from "@nextlyhq/blocks-engine/named-query";
+
+/**
+ * Whether a stored rich-text node is a link a reader follows: a `link`, or
+ * an `autolink` the author has not unlinked. A plugin that turns stored rich
+ * text into words and links (a page's Markdown copy, its link checks) asks
+ * the same rule the page renderers draw by, rather than keeping its own.
+ *
+ * From the engine's format entry, which imports nothing, so this entry still
+ * never loads the engine's root.
+ *
+ * @experimental Intended to become stable with the rich-text format it reads.
+ */
+export { isFollowedLink } from "@nextlyhq/blocks-engine/format";
 /** @experimental Settles with `defineNamedQuery`. */
 export type {
   BooleanParam,
@@ -462,6 +495,12 @@ export interface FormFieldOption {
   readonly value: string;
   /** What a visitor reads. */
   readonly label: string;
+  /**
+   * A second line under a `radio` or `checkbox` choice's label ("Billed in
+   * 15-minute steps"). A `select`'s options show one line, so a dropdown
+   * taking one choice draws none.
+   */
+  readonly description?: string;
 }
 
 /**
@@ -485,12 +524,41 @@ export interface FormFieldDescription {
   readonly required?: boolean;
   /** A line of help under the control. */
   readonly help?: string;
-  /** Example text shown in an empty control. */
+  /**
+   * Example text shown in an empty control; for a `select`, the words of its
+   * empty first choice ("Choose…" where it has none).
+   */
   readonly placeholder?: string;
+  /**
+   * What the control starts with, as the form's author set it: an option's
+   * value for a `select` or `radio` field, several for a group of
+   * checkboxes, `true` for a lone checkbox ticked, or the text a text-like
+   * field starts with.
+   */
+  readonly defaultValue?: string | readonly string[] | boolean;
+  /**
+   * Whether a `select` starts on an empty first choice, worded by its
+   * `placeholder`. `false` draws none, so the dropdown starts on its default
+   * option, or its first. Absent, it starts empty.
+   */
+  readonly startEmpty?: boolean;
   /** The choices of a `select`, `radio` or `checkbox` field. */
   readonly options?: readonly FormFieldOption[];
   /** The file types a `file` field takes, as the `accept` attribute. */
   readonly accept?: string;
+  /**
+   * The largest file, in bytes, a `file` field takes. The receiver reads a
+   * post carrying files only up to what the form's file fields take
+   * together, and a `file` field without one adds nothing to that. It is an
+   * allowance for the whole post, not a check of each file: the provider
+   * checks every file against its own limit.
+   */
+  readonly maxSize?: number;
+  /**
+   * How many files a `file` field takes in one post: more than one draws a
+   * control that picks several. One where absent.
+   */
+  readonly maxFiles?: number;
   /** The smallest number or earliest date accepted. */
   readonly min?: number;
   /** The largest number or latest date accepted. */
@@ -502,6 +570,16 @@ export interface FormFieldDescription {
    * as a conditional field's condition. The page builder never reads them.
    */
   readonly provider?: Readonly<Record<string, string>>;
+  /**
+   * The field's share of its row. Fields flow in order and share a row while
+   * their widths fit in it; a field with none is full width, so a provider
+   * that never says one has its forms drawn one field under another. Every
+   * field is full width while the form is narrower than 640 px. The values
+   * are inline rather than a named type, so naming them stays a later choice.
+   *
+   * @experimental Settles with the form provider contract.
+   */
+  readonly width?: "25%" | "33%" | "50%" | "66%" | "75%" | "100%";
 }
 
 /**
@@ -598,6 +676,14 @@ export type FormAnswers = ReadonlyMap<string, readonly string[]>;
  */
 export interface FormPost {
   readonly answers: FormAnswers;
+  /**
+   * The files sent with the answers, by field name: only under the names of
+   * the `file` fields the form describes, and never a file input left empty.
+   * Absent from a post that carries none. Each is the file as the visitor's
+   * browser sent it, unchecked: the provider judges its type, size and
+   * number by its own rules.
+   */
+  readonly files?: ReadonlyMap<string, readonly File[]>;
   /** The language of the page the form was sent from, when the site has several. */
   readonly locale?: string;
   /**
@@ -669,6 +755,19 @@ export interface FormProvider {
    * its own.
    */
   accept(ref: string, post: FormPost): Promise<FormAcceptResult>;
+  /**
+   * The cache tags a change to form `ref` expires, such as the entry tag of
+   * the row it is stored in (`entryIdTag`) or a tag of the provider's own
+   * (`ctx.cache.tag`) that it expires when the form changes elsewhere. A
+   * published page keeps the form's description under these, so the form's
+   * next edit, publish, close or delete refreshes every page that draws it,
+   * with no save of the pages. Without it, a page shows a changed form only
+   * once its kept description runs out, about a minute later.
+   *
+   * Asked on every render of a page drawing the form, before anything is
+   * read, so it answers from `ref` alone.
+   */
+  cacheTags?(ref: string): readonly string[];
 }
 
 /**

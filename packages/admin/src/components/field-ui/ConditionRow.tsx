@@ -311,6 +311,15 @@ export function ConditionRow({
     });
   };
 
+  // The chosen source as one line: its label, then what tells it apart (its
+  // plain type name, then its name in the database and API). The closed
+  // picker cuts it to fit its card; the tooltip and the accessible name carry
+  // all of it.
+  const chosen =
+    source &&
+    [source.label ?? source.name, source.description]
+      .filter(Boolean)
+      .join(" · ");
   const takesValue = operatorTakesValue(operator);
   const numeric = source?.type === "number";
   const dated = source?.type === "date";
@@ -344,8 +353,17 @@ export function ConditionRow({
           })
         }
       >
-        <SelectTrigger aria-label="Condition field">
-          <SelectValue placeholder="Choose a field…" />
+        <SelectTrigger
+          aria-label={chosen ? `Condition field: ${chosen}` : "Condition field"}
+          title={chosen}
+          className="min-w-0"
+        >
+          {/* The list item repeats its description under the label, which
+              would wrap the closed picker out of its card: closed, it shows
+              one line, cut with an ellipsis. */}
+          <SelectValue placeholder="Choose a field…">
+            {chosen && <span className="block truncate">{chosen}</span>}
+          </SelectValue>
         </SelectTrigger>
         <SelectContent>
           {sources.map(entry => (

@@ -305,7 +305,7 @@ test("selects the header and the footer from their rows in Layers", async ({
   await openLayers(page);
 
   const headerRow = page.getByRole("button", {
-    name: `Site header, ${SET} header & footer`,
+    name: "Site header, Site default",
   });
   await headerRow.click();
   await expect(headerRow).toHaveAttribute("aria-pressed", "true");
@@ -316,7 +316,7 @@ test("selects the header and the footer from their rows in Layers", async ({
   await expect(card(page, "Site header")).toContainText(reachLine("header"));
 
   const footerRow = page.getByRole("button", {
-    name: `Site footer, ${SET} header & footer`,
+    name: "Site footer, Site default",
   });
   await footerRow.click();
   await expect(footerRow).toHaveAttribute("aria-pressed", "true");

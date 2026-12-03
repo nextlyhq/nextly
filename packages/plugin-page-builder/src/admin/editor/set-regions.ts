@@ -12,6 +12,7 @@ import {
   type BlockDocument,
   type RegionArea,
 } from "@nextlyhq/blocks-engine";
+import { headerAndFooterLabel } from "@nextlyhq/builder";
 import type { CanvasRegion, LayersRegionRow } from "@nextlyhq/builder/shell";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -141,7 +142,7 @@ export function useSetRegions<T extends FieldValues>(
     });
     const naming = (area: RegionArea, componentId: string) =>
       regionNaming(
-        form.title,
+        { title: form.title, isDefault: standing.isDefault },
         area,
         facts[componentId]?.untouchedStarter === area
       );
@@ -157,7 +158,7 @@ export function useSetRegions<T extends FieldValues>(
       ({ area, componentId }): LayersRegionRow => ({
         area,
         name: naming(area, componentId).name,
-        origin: `${form.title} header & footer`,
+        origin: headerAndFooterLabel(form.title, standing.isDefault),
         onActivate: () => {
           // Shown and focused on the canvas, where it is selected.
           const element = canvasRoot?.querySelector<HTMLElement>(
@@ -174,6 +175,9 @@ export function useSetRegions<T extends FieldValues>(
         componentId,
         setId,
         setTitle: form.title,
+        // Whether this set is the site's own, so a header edited in place
+        // from its screen is named as the set's or as the site's.
+        isDefault: standing.isDefault,
         starter: facts[componentId]?.untouchedStarter === area,
         ...(facts[componentId]?.draftChangesNotLive === true
           ? { note: `Draft changes not live: ${area} component` }
@@ -189,6 +193,7 @@ export function useSetRegions<T extends FieldValues>(
     footer.data,
     footer.error,
     standing.choices,
+    standing.isDefault,
     canvasRoot,
   ]);
   // The last regions drawn, kept while the answer for a new choice is on

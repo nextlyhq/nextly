@@ -39,7 +39,12 @@
  * @module use-inline-text
  */
 
-import { itemOfPropName, type BlockDocument } from "@nextlyhq/blocks-engine";
+import {
+  itemOfPropName,
+  textLines,
+  type BlockDocument,
+} from "@nextlyhq/blocks-engine";
+import { menuLinkOfLabelProp, registeredBlocks } from "@nextlyhq/blocks-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { EditorState } from "../editor-state";
@@ -52,6 +57,7 @@ import {
   exposedTextOp,
   type ExposedTextTarget,
 } from "./exposed-inline";
+import { layoutFragments } from "./geometry-dom";
 import {
   INLINE_EDIT_DISCARDED,
   type InlineEditOutcome,
@@ -67,6 +73,11 @@ import {
   type ItemCaret,
   type ItemEdit,
 } from "./inline-text";
+import {
+  announcePlaceholder,
+  markEditedEmpty,
+  placeholderWordsAt,
+} from "./text-placeholders";
 
 /** The attribute naming the element an author is currently typing into. */
 export const EDITING_ATTRIBUTE = "data-nx-editing";
@@ -207,6 +218,25 @@ export function elementWords(element: Node): string {
   return parts.join("");
 }
 
+/**
+ * Writes words into an element as the page draws them: each newline as a
+ * `<br>`, the inverse of {@link elementWords}. Writing `textContent` instead
+ * would leave a newline that shows as a space once the edit ends, and reading
+ * one back with `textContent` drops a `<br>` without a trace, so a heading's
+ * break would be lost.
+ */
+function showWords(element: HTMLElement, words: string): void {
+  const owner = element.ownerDocument;
+  // Gathered in a fragment rather than spread into one call: a value may
+  // hold more lines than a call takes arguments.
+  const drawn = owner.createDocumentFragment();
+  textLines(words).forEach((line, at) => {
+    if (at > 0) drawn.append(owner.createElement("br"));
+    drawn.append(owner.createTextNode(line));
+  });
+  element.replaceChildren(drawn);
+}
+
 export function editableFrom(target: EventTarget | null): {
   element: HTMLElement;
   prop: string;
@@ -245,6 +275,10 @@ export function editableElement(
 ): HTMLElement | null {
   const owners = root.querySelectorAll<HTMLElement>("[data-nx-node]");
   let found: HTMLElement | null = null;
+  // Every element of the owner carrying the value: one, but for a value a
+  // block draws twice for different widths (a Menu's label-only top, in its
+  // button and in the phone menu's fold), whose copy on screen is the one.
+  const copies: HTMLElement[] = [];
   // `forEach` rather than `for…of`: a `NodeList` is only iterable under a lib
   // that declares its iterator, and this package compiles without one.
   owners.forEach(owner => {
@@ -265,10 +299,120 @@ export function editableElement(
       // so without this a container answers with its child's text and the
       // caret lands in a block the author did not select.
       if (candidate.closest("[data-nx-node]") !== owner) return;
-      found = candidate;
+      copies.push(candidate);
     });
+    if (found === null && copies.length > 0) {
+      found =
+        copies.find(copy => layoutFragments(copy) > 0) ?? copies[0] ?? null;
+    }
   });
   return found;
+}
+
+/**
+ * The element an edit opens in: the one a press handed over, while it is
+ * still the page's (a frame that replaces its document mid-edit leaves it in
+ * the discarded page, and the value is then found again in the page the
+ * canvas now draws); else the one carrying the value. Where none can take
+ * the caret, the edit ends, or a keyboard edit of a Menu label its page
+ * leaves out moves to the first label it draws.
+ */
+function elementForEdit(
+  held: HTMLElement | null,
+  canvasDocument: Document | null,
+  editing: InlineTextEditing
+): { readonly element: HTMLElement } | { readonly moveTo?: string } {
+  const current =
+    held !== null &&
+    held.isConnected &&
+    (canvasDocument === null || held.ownerDocument === canvasDocument)
+      ? held
+      : null;
+  const element =
+    current ??
+    (canvasDocument === null ? null : editableElement(canvasDocument, editing));
+  if (element === null) {
+    // A Menu's first link may be one its page leaves out (to a page gone or
+    // not published): the keyboard's edit goes to the first label it draws.
+    // Otherwise nothing on screen carries this value: the node may have been
+    // removed between the request and this effect, and dropping the edit is
+    // the honest answer rather than a caret nobody can see.
+    const drawn =
+      held === null ? firstDrawnMenuLabel(canvasDocument, editing) : undefined;
+    return drawn === undefined ? {} : { moveTo: drawn };
+  }
+  // A keyboard edit of a label inside a part the page holds shut (a Menu's
+  // phone menu, or a dropdown, not open): nothing there can take the caret,
+  // so the edit is declined rather than left open out of sight.
+  if (held === null && hiddenInShutPopover(element)) return {};
+  return { element };
+}
+
+/**
+ * Whether an element is not drawn because a popover it sits in is shut. A
+ * shut popover drawn in place anyway (a Menu's panel on a wide screen) still
+ * draws it, and a browser that can't say is taken to draw it.
+ */
+function hiddenInShutPopover(element: Element): boolean {
+  return layoutFragments(element) === 0 && insideShutPopover(element);
+}
+
+/** Whether an element sits in a popover that is shut. */
+function insideShutPopover(element: Element): boolean {
+  for (
+    let popover = element.closest("[popover]");
+    popover !== null;
+    popover = popover.parentElement?.closest("[popover]") ?? null
+  ) {
+    try {
+      if (!popover.matches(":popover-open")) return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+/**
+ * The words a Menu link's label shows as its edit opens, which may be its
+ * page's title while it stores none; `undefined` for any other value.
+ */
+function shownMenuWords(
+  editing: InlineTextEditing,
+  element: HTMLElement
+): string | undefined {
+  return menuLinkOfLabelProp(editing.prop) === undefined
+    ? undefined
+    : elementWords(element);
+}
+
+/**
+ * The name of the first Menu label a Menu draws, for a keyboard edit that
+ * named a label it leaves out; `undefined` for any other value, or a Menu
+ * drawing none.
+ */
+function firstDrawnMenuLabel(
+  root: ParentNode | null,
+  editing: InlineTextEditing
+): string | undefined {
+  if (root === null || menuLinkOfLabelProp(editing.prop) === undefined) {
+    return undefined;
+  }
+  let first: string | undefined;
+  root.querySelectorAll<HTMLElement>("[data-nx-node]").forEach(owner => {
+    if (first !== undefined) return;
+    if (owner.getAttribute("data-nx-node") !== editing.nodeId) return;
+    owner.querySelectorAll<HTMLElement>("[data-nx-prop]").forEach(candidate => {
+      if (first !== undefined) return;
+      const prop = candidate.getAttribute("data-nx-prop") ?? "";
+      if (menuLinkOfLabelProp(prop) === undefined || prop === editing.prop) {
+        return;
+      }
+      if (candidate.closest("[data-nx-node]") !== owner) return;
+      first = prop;
+    });
+  });
+  return first;
 }
 
 /**
@@ -568,6 +712,12 @@ export function useInlineText(
   const session = useRef<{
     finished?: (outcome: InlineEditOutcome) => void;
     opened: string | null;
+    /*
+     * The words a Menu link's label showed as it opened, which may be its
+     * page's title while the stored label is empty: left as they were,
+     * nothing is written, so the link goes on following the page.
+     */
+    shown?: string | undefined;
     openedFor: InlineTextEditing | null;
     /*
      * Where the caret goes in the next edit opened: across its value, unless
@@ -585,6 +735,14 @@ export function useInlineText(
     if (element === null) return;
     element.removeAttribute("contenteditable");
     element.removeAttribute(EDITING_ATTRIBUTE);
+    announcePlaceholder(element, undefined);
+    // A Menu link showing its page's title, its words cleared: it still
+    // stores no label of its own, so nothing is written and nothing draws
+    // it again. The title it showed goes back.
+    const { opened, shown } = session.current;
+    if (opened === "" && shown !== undefined && elementWords(element) === "") {
+      showWords(element, shown);
+    }
     return element;
   }, []);
 
@@ -628,6 +786,7 @@ export function useInlineText(
     const next = editedWords(element, current);
     const opened = session.current.opened;
     if (next === opened || !element.isConnected) return NOTHING_TO_WRITE;
+    if (next === session.current.shown) return NOTHING_TO_WRITE;
     const refused = stalenessOf(editorRef.current, current, opened);
     if (refused !== null) return { refused };
     const op = commitOp(current, next);
@@ -681,9 +840,15 @@ export function useInlineText(
     if (element !== null && current !== null) {
       // The opened value where the document's is no longer editable here, so
       // a line held after a lock arrived still shows what the page holds.
-      const restored =
+      const live =
         liveValueOf(editorRef.current, current) ?? session.current.opened;
-      if (restored !== null) element.textContent = restored;
+      // A Menu link's label still unwritten shows what it showed as it
+      // opened: its page's title, not the empty label stored.
+      const restored =
+        live === "" && session.current.shown !== undefined
+          ? session.current.shown
+          : live;
+      if (restored !== null) showWords(element, restored);
     }
     release();
   }, [release]);
@@ -730,37 +895,43 @@ export function useInlineText(
      * the value is then found again in the page the canvas now draws.
      */
     const held = elementRef.current;
-    const current =
-      held !== null &&
-      held.isConnected &&
-      (canvasDocument === null || held.ownerDocument === canvasDocument)
-        ? held
-        : null;
-    const element =
-      current ??
-      (canvasDocument === null
-        ? null
-        : editableElement(canvasDocument, editing));
-    if (element === null) {
-      // Nothing on screen carries this value. The node may have been removed
-      // between the request and this effect; dropping the edit is the honest
-      // answer, and leaving `editing` set would show a caret nobody can see.
-      setEditing(null);
+    const resolved = elementForEdit(held, canvasDocument, editing);
+    if (!("element" in resolved)) {
+      setEditing(
+        resolved.moveTo === undefined
+          ? null
+          : { nodeId: editing.nodeId, prop: resolved.moveTo }
+      );
       return;
     }
+    const { element } = resolved;
     // The page it was typed into is gone, but the typing is not committed:
     // it goes on in the new page's element rather than being lost with it.
+    // Read and written as words, so a line break typed there comes too.
     if (held !== null && held !== element) {
-      element.textContent = held.textContent;
+      // Read as the edit reads its words, so an emptied list item's
+      // placeholder `<br>` is not carried as a line break.
+      showWords(element, editedWords(held, editing));
     }
     elementRef.current = element;
     if (session.current.openedFor !== editing) {
       session.current.openedFor = editing;
       session.current.opened = liveValueOf(editorRef.current, editing) ?? null;
+      session.current.shown = shownMenuWords(editing, element);
     }
 
     element.setAttribute("contenteditable", "plaintext-only");
     element.setAttribute(EDITING_ATTRIBUTE, editing.prop);
+    // The gray words an empty value shows, said to a screen reader as well.
+    announcePlaceholder(
+      element,
+      placeholderWordsAt(
+        editorRef.current.document.nodes,
+        editing.nodeId,
+        editing.prop,
+        registeredBlocks()
+      )
+    );
     element.focus();
     placeCaret(element, session.current.caretAt);
     session.current.caretAt = "all";
@@ -822,6 +993,10 @@ export function useInlineText(
       // out of a heading. The schema says which, so a block changing a field
       // from one type to the other changes this with it.
       if (target?.multiline === true) return;
+      // Shift+Enter in a value that takes line breaks (a heading's text) is
+      // the break itself, typed by the browser as `plaintext-only` types it;
+      // Enter alone still ends the edit there.
+      if (event.shiftKey && target?.lineBreaks === true) return;
       event.preventDefault();
       if (event.repeat) return;
       tryToLeave();
@@ -835,17 +1010,26 @@ export function useInlineText(
     const swallow = (event: Event) => event.stopPropagation();
 
     /*
-     * A value typed inside a disclosure's `<summary>` (a Question's title):
-     * the summary opens and closes its `<details>` on a click, and on the
-     * click the browser makes for Space and Enter, whatever inside it was
-     * pressed. Refused while the title is being typed, so a space or a click
-     * placing the caret leaves the question as it is.
+     * A value typed inside a disclosure's `<summary>` (a Question's title)
+     * or a button (a Menu's top link that opens its dropdown): either acts
+     * on a click, and on the click the browser makes for Space and Enter,
+     * whatever inside it was pressed. Refused while the words are being
+     * typed, so a space or a click placing the caret leaves it as it is.
      */
-    const summary = element.closest("summary");
+    const summary = element.closest("summary, button");
     const keepDisclosure = (event: Event) => event.preventDefault();
     // In the capture phase: the element below stops a click's propagation.
     summary?.addEventListener("click", keepDisclosure, true);
 
+    // A line emptied by typing keeps a `<br>` for the caret, which `:empty`
+    // never matches: marked, so its placeholder shows again.
+    const markEmpty = () =>
+      markEditedEmpty(
+        element,
+        withoutPlaceholder(element, elementWords(element)) === ""
+      );
+    markEmpty();
+    element.addEventListener("input", markEmpty);
     element.addEventListener("keydown", onKeyDown);
     element.addEventListener("blur", tryToLeave);
     element.addEventListener("pointerdown", swallow);
@@ -854,6 +1038,8 @@ export function useInlineText(
     return () => {
       summary?.removeEventListener("click", keepDisclosure, true);
       stopItemKeys();
+      element.removeEventListener("input", markEmpty);
+      markEditedEmpty(element, false);
       element.removeEventListener("keydown", onKeyDown);
       element.removeEventListener("blur", tryToLeave);
       element.removeEventListener("pointerdown", swallow);

@@ -44,6 +44,7 @@ import { getDurableSubscribers } from "../../domains/plugin-events/subscribers";
 import { pluginSettingsSecrets } from "../../domains/plugins/settings-service";
 import type { ApplyDueReleasesResult } from "../../domains/releases/apply-due-releases";
 import { createReleaseNoticeEmailJob } from "../../domains/releases/release-notice-email";
+import { createReleasePublisherAlertsJob } from "../../domains/releases/release-publisher-alerts";
 import { createReleasesDrainJob } from "../../domains/releases/releases-drain-job";
 import { collectSchedules } from "../../domains/schedules/collect-schedules";
 import { scheduleWindows } from "../../domains/schedules/schedule-windows";
@@ -239,6 +240,11 @@ export function registerJobServices(ctx: RegistrationContext): void {
     // A release notice's email: handed on in the notice's own transaction, and
     // queued through core's queued send once that has committed.
     registry.register(createReleaseNoticeEmailJob(noticeEmailDeps));
+    // A stopped or overdue release's alert for everyone who may publish
+    // releases, queued in the change's transaction and given outside it.
+    registry.register(
+      createReleasePublisherAlertsJob(() => releasesRepository)
+    );
     // A workflow notice's email, the same shared notice email under the workflows' own slug:
     // queued in the step's or assignment's transaction where the site sends email and the
     // trigger's switch is on, and sent once that has committed.

@@ -59,6 +59,7 @@ import type { OpenAt } from "./builder-address";
 import { useCanvasEntryIdentity } from "./canvas-entry";
 import { listEntryCollectionOf } from "./canvas-page-context";
 import { useDropKeptReadsOnSave } from "./canvas-source-check";
+import { EditorColourSaving } from "./colour-saving";
 import {
   useHeldComponentSettings,
   useLeavingWithHeldSettings,
@@ -72,6 +73,7 @@ import {
   useAppliedConditionsSwitch,
   useConditionServices,
 } from "./editor-conditions";
+import { useGoToPlaces } from "./editor-go-to";
 import { editorInspector } from "./editor-inspector";
 import {
   EditorInsertPicker,
@@ -84,6 +86,7 @@ import { EditorSearch } from "./editor-search";
 import { useEditorSettings, usePageFacts } from "./editor-settings";
 import { useEditorTopBar } from "./editor-top-bar";
 import type { CardVerbs, EditorView } from "./editor-view";
+import { FieldAllowContext, type FieldAllow } from "./field-allow";
 import { EditorHiddenColours } from "./hidden-colours";
 import {
   useMediaSearchReader,
@@ -174,6 +177,11 @@ interface BlocksEditorProps<TFieldValues extends FieldValues> {
   initialValue: unknown;
   /** The kinds the field accepts, so a seeded document is one it will take. */
   kinds: readonly DocumentKind[] | undefined;
+  /**
+   * The blocks the field accepts (`blocks.allow`), or undefined for every
+   * block: the panels offer only what the field's save accepts.
+   */
+  allow?: FieldAllow;
   onCommit: (value: BlockDocument) => void;
   onClose: () => void;
   /**
@@ -256,18 +264,25 @@ export function BlocksEditor<TFieldValues extends FieldValues = FieldValues>(
               */}
               <UsageHereField.Provider value={props.name}>
                 {/*
+                The field's allow-list, read by the panels that offer blocks,
+                components and saved sections, so nothing offered is refused
+                on save.
+              */}
+                <FieldAllowContext.Provider value={props.allow}>
+                  {/*
                 A template is drawn with an entry of the collection it names,
                 chosen in the strip above its canvas: read around the editor,
                 so the canvas, the inspector and the strip all read the one
                 answer. Any other document is drawn as itself.
               */}
-                {isTemplate ? (
-                  <TemplatePreviewScope control={props.control}>
+                  {isTemplate ? (
+                    <TemplatePreviewScope control={props.control}>
+                      <EditorBody {...props} place={fieldPlace(props)} />
+                    </TemplatePreviewScope>
+                  ) : (
                     <EditorBody {...props} place={fieldPlace(props)} />
-                  </TemplatePreviewScope>
-                ) : (
-                  <EditorBody {...props} place={fieldPlace(props)} />
-                )}
+                  )}
+                </FieldAllowContext.Provider>
               </UsageHereField.Provider>
             </CanvasFrameProvider>
           </ConnectStyleHistoryContext.Provider>
@@ -319,6 +334,8 @@ function searchInsertSources(
   return {
     components: panels.offered.components,
     componentDefinitions: panels.offered.definitions,
+    // The blocks the field accepts, where it names them.
+    ...(panels.palette === undefined ? {} : { definitions: panels.palette }),
     ...(panels.insertInside === undefined
       ? {}
       : { inside: panels.insertInside }),
@@ -521,6 +538,9 @@ function EditorBody<TFieldValues extends FieldValues>({
     // Said by the banner's Back in the view a placement here opens.
     here: page.title,
     inline,
+    // The site's styles as the inspector reads them, which the canvas's
+    // compile context does not carry: it draws them through the site sheet.
+    library: style.classes.library,
   });
   // The canvas's render inputs with the sources its bindings read, asked of
   // the tree the canvas draws (in a component's view, the open variant's)
@@ -747,6 +767,12 @@ function EditorBody<TFieldValues extends FieldValues>({
   } = view;
   // Page settings opened at a plugin check's tab, and heard closing.
   const settingsTabs = useSettingsTabRequestState(view.pages.openSettings);
+  // The command search's "Go to" places, Site settings among them where
+  // the editor draws Settings: a set's own screen draws none (below).
+  const goTo = useGoToPlaces(
+    view,
+    set === undefined ? settingsTabs.askSite : undefined
+  );
   // The stored entry this field's document is, which Save as section and
   // Turn into component name, so the CSS it holds is no change to either.
   const copySource = useCopySource(place.address);
@@ -950,6 +976,7 @@ function EditorBody<TFieldValues extends FieldValues>({
                 // The Add panel's own sources, so search offers what it offers.
                 insert={searchInsertSources(panels)}
                 componentTitle={componentLibrary.titleOf}
+                goTo={goTo}
                 open={panels.search.open}
                 onOpenChange={panels.search.setOpen}
               />
@@ -1121,6 +1148,11 @@ function usePageChecking<TFieldValues extends FieldValues>({
     currentPage: view.pages.currentPage,
     pageData,
     layout,
+    // The header's and footer's menus are checked with the page's.
+    regions: view.canvasRegions,
+    // A Menu inside a component the page places is read as the checks draw it.
+    definitions: view.canvasRender.definitions,
+    locale: mount.locale,
   });
   return { pageChecks, twoRegions, pageFacts };
 }
@@ -1216,8 +1248,9 @@ function shellExit(
  * The editor's area: the whole of it for a page, and under the banner for a
  * component's own view, so the banner takes its height and the shell the rest.
  * The author's Recent colours are provided here, around the whole editor, so
- * the Design panel's colour pickers and the inspector's read one list; and
- * the built-in colours the site hides, which every one of them leaves out.
+ * the Design panel's colour pickers and the inspector's read one list; the
+ * built-in colours the site hides, which every one of them leaves out; and
+ * where a block's picker stores a colour saved as one of the site's.
  */
 function EditorFrame({
   banner,
@@ -1239,7 +1272,9 @@ function EditorFrame({
   const body = (
     <RecentColoursStore.Provider value={recentColours}>
       <InsertUsageContext.Provider value={insertCounts}>
-        <EditorHiddenColours view={view}>{children}</EditorHiddenColours>
+        <EditorHiddenColours view={view}>
+          <EditorColourSaving view={view}>{children}</EditorColourSaving>
+        </EditorHiddenColours>
       </InsertUsageContext.Provider>
     </RecentColoursStore.Provider>
   );

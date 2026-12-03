@@ -120,7 +120,7 @@ export function sharedUsageLine(reach: string): string {
 
 /** The words over the sections while a state other than Normal is edited. */
 export function stateLookLine(state: StyleState): string {
-  return `You are editing the ${stateLabel(state)} look. Normal stays as it is.`;
+  return `You are editing ${stateLabel(state)}. Normal stays as it is.`;
 }
 
 export function EditingBar({

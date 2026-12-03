@@ -4,6 +4,7 @@ import type {
   PluginDocumentActionOverride,
   AdminContributionsMeta,
   PluginListFilterDeclaration,
+  PluginRouteMount,
   PublishedContentSource,
 } from "nextly/config";
 import type { PluginFieldTypeMeta } from "nextly/field-catalog";
@@ -313,6 +314,16 @@ export interface PluginMetadata {
     slug: string;
     action: OverridableDocumentAction;
     override: PluginDocumentActionOverride;
+  }>;
+  /**
+   * @experimental The route each collection's action holds are read from,
+   * contributed via `contributes.admin.views[<slug>].actionHolds`, on the
+   * slug the admin routes. Present only for enabled plugins.
+   */
+  actionHolds?: Array<{
+    slug: string;
+    path: string;
+    mount?: PluginRouteMount;
   }>;
   /**
    * @experimental Sections added to a collection's document panel, after

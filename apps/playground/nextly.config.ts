@@ -24,6 +24,7 @@
  */
 
 import { formBuilder } from "@nextlyhq/plugin-form-builder";
+import { mcpPlugin } from "@nextlyhq/plugin-mcp";
 import { blocks, pageBuilder } from "@nextlyhq/plugin-page-builder";
 import { seoPlugin } from "@nextlyhq/plugin-seo";
 import {
@@ -453,18 +454,23 @@ export default definePlaygroundConfig({
     // `pagePreviewPath` states where those pages are served, which is what lets
     // an editor mint a shareable preview link for one. It has no default and
     // cannot have one: the plugin can neither install this app's preview route
-    // nor discover that `(frontend)/[...slug]` is mounted at the site root, so
+    // nor discover that `(frontend)/[[...slug]]` is mounted at the site root, so
     // passing it is the only signal available that a minted link will land.
     // Without it every page-builder share is refused at the click.
     pageBuilderPlugin,
     // `redirectRelationships` states where each collection's documents are
     // served, for the same reason `pagePreviewPath` above does and in the same
     // syntax: the plugin cannot discover that this app mounts
-    // `(frontend)/[...slug]` at the site root. Without it a form can still
+    // `(frontend)/[[...slug]]` at the site root. Without it a form can still
     // show a message or redirect to a typed URL, but "redirect to a page" is
     // not offered, because choosing it could only produce a form with nowhere
     // to send anyone.
     formBuilder({ redirectRelationships: { pages: "/{slug}" } }).plugin,
+    // The MCP endpoint, on, so an agent client can be pointed at a local
+    // install at `/admin/api/mcp` with a key from Settings › API keys. It
+    // answers on the hostname of NEXT_PUBLIC_APP_URL, or on localhost when that
+    // is unset, which is how the dev server and the e2e run are reached.
+    mcpPlugin({ enabled: true }),
     ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1"
       ? [styleFixturePlugin]
       : []),

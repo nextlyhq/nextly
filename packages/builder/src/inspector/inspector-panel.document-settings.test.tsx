@@ -123,7 +123,9 @@ describe("the right panel with nothing selected", () => {
     mount("component", hostView);
     const view = hostRegion();
     expect(view).not.toBeNull();
-    expect(within(view!).getByRole("region", { name: "Fields" })).toBeTruthy();
+    expect(
+      within(view!).getByRole("region", { name: "Properties" })
+    ).toBeTruthy();
     expect(
       within(view!).queryByText("Nothing of the builder's own")
     ).toBeNull();
@@ -133,7 +135,7 @@ describe("the right panel with nothing selected", () => {
 
   it("shows a component's own fields alone where the host draws nothing", () => {
     mount("component");
-    expect(screen.getByRole("region", { name: "Fields" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Properties" })).toBeTruthy();
     expect(document.querySelectorAll(".nx-inspector")).toHaveLength(1);
   });
 

@@ -37,9 +37,11 @@ import {
   oneParagraphLines,
   richTextToPlainText,
   settingBindingKey,
+  takesLineBreaks,
   type BlockDocument,
   type BuilderOp,
   type ComponentDocument,
+  type NamedClass,
   type OverrideValue,
 } from "@nextlyhq/blocks-engine";
 import {
@@ -53,6 +55,7 @@ import {
   SelectValue,
   Switch,
   Textarea,
+  TooltipProvider,
 } from "@nextlyhq/ui";
 import {
   CircleSlash,
@@ -72,11 +75,18 @@ import { unbindOp } from "../bindings/binding-ops";
 import type { UnbindPlanAnswer } from "../bindings/binding-services";
 import { CanvasPassageContext } from "../canvas/canvas-passage";
 import { markExposedParts } from "../canvas/exposed-outline";
+import { ChromeTooltip } from "../chrome-tooltip";
 import type { EditorState } from "../editor-state";
+import {
+  CONNECT_WORDS,
+  disconnectNamed,
+  propertyCount,
+} from "../glossary/words";
 import { refusalAnnouncement } from "../move-refusal";
 import { useStoredDraft } from "../stored-draft";
 
 import { BlockCard, type CardVerbs } from "./block-card";
+import { commitOnEnter } from "./commit-on-enter";
 import {
   ChosenMedia,
   ContentServicesContext,
@@ -90,6 +100,7 @@ import { lockOp, lockStatusOf, lockViewOf, renameOp } from "./inspector";
 import {
   resetOverrideOp,
   setOverrideOp,
+  styleChoiceOf,
   withPlacementLists,
   type ExposedRow,
   type InstanceInspection,
@@ -178,15 +189,35 @@ const TYPE_LABEL: Readonly<Record<ExposedRow["type"], string>> = {
   link: "link",
   visibility: "visibility",
   select: "choice",
+  style: "style",
 };
 
-export function InstanceInspectorPanel({
-  inspection,
-  editor,
-  verbs,
-  definition,
-  canvasRoot,
-}: {
+/**
+ * What a Style row reads its choices from: the component the placement
+ * places, and the site's styles the page is drawn with. Absent, a Style row
+ * says it can't be changed here.
+ */
+const StyleRowSource = React.createContext<
+  | {
+      readonly definition: ComponentDocument | undefined;
+      readonly library: readonly NamedClass[];
+    }
+  | undefined
+>(undefined);
+
+/** What the panel's Style rows read, held while its inputs hold. */
+function useStyleRowSource(
+  definition: ComponentDocument | undefined,
+  library: readonly NamedClass[] | undefined
+): React.ContextType<typeof StyleRowSource> {
+  return React.useMemo(
+    () => (library === undefined ? undefined : { definition, library }),
+    [definition, library]
+  );
+}
+
+/** The props the panel takes. */
+export interface InstanceInspectorPanelProps {
   inspection: InstanceInspection;
   editor: EditorState;
   /** The shared block verbs for the card's menu, as a block's card gets. */
@@ -199,7 +230,37 @@ export function InstanceInspectorPanel({
    * frame is reached, and another editor's marks are left alone.
    */
   canvasRoot?: HTMLElement | null | undefined;
-}): React.JSX.Element {
+  /**
+   * The site's styles, for a Style row's choices: the block styles of its
+   * block's type, read as the page is drawn.
+   */
+  library?: readonly NamedClass[] | undefined;
+}
+
+/**
+ * The selected placement's panel, with what its Style rows read: the
+ * component it places and the site's styles.
+ */
+export function InstanceInspectorPanel(
+  props: InstanceInspectorPanelProps
+): React.JSX.Element {
+  return (
+    <StyleRowSource.Provider
+      value={useStyleRowSource(props.definition, props.library)}
+    >
+      <InstanceInspectorBody {...props} />
+    </StyleRowSource.Provider>
+  );
+}
+
+/** The panel itself. */
+function InstanceInspectorBody({
+  inspection,
+  editor,
+  verbs,
+  definition,
+  canvasRoot,
+}: InstanceInspectorPanelProps): React.JSX.Element {
   // Read the node at commit time rather than closing over one. A field
   // committing on blur can fire after another edit has already replaced the
   // node, and an override record rebuilt from the older copy would resurrect
@@ -295,6 +356,7 @@ export function InstanceInspectorPanel({
           nodeId={inspection.nodeId}
           definition={definition}
           disabled={inspection.identity.locked}
+          mayEditComponent={editComponentOffered(verbs)}
         />
 
         {!inspection.definitionFound ? (
@@ -318,8 +380,9 @@ export function InstanceInspectorPanel({
           <NoFieldsNote verbs={verbs} />
         ) : (
           <section aria-labelledby={headingId}>
+            {/* "Feature card · 2 properties": what each page may change. */}
             <h3 id={headingId} className="nx-inspector__heading">
-              Fields
+              {propertyCount(inspection.label, inspection.rows.length)}
             </h3>
             <HeldByLock reasonId={locked ? lockedReasonId : undefined}>
               <div className="nx-inspector__fields">
@@ -478,6 +541,56 @@ function ExposedField({
           </Button>
         ) : null}
       </span>
+      {row.type === "style" ? <StyleNotes id={id} row={row} /> : null}
+    </div>
+  );
+}
+
+/** The id of a Style row's warning, which its menu is described by. */
+function styleGoneId(id: string): string {
+  return `${id}-gone`;
+}
+
+/** The Style a row shows, read from the panel's component and site styles. */
+function useStyleChoice(row: ExposedRow): ReturnType<typeof styleChoiceOf> {
+  const source = React.useContext(StyleRowSource);
+  return source === undefined
+    ? undefined
+    : styleChoiceOf(row, source.definition, source.library);
+}
+
+/**
+ * A Style row's notes, as a colour's notes sit: in room kept for them under
+ * the row across its whole width, so a note that appears after a choice
+ * moves nothing below, and a sentence is not wrapped into a tall, narrow
+ * block beside the label. The note is one line saying which style is
+ * shown, why in its tooltip and, for a screen reader reading on, after it.
+ */
+function StyleNotes({
+  id,
+  row,
+}: {
+  id: string;
+  row: ExposedRow;
+}): React.JSX.Element | null {
+  const choice = useStyleChoice(row);
+  if (choice === undefined) return null;
+  return (
+    <div
+      className="nx-style-inspector__colour-notes"
+      data-reserve="1"
+      role="status"
+    >
+      {choice.gone === undefined ? null : (
+        <p id={styleGoneId(id)} className="nx-inspector__note">
+          <TooltipProvider delayDuration={300}>
+            <ChromeTooltip content={choice.gone}>
+              <span>{choice.goneNote}</span>
+            </ChromeTooltip>
+          </TooltipProvider>
+          <span className="nx-sr-only"> {choice.gone}</span>
+        </p>
+      )}
     </div>
   );
 }
@@ -508,12 +621,12 @@ function HeldBindingRemoval({
       type="button"
       variant="ghost"
       size="sm"
-      aria-label={`Unbind ${row.label}`}
+      aria-label={disconnectNamed(row.label)}
       disabled={bind.locked}
       onClick={remove}
     >
       <Unlink size={14} aria-hidden="true" />
-      Unbind
+      {CONNECT_WORDS.disconnect}
     </Button>
   );
 }
@@ -658,12 +771,8 @@ function ExposedControl({
   // than offered for editing, so nothing is lost to a control that cannot hold
   // it.
   if (!row.supported || !editableRow(row)) return <NotEditable row={row} />;
-  if (row.type === "visibility") {
-    return <ExposedVisibilityField id={id} row={row} onSet={onSet} />;
-  }
-  if (row.type === "image") {
-    return <ExposedImageField id={id} row={row} onSet={onSet} />;
-  }
+  const Own = OWN_CONTROLS[row.type];
+  if (Own !== undefined) return <Own id={id} row={row} onSet={onSet} />;
   if (row.type === "richText") {
     return <ExposedRichTextField id={id} row={row} onSet={onSet} />;
   }
@@ -690,6 +799,65 @@ function ExposedControl({
   }
   return <ExposedTextField id={id} row={row} onSet={onSet} />;
 }
+
+/**
+ * A copy's Style: one of its block's styles, chosen from a menu as a choice
+ * row is, the component's own shown while the copy and its variant choose
+ * none. A stored style the block can't wear (deleted in Design, or bound to
+ * another block) shows the component's own, and says so under the menu.
+ */
+function ExposedStyleField({
+  id,
+  row,
+  onSet,
+}: {
+  id: string;
+  row: ExposedRow;
+  onSet: SetExposed;
+}): React.JSX.Element {
+  const choice = useStyleChoice(row);
+  if (choice === undefined) {
+    return <NotEditable row={row} />;
+  }
+  return (
+    <Select
+      value={encodeOption(choice.shown)}
+      onValueChange={next => onSet(row.id, decodeOption(next))}
+    >
+      <SelectTrigger
+        id={id}
+        aria-describedby={
+          choice.gone === undefined ? undefined : styleGoneId(id)
+        }
+      >
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {choice.options.map(option => (
+          <SelectItem key={option.value} value={encodeOption(option.value)}>
+            {option.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+/** The rows drawn by a control of their own type, by type. */
+const OWN_CONTROLS: Partial<
+  Record<
+    ExposedRow["type"],
+    (props: {
+      id: string;
+      row: ExposedRow;
+      onSet: SetExposed;
+    }) => React.JSX.Element
+  >
+> = {
+  visibility: ExposedVisibilityField,
+  image: ExposedImageField,
+  style: ExposedStyleField,
+};
 
 /**
  * A stored value as a line an author can read — empty only for a value that
@@ -842,7 +1010,13 @@ function editableRow(row: ExposedRow): boolean {
 }
 
 function representable(row: ExposedRow): boolean {
-  if (row.type === "visibility" || row.type === "select") return true;
+  if (
+    row.type === "visibility" ||
+    row.type === "select" ||
+    row.type === "style"
+  ) {
+    return true;
+  }
   const { value } = row;
   if (value === undefined || value === null) return true;
   // A passage is one the editor can open. Plain words are a passage to the
@@ -967,24 +1141,34 @@ function LinesField({
   problem,
   onDraft,
   onLeave,
+  endsOnEnter = false,
 }: {
   id: string;
   draft: string;
   problem: string | null;
   onDraft: (next: string) => void;
   onLeave: () => void;
+  /** Enter alone ends the edit, and only Shift+Enter breaks the line. */
+  endsOnEnter?: boolean;
 }): React.JSX.Element {
   const problemId = `${id}-problem`;
   return (
     <>
       <Textarea
         id={id}
-        rows={3}
+        rows={endsOnEnter ? 2 : 3}
         value={draft}
         aria-invalid={problem === null ? undefined : true}
         aria-describedby={problem === null ? undefined : problemId}
         onChange={event => onDraft(event.target.value)}
         onBlur={onLeave}
+        onKeyDown={
+          endsOnEnter
+            ? event => {
+                if (!event.shiftKey) commitOnEnter(event, onLeave);
+              }
+            : undefined
+        }
       />
       <RefusedValue id={problemId} problem={problem} />
     </>
@@ -1048,6 +1232,21 @@ function ExposedTextField({
     onSet(row.id, next);
   };
 
+  // A heading's text, whose field takes line breaks (read from the schema of
+  // the prop the setting fills): a box where Shift+Enter breaks the line and
+  // Enter alone ends the edit, as in the block's own panel.
+  if (takesLineBreaks(row.bindable)) {
+    return (
+      <LinesField
+        id={id}
+        draft={draft}
+        problem={problem}
+        onDraft={setDraft}
+        onLeave={send}
+        endsOnEnter
+      />
+    );
+  }
   // A Text's lines, or words already holding one, are edited in a field that
   // keeps them; Enter is a new line there, and leaving the field commits.
   if (textParagraph(row) || stored.includes("\n")) {
@@ -1180,7 +1379,7 @@ function OrphanedOverrides({
  * component's own design next.
  */
 /**
- * What a component with no fields says. It points at Edit component only
+ * What a component with no properties says. It points at Edit component only
  * where that button is offered: an author who may not edit components is not
  * sent to an action they lack.
  */
@@ -1191,7 +1390,7 @@ function NoFieldsNote({
 }): React.JSX.Element {
   return (
     <p className="nx-inspector__note">
-      This component has no fields to change on this page.
+      This component has no properties to change on this page.
       {editComponentOffered(verbs)
         ? " Use Edit component to change its content."
         : null}

@@ -355,8 +355,8 @@ written.)
   route path starting with `/`, an id its place doesn't give, or `startupReads` at a
   place other than these three.
 - A part that can't declare its reads, and draws nothing until they answer, can sit
-  last in its place instead (`after: "details"` in the side panel), where it moves
-  nothing when it lands.
+  at the foot of its place instead (`after: "details"` in the side panel, which draws
+  it directly above Details), where it moves nothing when it lands.
 
 ### Where your own item goes
 
@@ -376,8 +376,10 @@ that draws a button on every page, or one that draws nothing and only registers 
 page needs. The bar puts it at the top bar's right end; the rail's foot puts it just above
 the Inbox, where it moves into the navigation drawer on a narrow window and into the bar
 while a screen hides the rail, without remounting. Choose the **menu** for a simple link
-or action: it is drawn under "Help and community" in the person's menu, after the
-built-in links.
+or action: the person's menu draws the first two plugins' items under their own divider,
+after the Theme row. A third and later item is offered in the rail's Help menu, under a
+divider after the help links, and in the command palette's Actions, and the app says once,
+when it starts in development, which items moved there.
 
 The bar, as plugins have always declared it (nothing changes for an existing plugin, and
 the deprecated `headerSlot` still means the bar):
@@ -444,8 +446,10 @@ the compiler too. An `action` is checked as a row action's is: `open` names a co
 and `run` names one of your own staff routes by method, path and mount. An item that fails
 any of this, as one written in plain JavaScript can, is left out of the menu and reported
 when the app starts in development. `hideDefaults` and `hide` work alongside any place,
-and hide only the built-in buttons. Several plugins in one place are ordered by their
-admin `order`, then, in the menu, by label.
+and hide only the built-in buttons: hiding `docs`, `github` or `discord` takes that link out
+of Help and the command palette, and Help is left out when nothing is left in it. Several
+plugins in one place are ordered by their admin `order`, then in the order they are
+registered.
 
 ### Pages that look like core pages
 
@@ -1223,8 +1227,8 @@ it, tells the author the action couldn't open, and answers a waiting
 `run("delete")` as cancelled. When you report `"changed"`, the document is read
 again and the author's unsaved edits stay over it, as after their own save.
 
-`panelSections` adds sections to the document panel, after **Details**, in the
-order given: `panelSections: [{ title: "Used by", component: "@acme/plugin-layouts/admin#LayoutUsage" }]`.
+`panelSections` adds sections to the document panel, directly above **Details**,
+which always ends the panel, in the order given: `panelSections: [{ title: "Used by", component: "@acme/plugin-layouts/admin#LayoutUsage" }]`.
 The admin draws each section's heading, spacing and divider, as it does for its
 own sections, so the section reads as part of the panel in light and dark. Your
 component draws only what goes under the heading. Nothing is drawn while a
@@ -1241,6 +1245,36 @@ Startup is refused, naming the plugins involved, when an override names an
 action other than `delete` or `unpublish`, when a replacement or a section has
 no component (or a section no title), or when two plugins override the same
 action on the same collection.
+
+### Why an action can't run on an entry
+
+> **Experimental.** `actionHolds` and the answer below may change before they
+> are marked stable.
+
+`views[slug].actionHolds` names a GET route of your plugin that tells the admin,
+per entry, why its built-in **Delete** can't run right now, or what the question
+before its **Unpublish** should say: `views: { pages: { actionHolds: { path: "/holds" } } }`.
+Add `mount: "root"` for a route mounted at the site's root.
+
+The admin asks the route once for the entries a list shows and once for a
+document on screen, never once per row, with their ids in `?ids=a,b,c`. Answer
+`{ items: [...] }`, one item for each hold:
+
+- `{ id, action: "delete", reason }`: that entry's **Delete** is drawn disabled
+  with `reason` under it, in the list's row menu and the document's menu.
+  **Delete selected** is held with the same reason while that entry is selected.
+- `{ id, action: "unpublish", title, text }`: the question **Unpublish** asks
+  for that entry uses your `title` and `text` in place of the admin's own.
+
+An entry you don't mention keeps every action as it is. If your route fails,
+takes longer than five seconds, or answers something else, the admin offers
+every action as it does without a plugin, so keep the same check in the write
+itself (a hook that refuses the delete, for example): the route explains, the
+write decides. One plugin answers for a collection: startup is refused, naming
+both, when two declare `actionHolds` on one collection, or when the path doesn't
+start with `/` or `mount` is neither `"plugin"` nor `"root"`.
+`PluginActionHold`, `PluginActionHoldsAnswer` and `ACTION_HOLDS_IDS_PARAM`
+are exported from `nextly/config`.
 
 ### A document screen that needs the width
 

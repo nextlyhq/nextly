@@ -7,7 +7,11 @@
  *
  * @module @nextlyhq/plugin-page-builder/admin/editor/editor-panels
  */
-import type { SiteTokenSet } from "@nextlyhq/blocks-engine";
+import {
+  allBlocks,
+  type AnyBlockDefinition,
+  type SiteTokenSet,
+} from "@nextlyhq/blocks-engine";
 import {
   CORE_CATEGORIES,
   CORE_PALETTE_ORDER,
@@ -78,6 +82,12 @@ import {
   useEmptyRegionBands,
   type EmptyRegionBands,
 } from "./empty-region-bands";
+import {
+  admitsComponents,
+  allowedPalette,
+  patternsAdmitted,
+  useFieldAllow,
+} from "./field-allow";
 import { useLookEditing, type LookEditingState } from "./look-editing";
 import {
   offeredSelfOf,
@@ -96,12 +106,13 @@ import type { FontRolesTab as FontRolesTabPart } from "./site-font-roles-tab";
 import type { SiteFontsScreen as SiteFontsScreenPart } from "./site-style-fonts";
 import {
   offerableFaces,
-  ColoursTab,
   offerableTokens,
+  PageVariablesTab,
   renderedTokens,
   SharedStylesStudio,
   TokensStudio,
   VariablesTab,
+  type OpenPage,
 } from "./site-style-studios";
 import type { TextStylesTab as TextStylesTabPart } from "./site-text-styles-tab";
 import type { ComponentView } from "./use-component-view";
@@ -239,6 +250,8 @@ function InsertPanelWithLibrary({
   after?: string;
   /** Any other place chosen by position, carried from the in-place picker. */
   at?: React.ComponentProps<typeof InsertPanel>["at"];
+  /** The blocks the field accepts, where it names them. */
+  definitions?: React.ComponentProps<typeof InsertPanel>["definitions"];
   /** A canvas press still to answer, and where to say it was answered. */
   summoned: React.ComponentProps<typeof InsertPanel>["summoned"];
   onSummoned: React.ComponentProps<typeof InsertPanel>["onSummoned"];
@@ -325,6 +338,11 @@ type OfferedLibrary = {
   offerablePatterns: (
     patterns: readonly SavedPattern[]
   ) => readonly SavedPattern[];
+  /**
+   * The blocks the field accepts, where it names them (`blocks.allow`);
+   * undefined offers every registered block.
+   */
+  palette: readonly AnyBlockDefinition[] | undefined;
 };
 
 /** The library the insert panel may offer, for the field being edited. */
@@ -373,7 +391,20 @@ function useOfferedLibrary(
     }),
     [componentLibrary.definitions, componentLibrary.truncated, documentLimits]
   );
+  /*
+   * The field's allow-list, while the page itself is edited: a header or
+   * footer edited in place is a component's own document, which accepts
+   * every block, whatever the page's field accepts.
+   */
+  const fieldAllow = useFieldAllow();
+  const allow = target.kind === "region" ? undefined : fieldAllow;
   const offered = useMemo<ComponentLibraryRead>(() => {
+    // A field that accepts no placed component is offered none.
+    if (!admitsComponents(allow)) {
+      return componentLibrary.components.length === 0
+        ? componentLibrary
+        : { ...componentLibrary, components: [] };
+    }
     const components = withoutSelf(
       componentLibrary.components,
       initialDocument,
@@ -383,26 +414,35 @@ function useOfferedLibrary(
     return components === componentLibrary.components
       ? componentLibrary
       : { ...componentLibrary, components };
-  }, [componentLibrary, initialDocument, identity, componentGraph]);
+  }, [componentLibrary, initialDocument, identity, componentGraph, allow]);
   /*
    * The pattern tier is read inside the panel — it is mounted only while the
    * panel is open — so the RULE comes down and the rows stay there.
    */
   const offerablePatterns = useCallback(
     (patterns: readonly SavedPattern[]): readonly SavedPattern[] =>
-      withoutSelfPatterns(patterns, initialDocument, identity, componentGraph),
-    [initialDocument, identity, componentGraph]
+      patternsAdmitted(
+        allow,
+        withoutSelfPatterns(patterns, initialDocument, identity, componentGraph)
+      ),
+    [initialDocument, identity, componentGraph, allow]
   );
+  // Read once per allow-list, as the panel reads its palette once per mount.
+  const palette = useMemo(() => allowedPalette(allow, allBlocks()), [allow]);
 
-  return { offered, offerablePatterns };
+  return { offered, offerablePatterns, palette };
 }
 
 /** What `usePanelRequests` returns. */
 type PanelRequests = {
-  openPanelRequest:
-    | { panel: LeftPanel; view?: string; count: number; unlessHidden?: boolean }
-    | undefined;
+  openPanelRequest: OpenPanelRequest | undefined;
   requestPanel: RequestPanel;
+  /**
+   * Opens Design on the variables tab the author last used (Colors, Type or
+   * Spacing), or on Colors where they last used another part of it: the
+   * command search's "Variables".
+   */
+  openVariables: () => void;
   /**
    * Open Add; given a place a "+" chose, add there whatever the block: inside
    * a container (its empty-container "+"), or in the gap right after a block
@@ -441,6 +481,72 @@ type PanelRequests = {
   /** Told by Design each reveal request it has answered. */
   onDesignRevealed: (count: number) => void;
 };
+
+/** A request to open a panel, counted so the same one twice is two. */
+type OpenPanelRequest = {
+  panel: LeftPanel;
+  view?: string;
+  count: number;
+  unlessHidden?: boolean;
+  /** Views the author's own last choice stands at; see the shell's request. */
+  keepViews?: readonly string[];
+};
+
+/** Design's tabs that list the site's variables, Colors first. */
+const VARIABLES_VIEWS: readonly [DesignView, ...DesignView[]] = [
+  "colours",
+  "type",
+  "spacing",
+];
+
+/**
+ * Design on the variables tab the author last used, or Colors, as the
+ * request after `current`.
+ */
+function variablesRequest(
+  current: OpenPanelRequest | undefined
+): OpenPanelRequest {
+  return {
+    panel: "design",
+    view: VARIABLES_VIEWS[0],
+    keepViews: VARIABLES_VIEWS,
+    count: (current?.count ?? 0) + 1,
+  };
+}
+
+/** The editor's one request to open a panel, and the ways to make it. */
+function useOpenPanelRequest(): Pick<
+  PanelRequests,
+  "openPanelRequest" | "requestPanel" | "openVariables" | "openAddUnlessHidden"
+> {
+  /*
+   * A request to open one panel, carrying its own count so the shell can tell a
+   * second press from the first. One piece of state for every panel that asks:
+   * the appender opens Add, and the fonts tab sends an author to Design's
+   * variables to fix a typeface the site does not provide.
+   */
+  const [openPanelRequest, setOpenPanelRequest] = useState<
+    OpenPanelRequest | undefined
+  >(undefined);
+  const requestPanel = useCallback((panel: LeftPanel, view?: string): void => {
+    setOpenPanelRequest(current => ({
+      panel,
+      ...(view === undefined ? {} : { view }),
+      count: (current?.count ?? 0) + 1,
+    }));
+  }, []);
+  const openVariables = useCallback((): void => {
+    setOpenPanelRequest(variablesRequest);
+  }, []);
+  const openAddUnlessHidden = useCallback((): void => {
+    setOpenPanelRequest(current => ({
+      panel: "add",
+      count: (current?.count ?? 0) + 1,
+      unlessHidden: true,
+    }));
+  }, []);
+  return { openPanelRequest, requestPanel, openVariables, openAddUnlessHidden };
+}
 
 /**
  * Asks the shell for a panel, and for Design names one of its own tabs, so
@@ -505,23 +611,8 @@ function usePanelRequests(selectedId: string | null): PanelRequests {
    * nothing the second time. Starts `undefined` rather than `0` so mounting
    * the editor is not itself a press.
    */
-  /*
-   * A request to open one panel, carrying its own count so the shell can tell a
-   * second press from the first. One piece of state for every panel that asks:
-   * the appender opens Add, and the fonts tab sends an author to Design's
-   * variables to fix a typeface the site does not provide.
-   */
-  const [openPanelRequest, setOpenPanelRequest] = useState<
-    | { panel: LeftPanel; view?: string; count: number; unlessHidden?: boolean }
-    | undefined
-  >(undefined);
-  const requestPanel = useCallback((panel: LeftPanel, view?: string): void => {
-    setOpenPanelRequest(current => ({
-      panel,
-      ...(view === undefined ? {} : { view }),
-      count: (current?.count ?? 0) + 1,
-    }));
-  }, []);
+  const { openPanelRequest, requestPanel, openVariables, openAddUnlessHidden } =
+    useOpenPanelRequest();
   const [placeRequest, setPlaceRequest] = useState<
     InsertPlaceRequest | undefined
   >(undefined);
@@ -544,13 +635,6 @@ function usePanelRequests(selectedId: string | null): PanelRequests {
     },
     [requestPanel]
   );
-  const openAddUnlessHidden = useCallback((): void => {
-    setOpenPanelRequest(current => ({
-      panel: "add",
-      count: (current?.count ?? 0) + 1,
-      unlessHidden: true,
-    }));
-  }, []);
   /*
    * A "+"'s choice lasts while its block stays selected. Selecting anything
    * else, the block just added included, ends it, so selecting the block
@@ -567,6 +651,7 @@ function usePanelRequests(selectedId: string | null): PanelRequests {
   return {
     openPanelRequest,
     requestPanel,
+    openVariables,
     openInsertPanel,
     ...heldPlaces(held),
     addSummon: addPresses > answeredPress ? addPresses : undefined,
@@ -780,7 +865,7 @@ function usePickerPanel(
 }
 
 /**
- * "Browse all blocks and sections →": the Add panel opened with the picker's
+ * "Browse all blocks and saved sections →": the Add panel opened with the picker's
  * target, so a block clicked there lands where it would have in the picker.
  *
  * - By the rule ("/"), nothing is carried: the panel places each block from
@@ -828,7 +913,7 @@ export function EditorInsertPicker({
 }: {
   panels: Pick<
     EditorPanels,
-    "insertPicker" | "browseAll" | "offered" | "offerablePatterns"
+    "insertPicker" | "browseAll" | "offered" | "offerablePatterns" | "palette"
   >;
   editor: EditorMount["editor"];
   /** Opens a new block's text for typing, as Enter does. */
@@ -851,6 +936,9 @@ export function EditorInsertPicker({
         editor={editor}
         categoryOrder={CORE_CATEGORIES}
         blockOrder={CORE_PALETTE_ORDER}
+        {...(panels.palette === undefined
+          ? {}
+          : { definitions: panels.palette })}
         patterns={patterns}
         components={panels.offered.components}
         componentDefinitions={panels.offered.definitions}
@@ -947,6 +1035,7 @@ export function editorPanelRenderer({
   drag,
   offered,
   offerablePatterns,
+  palette,
   canvasSiteStyle,
   siteStylePending,
   siteStyleError,
@@ -1025,6 +1114,7 @@ export function editorPanelRenderer({
     EditorPanels,
     | "offered"
     | "offerablePatterns"
+    | "palette"
     | "insertInside"
     | "insertAfter"
     | "insertAt"
@@ -1048,6 +1138,13 @@ export function editorPanelRenderer({
             rail offers — a test holds the two to each other, so a panel that
             is offered and renders nothing cannot ship.
           */
+    // The page as it is now, unsaved edits included, for what Design reads.
+    const openPage: OpenPage = {
+      document: editor.document,
+      components: componentLibrary.definitions,
+      regions: canvasRegions,
+      limits: documentLimits,
+    };
     const panels: Partial<Record<LeftPanel, () => React.ReactNode>> = {
       add: () => (
         <InsertPanelWithLibrary
@@ -1057,6 +1154,7 @@ export function editorPanelRenderer({
           beginInsertDrag={drag.beginInsertDrag}
           components={offered}
           offerablePatterns={offerablePatterns}
+          {...(palette === undefined ? {} : { definitions: palette })}
           // Inside the container a "+" chose, while it is the selection.
           {...(insertInside === undefined ? {} : { inside: insertInside })}
           // In the gap a "+" chose, while the block above it is selected.
@@ -1161,6 +1259,9 @@ export function editorPanelRenderer({
         <DesignPanel
           view={view}
           {...(designFolds === undefined ? {} : { foldStore: designFolds })}
+          // Text's first group is Fonts, whose code arrives after the rest of
+          // the tab: named, so a first visit opens it and nothing below it.
+          firstGroups={{ type: "font-roles" }}
           // A block type's styles asked for by "Edit block styles", shown
           // once the Styles tab is open.
           {...(designReveal === undefined
@@ -1208,6 +1309,7 @@ export function editorPanelRenderer({
                   // matched with the site's breakpoints once they are read.
                   importing={{
                     onEditClasses: classes.edit,
+                    openPage,
                     ...(siteStylePending || siteStyleError !== null
                       ? {}
                       : { breakpoints: canvasRender.styleContext.breakpoints }),
@@ -1252,7 +1354,12 @@ export function editorPanelRenderer({
                   onClose={() => close()}
                   // A font's "Body font" or "Headings font": back to Type,
                   // onto that role's picker.
-                  onOpenRole={role => close(`[data-font-role="${role}"]`)}
+                  onOpenRole={role => {
+                    // Opened first, as a folded Fonts section draws no
+                    // rows to land on.
+                    reveal("font-roles");
+                    close(`[data-font-role="${role}"]`);
+                  }}
                   // A font variable is changed in the Type tab's variables:
                   // the screen closes onto it, its group opened and in view.
                   onOpenTokens={() => {
@@ -1267,31 +1374,29 @@ export function editorPanelRenderer({
             </DesignReveal>
           )}
           tabs={{
-            colours: () => (
-              <ColoursTab
-                document={editor.document}
-                components={componentLibrary.definitions}
-                regions={canvasRegions}
-                limits={documentLimits}
-              />
-            ),
-            // Type: the Fonts header ("Manage fonts…" at its end, where
-            // focus returns when the Fonts screen closes) over the Body and
-            // Headings fonts, then the type sizes and the font and weight
-            // variables.
+            colours: () => <PageVariablesTab tab="colours" page={openPage} />,
+            // Text, top to bottom: the Fonts header ("Manage fonts…" at its
+            // end, where focus returns when the Fonts screen closes) over
+            // the Body and Headings fonts; the text styles, near the top
+            // where they are reached for; then Default text, the screen sizes
+            // fluid text grows between, the type sizes and the font and
+            // weight variables.
             type: () => (
               <>
                 <FontRolesTab />
-                <VariablesTab tab="type" />
-                {/* After the type sizes they are built on. */}
                 <TextStylesTab
                   classes={classes}
                   breakpoints={classSummaryContext.breakpoints}
                   pageBlocks={pageClassBlocks}
+                  // "Show blocks that use it" lists the open page's blocks
+                  // wearing a text style; pressing one selects it.
+                  pageDocument={editor.document}
+                  onSelectBlock={id => editor.select(id)}
                 />
+                <VariablesTab tab="type" />
               </>
             ),
-            spacing: () => <VariablesTab tab="spacing" />,
+            spacing: () => <PageVariablesTab tab="spacing" page={openPage} />,
             styles: () => (
               <SharedStylesStudio
                 {...(lookEditing === undefined

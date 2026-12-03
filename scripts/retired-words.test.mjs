@@ -32,6 +32,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { parseSource, walk } from "@nextlyhq/module-specifiers/parse-source";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -94,6 +95,16 @@ const ALLOWED = [
     why: "The stored style record's checks, read by a developer writing the record, which name its stored keys (tokens, breakpoints, viewport, colour values).",
   },
   {
+    place: "packages/plugin-page-builder/src/site-style-storage.ts",
+    rules: ["token", "viewport"],
+    why: "The stored site style's field descriptions, read by a developer writing the record, which spell its stored keys (tokens, $token, viewport) in the shapes they document.",
+  },
+  {
+    place: "packages/plugin-page-builder/src/default-layout/seed-names.ts",
+    rules: ["header-footer-main"],
+    why: "The seeded header & footer's stored title. Wherever the default is picked or listed it reads Site default; this name is shown only in its own settings.",
+  },
+  {
     place: "packages/plugin-page-builder/src/starter-pages/",
     rules: ["look"],
     why: "Sample copy written onto a starter's pages: the site's content, not the editor's words.",
@@ -152,12 +163,26 @@ const FAILS = {
     "Give the header & footer set a name.",
     "Header sets",
   ],
+  "header-footer-areas": [
+    "Choose the header & footer's areas",
+    "Two rows both fill the header area",
+  ],
+  "header-footer-layouts": [
+    "Edit the header & footer layout",
+    "Header and footer layouts",
+  ],
+  "header-footer-main": [
+    "From the Main header & footer.",
+    'For example "Main" and "Landing" headers and footers',
+  ],
   look: [
     "Keep the look on this block only",
     "A look for {…} blocks",
     "Default · every {…} starts from this look; other looks are laid on top",
     "{…} look",
     "Button look",
+    "Change how the button look works",
+    "Pick how a {…} look applies",
     "by {…}'s built-in look",
     "Rename look",
     "Looks",
@@ -206,6 +231,21 @@ const FAILS_IN_PLACE = [
       "{…} is this set's own {…} now.",
       "Sets",
     ],
+  },
+  {
+    rule: "header-footer-areas",
+    file: "packages/plugin-page-builder/src/admin/editor/set-settings-panel.tsx",
+    texts: ["Areas", "No areas yet"],
+  },
+  {
+    rule: "header-footer-layouts",
+    file: "packages/plugin-page-builder/src/admin/editor/header-footer-group.tsx",
+    texts: ["Layouts", "Delete layout"],
+  },
+  {
+    rule: "header-footer-main",
+    file: "packages/plugin-page-builder/src/default-layout/ensure-default.ts",
+    texts: ["Main", "Copy of Main"],
   },
   {
     rule: "component-fields",
@@ -267,11 +307,18 @@ const PASSES = [
   "Your image looks",
   "spacing looks",
   "See how your page looks",
+  "Design how each post looks",
+  "Design how each {…} looks",
+  "See how each block looks",
   "It looks",
   "The footer sets its own color",
   "The value is bound by its parent",
   "The space between the paragraphs of rich text.",
   "The space between columns, and between gallery images.",
+  "The area it sits in fixes this.",
+  "Some locked areas can’t be repaired here",
+  "Choose a layout",
+  "Skip to main content",
 ];
 
 const BUILDER_FILE = "packages/builder/src/probe.tsx";
@@ -299,6 +346,56 @@ describe("the retired words", () => {
         /\.test\.|\.fixture\.|\/__tests__\/|\/migrations\//.test(file)
       )
     ).toEqual([]);
+  });
+
+  // The Design panel's newer controls draw their words from editor-words.ts
+  // and from text of their own. The scan itself is run over a copy of the
+  // places it reads, a retired word planted at each of their paths, so a
+  // change to what the scan reads cannot drop one of them unnoticed.
+  it("reads the Design panel's newer controls", () => {
+    const DESIGN_FILES = [
+      "packages/builder/src/panels/design/paste-colours.tsx",
+      "packages/builder/src/panels/design/colour-selection-bar.tsx",
+      "packages/builder/src/panels/design/colour-move-items.tsx",
+      "packages/builder/src/panels/design/variables-transfer.tsx",
+      "packages/builder/src/panels/design/variables-transfer-colours.tsx",
+      "packages/builder/src/panels/design/block-looks-group.tsx",
+      "packages/builder/src/panels/design/block-style-start-from.tsx",
+      "packages/builder/src/panels/design/starter-values.tsx",
+      "packages/builder/src/styles/block-style-actions.ts",
+      "packages/builder/src/inspector/look-inspector.tsx",
+      "packages/builder/src/specimen/style-sample.tsx",
+      "packages/builder/src/specimen/sample-frame.tsx",
+      "packages/builder/src/style-guide/style-guide-view.tsx",
+      "packages/builder/src/style-guide/style-guide-body.tsx",
+      "packages/builder/src/style-guide/style-guide-button.tsx",
+    ];
+    const root = mkdtempSync(join(tmpdir(), "retired-words-"));
+    try {
+      // Every place the scan reads, so it reads this copy as it reads the
+      // repository: a folder, or a file of no text.
+      for (const place of SCANNED) {
+        if (/\.[cm]?[jt]sx?$/.test(place)) {
+          mkdirSync(join(root, dirname(place)), { recursive: true });
+          writeFileSync(join(root, place), "");
+        } else {
+          mkdirSync(join(root, place), { recursive: true });
+        }
+      }
+      for (const file of DESIGN_FILES) {
+        mkdirSync(join(root, dirname(file)), { recursive: true });
+        writeFileSync(
+          join(root, file),
+          'export const shown = { label: "Insert a block" };\n'
+        );
+      }
+      const found = new Set(
+        findRetired(root, RETIRED_WORDS).map(finding => finding.file)
+      );
+      expect(DESIGN_FILES.filter(file => !found.has(file))).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("are said nowhere but the places allowed and the texts still to rename", () => {
@@ -672,15 +769,15 @@ describe("the retired words", () => {
  * The glossary's words that are drawn today, each in the file that draws
  * it. A rename that changes the glossary and not its place, or the place and
  * not the glossary, fails here; a place switched to read the glossary still
- * passes, since it then draws the same word.
+ * passes, since it then draws the same word: it maps its keyword to the
+ * glossary entry (`maps`), read from its code, where a comment is no node,
+ * so a reference left in a comment can't stand in for a label that is gone.
+ * Read from source, as the rest of this suite is, so it needs no build.
  */
 const DRAWN_TODAY = [
-  ...[
-    POSITION_WORDS.relative,
-    POSITION_WORDS.absolute,
-    POSITION_WORDS.sticky,
-  ].map(word => ({
-    word,
+  ...["relative", "absolute", "sticky"].map(key => ({
+    word: POSITION_WORDS[key],
+    maps: { key, entry: ["POSITION_WORDS", key] },
     file: "packages/builder/src/inspector/style-inspector/style-keyword-labels.ts",
   })),
   {
@@ -705,12 +802,45 @@ const DRAWN_TODAY = [
   },
 ];
 
+/**
+ * Whether a file's code maps `key` to the glossary entry `object.property`:
+ * a property `key: object.property` in an object literal. Read from its
+ * syntax tree, where comments are no nodes.
+ */
+function mapsToEntry(source, fileName, key, [object, property]) {
+  const { program } = parseSource(source, fileName);
+  let found = false;
+  walk(program, node => {
+    if (node.type !== "Property" || node.computed) return;
+    const name =
+      node.key.type === "Identifier" ? node.key.name : node.key.value;
+    const value = node.value;
+    if (
+      name === key &&
+      value.type === "MemberExpression" &&
+      !value.computed &&
+      value.object.type === "Identifier" &&
+      value.object.name === object &&
+      value.property.name === property
+    ) {
+      found = true;
+    }
+  });
+  return found;
+}
+
 describe("the glossary's words", () => {
   it.each(DRAWN_TODAY.map(drawn => [drawn.word, drawn]))(
     "says %s where it is drawn",
-    (_word, { word, file }) => {
-      const shown = shownTexts(readFileSync(join(ROOT, file), "utf8"), file);
-      expect(shown, `${file} says ${word}`).toContain(word);
+    (_word, { word, maps, file }) => {
+      const source = readFileSync(join(ROOT, file), "utf8");
+      // A place that writes the word shows it; one that reads the glossary
+      // maps its keyword to the entry that spells it.
+      const says =
+        maps === undefined
+          ? shownTexts(source, file).includes(word)
+          : mapsToEntry(source, file, maps.key, maps.entry);
+      expect(says, `${file} says ${word}`).toBe(true);
     }
   );
 });

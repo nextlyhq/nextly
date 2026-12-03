@@ -36,6 +36,14 @@ const routes = vi.fn();
 const warnings = vi.fn();
 /** What the store's tracked writes come to, as the runner reports it. */
 let writesLand = true;
+/** The live values of the document's fields, by name, as the form holds them. */
+let liveValues: Record<string, unknown> | null = null;
+/** The document the form edits, as the admin names it. */
+let identity: {
+  kind: "collection";
+  slug: string;
+  documentId?: string;
+} | null = null;
 
 vi.mock("@nextlyhq/plugin-sdk/admin", async () => {
   const React = await import("react");
@@ -69,6 +77,8 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async () => {
     },
     writePluginRoute: (args: { path: string; body: unknown }) =>
       routes(args.path, args.body),
+    useDocumentIdentity: () => identity,
+    useDocumentValues: () => liveValues,
   };
 });
 
@@ -87,6 +97,8 @@ afterEach(() => {
   cleanup();
   befores.clear();
   writesLand = true;
+  identity = null;
+  liveValues = null;
   routes.mockReset();
   warnings.mockReset();
 });
@@ -288,7 +300,7 @@ describe("before a publish", () => {
     expect(listed).toEqual([
       "Pricing card, component",
       "Badge in the card, component",
-      "Landing, header & footer set",
+      "Landing, header & footer",
     ]);
     fireEvent.click(screen.getByRole("button", { name: "Publish all 4" }));
     await running;
@@ -454,9 +466,9 @@ describe("before a publish", () => {
     const running = publish();
     const dialog = await screen.findByRole("alertdialog");
     expect(dialog.textContent).toContain(
-      "This page's header & footer set isn't published"
+      "This page's header & footer isn't published"
     );
-    expect(dialog.textContent).toContain("site's default header & footer set");
+    expect(dialog.textContent).toContain("site's default header & footer");
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Publish both" }));
     });
@@ -630,6 +642,172 @@ describe("the question for a document published through its own session", () => 
     await expect(running).rejects.toThrow();
     expect(routes).not.toHaveBeenCalledWith(
       "/publish-dependencies",
+      expect.anything()
+    );
+  });
+});
+
+describe("a collection template's publish", () => {
+  const TEMPLATE = { formatVersion: 1, kind: "template", nodes: [] };
+  const NOTHING_UNPUBLISHED: PublishReadinessResponse = {
+    dependencies: [],
+    missing: 0,
+  };
+
+  function TemplateHarness(): JSX.Element {
+    return usePublishOffer({
+      documents: () => [TEMPLATE],
+      layout: null,
+      subject: "page",
+    });
+  }
+
+  /** The dry run answers `publishing`; readiness answers nothing unpublished. */
+  function templateServer(publishing: Record<string, unknown> | undefined) {
+    routes.mockImplementation(async (path: string) => {
+      if (path === "/templates/actions") {
+        return {
+          message: "",
+          item: {
+            dryRun: true,
+            kind: "publish-template",
+            template: {
+              id: "t1",
+              title: "Post template",
+              collection: "posts",
+              status: "published",
+            },
+            refusals: [],
+            ...(publishing === undefined ? {} : { publishing }),
+            by: { kind: "user", id: "u1" },
+          },
+        };
+      }
+      return path === "/publish-readiness"
+        ? NOTHING_UNPUBLISHED
+        : { item: { published: [], refused: [] } };
+    });
+  }
+
+  const REACH = {
+    first: true,
+    entries: 37,
+    address: "/journal",
+    storedAddress: "/journal",
+    mayManageRouting: false,
+    singular: "Post",
+    plural: "Posts",
+  };
+
+  it("says what it does, from the publish's own dry run, before it publishes", async () => {
+    identity = { kind: "collection", slug: "templates", documentId: "t1" };
+    templateServer(REACH);
+    render(<TemplateHarness />);
+
+    let settled = false;
+    const publishing = publish().then(() => {
+      settled = true;
+    });
+    expect(
+      await screen.findByText("37 published posts get pages at /journal/…")
+    ).toBeTruthy();
+    expect(screen.getByText("Publish the Post template?")).toBeTruthy();
+    expect(routes).toHaveBeenCalledWith("/templates/actions", {
+      action: { kind: "publish-template", id: "t1" },
+      dryRun: true,
+    });
+    expect(settled).toBe(false);
+
+    fireEvent.click(screen.getByRole("button", { name: "Publish" }));
+    await publishing;
+    expect(settled).toBe(true);
+  });
+
+  it("asks to save first, with no count, where the form holds an unsaved address", async () => {
+    identity = { kind: "collection", slug: "templates", documentId: "t1" };
+    liveValues = { address: "/stories" };
+    templateServer(REACH);
+    render(<TemplateHarness />);
+
+    const publishing = publish();
+    expect(
+      await screen.findByText(
+        "You changed the address. Save first to see what publishing will do."
+      )
+    ).toBeTruthy();
+    expect(screen.queryByText(/get pages at/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Publish" }));
+    await publishing;
+  });
+
+  it("shows the dry run's count where the form's address is the one saved", async () => {
+    identity = { kind: "collection", slug: "templates", documentId: "t1" };
+    liveValues = { address: "/journal" };
+    templateServer(REACH);
+    render(<TemplateHarness />);
+
+    const publishing = publish();
+    expect(
+      await screen.findByText("37 published posts get pages at /journal/…")
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Publish" }));
+    await publishing;
+  });
+
+  it("calls the publish off when the author cancels, asking nothing else", async () => {
+    identity = { kind: "collection", slug: "templates", documentId: "t1" };
+    templateServer(REACH);
+    render(<TemplateHarness />);
+
+    const publishing = publish();
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    await expect(publishing).rejects.toMatchObject({ name: "AbortError" });
+    expect(routes).not.toHaveBeenCalledWith(
+      "/publish-readiness",
+      expect.anything()
+    );
+  });
+
+  it("asks nothing for an entry's own design, whose dry run answers no reach", async () => {
+    identity = { kind: "collection", slug: "templates", documentId: "t1" };
+    templateServer(undefined);
+    render(<TemplateHarness />);
+
+    await act(() => publish());
+    expect(screen.queryByText(/Publish the/)).toBeNull();
+  });
+
+  it("calls the publish off when the author cancels while the check is out, own design or not", async () => {
+    identity = { kind: "collection", slug: "templates", documentId: "t1" };
+    let answerCheck: (value: unknown) => void = () => {};
+    routes.mockImplementation(async (path: string) =>
+      path === "/templates/actions"
+        ? new Promise(resolve => {
+            answerCheck = resolve;
+          })
+        : NOTHING_UNPUBLISHED
+    );
+    render(<TemplateHarness />);
+
+    const publishing = publish();
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    // The check answers after the author has called it off, as for an
+    // entry's own design, whose answer holds no reach.
+    answerCheck({
+      message: "",
+      item: { dryRun: true, kind: "publish-template", refusals: [] },
+    });
+    await expect(publishing).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("asks no template question for a page", async () => {
+    identity = { kind: "collection", slug: "pages", documentId: "p1" };
+    server(NOTHING_UNPUBLISHED);
+    render(<Harness />);
+
+    await act(() => publish());
+    expect(routes).not.toHaveBeenCalledWith(
+      "/templates/actions",
       expect.anything()
     );
   });

@@ -35,6 +35,8 @@
  */
 import {
   DEFAULT_FLUID_RANGE,
+  authoredBreakpoints,
+  breakpointsOrBuiltIn,
   classesAcrossFluidRange,
   isLook,
   resolveTokenPrefix,
@@ -190,6 +192,28 @@ export const BUILT_IN_NAME_FIELDS = [
 ] as const;
 
 /**
+ * The names a built-in block style was shown under before its current one,
+ * by its id. A site that hid, starred or edited one stored its whole row, the
+ * name of the day with it; a name listed here was the code's, never the
+ * site's, so it reads (and is checked) as the code's name now. Only the name:
+ * the row's id, slug and block type are stored as they were and stay so.
+ */
+const FORMER_BUILT_IN_LABELS: ReadonlyMap<string, readonly string[]> = new Map([
+  ["look:core/button:text", ["Text"]],
+]);
+
+/** Whether `label` is a name the code gave the built-in `id` before. */
+export function isFormerBuiltInLabel(
+  id: string,
+  label: string | undefined
+): boolean {
+  return (
+    label !== undefined &&
+    (FORMER_BUILT_IN_LABELS.get(id)?.includes(label) ?? false)
+  );
+}
+
+/**
  * The stored classes with each override of a built-in block style given
  * the code's name fields where it leaves them out, so it merges as the
  * built-in it overrides (the image's own style stays its own, named as the
@@ -207,6 +231,8 @@ export function withBuiltInNames(
     const base = code.get(entry.id);
     if (base === undefined) return entry;
     const filled: Record<string, unknown> = { ...entry };
+    // A name the code gave it before reads as the one it gives it now.
+    if (isFormerBuiltInLabel(entry.id, entry.label)) delete filled.label;
     for (const field of BUILT_IN_NAME_FIELDS) {
       if (filled[field] === undefined && base[field] !== undefined) {
         filled[field] = base[field];
@@ -246,6 +272,7 @@ export function classOverrideOf(
  * own look edits its type's base, and the same entry without the mark is a
  * look blocks wear instead. The block style marks: an override that only
  * moves the default ★ or hides a built-in style is a difference worth storing.
+ * A block style's icon and its place, which an override may set alone.
  */
 const SAME_CLASS_FIELDS = [
   "id",
@@ -257,6 +284,8 @@ const SAME_CLASS_FIELDS = [
   "isDefault",
   "starred",
   "hidden",
+  "icon",
+  "iconPlace",
 ] as const satisfies readonly (keyof NamedClass)[];
 
 /**
@@ -478,8 +507,12 @@ export function siteStyleOf(sections: SiteStyleData): SiteStyleData {
   };
 }
 
-/** Whether a set defines any breakpoint at all, on either axis. */
-function hasBreakpoints(set: BreakpointSet | undefined): boolean {
+/**
+ * Whether a set defines any breakpoint at all, on either axis: the merge's
+ * test of whether a stored set overrides the config's. Exported so a write
+ * that must leave the stored tier as the merge reads it asks the same one.
+ */
+export function hasBreakpoints(set: BreakpointSet | undefined): boolean {
   return (
     set !== undefined && (set.viewport.length > 0 || set.container.length > 0)
   );
@@ -586,14 +619,61 @@ function mergedSiteText(
  *
  * Read from the merged style rather than declared here, so the storage has
  * exactly one function every consumer goes through — and the validator, the
- * canvas and the published route move together by construction. Called with
- * nothing it answers the empty set, which is what a consumer with no access
- * to the merged style validates against; the engine treats an unknown
- * breakpoint id as a warning in forgiving mode, so that consumer stays
- * permissive rather than wrong.
+ * canvas and the published route move together by construction.
+ *
+ * A style stating none (no config set, nothing stored) answers the engine's
+ * built-in screen sizes through `breakpointsOrBuiltIn`, the same fallback the
+ * published renderer takes, so the canvas and the live page draw a site with
+ * none at the same sizes. Read-time only: nothing here writes them into the
+ * stored record, so a site that later states its own replaces them whole.
  */
 export function siteBreakpoints(style?: SiteStyleData): BreakpointSet {
-  return style?.breakpoints ?? { viewport: [], container: [] };
+  return breakpointsOrBuiltIn(style?.breakpoints);
+}
+
+/**
+ * Why a set emptied of every screen size is not saved, or `undefined` for a
+ * set holding one.
+ *
+ * An empty set is not storable as an intention. `resolveSiteStyle` layers the
+ * stored record over the host's config and decides "was anything stored" with
+ * `hasBreakpoints`, so writing `{ viewport: [], container: [] }` succeeds,
+ * reads back as NOTHING STORED, and the sizes the site falls back to return:
+ * the config's where the host states some, else the built-in Tablet and
+ * Mobile every site has when it states none. Either way the author removes
+ * every row, is told it saved, and watches them reappear.
+ *
+ * Refusing says what happened and where the remaining sizes come from, which
+ * is the one thing the author cannot see from this screen. Representing
+ * "explicitly none" would take a stored-format change, and that is not a
+ * decision this check should make silently.
+ *
+ * Refused only where storing it would bring sizes back: the host's config
+ * states some, or states none at all, so the built-in ones apply. A config
+ * stating a set with no authored size (only the built-in `{ id: "base" }`
+ * row, or an empty set) is what an empty save returns the site to, so that
+ * save goes through. Read from the config tier rather than from the merged
+ * value, because the merged one cannot tell a stored set from a defaulted
+ * one, and through the SAME base filter the manager uses.
+ *
+ * Asked by the editor before it saves and by the route before it reads or
+ * stores anything, so neither door stores a set the other refuses.
+ */
+export function emptiedSetRefusal(
+  next: BreakpointSet,
+  configSiteStyle: SiteStyleData | undefined
+): string | undefined {
+  const emptied = next.viewport.length === 0 && next.container.length === 0;
+  if (!emptied) return undefined;
+  // What the site draws with once nothing is stored: the config's set, else
+  // the built-in one.
+  const after = authoredBreakpoints(siteBreakpoints(configSiteStyle));
+  if (after.viewport.length === 0 && after.container.length === 0) {
+    return undefined;
+  }
+  return configSiteStyle?.breakpoints === undefined
+    ? "A site with no screen sizes uses the built-in Tablet and Mobile, so removing them all here would bring those back. Keep at least one, or change these instead."
+    : "Your site's configuration defines these screen sizes, so removing them all here would restore them. Remove them from the config instead.";
 }
 
 /**
@@ -635,7 +715,7 @@ function sheetOf(style?: SiteStyleData): SiteSheetInput {
   };
 }
 
-/** The sheet for no style: breakpoints alone, the empty set. */
+/** The sheet for no style: breakpoints alone, the built-in screen sizes. */
 const NO_STYLE_SHEET: SiteSheetInput = sheetOf();
 
 /**

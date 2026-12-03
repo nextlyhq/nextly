@@ -50,8 +50,10 @@ beforeAll(() => {
 });
 
 /**
- * A box that offers a shadow. No core block turns shadow support on yet, and
- * the field drawn is the same whichever block offers it.
+ * A box that offers a shadow, registered by the test itself so it does not
+ * rest on which core blocks offer one. Core containers do (`CONTAINER_SUPPORTS`
+ * in blocks-react, the Box among them), and the field drawn is the same
+ * whichever block offers it.
  */
 const SHADOWED = (() => {
   const box = coreBlocks.find(each => each.name === "core/box");
@@ -124,12 +126,30 @@ function openSection(key: string): void {
 }
 
 describe("a block's shadow field", () => {
+  it("is the same builder as Design's: a slider beside each size, and the color's opacity", () => {
+    mount();
+    openTab("Style");
+    openSection("effects");
+    const layer = screen.getByRole("group", { name: "Layer 1" });
+    for (const size of ["Across", "Down", "Blur", "Spread"]) {
+      expect(within(layer).getByLabelText(size)).toBeDefined();
+      expect(
+        within(layer).getByRole("slider", { name: `${size} slider` })
+      ).toBeDefined();
+    }
+    expect(
+      within(layer).getByRole("slider", { name: "Opacity of layer 1's color" })
+    ).toBeDefined();
+  });
+
   it("draws the shadow control, and writes the block's shadow through it", () => {
     const editor = mount();
     openTab("Style");
     openSection("effects");
     const layer = screen.getByRole("group", { name: "Layer 1" });
-    expect(within(layer).getByRole("switch", { name: "Inside" })).toBeDefined();
+    expect(
+      within(layer).getByRole("switch", { name: "Inside the block" })
+    ).toBeDefined();
     const blur = within(layer).getByLabelText("Blur");
     fireEvent.change(blur, { target: { value: "20" } });
     fireEvent.blur(blur);

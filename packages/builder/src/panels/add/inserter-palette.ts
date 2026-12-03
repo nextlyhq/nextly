@@ -7,6 +7,8 @@
  */
 
 import { EDITOR_WORDS } from "../../editor-words";
+import { ADD_PANEL_WORDS } from "../../glossary";
+import { industryWordsFor, saysWord } from "../../glossary/industry-words";
 
 import {
   COMPONENT_CATEGORY,
@@ -32,9 +34,63 @@ export function filterEntries<TEntry extends InsertEntry>(
 ): TEntry[] {
   const needle = query.trim().toLowerCase();
   if (needle === "") return [...entries];
+  // An industry word also finds the plain word it names, said as whole
+  // words: "insert" finds "Add images", and no "Address".
+  const named = industryWordsFor(query);
   return entries.filter(entry =>
-    searchableWords(entry).some(field => field.toLowerCase().includes(needle))
+    searchableWords(entry).some(
+      field =>
+        field.toLowerCase().includes(needle) ||
+        named.some(word => saysWord(field, word))
+    )
   );
+}
+
+/**
+ * The block offered to a search for a slider: the library has no slider, and
+ * a gallery is the nearest thing an author can place, so it is offered under
+ * a line saying what it is rather than found as if it were one.
+ */
+const SLIDER_STAND_IN = "core/gallery";
+
+/**
+ * Whether a search asks for a slider or a carousel, which no block is: either
+ * word, singular or plural, as a whole word of the query. A longer word that
+ * only begins like one ("sliderule") asks for neither.
+ */
+export function asksForSlider(query: string): boolean {
+  return /\b(?:carousel|slider)s?\b/.test(query.trim().toLowerCase());
+}
+
+/** What a tab's search shows, and whether it is the stand-in for a slider. */
+export interface SearchedEntries<TEntry extends InsertEntry> {
+  readonly entries: TEntry[];
+  readonly sliderAsked: boolean;
+}
+
+/**
+ * A tab's entries narrowed by the query, as `filterEntries` narrows them,
+ * except that a search for a slider that finds nothing is offered the gallery
+ * itself (not its variations) under a line that says it is not one; only
+ * where the gallery is there to offer.
+ */
+export function searchEntries<TEntry extends InsertEntry>(
+  entries: readonly TEntry[],
+  query: string
+): SearchedEntries<TEntry> {
+  const matched = filterEntries(entries, query);
+  if (matched.length > 0 || !asksForSlider(query)) {
+    return { entries: matched, sliderAsked: false };
+  }
+  const standIn = entries.filter(
+    entry =>
+      entry.kind === "block" &&
+      entry.blockName === SLIDER_STAND_IN &&
+      entry.variationName === undefined
+  );
+  return standIn.length > 0
+    ? { entries: standIn, sliderAsked: true }
+    : { entries: matched, sliderAsked: false };
 }
 
 /**
@@ -146,8 +202,8 @@ function inBlockOrder<TEntry extends InsertEntry>(
  * The words a category's heading is drawn with.
  *
  * The library's category ids are words for code ("content"), so the ones it
- * declares are named as an author reads them; "content" is "Text" because that
- * is what the blocks under it are. The two groups the panel itself makes are
+ * declares are named as an author reads them, in the editor's words:
+ * "content" is "Text & lists" because that is what the blocks under it are. The two groups the panel itself makes are
  * named here too. A plugin's category is a free string it chose to be read,
  * so it is drawn as written.
  */
@@ -164,7 +220,8 @@ export function categoryHeading(category: string): string {
  */
 const CATEGORY_HEADINGS: Readonly<Record<string, string>> = {
   layout: "Layout",
-  content: "Text",
+  content: ADD_PANEL_WORDS.textAndLists,
+  collections: ADD_PANEL_WORDS.collections,
   // What a template draws of the entry itself.
   entry: "Entry",
   media: "Media",

@@ -50,13 +50,12 @@ import { focusAfterScheduling, returnFocusTo } from "./dialog-opener";
 import { isDefiniteRefusal, releaseErrorMessage } from "./release-error";
 import { describeRelease } from "./release-schedule";
 import { releaseTimeText, type ReleaseTimeText } from "./release-time";
-import { instantFor, readerZone, wallTimeIn } from "./release-timezone";
+import { instantFor, readerZone } from "./release-timezone";
 import {
   initialReleaseAction,
   ReleaseActionChoice,
 } from "./ReleaseActionChoice";
 import { ReleaseNameFields } from "./ReleaseNameFields";
-import { ReleaseZonePicker } from "./ReleaseZonePicker";
 import {
   defaultScheduleWall,
   languagesSentence,
@@ -67,6 +66,7 @@ import {
   scheduleTimeProblemText,
   type ScheduleWay,
 } from "./schedule-publish";
+import { ScheduleMomentField } from "./ScheduleMomentField";
 import { useMinuteClock } from "./useMinuteClock";
 import { useScheduleTargets } from "./useScheduleTargets";
 import { useSchedulingInFlight } from "./useSchedulingInFlight";
@@ -631,57 +631,23 @@ function OwnTimeFields({
   readback: ReleaseTimeText | null;
   action: ReleaseMemberAction;
 }) {
-  const ids = useId();
-  const problemId = `${ids}-problem`;
-  const zoneHelpId = `${ids}-zone-help`;
+  // The same control the release's Schedule dialog asks with.
   return (
     <div className="flex flex-col gap-4">
-      <div>
-        <div className="flex flex-col gap-2">
-          <Label htmlFor={`${ids}-at`}>Date and time</Label>
-          <Input
-            id={`${ids}-at`}
-            type="datetime-local"
-            value={own.wall}
-            // The browser's own picker greys out what has passed there.
-            min={wallTimeIn(new Date(now), own.zone)}
-            autoFocus
-            onChange={event => own.setWall(event.target.value)}
-            aria-invalid={problem !== null || undefined}
-            aria-describedby={problemId}
-          />
-        </div>
-        {/* Mounted, and not hidden, before it has anything to say, so the
-            first problem is announced: a region that appears with its text
-            is not reliably read. Empty, it takes no room. */}
-        <p
-          id={problemId}
-          role="status"
-          className="mt-2 text-sm text-destructive empty:mt-0"
-        >
-          {problem === null ? "" : scheduleTimeProblemText(problem, own.zone)}
-        </p>
-      </div>
-
-      <div className="flex flex-col gap-2">
-        <Label id={`${ids}-zone-label`} htmlFor={`${ids}-zone`}>
-          Time zone
-        </Label>
-        <ReleaseZonePicker
-          id={`${ids}-zone`}
-          labelId={`${ids}-zone-label`}
-          zone={own.zone}
-          readerZone={own.reader}
-          at={own.instant === null ? new Date(now) : new Date(own.instant)}
-          onChange={own.setZone}
-          describedBy={zoneHelpId}
-        />
-        <p id={zoneHelpId} className="text-sm text-muted-foreground">
-          {
-            "The time above is read in this zone and kept in it, so a clock change doesn't move it."
-          }
-        </p>
-      </div>
+      <ScheduleMomentField
+        wall={own.wall}
+        onWallChange={own.setWall}
+        zone={own.zone}
+        onZoneChange={own.setZone}
+        readerZone={own.reader}
+        instant={own.instant}
+        now={now}
+        problem={
+          problem === null ? null : scheduleTimeProblemText(problem, own.zone)
+        }
+        futureOnly
+        autoFocus
+      />
 
       {readback === null ? null : <Readback text={readback} action={action} />}
     </div>

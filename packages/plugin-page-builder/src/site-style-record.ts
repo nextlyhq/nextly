@@ -35,7 +35,9 @@ import {
   isLook,
   isTextStyle,
   isUsableNamedClass,
-  // The colour order's one rule, which a design token file's is read by too.
+  // The stored order's one rule (colours, the other variables and text
+  // styles, each list reading its own), which a design token file's is read
+  // by too.
   isColourOrder,
   ownLooksRead,
   namedClassesRead,
@@ -45,6 +47,7 @@ import {
   sameSiteToken,
   SITE_TEXT_ROLES,
   siteTextIssues,
+  styleIconIssue,
   tokenIdentity,
   tokenLabelIssue,
   usableNamedClasses,
@@ -68,6 +71,7 @@ import { isFluidRange } from "./site-fluid-range";
 import {
   BUILT_IN_NAME_FIELDS,
   configuredClassesAt,
+  isFormerBuiltInLabel,
   resolveSiteStyle,
   siteStyleOf,
   withBuiltInNames,
@@ -331,7 +335,7 @@ const SETTING_READERS: readonly ((
       : {
           kept: {},
           issue:
-            "The colour order must be a list of different code names, each used once.",
+            "The order must be a list of different code names, each used once.",
         };
   },
   ({ builtInColoursShown }) => {
@@ -1029,6 +1033,24 @@ function withUsableFluidSizes(
 }
 
 /**
+ * A class entry with its icon checked by the engine's one rule
+ * (`styleIconIssue`): an icon id and its place, on a block style. One that
+ * cannot be used adds an issue, which refuses a write, and is left out, with
+ * its place, of the entry a read keeps.
+ */
+function withUsableIcon(
+  entry: NamedClass,
+  index: number,
+  issues: string[]
+): NamedClass {
+  const issue = styleIconIssue(entry);
+  if (issue === undefined) return entry;
+  issues.push(`classes[${index}] ${issue}`);
+  const { icon: _icon, iconPlace: _place, ...rest } = entry;
+  return rest;
+}
+
+/**
  * The stored class library.
  *
  * Usability per entry is the engine's `isUsableNamedClass` — the same
@@ -1140,7 +1162,15 @@ export function checkStoredClasses(
     issues.push(...blockStyleMarkIssues(named, index));
     issues.push(...builtInRenameIssues(entry, index, policy));
     classes.push(
-      withUsableFluidSizes(withUsableMarks(entry, index, issues), index, issues)
+      withUsableIcon(
+        withUsableFluidSizes(
+          withUsableMarks(entry, index, issues),
+          index,
+          issues
+        ),
+        index,
+        issues
+      )
     );
   });
   issues.push(...mergedLibraryIssues(classes, policy));
@@ -1200,7 +1230,10 @@ function builtInRenameIssues(
   const same = BUILT_IN_NAME_FIELDS.every(
     field =>
       entry[field] === code[field] ||
-      (field === "label" && entry.label === undefined)
+      // Left out, or the name the code gave it before: no rename either way.
+      (field === "label" &&
+        (entry.label === undefined ||
+          isFormerBuiltInLabel(entry.id, entry.label)))
   );
   return same
     ? []

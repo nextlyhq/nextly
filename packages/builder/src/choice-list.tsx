@@ -102,6 +102,22 @@ export interface ChoiceListProps<C extends ListedChoice> {
    * said where its rows would be.
    */
   readonly leading?: React.ReactNode;
+  /** How the search matches, for a list that matches by more than words. */
+  readonly search?: ChoiceSearch<C>;
+}
+
+/** A search of a list's own: its matching, and who hears it change. */
+export interface ChoiceSearch<C extends ListedChoice> {
+  /**
+   * The rows a search shows, in order, where a list matches by more than the
+   * words on each row: the colour picker reads "white" as a colour, and
+   * offers rows of its own for it. Handed the list's entries and the search
+   * as typed, empty included. Without it, the entries whose words hold the
+   * search, ignoring case, in the order given.
+   */
+  readonly filter?: (choices: readonly C[], query: string) => readonly C[];
+  /** The search changed, for a picker drawing more than the list from it. */
+  readonly onQuery?: (query: string) => void;
 }
 
 /**
@@ -221,6 +237,28 @@ function listFocus(
     : { tabIndex: 0, "aria-activedescendant": describedActive };
 }
 
+/** How a list's search matches: its own way, or by the words on each row. */
+function filterOf<C extends ListedChoice>(
+  search: ChoiceSearch<C> | undefined
+): (choices: readonly C[], query: string) => readonly C[] {
+  return search?.filter ?? matchingChoices;
+}
+
+/**
+ * The search changed: the list follows it from its first row, and a picker
+ * drawing more than the list from the search is told.
+ */
+function searched(
+  text: string,
+  setQuery: (query: string) => void,
+  setActive: (index: number) => void,
+  onQuery: ((query: string) => void) | undefined
+): void {
+  setQuery(text);
+  setActive(0);
+  onQuery?.(text);
+}
+
 export function ChoiceList<C extends ListedChoice>({
   choices,
   currentKey,
@@ -236,7 +274,9 @@ export function ChoiceList<C extends ListedChoice>({
   choiceClassName,
   searchFrom = SEARCH_FROM,
   leading,
+  search: own,
 }: ChoiceListProps<C>): React.JSX.Element {
+  const filter = filterOf(own);
   const listId = React.useId();
   const [query, setQuery] = React.useState("");
   // The folded groups the author opened; a search shows every group.
@@ -246,7 +286,7 @@ export function ChoiceList<C extends ListedChoice>({
   const searchable = choices.length > searchFrom;
   const isFolded = (group: ChoiceGroup): boolean =>
     group.fold !== undefined && query.trim() === "" && !opened.has(group.group);
-  const matching = matchingChoices(choices, query);
+  const matching = filter(choices, query);
   const shown = drawnRows(matching, groups, isFolded);
   const [active, setActive] = React.useState(() =>
     Math.max(
@@ -396,10 +436,9 @@ export function ChoiceList<C extends ListedChoice>({
             aria-activedescendant={describedActive}
             placeholder={searchLabel}
             value={query}
-            onChange={event => {
-              setQuery(event.target.value);
-              setActive(0);
-            }}
+            onChange={event =>
+              searched(event.target.value, setQuery, setActive, own?.onQuery)
+            }
             onKeyDown={onKeyDown}
           />
         </div>
@@ -455,16 +494,33 @@ export function ChoiceList<C extends ListedChoice>({
       </ul>
       {/* Each folded row's description, outside the list, so it is read as
           the row's description and never as a row or part of its name. */}
-      {shown.map(row =>
-        row.kind === "fold" ? (
-          <span
-            key={`${row.key}-hint`}
-            id={foldHintId(row)}
-            className="nx-sr-only"
-          >
-            {row.group.fold?.hint ?? FOLD_HINT}
-          </span>
-        ) : null
+      <FoldHints rows={shown} idOf={foldHintId} />
+    </>
+  );
+}
+
+/** Each folded row's description, by the id the row points at. */
+function FoldHints<C extends ListedChoice>({
+  rows,
+  idOf,
+}: {
+  rows: readonly DrawnRow<C>[];
+  idOf: (row: DrawnRow<C>) => string;
+}): React.JSX.Element {
+  return (
+    <>
+      {rows.flatMap(row =>
+        row.kind === "fold"
+          ? [
+              <span
+                key={`${row.key}-hint`}
+                id={idOf(row)}
+                className="nx-sr-only"
+              >
+                {row.group.fold?.hint ?? FOLD_HINT}
+              </span>,
+            ]
+          : []
       )}
     </>
   );

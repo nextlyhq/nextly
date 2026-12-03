@@ -21,6 +21,7 @@ import {
   failureWords,
   IMAGE_STATE_WORDS,
 } from "../../canvas/image-states-model";
+import { STYLE_FOLD_WORDS } from "../../editor-words";
 import { commitOnEnter } from "../commit-on-enter";
 import {
   ContentServicesContext,
@@ -326,6 +327,31 @@ export function BackgroundImageField({
           {issue}
         </p>
       )}
+    </div>
+  );
+}
+
+/**
+ * "+ Image": on a block that holds no other blocks, Background shows a color
+ * and a gradient, and this brings the image's rows (the image, where it sits,
+ * its size and how it repeats) into their place. Once an image is set, they
+ * show without it.
+ */
+export function BackgroundImageReveal({
+  onReveal,
+}: {
+  onReveal: () => void;
+}): React.JSX.Element {
+  return (
+    <div className="nx-css-properties__add-wrap">
+      <button
+        type="button"
+        className="nx-css-properties__add"
+        title={STYLE_FOLD_WORDS.addImageHint}
+        onClick={onReveal}
+      >
+        {STYLE_FOLD_WORDS.addImage}
+      </button>
     </div>
   );
 }

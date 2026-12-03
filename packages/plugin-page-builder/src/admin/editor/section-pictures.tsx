@@ -100,6 +100,9 @@ export function useSectionPictures({
         {...(mode === null || mode === undefined ? {} : { mode })}
         icon={SAVED_SECTION_ICON}
         session={session}
+        // Drawn inside a tile an author picks, so a section's own links and
+        // buttons are drawn as plain text, never a control inside a control.
+        linksAsText
       />
     ),
     [render, mode, session]

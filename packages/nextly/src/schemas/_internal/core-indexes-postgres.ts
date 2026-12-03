@@ -6,7 +6,9 @@
  */
 import { index, uniqueIndex } from "drizzle-orm/pg-core";
 
-import type { CoreIndex } from "./core-indexes";
+import { NextlyError } from "../../errors/nextly-error";
+
+import { unbuildableHashIndex, type CoreIndex } from "./core-indexes";
 
 export * from "./core-indexes";
 
@@ -17,10 +19,27 @@ export function pgIndexes<K extends string>(
   indexes: readonly CoreIndex<K>[],
   table: Record<K, IndexColumn>
 ) {
-  return indexes.map(({ name, unique, columns: [head, ...tail] }) =>
-    (unique ? uniqueIndex : index)(name).on(
-      table[head],
-      ...tail.map(key => table[key])
-    )
-  );
+  return indexes.map(declared => {
+    const {
+      name,
+      unique,
+      method,
+      columns: [head, ...tail],
+    } = declared;
+    if (method !== "hash") {
+      return (unique ? uniqueIndex : index)(name).on(
+        table[head],
+        ...tail.map(key => table[key])
+      );
+    }
+    // A hash index PostgreSQL could not build is refused, as the DDL renderer
+    // refuses it, rather than built here without its uniqueness.
+    const message = unbuildableHashIndex(declared);
+    if (message !== null) {
+      throw NextlyError.validation({
+        errors: [{ path: `indexes.${name}.method`, code: "INVALID", message }],
+      });
+    }
+    return index(name).using("hash", table[head]);
+  });
 }

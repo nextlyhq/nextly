@@ -141,6 +141,8 @@ export function useEditorTopBar(
     [definitions, siteTokens, namedClasses]
   );
   const regionBar = view.regionEditing.topBar;
+  // Preview while a header or footer is edited saves its draft first.
+  const regionPreview = view.regionEditing.preview;
   const status = siteStyleStatus(view.siteStylePending, view.siteStyleError);
   const { editedBreakpoint, previewWidth } = view;
   const currentPage = view.pages.currentPage;
@@ -231,12 +233,14 @@ export function useEditorTopBar(
           regions={canvasRegions}
           drawnWith={drawnWith}
           regionBar={regionBar}
+          regionPreview={regionPreview}
           openAsForm={openAsForm}
         />
       ),
     [
       isSet,
       regionBar,
+      regionPreview,
       openAsForm,
       onSearch,
       visitor,
@@ -423,6 +427,7 @@ const PageBarEnd = React.memo(function PageBarEnd({
   regions,
   drawnWith,
   regionBar,
+  regionPreview,
   openAsForm,
 }: {
   onSearch: () => void;
@@ -435,6 +440,7 @@ const PageBarEnd = React.memo(function PageBarEnd({
   regions: ChecksProps["regions"];
   drawnWith: ChecksDrawnWith;
   regionBar: EditorView["regionEditing"]["topBar"];
+  regionPreview: EditorView["regionEditing"]["preview"];
   openAsForm: (() => void) | undefined;
 }): React.JSX.Element {
   return (
@@ -442,7 +448,7 @@ const PageBarEnd = React.memo(function PageBarEnd({
       {/* First in the group, as the agreed bar has it: one search for
           blocks, the page, other pages and commands, also on ⌘K. */}
       <SearchButton onOpen={onSearch} />
-      <PreviewButton visitor={visitor} />
+      <PreviewButton visitor={visitor} region={regionPreview} />
       {/* Beside Publish, on a page: how many of the draft's checks need
           attention, opening the list. Never a reason to hold Save or
           Publish back, which read nothing of it. */}
@@ -487,7 +493,8 @@ const SetBarStart = React.memo(function SetBarStart({
   history: HistoryProps["editor"];
   inline: HistoryProps["inline"];
 }): React.JSX.Element {
-  const shown = title === undefined || title === "" ? "Untitled set" : title;
+  const shown =
+    title === undefined || title === "" ? "Untitled header & footer" : title;
   return (
     <>
       <span
@@ -498,7 +505,7 @@ const SetBarStart = React.memo(function SetBarStart({
         {shown}
       </span>
       <span className="shrink-0 text-xs text-muted-foreground">
-        Header & footer set
+        Header & footer
       </span>
       <DocumentStatusPill />
       <HistoryButtons editor={history} inline={inline} />

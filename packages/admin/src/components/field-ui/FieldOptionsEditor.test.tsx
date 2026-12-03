@@ -33,6 +33,27 @@ describe("FieldOptionsEditor", () => {
     expect(screen.getByDisplayValue("published")).toBeInTheDocument();
   });
 
+  it("puts the columns' captions above the option inputs, not after them", () => {
+    render(
+      <FieldOptionsEditor
+        options={optionsOf(["Draft", "draft"], ["Published", "published"])}
+        onOptionsChange={() => {}}
+      />
+    );
+    const captions = screen.getByTestId("field-options-captions");
+    expect(captions).toHaveTextContent("Label (displayed)");
+    expect(captions).toHaveTextContent("Value (stored)");
+    for (const input of [
+      screen.getByDisplayValue("Draft"),
+      screen.getByDisplayValue("published"),
+    ]) {
+      expect(
+        captions.compareDocumentPosition(input) &
+          Node.DOCUMENT_POSITION_FOLLOWING
+      ).toBeTruthy();
+    }
+  });
+
   it("adds an empty option", () => {
     const onOptionsChange = vi.fn();
     render(
@@ -341,5 +362,112 @@ describe("FieldOptionsEditor row wiring", () => {
     await waitFor(() =>
       expect(heard).toContain("Picked up option, position 2 of 2.")
     );
+  });
+});
+
+describe("FieldOptionsEditor's option descriptions (opt-in)", () => {
+  it("offers none where the surface did not ask for them", () => {
+    render(
+      <FieldOptionsEditor
+        options={optionsOf(["Draft", "draft"])}
+        onOptionsChange={() => {}}
+      />
+    );
+    // Must-be-found: the row is drawn.
+    expect(screen.getByDisplayValue("Draft")).toBeInTheDocument();
+    // By the name the affordance has where it is offered, and no description
+    // box either.
+    expect(
+      screen.queryByRole("button", { name: "Add description to Draft" })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("textbox", { name: /Description of/ })
+    ).not.toBeInTheDocument();
+  });
+
+  it("opens a description under an option's label, and writes what is typed", () => {
+    const onOptionsChange = vi.fn();
+    const { rerender } = render(
+      <FieldOptionsEditor
+        options={optionsOf(["Pay by the hour", "hourly"])}
+        onOptionsChange={onOptionsChange}
+        descriptions
+      />
+    );
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Add description to Pay by the hour",
+      })
+    );
+    const opened = onOptionsChange.mock.calls[0][0] as FieldOption[];
+    expect(opened[0]).toMatchObject({ value: "hourly", description: "" });
+
+    rerender(
+      <FieldOptionsEditor
+        options={opened}
+        onOptionsChange={onOptionsChange}
+        descriptions
+      />
+    );
+    const input = screen.getByRole("textbox", {
+      name: "Description of Pay by the hour",
+    });
+    expect(input).toHaveAttribute(
+      "placeholder",
+      "A second line under the choice"
+    );
+    fireEvent.change(input, { target: { value: "Billed in 15-minute steps" } });
+    const typed = onOptionsChange.mock.lastCall?.[0] as FieldOption[];
+    expect(typed[0]).toMatchObject({
+      label: "Pay by the hour",
+      value: "hourly",
+      description: "Billed in 15-minute steps",
+    });
+  });
+
+  it("removes a description with its × button", () => {
+    const onOptionsChange = vi.fn();
+    render(
+      <FieldOptionsEditor
+        options={[
+          {
+            id: "a",
+            label: "Pay by the hour",
+            value: "hourly",
+            description: "Billed in 15-minute steps",
+          },
+        ]}
+        onOptionsChange={onOptionsChange}
+        descriptions
+      />
+    );
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Remove the description of Pay by the hour",
+      })
+    );
+    const next = onOptionsChange.mock.lastCall?.[0] as FieldOption[];
+    expect(next[0]).toEqual({
+      id: "a",
+      label: "Pay by the hour",
+      value: "hourly",
+    });
+  });
+
+  it("carries descriptions on the plain pairs a surface stores", () => {
+    expect(
+      withOptionIds([
+        { label: "Pay by the hour", value: "hourly", description: "Billed" },
+        { label: "Fixed price", value: "fixed" },
+      ])
+    ).toEqual([
+      {
+        id: "opt_seed_0",
+        label: "Pay by the hour",
+        value: "hourly",
+        description: "Billed",
+      },
+      { id: "opt_seed_1", label: "Fixed price", value: "fixed" },
+    ]);
   });
 });

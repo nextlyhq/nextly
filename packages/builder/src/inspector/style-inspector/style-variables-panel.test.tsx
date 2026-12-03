@@ -153,6 +153,19 @@ const fieldsOf = (property: string) =>
     document.querySelector(`[data-property="${property}"]`) as HTMLElement
   );
 
+/**
+ * A field's saved-values button: "◇ 4", named "Saved spacing: 4". A
+ * padding draws one per side; the first is its block start's.
+ */
+const savedOf = (field: ReturnType<typeof fieldsOf>): HTMLElement =>
+  field.getAllByRole("button", {
+    name: /^Saved .+: \d+$/,
+  })[0] as HTMLElement;
+
+/** The saved values' list, once its button is pressed. */
+const listOf = (): HTMLElement =>
+  screen.getByRole("listbox", { name: "Variables" });
+
 const written = (editor: ReturnType<typeof mount>): string =>
   JSON.stringify(editor.applyAll.mock.calls);
 
@@ -180,70 +193,69 @@ describe("a field whose property takes a variable", () => {
       "Pill 12px",
     ],
   ] as const)(
-    "lists the site's variables first in the unit menu of %s, with no button of their own",
+    "offers the site's saved values from the ◇ beside %s, its unit menu holding units only",
     (_, supports, property, label, variable) => {
       mount(supports);
       const field = fieldsOf(property);
+      fireEvent.click(savedOf(field));
       expect(
-        field.queryByRole("button", { name: /^Variables for/ })
-      ).toBeNull();
+        within(listOf()).getByRole("option", { name: variable })
+      ).toBeDefined();
+      cleanup();
+      clearBlocks();
+      mount(supports);
       fireEvent.click(
-        field.getByRole("combobox", { name: `Unit for ${label}` })
+        fieldsOf(property).getByRole("combobox", { name: `Unit for ${label}` })
       );
       const options = screen
         .getAllByRole("option")
         .map(option => option.textContent);
-      expect(options).toContain(variable);
       expect(options).toContain("px");
-      // Every variable before the first unit.
-      expect(options.indexOf(variable)).toBeLessThan(options.indexOf("px"));
+      expect(options).not.toContain(variable);
+      expect(screen.queryByRole("group", { name: /^Your / })).toBeNull();
     }
   );
 
-  it('heads the spacing steps "Your spacing" and other lengths "Your sizes"', () => {
-    mount({ spacing: true });
-    fireEvent.click(
-      fieldsOf("padding").getByRole("combobox", {
-        name: "Unit for Padding block start",
-      })
-    );
-    const spacing = screen.getByRole("group", { name: "Your spacing" });
-    expect(
-      within(spacing).getByRole("option", { name: "Sm 8px" })
-    ).toBeDefined();
-    cleanup();
-    clearBlocks();
-    mount({ typography: true });
-    fireEvent.click(
-      fieldsOf("fontSize").getByRole("combobox", { name: "Unit for Font size" })
-    );
-    const sizes = screen.getByRole("group", { name: "Your sizes" });
-    expect(
-      within(sizes).getByRole("option", { name: "Display 48px" })
-    ).toBeDefined();
+  it("lists a gap's own spacing first, under Suggested, and the rest under More", () => {
+    mount({ layout: true }, { display: "flex" });
+    fireEvent.click(savedOf(fieldsOf("gap")));
+    const list = listOf();
+    const suggested = within(
+      within(list).getByRole("group", { name: "Suggested" })
+    )
+      .getAllByRole("option")
+      .map(option => option.textContent);
+    const more = within(within(list).getByRole("group", { name: "More" }))
+      .getAllByRole("option")
+      .map(option => option.textContent);
+    // The two built-in gaps (between blocks, between columns) suit a gap and
+    // are Suggested; a step named for neither follows under More.
+    expect(suggested).toHaveLength(2);
+    expect(more.filter(text => suggested.includes(text))).toEqual([]);
+    expect(more).toContain("Sm 8px");
+    expect(suggested).not.toContain("Sm 8px");
   });
 
-  it("offers a line height's variables from a menu at its end, as it has no unit menu", () => {
+  it("offers a line height's values from its ◇", () => {
     mount({ typography: true });
-    const menu = fieldsOf("lineHeight").getByRole("button", {
-      name: "Variables for Line height",
-    });
-    // A chevron, never a ◇.
-    expect(menu.querySelector(".lucide-chevron-down")).not.toBeNull();
-    expect(menu.querySelector(".lucide-diamond")).toBeNull();
+    const saved = savedOf(fieldsOf("lineHeight"));
+    expect(saved.getAttribute("aria-label")).toMatch(
+      /^Saved line heights: \d+$/
+    );
+    expect(saved.textContent).toMatch(/^\d+$/);
   });
 
   it("offers none on a field whose kind the site defines no variable of", () => {
     // Opacity takes a number variable; this site, defaults included, has none.
     mount({ effects: true });
     expect(
-      fieldsOf("opacity").queryByRole("button", { name: /^Variables for/ })
+      fieldsOf("opacity").queryByRole("button", { name: /^Saved / })
     ).toBeNull();
   });
 
   it("offers none anywhere when the host supplied no variables", () => {
     mount({ typography: true }, {}, null);
-    expect(screen.queryByRole("button", { name: /^Variables for/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Saved / })).toBeNull();
     // The unit menu holds its units alone.
     fireEvent.click(
       screen.getByRole("combobox", { name: "Unit for Font size" })
@@ -254,10 +266,8 @@ describe("a field whose property takes a variable", () => {
 
   it("lists the type size in a font size field, not its line height", () => {
     mount({ typography: true });
-    fireEvent.click(
-      screen.getByRole("combobox", { name: "Unit for Font size" })
-    );
-    const list = screen.getByRole("listbox");
+    fireEvent.click(savedOf(fieldsOf("fontSize")));
+    const list = listOf();
     expect(
       within(list).getAllByRole("option", { name: /^Display/ })
     ).toHaveLength(1);
@@ -268,9 +278,7 @@ describe("a field whose property takes a variable", () => {
 
   it("stores a reference to the variable picked", () => {
     const editor = mount({ typography: true });
-    fireEvent.click(
-      screen.getByRole("combobox", { name: "Unit for Font size" })
-    );
+    fireEvent.click(savedOf(fieldsOf("fontSize")));
     fireEvent.click(screen.getByRole("option", { name: "Display 48px" }));
     expect(editor.applyAll).toHaveBeenCalledTimes(1);
     expect(written(editor)).toContain(
@@ -280,62 +288,49 @@ describe("a field whose property takes a variable", () => {
 
   it("stores the line height's own variable from a line height field", () => {
     const editor = mount({ typography: true });
-    fireEvent.click(
-      screen.getByRole("button", { name: "Variables for Line height" })
-    );
+    fireEvent.click(savedOf(fieldsOf("lineHeight")));
     fireEvent.click(screen.getByRole("option", { name: "Display 56px" }));
     expect(written(editor)).toContain(
       '"lineHeight":{"$token":"line-height.display"}'
     );
   });
 
-  it("keeps the hint short, the unit menu being where a variable is chosen", () => {
-    // "16 or a variable" was cut off in the field.
+  it("keeps the hint short, the ◇ being where a saved value is chosen", () => {
+    // "16 or a variable" was cut off in the field; an empty length now
+    // shows nothing at all.
     mount({ typography: true });
     expect(
       (screen.getByLabelText("Font size") as HTMLInputElement).placeholder
-    ).toBe("16");
-    expect(
-      screen.getByRole("combobox", { name: "Unit for Font size" })
-    ).toBeDefined();
+    ).toBe("");
+    expect(savedOf(fieldsOf("fontSize"))).toBeDefined();
   });
 
-  it("offers the variables on a field that holds a value, and a pick replaces it", () => {
+  it("offers the saved values on a field that holds a value, and a pick replaces it", () => {
     const editor = mount({ typography: true }, { fontSize: "20px" });
-    fireEvent.click(
-      screen.getByRole("combobox", { name: "Unit for Font size" })
-    );
+    fireEvent.click(savedOf(fieldsOf("fontSize")));
     fireEvent.click(screen.getByRole("option", { name: "Display 48px" }));
     expect(written(editor)).toContain(
       '"fontSize":{"$token":"font-size.display"}'
     );
   });
 
-  it("opens on the variables alone over a value no unit can act on", () => {
-    // A unit choice over `calc()` would do nothing, so no unit is listed; the
-    // menu stays, as the way to the variables.
+  it("keeps the ◇ over a value no unit can act on, where no unit menu is drawn", () => {
+    // A unit choice over `calc()` would do nothing, so no unit menu is drawn;
+    // the saved values are still a click away.
     mount({ typography: true }, { fontSize: "calc(1rem + 2px)" });
     expect(
       screen.queryByRole("combobox", { name: "Unit for Font size" })
     ).toBeNull();
-    fireEvent.click(
-      screen.getByRole("combobox", { name: "Variables for Font size" })
-    );
-    const options = screen
-      .getAllByRole("option")
-      .map(option => option.textContent);
-    expect(options).toContain("Display 48px");
-    expect(options).not.toContain("px");
+    fireEvent.click(savedOf(fieldsOf("fontSize")));
+    expect(
+      within(listOf()).getByRole("option", { name: "Display 48px" })
+    ).toBeDefined();
   });
 
   it("offers a spacing side the spacing steps, not the radii", () => {
     mount({ spacing: true });
-    fireEvent.click(
-      screen.getByRole("combobox", {
-        name: "Unit for Padding block start",
-      })
-    );
-    const spacing = screen
+    fireEvent.click(savedOf(fieldsOf("padding")));
+    const spacing = within(listOf())
       .getAllByRole("option")
       .map(option => option.textContent);
     expect(spacing).toContain("Sm 8px");
@@ -344,15 +339,12 @@ describe("a field whose property takes a variable", () => {
 
   it("offers a radius the radii, not the spacing steps", () => {
     mount({ border: { radius: true } });
-    fireEvent.click(
-      screen.getByRole("combobox", { name: "Unit for Border radius" })
-    );
+    fireEvent.click(savedOf(fieldsOf("borderRadius")));
     expect(
-      within(screen.getByRole("group", { name: "Your sizes" }))
+      within(listOf())
         .getAllByRole("option")
         .map(option => option.textContent)
     ).toEqual(["Pill 12px"]);
-    expect(screen.queryByRole("group", { name: "Your spacing" })).toBeNull();
   });
 });
 
@@ -413,11 +405,9 @@ describe("a field holding a variable", () => {
       { padding: { blockStart: { $token: "space.sm" } } }
     );
     const padding = fieldsOf("padding");
-    expect(
-      padding.queryByRole("button", {
-        name: /^Variables for Padding block start$/,
-      })
-    ).toBeNull();
+    // The side holding the variable shows its chip, not the ◇: only the
+    // other three sides show one.
+    expect(padding.getAllByRole("button", { name: /^Saved / })).toHaveLength(3);
     fireEvent.click(
       padding.getByRole("button", {
         name: "Variables for Padding block start: Sm",
@@ -513,7 +503,7 @@ describe("where focus goes as a field changes shape", () => {
   it("lands on the colour field, holding the colour, once Unlink keeps it", async () => {
     register({ color: { text: true } });
     render(<LivePanel values={{ color: { $token: "color.ink" } }} />);
-    fireEvent.click(screen.getByRole("button", { name: "Unlink Colour" }));
+    fireEvent.click(screen.getByRole("button", { name: "Unlink Color" }));
     const field = (await waitFor(() =>
       fieldsOf("color").getByRole("textbox")
     )) as HTMLInputElement;
@@ -521,12 +511,10 @@ describe("where focus goes as a field changes shape", () => {
     expect(field.value).toBe("#111111");
   });
 
-  it("lands on the chip's name once a pick from the unit menu turns the field into the chip", async () => {
+  it("lands on the chip's name once a pick from the ◇ turns the field into the chip", async () => {
     register({ typography: true });
     render(<LivePanel values={{}} />);
-    fireEvent.click(
-      screen.getByRole("combobox", { name: "Unit for Font size" })
-    );
+    fireEvent.click(savedOf(fieldsOf("fontSize")));
     fireEvent.click(screen.getByRole("option", { name: "Display 48px" }));
     const chip = await screen.findByRole("group", { name: "Font size" });
     await waitFor(() =>
@@ -627,9 +615,10 @@ describe("the mode a field's variables are read in", () => {
     // Let the device's preference arrive, as it does after mount: the unit
     // menu offers the dark-only variable once it has.
     fireEvent.click(
-      fieldsOf("padding").getByRole("combobox", {
-        name: "Unit for Padding block start",
-      })
+      // The block start side's ◇, the first of the four.
+      fieldsOf("padding").getAllByRole("button", {
+        name: /^Saved /,
+      })[0] as HTMLElement
     );
     expect(
       await screen.findByRole("option", { name: "Night 12px" })
@@ -647,9 +636,7 @@ describe("the mode a field's variables are read in", () => {
   it("follows the device when no marker pins the canvas", async () => {
     deviceIsDark(true);
     mount({ typography: true }, {}, NIGHT);
-    fireEvent.click(
-      screen.getByRole("combobox", { name: "Unit for Font size" })
-    );
+    fireEvent.click(savedOf(fieldsOf("fontSize")));
     expect(
       await screen.findByRole("option", { name: "Mode 24px" })
     ).toBeDefined();
@@ -688,9 +675,7 @@ describe("the mode a field's variables are read in", () => {
     const unpin = canvasPinnedTo("light");
     try {
       mount({ typography: true }, {}, NIGHT);
-      fireEvent.click(
-        screen.getByRole("combobox", { name: "Unit for Font size" })
-      );
+      fireEvent.click(savedOf(fieldsOf("fontSize")));
       // Given time for the device's dark answer to arrive, the pin still wins.
       await new Promise(resolve => setTimeout(resolve, 0));
       expect(screen.getByRole("option", { name: "Mode 16px" })).toBeDefined();
@@ -705,7 +690,7 @@ describe("the mode a field's variables are read in", () => {
     try {
       mount({ color: { text: true } }, {}, NIGHT);
       fireEvent.click(
-        fieldsOf("color").getByRole("button", { name: /^Colour for/ })
+        fieldsOf("color").getByRole("button", { name: /^Color for/ })
       );
       const ink = await screen.findByRole("option", { name: "Ink" });
       await waitFor(() =>
@@ -799,9 +784,7 @@ describe("a spacing side holding a variable", () => {
     const side = padding.getByRole("button", { name: "Padding top Sm" });
     expect(side.hasAttribute("data-bound")).toBe(true);
     // No ◇ in the box: the side's popover is the way to choose another.
-    expect(
-      padding.queryByRole("button", { name: /^Variables for / })
-    ).toBeNull();
+    expect(padding.queryByRole("button", { name: /^Saved / })).toBeNull();
     fireEvent.click(side);
     const presets = screen.getByRole("radiogroup", { name: "Presets" });
     expect(
@@ -824,9 +807,7 @@ describe("the source caption after a variable is picked", () => {
       document.querySelector(
         '[data-property="fontSize"] .nx-inspector__field'
       ) as HTMLElement;
-    fireEvent.click(
-      screen.getByRole("combobox", { name: "Unit for Font size" })
-    );
+    fireEvent.click(savedOf(fieldsOf("fontSize")));
     fireEvent.click(screen.getByRole("option", { name: "Display 48px" }));
     await screen.findByRole("group", { name: "Font size" });
     // Focus lands in the field after the pick; that is not the author's.
@@ -903,9 +884,7 @@ describe("one reading of the canvas's mode for the whole panel", () => {
           ],
         }
       );
-      fireEvent.click(
-        screen.getByRole("combobox", { name: "Unit for Font size" })
-      );
+      fireEvent.click(savedOf(fieldsOf("fontSize")));
       expect(
         await screen.findByRole("option", { name: "Mode 24px" })
       ).toBeDefined();
@@ -928,7 +907,7 @@ describe("a folded field in the panel", () => {
       }
     );
     const weight = fieldsOf("fontWeight");
-    expect(weight.queryByRole("button", { name: /^Variables for/ })).toBeNull();
+    expect(weight.queryByRole("button", { name: /^Saved / })).toBeNull();
     fireEvent.click(weight.getByRole("combobox"));
     const names = screen
       .getAllByRole("option")

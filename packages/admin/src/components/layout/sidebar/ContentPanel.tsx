@@ -1,22 +1,21 @@
 /**
- * The Content panel: collections under a Collections heading, then Singles
- * under a Singles heading, in one list under one search.
+ * The Content panel: the Content menu's headings as the server arranges them
+ * for the reader, in one list under one search (`ContentCollections`). Each
+ * of the site's groups holds its collections and Singles together; the types
+ * that name none sit under Collections and then Singles; a plugin placed in
+ * the menu has a folded group of its own.
  *
  * Each heading shows how many items it lists for the search, and folds; the
- * folds are remembered for the person (`lib/content-folds`). A kind the
- * reader may not read has no heading at all, so a reader of Singles alone
- * sees Singles alone. Collections that name an `admin.sidebarGroup` are listed
- * under a sub-heading of that group (`ContentCollections`).
+ * folds are remembered for the person (`lib/content-folds`). A heading holding
+ * nothing the reader may read is never answered, so it is never drawn.
  */
 import type { JSX } from "react";
 
-import { DynamicSingleNav } from "@admin/components/features/dashboard/DynamicSingleNav";
-import {
-  PluginMenuItems,
-  usePluginMatchCounts,
-} from "@admin/components/features/dashboard/PluginMenuItems";
+import { usePluginMatchCounts } from "@admin/components/features/dashboard/PluginMenuItems";
+import { SectionErrorFallback } from "@admin/components/shared/error-fallbacks/SectionErrorFallback";
 import { Link } from "@admin/components/ui/link";
 import { ROUTES } from "@admin/constants/routes";
+import { useContentMenuGroups } from "@admin/hooks/queries/useContentMenu";
 import { useWaitingScope } from "@admin/hooks/queries/useWaitingForMe";
 import {
   useSidebarCollectionList,
@@ -29,12 +28,31 @@ import {
 import { cn } from "@admin/lib/utils";
 
 import { ContentCollections } from "./ContentCollections";
-import { ContentFold } from "./ContentFold";
 import { useContentFolds } from "./lib/content-folds";
 import { contentPanelView } from "./lib/content-rail";
+import { PanelGhostRows } from "./RailColumn";
 import { SidebarSearch } from "./SidebarSearch";
 
-import { SidebarMenu } from "./index";
+/**
+ * What the panel says when its lists' read failed. The collections and Singles are one read: if
+ * it failed, the panel says so and offers to ask again, rather than drawing headings over lists
+ * that will never arrive. Asking either list again asks for both.
+ */
+function ContentReadFailure({
+  lists,
+}: {
+  lists: ReadonlyArray<{ error: unknown; retry: () => void }>;
+}): JSX.Element | null {
+  const failed = lists.find(list => Boolean(list.error));
+  if (failed === undefined) return null;
+  return (
+    <SectionErrorFallback
+      title="Couldn't load your content"
+      description="The list of collections and Singles didn't load."
+      reset={failed.retry}
+    />
+  );
+}
 
 interface ContentPanelProps {
   search: string;
@@ -57,11 +75,8 @@ export function ContentPanel({
   // Singles are listed beside collections, so their pages are walked
   // whenever the reader may read any.
   const singles = useSidebarSingleList({ enabled: hasSingles });
+  const groups = useContentMenuGroups();
   const folds = useContentFolds();
-  // The panel leads with "Waiting for my review" where anything can ever wait for the reader's
-  // review: any stage, of any collection or Single, whose next step they may take.
-  const waitingScope = useWaitingScope();
-  const hasWorkflows = waitingScope.data?.reviews === true;
 
   // Counts come from the same search the lists draw with, so a heading's
   // count can never disagree with what it lists.
@@ -69,15 +84,14 @@ export function ContentPanel({
     collections.items,
     search
   );
+  const matchedSingles = searchSidebarSingles(singles.items, search);
   const pluginMatches = usePluginMatchCounts(search);
   const pluginTotals = usePluginMatchCounts("");
   const matches = {
     collections: matchedCollections.length + pluginMatches.collections,
-    singles:
-      searchSidebarSingles(singles.items, search).length +
-      pluginMatches.singles,
+    singles: matchedSingles.length + pluginMatches.singles,
   };
-  const { shows, nothingMatches } = contentPanelView({
+  const { nothingMatches } = contentPanelView({
     search,
     available: { collections: hasCollections, singles: hasSingles },
     totals: {
@@ -102,60 +116,39 @@ export function ContentPanel({
         onChange={onSearchChange}
       />
 
+      <ContentReadFailure lists={[collections, singles]} />
+
       <nav aria-label="Content" className="space-y-4">
-        {/* What waits for the reader's review, in the lists they already use (R-11). */}
-        {hasWorkflows ? (
-          <Link
-            href={ROUTES.CONTENT_WAITING}
-            aria-current={
-              isActive(ROUTES.CONTENT_WAITING, true) ? "page" : undefined
-            }
-            className="block rounded-md px-2 py-1.5 text-sm font-medium text-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:bg-accent"
-          >
-            Waiting for my review
-          </Link>
-        ) : null}
-        {shows.collections ? (
-          <ContentFold
-            foldKey="collections"
-            label="Collections"
-            // Drawn once every page has arrived, as the empty-search line
-            // waits: a count of a list still arriving would change under the
-            // reader.
-            count={collections.isComplete ? matches.collections : null}
-            level="heading"
+        <WaitingForReviewLink isActive={isActive} />
+        {groups.isPending && !groups.isError ? (
+          // Neutral rows where the headings will be, while the arrangement
+          // is on its way.
+          <PanelGhostRows />
+        ) : (
+          <ContentCollections
+            groups={groups.data ?? []}
+            listed={{
+              collections: collections.items,
+              singles: singles.items,
+              plugin: pluginTotals,
+            }}
+            matched={{
+              collections: matchedCollections,
+              singles: matchedSingles,
+              plugin: pluginMatches,
+            }}
+            available={{ collections: hasCollections, singles: hasSingles }}
+            // Complete, not merely loaded: counts are drawn only once every
+            // page of a kind has arrived.
+            complete={{
+              collections: collections.isComplete,
+              singles: singles.isComplete,
+            }}
+            search={search}
+            isActive={isActive}
             folds={folds}
-          >
-            <ContentCollections
-              matched={matchedCollections}
-              pluginMatches={pluginMatches.collections}
-              loading={collections.isLoading}
-              search={search}
-              isActive={isActive}
-              folds={folds}
-            />
-          </ContentFold>
-        ) : null}
-        {shows.singles ? (
-          <ContentFold
-            foldKey="singles"
-            label="Singles"
-            count={singles.isComplete ? matches.singles : null}
-            level="heading"
-            folds={folds}
-          >
-            <SidebarMenu>
-              <DynamicSingleNav isActive={isActive} search={search} />
-              {/* The plugin menu items placed in Singles, as the narrow
-                  sidebar lists them under Singles. */}
-              <PluginMenuItems
-                isActive={isActive}
-                section="singles"
-                search={search}
-              />
-            </SidebarMenu>
-          </ContentFold>
-        ) : null}
+          />
+        )}
       </nav>
 
       {/* Always in the document, so the line is announced as it appears. */}
@@ -169,5 +162,29 @@ export function ContentPanel({
         {nothingMatches ? `Nothing matches “${search}”.` : null}
       </p>
     </div>
+  );
+}
+
+/**
+ * The panel's lead link, "Waiting for my review", drawn where anything can
+ * ever wait for the reader's review: any stage, of any collection or Single,
+ * whose next step they may take. It opens what waits for them, in the lists
+ * they already use.
+ */
+function WaitingForReviewLink({
+  isActive,
+}: {
+  isActive: (href?: string, exact?: boolean) => boolean;
+}): JSX.Element | null {
+  const waitingScope = useWaitingScope();
+  if (waitingScope.data?.reviews !== true) return null;
+  return (
+    <Link
+      href={ROUTES.CONTENT_WAITING}
+      aria-current={isActive(ROUTES.CONTENT_WAITING, true) ? "page" : undefined}
+      className="block rounded-md px-2 py-1.5 text-sm font-medium text-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:bg-accent"
+    >
+      Waiting for my review
+    </Link>
   );
 }

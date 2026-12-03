@@ -5,33 +5,20 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@nextlyhq/ui";
 import type { JSX } from "react";
 
-import {
-  Discord,
-  ExternalLink,
-  Github,
-  HelpCircle,
-  User as UserIcon,
-  LogOut,
-} from "@admin/components/icons";
+import { LogOut, User as UserIcon } from "@admin/components/icons";
 import { ThemeChoice } from "@admin/components/shared/theme-toggle";
 import { ROUTES } from "@admin/constants/routes";
-import {
-  useSetInterfaceLanguage,
-  useStoredInterfaceLanguage,
-} from "@admin/hooks/useInterfaceLanguage";
-import { useInterfaceLanguages, useT } from "@admin/lib/i18n/I18nProvider";
-import { languageName } from "@admin/lib/i18n/language-name";
 import { navigateTo } from "@admin/lib/navigation";
 
-import type { PluginUserMenuEntry } from "../header/header-visibility";
+import {
+  splitPluginUserMenuItems,
+  type PluginUserMenuEntry,
+} from "../header/header-visibility";
 
 import {
   PluginMenuActionDialog,
@@ -45,17 +32,14 @@ interface UserProfileDropdownProps {
     name?: string;
     email?: string;
     avatar?: string;
+    /** The names of the person's roles, shown beside their email. */
+    roleNames?: readonly string[];
   } | null;
   onLogout: () => void;
   className?: string;
   /**
-   * The help links a plugin has hidden (`header.hide` / `hideDefaults`), read
-   * by the same rule that hid them from the top bar.
-   */
-  hidden?: ReadonlySet<"github" | "discord" | "docs" | "notifications">;
-  /**
-   * The items plugins put in this menu (`header.place: "menu"`), in order,
-   * drawn after the help links.
+   * Every item plugins put in this menu (`header.place: "menu"`), in order.
+   * The menu draws the first two; the rest are the rail's Help menu's.
    */
   pluginItems?: readonly PluginUserMenuEntry[];
   /** Where the menu opens from its trigger: to the right of the rail. */
@@ -63,137 +47,66 @@ interface UserProfileDropdownProps {
   align?: "start" | "center" | "end";
 }
 
-/** The help and community links, each hideable by a plugin. */
-const HELP_LINKS = [
-  {
-    id: "docs",
-    label: "Documentation",
-    href: "https://nextlyhq.com/docs",
-    icon: HelpCircle,
-  },
-  {
-    id: "github",
-    label: "GitHub",
-    href: "https://github.com/nextlyhq/nextly",
-    icon: Github,
-  },
-  {
-    id: "discord",
-    label: "Discord",
-    // The community server's invite, the same link nextlyhq.com carries.
-    href: "https://discord.gg/t2qN6H5tMj",
-    icon: Discord,
-  },
-] as const;
+/** A row the person acts on: an icon and its words, muted until highlighted. */
+const ROW_CLASS =
+  "group flex w-full cursor-pointer items-center gap-3 rounded-sm px-3 py-2 text-sm font-medium transition-colors hover-subtle-row text-muted-foreground";
 
 /**
- * Documentation, GitHub and Discord, as one group, and the items plugins put
- * there after them.
- * They lived as icons across the top bar on every page; here they are a click
- * away without taking the bar's width from the page.
+ * Who is signed in: their name, then their email and role. Plain text, not a
+ * link or a menu item, since there is nowhere it leads that Account settings
+ * does not.
  */
-function HelpAndCommunity({
-  hidden,
-  pluginItems,
-  onPluginAction,
+function Identity({
+  user,
 }: {
-  hidden: ReadonlySet<string>;
-  pluginItems: readonly PluginUserMenuEntry[];
-  onPluginAction: (item: PluginUserMenuEntry) => void;
-}): JSX.Element | null {
-  const links = HELP_LINKS.filter(link => !hidden.has(link.id));
-  // Drawn while it has something to show: a help link left, or a plugin's item.
-  if (links.length === 0 && pluginItems.length === 0) return null;
+  user: UserProfileDropdownProps["user"];
+}): JSX.Element {
+  const role = user?.roleNames?.join(", ");
+  const details = [user?.email, role].filter(Boolean);
   return (
-    <>
-      <DropdownMenuLabel className="px-3 pt-2 pb-1 text-xs font-medium text-muted-foreground">
-        Help and community
-      </DropdownMenuLabel>
-      {links.map(({ id, label, href, icon: Icon }) => (
-        <DropdownMenuItem key={id} asChild className="cursor-pointer text-sm">
-          <a href={href} target="_blank" rel="noopener noreferrer">
-            <Icon className="mr-2 h-4 w-4" aria-hidden="true" />
-            {label}
-            <ExternalLink
-              className="ml-auto h-3.5 w-3.5 text-muted-foreground"
-              aria-hidden="true"
-            />
-          </a>
-        </DropdownMenuItem>
-      ))}
-      <PluginUserMenuItems items={pluginItems} onAction={onPluginAction} />
-      <DropdownMenuSeparator className="my-1" />
-    </>
+    <div
+      className="mb-1 border-b border-border px-3 py-2.5"
+      data-testid="user-menu-identity"
+    >
+      <p className="truncate text-sm font-semibold leading-tight text-foreground">
+        {user?.name || "Super Admin"}
+      </p>
+      {/* Drawn only with something to say: no placeholder address. A long
+          address is cut short first, so the role stays read; a long role is
+          cut short too, at most the line's greater part, so neither leaves
+          the menu. The whole line is the title, read on hover. */}
+      {details.length > 0 && (
+        <p
+          className="mt-0.5 flex min-w-0 text-xs leading-tight text-muted-foreground"
+          title={details.join(" · ")}
+        >
+          {user?.email && (
+            <span className="min-w-0 truncate">{user.email}</span>
+          )}
+          {user?.email && role && (
+            <span className="shrink-0 whitespace-pre"> · </span>
+          )}
+          {role && (
+            <span className="min-w-0 max-w-[60%] shrink-0 truncate">
+              {role}
+            </span>
+          )}
+        </p>
+      )}
+    </div>
   );
 }
-
-/** The radio value standing for "no choice stored": follow the browser. */
-const FOLLOW_BROWSER = "";
 
 /**
- * The person's own interface language: follow the browser, or one of the
- * languages the admin has a catalog for, each named in itself. Saved through
- * their own profile, the one place it is set.
+ * The person's menu, opened from their avatar at the rail's foot: who they
+ * are, Account settings, the theme as one row, up to two plugins' items, and
+ * Sign out. The interface language is set on Account settings, and the help
+ * links sit in the rail's Help item beside this one, so the menu stays short.
  */
-function InterfaceLanguageChoice(): JSX.Element {
-  const t = useT();
-  const languages = useInterfaceLanguages();
-  const stored = useStoredInterfaceLanguage(true);
-  const setInterfaceLanguage = useSetInterfaceLanguage();
-  // A stored language the admin has no catalog for (its plugin removed, say)
-  // is still shown, chosen and marked, so the person sees what is stored
-  // while the admin falls back, and that it returns with its catalog.
-  const unavailable =
-    stored != null && !languages.includes(stored) ? stored : null;
-  return (
-    <>
-      <DropdownMenuLabel className="px-3 pt-2 pb-1 text-xs font-medium text-muted-foreground">
-        {t("nextly.userMenu.interfaceLanguage")}
-      </DropdownMenuLabel>
-      <DropdownMenuRadioGroup
-        value={stored ?? FOLLOW_BROWSER}
-        onValueChange={value =>
-          setInterfaceLanguage(value === FOLLOW_BROWSER ? null : value)
-        }
-      >
-        <DropdownMenuRadioItem
-          value={FOLLOW_BROWSER}
-          className="cursor-pointer text-sm"
-        >
-          {t("nextly.userMenu.followBrowser")}
-        </DropdownMenuRadioItem>
-        {unavailable !== null && (
-          <DropdownMenuRadioItem
-            value={unavailable}
-            lang={unavailable}
-            className="cursor-pointer text-sm text-muted-foreground"
-          >
-            {t("nextly.userMenu.unavailable", {
-              language: languageName(unavailable),
-            })}
-          </DropdownMenuRadioItem>
-        )}
-        {languages.map(language => (
-          <DropdownMenuRadioItem
-            key={language}
-            value={language}
-            lang={language}
-            className="cursor-pointer text-sm"
-          >
-            {languageName(language)}
-          </DropdownMenuRadioItem>
-        ))}
-      </DropdownMenuRadioGroup>
-      <DropdownMenuSeparator className="my-1" />
-    </>
-  );
-}
-
 export function UserProfileDropdown({
   user,
   onLogout,
   className,
-  hidden = new Set(),
   pluginItems = [],
   side = "bottom",
   align = "end",
@@ -201,6 +114,7 @@ export function UserProfileDropdown({
   // Held here, outside the menu, so what an item opened outlives the menu
   // closing on the choice.
   const pluginAction = usePluginMenuAction();
+  const { menu: menuPluginItems } = splitPluginUserMenuItems(pluginItems);
   return (
     <div className={className}>
       {/* Not modal. A modal menu sets `aria-hidden` on the whole page behind
@@ -231,45 +145,30 @@ export function UserProfileDropdown({
           align={align}
           forceMount
         >
-          {/* User identity block */}
-          <div className="px-3 py-2.5 mb-1  border-b border-border">
-            <p className="text-sm font-semibold text-foreground leading-tight truncate">
-              {user?.name || "Super Admin"}
-            </p>
-            {/* Only render the email line when the user actually has one;
-                no hardcoded placeholder address as a fallback. */}
-            {user?.email && (
-              <p className="text-xs text-muted-foreground leading-tight truncate mt-0.5">
-                {user.email}
-              </p>
-            )}
-          </div>
-          <InterfaceLanguageChoice />
-          <ThemeChoice />
-          <DropdownMenuSeparator className="my-1" />
-          <HelpAndCommunity
-            hidden={hidden}
-            pluginItems={pluginItems}
-            onPluginAction={item => {
-              void pluginAction.run(item);
-            }}
-          />
-          {/* Muted foreground so this menu label meets contrast; a faint primary alpha did not. */}
+          <Identity user={user} />
           <DropdownMenuItem
             // The signed-in person's own page, which every one of them may
             // open: the users edit page needs a permission many lack.
             onClick={() => navigateTo(ROUTES.ACCOUNT)}
-            className="group flex w-full cursor-pointer items-center gap-3 rounded-sm px-3 py-2.5 text-sm font-medium transition-colors hover-subtle-row text-muted-foreground"
+            className={ROW_CLASS}
           >
             <UserIcon className="h-4 w-4 transition-colors" />
-            <span>My Account</span>
+            <span>Account settings</span>
           </DropdownMenuItem>
-
-          {/* Muted foreground so this menu label meets contrast; a faint primary alpha did not. */}
-          <DropdownMenuItem
-            onClick={onLogout}
-            className="group flex w-full cursor-pointer items-center gap-3 rounded-sm px-3 py-2.5 text-sm font-medium transition-colors hover-subtle-row text-muted-foreground"
-          >
+          <ThemeChoice />
+          {menuPluginItems.length > 0 && (
+            <>
+              <DropdownMenuSeparator className="my-1" />
+              <PluginUserMenuItems
+                items={menuPluginItems}
+                onAction={item => {
+                  void pluginAction.run(item);
+                }}
+              />
+            </>
+          )}
+          <DropdownMenuSeparator className="my-1" />
+          <DropdownMenuItem onClick={onLogout} className={ROW_CLASS}>
             <LogOut className="h-4 w-4 transition-colors" />
             <span>Sign out</span>
           </DropdownMenuItem>

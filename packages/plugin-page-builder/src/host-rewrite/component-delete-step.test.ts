@@ -98,6 +98,51 @@ describe("the component-delete step", () => {
     expect(await step(outcome.value, form)).toEqual({ kind: "unchanged" });
   });
 
+  it("keeps the block style each copy wore, read from the site's styles", async () => {
+    const chip: BlockDocument = {
+      formatVersion: DOCUMENT_FORMAT_VERSION,
+      kind: "component",
+      nodes: [{ ...text("c1", "chip"), classes: ["dark"] }],
+      exposed: [
+        {
+          id: "look",
+          label: "Style",
+          nodeId: "c1",
+          propPath: "blockStyle",
+          type: "style",
+        },
+      ],
+    } as BlockDocument;
+    const look = (id: string) => ({
+      id,
+      slug: id,
+      orderIndex: 0,
+      styles: {},
+      blockType: "core/text",
+    });
+    const step = componentDeleteStep({
+      componentId: "card",
+      definitions: async () => ({
+        kind: "definitions" as const,
+        byId: new Map([["card", chip]]),
+      }),
+      nesting: { parentsOf: () => undefined },
+      blocks: { get: () => undefined },
+      limits: DEFAULT_LIMITS,
+      siteClasses: async () => [look("dark"), look("yellow")],
+    });
+    const active: BlockNode = {
+      ...copy("i1", "card"),
+      props: { componentId: "card", overrides: { look: "yellow" } },
+    };
+    const outcome = await step(page([active]), form);
+    expect(outcome.kind).toBe("rewritten");
+    if (outcome.kind !== "rewritten") return;
+    expect((outcome.value as BlockDocument).nodes[0]?.classes).toEqual([
+      "yellow",
+    ]);
+  });
+
   it("keeps a value stored as text as text", async () => {
     const { step } = stepWith(new Map([["card", card]]));
 

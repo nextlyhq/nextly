@@ -39,8 +39,13 @@ import {
 } from "vitest";
 
 import type { EditorState } from "../../editor-state";
+import { CHOICE_WORDS } from "../../glossary/words";
 import { InspectorPanel } from "../inspector-panel";
-import { NoticeSinkProvider } from "../../shell/builder-notices";
+import {
+  BuilderNoticeRegion,
+  NoticeSinkProvider,
+  useNoticeQueue,
+} from "../../shell/builder-notices";
 
 beforeAll(() => {
   // Radix measures and scrolls; jsdom provides neither.
@@ -152,8 +157,29 @@ const headings = (tab: HTMLElement): string[] =>
     label => label.firstChild?.textContent ?? ""
   );
 
+describe("a block style no longer offered", () => {
+  it("says Not offered on the tile of the block still wearing it", () => {
+    const worn = lookId("core/section", "hero");
+    render(
+      <NoticeSinkProvider raise={() => {}}>
+        <InspectorPanel
+          editor={editorFor(nodeOf("core/section", [worn]))}
+          classLibrary={LIBRARY.map(entry =>
+            entry.id === worn ? { ...entry, hidden: true } : entry
+          )}
+        />
+      </NoticeSinkProvider>
+    );
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Style" }));
+    const chosen = within(tiles()).getByRole("radio", { checked: true });
+    expect(chosen.querySelector(".nx-look-tile__tag")?.textContent).toBe(
+      "Not offered"
+    );
+  });
+});
+
 describe("the Block style section", () => {
-  it("is the Style tab's first section on a Section: Plain, marked the default, and Hero", () => {
+  it("is the Style tab's first section on a Section: Plain, marked the default, Hero and Dark", () => {
     const tab = mountStyle(nodeOf("core/section"));
     expect(headings(tab)[0]).toBe("Block style");
     // The tiles sit in the section, and the section is above the editing
@@ -169,7 +195,9 @@ describe("the Block style section", () => {
           Node.DOCUMENT_POSITION_FOLLOWING) !==
           0
     ).toBe(true);
-    expect(tileNames()).toEqual(["PlainDefault", "Hero"]);
+    // A Section's looks: its own Plain, the Hero band, and the Dark band in
+    // the site's own colors.
+    expect(tileNames()).toEqual(["PlainDefault", "Hero", "Dark"]);
     // Wearing no style is wearing the default.
     expect(
       within(tiles()).getByRole("radio", { checked: true }).textContent
@@ -191,7 +219,7 @@ describe("the Block style section", () => {
       "PrimaryDefault",
       "Secondary",
       "Outline",
-      "Text",
+      "Link style",
     ]);
     expect(
       within(tiles())
@@ -204,7 +232,7 @@ describe("the Block style section", () => {
     const tab = mountStyle(nodeOf("core/section"), () => {});
     const line = tab.querySelector(".nx-block-style__line");
     expect(line?.textContent).toBe(
-      "A saved style for every Section. Edit block styles"
+      "A block style for every Section. Edit block styles"
     );
     // After the tiles, in the same section.
     expect(
@@ -230,7 +258,7 @@ describe("the Block style section", () => {
       within(tab).queryByRole("button", { name: "Edit block styles" })
     ).toBeNull();
     expect(tab.querySelector(".nx-block-style__line")?.textContent).toBe(
-      "A saved style for every Section."
+      "A block style for every Section."
     );
   });
 
@@ -542,9 +570,9 @@ describe("a Quote's block styles, drawn as that Quote", () => {
 });
 
 describe("a Section's block styles, drawn as a section band", () => {
-  it("shows Plain and Hero as a band of the page in each style", () => {
+  it("shows Plain, Hero and Dark as a band of the page in each style", () => {
     const tab = mountStyle(nodeOf("core/section"), () => {});
-    expectBlockStylesFirst(tab, ["PlainDefault", "Hero"]);
+    expectBlockStylesFirst(tab, ["PlainDefault", "Hero", "Dark"]);
     for (const sample of samples().values()) {
       expect(sample.getAttribute("data-kind")).toBe("band");
       // A band holding a heading and its lines, not a word standing in.
@@ -560,6 +588,11 @@ describe("a Section's block styles, drawn as a section band", () => {
     expect(sampleOf("Hero").style.minHeight).toBe("60cqh");
     expect(sampleOf("Hero").style.paddingBlockStart).toBe("6rem");
     expect(sampleOf("Hero").style.backgroundColor).not.toBe("");
+    // Dark is a band in the site's Text color with its words in the site's
+    // Background color: here the page colours a site without its own gets,
+    // Text #111827 and Background #ffffff, so swapped tokens would fail.
+    expect(sampleOf("Dark").style.backgroundColor).toBe("rgb(17, 24, 39)");
+    expect(sampleOf("Dark").style.color).toBe("rgb(255, 255, 255)");
   });
 });
 
@@ -591,4 +624,213 @@ describe("the Style tab's words", () => {
       }
     }
   );
+});
+
+describe("a block style changed from the keyboard", () => {
+  type Op = {
+    readonly id: string;
+    readonly patch: { readonly classes?: string[] };
+    readonly unset?: readonly string[];
+  };
+
+  /**
+   * The Style tab and the shell's notices, as the editor draws them, over a
+   * page that takes each write, so Undo reads the block as it is now.
+   */
+  function StyleWithNotices({
+    node,
+    onApply,
+    replace = false,
+  }: {
+    readonly node: BlockNode;
+    readonly onApply: (ops: readonly Op[]) => void;
+    /** The block as another surface changed it, in place of the held one. */
+    readonly replace?: boolean;
+  }): React.JSX.Element {
+    const notices = useNoticeQueue();
+    const [kept, setHeld] = React.useState(node);
+    const held = replace ? node : kept;
+    const base = editorFor(held);
+    const editor = {
+      ...base,
+      applyAll: (ops: readonly Op[]) => {
+        onApply(ops);
+        setHeld(current => {
+          const op = ops[0];
+          if (op === undefined) return current;
+          const { classes: _gone, ...rest } = current;
+          return op.unset?.includes("classes") === true
+            ? (rest as BlockNode)
+            : ({ ...rest, classes: op.patch.classes } as BlockNode);
+        });
+        return base.document;
+      },
+    } as unknown as EditorState;
+    return (
+      <NoticeSinkProvider raise={notices.raise}>
+        <InspectorPanel editor={editor} classLibrary={LIBRARY} />
+        <BuilderNoticeRegion
+          notices={notices.notices}
+          onDismiss={notices.dismiss}
+        />
+      </NoticeSinkProvider>
+    );
+  }
+
+  function mountWithNotices(node: BlockNode): ReturnType<typeof vi.fn> {
+    const onApply = vi.fn();
+    render(<StyleWithNotices node={node} onApply={onApply} />);
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Style" }));
+    return onApply;
+  }
+
+  const tile = (name: string) =>
+    within(tiles()).getByRole("radio", { name: new RegExp(name) });
+  // The shell's notices, apart from the panel's own spoken status line.
+  const notice = (): HTMLElement => {
+    const region = document.querySelector<HTMLElement>(".nx-notices");
+    if (region === null) throw new Error("no notice region");
+    return region;
+  };
+  const undo = () =>
+    fireEvent.click(within(notice()).getByRole("button", { name: "Undo" }));
+
+  it("says so with Space on a focused tile, and Undo puts the old style back", () => {
+    const onApply = mountWithNotices(nodeOf("core/section"));
+    // Space on a focused button clicks it with no pointer press behind it,
+    // which the click's count of 0 says.
+    fireEvent.click(tile("Hero"), { detail: 0 });
+    expect(onApply).toHaveBeenLastCalledWith([
+      {
+        kind: "update",
+        id: "a",
+        patch: { classes: [lookId("core/section", "hero")] },
+      },
+    ]);
+    expect(notice().textContent).toContain("Style changed to Hero ·");
+
+    undo();
+
+    // The Section wore no style, so its own comes back.
+    expect(onApply).toHaveBeenLastCalledWith([
+      { kind: "update", id: "a", patch: {}, unset: ["classes"] },
+    ]);
+    expect(tile("Plain").getAttribute("aria-checked")).toBe("true");
+    expect(notice().textContent).toBe("");
+  });
+
+  it("says so with an arrow key, and Undo goes back past every step held", () => {
+    const onApply = mountWithNotices(nodeOf("core/button"));
+    fireEvent.keyDown(tiles(), { key: "ArrowRight" });
+    fireEvent.keyDown(tiles(), { key: "ArrowRight" });
+    expect(notice().textContent).toContain("Style changed to Outline ·");
+
+    undo();
+
+    expect(onApply).toHaveBeenLastCalledWith([
+      { kind: "update", id: "a", patch: {}, unset: ["classes"] },
+    ]);
+    expect(tile("Primary").getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("goes when a click chooses after it, so its Undo can't overwrite that choice", () => {
+    mountWithNotices(nodeOf("core/button"));
+    fireEvent.click(tile("Secondary"), { detail: 0 });
+    // Then deliberate clicks, back to the style the notice named.
+    fireEvent.click(tile("Outline"), { detail: 1 });
+    expect(notice().textContent).toBe("");
+    fireEvent.click(tile("Secondary"), { detail: 1 });
+
+    expect(notice().textContent).toBe("");
+    expect(tile("Secondary").getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("starts a new run from a style confirmed by a click on its tile", () => {
+    const onApply = mountWithNotices(nodeOf("core/button"));
+    fireEvent.click(tile("Secondary"), { detail: 0 });
+    // A click on the tile already worn confirms it.
+    fireEvent.click(tile("Secondary"), { detail: 1 });
+    expect(notice().textContent).toBe("");
+    fireEvent.keyDown(tiles(), { key: "ArrowRight" });
+    expect(notice().textContent).toContain("Style changed to Outline ·");
+
+    undo();
+
+    expect(onApply).toHaveBeenLastCalledWith([
+      {
+        kind: "update",
+        id: "a",
+        patch: { classes: [lookId("core/button", "secondary")] },
+      },
+    ]);
+  });
+
+  it("leaves a style changed elsewhere since, when the run is still going", () => {
+    // Undo puts back only the change it named: once the block wears another
+    // style by any other way, the newer one is kept.
+    const node = nodeOf("core/button");
+    const onApply = vi.fn();
+    const { rerender } = render(
+      <StyleWithNotices node={node} onApply={onApply} />
+    );
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Style" }));
+    fireEvent.click(tile("Secondary"), { detail: 0 });
+    rerender(
+      <StyleWithNotices
+        node={nodeOf("core/button", [lookId("core/button", "outline")])}
+        onApply={onApply}
+        replace
+      />
+    );
+    const writes = onApply.mock.calls.length;
+
+    undo();
+
+    expect(onApply.mock.calls.length).toBe(writes);
+  });
+
+  it("swaps only the block style back, keeping the block's other classes", () => {
+    const onApply = mountWithNotices(nodeOf("core/button", ["shared-brand"]));
+    fireEvent.click(tile("Secondary"), { detail: 0 });
+
+    undo();
+
+    expect(onApply).toHaveBeenLastCalledWith([
+      { kind: "update", id: "a", patch: { classes: ["shared-brand"] } },
+    ]);
+  });
+
+  it("withdraws the notice when the tiles go, so Undo never acts on what they last saw", () => {
+    // Undo reads the block through the tiles. Gone (the author opened
+    // another tab), a later choice made after coming back would be undone
+    // from the old reading.
+    mountWithNotices(nodeOf("core/button"));
+    fireEvent.click(tile("Secondary"), { detail: 0 });
+    expect(notice().textContent).toContain("Style changed to Secondary ·");
+
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Content" }));
+
+    expect(
+      screen.queryByRole("radiogroup", { name: "Block style" })
+    ).toBeNull();
+    expect(notice().textContent).toBe("");
+  });
+
+  it("says nothing for a click, which is meant", () => {
+    const onApply = mountWithNotices(nodeOf("core/section"));
+    fireEvent.click(tile("Hero"), { detail: 1 });
+    expect(onApply).toHaveBeenCalledTimes(1);
+    expect(notice().textContent).toBe("");
+  });
+});
+
+describe("the Button's link-drawn style", () => {
+  it("is named with the glossary's word, which the block library spells on its own", () => {
+    // The block library cannot read the builder's glossary, so the two
+    // spellings are held to each other here.
+    const text = LIBRARY.find(
+      entry => entry.id === lookId("core/button", "text")
+    );
+    expect(text?.label).toBe(CHOICE_WORDS.linkStyle);
+  });
 });

@@ -80,12 +80,21 @@ export {
 // value can end it.
 export { jsonLdScriptProps, type JsonLdScriptProps } from "./runtime/seo";
 
+// The AI contract's types are published from `nextly/ai-contract`, not here.
+// Re-exported from this entry, as `export type { … }` or as
+// `export { type … }` alike, they make the declaration build move every
+// declaration of this entry into the chunk the client-safe entries share.
+// `nextly/config` and `nextly/field-catalog` then bring Next's types, and
+// Next's read-only `process.env.NODE_ENV`, into every program typed against
+// them.
+
 // The page-metadata contract: what a plugin that works out a page's head is
 // asked and answers. The route helpers ask it by default; see
 // `runtime/seo/page-metadata-contract`.
 export {
   PAGE_METADATA_CAPABILITY,
   PAGE_METADATA_SERVICE,
+  type PageArticle,
   type PageMetadataAnswer,
   type PageMetadataImage,
   type PageImagePreview,
@@ -131,8 +140,20 @@ export {
 export { previewDraftGate } from "./runtime/preview/preview-draft-gate";
 
 // The site's Proxy: the app's `proxy.ts` hands each request to the handlers
-// plugins contribute (`contributes.proxy`).
-export { createNextlyProxy, type NextlyProxyDeps } from "./runtime/proxy";
+// plugins contribute (`contributes.proxy`). `composeProxy` puts it together
+// with a site's own Proxy, and `nextlyProxyMatcher` is the matcher it runs
+// for, which `proxy.ts` writes out and a test can check it against.
+export {
+  composeProxy,
+  createNextlyProxy,
+  nextlyProxyMatcher,
+  nextlyProxyRunsFor,
+  PROXY_DATABASE_POOL,
+  type NextlyProxy,
+  type NextlyProxyDeps,
+  type NextlyProxyEvent,
+  type SiteProxy,
+} from "./runtime/proxy";
 
 // The Single counterpart. A sibling rather than a branch: a collection gate
 // returns an entry id so the route can compare it against the row a PATH

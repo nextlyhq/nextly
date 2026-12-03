@@ -8,18 +8,18 @@
  * @module admin/tabs
  */
 import {
-  Alert,
-  AlertDescription,
   Button,
   Input,
   SegmentedChoice,
   SettingsRowGroup,
   Switch,
+  usePluginRoute,
 } from "@nextlyhq/plugin-sdk/admin";
-import { Info, X } from "lucide-react";
-import { useId, type JSX, type ReactNode } from "react";
+import { X } from "lucide-react";
+import { useId, useState, type JSX, type ReactNode } from "react";
 
-import type { SeoContentType } from "../settings/contract";
+import { REDIRECT_ROUTES, type ProxyStatus } from "../redirects/contract";
+import { SEO_PLUGIN_NAME, type SeoContentType } from "../settings/contract";
 import {
   defaultTitlePattern,
   fillPattern,
@@ -30,6 +30,8 @@ import { profileAddressProblem } from "../settings/stored-values";
 import type { StructuredDataBrand } from "../structured-data/rules";
 import { fitSummary, textFit } from "../tab/problems";
 
+import { ContentSignalTick, OutsideRobotsRow } from "./ai-controls";
+import { aiFilesDraftProblem, AiFilesRows } from "./ai-files";
 import { BrandDetailRows, CODE_LIST_NOTE, CODE_NOTE } from "./brand-details";
 import { brandDetailsDraftProblem } from "./brand-draft";
 import {
@@ -40,6 +42,8 @@ import {
 } from "./choices";
 import { CrawlerTable } from "./crawler-table";
 import { MediaChoice } from "./MediaChoice";
+import { isPersonalSite, ownerNameOf } from "./people";
+import { otherNamesOf, peopleDraftProblem } from "./people-draft";
 import { OwnRulesRow, type RulesCheck } from "./robots-rules";
 import {
   networkOf,
@@ -436,6 +440,20 @@ function CodeProfiles({
   );
 }
 
+/** The Organization tab's words for a company's site and a person's. */
+const BRAND_WORDS = {
+  company: {
+    name: "The name Google shows for your company.",
+    logo: "Logo",
+    logoHelp: "Shown beside your pages in Google's results.",
+  },
+  person: {
+    name: "Your name, as Google shows it.",
+    logo: "Photo",
+    logoHelp: "A photo of you, shown with your profile.",
+  },
+} as const;
+
 /**
  * One record of facts about the organization behind the site. Where the
  * settings hold no value of their own for a fact, the site's code's is shown
@@ -456,6 +474,8 @@ export function BrandTab({
       ? (codeBrand.otherNames ?? []).join(", ")
       : undefined;
   const codeLogo = draft.logo === null ? codeBrand.logo?.url : undefined;
+  const personal = isPersonalSite(draft, codeBrand);
+  const words = BRAND_WORDS[personal ? "person" : "company"];
   return (
     <SettingsCard>
       <SettingsRowGroup
@@ -471,9 +491,12 @@ export function BrandTab({
           onChange={siteKind => change(current => ({ ...current, siteKind }))}
         />
       </SettingsRowGroup>
+      {personal ? (
+        <PersonalSiteNote draft={draft} codeBrand={codeBrand} />
+      ) : null}
       <TextRow
         label="Name"
-        description="The name Google shows for your company."
+        description={words.name}
         value={draft.brandName}
         placeholder={codeName ?? draft.siteName}
         {...(codeName === undefined ? {} : { note: CODE_NOTE })}
@@ -491,8 +514,8 @@ export function BrandTab({
         }
       />
       <MediaChoice
-        label="Logo"
-        description="Shown beside your pages in Google's results."
+        label={words.logo}
+        description={words.logoHelp}
         shape="square"
         value={draft.logo}
         onChange={logo => change(current => ({ ...current, logo }))}
@@ -507,8 +530,48 @@ export function BrandTab({
         change={change}
         codeProfiles={codeBrand.profiles ?? []}
       />
-      <BrandDetailRows draft={draft} change={change} codeBrand={codeBrand} />
+      <BrandDetailRows
+        draft={draft}
+        change={change}
+        codeBrand={codeBrand}
+        personal={personal}
+      />
     </SettingsCard>
+  );
+}
+
+/**
+ * What a person's site says above its facts: pages describe the person who
+ * runs it, named by the name below, and their entry on People, the one of
+ * the same name, adds their job title, workplace and topics.
+ */
+function PersonalSiteNote({
+  draft,
+  codeBrand,
+}: {
+  draft: SettingsDraft;
+  codeBrand: StructuredDataBrand;
+}): JSX.Element {
+  const name = ownerNameOf(draft, codeBrand);
+  const key = name.toLowerCase().replace(/\s+/g, " ");
+  const entry = draft.people.find(person =>
+    [person.name, ...otherNamesOf(person.otherNames)].some(
+      each => each.trim().toLowerCase().replace(/\s+/g, " ") === key
+    )
+  );
+  return (
+    <SettingsRowGroup
+      label="Who runs the site"
+      description="You publish this site, and the home page is your profile."
+    >
+      <ControlNote>
+        {name === ""
+          ? "Give your name below, and add yourself on People under the same name for your job title and workplace."
+          : entry === undefined
+            ? `Pages describe ${name}. Add ${name} on People to give your job title, workplace and topics.`
+            : `Pages describe ${name}, with the job title, workplace and topics given on People.`}
+      </ControlNote>
+    </SettingsRowGroup>
   );
 }
 
@@ -531,6 +594,55 @@ function SwitchRow({
   );
 }
 
+/**
+ * What the Plain-text copies row says while the site's Proxy has never run:
+ * the copies are answered there, so switched on they would not be served.
+ */
+const COPIES_NEED_PROXY =
+  "Plain-text copies are answered by the site's Proxy, which hasn't handled a request yet. A developer adds src/proxy.ts with composeProxy from nextly/runtime (see the SEO guide, \"Running redirects\"); then switch this on.";
+
+/**
+ * Plain-text copies' switch, which turns on only once the site's Proxy has
+ * handled a request: until then it stays off and says why. Where whether
+ * the Proxy runs can't be read, the switch is not held back.
+ */
+function PlainCopiesRow({ draft, change }: TabProps): JSX.Element {
+  const proxy = usePluginRoute<ProxyStatus>({
+    plugin: SEO_PLUGIN_NAME,
+    path: REDIRECT_ROUTES.proxy,
+    staleTime: 0,
+  });
+  const neverRan = proxy.error === null && proxy.data?.state === "not-wired";
+  const [refused, setRefused] = useState(false);
+  return (
+    <SettingsRowGroup
+      label="Plain-text copies"
+      description="Adds a text version of each page, the same words people see, for AI tools. Off by default."
+    >
+      <Switch
+        aria-label="Plain-text copies"
+        checked={draft.plainTextCopies}
+        onCheckedChange={plainTextCopies => {
+          if (plainTextCopies && neverRan) {
+            setRefused(true);
+            return;
+          }
+          setRefused(false);
+          change(current => ({ ...current, plainTextCopies }));
+        }}
+      />
+      {refused || (draft.plainTextCopies && neverRan) ? (
+        <p
+          className="mt-1.5 text-xs font-medium text-warning-text"
+          role="status"
+        >
+          {COPIES_NEED_PROXY}
+        </p>
+      ) : null}
+    </SettingsRowGroup>
+  );
+}
+
 /** The host the site is served from, for the sentences that name it. */
 export function siteHostOf(
   draft: SettingsDraft,
@@ -544,31 +656,6 @@ export function siteHostOf(
     }
   }
   return typeof window === "undefined" ? "your-site" : window.location.host;
-}
-
-/**
- * What robots.txt can't do for Google's AI answers, beside the choices that
- * might suggest it can: they read pages with Google Search's own crawler,
- * so only a page's snippet controls keep its text out of them.
- */
-function AiOverviewsRow(): JSX.Element {
-  return (
-    <SettingsRowGroup
-      label="Google's AI Overviews and AI Mode"
-      description="Answers Google shows above its results."
-    >
-      <Alert variant="info" role="note">
-        <Info className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-        <AlertDescription>
-          robots.txt can&apos;t take your site out of them. They read pages with
-          Google Search&apos;s own crawler, so blocking it would take you out of
-          Google Search too. To keep a page&apos;s text out, set its{" "}
-          <b className="font-semibold">Text under the link</b> to None on that
-          page; that also removes the text from normal results.
-        </AlertDescription>
-      </Alert>
-    </SettingsRowGroup>
-  );
 }
 
 /** Which automated readers may use the site's pages, and what they are given. */
@@ -631,8 +718,9 @@ export function CrawlersTab({
         />
         <ControlNote>{AI_CHOICES_NOTE}</ControlNote>
         <CrawlerTable choice={draft.aiCrawlers} />
+        <ContentSignalTick draft={draft} change={change} />
       </SettingsRowGroup>
-      <AiOverviewsRow />
+      <OutsideRobotsRow />
       <OwnRulesRow
         draft={draft}
         change={change}
@@ -654,18 +742,15 @@ export function CrawlersTab({
       />
       <SwitchRow
         label="llms-full.txt"
-        description={`Every listed page's words in one file at ${host}/llms-full.txt, for AI tools that read a whole site at once. Served only with llms.txt on. Off by default; on a large site it is cut at 5 MB.`}
+        description={`Every listed page's words in one file at ${host}/llms-full.txt, for AI tools that read a whole site at once. Served only with llms.txt on. Off by default; it stops at the size chosen below, 5 MB unless you choose.`}
         on={draft.llmsFullTxt}
         set={llmsFullTxt => change(current => ({ ...current, llmsFullTxt }))}
       />
-      <SwitchRow
-        label="Plain-text copies"
-        description="Adds a text version of each page, the same words people see, for AI tools. Off by default."
-        on={draft.plainTextCopies}
-        set={plainTextCopies =>
-          change(current => ({ ...current, plainTextCopies }))
-        }
-      />
+      {/* How the llms files are shaped: shown while llms.txt is on. */}
+      {draft.llmsTxt ? (
+        <AiFilesRows draft={draft} change={change} host={host} />
+      ) : null}
+      <PlainCopiesRow draft={draft} change={change} />
     </SettingsCard>
   );
 }
@@ -680,6 +765,7 @@ export const TABS = [
   { id: "types", label: "Content types" },
   { id: "images", label: "Share images" },
   { id: "brand", label: "Organization" },
+  { id: "people", label: "People" },
   { id: "crawlers", label: "Search engines and AI" },
   { id: "connections", label: "Connections" },
 ] as const;
@@ -689,6 +775,12 @@ export type TabId = (typeof TABS)[number]["id"];
 /** Whether a value names one of the tabs. */
 export function isTabId(value: unknown): value is TabId {
   return TABS.some(tab => tab.id === value);
+}
+
+/** What is wrong with the People list, as the save bar says it. */
+function peopleProblemText(people: SettingsDraft["people"]): string | null {
+  const problem = peopleDraftProblem(people);
+  return problem === null ? null : `Fix People first: ${problem}`;
 }
 
 /** Any problem that stops the draft being saved, said beside Save. */
@@ -719,7 +811,9 @@ export function draftProblem(
     }
   }
   return (
+    peopleProblemText(draft.people) ??
     brandDetailsDraftProblem(draft.brandDetails) ??
-    verificationDraftProblem(draft.verificationCodes)
+    verificationDraftProblem(draft.verificationCodes) ??
+    aiFilesDraftProblem(draft.aiFiles)
   );
 }

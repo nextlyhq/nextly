@@ -10,7 +10,13 @@
  *
  * @module next-blocks-route
  */
-import { hashId, mayPaginateList } from "@nextlyhq/blocks-engine";
+import {
+  hashId,
+  mayPaginateList,
+  type NamedClass,
+  type SiteSheetInput,
+  type StyleCompileContext,
+} from "@nextlyhq/blocks-engine";
 import {
   cacheComponentsEnabled,
   cachedFind,
@@ -95,8 +101,9 @@ import {
   type PageRendererElementProps,
   type SharedRendererProps,
 } from "./page-read-stages";
-import { PageRenderer } from "./page-renderer";
+import { PageRenderer, sharedStyleInputs } from "./page-renderer";
 import { pageBindingRun } from "./prepare-document";
+import { routeSiteStyles } from "./route-site-styles";
 
 /**
  * Keys the CMS sets on the row it returns.
@@ -259,6 +266,24 @@ async function configuredSiteStylesFor(
     revalidate: await releaseBoundedRevalidate(window),
   });
   return read ?? undefined;
+}
+
+/**
+ * The read terms a page is drawn under: with the site's styles reconciled as
+ * the renderer reconciles them, so the preparation it reuses has each
+ * component copy wearing the block style its style property names.
+ */
+function drawnTermsOf(
+  terms: ReturnType<typeof readTermsOf>,
+  styleContext: StyleCompileContext | undefined,
+  siteStyles: SiteSheetInput | undefined
+): ReturnType<typeof readTermsOf> & {
+  readonly namedClasses?: readonly NamedClass[];
+} {
+  const namedClasses = sharedStyleInputs(styleContext, siteStyles).namedClasses;
+  return namedClasses === undefined || namedClasses === null
+    ? terms
+    : { ...terms, namedClasses };
 }
 
 /**
@@ -705,6 +730,9 @@ export function blocksRouteConfig(
         queries: budget,
         resolveMedia: media.resolve,
         resolveEntryPath: entryPaths.resolve,
+        // Many links at once with their entries' titles, read as a visitor
+        // reads the entries: one read per collection for a whole menu.
+        resolveEntryLinks: entryPaths.links,
         // The published page draws the Lucide set, vendored with this package.
         resolveIcon: resolveLucideIcon,
         // A list whose source is a named query runs it as a visitor reads.
@@ -731,18 +759,10 @@ export function blocksRouteConfig(
       // answer to "what are this site's breakpoints" is how the shared sheet
       // and the page sheet come to disagree about which at-rules a tier is
       // emitted under — and the disagreement is invisible, because each sheet
-      // is internally consistent.
-      const siteBreakpoints =
-        configuredSiteStyles?.breakpoints ?? styleContext?.breakpoints;
-      // A route emits the site sheet by DEFAULT: without it every `{ $token }`
-      // resolves to nothing, which is the defect this closes. It needs a
-      // breakpoint set to compile the block-default tier under, so a route that
-      // states neither its own nor a style context gets no sheet rather than one
-      // compiled against breakpoints nobody chose.
-      const siteStyles =
-        siteBreakpoints === undefined
-          ? undefined
-          : { ...configuredSiteStyles, breakpoints: siteBreakpoints };
+      // is internally consistent. A route emits the site sheet by DEFAULT:
+      // without it every `{ $token }` resolves to nothing.
+      const siteStyles = routeSiteStyles(configuredSiteStyles, styleContext);
+      const siteBreakpoints = siteStyles.breakpoints;
 
       // Everything the page reads before it draws, in the route's order, by
       // the stages the editor's count runs too: the components it places,
@@ -754,7 +774,11 @@ export function blocksRouteConfig(
       // route serves later pages (a Single's gives no addresses, so its list
       // shows one page and claims its own read); a list whose read cannot be
       // claimed draws no links, as the route serves none of its later pages.
-      const terms = readTermsOf(config, resolver);
+      const terms = drawnTermsOf(
+        readTermsOf(config, resolver),
+        styleContext,
+        siteStyles
+      );
       const staged = await readPageStages({
         terms,
         sources: routeReadSources({
@@ -857,7 +881,7 @@ export function blocksRouteConfig(
           withStructuredData(
             createElement(PageRenderer, {
               ...pageProps,
-              ...(siteStyles === undefined ? {} : { siteStyles }),
+              siteStyles,
             }),
             context.structuredData
           ),

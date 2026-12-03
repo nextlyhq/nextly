@@ -228,6 +228,8 @@ describe("the rows", () => {
       "visibility",
       "image",
       "richText",
+      // A block style, chosen from its block's styles.
+      "style",
     ]);
   });
 

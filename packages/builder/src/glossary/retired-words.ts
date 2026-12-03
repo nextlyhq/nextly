@@ -161,8 +161,35 @@ const HEADER_FOOTER_PLACES = [
   "packages/plugin-page-builder/src/default-layout/",
 ] as const;
 
+/**
+ * "areas" for a header & footer's parts, the rows its form once listed: a
+ * plural "areas", or "header area" / "footer area". A lone "area" stays: a
+ * locked area is another idea.
+ */
+const HEADER_FOOTER_AREAS = /\bareas\b|\b(?:header|footer)\s+areas?\b/i;
+
+/** "layout" for a header & footer, the old name of its store. */
+const HEADER_FOOTER_LAYOUTS = /\blayouts?\b/i;
+
+/**
+ * "Main", the seeded header & footer's stored name, said as though it were
+ * the site default's: case-sensitive, so "main content" stays.
+ */
+const HEADER_FOOTER_MAIN = /\bMain\b/;
+
+/** Whether a text speaks of a header & footer, by its words or its screen. */
+function aboutHeaderFooter(text: string, path: string): boolean {
+  return HEADER_OR_FOOTER.test(text) || inPlaces(path, HEADER_FOOTER_PLACES);
+}
+
 /** What follows "look" when it is the verb: "looks right", "look at". */
 const LOOK_VERB = String.raw`(?!\s+(?:at|for|like|up|into|through|over|right|wrong|empty|exactly|good|fine|best|better|great|ok|okay|off|as|the same|different|nice|bad)\b)`;
+
+/** What a style's "look" follows: a block, a button, or a named one. */
+const LOOK_SUBJECT = String.raw`(?:\bblock|\bbutton|\{…\}['’]?s?)`;
+
+/** "how", and the determiner that may follow it: "how each", "how the". */
+const LOOK_HOW = String.raw`\bhow\s+(?:(?:each|the|your|a|an|every)\s+)?`;
 
 /**
  * "look" as a noun naming a block style: "a look for buttons", "other
@@ -173,7 +200,10 @@ const LOOK_NOUN = new RegExp(
   [
     String.raw`(?<!\b(?:have|has|had|take|takes|took|give|gives|gave|get|quick)\s+)\b(?:a|an|the|its|each|every|new|saved|another|no|other|your|default|built-in|rename|delete|edit)\s+looks?\b(?!\s+(?:at|tells)\b)`,
     String.raw`\b(?:this|which)\s+look\b(?!\s+(?:at|for|like|up)\b)`,
-    String.raw`(?:\bblock|\bbutton|\{…\}['’]?s?)\s+looks?\b${LOOK_VERB}`,
+    String.raw`(?<!${LOOK_HOW})${LOOK_SUBJECT}\s+looks?\b${LOOK_VERB}`,
+    // After "how", only a clause that goes on names a style ("how the button
+    // look works"); "how each block looks", ending there, is the verb.
+    String.raw`(?<=${LOOK_HOW})${LOOK_SUBJECT}\s+looks?\b${LOOK_VERB}(?!\s*(?:$|[.,;:!?]))`,
     String.raw`^looks?\b${LOOK_VERB}`,
   ].join("|"),
   "i"
@@ -275,6 +305,27 @@ export const RETIRED_WORDS: readonly RetiredWord[] = [
     test: (text, path) =>
       SET_NOUN.test(text) &&
       (HEADER_OR_FOOTER.test(text) || inPlaces(path, HEADER_FOOTER_PLACES)),
+  },
+  {
+    id: "header-footer-areas",
+    says: `${HEADER_FOOTER_WORDS.header} · ${HEADER_FOOTER_WORDS.footer}`,
+    where: BUILDER_AND_PLUGIN,
+    test: (text, path) =>
+      HEADER_FOOTER_AREAS.test(text) && aboutHeaderFooter(text, path),
+  },
+  {
+    id: "header-footer-layouts",
+    says: HEADER_FOOTER_WORDS.headerAndFooter,
+    where: BUILDER_AND_PLUGIN,
+    test: (text, path) =>
+      HEADER_FOOTER_LAYOUTS.test(text) && aboutHeaderFooter(text, path),
+  },
+  {
+    id: "header-footer-main",
+    says: HEADER_FOOTER_WORDS.siteDefault,
+    where: BUILDER_AND_PLUGIN,
+    test: (text, path) =>
+      HEADER_FOOTER_MAIN.test(text) && aboutHeaderFooter(text, path),
   },
   {
     id: "look",

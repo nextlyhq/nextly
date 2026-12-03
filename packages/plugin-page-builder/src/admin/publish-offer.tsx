@@ -22,6 +22,7 @@
  */
 import {
   useBeforeDocumentAction,
+  useDocumentIdentity,
   writePluginRoute,
 } from "@nextlyhq/plugin-sdk/admin";
 import {
@@ -60,9 +61,10 @@ import {
 } from "../publish-readiness-contract";
 
 import { PUBLISHING_ACTIONS } from "./publishing-actions";
+import { useTemplatePublishQuestion } from "./template-publish-question";
 
 /** What is being published, in the words the dialog uses for it. */
-export type PublishSubject = "page" | "component" | "header & footer set";
+export type PublishSubject = "page" | "component" | "header & footer";
 
 /** The author's answer. */
 export type PublishChoice =
@@ -111,6 +113,8 @@ function readinessRequest(input: PublishOfferInput): PublishReadinessRequest {
  */
 export function usePublishOffer(input: PublishOfferInput): JSX.Element {
   const { ask, dialog } = usePublishAsk(input.subject);
+  const template = useTemplatePublishQuestion();
+  const identity = useDocumentIdentity();
   const latest = useRef(input);
   useEffect(() => {
     latest.current = input;
@@ -120,6 +124,13 @@ export function usePublishOffer(input: PublishOfferInput): JSX.Element {
     if (!PUBLISHING_ACTIONS.has(action)) return;
     const { subject, enabled } = latest.current;
     if (enabled === false) return;
+    // A template's publish first says what it does to its collection's
+    // entries, from its own dry run; called off, nothing is published.
+    const templateId = templateBeingPublished(
+      latest.current.documents(),
+      identity
+    );
+    if (templateId !== null) await template.ask(templateId, "");
     // The form stays editable while the server answers, and the store writes
     // the draft as it is when it writes: an edit made meanwhile was not asked
     // about, so the draft is asked about again until the answer is about the
@@ -154,7 +165,31 @@ export function usePublishOffer(input: PublishOfferInput): JSX.Element {
     );
   });
 
-  return dialog;
+  return (
+    <>
+      {dialog}
+      {template.dialog}
+    </>
+  );
+}
+
+/**
+ * The saved template this publish stores, by id: a document of kind
+ * `template` in a saved entry. Null for any other document, and for a
+ * template not saved yet, which has no dry run to ask.
+ */
+function templateBeingPublished(
+  documents: readonly unknown[],
+  identity: ReturnType<typeof useDocumentIdentity>
+): string | null {
+  const [first] = documents;
+  const isTemplate =
+    typeof first === "object" &&
+    first !== null &&
+    (first as { kind?: unknown }).kind === "template";
+  return isTemplate && identity?.documentId !== undefined
+    ? identity.documentId
+    : null;
 }
 
 /**
@@ -410,7 +445,7 @@ export function reportLeftUnpublished(
 function nameOf(entry: UnpublishedDependency): string {
   if (entry.title !== null) return entry.title;
   return entry.kind === "layout"
-    ? "A header & footer set you can't view"
+    ? "A header & footer you can't view"
     : "A component you can't view";
 }
 
@@ -419,7 +454,7 @@ function withheldBecause(entry: UnpublishedDependency): string | null {
   if (entry.mayPublish) return null;
   if (entry.title === null) return "You can't view it";
   return entry.kind === "layout"
-    ? "You can't publish header & footer sets"
+    ? "You can't publish headers & footers"
     : "You can't publish components";
 }
 
@@ -438,7 +473,7 @@ function headingFor(
       : `This ${subject} uses components that no longer exist`;
   }
   if (components === 0)
-    return `This ${subject}'s header & footer set isn't published`;
+    return `This ${subject}'s header & footer isn't published`;
   const noun =
     components === 1 ? "1 component" : `${String(components)} components`;
   // Live, each named for a new setting only its unpublished changes have.
@@ -451,7 +486,7 @@ function headingFor(
     } published`;
   }
   return layout
-    ? `This ${subject}'s header & footer set and ${noun} aren't published`
+    ? `This ${subject}'s header & footer and ${noun} aren't published`
     : `This ${subject} uses ${noun} that ${
         components === 1 ? "isn't" : "aren't"
       } published`;
@@ -477,7 +512,7 @@ function consequenceFor(
       ? `Visitors see a component without its new setting until it's published, and publishing it publishes its other unpublished changes too.`
       : null,
     layout
-      ? `Until its header & footer set is published, the ${subject} is shown inside the site's default header & footer set.`
+      ? `Until its header & footer is published, the ${subject} is shown inside the site's default header & footer.`
       : null,
     readiness.missing > 0
       ? `${
@@ -597,7 +632,7 @@ export function PublishOfferDialog({
                     {nameOf(entry)}
                     <span className="sr-only">
                       {entry.kind === "layout"
-                        ? ", header & footer set"
+                        ? ", header & footer"
                         : ", component"}
                     </span>
                   </label>

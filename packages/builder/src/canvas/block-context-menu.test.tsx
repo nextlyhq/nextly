@@ -186,12 +186,21 @@ describe("the canvas's right-click menu", () => {
     // down here: a literal list keeps passing while a verb appears on the bar
     // and not in this menu, which is the exact divergence this test names.
     // The menu adds the two depth moves after Move down, which the bar leaves
-    // off.
-    const depth = depthMoveActions(pair(), "a").map(action => action.label);
-    const expected = toolbarActions(pair(), "a").flatMap(action =>
-      action.id === "move-down" ? [action.label, ...depth] : [action.label]
-    );
+    // off, and leaves out what can never apply where the block is (the bar
+    // keeps those, dimmed, in its fixed row).
+    const depthActions = depthMoveActions(pair(), "a");
+    const depth = depthActions.map(action => action.label);
     expect(depth).toEqual(["Move in", "Move out"]);
+    const expected = toolbarActions(pair(), "a")
+      .flatMap(action =>
+        action.id === "move-down" ? [action, ...depthActions] : [action]
+      )
+      .filter(action => action.atEdge !== true)
+      .map(action => action.label);
+    // The control: the bar's list does hold verbs the menu leaves out here.
+    expect(
+      toolbarActions(pair(), "a").some(action => action.atEdge === true)
+    ).toBe(true);
 
     // The control: an empty model would make the comparison vacuous.
     expect(expected.length).toBeGreaterThan(1);
@@ -200,6 +209,25 @@ describe("the canvas's right-click menu", () => {
       .getAllByRole("menuitem")
       .map(item => item.querySelector("span")?.textContent);
     expect(labels).toEqual(expected);
+  });
+
+  it("says a saved section is a copy, beside Save as section…", () => {
+    register();
+    const { container } = mount(editorSpy(pair(), "a"));
+    fireEvent.contextMenu(blockElement(container));
+
+    const save = screen.getByRole("menuitem", { name: /^Save as section…/ });
+    expect(save.querySelector(".nx-reuse-mark")?.textContent).toBe("Copy");
+    expect(
+      document.getElementById(save.getAttribute("aria-describedby") ?? "")
+        ?.textContent
+    ).toBe("Copy");
+    // A verb that makes nothing reusable carries no mark.
+    expect(
+      screen
+        .getByRole("menuitem", { name: /^Duplicate/ })
+        .querySelector(".nx-reuse-mark")
+    ).toBeNull();
   });
 
   it("runs the verb the keystrokes run", () => {
@@ -403,6 +431,15 @@ describe("the canvas's right-click menu", () => {
     expect(editor.select).not.toHaveBeenCalledWith("inner-block", "replace");
   });
 
+  it("is never wider than 288 px, so a reason wraps under its item", () => {
+    // Widened by its longest reason, the menu would run to the width of a
+    // sentence; capped, the reason wraps under the verb it explains.
+    register();
+    const { container } = mount(editorSpy(pair(), "a"));
+    fireEvent.contextMenu(blockElement(container));
+    expect(screen.getByRole("menu").style.maxWidth).toBe("288px");
+  });
+
   it("keeps an unavailable verb, carrying the reason it is unavailable", () => {
     /*
      * A lock is the one reason `toolbarActions` reports, because it is the one
@@ -454,26 +491,137 @@ describe("the canvas's right-click menu", () => {
     );
   });
 
-  it("dims Move in and Move out where the block has nowhere to go", () => {
+  it("leaves out Move in and Move out where the block has nowhere to go", () => {
     // The first block at the top level: nothing above to move into, and no
-    // container to move out of.
+    // container to move out of. Moves that can never apply here are not
+    // offered at all, so the menu stays short.
     register();
     const { container } = mount(editorSpy(pair(), "a"));
     fireEvent.contextMenu(blockElement(container));
+    const names = screen
+      .getAllByRole("menuitem")
+      .map(item => item.textContent ?? "");
     for (const name of ["Move in", "Move out"]) {
-      // By its start: a dimmed item's name goes on to say why.
-      expect(
-        screen
-          .getByRole("menuitem", { name: new RegExp(`^${name}`) })
-          .getAttribute("data-disabled")
-      ).not.toBeNull();
+      expect(names.some(text => text.startsWith(name))).toBe(false);
     }
+  });
+
+  describe("moves that can never apply where the block is", () => {
+    // A container that draws its children, so a block inside it is on the
+    // canvas to be right-clicked.
+    function registerStack() {
+      register();
+      if (hasBlock("acme/stack")) return;
+      registerBlocks(
+        [
+          {
+            name: "acme/stack",
+            version: 1,
+            description: "A stack drawing its children.",
+            example: { props: {} },
+            editor: { label: "Stack" },
+            slots: { children: {} },
+            render: ({
+              renderSlot,
+            }: {
+              renderSlot: (name: string) => React.ReactNode;
+            }) => React.createElement("div", null, renderSlot("children")),
+          },
+        ] as never,
+        { source: "block-context-menu-test" }
+      );
+    }
+    const nested = () =>
+      ({
+        formatVersion: 1,
+        kind: "page",
+        nodes: [
+          {
+            id: "box",
+            type: "acme/stack",
+            version: 1,
+            props: {},
+            slots: {
+              children: [
+                { id: "a", type: "acme/leaf", version: 1, props: {} },
+                { id: "z", type: "acme/leaf", version: 1, props: {} },
+              ],
+            },
+          },
+        ],
+      }) as unknown as BlockDocument;
+    const itemNames = () =>
+      screen.getAllByRole("menuitem").map(item => item.textContent ?? "");
+    const offers = (name: string) =>
+      itemNames().some(text => text.startsWith(name));
+
+    it("leaves out Move up at the top of a container, and keeps Select parent", () => {
+      registerStack();
+      const { container } = mount(editorSpy(nested(), "a"));
+      fireEvent.contextMenu(blockElement(container));
+      expect(offers("Move up")).toBe(false);
+      expect(offers("Move down")).toBe(true);
+      expect(offers("Select parent")).toBe(true);
+    });
+
+    it("leaves out Move down at the bottom of a container", () => {
+      registerStack();
+      const { container } = mount(editorSpy(nested(), "z"));
+      const last = container.querySelector(`[${NODE_ID_ATTRIBUTE}="z"]`);
+      if (last === null) throw new Error("expected the last block");
+      fireEvent.contextMenu(last);
+      expect(offers("Move down")).toBe(false);
+      expect(offers("Move up")).toBe(true);
+    });
+
+    it("offers Move out from inside a container, after Move down, in order", () => {
+      registerStack();
+      const { container } = mount(editorSpy(nested(), "a"));
+      fireEvent.contextMenu(blockElement(container));
+      const moves = itemNames()
+        .map(text =>
+          ["Select parent", "Move up", "Move down", "Move in", "Move out"].find(
+            name => text.startsWith(name)
+          )
+        )
+        .filter(name => name !== undefined);
+      // Move up (first here) and Move in (nothing above) can never apply.
+      expect(moves).toEqual(["Select parent", "Move down", "Move out"]);
+    });
+
+    it("leaves out a move a locked block could never make, though the lock refuses the rest", () => {
+      // Unlocking would not make Move up possible on the first block, so it
+      // is left out; Move down stays, dimmed with the lock's reason.
+      register();
+      const locked = pair({ locked: true } as Partial<BlockNode>);
+      const { container } = mount(editorSpy(locked, "a"));
+      fireEvent.contextMenu(blockElement(container));
+      expect(offers("Move up")).toBe(false);
+      const down = screen
+        .getAllByRole("menuitem")
+        .find(item => item.textContent?.startsWith("Move down"));
+      // Offered first, so a menu that dropped it fails here rather than
+      // reading its missing attribute as present.
+      expect(down).toBeDefined();
+      expect(down?.getAttribute("data-disabled")).toBe("");
+    });
+
+    it("leaves out Select parent at the page's top level", () => {
+      register();
+      const { container } = mount(editorSpy(pair(), "a"));
+      fireEvent.contextMenu(blockElement(container));
+      expect(offers("Select parent")).toBe(false);
+      // The control: the actions that apply here are still offered.
+      expect(offers("Duplicate")).toBe(true);
+      expect(offers("Move down")).toBe(true);
+    });
   });
 
   it("judges Move in by the component definitions the verb moves by", () => {
     // An instance above whose component exposes two regions and neither the
     // default: the keystroke, given the definitions, has no slot to name and
-    // does nothing — so the menu, asked with the same definitions, dims it.
+    // does nothing — so the menu, asked with the same definitions, has
+    // nowhere to move it into and leaves Move in out.
     register();
     const definitions: ComponentLookup = new Map([
       [
@@ -501,11 +649,13 @@ describe("the canvas's right-click menu", () => {
     } as BlockDocument;
     const { container } = mount(editorSpy(doc, "a"), definitions);
     fireEvent.contextMenu(blockElement(container));
-    expect(
-      screen
-        .getByRole("menuitem", { name: /^Move in/ })
-        .getAttribute("data-disabled")
-    ).not.toBeNull();
+    expect(screen.queryByRole("menuitem", { name: /^Move in/ })).toBeNull();
+    // Without the definitions it would have a region to go into: the
+    // control that the definitions are what decided it.
+    cleanup();
+    const plain = mount(editorSpy(doc, "a"));
+    fireEvent.contextMenu(blockElement(plain.container));
+    expect(screen.queryByRole("menuitem", { name: /^Move in/ })).not.toBeNull();
   });
 
   it("dims Move in where the placement rule refuses it, and says why", () => {

@@ -446,4 +446,26 @@ describe("a builder popup while it is open", () => {
     );
     expect(placedAt(wrapper()).left).toBe(anchorBox.left - 12 - size.width);
   });
+
+  it("stays inside a window made too short to show its anchor", async () => {
+    // Opened above a control low in the window; then the window is made so
+    // short that the control is below its bottom edge. Placed beside the
+    // control again, the popup would run past that edge, and the room it is
+    // limited to would leave its content no height at all.
+    anchorBox = { left: 400, top: 600, width: 24, height: 24 };
+    size = { width: 320, height: 230 };
+    await opened(BuilderPopoverContent, "bottom");
+    expect(content().getAttribute("data-nx-popup-side")).toBe("top");
+
+    setWindow(WINDOW.width, 480);
+    await act(async () => {
+      window.dispatchEvent(new Event("resize"));
+      await new Promise(done => requestAnimationFrame(() => done(null)));
+    });
+
+    await waitFor(() =>
+      expect(placedAt(wrapper()).top + size.height).toBe(480 - 8)
+    );
+    expect(placedAt(wrapper()).top).toBeGreaterThanOrEqual(TOP_BAR_HEIGHT + 8);
+  });
 });

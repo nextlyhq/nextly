@@ -192,6 +192,8 @@ interface TodayFieldOption {
   id: string;
   label: string;
   value: string;
+  /** Added, optional: an option's second line, on a surface that offers one. */
+  description?: string;
 }
 
 interface TodayFieldOptionsEditorProps {
@@ -200,6 +202,8 @@ interface TodayFieldOptionsEditorProps {
   disabled?: boolean;
   allowImport?: boolean;
   idPrefix?: string;
+  /** Added, optional and off by default: offer option descriptions. */
+  descriptions?: boolean;
 }
 
 interface TodayConditionRange {
@@ -373,7 +377,11 @@ type FieldUiVerdicts = {
   // The functions, hook and constant.
   withOptionIds: Exactly<
     (
-      options: ReadonlyArray<{ label: string; value: string }>,
+      options: ReadonlyArray<{
+        label: string;
+        value: string;
+        description?: string;
+      }>,
       idPrefix?: string
     ) => TodayFieldOption[],
     typeof withOptionIds

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * The builder's ⋯ menu: "Open as form", and the editor's own pin action, run
+ * The builder's ⋯ menu: "Open in the content editor", and the editor's own pin action, run
  * through the document's actions so its words, toast and Undo are the entry
  * page's.
  *
@@ -52,15 +52,17 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("the builder's ⋯ menu", () => {
-  it("offers Open as form and the pin, in that order, and Open as form leaves for the form", async () => {
+  it("offers Open in the content editor and the pin, in that order, and Open in the content editor leaves for the form", async () => {
     offering(PIN);
     const openAsForm = vi.fn();
     render(<EditorMoreMenu onOpenAsForm={openAsForm} />);
     await openMenu();
 
     // Save is the bar's own; the menu holds only what the bar doesn't.
-    expect(rows()).toEqual(["Open as form", "Pin to dashboard"]);
-    await userEvent.click(screen.getByRole("menuitem", { name: "Open as form" }));
+    expect(rows()).toEqual(["Open in the content editor", "Pin to dashboard"]);
+    await userEvent.click(
+      screen.getByRole("menuitem", { name: "Open in the content editor" })
+    );
     expect(openAsForm).toHaveBeenCalledTimes(1);
     expect(run).not.toHaveBeenCalled();
   });
@@ -90,16 +92,16 @@ describe("the builder's ⋯ menu", () => {
     expect(run).not.toHaveBeenCalled();
   });
 
-  it("leaves the pin out where the document offers none, and keeps Open as form", async () => {
+  it("leaves the pin out where the document offers none, and keeps Open in the content editor", async () => {
     offering();
     render(<EditorMoreMenu onOpenAsForm={vi.fn()} />);
     await openMenu();
 
-    expect(rows()).toEqual(["Open as form"]);
+    expect(rows()).toEqual(["Open in the content editor"]);
     expect(screen.queryByRole("separator")).toBeNull();
   });
 
-  it("leaves Open as form out where the editor offers no way out, and keeps the pin", async () => {
+  it("leaves Open in the content editor out where the editor offers no way out, and keeps the pin", async () => {
     offering(PIN);
     render(<EditorMoreMenu onOpenAsForm={undefined} />);
     await openMenu();

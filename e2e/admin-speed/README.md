@@ -2,8 +2,9 @@
 
 How much a production start and the admin's main screens cost, counted on
 SQLite, PostgreSQL and MySQL against the playground's production build, and
-held to the numbers in `pins.json`. The `Admin speed` workflow runs it on every
-pull request that touches the packages, the playground or the templates.
+held to the numbers in `pins.json`. The `Admin speed` workflow runs it on a push
+to `main` and nightly on `dev`, and on a pull request that touches the packages,
+the playground or the templates when it carries the `ci:advisory-checks` label.
 
 ```sh
 pnpm build                                        # the packages, first
@@ -20,7 +21,8 @@ What it counts, for each dialect:
 - for the sign-in screen, signing in, and the dashboard, a collection list and an
   entry's edit page, each in a fresh tab: the admin API **requests**, the
   **rounds** (the longest chain of requests each sent after an earlier one
-  answered), and the **statements** sent while the screen loads.
+  answered), and the **statements** sent while the screen loads;
+- for Media, the same three counts, and its **pictures** (below).
 
 Beside those counts it reports, for each screen and never against a pin, how
 many milliseconds after the load began the startup request was sent
@@ -100,3 +102,82 @@ port is already taken.
 Each PostgreSQL and MySQL run creates and drops a database of its own on the
 server `E2E_DB_SERVER_URL_POSTGRESQL` or `E2E_DB_SERVER_URL_MYSQL` names, or on
 the local test containers by default.
+
+## Media
+
+Media is counted last, once the screens above are, since its images would
+otherwise reach the dashboard's widgets. `media.mjs` uploads its fixture from
+the signed-in browser through the admin's own endpoints, so the server makes
+every copy it makes for any upload: 48 images, drawn in the browser from a
+fixed seed, so every run uploads the same pixels. The 12 uploaded first go
+in a folder; the library's root lists all 48, newest first, so it is more
+than one page and its first screen is the 36 others'. The newest page's worth (24)
+is uploaded more than a second after the rest, and the newest 12 more than a
+second after that, so the first page and the first screen hold the same images
+on every run, whatever order the uploads within a group finished in. The server is then
+restarted, as a deploy restarts it: a production server serves the files
+`public/` held when it started as they are, and those uploaded since through
+Nextly's own route, with other cache headers. A library's pictures are mostly
+older than its server, so they are counted as served after a restart. The
+fixture's files, and only those, are removed from the playground's
+`public/uploads` when the dialect's run ends: each file's name carries the
+run's port (`speed-root-3103-001`), so a timing run sharing the folder keeps
+its own.
+
+Three screens, each loaded in a fresh browser that holds only the session
+and the stored choices, so nothing is cached:
+
+- **mediaGrid** and **mediaList**: Media opened in the grid and in the list,
+  each picked in the toolbar first, as a person picks it;
+- **mediaFolder**: from the grid, a click on the folder, counted from the
+  click.
+
+Each load waits until the first screen (the first 12 items) is fully drawn:
+every item's picture loaded, decoded and at full opacity, with nothing above
+it in the page fading. It also confirms the toolbar shows the view it was meant to
+open in, since the grid and the list download the same pictures and a lost
+click would otherwise measure the other view unnoticed.
+
+The pictures are read from the browser's own network log (`watchPictures`).
+`pictures.firstScreenRequests` and `firstScreenBytes` are what the first
+screen's own pictures cost: those its 12 items show, as the browser chose
+them. `pictures.requests` and `bytes` are everything the load fetched before
+any scrolling, the rest of the page included. A picture the browser answered
+from its own cache is not counted; one the server answered `304` is, with no
+bytes; each redirect on the way to a picture is one more request. The grid and the list then count, on the same tab, the pictures a
+normal reload asks the server for (`reloadRequests`) and those a revisit
+asks for: to the dashboard and back to Media through the rail
+(`revisitRequests`). Picture requests are held exactly, as requests are;
+bytes may move by 2% (`BYTES_SLACK`), as the server's resizing can round
+differently on another processor.
+
+## Media's times
+
+`media-timing.mjs` measures the two times Media is held to, on a production
+build of the playground with local SQLite, 1440×900 at a pixel density of 1,
+300 images, the grid, the median of 5 runs:
+
+- **revisit**: back to Media from the dashboard in the same tab, with its
+  code, data and pictures in the browser (target 150 ms);
+- **first click**: Media clicked from the dashboard in a new tab, with the
+  network at 80 ms of latency and 10 Mbps down, and the pictures in the
+  browser's cache from earlier visits (target 550 ms).
+
+Each time runs from the click's own timestamp to the first frame in which
+the first screen is fully drawn, read in the page as that frame starts, so
+up to one frame (about 16 ms) before it is painted. A click that loads a new page instead of moving within the admin loses the
+time, and fails the run rather than joining it. Its result names the commit the build was made from (marked `-dirty` when
+the working tree differed), so a run on an earlier build never reports the
+commit checked out now. The times are recorded on
+the pull request that changes them, never judged: they move from machine to
+machine, and what holds every pull request is the counts above.
+
+```sh
+pnpm build                                          # the packages, first
+pnpm --filter @nextlyhq/e2e test:media-timing       # build into .next-media-timing, then time
+node e2e/admin-speed/media-timing.mjs --runs 5 --json out.json   # again, on the same build
+rm -rf apps/playground/.next-media-timing           # when done: the build is large
+```
+
+It serves on port 3105, or `MEDIA_TIMING_PORT`, and removes its database and
+uploads when it ends.

@@ -52,6 +52,7 @@ import {
 
 import { CONVERSION_WORDS } from "../editor-words";
 import type { Rect } from "../geometry";
+import type { ReuseFamily } from "../glossary/words";
 import { placedComponentId } from "../inspector/instance-inspector";
 import {
   lockedBlockWording,
@@ -86,6 +87,7 @@ import {
 } from "./keyboard-move";
 import {
   isRefusal,
+  selectionAtEdge,
   selectionDeletion,
   selectionDuplication,
   selectionMove,
@@ -172,6 +174,13 @@ export interface ToolbarAction {
    */
   readonly reason?: string;
   /**
+   * Refused only because the block is at an edge of where it sits: the first
+   * or last block here, nothing above to move into, nothing around to move or
+   * step out to. Such a verb can never apply in this place, so a menu leaves
+   * it out, while the toolbar's fixed row keeps it, dimmed with its reason.
+   */
+  readonly atEdge?: true;
+  /**
    * Offered from a menu rather than as a button of its own: the block
    * toolbar keeps these behind its "More" button, and the context menu groups
    * them, so the bar stays one short row however many verbs the host adds.
@@ -183,6 +192,12 @@ export interface ToolbarAction {
    * reason is.
    */
   readonly note?: string;
+  /**
+   * What the verb makes, for a verb that makes a reusable thing: a saved
+   * section is a copy, a component stays linked. The menus draw its mark
+   * beside the verb, dimmed or not.
+   */
+  readonly family?: ReuseFamily;
 }
 
 /**
@@ -329,6 +344,7 @@ function componentActions(
     label: CONVERSION_WORDS.turnIntoComponent,
     enabled: true,
     inMenu: true,
+    family: "linked",
   };
   if (!offer.mayCreate) {
     return [{ ...turn, enabled: false, reason: MAKE_COMPONENT_GRANT_REFUSAL }];
@@ -560,6 +576,13 @@ function singleMove<Id extends string>(
   position: MovePosition = POSITION_WITHOUT_DEFINITIONS,
   judge?: MoveJudge
 ): Omit<ToolbarAction, "id"> & { readonly id: Id } {
+  const to = position(document, selectedId, direction);
+  // A move with nowhere to go can never apply here, locked or not, since
+  // unlocking would not give it anywhere to go: marked `atEdge` either way,
+  // so a menu leaves it out.
+  const edge = to === null ? ({ atEdge: true } as const) : {};
+  // The lock's reason still wins the words: every surface that refuses a
+  // locked block says the lock, which is the one cause the author can act on.
   const moveLock = lockBlockingMove(document, selectedId);
   if (moveLock !== undefined) {
     return {
@@ -567,33 +590,32 @@ function singleMove<Id extends string>(
       label,
       enabled: false,
       reason: lockedBy(moveLock, selectedId, "move"),
+      ...edge,
     };
   }
-  const to = position(document, selectedId, direction);
+  if (to === null) {
+    return {
+      id,
+      label,
+      enabled: false,
+      reason: EDGE_REASONS[direction],
+      atEdge: true,
+    };
+  }
   // The placement rule's refusal, said where the author would press.
   const refused =
-    to === null || judge === undefined
-      ? null
-      : judge(document, selectedId, to.to);
+    judge === undefined ? null : judge(document, selectedId, to.to);
   if (refused !== null) {
     return { id, label, enabled: false, reason: refusalAnnouncement(refused) };
   }
-  return heldByLock(
-    to === null
-      ? { id, label, enabled: false, reason: EDGE_REASONS[direction] }
-      : { id, label, enabled: true },
-    ask,
-    to === null
-      ? undefined
-      : [
-          {
-            kind: "move",
-            id: selectedId,
-            to: to.to,
-            dropSlotIfEmpty: to.dropSlotIfEmpty,
-          },
-        ]
-  );
+  return heldByLock({ id, label, enabled: true }, ask, [
+    {
+      kind: "move",
+      id: selectedId,
+      to: to.to,
+      dropSlotIfEmpty: to.dropSlotIfEmpty,
+    },
+  ]);
 }
 
 /**
@@ -632,9 +654,21 @@ function moveAction(
 ): ToolbarAction {
   const plan = selectionMove(document, ids, direction);
   if (plan === null)
-    return { id, label, enabled: false, reason: EDGE_REASONS[direction] };
-  if (isRefusal(plan))
-    return { id, label, enabled: false, reason: plan.reason };
+    return {
+      id,
+      label,
+      enabled: false,
+      reason: EDGE_REASONS[direction],
+      atEdge: true,
+    };
+  if (isRefusal(plan)) {
+    // A lock refuses before the edge is asked: a locked set at its edge
+    // still says the lock, and is marked so a menu leaves the move out.
+    const edge = selectionAtEdge(document, ids, direction)
+      ? ({ atEdge: true } as const)
+      : {};
+    return { id, label, enabled: false, reason: plan.reason, ...edge };
+  }
   return heldByLock({ id, label, enabled: true }, ask, plan.ops);
 }
 
@@ -696,17 +730,19 @@ function saveAction(
   // is true of the next selection too. Asked first so an author who cannot
   // save is told that, rather than told why these particular blocks are
   // unsuitable for a thing they could not have saved either way.
+  const family = "copy";
   if (!mayCreate)
     return {
       id: "save-as-pattern",
       label,
+      family,
       enabled: false,
       reason: SAVE_PATTERN_GRANT_REFUSAL,
     };
   const reason = patternRefusal(document, ids, nesting, planned);
   if (reason === undefined)
-    return { id: "save-as-pattern", label, enabled: true };
-  return { id: "save-as-pattern", label, enabled: false, reason };
+    return { id: "save-as-pattern", label, family, enabled: true };
+  return { id: "save-as-pattern", label, family, enabled: false, reason };
 }
 
 /**
@@ -985,7 +1021,9 @@ export function toolbarActions(
       // a top-level block with no container to step out to: the outdent's
       // reason, since it is the same fact.
       enabled: path.length > 1,
-      ...(path.length > 1 ? {} : { reason: EDGE_REASONS.outdent }),
+      ...(path.length > 1
+        ? {}
+        : { reason: EDGE_REASONS.outdent, atEdge: true as const }),
     },
     singleMove(
       document,

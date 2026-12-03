@@ -88,6 +88,14 @@ export function siteForms(parts: {
         return undefined;
       },
       componentDocument: id => definingDocumentValue({ kind: "component", id }),
+      // The tags a change to the form expires, as its provider names them;
+      // none for a provider that names none or is not installed. The route
+      // keeps the form's description under them, so the form's write
+      // refreshes the pages drawing it.
+      cacheTags(form) {
+        const provider = parts.providers.get(form.provider);
+        return provider?.cacheTags?.(form.ref) ?? [];
+      },
       async describe(form, locale) {
         const provider = parts.providers.get(form.provider);
         if (provider === undefined) return { unavailable: "missing" };

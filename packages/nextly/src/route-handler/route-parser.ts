@@ -3343,11 +3343,39 @@ function parseWebhookRoutes(
 // ============================================================================
 
 /**
+ * Parse the AI routes.
+ *
+ *   GET /api/ai/status → getAIStatus
+ *
+ * The handler owns its own auth: any signed-in caller, judged on their own
+ * grants.
+ */
+function parseAIRoutes(
+  id: string | undefined,
+  extra: readonly unknown[],
+  httpMethod: string,
+  routeParams: Record<string, string>
+): ParsedRoute | null {
+  // Only the documented path: a trailing segment is a different path.
+  if (extra.some(segment => segment !== undefined)) return null;
+  if (httpMethod !== "GET" || id !== "status") return null;
+  return {
+    service: "ai",
+    operation: "single",
+    method: "getAIStatus",
+    routeParams,
+  };
+}
+
+/**
  * Parse the notices routes: the signed-in person's own notices.
  *
  *   GET  /api/notices        → getNotices
  *   GET  /api/notices/count  → getNoticeCount
  *   POST /api/notices/read   → markNoticesRead
+ *   POST /api/notices/unread → markNoticesUnread
+ *   POST /api/notices/done   → markNoticesDone
+ *   POST /api/notices/undone → markNoticesUndone
  *
  * The handler owns its own auth: the person is always the signed-in user, so
  * no route carries a user.
@@ -3358,13 +3386,16 @@ function parseNoticeRoutes(
   httpMethod: string,
   routeParams: Record<string, string>
 ): ParsedRoute | null {
-  // Only the three documented paths: a trailing segment is a different path,
+  // Only the documented paths: a trailing segment is a different path,
   // and `POST /api/notices/read/anything` must not mark anything read.
   if (extra.some(segment => segment !== undefined)) return null;
   const routes: Record<string, { operation: OperationType; method: string }> = {
     "GET ": { operation: "list", method: "getNotices" },
     "GET count": { operation: "count", method: "getNoticeCount" },
     "POST read": { operation: "update", method: "markNoticesRead" },
+    "POST unread": { operation: "update", method: "markNoticesUnread" },
+    "POST done": { operation: "update", method: "markNoticesDone" },
+    "POST undone": { operation: "update", method: "markNoticesUndone" },
   };
   const route = routes[`${httpMethod} ${id ?? ""}`];
   return route === undefined
@@ -3986,6 +4017,17 @@ export function parseRestRoute(
   // Handle the background job trigger
   if (resource === "jobs") {
     const result = parseJobRoutes(id, subresource, httpMethod, routeParams);
+    if (result) return result;
+  }
+
+  // Handle the AI routes
+  if (resource === "ai") {
+    const result = parseAIRoutes(
+      id,
+      [subresource, subId, ...additionalParams],
+      httpMethod,
+      routeParams
+    );
     if (result) return result;
   }
 

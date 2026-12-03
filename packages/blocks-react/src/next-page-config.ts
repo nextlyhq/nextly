@@ -140,6 +140,41 @@ export type PageSurroundings = (args: {
   | Promise<{ readonly before?: ReactNode; readonly after?: ReactNode }>;
 
 /**
+ * What a preview link minted to show the drafts of what its page embeds (its
+ * header and footer, and the components it places) grants the page's read:
+ * per embedded document, whether its latest saved draft may be drawn. The
+ * answer is the person who shared the link's, asked on every render.
+ *
+ * `previewDraftGate()` from `nextly/runtime` carries it on such a link, so a
+ * site using that gate opts in with nothing more.
+ *
+ * @experimental
+ */
+export interface EmbeddedDraftsGrant {
+  /** Whether the draft of `id` in `collection` may be drawn. */
+  allows: (collection: string, id: string) => Promise<boolean>;
+}
+
+/** The content route's own draft gate, as a function. */
+type DraftGate = Extract<
+  NonNullable<ContentRouteConfig<ReactElement>["draft"]>,
+  (...args: never[]) => unknown
+>;
+
+/** What the content route's draft gate may answer. */
+type DraftGrant = Awaited<ReturnType<DraftGate>>;
+
+/**
+ * What a blocks page's draft gate may answer: the content route's answer,
+ * where a grant naming an entry may also carry an {@link EmbeddedDraftsGrant}.
+ *
+ * @experimental The embedded-drafts grant.
+ */
+export type BlocksDraftGrant =
+  | DraftGrant
+  | (Extract<DraftGrant, object> & { embeddedDrafts?: EmbeddedDraftsGrant });
+
+/**
  * Config for {@link createBlocksPage}.
  *
  * Everything {@link ContentRouteConfig} accepts, minus `render` — supplying
@@ -147,6 +182,22 @@ export type PageSurroundings = (args: {
  */
 export interface BlocksPageConfig
   extends Omit<ContentRouteConfig<ReactElement>, "render"> {
+  /**
+   * The content route's draft gate (`ContentRouteConfig.draft`), whose grant
+   * for an entry may also carry an {@link EmbeddedDraftsGrant}. With one, a
+   * preview of that entry draws the drafts of what the page embeds where the
+   * grant allows each; without one, it draws them published, as any other
+   * request does. Asked again by the page's read on a draft-mode request
+   * only, so a public page stays static.
+   *
+   * A literal `true` serves every draft at every path, embedded ones
+   * included, as before.
+   */
+  draft?:
+    | boolean
+    | ((
+        context: Parameters<DraftGate>[0]
+      ) => BlocksDraftGrant | Promise<BlocksDraftGrant>);
   /**
    * The field holding the block document, e.g. `"content"`.
    *
@@ -604,6 +655,14 @@ export interface ContentAddressHolder {
    * rather than its own address. Absent means its own address.
    */
   readonly kind?: "address" | "space";
+  /**
+   * Set where the holder is the site's homepage and the path is its own
+   * address: the route answers it with a permanent redirect to the home
+   * root of the request's language.
+   *
+   * @experimental Settles with the homepage.
+   */
+  readonly home?: boolean;
 }
 
 /**
@@ -724,6 +783,28 @@ export interface ContentPageConfig {
     locale: string | undefined
   ) => Promise<string | null>;
   /**
+   * The paths many documents of `collection` are served at in `locale`, in
+   * one read, as `entryPath` answers each: what a menu's links to one
+   * collection are resolved by. Absent, a batch of links asks `entryPath`
+   * for each, one read apiece.
+   *
+   * A batch that names the `entryPath` it answers as (`batchOf`, as
+   * `pageBuilderContent()`'s does) is used only beside that one. A site
+   * that spreads such a config and passes its own `entryPath` gets each
+   * link asked of its own, as where no batch is given, so a menu's links go
+   * where the site's other links go. A batch that names none is the site's
+   * own, and answers as its `entryPath` does.
+   *
+   * @experimental
+   */
+  readonly entryPaths?: ((
+    collection: string,
+    ids: readonly string[],
+    locale: string | undefined
+  ) => Promise<ReadonlyMap<string, string | null>>) & {
+    readonly batchOf?: ContentPageConfig["entryPath"];
+  };
+  /**
    * How the route answers a path it has nothing for, in place of Next.js's
    * `notFound()`, for a page and an entry alike: a site passes its own to do
    * something for each miss, such as logging the address. The page and
@@ -734,4 +815,35 @@ export interface ContentPageConfig {
    * @experimental Its name and shape may change before 1.0.
    */
   readonly notFound?: () => never | Promise<never>;
+  /**
+   * What the site's home root (`/`, and `/<locale>` under a `[locale]`
+   * segment) shows while no page is the home page, or while the home page is
+   * unpublished: a welcome page, say, rather than "Page not found".
+   *
+   * The home page itself needs no option: it is whichever page holds the
+   * site's root in the address store (the page builder's "Set as home
+   * page"), drawn as the pages route draws a page, at the root.
+   *
+   * ```tsx
+   * createPublicContentPage({
+   *   ...pageBuilderContent(),
+   *   pages,
+   *   home: { fallback: () => <Welcome />, metadata: { title: "Welcome" } },
+   * });
+   * ```
+   *
+   * Asked only of a route at the site's root (no `pages.mountPath`).
+   *
+   * @experimental Settles with the home page.
+   */
+  readonly home?: {
+    /** What the home root draws while there is no home page to draw. */
+    readonly fallback?: () => ReactElement | Promise<ReactElement>;
+    /**
+     * Its head, where the fallback is drawn: the head itself, or a function
+     * answering it, such as a Single route's `generateMetadata` where the
+     * fallback is that Single's page.
+     */
+    readonly metadata?: Metadata | (() => Metadata | Promise<Metadata>);
+  };
 }

@@ -17,7 +17,7 @@
  *
  * @module blocks/form-draw
  */
-import type { ReactElement, ReactNode } from "react";
+import type { CSSProperties, ReactElement, ReactNode } from "react";
 
 import type { FormFieldDrawing } from "../context";
 
@@ -28,9 +28,12 @@ const FORM_OUTCOMES = ["sent", "invalid", "closed", "error"] as const;
 type FormOutcome = (typeof FORM_OUTCOMES)[number];
 
 /**
- * What a file field says, and what the receiver answers a post to a form
- * with one: a plain form post through the page builder carries no file, so
- * a file is never dropped without a word. One sentence for both.
+ * What a file field used to say, when a plain form post through the page
+ * builder carried no file.
+ *
+ * @deprecated A file field is now sent with a plain form post, and nothing
+ *   draws or answers these words. Kept so code importing it still builds;
+ *   removed in a later release.
  */
 export const FORM_FILE_NEEDS_SCRIPT =
   "This form needs JavaScript to send a file.";
@@ -66,6 +69,160 @@ export const FORM_RESULT_CSS: string = [
 
 /** The key the result rules are hoisted under, once per page. */
 export const FORM_RESULT_STYLE_KEY = "nx-form-results";
+
+/**
+ * The field types a form always draws alone, taking a whole row whatever
+ * width they set. No control the block draws is one of them; they are named
+ * because the one width rule every surface follows names them, and the
+ * block's test runs that rule's shared cases.
+ */
+export const FORM_WHOLE_ROW_TYPES: ReadonlySet<string> = new Set([
+  "group",
+  "repeater",
+  "array",
+  "blocks",
+  "component",
+  "richText",
+]);
+
+/** What the width rule reads of a field: its type and width. */
+type Placed = Readonly<{ type: string; width?: unknown }>;
+
+/**
+ * A field's share of its row, 0-100: its width ("50%"), or 100 where it has
+ * none, it cannot be read, or the field always takes a whole row.
+ */
+function formRowShare(field: Placed): number {
+  if (FORM_WHOLE_ROW_TYPES.has(field.type)) return 100;
+  const match =
+    typeof field.width === "string"
+      ? /^(\d+(?:\.\d+)?)%$/.exec(field.width.trim())
+      : null;
+  const share = match ? Number(match[1]) : 100;
+  return share > 0 && share <= 100 ? share : 100;
+}
+
+/**
+ * The items in rows, each placed as `placedOf` reads it, by the width rule
+ * every surface that draws a form follows: fields flow in order and share a
+ * row while their shares fit in it; one that would not fit starts the next;
+ * a full-width field and a whole-row type take a row of their own.
+ *
+ * An item `placedOf` reads as `null` takes no room (a hidden input): it
+ * stays in the row being filled, in its place, or stands alone.
+ */
+export function formRows<T>(
+  items: readonly T[],
+  placedOf: (item: T) => Placed | null
+): T[][] {
+  const rows: T[][] = [];
+  let row: T[] = [];
+  let used = 0;
+  const close = () => {
+    if (row.length > 0) rows.push(row);
+    row = [];
+    used = 0;
+  };
+  for (const item of items) {
+    const placed = placedOf(item);
+    if (placed === null) {
+      if (row.length > 0) row.push(item);
+      else rows.push([item]);
+      continue;
+    }
+    const share = formRowShare(placed);
+    if (share >= 100 || used + share > 100) close();
+    if (share >= 100) {
+      rows.push([item]);
+      continue;
+    }
+    row.push(item);
+    used += share;
+  }
+  close();
+  return rows;
+}
+
+/**
+ * A row's columns, each as wide as its field's share; a row that does not
+ * fill the width keeps the rest empty, so a lone 50% field is half wide.
+ */
+function formRowColumns(shares: readonly number[]): string {
+  const used = shares.reduce((sum, share) => sum + share, 0);
+  const tracks = used < 100 ? [...shares, 100 - used] : shares;
+  return tracks.map(share => `${share}fr`).join(" ");
+}
+
+/**
+ * How a row of fields sits: side by side, each column its field's share,
+ * once the form is 640 px wide or more (`nx-form` is the form itself), and
+ * one under another below that. The row takes the form's own gap between
+ * its fields, so a form's Style settings space a row as they space the
+ * form. Drawn only by a form that has a row, so a form whose fields are all
+ * full width is drawn exactly as before.
+ */
+export const FORM_ROW_CSS: string = [
+  // A container's own width cannot come from its content, so a form sized by
+  // its content (a flex item in a row, say) keeps a floor rather than
+  // collapsing: the room it has, up to 20rem, where its fields stack.
+  "form[data-nx-form-widths]{container:nx-form/inline-size;min-inline-size:min(100%,20rem)}",
+  "[data-nx-form-row]{display:grid;gap:inherit;align-items:start}",
+  "[data-nx-form-row]>*{min-width:0}",
+  "@container nx-form (min-width:640px){[data-nx-form-row]{grid-template-columns:var(--nx-form-row)}}",
+].join("");
+
+/** The key the row rules are hoisted under, once per page. */
+export const FORM_ROW_STYLE_KEY = "nx-form-rows";
+
+/**
+ * The form's fields, drawn in rows by their widths. A full-width field is
+ * drawn alone, as a form drew it before widths; a row of several, or one
+ * field at part of the width, is one element holding them. A hidden input
+ * takes no room: it never splits a row, and is drawn as one of the form's
+ * own children, right after the row it came in. A provider's script may
+ * draw something visible beside its hidden input (a bot check's widget, put
+ * just after it), which would otherwise land in a row's narrow column.
+ * `rows` says whether any row element is drawn, so the form draws the row
+ * rules only then.
+ */
+export function drawFieldRows(
+  fields: readonly FormFieldDrawing[],
+  { stem, partClass }: { stem: string; partClass: (part: string) => string }
+): { drawn: ReactElement[]; rows: boolean } {
+  const items = fields.map((field, index) => ({ field, index }));
+  const takesRoom = (each: (typeof items)[number]) =>
+    each.field.kind !== "hidden";
+  let rows = false;
+  const drawn = formRows(items, each =>
+    takesRoom(each) ? { type: each.field.kind, width: each.field.width } : null
+  ).flatMap(row => {
+    const draw = (each: (typeof items)[number]) =>
+      drawField(each.field, { id: `${stem}-field-${each.index}`, partClass });
+    const placed = row.filter(takesRoom);
+    const shares = placed.map(each =>
+      formRowShare({ type: each.field.kind, width: each.field.width })
+    );
+    // A full-width field alone is drawn as before; a field at part of the
+    // width, even alone, takes its share of a row, as every surface draws it.
+    if (placed.length === 0) return row.map(draw);
+    if (placed.length === 1 && shares[0] >= 100) return row.map(draw);
+    rows = true;
+    const columns = formRowColumns(shares);
+    return [
+      <div
+        key={`${stem}-row-${placed[0].index}`}
+        data-nx-form-row=""
+        style={{ "--nx-form-row": columns } as CSSProperties}
+      >
+        {placed.map(draw)}
+      </div>,
+      // Out of the row, so whatever a script draws after one is the form's
+      // own child, across the form, not a grid item in a column.
+      ...row.filter(each => !takesRoom(each)).map(draw),
+    ];
+  });
+  return { drawn, rows };
+}
 
 /** The id of the message for `outcome`, which the receiver's fragment names. */
 function formResultId(anchor: string, outcome: FormOutcome): string {
@@ -113,11 +270,10 @@ function labelWords(
   );
 }
 
-/** The ids a control is described by: its help, a file's note and its error slot. */
+/** The ids a control is described by: its help and its error slot. */
 function describedBy(field: FormFieldDrawing, id: string): string {
   return [
     ...(field.help === undefined || field.help === "" ? [] : [`${id}-help`]),
-    ...(field.kind === "file" ? [`${id}-file`] : []),
     `${id}-error`,
   ].join(" ");
 }
@@ -134,11 +290,6 @@ function fieldEnd(
           {field.help}
         </p>
       )}
-      {field.kind === "file" ? (
-        <p id={`${id}-file`} className={partClass("help")}>
-          {FORM_FILE_NEEDS_SCRIPT}
-        </p>
-      ) : null}
       {/*
         Empty and hidden: a provider's own script, sending without a reload,
         writes the reason it refused this field here and shows it. Named by the
@@ -168,6 +319,37 @@ function constraints(field: FormFieldDrawing): Record<string, unknown> {
   };
 }
 
+/** The option values a field starts on: its default, as a list. */
+function defaultsOf(field: FormFieldDrawing): readonly string[] {
+  const value = field.defaultValue;
+  if (typeof value === "string") return value === "" ? [] : [value];
+  return Array.isArray(value) ? value : [];
+}
+
+/**
+ * The text a text-like control starts with, where its author set one. A file
+ * control starts empty whatever is set: a browser chooses no file for anyone.
+ */
+function textDefault(field: FormFieldDrawing): Record<string, unknown> {
+  return typeof field.defaultValue === "string" &&
+    field.defaultValue !== "" &&
+    field.kind !== "file"
+    ? { defaultValue: field.defaultValue }
+    : {};
+}
+
+/**
+ * A choice's description and the id it is drawn under, or `undefined` for a
+ * choice with none, which is drawn exactly as one always was.
+ */
+function describedChoice(
+  option: NonNullable<FormFieldDrawing["options"]>[number],
+  stem: string
+): { readonly id: string; readonly words: string } | undefined {
+  const words = option.description?.trim() ?? "";
+  return words === "" ? undefined : { id: `${stem}-description`, words };
+}
+
 /** A Choice, or a provider's group of checkboxes: a fieldset of options. */
 function drawChoices(
   field: FormFieldDrawing,
@@ -183,21 +365,50 @@ function drawChoices(
       {...providerData(field)}
     >
       <legend>{labelWords(field, partClass)}</legend>
-      {(field.options ?? []).map((option, index) => (
-        <label key={`${id}-${index}`} className={partClass("choice")}>
-          <input
-            type={type}
-            name={field.name}
-            value={option.value}
-            className={partClass("tick")}
-            // One required radio makes the group required, which the browser
-            // checks. A group of checkboxes cannot say "at least one" without
-            // script, so its provider checks that on the server.
-            required={type === "radio" && field.required === true}
-          />
-          {option.label}
-        </label>
-      ))}
+      {(field.options ?? []).map((option, index) => {
+        const description = describedChoice(option, `${id}-${index}`);
+        return (
+          <label key={`${id}-${index}`} className={partClass("choice")}>
+            <input
+              type={type}
+              name={field.name}
+              value={option.value}
+              className={partClass("tick")}
+              {...(description === undefined
+                ? {}
+                : { "aria-describedby": description.id })}
+              // Ticked where the form's author made it the default.
+              {...(defaultsOf(field).includes(option.value)
+                ? { defaultChecked: true }
+                : {})}
+              // One required radio makes the group required, which the browser
+              // checks. A group of checkboxes cannot say "at least one" without
+              // script, so its provider checks that on the server.
+              required={type === "radio" && field.required === true}
+            />
+            {description === undefined ? (
+              option.label
+            ) : (
+              <span className={partClass("choice-label")}>
+                {option.label}
+                {/*
+                Inside the label, so pressing it picks the choice too; hidden
+                from the label's words and named by the control's
+                `aria-describedby`, so a screen reader says it once, as the
+                choice's description.
+              */}
+                <span
+                  id={description.id}
+                  className={partClass("choice-description")}
+                  aria-hidden="true"
+                >
+                  {description.words}
+                </span>
+              </span>
+            )}
+          </label>
+        );
+      })}
       {fieldEnd(field, args)}
     </fieldset>
   );
@@ -218,6 +429,7 @@ function drawCheckbox(
           name={field.name}
           value="yes"
           className={partClass("tick")}
+          {...(field.defaultValue === true ? { defaultChecked: true } : {})}
           required={field.required === true}
           aria-describedby={describedBy(field, id)}
           {...providerData(field)}
@@ -226,6 +438,57 @@ function drawCheckbox(
       </label>
       {fieldEnd(field, args)}
     </div>
+  );
+}
+
+/**
+ * What a file control states: the types it takes, and whether it picks
+ * several. A plain form post sends the files themselves (`multipart`).
+ */
+function fileLimits(field: FormFieldDrawing): Record<string, unknown> {
+  return {
+    ...(field.accept === undefined ? {} : { accept: field.accept }),
+    ...(field.maxFiles !== undefined && field.maxFiles > 1
+      ? { multiple: true }
+      : {}),
+  };
+}
+
+/** The attributes every labelled control shares. */
+type SharedControl = Record<string, unknown> & { readonly id: string };
+
+/**
+ * A Dropdown: on its default where it has one; otherwise on its empty first
+ * choice, or, with none (`startEmpty: false`), on its first option, as a
+ * browser starts it. The empty choice is worded by the field's placeholder,
+ * "Choose…" without one.
+ */
+function drawSelect(
+  field: FormFieldDrawing,
+  shared: SharedControl
+): ReactElement {
+  const chosen = defaultsOf(field)[0];
+  const empty = field.startEmpty !== false;
+  const words =
+    field.placeholder === undefined || field.placeholder === ""
+      ? "Choose…"
+      : field.placeholder;
+  const start =
+    chosen !== undefined
+      ? { defaultValue: chosen }
+      : empty
+        ? { defaultValue: "" }
+        : {};
+  return (
+    <select {...shared} {...start}>
+      {/* Empty, so a required Dropdown left on it is refused by the browser. */}
+      {empty ? <option value="">{words}</option> : null}
+      {(field.options ?? []).map((option, index) => (
+        <option key={`${shared.id}-${index}`} value={option.value}>
+          {option.label}
+        </option>
+      ))}
+    </select>
   );
 }
 
@@ -240,42 +503,33 @@ function control(field: FormFieldDrawing, args: FieldDrawArgs): ReactElement {
     "aria-describedby": describedBy(field, id),
     ...providerData(field),
   };
-  if (field.kind === "select") {
-    return (
-      <select {...shared} defaultValue="">
-        {/* Empty, so a required Dropdown left on it is refused by the browser. */}
-        <option value="">Choose…</option>
-        {(field.options ?? []).map((option, index) => (
-          <option key={`${id}-${index}`} value={option.value}>
-            {option.label}
-          </option>
-        ))}
-      </select>
-    );
-  }
+  if (field.kind === "select") return drawSelect(field, shared);
   if (field.kind === "textarea") {
-    return <textarea {...shared} {...constraints(field)} rows={4} />;
+    return (
+      <textarea
+        {...shared}
+        {...constraints(field)}
+        {...textDefault(field)}
+        rows={4}
+      />
+    );
   }
   return (
     <input
       {...shared}
       type={field.kind}
       {...constraints(field)}
+      {...textDefault(field)}
       // Any number, a fraction too, as the receiver takes it: without this
       // the browser allows whole numbers only.
       {...(field.kind === "number" ? { step: "any" } : {})}
-      {...(field.kind === "file" && field.accept !== undefined
-        ? { accept: field.accept }
-        : {})}
+      {...(field.kind === "file" ? fileLimits(field) : {})}
     />
   );
 }
 
 /** One field, drawn for its kind. */
-export function drawField(
-  field: FormFieldDrawing,
-  args: FieldDrawArgs
-): ReactElement {
+function drawField(field: FormFieldDrawing, args: FieldDrawArgs): ReactElement {
   const { id, partClass } = args;
   if (field.kind === "hidden") {
     return (

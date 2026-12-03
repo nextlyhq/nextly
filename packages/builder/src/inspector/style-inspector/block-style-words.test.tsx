@@ -94,9 +94,9 @@ function borderLabels(): (string | null)[] {
 }
 
 describe("a Divider's line", () => {
-  it("is Line colour, Thickness and Line style, and no box's sides", () => {
+  it("is Line color, Thickness and Line style, and no box's sides", () => {
     mount("core/divider");
-    expect(borderLabels()).toEqual(["Line colour", "Thickness", "Line style"]);
+    expect(borderLabels()).toEqual(["Line color", "Thickness", "Line style"]);
   });
 
   it("says the line is the divider's top border", () => {
@@ -116,7 +116,7 @@ describe("a Divider's line", () => {
     });
     expect(borderLabels()).toHaveLength(4);
     expect(borderLabels().slice(0, 3)).toEqual([
-      "Line colour",
+      "Line color",
       "Thickness",
       "Line style",
     ]);
@@ -126,6 +126,8 @@ describe("a Divider's line", () => {
 describe("another block's border", () => {
   it("keeps the catalog's words for every side", () => {
     mount("acme/panel");
+    // Its width's sides, listed once "Same on all sides" is turned off.
+    fireEvent.click(screen.getByRole("button", { name: "Same on all sides" }));
     expect(borderLabels()).not.toContain("Thickness");
     // Named by side; with no writing direction given, logically.
     expect(borderLabels()).toContain("Block start");

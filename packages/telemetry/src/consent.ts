@@ -3,7 +3,7 @@ import { writeFileSync } from "fs";
 
 import Conf from "conf";
 
-import { CONF_PROJECT_NAME } from "./constants.js";
+import { nextlySettingsFolder } from "./settings-folder.js";
 
 export interface ConsentState {
   anonymousId: string; // 64 hex chars
@@ -26,9 +26,9 @@ export interface ConsentStore {
 
 interface CreateConsentStoreOptions {
   /**
-   * Override the config file directory. Production code omits this and lets
-   * `conf` pick the OS-appropriate user config dir via env-paths. Tests pass
-   * a tmp dir so they stay hermetic.
+   * Override the config file directory. Production code omits this and the
+   * file goes in the person's Nextly settings folder (`nextlySettingsFolder()`).
+   * Tests pass a tmp dir so they stay hermetic.
    */
   cwd?: string;
 }
@@ -57,8 +57,8 @@ export function createConsentStore(
   opts: CreateConsentStoreOptions = {}
 ): ConsentStore {
   const conf = new Conf<Schema>({
-    projectName: CONF_PROJECT_NAME,
-    ...(opts.cwd ? { cwd: opts.cwd } : {}),
+    // The person's Nextly settings folder, which other settings share.
+    cwd: opts.cwd || nextlySettingsFolder(),
     // Reset on malformed JSON instead of crashing. Matches Next.js / Astro behavior.
     clearInvalidConfig: true,
     defaults: { telemetry: freshState() },

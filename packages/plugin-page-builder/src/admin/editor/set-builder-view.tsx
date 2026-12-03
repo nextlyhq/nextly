@@ -146,7 +146,7 @@ function useSetPublishQuestion(set: SetMode): JSX.Element {
         <AlertDialogHeader className="text-left sm:text-left">
           <AlertDialogTitle>{words}</AlertDialogTitle>
           <AlertDialogDescription>
-            Every page that uses this header & footer set shows its header and
+            Every page that uses this header & footer shows its header and
             footer as published here, as soon as you publish.
           </AlertDialogDescription>
         </AlertDialogHeader>

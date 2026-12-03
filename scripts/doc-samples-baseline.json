@@ -25,7 +25,7 @@
       "compiled": 1
     },
     "docs/configuration/collections.mdx": {
-      "samples": 10,
+      "samples": 11,
       "compiled": 3
     },
     "docs/configuration/environment.mdx": {
@@ -116,6 +116,10 @@
       "samples": 7,
       "compiled": 6
     },
+    "docs/guides/build-your-front-end-in-code.mdx": {
+      "samples": 13,
+      "compiled": 13
+    },
     "docs/guides/deployment.mdx": {
       "samples": 3,
       "compiled": 3
@@ -157,8 +161,8 @@
       "compiled": 5
     },
     "docs/localization/index.mdx": {
-      "samples": 8,
-      "compiled": 5
+      "samples": 9,
+      "compiled": 6
     },
     "docs/notices/index.mdx": {
       "samples": 1,
@@ -224,6 +228,10 @@
       "samples": 34,
       "compiled": 20
     },
+    "docs/plugins/ai-tasks.mdx": {
+      "samples": 1,
+      "compiled": 1
+    },
     "docs/plugins/api-reference.mdx": {
       "samples": 37,
       "compiled": 7
@@ -243,6 +251,10 @@
     "docs/plugins/commerce/index.mdx": {
       "samples": 2,
       "compiled": 2
+    },
+    "docs/plugins/declaration.mdx": {
+      "samples": 1,
+      "compiled": 1
     },
     "docs/plugins/distribution.mdx": {
       "samples": 1,
@@ -269,8 +281,8 @@
       "compiled": 1
     },
     "docs/plugins/proxy.mdx": {
-      "samples": 2,
-      "compiled": 2
+      "samples": 5,
+      "compiled": 3
     },
     "docs/plugins/public-addresses.mdx": {
       "samples": 4,
@@ -293,8 +305,8 @@
       "compiled": 3
     },
     "docs/plugins/seo.mdx": {
-      "samples": 28,
-      "compiled": 20
+      "samples": 36,
+      "compiled": 24
     },
     "docs/plugins/services.mdx": {
       "samples": 20,
@@ -361,6 +373,10 @@
       "compiled": 2
     },
     "packages/eslint-plugin/README.md": {
+      "samples": 1,
+      "compiled": 1
+    },
+    "packages/mcp/README.md": {
       "samples": 1,
       "compiled": 1
     },
@@ -543,6 +559,9 @@
       "uninstalled #0 error TS2307: Cannot find module '@nextlyhq/plugin-commerce' or its corresponding type declarations.": 1,
       "uninstalled #1 error TS2307: Cannot find module '@nextlyhq/plugin-commerce' or its corresponding type declarations.": 1
     },
+    "packages/mcp/README.md": {
+      "uninstalled #0 error TS2307: Cannot find module '@nextlyhq/mcp' or its corresponding type declarations.": 1
+    },
     "packages/nextly/README.md": {
       "uninstalled #1 error TS2307: Cannot find module '@nextly-config' or its corresponding type declarations.": 1
     },
@@ -602,6 +621,20 @@
     "docs/getting-started/project-structure.mdx": {
       "reader-file #2 error TS2307: Cannot find module '../db/schemas/collections/zod' or its corresponding type declarations.": 1
     },
+    "docs/guides/build-your-front-end-in-code.mdx": {
+      "reader-file #11 error TS2307: Cannot find module '../../../../nextly.config' or its corresponding type declarations.": 1,
+      "reader-file #11 error TS2307: Cannot find module '@/lib/post-path' or its corresponding type declarations.": 1,
+      "reader-file #11 error TS2307: Cannot find module '@/lib/site-url' or its corresponding type declarations.": 1,
+      "reader-file #2 error TS2307: Cannot find module '../../../../nextly.config' or its corresponding type declarations.": 1,
+      "reader-file #2 error TS2307: Cannot find module '@/lib/post-path' or its corresponding type declarations.": 1,
+      "reader-file #3 error TS2307: Cannot find module '../../../../../nextly.config' or its corresponding type declarations.": 1,
+      "reader-file #4 error TS2307: Cannot find module '@/lib/post-path' or its corresponding type declarations.": 1,
+      "reader-file #5 error TS2307: Cannot find module '../../nextly.config' or its corresponding type declarations.": 1,
+      "reader-file #5 error TS2307: Cannot find module '@/lib/post-path' or its corresponding type declarations.": 1,
+      "reader-file #5 error TS2307: Cannot find module '@/lib/site-url' or its corresponding type declarations.": 1,
+      "reader-file #6 error TS2307: Cannot find module '@/lib/site-url' or its corresponding type declarations.": 1,
+      "reader-file #9 error TS2307: Cannot find module './src/lib/post-path' or its corresponding type declarations.": 1
+    },
     "docs/guides/email.mdx": {
       "reader-file #8 error TS2307: Cannot find module '@/nextly' or its corresponding type declarations.": 1
     },
@@ -640,12 +673,16 @@
       "reader-file #1 error TS2307: Cannot find module '../package.json' or its corresponding type declarations.": 1,
       "reader-file #5 error TS2307: Cannot find module '../src' or its corresponding type declarations.": 1
     },
+    "docs/plugins/declaration.mdx": {
+      "reader-file #0 error TS2307: Cannot find module './index' or its corresponding type declarations.": 1
+    },
     "docs/plugins/proxy.mdx": {
-      "reader-file #0 error TS2307: Cannot find module '../nextly.config' or its corresponding type declarations.": 1
+      "reader-file #0 error TS2307: Cannot find module '../nextly.config' or its corresponding type declarations.": 1,
+      "reader-file #1 error TS2307: Cannot find module '../nextly.config' or its corresponding type declarations.": 1
     },
     "docs/plugins/seo.mdx": {
-      "reader-file #16 error TS2307: Cannot find module '../nextly.config' or its corresponding type declarations.": 1,
-      "reader-file #17 error TS2307: Cannot find module '../nextly.config' or its corresponding type declarations.": 1,
+      "reader-file #22 error TS2307: Cannot find module '../nextly.config' or its corresponding type declarations.": 1,
+      "reader-file #23 error TS2307: Cannot find module '../nextly.config' or its corresponding type declarations.": 1,
       "reader-file #8 error TS2307: Cannot find module '../nextly.config' or its corresponding type declarations.": 1,
       "reader-file #9 error TS2307: Cannot find module '../nextly.config' or its corresponding type declarations.": 1
     },

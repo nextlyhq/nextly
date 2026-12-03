@@ -49,7 +49,7 @@ function show(defaultTitle: string | null = "Main") {
   return screen.getByRole("dialog", { name: "New header & footer" });
 }
 
-describe("a new header & footer set", () => {
+describe("a new header & footer", () => {
   it("offers the three starts, a copy of the site default first", () => {
     const dialog = show();
     expect(
@@ -57,7 +57,7 @@ describe("a new header & footer set", () => {
         .getAllByRole("radio")
         .map(radio => radio.closest("div")?.textContent)
     ).toEqual([
-      expect.stringContaining("A copy of Main"),
+      expect.stringContaining("A copy of the site default"),
       expect.stringContaining("The starter header and footer"),
       expect.stringContaining("Empty"),
     ]);
@@ -74,7 +74,7 @@ describe("a new header & footer set", () => {
   });
 
   it.each([
-    ["A copy of Main", "copy-default"],
+    ["A copy of the site default", "copy-default"],
     ["The starter header and footer", "starter"],
     ["Empty", "empty"],
   ])(
@@ -120,7 +120,7 @@ describe("a new header & footer set", () => {
     // The page did not leave: the admin's unsaved-work question was answered
     // "Stay". The set exists, so the dialog opens it rather than making another.
     const again = await within(dialog).findByRole("button", {
-      name: "Open Landing",
+      name: "Open Header & footer: Landing",
     });
     expect(again).toHaveProperty("disabled", false);
     expect(within(dialog).queryByRole("button", { name: "Create" })).toBeNull();
@@ -163,14 +163,14 @@ describe("a new header & footer set", () => {
       within(dialog).getByRole("button", { name: "Create" })
     );
     expect(within(dialog).getByRole("alert").textContent).toBe(
-      "Give the header & footer set a name."
+      "Give the header & footer a name."
     );
     expect(sdk.writePluginRoute).not.toHaveBeenCalled();
   });
 
   it("says a refusal in the dialog, keeping what was typed", async () => {
     sdk.writePluginRoute.mockRejectedValueOnce(
-      new Error("You don't have permission to create header & footer sets.")
+      new Error("You don't have permission to create headers & footers.")
     );
     const dialog = show();
     const name = within(dialog).getByRole("textbox", { name: "Name" });
@@ -180,7 +180,7 @@ describe("a new header & footer set", () => {
     );
     expect(await within(dialog).findByRole("alert")).toHaveProperty(
       "textContent",
-      "You don't have permission to create header & footer sets."
+      "You don't have permission to create headers & footers."
     );
     expect(name).toHaveProperty("value", "Landing");
     expect(opened.openDocument).not.toHaveBeenCalled();

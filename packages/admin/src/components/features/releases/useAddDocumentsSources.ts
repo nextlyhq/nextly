@@ -3,12 +3,16 @@
 /**
  * The documents the Add documents picker lists: from every collection and
  * Single with a Draft/Published lifecycle that the reader may publish or
- * unpublish, narrowed by the picker's search, its collection filter and
- * "Has unpublished changes".
+ * unpublish, narrowed by the picker's search, its chosen chip (one
+ * collection, the Singles, or all) and "Has unpublished changes".
  *
  * There is no read across collections, so each collection in scope is read on
  * its own, its first page only, and the picker says which ones held more.
  * A Single is one document, read by its slug for the id a release names it by.
+ *
+ * A collection's row does not say whether it holds unpublished changes, so a
+ * second read of each collection asks that of the listed rows alone, by id,
+ * for the state each row's chip says.
  *
  * @module components/features/releases/useAddDocumentsSources
  */
@@ -21,7 +25,11 @@ import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermission
 import { entryApi } from "@admin/services/entryApi";
 import { singleApi } from "@admin/services/singleApi";
 
-import type { PickerDocument } from "./add-documents";
+import {
+  chipHolds,
+  type PickerDocument,
+  type ScopeChip,
+} from "./add-documents";
 
 /** The documents read from each collection at once. */
 const DOCUMENTS_PER_SCOPE = 20;
@@ -38,8 +46,8 @@ export interface PickerScope {
 /** What the picker is narrowed by. */
 export interface PickerFilters {
   search: string;
-  /** A scope's slug, or `null` for every one. */
-  scope: string | null;
+  /** The chosen chip: every scope, one collection, or the Singles. */
+  scope: ScopeChip;
   pendingOnly: boolean;
 }
 
@@ -100,6 +108,22 @@ function usePickerScopes(enabled: boolean): {
   };
 }
 
+/**
+ * Which of a collection's listed rows hold unpublished changes: every one
+ * where the list was narrowed to those, the ids its check named once it has
+ * answered, and not known (`null`) before it answers or when it fails.
+ */
+function pendingIds(
+  pendingOnly: boolean,
+  checked: readonly unknown[] | undefined
+): "every" | ReadonlySet<string> | null {
+  if (pendingOnly) return "every";
+  if (!checked) return null;
+  return new Set(
+    checked.map(entry => String((entry as Record<string, unknown>).id))
+  );
+}
+
 /** The picker's documents, as the reads in scope answer them. */
 export function useAddDocumentsSources(
   filters: PickerFilters,
@@ -110,6 +134,11 @@ export function useAddDocumentsSources(
   /** Labels of the collections that held more than were listed. */
   truncated: string[];
   /**
+   * Whether a collection's check of which listed rows hold unpublished
+   * changes failed, so its published rows say nothing of their state.
+   */
+  changesUnknown: boolean;
+  /**
    * Whether Singles are listed whatever their changes, because "Has unpublished changes" is on
    * and a Single's read does not say whether it has any.
    */
@@ -118,9 +147,7 @@ export function useAddDocumentsSources(
   isError: boolean;
 } {
   const all = usePickerScopes(enabled);
-  const inScope = all.scopes.filter(
-    each => filters.scope === null || each.slug === filters.scope
-  );
+  const inScope = all.scopes.filter(each => chipHolds(filters.scope, each));
   const search = filters.search.trim();
   const collections = inScope.filter(each => each.kind === "collection");
   // A Single's read says nothing of unpublished changes, so with that filter on Singles are
@@ -146,6 +173,36 @@ export function useAddDocumentsSources(
       enabled,
     })),
   });
+  // The listed rows of each collection that hold unpublished changes. Not
+  // asked with "Has unpublished changes" on, where every row listed holds
+  // some, nor of a collection that listed nothing.
+  const listedIds = collections.map(
+    (_, i) =>
+      collectionReads[i]?.data?.items.map(entry =>
+        String((entry as Record<string, unknown>).id)
+      ) ?? []
+  );
+  const pendingReads = useQueries({
+    queries: collections.map((scope, i) => {
+      const ids = listedIds[i] ?? [];
+      return {
+        queryKey: ["release-picker", "pending", scope.slug, ids],
+        queryFn: () =>
+          entryApi.find(scope.slug, {
+            where: { _pendingChange: true, id: { in: ids } },
+            // Only which rows answer is used, so only their ids are read.
+            select: { id: true },
+            limit: ids.length,
+            depth: 0,
+          }),
+        enabled: enabled && !filters.pendingOnly && ids.length > 0,
+        // Asked again each time the sheet opens: changes saved elsewhere
+        // since it last opened would otherwise read as they were.
+        staleTime: 0,
+      };
+    }),
+  });
+
   const singleReads = useQueries({
     queries: singles.map(scope => ({
       queryKey: ["release-picker", "single", scope.slug],
@@ -159,15 +216,22 @@ export function useAddDocumentsSources(
   collections.forEach((scope, i) => {
     const read = collectionReads[i]?.data;
     if (!read) return;
+    const pending = pendingIds(
+      filters.pendingOnly,
+      pendingReads[i]?.data?.items
+    );
     for (const entry of read.items) {
       const row = entry as Record<string, unknown>;
+      const entryId = String(row.id);
       documents.push({
         scopeKind: "collection",
         scopeSlug: scope.slug,
-        entryId: String(row.id),
+        entryId,
         title: entryTitleValue(row, scope.useAsTitle) ?? "Untitled",
         scopeLabel: scope.label,
         status: statusOf(row.status),
+        pendingChange:
+          pending === "every" ? true : pending ? pending.has(entryId) : null,
       });
     }
     if (read.meta.hasNext) truncated.push(scope.label);
@@ -193,6 +257,9 @@ export function useAddDocumentsSources(
     scopes: all.scopes,
     documents,
     truncated,
+    // Not part of `isError`: the list itself is there, and only the state
+    // chips of its published rows are held back.
+    changesUnknown: pendingReads.some(read => read.isError),
     singlesUnfiltered: filters.pendingOnly && singles.length > 0,
     isPending: all.isPending || (enabled && reads.some(read => read.isPending)),
     isError: all.isError || reads.some(read => read.isError),

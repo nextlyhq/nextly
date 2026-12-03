@@ -42,6 +42,7 @@ const none = (): PlaceCount => ({
   drafts: 0,
   styles: 0,
   hides: 0,
+  menus: 0,
 });
 
 /** A removed breakpoint holding nothing, with `over` laid on it. */
@@ -158,7 +159,7 @@ describe("the confirm step's words", () => {
     );
     expect(words.title).toBe("Remove Mobile and the styles set for it?");
     expect(words.intro).toBe(
-      "Everything set for Mobile is deleted from the whole site, so the pages show their Tablet styles at that width. If you add a Mobile breakpoint again later, it starts empty."
+      "Everything set for Mobile is deleted from the whole site, so the pages show their Tablet styles at that width. If you add a Mobile screen size again later, it starts empty."
     );
     const [summary] = words.removed;
     expect(summary?.rows).toEqual([
@@ -383,12 +384,12 @@ describe("the other steps' words", () => {
   it("says a removal is going, and what holds the breakpoints meanwhile", () => {
     expect(removingWords(["Mobile"])).toEqual({
       title: "Removing Mobile's styles",
-      body: "Mobile is gone from the site's breakpoints. Its styles are being removed from each page, component and saved section.",
+      body: "Mobile is gone from the site's screen sizes. Its styles are being removed from each page, component and saved section.",
       hint: "On a large site this takes a few minutes. You can close Settings; it carries on in the background.",
     });
     expect(resumedWords(["Mobile"])).toEqual({
       title: "Mobile's styles are still being removed",
-      hint: "Breakpoints can be changed again once it has finished.",
+      hint: "Screen sizes can be changed again once it has finished.",
     });
   });
 
@@ -397,5 +398,57 @@ describe("the other steps' words", () => {
     expect(joinNames(["A"])).toBe("A");
     expect(joinNames(["A", "B"])).toBe("A and B");
     expect(joinNames(["A", "B", "C"])).toBe("A, B and C");
+  });
+});
+
+describe("the Menus a removed screen size is used by", () => {
+  /** Mobile removed where only Menus show "☰" at it, on Home. */
+  const menusOnly = (menus: number, documents = 1) =>
+    removed({
+      places: { pages: { documents, menus } },
+      documents: { named: ["Home"], unnamed: documents - 1 },
+    });
+
+  it("asks before saving when only a Menu uses the size", () => {
+    expect(nothingStored(dryRun([menusOnly(1)]))).toBe(false);
+  });
+
+  it("counts one Menu and several among the blocks using it", () => {
+    const say = (breakpoint: RemovedBreakpoint) =>
+      confirmWords(dryRun([breakpoint]), NOW, WITHOUT_MOBILE, "Desktop")
+        .removed[0];
+    expect(say(menusOnly(1))?.totals).toBe("1 menu in all, on Home.");
+    expect(say(menusOnly(2, 2))?.totals).toBe(
+      "2 menus in all, on Home and 1 more."
+    );
+    // Beside the styles and hides, in one list.
+    const mixed = removed({
+      places: { pages: { documents: 3, styles: 4, hides: 1, menus: 2 } },
+    });
+    expect(say(mixed)?.totals).toBe(
+      "4 style values, 1 hidden block and 2 menus in all."
+    );
+  });
+
+  it("says where each Menu shows its ☰ instead", () => {
+    const say = (breakpoint: RemovedBreakpoint, next = WITHOUT_MOBILE) =>
+      confirmWords(dryRun([breakpoint]), NOW, next, "Desktop").removed[0]
+        ?.notes;
+    expect(say(menusOnly(1))).toEqual([
+      {
+        lead: "Menus change too.",
+        rest: "1 menu shows ☰ at Mobile; from now on it shows it at Tablet and smaller.",
+      },
+    ]);
+    expect(say(menusOnly(2, 2))?.[0]?.rest).toBe(
+      "2 menus show ☰ at Mobile; from now on they show it at Tablet and smaller."
+    );
+    // No screen size left below Desktop: the links show at every width.
+    expect(
+      say(menusOnly(1), { viewport: [NOW.viewport[0]!], container: [] })?.[0]
+        ?.rest
+    ).toBe("1 menu shows ☰ at Mobile; from now on its links show at every screen size.");
+    // None: no note.
+    expect(say(removed({ places: { pages: { documents: 1, styles: 1 } } }))).toEqual([]);
   });
 });
