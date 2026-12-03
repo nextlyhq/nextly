@@ -559,8 +559,9 @@ caller who could read that `users` row by name:
 - **`users` and media** have no rules of their own, so the grant decides: a signed-in user or
   an API key needs `read-users` to see a populated user and `read-media` to see an upload's
   media row. Visitors keep media, which public pages embed, but never see a populated user:
-  no visitor can read a user directly. A page your server renders with the Direct API reads
-  as the system by default, so it still shows authors.
+  no visitor can read a user directly. A page your server renders with the Direct API is
+  checked by default, so it shows authors only when the call is trusted
+  (`overrideAccess: true`) or names a `user` who may read users.
 
 This holds at every depth, inside groups and repeaters, for each collection of a polymorphic
 relationship separately, on a Single, and for the entry a create or an update returns. Where
@@ -653,9 +654,8 @@ Forgetting the `user` is a different and much less dangerous mistake. The caller
 session and holds no permissions, so a rule that checks them refuses the request rather than
 answering loosely: you get an authorization error, not somebody else's rows. If a query that
 should return data returns "authentication required", a missing `user` is the first thing to
-check. Where no rule names the operation, a read
-keeps the public default, but a create, update or delete is refused; only a rule that answers
-`true` lets such a write through.
+check. A visitor is judged by the Public role first: where it lacks the permission, the call
+is refused, and where it holds it, a rule for the operation must also answer `true`.
 
 Field-level rules behave differently: they run on every checked call, user or not, because "which fields may this writer set" has a sensible answer for nobody. Internal
 code that genuinely needs to write a protected field says so with `overrideAccess: true`.
@@ -676,8 +676,8 @@ such as a script's or a test's, is still checked here. A call that names no `use
   Builder, and a collection made in the Visual Schema Builder can't carry rule functions,
   so its access comes from grants alone.
 - **Two callers skip rules.** A super-admin is admitted before any collection or Single
-  rule runs, though field rules still apply to them. The Direct API skips collection,
-  Single and field rules unless you pass `overrideAccess: false` (see above).
+  rule runs, though field rules still apply to them. A Direct API call skips collection,
+  Single and field rules only when it passes `overrideAccess: true` (see above).
 
 ## Related
 

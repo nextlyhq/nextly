@@ -468,8 +468,12 @@ const { items, meta } = await nextly.releases.find({
 });
 // meta.total counts every matching release, across all pages
 
-const needsAttention = await nextly.releases.count({ tab: "attention" });
+const needsAttention = await nextly.releases.count({
+  overrideAccess: true, // trusted server code
+  tab: "attention",
+});
 const overdue = await nextly.releases.count({
+  overrideAccess: true, // trusted server code
   tab: "attention",
   reason: "overdue",
 });
@@ -538,6 +542,7 @@ import config from "../../nextly.config";
 const nextly = await getNextly({ config });
 
 const calendar = await nextly.releases.calendar({
+  overrideAccess: true, // trusted server code
   from: "2026-03-01",
   to: "2026-04-11",
   timezone: "Europe/Berlin",
@@ -716,7 +721,10 @@ Ask for them with:
 import type { Nextly } from "nextly";
 
 export async function hardProblems(nextly: Nextly, releaseId: string) {
-  const { hard } = await nextly.releases.readiness({ releaseId });
+  const { hard } = await nextly.releases.readiness({
+    overrideAccess: true, // trusted server code
+    releaseId,
+  });
   return hard.map(
     problem => `${problem.code}: ${problem.scopeSlug}/${problem.entryId}`
   );

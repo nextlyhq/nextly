@@ -64,7 +64,7 @@ const visiblePosts = await nextly.find({
 });
 ```
 
-Without a `user`, the call is judged as a signed-out visitor, as a REST request with no session is: it can read where no rule names the read, and a create, update or delete needs a rule that allows it.
+Without a `user`, the call is judged as a signed-out visitor, as a REST request with no session is. The built-in Public role is asked first: a visitor's read of `posts` needs the Public role to hold `read-posts`, and a create needs `create-posts`, or the call is refused. Where the Public role holds the permission and the collection has an access rule for the operation, that rule must also answer `true`; a rule can only narrow what the Public role allows. See [Permissions](/docs/permissions).
 
 Server code that must skip the rules, such as a seed script, a background job, or a read of settings visitors may not see, asks for trust with `overrideAccess: true`:
 
@@ -279,8 +279,13 @@ in one transaction, without publishing. Each draft stays a draft, the status doe
 the rewrite applies only if the document is still at the version you read.
 
 ```typescript
-const page = await nextly.findByID({ collection: "pages", id });
+const page = await nextly.findByID({
+  overrideAccess: true, // trusted server code
+  collection: "pages",
+  id,
+});
 const { item } = await nextly.rewriteField({
+  overrideAccess: true, // trusted server code
   collection: "pages",
   id,
   field: "layout",
@@ -292,8 +297,12 @@ item.version; // the version the entry is at now
 item.copies; // [{ form: "live", locale: null }, { form: "draft", locale: null }]
 
 // A Single, named by its slug, from the `_rev` its read returned:
-const settings = await nextly.findSingle({ slug: "site-settings" });
+const settings = await nextly.findSingle({
+  overrideAccess: true, // trusted server code
+  slug: "site-settings",
+});
 await nextly.rewriteField({
+  overrideAccess: true, // trusted server code
   single: "site-settings",
   field: "layout",
   expectedVersion: settings._rev,
@@ -819,18 +828,20 @@ await nextly.verifyEmail({ token: "verification-token" });
 
 ## Workflows (experimental)
 
-`nextly.workflows` reads and moves review state through the same code as the REST routes, so both answer one caller alike. Calls are trusted unless you pass `overrideAccess: false` with a `user`. A trusted call is never refused for access, and takes a step as the system, which may not approve or request changes. It is still refused for a document that does not exist (`NOT_FOUND`) or a part the document cannot have (`WORKFLOW_UNKNOWN_PART`).
+`nextly.workflows` reads and moves review state through the same code as the REST routes, so both answer one caller alike. Calls are checked like the rest of the Direct API: a call that names a `user` is judged as that person, and one that names nobody is refused with `AUTH_REQUIRED`. Trusted server code passes `overrideAccess: true`. A trusted call is never refused for access, and takes a step as the system, which may not approve or request changes. It is still refused for a document that does not exist (`NOT_FOUND`) or a part the document cannot have (`WORKFLOW_UNKNOWN_PART`).
 
 ```ts
 declare const id: string;
 declare const user: import("nextly").UserContext;
 
 const state = await nextly.workflows.reviewState({
+  overrideAccess: true, // trusted server code
   document: { collection: "posts", id },
 });
 // state.workflow is null, and state.parts empty, where no workflow is attached.
 
 await nextly.workflows.takeStep({
+  overrideAccess: true, // trusted server code
   document: { collection: "posts", id },
   step: "send",
   parts: ["es"],
@@ -845,17 +856,20 @@ await nextly.workflows.takeStep({
 });
 
 await nextly.workflows.assign({
+  overrideAccess: true, // trusted server code
   assignments: [
     /* as REST */
   ],
 });
 await nextly.workflows.stepMany({
+  overrideAccess: true, // trusted server code
   step: "send",
   documents: [
     /* … */
   ],
 });
 await nextly.workflows.assignMany({
+  overrideAccess: true, // trusted server code
   assignments: [
     /* … */
   ],
@@ -869,9 +883,15 @@ const page = await nextly.workflows.waiting({
   user,
 });
 
-const workflows = await nextly.workflows.list();
-const settings = await nextly.workflows.settings.read({ slug: "editorial" });
+const workflows = await nextly.workflows.list({
+  overrideAccess: true, // trusted server code
+});
+const settings = await nextly.workflows.settings.read({
+  overrideAccess: true, // trusted server code
+  slug: "editorial",
+});
 await nextly.workflows.settings.update({
+  overrideAccess: true, // trusted server code
   slug: "editorial",
   revision: settings.revision,
   emails: { approved: false },
@@ -908,7 +928,7 @@ The Direct API also exposes typed namespaces for users, media, forms, field grou
 - Making or changing keys as an API key (`actor`) is refused.
 - A call that names no `user` is refused with `AUTH_REQUIRED`.
 
-Trusted calls, the default, are unchanged.
+A trusted call, one that passes `overrideAccess: true`, is not refused for access.
 
 The writes of `nextly.roles` (`create`, `update`, `delete`, `setPermissions`), `nextly.permissions` (`create`, `delete`) and `nextly.fieldGroups` (`create`, `update`, `delete`) honour `overrideAccess: false` the same way. Each asks of its `user` the permission the matching REST route asks:
 
