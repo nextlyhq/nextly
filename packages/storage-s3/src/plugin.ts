@@ -115,6 +115,11 @@ export function s3Storage(config: S3StorageConfig): StoragePlugin {
     type: "s3",
     collections: config.collections,
     adapter,
+    // Passed through as given: core routes unlisted private collections here
+    // only when the site asked for it.
+    ...(config.defaultForPrivateFiles === true
+      ? { defaultForPrivateFiles: true }
+      : {}),
 
     /**
      * Generate a pre-signed URL for client-side uploads.

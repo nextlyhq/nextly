@@ -122,9 +122,10 @@ export interface MediaStorageConfig {
 
   /**
    * Collections whose files are private: no public address ever serves them.
-   * Routing for these fails closed. A private collection with no storage
-   * plugin goes to the local private folder (`local.privateDir`), never the
-   * public uploads folder; one whose plugin cannot keep files private is
+   * Routing for these fails closed. A private collection no storage plugin
+   * lists goes to the plugin declared `defaultForPrivateFiles`, else to the
+   * local private folder (`local.privateDir`), never the public uploads
+   * folder; one whose storage cannot keep files private is
    * refused; and every call that would give a file a public address
    * (`upload`, `getPublicUrl`, client uploads, signed downloads) is refused
    * for it. Their files are stored through `getPrivateFiles`.
@@ -281,11 +282,26 @@ async function deleteEach(
  * - Signed download URLs
  */
 export class MediaStorage {
-  /** Registered storage plugins by name */
-  private plugins: Map<string, StoragePlugin> = new Map();
+  /**
+   * Registered storage plugins, each instance kept. Not keyed by name: two
+   * plugins of one kind share a name (a public and a private store), and a
+   * map by name would keep only the last, losing the first one's client
+   * uploads and signed downloads.
+   */
+  private plugins: StoragePlugin[] = [];
 
-  /** Storage adapter per collection */
-  private collectionAdapters: Map<string, IStorageAdapter> = new Map();
+  /**
+   * The plugin whose storage takes every private collection no plugin lists
+   * (`defaultForPrivateFiles`), if one says so.
+   */
+  private privateFilesHome: StoragePlugin | undefined;
+
+  /**
+   * The plugin that holds each collection: the last one to list it. Its
+   * adapter stores the files and its signers make the links, both read from
+   * this one entry so they cannot point at different storages.
+   */
+  private collectionPlugins: Map<string, StoragePlugin> = new Map();
 
   /** Storage configuration per collection */
   private collectionConfigs: Map<string, CollectionStorageConfig> = new Map();
@@ -362,14 +378,25 @@ export class MediaStorage {
       return;
     }
 
-    this.plugins.set(plugin.name, plugin);
+    this.plugins.push(plugin);
+    if (plugin.defaultForPrivateFiles === true) {
+      // One home only: with two, which one a collection lands in would hang
+      // on the order of the storage array, so the start is refused instead.
+      if (this.privateFilesHome !== undefined) {
+        throw NextlyError.configuration({
+          logMessage: `Two storage plugins, "${this.privateFilesHome.name}" and "${plugin.name}", both declare defaultForPrivateFiles. Keep it on one, and list the private collections the other should hold in its collections.`,
+          logContext: { reason: "two-private-files-homes" },
+        });
+      }
+      this.privateFilesHome = plugin;
+    }
 
     // Map collections to their adapters and configs
     for (const [collectionSlug, config] of Object.entries(plugin.collections)) {
       const collectionConfig: CollectionStorageConfig =
         typeof config === "boolean" ? {} : config;
 
-      this.collectionAdapters.set(collectionSlug, plugin.adapter);
+      this.collectionPlugins.set(collectionSlug, plugin);
       this.collectionConfigs.set(collectionSlug, collectionConfig);
     }
   }
@@ -401,16 +428,15 @@ export class MediaStorage {
     // A private collection never falls back to the public uploads folder:
     // its plugin's storage, or the local private folder when none lists it.
     if (collection && this.isPrivateCollection(collection)) {
-      const adapter =
-        this.collectionAdapters.get(collection) ?? this.localPrivate;
+      const adapter = this.privateHomeOf(collection);
       return keepsFilesPrivate(adapter)
         ? privateAdapterView(collection, adapter)
         : null;
     }
-    if (collection && this.collectionAdapters.has(collection)) {
-      return this.collectionAdapters.get(collection)!;
-    }
-    return this.localAdapter;
+    const plugin = collection
+      ? this.collectionPlugins.get(collection)
+      : undefined;
+    return plugin ? plugin.adapter : this.localAdapter;
   }
 
   /**
@@ -430,12 +456,11 @@ export class MediaStorage {
     if (collection && this.isPrivateCollection(collection)) {
       return privateAdapterView(collection, this.privateStorageFor(collection));
     }
-    if (collection && this.collectionAdapters.has(collection)) {
-      return this.collectionAdapters.get(collection)!;
-    }
-
+    const plugin = collection
+      ? this.collectionPlugins.get(collection)
+      : undefined;
     // Fall back to local storage adapter (always available)
-    return this.localAdapter;
+    return plugin ? plugin.adapter : this.localAdapter;
   }
 
   /**
@@ -450,23 +475,41 @@ export class MediaStorage {
   /**
    * The storage a private collection's files go to, or a refusal: when the
    * collection is not private, or when the storage plugin that takes it
-   * cannot keep files private. A collection no storage plugin takes goes to
-   * the local private folder. The one answer routing and the private-file
-   * store share.
+   * cannot keep files private. A collection no storage plugin lists goes to
+   * the home of private files ({@link privateHomeOf}). The one answer routing
+   * and the private-file store share.
    */
   private privateStorageFor(collection: string): PrivateFileStorage {
     if (!this.isPrivateCollection(collection)) {
       return refusePrivate(collection, "it is not declared private.");
     }
-    const adapter =
-      this.collectionAdapters.get(collection) ?? this.localPrivate;
+    const adapter = this.privateHomeOf(collection);
     if (!keepsFilesPrivate(adapter)) {
+      // The storage's own fix where it gives one, since only it knows which
+      // of its options makes its files public.
+      const hint =
+        adapter.getInfo?.().privateFilesHint ??
+        "Use a storage plugin that can keep files private.";
       return refusePrivate(
         collection,
-        `its storage (${adapterType(adapter)}) cannot keep files private as configured. Use a storage plugin that can, with no public URL in front of it.`
+        `its storage (${adapterType(adapter)}) cannot keep files private as configured. ${hint}`
       );
     }
     return adapter;
+  }
+
+  /**
+   * Where a private collection's files go, before asking whether that storage
+   * can keep them private: the plugin that lists the collection, else the
+   * plugin declared the home of private files, else the local private folder.
+   * Never the public uploads folder.
+   */
+  private privateHomeOf(collection: string): IStorageAdapter {
+    return (
+      this.collectionPlugins.get(collection)?.adapter ??
+      this.privateFilesHome?.adapter ??
+      this.localPrivate
+    );
   }
 
   /**
@@ -728,19 +771,16 @@ export class MediaStorage {
       size: options.size,
     });
 
-    // Find the plugin for this collection
-    for (const plugin of this.plugins.values()) {
-      if (collection in plugin.collections && plugin.getClientUploadUrl) {
-        return plugin.getClientUploadUrl(
-          filename,
-          judged.mimeType,
-          collection,
-          options
-        );
-      }
-    }
-
-    return null;
+    // The plugin that holds the collection signs it, so the upload lands
+    // where the collection's reads and deletes will look for it.
+    const plugin = this.collectionPlugins.get(collection);
+    if (!plugin?.getClientUploadUrl) return null;
+    return plugin.getClientUploadUrl(
+      filename,
+      judged.mimeType,
+      collection,
+      options
+    );
   }
 
   // ============================================================
@@ -795,17 +835,14 @@ export class MediaStorage {
 
     const config = this.getCollectionConfig(collection);
 
-    // Find the plugin for this collection
-    for (const plugin of this.plugins.values()) {
-      if (collection in plugin.collections && plugin.getSignedDownloadUrl) {
-        return plugin.getSignedDownloadUrl(
-          filePath,
-          expiresIn ?? config?.signedUrlExpiresIn ?? 3600
-        );
-      }
-    }
-
-    return null;
+    // The plugin that holds the collection signs the link, so it points at
+    // the storage the file was written to.
+    const plugin = this.collectionPlugins.get(collection);
+    if (!plugin?.getSignedDownloadUrl) return null;
+    return plugin.getSignedDownloadUrl(
+      filePath,
+      expiresIn ?? config?.signedUrlExpiresIn ?? 3600
+    );
   }
 
   // ============================================================
@@ -828,7 +865,7 @@ export class MediaStorage {
    * @returns Array of registered storage plugins
    */
   getPlugins(): StoragePlugin[] {
-    return Array.from(this.plugins.values());
+    return [...this.plugins];
   }
 
   /**
@@ -850,7 +887,7 @@ export class MediaStorage {
    * @returns True if a plugin is configured for this collection
    */
   hasCollectionAdapter(collection: string): boolean {
-    return this.collectionAdapters.has(collection);
+    return this.collectionPlugins.has(collection);
   }
 
   /**
@@ -859,7 +896,7 @@ export class MediaStorage {
    * @returns Array of collection slugs that have plugin storage
    */
   getConfiguredCollections(): string[] {
-    return Array.from(this.collectionAdapters.keys());
+    return Array.from(this.collectionPlugins.keys());
   }
 
   /**
@@ -868,7 +905,7 @@ export class MediaStorage {
    * @returns True if at least one storage plugin is registered
    */
   hasPlugins(): boolean {
-    return this.plugins.size > 0;
+    return this.plugins.length > 0;
   }
 }
 
