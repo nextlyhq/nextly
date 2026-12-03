@@ -19,6 +19,7 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import {
   Button,
+  Checkbox,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -27,6 +28,8 @@ import {
   DialogTitle,
   Input,
   Label,
+  RadioGroup,
+  RadioGroupItem,
   Switch,
   Tabs,
   TabsContent,
@@ -35,7 +38,14 @@ import {
   Textarea,
   IconField,
 } from "@nextlyhq/ui";
-import { useState, useCallback, useId, useMemo, type JSX } from "react";
+import {
+  useState,
+  useCallback,
+  useId,
+  useMemo,
+  type JSX,
+  type ReactNode,
+} from "react";
 
 import { loadLucideIcons } from "@admin/components/features/entries/fields/special/lucide-icon-source";
 import {
@@ -303,10 +313,10 @@ interface SortableOptionRowProps {
 
 /** One row's default mark: its control, whether it is on, and its toggle. */
 interface DefaultMark {
+  /** A radio of the list's one group, or a checkbox of its own. */
   readonly type: "radio" | "checkbox";
-  /** The radios' group name, one per editor. */
-  readonly group: string;
   readonly checked: boolean;
+  /** A checkbox's toggle; a radio is chosen through its group. */
   readonly onToggle: () => void;
 }
 
@@ -325,19 +335,27 @@ function OptionDefaultMark({
   mark: DefaultMark;
 }): JSX.Element {
   const name = optionName(option);
+  const off = disabled || option.value === "";
+  // Shown on hover, so the mark says what it is to a pointer too.
+  if (mark.type === "radio") {
+    return (
+      <RadioGroupItem
+        value={option.value}
+        disabled={off}
+        aria-label={`Make ${name} the default`}
+        title="The default choice"
+        className="shrink-0"
+      />
+    );
+  }
   return (
-    <input
-      type={mark.type}
-      name={mark.group}
+    <Checkbox
       checked={mark.checked}
-      disabled={disabled || option.value === ""}
-      onChange={mark.onToggle}
-      aria-label={
-        mark.type === "radio"
-          ? `Make ${name} the default`
-          : `Make ${name} a default`
-      }
-      className="h-4 w-4 shrink-0 cursor-pointer accent-primary disabled:cursor-not-allowed disabled:opacity-50"
+      disabled={off}
+      onCheckedChange={mark.onToggle}
+      aria-label={`Make ${name} a default`}
+      title="A default choice"
+      className="shrink-0"
     />
   );
 }
@@ -731,8 +749,7 @@ function useValuesShown(
  */
 function defaultMarks(
   options: readonly FieldOption[],
-  defaults: OptionDefaults | undefined,
-  group: string
+  defaults: OptionDefaults | undefined
 ): (option: FieldOption) => DefaultMark | undefined {
   return option => {
     if (defaults === undefined) return undefined;
@@ -745,7 +762,6 @@ function defaultMarks(
     };
     return {
       type: defaults.several ? "checkbox" : "radio",
-      group,
       checked,
       onToggle: () =>
         defaults.onDefaultsChange(
@@ -757,7 +773,7 @@ function defaultMarks(
 
 /**
  * The columns' captions, above the inputs they name, as a table's headings
- * are: a mark over the default marks where they are drawn, and the values'
+ * are: room over the default marks where they are drawn, and the values'
  * caption only while they are shown.
  */
 function OptionCaptions({
@@ -773,16 +789,38 @@ function OptionCaptions({
       className="flex items-center gap-2 px-2 text-xs text-muted-foreground"
     >
       <div className="w-6" />
-      {defaults === undefined ? null : (
-        // Over the marks: which choice the field starts on.
-        <div className="w-4" aria-hidden="true" title="Default">
-          <Icons.Check className="h-3 w-3" />
-        </div>
-      )}
+      {/* Over the marks, which say what they are on hover. */}
+      {defaults === undefined ? null : <div className="w-4" />}
       <div className="flex-1">Label (displayed)</div>
       {values.shown ? <div className="flex-1">Value (stored)</div> : null}
       <div className="w-7" />
     </div>
+  );
+}
+
+/**
+ * The option rows, inside one radio group where the field takes one answer,
+ * so its default is one choice, moved between with the arrow keys.
+ */
+function DefaultGroup({
+  defaults,
+  children,
+}: {
+  defaults: OptionDefaults | undefined;
+  children: ReactNode;
+}): JSX.Element {
+  if (defaults === undefined || defaults.several) {
+    return <div className="space-y-1.5">{children}</div>;
+  }
+  return (
+    <RadioGroup
+      value={defaults.chosen[0] ?? ""}
+      onValueChange={value => defaults.onDefaultsChange([value])}
+      aria-label="Default choice"
+      className="grid-cols-1 gap-1.5"
+    >
+      {children}
+    </RadioGroup>
   );
 }
 
@@ -1030,8 +1068,8 @@ export function FieldOptionsEditor({
   defaults,
   valuesSwitch,
 }: FieldOptionsEditorProps): JSX.Element {
-  // One radio group per editor, so two editors' defaults never share one.
-  const defaultsGroup = useId();
+  // The switch's own id, so two editors' labels never name one another's.
+  const switchId = useId();
 
   // Said about the OPTION by its label -- a reader hears "Picked up Draft,
   // position 1 of 3", not the generated option id.
@@ -1067,7 +1105,7 @@ export function FieldOptionsEditor({
   }, [options]);
 
   const values = useValuesShown(options, duplicateValues, valuesSwitch);
-  const markFor = defaultMarks(options, defaults, defaultsGroup);
+  const markFor = defaultMarks(options, defaults);
 
   const handleAdd = useCallback(() => {
     onOptionsChange([
@@ -1179,7 +1217,7 @@ export function FieldOptionsEditor({
       )}
 
       <ShowValuesSwitch
-        id={`${defaultsGroup}-values`}
+        id={switchId}
         offered={valuesSwitch}
         count={options.length}
         values={values}
@@ -1197,7 +1235,7 @@ export function FieldOptionsEditor({
             items={optionIds}
             strategy={verticalListSortingStrategy}
           >
-            <div className="space-y-1.5">
+            <DefaultGroup defaults={defaults}>
               {options.map(option => (
                 <SortableOptionRow
                   key={option.id}
@@ -1216,7 +1254,7 @@ export function FieldOptionsEditor({
                   showValue={values.shown}
                 />
               ))}
-            </div>
+            </DefaultGroup>
           </SortableContext>
         </DndContext>
       ) : (
