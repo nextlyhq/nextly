@@ -323,14 +323,16 @@ export class NoticeQuery {
       .from(t)
       .where(and(this.matches(t), inArray(t.id, [...new Set(among)])));
     const ids = new Set(named.map(row => String(row.id)));
-    // Only a live row stands for its group: one read, Done or fixed stands
-    // alone, and marking it marks it alone.
+    // Only the row a list shows for its group, its newest live member,
+    // stands for the group: one read, Done or fixed stands alone, and so
+    // does another member named on its own (opened from the group's items),
+    // and marking either marks it alone.
     const heads = await this.drizzle()
       .select({ kind: t.kind, groupKey: t.groupKey })
       .from(t)
       .where(
         and(
-          this.matches(t),
+          this.shown(),
           live(t),
           isNotNull(t.groupKey),
           inArray(t.id, [...ids])
@@ -381,7 +383,13 @@ export class NoticeQuery {
   private order(): SQL[] {
     const t = this.table;
     const newest = [desc(t.updatedAt), desc(t.id)];
-    if (this.filter.tab !== "alerts" || this.filter.done === true) {
+    // A group's members read in the order the group collapses by, newest
+    // first, so its first is the row the list shows for it.
+    if (
+      this.filter.tab !== "alerts" ||
+      this.filter.done === true ||
+      this.filter.group !== undefined
+    ) {
       return newest;
     }
     // False before true on every dialect: an open alert has no fix time.

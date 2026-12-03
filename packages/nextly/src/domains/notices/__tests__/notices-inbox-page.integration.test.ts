@@ -113,6 +113,18 @@ const postsSubmitted = defineNoticeKind({
   audience: { action: "read", resource: "posts" },
 });
 
+/** An alert grouped by the address it failed at, found fixed when read. */
+const failing = defineNoticeKind({
+  key: "test.failing",
+  intent: "operational",
+  label: "Delivery failing",
+  subjectType: "delivery",
+  data: z.object({ address: z.string() }),
+  render: data => ({ title: `A delivery to ${data.address} failed` }),
+  group: data => data.address,
+  resolve: async ids => new Set(ids.filter(id => fixedNow.has(id))),
+});
+
 /** Grouped by a title no reader may read, so its group key is never given. */
 const withheld = defineNoticeKind({
   key: "test.withheld",
@@ -128,6 +140,7 @@ const withheld = defineNoticeKind({
 beforeEach(() => {
   fixedNow = new Set();
   for (const kind of [
+    failing,
     withheld,
     assigned,
     mentioned,
@@ -374,6 +387,7 @@ describe.each(getConfiguredTestDialects())("Inbox page (%s)", dialect => {
         .map(kind => [kind.key, kind.tab]);
     // The super admin holds every permission, so every kind.
     expect(await keys(people.root!)).toEqual([
+      ["test.failing", "alerts"],
       ["test.withheld", "for-you"],
       ["test.assigned", "for-you"],
       ["test.mentioned", "for-you"],
@@ -383,6 +397,7 @@ describe.each(getConfiguredTestDialects())("Inbox page (%s)", dialect => {
       ["test.posts-submitted", "for-you"],
     ]);
     expect(await keys(alice)).toEqual([
+      ["test.failing", "alerts"],
       ["test.withheld", "for-you"],
       ["test.assigned", "for-you"],
       ["test.mentioned", "for-you"],
@@ -490,6 +505,71 @@ describe.each(getConfiguredTestDialects())("Inbox page (%s)", dialect => {
       group: guessed,
     });
     expect([asked.total, asked.rows]).toEqual([0, []]);
+  });
+
+  it("lists a group of alerts newest first, the order it collapses by, not open first", async () => {
+    const { notices, people } = await boot(dialect);
+    const alice = people.alice!;
+    for (const subjectId of ["d1", "d2"]) {
+      await notices.record({
+        kind: failing,
+        userId: alice,
+        subjectId,
+        occurrence: "1",
+        data: { address: "orders.example.com" },
+      });
+    }
+    // The newer one fixed but unread: still live, so still in the group,
+    // and the row the list shows for it.
+    fixedNow.add("d2");
+    const [row] = (await notices.find({ userId: alice, tab: "alerts" })).rows;
+    expect([row?.subject.id, row?.group?.count]).toEqual(["d2", 2]);
+    const members = await notices.find({
+      userId: alice,
+      tab: "alerts",
+      kind: "test.failing",
+      group: row!.group!.key,
+    });
+    expect(
+      members.rows.map(r => [r.subject.id, r.resolvedAt === null])
+    ).toEqual([
+      ["d2", false],
+      ["d1", true],
+    ]);
+  });
+
+  it("reads only the item opened from a group's items, and the group's row still stands for the rest", async () => {
+    const { notices, people } = await boot(dialect);
+    const alice = people.alice!;
+    for (let n = 1; n <= 3; n += 1) {
+      await notices.record({
+        kind: submitted,
+        userId: alice,
+        subjectId: `sub${n}`,
+        occurrence: "1",
+        data: { form: "Contact" },
+      });
+    }
+    const [row] = (await notices.find({ userId: alice, tab: "for-you" })).rows;
+    const members = await notices.find({
+      userId: alice,
+      tab: "for-you",
+      kind: row!.kind,
+      group: row!.group!.key,
+    });
+    // The oldest, opened on its own: it alone is read.
+    const oldest = members.rows[2]!;
+    expect(oldest.subject.id).toBe("sub1");
+    expect(await notices.markRead({ userId: alice, ids: [oldest.id] })).toBe(1);
+    const after = (await notices.find({ userId: alice, tab: "for-you" })).rows;
+    expect(after.map(r => [r.subject.id, r.group?.count ?? null])).toEqual([
+      ["sub3", 2],
+      ["sub1", null],
+    ]);
+    // The row, named, still reads the two it stands for.
+    expect(await notices.markRead({ userId: alice, ids: [after[0]!.id] })).toBe(
+      2
+    );
   });
 
   it("lists a collapsed row's items, and its read and Done reach each of them", async () => {

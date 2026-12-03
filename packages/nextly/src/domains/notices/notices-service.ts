@@ -270,7 +270,7 @@ export interface InboxCounts {
 
 /**
  * What a person's read may narrow to beyond the filter: one kind (the Inbox
- * page's kind filter), and with it one of that kind's groups.
+ * page's kind filter). A group (the filter's `group`) is read with it.
  *
  * @experimental
  */
@@ -1070,7 +1070,8 @@ export class NoticesService {
 
   /**
    * Whether the person was given the key of the group a group query names:
-   * the group's newest live item, the row the list shows with that key, is
+   * the group's newest live item (a group query reads newest first, the
+   * order it collapses by), the row the list shows with that key, is
    * one whose snapshot they may read. The key is a digest of the snapshot, so
    * answering for a key never shown to them (a guess at a withheld snapshot's
    * contents) would say whether the guess was right; it answers as an empty
