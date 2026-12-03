@@ -330,6 +330,12 @@ interface Bound {
   /** Names of a plugin service, by which: `const { collections } = ctx.services`. */
   services: Map<string, string>;
   /**
+   * Names taken out of `.services` with a default
+   * (`const { media = fallback } = ctx.services`): they may hold the
+   * default, which is not Nextly's, so their calls are listed.
+   */
+  defaulted: Set<string>;
+  /**
    * Names bound to the Direct API somewhere in the file that also name
    * something else in it (a parameter, another value, another import). The
    * file is read as a whole, not scope by scope, so which one a call reaches
@@ -559,11 +565,15 @@ function renamedProperty(
   return { key: key.name as string, value: value.name as string };
 }
 
-/** The names `pattern = init` binds to a plugin service, where `init` is `.services`. */
+/**
+ * The names `pattern = init` binds to a plugin service, where `init` is
+ * `.services`, and those it binds with a default (`defaulted`).
+ */
 function serviceBindings(
   id: SyntaxNode,
   init: unknown,
-  into: Map<string, string>
+  into: Map<string, string>,
+  defaulted: Set<string>
 ): void {
   // `const collections = ctx.services.collections`
   if (id.type === "Identifier") {
@@ -577,7 +587,19 @@ function serviceBindings(
   for (const property of (id.properties as unknown[]) ?? []) {
     const named = renamedProperty(property);
     if (named) into.set(named.value, named.key);
+    for (const name of defaultedNames(property)) defaulted.add(name);
   }
+}
+
+/**
+ * The names a destructured property binds with a default:
+ * `{ media = fallback }`, `{ media: files = fallback }`.
+ */
+function defaultedNames(property: unknown): string[] {
+  const value = isNode(property) ? property.value : undefined;
+  return isNode(value) && value.type === "AssignmentPattern"
+    ? bindingNames(value)
+    : [];
 }
 
 /** The package whose `nextly` export is the Direct API. */
@@ -748,7 +770,7 @@ function readDestructure(
   elsewhere: Set<string>
 ): void {
   if (node.type !== "VariableDeclarator" || !isNode(node.id)) return;
-  serviceBindings(node.id, node.init, bound.services);
+  serviceBindings(node.id, node.init, bound.services, bound.defaulted);
   if (nameOf(unwrapped(node.init)) === "services") return;
   // `const [a, b] = …` and `const { a } = …`; a plain name is read by
   // `readAssignment`.
@@ -805,6 +827,7 @@ function boundNames(root: SyntaxNode): Bound {
     configured: new Set(),
     passed: new Set(),
     services: new Map(),
+    defaulted: new Set(),
     ambiguous: new Set(),
     unknown: new Map(),
     namespaces: new Set(),
@@ -1117,6 +1140,32 @@ function ambiguousListing(name: string): Decision {
   };
 }
 
+/**
+ * The listing for a service method called on a name the codemod cannot tie to
+ * one plugin service: one bound with a default, which may hold the default,
+ * or one the file also gives something else.
+ */
+function serviceOwnerListing(
+  owner: unknown,
+  method: string,
+  bound: Bound
+): Decision | undefined {
+  if (!isNode(owner) || owner.type !== "Identifier") return undefined;
+  const name = owner.name as string;
+  if (bound.defaulted.has(name)) {
+    return {
+      kind: "list",
+      reason: `the name \`${name}\` is bound with a default, which it may hold: if it is the plugin's service, give it \`as: "system"\``,
+    };
+  }
+  const serviceMethod = Object.values(SERVICE_OPTIONS_AT).some(table =>
+    Object.hasOwn(table, method)
+  );
+  return bound.ambiguous.has(name) && serviceMethod
+    ? ambiguousListing(name)
+    : undefined;
+}
+
 /** The listing for options that may set `overrideAccess` to undefined. */
 const SPREAD_LISTING: Decision = {
   kind: "list",
@@ -1313,6 +1362,9 @@ function constructionDecision(
   const access = accessSaid(object, CONSTRUCTION_ACCESS);
   if (access.said === "stated") return { kind: "leave" };
   if (access.said === "unsure") return unsureListing(access.key);
+  // A spread may set `overrideAccess` to undefined, which would overwrite
+  // trust put before it, as a Direct API call's may.
+  if (keysOf(object).spreads) return SPREAD_LISTING;
   return {
     kind: "edit",
     edits: [firstEntry(source, object, "overrideAccess: true")],
@@ -1562,20 +1614,8 @@ function serviceCallDecision(
   method: string,
   bound: Bound
 ): Decision | undefined {
-  // A service's method called on a name the file also gives something else.
-  const ownerName =
-    isNode(owner) && owner.type === "Identifier"
-      ? (owner.name as string)
-      : undefined;
-  if (
-    ownerName !== undefined &&
-    bound.ambiguous.has(ownerName) &&
-    Object.values(SERVICE_OPTIONS_AT).some(table =>
-      Object.hasOwn(table, method)
-    )
-  ) {
-    return ambiguousListing(ownerName);
-  }
+  const listed = serviceOwnerListing(owner, method, bound);
+  if (listed) return listed;
   const service = serviceReached(owner, method, bound.services);
   if (!service) return undefined;
   if (!("list" in service)) {

@@ -326,6 +326,32 @@ describe("a Direct API call that relied on the trusted default", () => {
     expect(unrewritable.map(site => site.call)).toEqual(["new Nextly"]);
   });
 
+  it("lists an instance of one's own whose options spread in a value", () => {
+    // The spread may set `overrideAccess` to undefined, which would overwrite
+    // trust put before it, and the instance would then be checked.
+    for (const source of [
+      `import { Nextly } from "nextly";\nconst api = new Nextly({ ...options });`,
+      `import { Nextly } from "nextly";\nconst api = new Nextly({ db, ...options });`,
+    ]) {
+      const { output, rewritten, unrewritable } = run(source);
+      expect(output, source).toBe(source);
+      expect(rewritten, source).toEqual([]);
+      expect(
+        unrewritable.map(site => site.reason),
+        source
+      ).toEqual([expect.stringContaining("spread in a value")]);
+    }
+    // Options it can read are still made trusted, and stated access is kept.
+    expect(
+      run(`import { Nextly } from "nextly";\nconst api = new Nextly({ db });`)
+        .output
+    ).toBe(
+      `import { Nextly } from "nextly";\nconst api = new Nextly({ overrideAccess: true, db });`
+    );
+    const stated = `import { Nextly } from "nextly";\nconst api = new Nextly({ ...options, overrideAccess: false });`;
+    expect(run(stated).output).toBe(stated);
+  });
+
   it("keeps a Windows line break where options span lines", () => {
     expect(run(`nextly.find({\r\n  collection: "posts",\r\n});`).output).toBe(
       `nextly.find({\r\n  overrideAccess: true,\r\n  collection: "posts",\r\n});`
@@ -492,6 +518,28 @@ describe("a plugin service call that relied on the trusted default", () => {
         "const direct = ctx.services.collections;",
         'await direct.listEntries(slug, undefined, { as: "system" });',
       ].join("\n")
+    );
+  });
+
+  it("lists calls on a service name bound with a default, which may hold the default", () => {
+    for (const source of [
+      "const { media = fallback } = ctx.services;\nawait media.findById(id);",
+      "const { media: files = fallback } = ctx.services;\nawait files.findById(id);",
+    ]) {
+      const { output, rewritten, unrewritable } = runPlugin(source);
+      expect(output, source).toBe(source);
+      expect(rewritten, source).toEqual([]);
+      expect(
+        unrewritable.map(site => site.reason),
+        source
+      ).toEqual([expect.stringContaining("bound with a default")]);
+    }
+    // Bound with none, it is the plugin's service, and is rewritten.
+    expect(
+      runPlugin("const { media } = ctx.services;\nawait media.findById(id);")
+        .output
+    ).toBe(
+      'const { media } = ctx.services;\nawait media.findById(id, { as: "system" });'
     );
   });
 
