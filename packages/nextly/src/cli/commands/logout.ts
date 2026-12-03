@@ -66,6 +66,23 @@ const notRevoked = (
   redirect: CliError | null = null
 ): SiteSignOut => ({ kind: "not-revoked", status, redirect });
 
+/**
+ * A store holding one sign-in in memory: a renewal made only to sign it out
+ * is written here, never over the sign-in kept for the site.
+ */
+export function inMemory(
+  signIn: StoredSignIn
+): Pick<SignInStore, "readEach" | "write"> {
+  let held = signIn;
+  return {
+    readEach: () => Promise.resolve([held]),
+    write: renewed => {
+      held = renewed;
+      return Promise.resolve();
+    },
+  };
+}
+
 /** Revoke on the site with a good access token. */
 async function revokeOnSite(
   site: string,
@@ -134,8 +151,10 @@ export async function runLogout(
   const site = siteOrigin(given);
   if (site === null) throw signInSiteNotHttps("logout");
   const { store, warning } = await deps.openStore();
-  const stored = await store.read(site);
-  if (stored === null) {
+  // Every sign-in kept for the site: after a keychain outage, the keychain
+  // and the file may each hold one, and each is signed out.
+  const held = await store.readEach(site);
+  if (held.length === 0) {
     // With no keychain answering, only the file was looked in: a sign-in
     // kept in the keychain earlier may still be there, so this is not
     // "not signed in".
@@ -158,21 +177,30 @@ export async function runLogout(
     });
     return;
   }
-  // The person asked to be signed out here, so the sign-in is removed here
-  // whatever the site answered; when the site did not revoke it (no answer,
-  // an error, a redirect), the command ends saying so.
-  const onSite = await signOutOnSite(stored, {
-    store,
-    settingsFolder: deps.settingsFolder,
-    fetch: deps.fetch,
-    now: deps.now,
-  });
+  // The person asked to be signed out here, so every sign-in is removed
+  // here whatever the site answered; when the site did not revoke one (no
+  // answer, an error, a redirect), the command ends saying so.
+  const outcomes: SiteSignOut[] = [];
+  for (const stored of held) {
+    outcomes.push(
+      await signOutOnSite(stored, {
+        store,
+        settingsFolder: deps.settingsFolder,
+        fetch: deps.fetch,
+        now: deps.now,
+      })
+    );
+  }
   await store.remove(site);
-  if (onSite.kind === "not-revoked") {
-    if (onSite.redirect !== null) {
-      throw signedOutHereAfterRedirect(site, onSite.redirect);
+  const unrevoked = outcomes.find(
+    (outcome): outcome is Extract<SiteSignOut, { kind: "not-revoked" }> =>
+      outcome.kind === "not-revoked"
+  );
+  if (unrevoked !== undefined) {
+    if (unrevoked.redirect !== null) {
+      throw signedOutHereAfterRedirect(site, unrevoked.redirect);
     }
-    throw signOutSiteUnreachable(site, onSite.status);
+    throw signOutSiteUnreachable(site, unrevoked.status);
   }
   deps.logger.success(`Signed out of ${site}.`);
 }

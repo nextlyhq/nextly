@@ -47,7 +47,7 @@ import { NextlyError } from "../errors/nextly-error";
 import { getTrustedClientIp } from "../utils/get-trusted-client-ip";
 import type { ProxyTrustSettings } from "../utils/proxy-trust";
 
-import { readJsonBody } from "./read-json-body";
+import { readBoundedJsonBody } from "./read-json-body";
 import {
   privateToSession,
   respondAction,
@@ -102,8 +102,17 @@ const codeSchema = z.object({ code: z.string().max(40) });
 const renewSchema = z.object({ refreshToken: z.string().max(400) });
 
 /** A body read and parsed, or a validation error naming no value. */
+/**
+ * The most any sign-in step's body holds: a few short fields. Read no
+ * further than this, so a body a public step is sent is refused before it
+ * is all buffered, whatever fields it carries.
+ */
+const SIGN_IN_BODY_LIMIT = 8 * 1024;
+
 async function bodyOf<T>(request: Request, schema: z.ZodType<T>): Promise<T> {
-  const parsed = schema.safeParse(await readJsonBody(request));
+  const parsed = schema.safeParse(
+    await readBoundedJsonBody(request, SIGN_IN_BODY_LIMIT)
+  );
   if (!parsed.success) {
     throw NextlyError.validation({
       errors: parsed.error.issues.map(issue => ({
@@ -579,7 +588,25 @@ export type CliSignInHandlers = ReturnType<typeof createCliSignInHandlers>;
  * Send a parsed route to its handler: the path's request or credential id,
  * where it has one, goes with it.
  */
-export function dispatchCliSignIn(
+/**
+ * Serve one sign-in route, marking its answer as never to be cached: it
+ * carries tokens, a poll token or a sign-in's state, whether it signed in,
+ * waited or refused. These routes are served outside the auth router,
+ * which marks its own answers so.
+ */
+export async function dispatchCliSignIn(
+  handlers: CliSignInHandlers,
+  request: Request,
+  method: string,
+  routeParams: Record<string, string>
+): Promise<Response> {
+  const response = await answerFor(handlers, request, method, routeParams);
+  response.headers.set("Cache-Control", "no-store");
+  response.headers.set("Pragma", "no-cache");
+  return response;
+}
+
+function answerFor(
   handlers: CliSignInHandlers,
   request: Request,
   method: string,

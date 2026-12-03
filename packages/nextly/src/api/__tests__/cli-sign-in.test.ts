@@ -348,6 +348,75 @@ describe("the approver's email, looked up once the sign-in is made", () => {
   });
 });
 
+describe("what every sign-in route answers", () => {
+  // Answers carry tokens, a poll token or a sign-in's state: none may be
+  // kept by a browser or proxy cache, whether it signed in, waited or
+  // refused.
+  it.each([
+    [
+      "a phone sign-in's start",
+      () =>
+        call("startPhoneSignIn", {}, { body: { machine: "m", system: "s" } }),
+    ],
+    [
+      "a poll still waiting",
+      async () => {
+        const started = await json(
+          await call(
+            "startPhoneSignIn",
+            {},
+            { body: { machine: "m", system: "s" } }
+          )
+        );
+        return call(
+          "pollPhoneSignIn",
+          {},
+          { body: { pollToken: started.pollToken } }
+        );
+      },
+    ],
+    [
+      "a refused renewal",
+      () =>
+        call("renewCliSignIn", {}, { body: { refreshToken: "not-a-token" } }),
+    ],
+    [
+      "a browser sign-in's start",
+      () =>
+        call(
+          "startBrowserSignIn",
+          {},
+          {
+            body: {
+              codeChallenge: "c".repeat(43),
+              redirectUri: "http://127.0.0.1:49152/callback",
+              state: "s".repeat(24),
+              machine: "m",
+              system: "s",
+            },
+          }
+        ),
+    ],
+  ])("marks %s as never to be cached", async (_case, answer) => {
+    const response = await answer();
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(response.headers.get("pragma")).toBe("no-cache");
+  });
+
+  it("refuses a body larger than any sign-in step takes, however its fields read", async () => {
+    // Fields a step ignores still had to be read: the body itself is bounded.
+    const response = await call(
+      "startPhoneSignIn",
+      {},
+      {
+        body: { machine: "m", system: "s", padding: "x".repeat(100_000) },
+      }
+    );
+    expect(response.status).toBe(400);
+    expect(JSON.stringify(await json(response))).toContain("too_large");
+  });
+});
+
 describe("a phone sign-in through the routes", () => {
   async function startPhone() {
     const response = await call(

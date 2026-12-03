@@ -9,6 +9,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -133,6 +134,70 @@ describe("with a system keychain", () => {
     await store.write(renewed);
     expect(await store.read(signIn.issuer)).toEqual(renewed);
     expect(await noKeychain.store.read(signIn.issuer)).toBeNull();
+  });
+
+  /** A sign-in kept in the keychain, then another kept in the file during an outage. */
+  async function keptInBoth() {
+    const keychain = memoryKeychain();
+    const both = await openSignInStore({
+      loadBinding: async () => keychain.binding,
+      settingsFolder: home,
+      projectFolder: project,
+    });
+    const inKeychain = signIn;
+    await both.store.replace(inKeychain);
+    const noKeychain = await openSignInStore({
+      loadBinding: async () => {
+        throw new Error("no binding");
+      },
+      settingsFolder: home,
+      projectFolder: project,
+    });
+    const inFile: StoredSignIn = {
+      ...signIn,
+      credentialId: "ncc_ffffffffffffffffffffffffffffffff",
+      refreshToken: "nxcli_ncc_ffffffffffffffffffffffffffffffff.0.later.tag",
+      signInEndsAt: "2027-03-01T10:00:00.000Z",
+    };
+    await noKeychain.store.write(inFile);
+    return {
+      store: both.store,
+      file: noKeychain.store,
+      keychain,
+      inKeychain,
+      inFile,
+    };
+  }
+
+  it("shows both sign-ins kept for a site, the keychain's and the file's, and reads the newer", async () => {
+    const { store, inKeychain, inFile } = await keptInBoth();
+    expect(
+      (await store.readEach(signIn.issuer)).map(kept => kept.credentialId)
+    ).toEqual([inKeychain.credentialId, inFile.credentialId]);
+    expect(await store.read(signIn.issuer)).toEqual(inFile);
+  });
+
+  it("never writes a renewal over a different sign-in in the keychain", async () => {
+    // Renewing the file's sign-in must not replace the keychain's, which
+    // would then be kept nowhere.
+    const { store, file, inKeychain, inFile } = await keptInBoth();
+    const renewed = { ...inFile, refreshToken: `${inFile.refreshToken}.next` };
+    await store.write(renewed);
+    expect(
+      (await store.readEach(signIn.issuer)).map(kept => kept.refreshToken)
+    ).toEqual([inKeychain.refreshToken, renewed.refreshToken]);
+    expect(await file.read(signIn.issuer)).toEqual(renewed);
+  });
+
+  it("replaces every sign-in kept for a site with a new one, in the keychain", async () => {
+    const { store, file } = await keptInBoth();
+    const replacing = {
+      ...signIn,
+      credentialId: "ncc_eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    };
+    await store.replace(replacing);
+    expect(await store.readEach(signIn.issuer)).toEqual([replacing]);
+    expect(await file.read(signIn.issuer)).toBeNull();
   });
 
   it("asks Linux for its Secret Service, never the kernel keyring that forgets at reboot", async () => {
@@ -346,6 +411,42 @@ describe("the project folder", () => {
       logContext: { reason: "sign-in-store-inside-the-project" },
     });
   });
+
+  it.each([
+    ["the settings folder itself", false],
+    ["a folder above the settings folder", true],
+  ])(
+    "never holds it in a project that %s links into",
+    async (_case, linkAbove) => {
+      // Managed dotfiles: ~/.config, or ~/.config/nextly, is a link into a
+      // project's folder. By its path the settings folder is outside the
+      // project; where it really is, it is inside it.
+      const dotfiles = join(home, "code", "dotfiles");
+      mkdirSync(dotfiles, { recursive: true });
+      writeFileSync(join(dotfiles, "package.json"), "{}");
+      const config = join(home, ".config");
+      if (linkAbove) {
+        mkdirSync(join(dotfiles, "config", "nextly"), { recursive: true });
+        symlinkSync(join(dotfiles, "config"), config);
+      } else {
+        mkdirSync(config, { recursive: true });
+        mkdirSync(join(dotfiles, "nextly"), { recursive: true });
+        symlinkSync(join(dotfiles, "nextly"), join(config, "nextly"));
+      }
+      await expect(
+        openSignInStore({
+          loadBinding: async () => {
+            throw new Error("no binding");
+          },
+          settingsFolder: join(config, "nextly"),
+          projectFolder: dotfiles,
+          homeFolder: home,
+        })
+      ).rejects.toMatchObject({
+        logContext: { reason: "sign-in-store-inside-the-project" },
+      });
+    }
+  );
 
   it("never holds it in a project the command runs from a folder of", async () => {
     // Run from the project's src folder: the project is the nearest folder

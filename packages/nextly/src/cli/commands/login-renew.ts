@@ -62,7 +62,7 @@ export async function freshSignIn(
   signIn: StoredSignIn,
   deps: {
     /** Where the renewed sign-in is kept: read again inside the lock. */
-    store: Pick<SignInStore, "read" | "write">;
+    store: Pick<SignInStore, "readEach" | "write">;
     settingsFolder: string;
     fetch: SiteFetch;
     now: () => number;
@@ -70,7 +70,12 @@ export async function freshSignIn(
 ): Promise<FreshSignIn> {
   if (stillGood(signIn, deps.now())) return { kind: "fresh", signIn };
   return withRenewalLock(deps.settingsFolder, signIn.issuer, async () => {
-    const current = (await deps.store.read(signIn.issuer)) ?? signIn;
+    // The same sign-in as kept now, renewed meanwhile perhaps: matched by its
+    // credential, as the site may have another kept beside it.
+    const current =
+      (await deps.store.readEach(signIn.issuer)).find(
+        kept => kept.credentialId === signIn.credentialId
+      ) ?? signIn;
     if (stillGood(current, deps.now()))
       return { kind: "fresh", signIn: current };
     const answer = await callSite(

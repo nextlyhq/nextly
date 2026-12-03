@@ -23,6 +23,7 @@ import { hostname, release, type } from "node:os";
 
 import type { Command } from "commander";
 
+import { NextlyError } from "../../errors/nextly-error";
 import { createContext, type GlobalOptions } from "../context";
 import { reportDryRun } from "../dry-run";
 import type { CliError } from "../errors";
@@ -42,6 +43,7 @@ import {
   type SignInStore,
   type StoredSignIn,
 } from "../keychain";
+import { withRenewalLock } from "../keychain/renewal-lock";
 import { settingsFolder } from "../local-settings";
 import { addressToOpen, openInBrowser } from "../open-address";
 import type { Logger } from "../utils/logger";
@@ -54,7 +56,7 @@ import {
   type SiteAnswer,
   type SiteFetch,
 } from "./login-site";
-import { signOutOnSite } from "./logout";
+import { inMemory, signOutOnSite } from "./logout";
 
 /** How long the command line waits for the person to approve. */
 const APPROVAL_WAIT_MS = 10 * 60_000;
@@ -278,7 +280,7 @@ export async function runLogin(
   // asked for anything: a store that refuses, or a damaged sign-in file,
   // then ends the command before a sign-in is made that nothing could keep.
   const { store, warning } = await deps.openStore();
-  const earlier = await store.read(site);
+  const earlier = await store.readEach(site);
   if (options.dryRun) {
     reportDryRun(deps.logger, {
       changes: [
@@ -289,7 +291,7 @@ export async function runLogin(
             : `a sign-in to ${site} through the browser, or by phone where no browser opens`,
         },
         { action: "write", target: `the sign-in to ${store.location}` },
-        ...(earlier === null
+        ...(earlier.length === 0
           ? []
           : [
               {
@@ -313,9 +315,32 @@ export async function runLogin(
   const stored = storedFrom(site, tokens);
   if (stored === null) throw signInNotFinished(site, null);
   if (warning) deps.logger.warn(warning);
-  try {
-    await store.write(stored);
-  } catch (error) {
+  // Kept under the site's own lock, as a renewal is: what it replaces is
+  // read there, at the moment of replacing, so two logins to one site that
+  // overlap each sign out exactly what the other kept before it.
+  const kept = await withRenewalLock(
+    deps.settingsFolder,
+    stored.issuer,
+    async () => {
+      const displaced = await store.readEach(stored.issuer);
+      try {
+        await store.replace(stored);
+        return { displaced, failure: null };
+      } catch (error) {
+        // Kept as thrown, to end the command with once the lock is given
+        // back; anything thrown that is not an error is named as one.
+        const failure =
+          error instanceof Error
+            ? error
+            : NextlyError.internal({
+                logContext: { reason: "sign-in-not-kept" },
+              });
+        return { displaced, failure };
+      }
+    }
+  );
+  // Signed out outside the lock, which a renewal made to sign out takes.
+  if (kept.failure !== null) {
     // Nothing here holds the sign-in, so nothing could ever revoke it later:
     // revoke it now with the access token just issued, then end with why
     // it could not be kept.
@@ -324,16 +349,20 @@ export async function runLogin(
     if (await stillHeld(store, stored)) {
       await store.remove(stored.issuer).catch(() => false);
     }
-    // A write can fail after replacing the earlier sign-in (the keychain
-    // took it, and the fallback file after it failed): with no copy of the
-    // earlier one kept any more, it is signed out on the site too. One the
+    // A replace can fail after clearing an earlier sign-in (the keychain
+    // took the new one, and the fallback file after it failed): with no
+    // copy of it kept any more, it is signed out on the site too. One the
     // store still holds is left as it was.
-    if (earlier !== null && !(await stillHeld(store, earlier))) {
-      await signOutEarlier(earlier, deps).catch(() => undefined);
+    for (const displaced of kept.displaced) {
+      if (!(await stillHeld(store, displaced))) {
+        await signOutEarlier(displaced, deps).catch(() => undefined);
+      }
     }
-    throw error;
+    throw kept.failure;
   }
-  if (earlier !== null) await signOutEarlier(earlier, deps);
+  for (const displaced of kept.displaced) {
+    await signOutEarlier(displaced, deps);
+  }
   // Who it is signed in as, so a person signed in to the admin as someone
   // else notices before the command line acts as them.
   const email = tokens.email;
@@ -376,11 +405,11 @@ async function signOutEarlier(
 
 /** Whether `store` still holds `signIn`; one it cannot read holds nothing. */
 async function stillHeld(
-  store: Pick<SignInStore, "read">,
+  store: Pick<SignInStore, "readEach">,
   signIn: StoredSignIn
 ): Promise<boolean> {
-  const held = await store.read(signIn.issuer).catch(() => null);
-  return held?.credentialId === signIn.credentialId;
+  const held = await store.readEach(signIn.issuer).catch(() => []);
+  return held.some(kept => kept.credentialId === signIn.credentialId);
 }
 
 /** Sign out, on the site, a sign-in made just now that could not be kept. */
@@ -394,21 +423,6 @@ async function signOutKeptNowhere(
     fetch: deps.fetch,
     now: deps.now,
   });
-}
-
-/**
- * A store holding one sign-in in memory: a renewal made only to sign it out
- * is written here, never over the sign-in kept for the site.
- */
-function inMemory(signIn: StoredSignIn): Pick<SignInStore, "read" | "write"> {
-  let held = signIn;
-  return {
-    read: () => Promise.resolve(held),
-    write: renewed => {
-      held = renewed;
-      return Promise.resolve();
-    },
-  };
 }
 
 /** The outside world as a real run meets it. */

@@ -32,7 +32,11 @@ import { SlidingWindowMemoryStore } from "../../../auth/middleware/sliding-windo
 import { NextlyError } from "../../../errors/nextly-error";
 import { parseRestRoute } from "../../../route-handler/route-parser";
 import { formatCliError, toCliError } from "../../errors";
-import { openSignInStore, type SignInStore } from "../../keychain";
+import {
+  openSignInStore,
+  type KeychainBinding,
+  type SignInStore,
+} from "../../keychain";
 import { runLogin, type LoginDeps } from "../login";
 import { registerLoginCommands } from "../login.command";
 import { listenForRedirect } from "../login-loopback";
@@ -211,6 +215,39 @@ function deps(overrides: Partial<LoginDeps> = {}): LoginDeps {
     },
     now: Date.now,
     ...overrides,
+  };
+}
+
+/** A system keychain held in memory, answering every call. */
+function memoryKeychainBinding(): KeychainBinding {
+  const items = new Map<string, string>();
+  return {
+    AsyncEntry: class {
+      private readonly key: string;
+      constructor(service: string, account: string) {
+        this.key = `${service}\u0000${account}`;
+      }
+      async getPassword() {
+        return items.get(this.key) ?? null;
+      }
+      async setPassword(value: string) {
+        items.set(this.key, value);
+      }
+      async deletePassword() {
+        return items.delete(this.key);
+      }
+    },
+  };
+}
+
+/** What `nextly logout` runs with, over the test's own store. */
+function logoutDepsFor() {
+  return {
+    fetch: siteFetch,
+    openStore: async () => ({ store, warning: null }),
+    settingsFolder: folder,
+    logger: deps().logger,
+    now: Date.now,
   };
 }
 
@@ -517,7 +554,7 @@ describe("nextly login", () => {
     // hold the sign-in, so nothing could ever revoke it later.
     const refusing: SignInStore = {
       ...store,
-      write: async () => {
+      replace: async () => {
         throw new Error("the keychain refused the write");
       },
     };
@@ -545,8 +582,8 @@ describe("nextly login", () => {
     if (!first) throw new Error("not signed in");
     const halfDone: SignInStore = {
       ...store,
-      write: async signIn => {
-        await store.write(signIn);
+      replace: async signIn => {
+        await store.replace(signIn);
         throw new Error("the fallback file is damaged");
       },
     };
@@ -574,7 +611,7 @@ describe("nextly login", () => {
     if (!first) throw new Error("not signed in");
     const refusing: SignInStore = {
       ...store,
-      write: async () => {
+      replace: async () => {
         throw new Error("the keychain refused the write");
       },
     };
@@ -589,6 +626,48 @@ describe("nextly login", () => {
     expect(
       await credentials.verify(first.accessToken, "command")
     ).toMatchObject({ ok: true });
+  });
+
+  it("keeps one sign-in, and revokes the other, when two logins to one site overlap", async () => {
+    // Both start before either is approved, so each finds no earlier
+    // sign-in; whichever keeps its own last must revoke the one it displaced.
+    await Promise.all([runLogin(site, {}, deps()), runLogin(site, {}, deps())]);
+    const kept = await store.read(site);
+    const live = await credentials.listFor(person);
+    expect(live.map(held => held.credentialId)).toEqual([kept?.credentialId]);
+  });
+
+  it("signs out every sign-in kept through a keychain outage, the keychain's and the file's", async () => {
+    // Signed in with the keychain answering; signed in again while it did
+    // not, which kept the new sign-in in the file; then signed out with the
+    // keychain back: both are revoked, and nothing is left kept.
+    const keychain = memoryKeychainBinding();
+    const withKeychain = async () =>
+      openSignInStore({
+        settingsFolder: folder,
+        projectFolder: project,
+        loadBinding: async () => keychain,
+      });
+    const withoutKeychain = async () =>
+      openSignInStore({
+        settingsFolder: folder,
+        projectFolder: project,
+        loadBinding: async () => {
+          throw new Error("the keychain did not answer");
+        },
+      });
+    await runLogin(site, {}, deps({ openStore: withKeychain }));
+    const inKeychain = await (await withKeychain()).store.read(site);
+    await runLogin(site, {}, deps({ openStore: withoutKeychain }));
+    const inFile = await (await withoutKeychain()).store.read(site);
+    if (!inKeychain || !inFile) throw new Error("not signed in twice");
+    await runLogout(site, {}, { ...logoutDepsFor(), openStore: withKeychain });
+    for (const signIn of [inKeychain, inFile]) {
+      expect(
+        await credentials.verify(signIn.accessToken, "command")
+      ).toMatchObject({ ok: false });
+    }
+    expect(await (await withKeychain()).store.readEach(site)).toEqual([]);
   });
 
   it("opens where it keeps sign-ins before starting one, so a refusal there leaves nothing live on the site", async () => {
