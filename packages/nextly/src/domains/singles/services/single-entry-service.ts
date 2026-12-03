@@ -307,6 +307,23 @@ export class SingleEntryService extends BaseService {
   }
 
   /**
+   * The restore write's Single seam, passed through to the mutation service
+   * with the key its caller handed it; see
+   * `SingleMutationService.restoreSingleOnTx`. Only the restore write holds
+   * the key, so the seam refuses any other caller that reaches it here.
+   */
+  restoreSingleOnTx(
+    ...args: Parameters<SingleMutationService["restoreSingleOnTx"]>
+  ): ReturnType<SingleMutationService["restoreSingleOnTx"]> {
+    return this.mutationService.restoreSingleOnTx(...args);
+  }
+
+  /** What a restore of this Single needs made ready before its transaction. */
+  prepareSingleRestore(slug: string): Promise<void> {
+    return this.mutationService.prepareSingleRestore(slug);
+  }
+
+  /**
    * {@link discardWorkingDraft}, answering how many drafts it removed, counted
    * by the delete made under the Single's lock. A separate method so the
    * published `discardWorkingDraft` keeps its contract.

@@ -21,6 +21,7 @@ import { seedLiveAuthor } from "../../../releases/__tests__/helpers/live-author"
 import {
   defineCollection,
   defineFieldGroup,
+  defineSingle,
   fieldGroup,
   number,
   text,
@@ -44,6 +45,7 @@ const POSTS = "rw_posts";
 // A collection made in the Schema Builder, as development makes one.
 const PAGES = "rw_pages";
 const SEO = "rw_seo";
+const SITE = "rw_site";
 const LANGUAGES = { locales: ["en", "de"], defaultLocale: "en" };
 
 /** The run, for the site's first person: its super-admin. */
@@ -65,6 +67,18 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
         slug: SEO,
         localized: true,
         fields: [text({ name: "metaTitle", localized: true })],
+      }),
+    ],
+    singles: [
+      defineSingle({
+        slug: SITE,
+        localized: true,
+        status: true,
+        versions: { drafts: true },
+        fields: [
+          text({ name: "headline", localized: true }),
+          number({ name: "year" }),
+        ],
       }),
     ],
     collections: [
@@ -503,5 +517,128 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
         await t.nextly.findByID({ collection: PAGES, id, locale })
       ).toMatchObject({ id, heading, rank: 7 });
     }
+  });
+
+  it("replaces the document a Single holds with the one restored, in two languages, every system value as given", async () => {
+    const t = await boot(dialect);
+    // A first read makes the Single's document, so the restore replaces one.
+    const before = (await t.nextly.findSingle({ slug: SITE })) as {
+      id?: unknown;
+    };
+    const id = "8e7f6a5b-4c3d-4e2f-9a1b-0c9d8e7f6a5b";
+    expect(String(before.id)).not.toBe(id);
+    const base = postInTwoLanguages(id);
+    const { versions: _none, createdBy: _author, ...rest } = base;
+    const single: RestoredEntry = {
+      ...rest,
+      kind: "single",
+      slug: SITE,
+      values: { title: "Site", slug: SITE, year: 2024 },
+      languages: {
+        en: { ...base.languages.en, values: { headline: "Welcome" } },
+        de: { ...base.languages.de, values: { headline: "Willkommen" } },
+      },
+    };
+
+    expect(await restore(t, single)).toEqual({ restored: true, id });
+
+    const meta = (await (
+      t.getService("singleRegistryService" as never) as unknown as {
+        getSingleBySlug(slug: string): Promise<{ tableName: string } | null>;
+      }
+    ).getSingleBySlug(SITE)) as { tableName: string };
+    const rows = await t.adapter.select<Record<string, unknown>>(
+      meta.tableName,
+      {}
+    );
+    expect(rows.map(row => row.id)).toEqual([id]);
+    const [row] = rows;
+    expect({
+      createdAt: moment(row.created_at ?? row.createdAt),
+      updatedAt: moment(row.updated_at ?? row.updatedAt),
+      firstPublishedAt: moment(row.first_published_at ?? row.firstPublishedAt),
+      status: row.status,
+      revision: Number(row._revision),
+    }).toEqual({
+      createdAt: single.createdAt.getTime(),
+      updatedAt: single.updatedAt.getTime(),
+      firstPublishedAt: single.firstPublishedAt?.getTime(),
+      status: "published",
+      revision: 9,
+    });
+    const kept = await languageColumns(
+      t,
+      dialect,
+      `${meta.tableName}_locales`,
+      id
+    );
+    expect(kept).toMatchObject({
+      en: { revision: 4, updatedAt: single.languages.en.updatedAt.getTime() },
+      de: { revision: 2, updatedAt: single.languages.de.updatedAt.getTime() },
+    });
+    for (const [locale, headline] of [
+      ["en", "Welcome"],
+      ["de", "Willkommen"],
+    ] as const) {
+      expect(await t.nextly.findSingle({ slug: SITE, locale })).toMatchObject({
+        id,
+        headline,
+        year: 2024,
+      });
+    }
+    const versions = await t.adapter.select<Record<string, unknown>>(
+      VERSIONS_TABLE,
+      { where: { and: [{ column: "entryId", op: "=", value: id }] } }
+    );
+    expect(
+      versions
+        .map(version => ({ locale: version.locale, run: version.importRunId }))
+        .sort((a, b) => String(a.locale).localeCompare(String(b.locale)))
+    ).toEqual([
+      { locale: "de", run: "run-1" },
+      { locale: "en", run: "run-1" },
+    ]);
+  });
+
+  it("refuses a caller without the restore write's key on both seams, writing nothing", async () => {
+    const t = await boot(dialect);
+    const id = "9f8a7b6c-5d4e-4f3a-8b2c-1d0e9f8a7b6c";
+    const entry = postInTwoLanguages(id);
+    await prepareRestore([entry, { kind: "single", slug: SITE }]);
+    const forged = Symbol("nextly.restore-write") as never;
+    const collections = (
+      t.getService("collectionsHandler" as never) as unknown as {
+        getEntryService(): {
+          restoreEntryOnTx(...args: unknown[]): Promise<unknown>;
+        };
+      }
+    ).getEntryService();
+    const singles = t.getService("singleEntryService" as never) as unknown as {
+      restoreSingleOnTx(...args: unknown[]): Promise<unknown>;
+    };
+
+    for (const call of [
+      () =>
+        t.adapter.transaction(tx =>
+          collections.restoreEntryOnTx(tx, entry, runOf(), forged)
+        ),
+      () =>
+        t.adapter.transaction(tx =>
+          singles.restoreSingleOnTx(
+            tx,
+            { ...entry, kind: "single", slug: SITE },
+            runOf(),
+            forged
+          )
+        ),
+    ]) {
+      await expect(call()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    }
+    const table = await tableOf(t, POSTS);
+    expect(
+      await t.adapter.select(table, {
+        where: { and: [{ column: "id", op: "=", value: id }] },
+      })
+    ).toEqual([]);
   });
 });
