@@ -41,6 +41,7 @@ import { unwrittenOver } from "../../domains/schema/pending/__tests__/helpers/un
 import type { NextlySchemaSnapshot } from "../../domains/schema/pipeline/diff/types";
 
 import type { UnwrittenChanges } from "../../domains/schema/migrate/unwritten-changes";
+import { builderDefinitionIgnored } from "../errors/areas/migrations";
 
 import { runChecks } from "./migrate-check";
 
@@ -768,6 +769,149 @@ describe("runChecks (F11 PR 4)", () => {
           "`20260102_120000_001_add_posts.sql` has no paired snapshot"
         )
       );
+    });
+  });
+
+  // A hand-written migration has no snapshot of its own, so what it makes is in no snapshot until
+  // one names it (`accountsFor`). Until then the newest snapshot is not the schema the migrations
+  // make, and the changes not yet in a migration cannot be told from what it makes.
+  describe("a hand-written migration that changes the schema, which no snapshot accounts for", () => {
+    const GENERATED = "20260101_120000_001_initial";
+    const HAND_WRITTEN = "20260102_120000_001_add_slug.sql";
+
+    /** The generated first migration, then a hand-written one after it whose UP runs `up`. */
+    async function historyWith(up: string): Promise<void> {
+      const sqlContent = "-- placeholder";
+      await writeFile(
+        join(migrationsDir, `${GENERATED}.sql`),
+        sqlContent,
+        "utf-8"
+      );
+      await writeSnapshot(
+        join(migrationsDir, "meta"),
+        GENERATED,
+        POSTS_DESIRED,
+        sqlContent
+      );
+      const blank = formatBlankFile(
+        "add_slug",
+        "postgresql",
+        new Date("2026-01-02T12:00:00Z"),
+        { line: blankLineHeader({ parent: GENERATED, merges: [] }) }
+      );
+      expect(blank).toContain("-- UP\n");
+      await writeFile(
+        join(migrationsDir, HAND_WRITTEN),
+        blank.replace("-- UP\n", `-- UP\n${up}\n`),
+        "utf-8"
+      );
+    }
+
+    /** Everything the check printed in the error shape, in order. */
+    const printedText = () =>
+      printed.mock.calls.map((call: unknown[]) => String(call[0])).join("\n");
+
+    // The comparison answers with a table not yet in a migration: listed, it would read as a
+    // change no migration records when it may be what the hand-written migration makes.
+    const SOMETHING_PENDING = driftOf(
+      tablesOf([{ slug: "notes", tableName: "dc_notes", fields: [] }]).tables
+    );
+
+    it("ends with exit 2 naming the file and the command that records a snapshot for it, and lists no pending change", async () => {
+      await historyWith(`ALTER TABLE "dc_posts" ADD COLUMN "slug" text;`);
+      const unwritten = vi.fn(SOMETHING_PENDING);
+
+      const logger = makeLogger();
+      await runChecks({
+        migrationsDir,
+        unwritten,
+        dialect: "postgresql",
+        logger: logger as unknown as Parameters<typeof runChecks>[0]["logger"],
+      });
+
+      expect(exitSpy).toHaveBeenCalledWith(2);
+      expect(exitSpy).not.toHaveBeenCalledWith(1);
+      const text = printedText();
+      expect(text).toContain("✗ The migration history is unverifiable.");
+      expect(text).toContain(
+        "No snapshot accounts for these hand-written migrations, which change schema:"
+      );
+      expect(text).toContain(`  ${HAND_WRITTEN}`);
+      expect(text).toContain(
+        "Pending schema changes can't be listed until one does, so none are."
+      );
+      expect(text).toContain(
+        "Next: Make the configuration describe what they make, then run `nextly migrations snapshot`."
+      );
+      expect(text).toContain("(MIGRATION_HISTORY_UNVERIFIABLE)");
+      // `migrate:create` alone writes nothing; the check changes nothing to say so of.
+      expect(text).not.toContain("Nothing was written.");
+      // No pending change is listed, and none is computed to be.
+      expect(text).not.toContain("SCHEMA_DRIFT");
+      expect(text).not.toContain("dc_notes");
+      expect(unwritten).not.toHaveBeenCalled();
+    });
+
+    // The positive control for the last two assertions above: without the hand-written
+    // migration, the same comparison is listed.
+    it("lists the same comparison's change where there is no hand-written migration", async () => {
+      await historyWith("");
+      const unwritten = vi.fn(SOMETHING_PENDING);
+
+      const logger = makeLogger();
+      await runChecks({
+        migrationsDir,
+        unwritten,
+        dialect: "postgresql",
+        logger: logger as unknown as Parameters<typeof runChecks>[0]["logger"],
+      });
+
+      expect(unwritten).toHaveBeenCalled();
+      expect(printedText()).toContain("SCHEMA_DRIFT");
+      expect(printedText()).not.toContain("MIGRATION_HISTORY_UNVERIFIABLE");
+    });
+
+    it("is reported beside an earlier finding that also withholds the pending changes", async () => {
+      await historyWith(`ALTER TABLE "dc_posts" ADD COLUMN "slug" text;`);
+
+      const logger = makeLogger();
+      await runChecks({
+        migrationsDir,
+        unwritten: SOMETHING_PENDING,
+        dialect: "postgresql",
+        earlier: [
+          {
+            error: builderDefinitionIgnored("nextly.schema.json"),
+            withholdsPending:
+              "The changes not yet in a migration are not listed: the Schema Builder's definition file is ignored by git.",
+          },
+        ],
+        logger: logger as unknown as Parameters<typeof runChecks>[0]["logger"],
+      });
+
+      expect(exitSpy).toHaveBeenCalledWith(2);
+      const text = printedText();
+      expect(text).toContain("(BUILDER_DEFINITION_IGNORED)");
+      expect(text).toContain("(MIGRATION_HISTORY_UNVERIFIABLE)");
+      expect(text).toContain(`  ${HAND_WRITTEN}`);
+    });
+
+    it("is no finding where the hand-written migration changes rows alone", async () => {
+      await historyWith(
+        `UPDATE "dc_posts" SET "headline" = 'untitled' WHERE "headline" IS NULL;`
+      );
+
+      const logger = makeLogger();
+      await runChecks({
+        migrationsDir,
+        unwritten: NOTHING_PENDING,
+        dialect: "postgresql",
+        logger: logger as unknown as Parameters<typeof runChecks>[0]["logger"],
+      });
+
+      expect(printed).not.toHaveBeenCalled();
+      expect(exitSpy).not.toHaveBeenCalled();
+      expect(logger.success).toHaveBeenCalled();
     });
   });
 
