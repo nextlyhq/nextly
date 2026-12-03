@@ -570,6 +570,16 @@ export interface FormFieldDescription {
    * as a conditional field's condition. The page builder never reads them.
    */
   readonly provider?: Readonly<Record<string, string>>;
+  /**
+   * The field's share of its row. Fields flow in order and share a row while
+   * their widths fit in it; a field with none is full width, so a provider
+   * that never says one has its forms drawn one field under another. Every
+   * field is full width while the form is narrower than 640 px. The values
+   * are inline rather than a named type, so naming them stays a later choice.
+   *
+   * @experimental Settles with the form provider contract.
+   */
+  readonly width?: "25%" | "33%" | "50%" | "66%" | "75%" | "100%";
 }
 
 /**

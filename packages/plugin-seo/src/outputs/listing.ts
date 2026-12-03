@@ -19,6 +19,8 @@
  */
 import {
   publicAddressOf,
+  publicAddressesOf,
+  withSiteRootsRead,
   type AddressHolder,
   type PageMetadataImage,
   type PublicAddress,
@@ -623,6 +625,43 @@ async function listBatch(
 }
 
 /**
+ * The public address of each of `candidates` in `language`, in their order:
+ * one read for each type among them, so what a type's entries share (its
+ * declaration, the entry served at the home root) is read once for the
+ * batch, never once a page.
+ */
+async function addressesOf(
+  candidates: readonly Candidate[],
+  language: string
+): Promise<PublicAddress[]> {
+  const byType = new Map<string, number[]>();
+  for (const [at, { type }] of candidates.entries()) {
+    const key = `${type.kind}:${type.slug}`;
+    const list = byType.get(key) ?? [];
+    list.push(at);
+    byType.set(key, list);
+  }
+  const owns: PublicAddress[] = candidates.map(() => ({
+    status: "unavailable",
+  }));
+  await Promise.all(
+    [...byType.values()].map(async positions => {
+      const first = candidates[positions[0] ?? 0];
+      if (first === undefined) return;
+      const answers = await publicAddressesOf(
+        first.type,
+        positions.map(at => candidates[at]?.document ?? {}),
+        language
+      );
+      for (const [index, at] of positions.entries()) {
+        owns[at] = answers[index] ?? { status: "unavailable" };
+      }
+    })
+  );
+  return owns;
+}
+
+/**
  * The versions of `candidates` in `language`, each read in it: those that
  * stand for themselves and hold their address there into `standing`, and a
  * problem for each that would be listed but does not hold its address. Who
@@ -639,44 +678,46 @@ async function listIn(
 ): Promise<void> {
   // Asked in the language the record keeps it in, so the address compared
   // with the record is the one the record was made from.
-  const owns = await Promise.all(
-    candidates.map(candidate =>
-      publicAddressOf(candidate.type, candidate.document, language)
-    )
-  );
+  const owns = await addressesOf(candidates, language);
   const paths = owns.flatMap(own =>
     own.status === "resolved" ? [own.path] : []
   );
   // When each page's content last changed in this language: one read for
   // the batch.
   const dates = await contentDatesOf(ctx, candidates, language);
-  await withAddressHolders(ctx, language, paths, async () => {
-    for (const [at, candidate] of candidates.entries()) {
-      const own = owns[at];
-      const outcome =
-        own === undefined
-          ? null
-          : await listed(
-              ctx,
-              candidate,
-              own,
-              language,
-              options,
-              dates.get(holderKeyOf(candidate.holder))
-            );
-      if (outcome === null) continue;
-      const { holder, path } = "lost" in outcome ? outcome.lost : outcome.page;
-      const key = holderKeyOf(holder);
-      const holds = held.get(key)?.get(language)?.has(path) === true;
-      if ("page" in outcome && holds) {
-        const versions = standing.get(key) ?? [];
-        versions.push(outcome.page);
-        standing.set(key, versions);
-      } else {
-        found.problems.push(await problemOf(ctx, holder, path, language));
+  // Each page's head is read through the resolver, which asks its address
+  // one page at a time: the entry served at the home root is read once for
+  // them all.
+  await withAddressHolders(ctx, language, paths, () =>
+    withSiteRootsRead(async () => {
+      for (const [at, candidate] of candidates.entries()) {
+        const own = owns[at];
+        const outcome =
+          own === undefined
+            ? null
+            : await listed(
+                ctx,
+                candidate,
+                own,
+                language,
+                options,
+                dates.get(holderKeyOf(candidate.holder))
+              );
+        if (outcome === null) continue;
+        const { holder, path } =
+          "lost" in outcome ? outcome.lost : outcome.page;
+        const key = holderKeyOf(holder);
+        const holds = held.get(key)?.get(language)?.has(path) === true;
+        if ("page" in outcome && holds) {
+          const versions = standing.get(key) ?? [];
+          versions.push(outcome.page);
+          standing.set(key, versions);
+        } else {
+          found.problems.push(await problemOf(ctx, holder, path, language));
+        }
       }
-    }
-  });
+    })
+  );
 }
 
 /**

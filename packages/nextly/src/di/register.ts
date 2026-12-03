@@ -124,6 +124,7 @@ import { resolvePreviewRoute } from "../domains/preview/route-config";
 import { startAddressPhase } from "../domains/public-addresses/address-phase";
 import { assertConfiguredPublicAddresses } from "../domains/public-addresses/distinct-public-addresses";
 import { clearParticipants } from "../domains/public-addresses/participants";
+import { clearSiteRoot } from "../domains/public-addresses/site-root";
 import type { ReleasesService } from "../domains/releases/services/releases-service";
 import { publishRetentionPolicies } from "../domains/retention/published-policies";
 import type { ExtensionSchema } from "../domains/schema/extension/build-extension-schema";
@@ -230,6 +231,12 @@ import {
 import { env } from "../lib/env";
 import type { RateLimitStore } from "../middleware/rate-limit";
 import { maskingServiceLogger } from "../observability/mask-emails";
+import {
+  collectAITasks,
+  forgetAITaskRegistry,
+  recordStartedAITasks,
+  type RegisteredAITask,
+} from "../plugins/ai-tasks/registry";
 import {
   forgetCapabilityProviders,
   recordCapabilityProviders,
@@ -1668,6 +1675,14 @@ async function registerServicesOnce(
     globalForReg.__nextly_pluginTeardown.map(entry => entry.plugin),
     { ai: transformedConfig.ai }
   );
+  // The AI tasks the same started plugins declare, recorded for the AI
+  // contract from what the start checked before any database work: a plugin
+  // that did not start declares none, and nothing its `init` changed since is
+  // read again.
+  recordStartedAITasks(
+    pluginBootContributions.aiTasks,
+    globalForReg.__nextly_pluginTeardown.map(entry => entry.plugin.name)
+  );
 
   // ----------------------------------------
   // Layer 8: Register Global Sanitization + Activity Log Hooks
@@ -1956,6 +1971,11 @@ function validateBootContributions(
     routes: collectPluginRoutes(transformedPlugins),
     // A proxy handler with no name or no `handle` fails the boot here too.
     proxy: collectProxyHandlers(transformedPlugins),
+    // Fail fast on an AI task no run could complete (no name, a name taken
+    // twice in one plugin, no input or output shape, no known role), for the
+    // same reason. What this checks is what the start records, once the
+    // plugins that start are known (`recordStartedAITasks`).
+    aiTasks: collectAITasks(transformedPlugins),
   };
 
   registerPluginFieldTypes(transformedPlugins);
@@ -3713,11 +3733,14 @@ function bindDirectApi(): void {
 /**
  * The contributed routes of the boot's plugin list, folded and validated
  * once, before the adapter connects, and registered by `initializePlugins`
- * once every plugin has a context.
+ * once every plugin has a context. Its AI tasks are checked at the same point
+ * and recorded once the plugins that started are known.
  */
 interface PluginBootContributions {
   routes: CollectedRoute[];
   proxy: CollectedProxyHandler[];
+  /** Every enabled plugin's AI tasks, checked, as copies of their declarations. */
+  aiTasks: RegisteredAITask[];
 }
 
 /**
@@ -6327,6 +6350,7 @@ function clearActiveHookRegistry(): void {
   getActiveHookRegistry().clear();
   // Participants were added by the plugins torn down with these hooks.
   clearParticipants();
+  clearSiteRoot();
   setActiveHookRegistry(undefined);
   // Nothing is initialized in a process whose services have been cleared, and a
   // stale list would let the next reload treat a plugin as started.
@@ -6335,6 +6359,9 @@ function clearActiveHookRegistry(): void {
   // the next instance, through services it no longer has, and an empty record
   // would tell a route there is none before the next boot says.
   forgetCapabilityProviders();
+  // Nor any AI task: the AI contract would go on listing and running the torn
+  // down instance's tasks until the next start records its own.
+  forgetAITaskRegistry();
   clearPluginDependencies();
 }
 

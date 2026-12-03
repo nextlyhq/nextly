@@ -1463,6 +1463,34 @@ export type {
   FixedFieldSetting,
 } from "@nextlyhq/admin/kit/field-ui";
 /**
+ * One field's row in a list of fields, drawn as the Schema Builder's list
+ * draws it, so a plugin's field list reads like every other:
+ * - `FieldListRow` is the row: a type box with the type's short mark, the
+ *   label, the plain type name and the field's name, and its badges as pills.
+ *   Before and after the row's text, `leading` and `trailing` hold a drag
+ *   handle and the row's actions; `renderItem` draws the element the text
+ *   sits in (a button that selects the field, say); `selected` marks it.
+ * - `FieldListRowBadge` is one badge: its text, what a screen reader says in
+ *   place of a short text, and a title for its detail.
+ * - `widthBadge` is the badge for a field below full width ("50%", said as
+ *   "half width"), or `null` for a full-width one.
+ * - `FieldTypeMark` is the type box alone, and `FieldListBadge` one badge alone.
+ * Experimental until every built-in field list uses them.
+ *
+ * @experimental
+ */
+export {
+  FieldListBadge,
+  FieldListRow,
+  FieldTypeMark,
+  widthBadge,
+} from "@nextlyhq/admin/kit/field-ui";
+export type {
+  FieldListRowBadge,
+  FieldListRowProps,
+  WidthBadge,
+} from "@nextlyhq/admin/kit/field-ui";
+/**
  * Whether a numeric validation bound can be kept as it stands — the rule the
  * field settings panel says under each bound. A surface that saves what the
  * panel edited asks this of every bound before it persists, so a bound the

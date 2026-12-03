@@ -20,6 +20,8 @@ import type { BuilderField } from "@admin/components/features/schema-builder/typ
 
 import { NEUTRAL_FIELD_SETTINGS_WORDS } from "../types";
 
+import { DRAWER_CONTROL } from "./drawer-control";
+
 const TEXT_INPUT_TYPES = new Set([
   "text",
   "textarea",
@@ -117,6 +119,7 @@ function renderEditor({
   if (TEXT_INPUT_TYPES.has(field.type)) {
     return (
       <Input
+        className={DRAWER_CONTROL}
         id={inputId}
         value={value == null ? "" : String(value)}
         disabled={readOnly}
@@ -129,6 +132,7 @@ function renderEditor({
   if (field.type === "number") {
     return (
       <Input
+        className={DRAWER_CONTROL}
         id={inputId}
         type="number"
         value={value == null ? "" : String(value)}
@@ -148,6 +152,7 @@ function renderEditor({
     })();
     return (
       <Input
+        className={DRAWER_CONTROL}
         id={inputId}
         type="date"
         value={dateOnly}
@@ -235,6 +240,7 @@ function renderEditor({
     const display = value == null ? "" : String(value);
     return (
       <Input
+        className={DRAWER_CONTROL}
         id={inputId}
         placeholder="value1, value2, value3"
         value={display}
@@ -264,6 +270,7 @@ function JsonEditor({
   return (
     <>
       <Textarea
+        className={DRAWER_CONTROL}
         id={inputId}
         rows={3}
         value={raw}
@@ -383,7 +390,7 @@ function ChoiceDefault({
         disabled={readOnly}
         onValueChange={v => onChange(v)}
       >
-        <SelectTrigger id={inputId}>
+        <SelectTrigger id={inputId} className={DRAWER_CONTROL}>
           <SelectValue placeholder="None" />
         </SelectTrigger>
         <SelectContent>

@@ -33,8 +33,8 @@ import {
   SheetTitle,
 } from "@nextlyhq/ui";
 import { fieldProducesColumn } from "nextly/config";
-import type { JSX } from "react";
-import { useEffect, useState } from "react";
+import type { JSX, MutableRefObject } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   FieldSettingsPanel,
@@ -76,6 +76,7 @@ import { AdvancedTab } from "./builder-field-settings/AdvancedTab";
 import { RenameFieldAction } from "./builder-field-settings/RenameFieldAction";
 import { useOpenChangeType } from "./change-type-context";
 import { FieldErrorNotice } from "./FieldErrorNotice";
+import { focusFieldRow, focusTreeTabStop } from "./outline/focus-field-row";
 import type { BuilderField } from "./types";
 
 /** The Builder's Advanced settings for one kind, which its help text names. */
@@ -145,6 +146,8 @@ type Props = {
   onFieldChange: (next: BuilderField) => void;
   onFieldDelete: (fieldId: string) => void;
   onClose: () => void;
+  /** Where focus goes as the drawer opens: its Label, for a field just added. */
+  focusOnOpen?: "label";
   /**
    * Where a field that is not the entity's own sits: a field group's field,
    * shown beneath the field that uses it. Used when `fields` holds no field of
@@ -358,6 +361,24 @@ function DefinedAt({
   );
 }
 
+/**
+ * Rename…, opened at once when a row's Rename… asked for it: the first time it
+ * mounts it takes the ask and clears it, so it opens once per request however
+ * often General is shown again.
+ */
+function RenameAskedOnce({
+  ask,
+  ...props
+}: Omit<Parameters<typeof RenameFieldAction>[0], "initiallyOpen"> & {
+  ask: MutableRefObject<boolean>;
+}): JSX.Element {
+  const [asked] = useState(ask.current);
+  useEffect(() => {
+    ask.current = false;
+  }, [ask]);
+  return <RenameFieldAction {...props} initiallyOpen={asked} />;
+}
+
 /** How Rename… stands for the field the panel edits. */
 interface FieldRename {
   /** Opened from a row's Rename…: the rename is asked for at once, where it is offered. */
@@ -379,6 +400,7 @@ export function BuilderFieldSettings({
   onFieldChange,
   onFieldDelete,
   onClose,
+  focusOnOpen,
   fallbackPlacement,
   readOnlyReason,
   onOpenFieldGroup,
@@ -390,18 +412,46 @@ export function BuilderFieldSettings({
   // A row's Rename… opens the dialog once, as the panel opens for it. Rename…
   // sits in General, which unmounts while another tab is open, so coming back
   // to General must not ask again; a new request remounts the whole panel.
-  const [renameAsked, setRenameAsked] = useState(rename?.asked === true);
-  useEffect(() => {
-    if (renameAsked) setRenameAsked(false);
-  }, [renameAsked]);
+  // The ask is taken by Rename… itself as it first mounts (`RenameAskedOnce`),
+  // not by the panel: in a sheet the panel is drawn through a portal a render
+  // later, and an ask the panel took first would be gone by then.
+  const renameAsk = useRef(rename?.asked === true);
   // Whether the Builder's toolbar is drawn in the shell's bar, as the toolbar
   // itself asks: then the scroll area starts under that bar and the drawer
   // fills it; otherwise the toolbar is a 4rem row of its own above the list.
   const toolbarInShellBar = useInTopBar();
+  // The drawer as drawn, docked or as a sheet, for placing focus within it.
+  const drawer = useRef<HTMLElement | null>(null);
+  // A field just added opens with focus in its Label, so a keyboard user
+  // names it and goes on. Once: a later change of placement (the window
+  // resized across the docking width) must not pull focus back to Label.
+  // Docked, there is no dialog to place it, so here; a sheet places it as it
+  // opens (`onOpenAutoFocus` below).
+  const labelFocusPending = useRef(focusOnOpen === "label");
+  const focusLabelOnce = (): boolean => {
+    if (!labelFocusPending.current) return false;
+    const label = drawer.current?.querySelector<HTMLElement>("#field-label");
+    if (!label) return false;
+    labelFocusPending.current = false;
+    label.focus();
+    return true;
+  };
+  useEffect(() => {
+    if (opensAs === "docked") focusLabelOnce();
+  });
   const placement = findFieldPlacement(fields, fieldId) ?? fallbackPlacement;
   if (!placement) return null;
 
   const { field, ancestors, siblings } = placement;
+  // Closing the docked drawer returns focus to the field's row, so a keyboard
+  // user goes on from where they were; a sheet does the same as it closes
+  // (`onCloseAutoFocus` below).
+  // Where the row is not drawn (filtered out, folded away), the outline's
+  // current row instead, never the page.
+  const closeToRow = () => {
+    onClose();
+    if (!focusFieldRow(field.id)) focusTreeTabStop();
+  };
   const saved = savedFieldIds.has(field.id);
   const state = panelStateOf(
     placement,
@@ -445,7 +495,13 @@ export function BuilderFieldSettings({
       readOnly={fieldReadOnly}
       onChange={onFieldChange}
       // A phone's sheet closes by its back control instead of a second ✕.
-      onClose={opensAs === "sheet" ? undefined : onClose}
+      onClose={
+        opensAs === "sheet"
+          ? undefined
+          : opensAs === "docked"
+            ? closeToRow
+            : onClose
+      }
       actions={
         <FieldActions
           field={field}
@@ -456,9 +512,9 @@ export function BuilderFieldSettings({
       }
       nameAction={
         state.renamable ? (
-          <RenameFieldAction
+          <RenameAskedOnce
+            ask={renameAsk}
             field={field}
-            initiallyOpen={renameAsked}
             checkName={checkName}
             onRename={name => onFieldChange({ ...field, name })}
           />
@@ -479,7 +535,21 @@ export function BuilderFieldSettings({
               ? "sticky top-0 flex h-[var(--editor-scrollport,calc(100vh-var(--admin-bar-height)))] shrink-0 flex-col border-l border-border bg-background"
               : "sticky top-16 flex h-[calc(100vh-4rem)] shrink-0 flex-col border-l border-border bg-background"
           }
+          ref={drawer}
           style={{ width: DRAWER_WIDTH_PX }}
+          // Escape closes the docked drawer too, as it closes the sheets. Only
+          // a key pressed within the drawer itself: a menu or dialog it opens
+          // is drawn elsewhere and closes on its own Escape first.
+          onKeyDown={event => {
+            if (
+              event.key === "Escape" &&
+              !event.defaultPrevented &&
+              event.target instanceof Node &&
+              event.currentTarget.contains(event.target)
+            ) {
+              closeToRow();
+            }
+          }}
         >
           {definedAt}
           {panel}
@@ -487,6 +557,20 @@ export function BuilderFieldSettings({
       ) : (
         <Sheet open onOpenChange={open => !open && onClose()}>
           <SheetContent
+            ref={element => {
+              drawer.current = element;
+            }}
+            // A field just added opens with focus in its Label.
+            onOpenAutoFocus={event => {
+              if (focusLabelOnce()) event.preventDefault();
+            }}
+            // Closed by ✕, Escape, Back or Close, focus returns to the
+            // field's row, where it is still drawn.
+            onCloseAutoFocus={event => {
+              if (focusFieldRow(field.id) || focusTreeTabStop()) {
+                event.preventDefault();
+              }
+            }}
             side="right"
             // Over the list: 480px, or the window less 48px, so a strip of the
             // list stays in sight. On a phone: the whole screen. The sheet's

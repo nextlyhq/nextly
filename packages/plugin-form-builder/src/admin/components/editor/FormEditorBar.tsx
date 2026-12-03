@@ -163,7 +163,7 @@ function MoreMenu({
             <DropdownMenuItem
               onSelect={onDelete}
               disabled={deleteDisabled}
-              className="text-destructive focus:text-destructive"
+              variant="destructive"
             >
               <Trash2 aria-hidden="true" className="size-4" />
               Delete form…

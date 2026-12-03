@@ -13,8 +13,24 @@ protocol library, pinned exactly.
 ## Using it in a door
 
 ```ts
-import { buildToolSet } from "@nextlyhq/mcp";
+import {
+  buildToolSet,
+  type AgentOperation,
+  type OperationSource,
+  type ToolLogger,
+} from "@nextlyhq/mcp";
 import { Server } from "@modelcontextprotocol/server";
+
+// What the door brings: its operation list, who is calling, whether they may
+// use an operation, somewhere to log, and its own version.
+interface Caller {
+  userId: string;
+}
+declare const source: OperationSource<Caller>;
+declare const caller: Caller;
+declare function mayUse(caller: Caller, operation: AgentOperation): boolean;
+declare const logger: ToolLogger;
+declare const version: string;
 
 // Once, when the door starts: builds every tool's definition, or refuses to
 // start naming each tool that can't be served.
@@ -24,7 +40,7 @@ const tools = buildToolSet(source, { door: "chat" });
 const server = new Server({ name: "nextly", version }, { capabilities: {} });
 tools.serve(server, {
   caller,
-  allows: operation => mayUse(caller, operation),
+  allows: (operation: AgentOperation) => mayUse(caller, operation),
   adminOrigin: "https://example.com",
   logger,
 });

@@ -1021,18 +1021,11 @@ function DeleteItem({
 }): React.JSX.Element {
   const hold = deleteHold(home, editing);
   return hold === null ? (
-    <DropdownMenuItem
-      className="text-destructive focus:text-destructive"
-      onSelect={onSelect}
-    >
+    <DropdownMenuItem variant="destructive" onSelect={onSelect}>
       Delete…
     </DropdownMenuItem>
   ) : (
-    <NotedItem
-      unavailable
-      note={hold}
-      className="text-destructive focus:text-destructive"
-    >
+    <NotedItem unavailable note={hold} variant="destructive">
       Delete…
     </NotedItem>
   );
@@ -1125,12 +1118,15 @@ function NotedItem({
   note,
   unavailable = false,
   className,
+  variant,
   onSelect,
   children,
 }: {
   note: string;
   unavailable?: boolean;
   className?: string;
+  /** A destructive item keeps its red, as the menu draws it, while highlighted. */
+  variant?: React.ComponentProps<typeof DropdownMenuItem>["variant"];
   onSelect?: () => void;
   children: React.ReactNode;
 }): React.JSX.Element {
@@ -1140,6 +1136,7 @@ function NotedItem({
       <DropdownMenuItem
         {...(unavailable ? { "aria-disabled": "true" as const } : {})}
         aria-describedby={noteId}
+        variant={variant}
         className={`items-start ${className ?? ""}`}
         onSelect={event => {
           if (unavailable) event.preventDefault();

@@ -7,7 +7,9 @@
  */
 import { describe, expect, it } from "vitest";
 
+import { pagesOptions } from "../plugin-definition/options";
 import { pageBuilder } from "../plugin";
+import { resolveSiteStyle } from "../site-style";
 
 import { pagesCollection } from "./pages";
 
@@ -192,6 +194,40 @@ describe("where a page previews", () => {
     // Anything that would leave the template, or end the path, is encoded.
     expect(url?.({ slug: "../admin" })).toBe("/..%2Fadmin");
     expect(url?.({ slug: "a?b#c" })).toBe("/a%3Fb%23c");
+  });
+});
+
+describe("where a published page is served", () => {
+  // The address every reader names (its canonical link, the sitemap, the
+  // site-wide record of who holds each address) is the one its claims hold
+  // and the content route serves: the host's preview path, else the slug at
+  // the site root. Unlike the preview, a default is safe here: it names where
+  // the page already is, and mints nothing a reviewer could follow.
+  const addressOf = (pagePreviewPath?: string) =>
+    pagesCollection(
+      pagesOptions(
+        pagePreviewPath === undefined ? {} : { pagePreviewPath },
+        resolveSiteStyle(undefined),
+        undefined
+      )
+    );
+
+  it("is the slug at the site root where the host names no path", () => {
+    const pages = addressOf();
+    expect(pages.publicAddress).toBe("/{slug}");
+    // The control: a page is the site's content, so the address is read.
+    expect(pages.siteContent).toBe(true);
+    // Still no preview: the address declares where a page is, not that the
+    // host mounted a preview route.
+    expect(pages.admin?.preview).toBeUndefined();
+  });
+
+  it("is the host's path where it names one", () => {
+    expect(addressOf("/blocks/{slug}").publicAddress).toBe("/blocks/{slug}");
+  });
+
+  it("declares none when built with no address", () => {
+    expect(pagesCollection().publicAddress).toBeUndefined();
   });
 });
 

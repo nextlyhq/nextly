@@ -444,4 +444,21 @@ describe("GeneralTab — what a field must have", () => {
       screen.getByRole("button", { name: "Rename…" })
     );
   });
+
+  it("draws a fixed name at full text colour, and placeholders at the muted colour, not faded", () => {
+    render(
+      <Controlled initial={userTextarea} saved nameFixedReason="Fixed." />
+    );
+    const name = screen.getByRole("textbox", {
+      name: /^Name in the database and API/,
+    });
+    expect(name).toBeDisabled();
+    // jsdom applies no styles, so this reads the classes: the disabled state
+    // keeps the text whole (the base input fades it to half).
+    expect(name.className).toMatch(/disabled:opacity-100/);
+    expect(name.className).toMatch(/disabled:text-foreground/);
+    expect(
+      screen.getByRole("textbox", { name: "Help text" }).className
+    ).toMatch(/placeholder:opacity-100/);
+  });
 });
