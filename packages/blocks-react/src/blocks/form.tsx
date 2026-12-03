@@ -58,7 +58,14 @@ import {
   type FormFieldSpec,
 } from "./form-fields";
 import { FORM_BASE_STYLES, FORM_PARTS } from "./form-parts";
-import { LINK_PROPS, oneOf, readClaimOf, text, url } from "./props";
+import {
+  fetchableUrl,
+  LINK_PROPS,
+  oneOf,
+  readClaimOf,
+  text,
+  url,
+} from "./props";
 
 export {
   FORM_FIELD_TYPES,
@@ -434,17 +441,20 @@ async function renderPicked(
  */
 async function readChoicePictures(
   fields: readonly FormFieldDrawing[],
-  { ctx, node }: BlockRenderArgs<FormProps>
+  { ctx, node, hostPolicy }: BlockRenderArgs<FormProps>
 ): Promise<ChoicePictures> {
   const { images, icons } = choicePictureIds(fields);
   const claim = readClaimOf(node);
+  // Only from where the site lets a page load, by the rule an Image block
+  // follows: an address it refuses is never requested, and its choice draws
+  // the label alone.
+  const fetchable = async (id: string) => {
+    const media = await ctx.resolveMedia(id, claim).catch(() => null);
+    const src = fetchableUrl(media?.url, hostPolicy?.remotePatterns);
+    return media === null || src === undefined ? null : { ...media, url: src };
+  };
   const [readImages, readIcons] = await Promise.all([
-    Promise.all(
-      images.map(
-        async id =>
-          [id, await ctx.resolveMedia(id, claim).catch(() => null)] as const
-      )
-    ),
+    Promise.all(images.map(async id => [id, await fetchable(id)] as const)),
     Promise.all(
       icons.map(
         async id =>

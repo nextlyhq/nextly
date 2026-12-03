@@ -349,18 +349,33 @@ function validateOptions(
     });
   }
 
-  // The Other tick sends `OTHER_VALUE`, which a post folds into the typed
-  // answer, so a choice sending it too would be taken for Other.
-  if (
-    otherChoiceOf(field) !== undefined &&
-    options.some(option => option?.value === OTHER_VALUE)
-  ) {
-    errors.push({
-      path: `${path}.options`,
-      message: `A choice's value can't be "${OTHER_VALUE}" while the field offers Other`,
-      code: "OTHER_VALUE_TAKEN",
-    });
-  }
+  errors.push(...otherValueCollisions(field, path));
+}
+
+/**
+ * Why a field's choices collide with its Other choice, if they do: the Other
+ * tick sends `OTHER_VALUE`, which a post folds into the typed answer, so a
+ * choice sending it too would be taken for Other. One rule for a form in
+ * code (`validateFormConfig`) and one saved from the admin (the forms
+ * collection's writes).
+ */
+export function otherValueCollisions(
+  field: FormField,
+  path: string
+): FormValidationError[] {
+  const options = (field as { options?: unknown }).options;
+  if (otherChoiceOf(field) === undefined || !Array.isArray(options)) return [];
+  return options.some(
+    option => (option as { value?: unknown } | null)?.value === OTHER_VALUE
+  )
+    ? [
+        {
+          path: `${path}.options`,
+          message: `A choice's value can't be "${OTHER_VALUE}" while the field offers Other`,
+          code: "OTHER_VALUE_TAKEN",
+        },
+      ]
+    : [];
 }
 
 /**
