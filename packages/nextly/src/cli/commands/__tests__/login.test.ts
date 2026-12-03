@@ -536,7 +536,7 @@ describe("nextly logout", () => {
     expect(printedSecrets()).toEqual([]);
   });
 
-  it("ends with SIGN_IN_SITE_REDIRECTED when the site redirects the revoke, sending the token on nowhere", async () => {
+  it("forgets the sign-in here and ends with SIGN_IN_SITE_REDIRECTED when the site redirects the revoke, sending the token on nowhere", async () => {
     await runLogin(site, {}, deps());
     called = [];
     expect(
@@ -555,6 +555,38 @@ describe("nextly logout", () => {
       )
     ).toBe("SIGN_IN_SITE_REDIRECTED");
     expect(called).toEqual(["/cli-sign-in/sign-out"]);
+    // Signed out here, and told plainly that the site never revoked it.
+    expect(await store.read(site)).toBeNull();
+    expect(printed.join("\n")).toContain(
+      `✗ ${site} answered with a redirect (308) to http://site.example, so the sign-in is removed from this machine only.`
+    );
+    expect(printedSecrets()).toEqual([]);
+  });
+
+  it("forgets the sign-in here when the site redirects the renewal logout makes first", async () => {
+    await runLogin(site, {}, deps());
+    const kept = await store.read(site);
+    if (!kept) throw new Error("not signed in");
+    await store.write({
+      ...kept,
+      accessTokenExpiresAt: new Date(0).toISOString(),
+    });
+    called = [];
+    expect(
+      await failure(
+        runLogout(
+          site,
+          {},
+          {
+            ...logoutDeps(),
+            fetch: redirecting(307, "https://elsewhere.example/renew"),
+          }
+        )
+      )
+    ).toBe("SIGN_IN_SITE_REDIRECTED");
+    expect(called).toEqual(["/cli-sign-in/renew"]);
+    expect(await store.read(site)).toBeNull();
+    expect(printed.join("\n")).toMatch(/removed from this machine only/);
     expect(printedSecrets()).toEqual([]);
   });
 

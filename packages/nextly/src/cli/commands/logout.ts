@@ -15,9 +15,11 @@ import type { Command } from "commander";
 import { createContext, type GlobalOptions } from "../context";
 import { reportDryRun } from "../dry-run";
 import {
+  signedOutHereAfterRedirect,
   signInSiteNotHttps,
   signOutSiteUnreachable,
 } from "../errors/areas/sign-in";
+import { CliError } from "../errors/cli-error";
 import { openSignInStore, type SignInStore } from "../keychain";
 import { settingsFolder } from "../local-settings";
 import type { Logger } from "../utils/logger";
@@ -77,17 +79,35 @@ export async function runLogout(
     });
     return;
   }
-  const fresh = await freshSignIn(stored, {
-    store,
-    settingsFolder: deps.settingsFolder,
-    fetch: deps.fetch,
-    now: deps.now,
-  });
-  const onSite =
-    fresh.kind === "fresh"
-      ? await revokeOnSite(site, fresh.signIn.accessToken, deps.fetch)
-      : fresh.kind;
+  // A redirect from the site, on the renewal or the revoke, is met like a
+  // site that cannot be reached: the person asked to be signed out here, so
+  // the sign-in is removed here whatever the site answered, and the error
+  // says the site never revoked it.
+  let onSite: "revoked" | "ended" | "unreachable";
+  let redirect: CliError | null = null;
+  try {
+    const fresh = await freshSignIn(stored, {
+      store,
+      settingsFolder: deps.settingsFolder,
+      fetch: deps.fetch,
+      now: deps.now,
+    });
+    onSite =
+      fresh.kind === "fresh"
+        ? await revokeOnSite(site, fresh.signIn.accessToken, deps.fetch)
+        : fresh.kind;
+  } catch (error) {
+    if (
+      !(error instanceof CliError) ||
+      error.code !== "SIGN_IN_SITE_REDIRECTED"
+    ) {
+      throw error;
+    }
+    redirect = error;
+    onSite = "unreachable";
+  }
   await store.remove(site);
+  if (redirect !== null) throw signedOutHereAfterRedirect(site, redirect);
   if (onSite === "unreachable") throw signOutSiteUnreachable(site);
   deps.logger.success(`Signed out of ${site}.`);
 }

@@ -9,6 +9,8 @@ The site answered one of the command line's sign-in calls with a redirect, which
 
 `nextly login`, `nextly logout` and the renewal of a sign-in each send something only the site may see: an exchange code and its verifier, a poll token, a refresh token, or the sign-in's access token. A followed redirect would send it again to wherever the redirect points, which may be another site, or the same site over http. So any redirect, of any status, ends the command, and the secret goes nowhere else. The message names the redirect's status and the origin it pointed to, never its path or query.
 
+`nextly logout` still signs you out on this machine: it removes the sign-in here, as when the site cannot be reached, and says the site never revoked it. The sign-in then ends on its own on the site, 90 days after it was made or after 30 days unused.
+
 ## Fix
 
 - If your site has moved, for example from `https://example.com` to `https://www.example.com`, run the command again with the address the message names, if it is your site's own.

@@ -83,7 +83,9 @@ export function signInSiteUnreachable(site: string): CliError {
 /**
  * The site answered a call with a redirect. Named by its status and the
  * origin it pointed to, never its path or query, which a site could fill
- * with anything.
+ * with anything. Both are kept in the error's context too, so `nextly
+ * logout` can say the same once it has removed the sign-in here
+ * ({@link signedOutHereAfterRedirect}).
  */
 export function signInSiteRedirected(
   site: string,
@@ -91,13 +93,43 @@ export function signInSiteRedirected(
   to: string | null
 ): CliError {
   return new CliError("SIGN_IN_SITE_REDIRECTED", {
-    what:
-      to === null
-        ? `${site} answered with a redirect (${status}), so the command line stopped.`
-        : `${site} answered with a redirect (${status}) to ${to}, so the command line stopped.`,
+    what: `${site} answered with ${redirectNamed(status, to)}, so the command line stopped.`,
     why: "The command line never follows a redirect: each of its calls carries a sign-in's secret, which would be sent on to wherever the redirect points.",
     next: "If your site has moved, run the command again with its new https address. Otherwise, check what between you and the site redirects its /admin/api routes.",
+    context: { status, to },
   });
+}
+
+/** "a redirect (308) to https://…", or without the origin when it named none. */
+function redirectNamed(status: number, to: string | null): string {
+  return to === null
+    ? `a redirect (${status})`
+    : `a redirect (${status}) to ${to}`;
+}
+
+/**
+ * `nextly logout` met a redirect: the sign-in is removed from this machine,
+ * as when the site cannot be reached, and the site never revoked it. Read
+ * from the redirect's own error, so both name the same status and origin.
+ */
+export function signedOutHereAfterRedirect(
+  site: string,
+  redirect: CliError
+): CliError {
+  const { status, to } = redirect.logContext ?? {};
+  return new CliError(
+    "SIGN_IN_SITE_REDIRECTED",
+    {
+      what: `${site} answered with ${redirectNamed(
+        typeof status === "number" ? status : 0,
+        typeof to === "string" ? to : null
+      )}, so the sign-in is removed from this machine only.`,
+      why: "The command line never follows a redirect with a sign-in's token, so the site could not revoke the sign-in, which stays live there.",
+      next: "It ends on its own 90 days after it was made, or after 30 days unused, whichever comes first.",
+      context: { status, to },
+    },
+    redirect
+  );
 }
 
 export function signInNotStarted(
