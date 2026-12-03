@@ -30,12 +30,8 @@ import {
 } from "./support/runtime-collection";
 import { test } from "./support/test";
 
-// The Continue card and the pin read and write the file's own dashboard, and
-// one test makes a collection at runtime, which changes the schema.
-test.describe.configure({
-  lock: [LOCK.dashboard, LOCK.schema],
-  timeout: 180_000,
-});
+// The Continue card and the pin read and write the file's own dashboard.
+test.describe.configure({ lock: [LOCK.dashboard], timeout: 180_000 });
 
 const RUN = Date.now().toString(36);
 const LIST = "/collections/pages";

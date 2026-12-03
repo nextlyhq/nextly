@@ -23,7 +23,6 @@ import {
   selection,
 } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
-import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 
 const PAGES = "/admin/api/collections/pages/entries";
@@ -69,10 +68,6 @@ async function openHomepage(page: Page): Promise<void> {
   const toggle = page.getByRole("button", { name: "Show document panel" });
   if (await toggle.isVisible()) await toggle.click();
 }
-
-// It stores the homepage's title and opens the homepage in the builder, so it
-// holds the homepage's lock: no other spec writes the homepage meanwhile.
-test.describe.configure({ lock: [LOCK.homepage] });
 
 test.describe("where the builder shows a Single's values", () => {
   test.describe.configure({ timeout: 240_000 });
