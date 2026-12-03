@@ -26,6 +26,7 @@ import {
   join,
   relative,
   resolve,
+  sep,
 } from "node:path";
 
 import { NextlyError } from "../../errors/nextly-error";
@@ -349,10 +350,14 @@ function keychainWithFile(
   };
 }
 
-/** Whether `folder` is `parent` or inside it. */
+/**
+ * Whether `folder` is `parent` or inside it. Only "..", or ".." then a
+ * separator, leads out of `parent`: a child named "..nextly" is inside it.
+ */
 function insideFolder(folder: string, parent: string): boolean {
   const path = relative(parent, folder);
-  return path === "" || (!path.startsWith("..") && !isAbsolute(path));
+  const leadsOut = path === ".." || path.startsWith(`..${sep}`);
+  return !leadsOut && !isAbsolute(path);
 }
 
 /**

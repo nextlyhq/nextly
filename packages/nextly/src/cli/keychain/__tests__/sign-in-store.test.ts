@@ -419,6 +419,23 @@ describe("the project folder", () => {
     });
   });
 
+  it("never holds it in a folder of the project whose name starts with two dots", async () => {
+    // A child named "..nextly" is inside the project, though its path from
+    // the project, "..nextly", starts as a way out of it ("../") does.
+    writeFileSync(join(project, "package.json"), "{}");
+    await expect(
+      openSignInStore({
+        loadBinding: async () => {
+          throw new Error("no binding");
+        },
+        settingsFolder: join(project, "..nextly"),
+        projectFolder: project,
+      })
+    ).rejects.toMatchObject({
+      logContext: { reason: "sign-in-store-inside-the-project" },
+    });
+  });
+
   it("never holds it in a project inside the home folder either", async () => {
     const inHome = join(home, "code", "site");
     mkdirSync(inHome, { recursive: true });
@@ -472,6 +489,26 @@ describe("the project folder", () => {
       });
     }
   );
+
+  it("never holds it in a project right inside the home folder", async () => {
+    // ~/site: the home folder is the project's own parent, its path from
+    // the project exactly "..", which is outside it.
+    const inHome = join(home, "site");
+    mkdirSync(inHome, { recursive: true });
+    writeFileSync(join(inHome, "package.json"), "{}");
+    await expect(
+      openSignInStore({
+        loadBinding: async () => {
+          throw new Error("no binding");
+        },
+        settingsFolder: join(inHome, ".nextly"),
+        projectFolder: inHome,
+        homeFolder: home,
+      })
+    ).rejects.toMatchObject({
+      logContext: { reason: "sign-in-store-inside-the-project" },
+    });
+  });
 
   it("never holds it in a project the command runs from a folder of", async () => {
     // Run from the project's src folder: the project is the nearest folder
