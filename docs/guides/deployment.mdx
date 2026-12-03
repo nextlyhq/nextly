@@ -201,7 +201,7 @@ With no cloud storage configured, Nextly keeps your site's files below the app's
 
 - On a server you deploy to in place (pm2, systemd), keep `.nextly/` out of whatever your deploy wipes, and add it to your backups.
 - In Docker, mount a volume at the app's `.nextly/` folder, as you would for a database file: `docker run -v nextly-data:/app/.nextly ...`, or in Compose, `volumes: ["nextly-data:/app/.nextly"]`.
-- With `output: "standalone"`, the server runs from `.next/standalone`, and the folder it reads is `.nextly/` below the directory the server starts in. Start it from your app's folder, or mount the volume where it starts.
+- With `output: "standalone"`, the server changes into its own folder as it starts, so `.nextly/` is read below the folder `server.js` is in: `.next/standalone/.nextly`, or `/app/.nextly` in an image that copies the standalone output to `/app`. Mount the volume there.
 
 Uploads are served by your app's `src/app/uploads/[...path]/route.ts`, not as static files, so a CDN in front of the site caches them by the headers the route sends (see [How local uploads are served](/docs/guides/media-storage#how-local-uploads-are-served)). A site upgraded from a version that kept uploads in `public/uploads` moves them with `nextly media move-uploads`: see [Moving uploads out of `public/`](/docs/guides/media-storage#moving-uploads-out-of-public-on-an-existing-site).
 
