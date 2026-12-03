@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { useState } from "react";
 
-import { render, screen } from "@admin/__tests__/utils";
+import { render, screen, waitFor } from "@admin/__tests__/utils";
 
 import { BuilderOverlays, type ActiveOverlay } from "../BuilderOverlays";
 import type { BuilderConfig } from "../builder-config";
@@ -465,7 +465,7 @@ describe("BuilderOverlays", () => {
       );
       await user.keyboard("{Escape}");
       expect(screen.queryByRole("dialog")).toBeNull();
-      expect(row).toHaveFocus();
+      await waitFor(() => expect(row).toHaveFocus());
     });
 
     it("returns to the toolbar's Add field, which opened it", async () => {
@@ -474,7 +474,8 @@ describe("BuilderOverlays", () => {
       render(<Host initial={{ kind: "picker", position: {} }} />);
       await user.keyboard("{Escape}");
       expect(screen.queryByRole("dialog")).toBeNull();
-      expect(button).toHaveFocus();
+      // The dialog returns focus a tick after it closes.
+      await waitFor(() => expect(button).toHaveFocus());
     });
   });
 });

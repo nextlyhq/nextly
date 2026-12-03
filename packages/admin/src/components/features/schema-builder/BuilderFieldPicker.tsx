@@ -327,7 +327,14 @@ export function BuilderFieldPicker({
       event.preventDefault();
       return;
     }
-    if (reachable(opener.current)) return;
+    // Returned by hand: the dialog's own return goes to a dialog trigger,
+    // and the picker is opened by its host, not by one, so focus would
+    // otherwise fall to the page.
+    if (reachable(opener.current)) {
+      event.preventDefault();
+      opener.current.focus();
+      return;
+    }
     const near = position.beforeFieldId ?? position.parentFieldId;
     if (near && focusFieldRow(near)) event.preventDefault();
   };

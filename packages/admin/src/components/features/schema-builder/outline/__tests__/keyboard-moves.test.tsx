@@ -193,7 +193,11 @@ describe("moving a field by key", () => {
       // The "⋯" that opens it by pointer stays out of the tab order and away
       // from assistive technology: a button inside a tree row is an
       // interactive element nested in another, and the row's keys reach it.
-      const trigger = row("body").querySelector('[aria-haspopup="menu"]');
+      // Hidden from assistive technology, so found by its attributes: it
+      // carries the name the open menu is labelled from.
+      const trigger = document.querySelector(
+        '[aria-haspopup="menu"][aria-label="Actions for Body"]'
+      );
       expect(trigger?.closest('[aria-hidden="true"]')).not.toBeNull();
       expect(trigger).toHaveAttribute("tabindex", "-1");
     }
