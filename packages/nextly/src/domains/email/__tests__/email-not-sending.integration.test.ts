@@ -15,7 +15,7 @@ process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
   "test-secret-must-be-at-least-32-characters-long!!";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   grantTo,
@@ -245,12 +245,11 @@ async function checkAt(at: Date): Promise<void> {
 
 /** Run `body` as a production server runs, `NODE_ENV` restored after. */
 async function inProduction(body: () => Promise<void>): Promise<void> {
-  const before = process.env.NODE_ENV;
-  process.env.NODE_ENV = "production";
+  vi.stubEnv("NODE_ENV", "production");
   try {
     await body();
   } finally {
-    process.env.NODE_ENV = before;
+    vi.unstubAllEnvs();
   }
 }
 
