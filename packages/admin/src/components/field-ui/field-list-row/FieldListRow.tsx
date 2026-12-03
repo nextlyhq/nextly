@@ -225,9 +225,11 @@ export function FieldListRow({
       }}
       className={cn(
         "group mx-2 my-0.5 flex items-center gap-1 rounded-lg py-0.5 pr-1.5",
-        // Selected is the tinted box and its border together, so it is told
-        // by an outline as well as by its color.
-        selected && "bg-info-surface ring-1 ring-inset ring-info-border",
+        // Selected is the tinted box and its outline together, so it is told
+        // by an outline as well as by its color. The outline is the info
+        // family's solid ink, which stands out at 3:1 on the page and a card
+        // in both modes, where its pale border would not.
+        selected && "bg-info-surface ring-1 ring-inset ring-info-solid",
         frameClassName
       )}
     >

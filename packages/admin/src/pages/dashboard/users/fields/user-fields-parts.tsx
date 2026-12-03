@@ -507,10 +507,9 @@ export function ConfirmDeletes({
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Keep them</AlertDialogCancel>
-          <AlertDialogAction
-            className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-            onClick={onConfirm}
-          >
+          {/* The dialog's own destructive action: its solid fill and hover
+              keep the label readable in both modes. */}
+          <AlertDialogAction variant="destructive" onClick={onConfirm}>
             Delete and save
           </AlertDialogAction>
         </AlertDialogFooter>
