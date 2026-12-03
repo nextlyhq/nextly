@@ -493,6 +493,24 @@ describe("the steps run right before the language on screen goes live", () => {
     expect(onPublished).not.toHaveBeenCalled();
   });
 
+  it("publishes nothing where the editor moved while a step asked, before the document was known", async () => {
+    const { result, rerender } = smartPublish({ currentLocale: undefined });
+    let answer: () => void = () => {};
+    const editor = host({
+      goingLive: () =>
+        new Promise(resolve => {
+          answer = () => resolve(null);
+        }),
+    });
+
+    const pressing = press(result.current, editor);
+    rerender(options({ currentLocale: "es" }));
+    answer();
+    await pressing;
+
+    expect(editor.publish).not.toHaveBeenCalled();
+  });
+
   it("says the work was saved when a step refuses after the press saved it", async () => {
     const { result } = smartPublish({ live: true });
     const refused = {

@@ -234,15 +234,13 @@ export function useSmartPublish({
 
   const smartPublish = useCallback<SmartPublish>(
     async host => {
-      if (target === undefined || currentLocale === undefined) {
-        return publishOnScreen(
-          host,
-          () => true,
-          () => {}
-        );
-      }
       const startedIn = visit.current;
       const stillHere = () => visit.current === startedIn;
+      // Before the document is known: published as it is, unless the editor
+      // moved while a step asked the author something.
+      if (target === undefined || currentLocale === undefined) {
+        return publishOnScreen(host, stillHere, () => {});
+      }
       const work = await storedWork(host, live);
       if (work.saved?.ok === false) return work.saved;
       const stored = work.saved !== undefined;

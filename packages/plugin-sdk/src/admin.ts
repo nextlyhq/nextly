@@ -1063,18 +1063,23 @@ export type {
  *   dialog draws none of its words: the section owns them.
  * - `useBeforePublishParts(step)`, called inside the section, runs `step`
  *   once the person confirms, before the parts go live, with the parts as
- *   sent. It may wait for an answer still on its way, and act on the server.
- *   An `AbortError` keeps the dialog open with nothing published; any other
- *   error is said in the dialog, which stays open too.
+ *   sent, and a `signal` that aborts where the person closes the dialog
+ *   meanwhile: checked before acting on the server. It may wait for an
+ *   answer still on its way. An `AbortError` keeps the dialog open with
+ *   nothing published; any other error is said in the dialog, which stays
+ *   open too. A step registered while an earlier one waits runs in its turn.
  *
  * ```tsx
  * function UsedParts({ document, locales }: PublishPartsSectionProps) {
- *   useBeforePublishParts(async () => {
- *     await publishWhatTheyUse(document, locales);
+ *   useBeforePublishParts(async (_chosen, signal) => {
+ *     if (!signal.aborted) await publishWhatTheyUse(document, locales);
  *   });
  *   return <p>Publishing these languages publishes what they use too.</p>;
  * }
- * usePublishPartsSection(UsedParts);
+ * function AskBeforePublish(): null {
+ *   usePublishPartsSection(UsedParts);
+ *   return null;
+ * }
  * ```
  */
 export {

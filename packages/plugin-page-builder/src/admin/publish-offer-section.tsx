@@ -269,11 +269,17 @@ function useOfferAnswer(key: string | null): {
   shown: Answer | null;
   asked: RefObject<Asked | null>;
   draw: DrawAnswer;
+  /** The request the parts chosen now make, for a confirm still waiting. */
+  current: RefObject<string | null>;
 } {
   const [drawn, setDrawn] = useState<{ key: string; answer: Answer } | null>(
     null
   );
   const asked = useRef<Asked | null>(null);
+  const current = useRef(key);
+  useEffect(() => {
+    current.current = key;
+  });
   useEffect(() => {
     if (key === null) return undefined;
     let current = true;
@@ -287,11 +293,19 @@ function useOfferAnswer(key: string | null): {
       current = false;
     };
   }, [key]);
+  // An answer about parts no longer chosen, from a confirm that waited
+  // past a change, replaces nothing.
   const draw = useCallback<DrawAnswer>((drawnKey, answer) => {
+    if (drawnKey !== current.current) return;
     asked.current = { key: drawnKey, answer: Promise.resolve(answer) };
     setDrawn({ key: drawnKey, answer });
   }, []);
-  return { shown: drawn?.key === key ? drawn.answer : null, asked, draw };
+  return {
+    shown: drawn?.key === key ? drawn.answer : null,
+    asked,
+    draw,
+    current,
+  };
 }
 
 /** What the Confirm reads, current when it is pressed. */
@@ -301,6 +315,19 @@ interface ConfirmContext {
   readonly asked: RefObject<Asked | null>;
   readonly draw: DrawAnswer;
   readonly choice: RefObject<Chosen>;
+  /** The request the parts chosen now make. */
+  readonly current: RefObject<string | null>;
+}
+
+/** Called off: the dialog closed, or the parts chosen changed meanwhile. */
+function stopIfCalledOff(
+  context: ConfirmContext,
+  key: string,
+  signal: AbortSignal
+): void {
+  if (signal.aborted || context.current.current !== key) {
+    throw new DOMException("The publish was called off.", "AbortError");
+  }
 }
 
 /**
@@ -328,11 +355,13 @@ async function confirmFirstSeen(
  */
 async function confirmDrawn(
   context: ConfirmContext,
+  confirmed: { key: string; choice: Chosen; signal: AbortSignal },
   request: PublishReadinessStoredRequest,
-  key: string,
   before: PublishReadinessResponse
 ): Promise<void> {
+  const { key, choice, signal } = confirmed;
   const again = await answerTo(request);
+  stopIfCalledOff(context, key, signal);
   // Not checked again: nothing is published on an answer that may be stale.
   // The section says it couldn't check, and a second confirm publishes the
   // parts as chosen, as one never checked does.
@@ -345,8 +374,10 @@ async function confirmDrawn(
     context.draw(key, { status: "found", readiness: now, changed: true });
     throw new DOMException("What goes live with it changed.", "AbortError");
   }
-  const parts = chosenParts(now, context.choice.current);
+  // The choice the author confirmed, not one made since for other parts.
+  const parts = chosenParts(now, choice);
   if (parts.length === 0) return;
+  stopIfCalledOff(context, key, signal);
   const result = await publishChosen(parts);
   reportLeftUnpublished(result, now, context.source.current.subject);
 }
@@ -354,8 +385,10 @@ async function confirmDrawn(
 /** The step run on Confirm, with the parts as sent. */
 async function confirmOffer(
   context: ConfirmContext,
-  sent: PublishPartsChosen
+  sent: PublishPartsChosen,
+  signal: AbortSignal
 ): Promise<void> {
+  const choice = context.choice.current;
   const request = storedReadinessRequest(
     context.source.current,
     context.document,
@@ -368,7 +401,12 @@ async function confirmOffer(
   const before = asked?.key === key ? await asked.answer : null;
   if (before === null) return confirmFirstSeen(context, request, key);
   if (before.status !== "found") return;
-  return confirmDrawn(context, request, key, before.readiness);
+  return confirmDrawn(
+    context,
+    { key, choice, signal },
+    request,
+    before.readiness
+  );
 }
 
 /** Whether everything the parts use is live, so there is nothing to say. */
@@ -489,7 +527,7 @@ function OfferSectionBody({
     locales,
     shared,
   });
-  const { shown, asked, draw } = useOfferAnswer(
+  const { shown, asked, draw, current } = useOfferAnswer(
     request === null ? null : JSON.stringify(request)
   );
   const [choice, setChoice] = useState<Chosen>({
@@ -505,8 +543,12 @@ function OfferSectionBody({
   useEffect(() => {
     setChoice({ publishThem: true, unchecked: new Set() });
   }, [readiness]);
-  useBeforePublishParts(sent =>
-    confirmOffer({ source, document, asked, draw, choice: latestChoice }, sent)
+  useBeforePublishParts((sent, signal) =>
+    confirmOffer(
+      { source, document, asked, draw, choice: latestChoice, current },
+      sent,
+      signal
+    )
   );
 
   if (request === null || shown === null) return null;

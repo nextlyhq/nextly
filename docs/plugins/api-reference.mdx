@@ -1259,7 +1259,9 @@ one with `usePublishPartsSection(section)`, usually from a field type's
 companion (below); the section is drawn under the parts
 with `{ document, locales, shared }` as chosen, and the dialog draws none of its
 words. Inside it, `useBeforePublishParts(step)` runs once the person confirms,
-before the parts go live, with the parts as sent: the confirm waits for it, an
+before the parts go live, with the parts as sent and a `signal` that aborts if
+the person closes the dialog meanwhile (check it before acting on the server):
+the confirm waits for it, an
 `AbortError` keeps the dialog open with nothing published, and any other error is
 shown in the dialog. A step registered while an earlier one waits (a section
 whose own code arrives meanwhile) runs too, in its turn. Both are

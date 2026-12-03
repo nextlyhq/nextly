@@ -38,8 +38,8 @@ function draw(fields: readonly object[]): void {
 }
 
 describe("a field type's companion in the document editor", () => {
-  it("is drawn once for fields of its type in a collapsed group and in a repeater's rows", () => {
-    registerFieldTypeCompanion("doc-a", marking("a"));
+  it("is drawn for a field of its type in a collapsed group alone", () => {
+    registerFieldTypeCompanion("doc-g", marking("g"));
 
     draw([
       { name: "title", type: "text" },
@@ -47,6 +47,36 @@ describe("a field type's companion in the document editor", () => {
         name: "hero",
         type: "group",
         admin: { initCollapsed: true },
+        fields: [{ name: "body", type: "doc-g" }],
+      },
+    ]);
+
+    expect(drawn).toEqual(["g"]);
+  });
+
+  it("is drawn for a field of its type in a repeater's rows alone", () => {
+    registerFieldTypeCompanion("doc-r", marking("r"));
+
+    draw([
+      { name: "title", type: "text" },
+      {
+        name: "sections",
+        type: "repeater",
+        fields: [{ name: "body", type: "doc-r" }],
+      },
+    ]);
+
+    expect(drawn).toEqual(["r"]);
+  });
+
+  it("is drawn once for several fields of its type", () => {
+    registerFieldTypeCompanion("doc-a", marking("a"));
+
+    draw([
+      { name: "body", type: "doc-a" },
+      {
+        name: "hero",
+        type: "group",
         fields: [{ name: "body", type: "doc-a" }],
       },
       {

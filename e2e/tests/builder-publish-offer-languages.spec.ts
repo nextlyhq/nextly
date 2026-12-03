@@ -135,7 +135,7 @@ async function chosenDialog(page: Page) {
 }
 
 test.describe("the publish question when choosing what to publish", () => {
-  test("names the components the shared fields use, and publishes them with the parts chosen", async ({
+  test("names the components the shared fields use, and publishes them too", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });

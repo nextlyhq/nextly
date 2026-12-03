@@ -156,7 +156,10 @@ describe("a plugin's section of the publish dialog", () => {
     await pressConfirm(confirm());
 
     await waitFor(() => expect(onDone).toHaveBeenCalled());
-    expect(step).toHaveBeenCalledWith({ locales: ["en"], shared: false });
+    expect(step).toHaveBeenCalledWith(
+      { locales: ["en"], shared: false },
+      expect.any(AbortSignal)
+    );
     expect(order).toEqual(["step", "publish"]);
   });
 
@@ -193,7 +196,10 @@ describe("a plugin's section of the publish dialog", () => {
     });
 
     await waitFor(() => expect(onDone).toHaveBeenCalled());
-    expect(late).toHaveBeenCalledWith({ locales: ["en"], shared: false });
+    expect(late).toHaveBeenCalledWith(
+      { locales: ["en"], shared: false },
+      expect.any(AbortSignal)
+    );
     expect(order).toEqual(["late step", "publish"]);
   });
 
@@ -221,9 +227,11 @@ describe("a plugin's section of the publish dialog", () => {
 
   it("publishes nothing when the dialog is closed while the step runs", async () => {
     let answer: () => void = () => {};
+    const told: { signal?: AbortSignal } = {};
     const step = sectionGiving(
-      () =>
+      (_chosen, given) =>
         new Promise<void>(resolve => {
+          told.signal = given;
           answer = resolve;
         })
     );
@@ -252,6 +260,8 @@ describe("a plugin's section of the publish dialog", () => {
 
     await pressConfirm(confirm());
     await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    // The step is told, so it acts on nothing either.
+    expect(told.signal?.aborted).toBe(true);
     answer();
 
     await new Promise(resolve => setTimeout(resolve, 50));
@@ -300,7 +310,10 @@ describe("a plugin's section of the publish dialog", () => {
     await pressConfirm(confirm());
 
     await waitFor(() => expect(onDone).toHaveBeenCalled());
-    expect(step).toHaveBeenCalledWith({ locales: ["en"], shared: true });
+    expect(step).toHaveBeenCalledWith(
+      { locales: ["en"], shared: true },
+      expect.any(AbortSignal)
+    );
     expect(moves()).toEqual([{ locales: ["en"], shared: false }]);
   });
 

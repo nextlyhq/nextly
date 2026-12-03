@@ -68,10 +68,12 @@ export type PublishPartsSection = ComponentType<PublishPartsSectionProps>;
  * go live, with the parts as sent. It may wait (for an answer still on its
  * way) and act on the server. Throwing an `AbortError` keeps the dialog open
  * with nothing published; any other error is said in the dialog, which stays
- * open too.
+ * open too. `signal` aborts where the person closes the dialog meanwhile: a
+ * step checks it before it acts on the server, and nothing goes live after.
  */
 export type BeforePublishParts = (
-  chosen: PublishPartsChosen
+  chosen: PublishPartsChosen,
+  signal: AbortSignal
 ) => void | Promise<void>;
 
 interface SectionsRegistry {
@@ -91,9 +93,7 @@ export function PublishPartsSectionsHost({
 }: {
   children: ReactNode;
 }): JSX.Element {
-  const [sections, setSections] = useState<readonly PublishPartsSection[]>(
-    []
-  );
+  const [sections, setSections] = useState<readonly PublishPartsSection[]>([]);
   const register = useCallback((section: PublishPartsSection) => {
     setSections(current => [...current, section]);
     return () => {
@@ -109,7 +109,9 @@ export function PublishPartsSectionsHost({
   }, []);
   const value = useMemo(() => ({ sections, register }), [sections, register]);
   return (
-    <SectionsContext.Provider value={value}>{children}</SectionsContext.Provider>
+    <SectionsContext.Provider value={value}>
+      {children}
+    </SectionsContext.Provider>
   );
 }
 
@@ -165,7 +167,7 @@ export function useBeforePublishParts(step: BeforePublishParts): void {
  */
 export function usePartsSections(): {
   /** Runs every drawn section's step with the parts as sent. */
-  before: (chosen: PublishPartsChosen) => Promise<void>;
+  before: (chosen: PublishPartsChosen, signal: AbortSignal) => Promise<void>;
   /** Draws the sections, or nothing where none is registered. */
   draw: (props: PublishPartsSectionProps) => ReactNode;
 } {
@@ -173,9 +175,12 @@ export function usePartsSections(): {
   const steps = useRef(new Set<{ current: BeforePublishParts }>());
   // The live set, so a step a section registers while an earlier one waits
   // (a section whose code arrives meanwhile) runs too, once, in its turn.
-  const before = useCallback(async (chosen: PublishPartsChosen) => {
-    for (const step of steps.current) await step.current(chosen);
-  }, []);
+  const before = useCallback(
+    async (chosen: PublishPartsChosen, signal: AbortSignal) => {
+      for (const step of steps.current) await step.current(chosen, signal);
+    },
+    []
+  );
   const draw = useCallback(
     (props: PublishPartsSectionProps): ReactNode =>
       sections.length === 0 ? null : (

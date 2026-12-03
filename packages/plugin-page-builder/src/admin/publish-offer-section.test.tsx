@@ -15,6 +15,7 @@
  * and one that blocks the publish when it could not ask.
  */
 import {
+  act,
   cleanup,
   render,
   screen,
@@ -36,13 +37,17 @@ type Chosen = { locales: readonly string[]; shared: boolean };
 
 const routes = vi.fn();
 const warnings = vi.fn();
-let step: ((chosen: Chosen) => Promise<void> | void) | null = null;
+let step:
+  | ((chosen: Chosen, signal: AbortSignal) => Promise<void> | void)
+  | null = null;
 let blocksFields: { path: string; value: unknown; perLanguage: boolean }[] = [];
 
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   writePluginRoute: (args: { path: string; body: unknown }) =>
     routes(args.path, args.body),
-  useBeforePublishParts: (given: (chosen: Chosen) => Promise<void> | void) => {
+  useBeforePublishParts: (
+    given: (chosen: Chosen, signal: AbortSignal) => Promise<void> | void
+  ) => {
     step = given;
   },
 }));
@@ -122,21 +127,49 @@ const published = () =>
 const control = {} as Control<FieldValues>;
 
 /** The section, drawn for `chosen`, as the dialog does, over the fields stored. */
-function openSection(chosen: Chosen): void {
-  render(
-    <OfferSection
-      document={{ kind: "collection", slug: "pages", id: "p1" }}
-      {...chosen}
-      input={{
-        current: { fields: () => blocksFields, control, subject: "page" },
-      }}
-    />
-  );
+const input = {
+  current: { fields: () => blocksFields, control, subject: "page" as const },
+};
+
+/** The section as drawn for `chosen`. */
+const drawnFor = (chosen: Chosen) => (
+  <OfferSection
+    document={{ kind: "collection", slug: "pages", id: "p1" }}
+    {...chosen}
+    input={input}
+  />
+);
+
+/**
+ * The section, drawn for `chosen`, as the dialog does, over the fields stored;
+ * drawn again for other parts as the dialog does when the choice changes.
+ */
+function openSection(chosen: Chosen): (next: Chosen) => void {
+  const { rerender } = render(drawnFor(chosen));
+  return next => rerender(drawnFor(next));
 }
 
-async function confirm(chosen: Chosen): Promise<void> {
+async function confirm(
+  chosen: Chosen,
+  signal: AbortSignal = new AbortController().signal
+): Promise<void> {
   if (step === null) throw new Error("the section gave no step");
-  await step(chosen);
+  await step(chosen, signal);
+}
+
+/** The readiness route held on its next answer until released. */
+function holdNextAnswer(then: PublishReadinessResponse): () => void {
+  let release: () => void = () => {};
+  const held = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  const before = routes.getMockImplementation();
+  routes.mockImplementation((path: string, body: unknown) => {
+    if (path !== PUBLISH_READINESS_ROUTE_PATH) return before?.(path, body);
+    routes.mockImplementation(before ?? (() => Promise.resolve(then)));
+    return held.then(() => then);
+  });
+  return release;
 }
 
 const BOTH: Chosen = { locales: ["en", "es"], shared: false };
@@ -318,6 +351,64 @@ describe("the publish question in the choice of what to publish", () => {
     // them.
     await confirm(BOTH);
     expect(published()).toEqual([]);
+  });
+
+  it("publishes no component when the dialog closes while it checks again", async () => {
+    blocksFields = [{ path: "content", value: {}, perLanguage: true }];
+    serve(answer([component("a")]));
+    openSection(BOTH);
+    await screen.findByText("1 component these languages use isn't published");
+    const release = holdNextAnswer(answer([component("a")]));
+
+    const closing = new AbortController();
+    const confirming = confirm(BOTH, closing.signal);
+    closing.abort();
+    release();
+
+    await expect(confirming).rejects.toMatchObject({ name: "AbortError" });
+    expect(published()).toEqual([]);
+  });
+
+  /** Confirms both languages, then chooses English alone while it checks again. */
+  async function confirmThenChooseEnglish(
+    again: PublishReadinessResponse
+  ): Promise<{ confirming: Promise<void> }> {
+    blocksFields = [{ path: "content", value: {}, perLanguage: true }];
+    serve(answer([component("a")]));
+    const choose = openSection(BOTH);
+    await screen.findByText("1 component these languages use isn't published");
+    const release = holdNextAnswer(again);
+    const confirming = confirm(BOTH);
+    await waitFor(() => expect(readinessBodies()).toHaveLength(2));
+    choose({ locales: ["en"], shared: false });
+    expect(
+      await screen.findByText("1 component this language uses isn't published")
+    ).toBeTruthy();
+    release();
+    return { confirming };
+  }
+
+  it("publishes nothing for parts no longer chosen", async () => {
+    const { confirming } = await confirmThenChooseEnglish(
+      answer([component("a")])
+    );
+
+    await expect(confirming).rejects.toMatchObject({ name: "AbortError" });
+    expect(published()).toEqual([]);
+  });
+
+  it("keeps the answer about the parts chosen now over one about parts chosen before", async () => {
+    const { confirming } = await confirmThenChooseEnglish(
+      answer([component("a"), component("b")])
+    );
+
+    await expect(confirming).rejects.toMatchObject({ name: "AbortError" });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(
+      screen.getByText("1 component this language uses isn't published")
+    ).toBeTruthy();
   });
 
   it("publishes nothing when only a component's new setting changed at Confirm", async () => {
