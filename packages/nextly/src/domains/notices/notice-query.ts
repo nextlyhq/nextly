@@ -24,6 +24,7 @@ import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 import {
   aliasedTable,
   and,
+  asc,
   count,
   desc,
   eq,
@@ -75,6 +76,13 @@ export interface NoticeFilter {
   critical?: boolean;
   /** Only Done ones, in place of the two tabs. */
   done?: boolean;
+  /**
+   * Only the live members of one group, by its stored key, listed apart
+   * rather than as the one row they collapse into (experimental): what the
+   * Inbox page shows under a collapsed row it opens. Read beside a filter narrowed to the
+   * group's one kind, since a group never spans two.
+   */
+  group?: string;
 }
 
 /** One notice as the reads take it from the table. */
@@ -178,7 +186,7 @@ export class NoticeQuery {
       })
       .from(t)
       .where(this.shown())
-      .orderBy(desc(t.updatedAt), desc(t.id))
+      .orderBy(...this.order())
       .limit(limit)
       .offset(offset);
     return rows.map(rowOf);
@@ -364,9 +372,28 @@ export class NoticeQuery {
     return [...ids];
   }
 
+  /**
+   * The order a page reads in: newest written first, the time-ordered id
+   * breaking ties. The Alerts view puts its open alerts ahead of fixed ones,
+   * each part newest first, so what still needs fixing never sinks below
+   * what is already over; the sort is within one person's alerts.
+   */
+  private order(): SQL[] {
+    const t = this.table;
+    const newest = [desc(t.updatedAt), desc(t.id)];
+    if (this.filter.tab !== "alerts" || this.filter.done === true) {
+      return newest;
+    }
+    // False before true on every dialect: an open alert has no fix time.
+    return [asc(isNotNull(t.resolvedAt)), ...newest];
+  }
+
   /** The rows shown: those the filter covers, each live group once. */
   private shown(): SQL | undefined {
     const t = this.table;
+    // A group's members listed apart: the live ones a collapsed row stands
+    // for, none standing for the others.
+    if (this.filter.group !== undefined) return and(this.matches(t), live(t));
     const n = this.newer;
     const newerMember = this.drizzle()
       .select({ id: n.id })
@@ -412,6 +439,9 @@ export class NoticeQuery {
     if (this.filter.unread === true) conditions.push(isNull(t.readAt));
     if (this.filter.open === true) conditions.push(openAlert(t));
     if (this.filter.critical === true) conditions.push(eq(t.critical, true));
+    if (this.filter.group !== undefined) {
+      conditions.push(eq(t.groupKey, this.filter.group));
+    }
     return and(...conditions);
   }
 

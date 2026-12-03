@@ -3372,6 +3372,7 @@ function parseAIRoutes(
  *
  *   GET  /api/notices        → getNotices
  *   GET  /api/notices/count  → getNoticeCount
+ *   GET  /api/notices/kinds  → getNoticeKinds (experimental)
  *   POST /api/notices/read   → markNoticesRead
  *   POST /api/notices/unread → markNoticesUnread
  *   POST /api/notices/done   → markNoticesDone
@@ -3392,6 +3393,8 @@ function parseNoticeRoutes(
   const routes: Record<string, { operation: OperationType; method: string }> = {
     "GET ": { operation: "list", method: "getNotices" },
     "GET count": { operation: "count", method: "getNoticeCount" },
+    // The kinds the person may receive, for the Inbox page's kind filter.
+    "GET kinds": { operation: "list", method: "getNoticeKinds" },
     "POST read": { operation: "update", method: "markNoticesRead" },
     "POST unread": { operation: "update", method: "markNoticesUnread" },
     "POST done": { operation: "update", method: "markNoticesDone" },

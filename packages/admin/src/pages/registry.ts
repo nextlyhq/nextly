@@ -96,6 +96,7 @@ const FieldGroupsPage = lazyRoute(
 );
 const DashboardPage = lazyRoute(() => import("./dashboard/index"));
 const AccountPage = lazyRoute(() => import("./dashboard/account/index"));
+const InboxPage = lazyRoute(() => import("./dashboard/inbox/index"));
 // Media's first page is asked for beside its code, rather than after it
 // arrives and the screen mounts.
 const MediaLibraryPage = lazyRoute(
@@ -348,6 +349,15 @@ export const routeConfig: Record<string, RouteConfig> = {
   [ROUTES.ACCOUNT]: {
     component: AccountPage,
     screenName: "Account settings",
+    type: "private",
+    section: NO_RAIL_SECTION,
+  },
+  // Every admin user's own Inbox, so no permission gates it: the server
+  // answers only with the person's own items, of kinds they may see. No rail
+  // section: it is reached from the Inbox button, which is no rail entry.
+  [ROUTES.INBOX]: {
+    component: InboxPage,
+    screenName: "Inbox",
     type: "private",
     section: NO_RAIL_SECTION,
   },

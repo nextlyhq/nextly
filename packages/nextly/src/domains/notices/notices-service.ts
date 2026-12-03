@@ -268,6 +268,29 @@ export interface InboxCounts {
   critical: number;
 }
 
+/**
+ * What a person's read may narrow to beyond the filter: one kind (the Inbox
+ * page's kind filter), and with it one of that kind's groups.
+ *
+ * @experimental
+ */
+export interface NoticeKindScope {
+  /** Only this kind's items; a kind the person may not see reads as empty. */
+  kind?: string;
+}
+
+/**
+ * A kind a person may receive, as the Inbox page's kind filter offers it: its
+ * key, its label, and the view its items are listed in.
+ *
+ * @experimental
+ */
+export interface ReceivableNoticeKind {
+  key: string;
+  label: string;
+  tab: NoticeTab;
+}
+
 /** Notices per page when the caller asks for none, and the most it may. */
 export const DEFAULT_NOTICE_PAGE_SIZE = 20;
 export const MAX_NOTICE_PAGE_SIZE = 100;
@@ -604,25 +627,31 @@ export class NoticesService {
    * fixed.
    */
   async find(
-    query: { userId: string; page?: number; limit?: number } & NoticeFilter
+    query: { userId: string; page?: number; limit?: number } & NoticeFilter &
+      NoticeKindScope
   ): Promise<NoticePage> {
     const page = query.page ?? 1;
     const limit = query.limit ?? DEFAULT_NOTICE_PAGE_SIZE;
     assertPaging(page, limit);
-    const reads = await this.queryFor(query.userId, query);
+    const reads = await this.queryFor(query.userId, query, query.kind);
     if (reads === null) return { rows: [], total: 0, page, limit };
     await this.settleIfAlertsShown(query);
     const [rows, total] = await Promise.all([
       reads.query.page((page - 1) * limit, limit),
       reads.query.count(),
     ]);
-    const sizes = await reads.query.groupSizes(
-      rows.flatMap(row =>
-        row.groupKey === null || !isLive(row)
-          ? []
-          : [{ kind: row.kind, groupKey: row.groupKey }]
-      )
-    );
+    // A group's members listed apart each stand alone, so none is drawn as
+    // the group's row; otherwise each live group's size is read for its row.
+    const sizes =
+      query.group !== undefined
+        ? null
+        : await reads.query.groupSizes(
+            rows.flatMap(row =>
+              row.groupKey === null || !isLive(row)
+                ? []
+                : [{ kind: row.kind, groupKey: row.groupKey }]
+            )
+          );
     return {
       rows: await this.viewsOf(rows, query.userId, sizes),
       total,
@@ -635,11 +664,34 @@ export class NoticesService {
    * How many rows this person's filter shows, each live group once: all of
    * them, the unread ones, one tab's, or its open alerts.
    */
-  async count(query: { userId: string } & NoticeFilter): Promise<number> {
-    const reads = await this.queryFor(query.userId, query);
+  async count(
+    query: { userId: string } & NoticeFilter & NoticeKindScope
+  ): Promise<number> {
+    const reads = await this.queryFor(query.userId, query, query.kind);
     if (reads === null) return 0;
     await this.settleIfAlertsShown(query);
     return reads.query.count();
+  }
+
+  /**
+   * The kinds this person may receive now, in the order they were registered:
+   * what the Inbox page's kind filter offers. Decided by the same rule as
+   * every read and mark ({@link kindVisibleTo}), so the filter never offers a
+   * kind whose items the person would not be shown.
+   *
+   * @experimental
+   */
+  async kinds(userId: string): Promise<ReceivableNoticeKind[]> {
+    const kinds: ReceivableNoticeKind[] = [];
+    for (const kind of registeredNoticeKinds()) {
+      if (!(await kindVisibleTo(kind, userId))) continue;
+      kinds.push({
+        key: kind.key,
+        label: kind.label,
+        tab: kind.intent === "operational" ? "alerts" : "for-you",
+      });
+    }
+    return kinds;
   }
 
   /**
@@ -1013,13 +1065,29 @@ export class NoticesService {
     }
   }
 
-  /** The kinds this person may see, and the query for a filter over them. */
+  /**
+   * The kinds this person may see, narrowed to `kind` when one is asked for,
+   * and the query for a filter over them. A kind they may not see, or none
+   * registered, reads as nothing, the same answer as a kind with no items, so
+   * the answer says nothing about it.
+   */
   private async queryFor(
     userId: string,
-    filter: NoticeFilter
+    filter: NoticeFilter,
+    kind?: string
   ): Promise<{ kinds: string[]; query: NoticeQuery } | null> {
-    const kinds = await this.kindsFor(userId);
-    if (kinds === null) return null;
+    // A group is one kind's: its key alone could name another kind's group.
+    if (filter.group !== undefined && kind === undefined) {
+      throw NextlyError.invalidInput({
+        message: "A group is read with its kind.",
+        logContext: { reason: "notice-group-without-kind" },
+      });
+    }
+    const visible = await this.kindsFor(userId);
+    if (visible === null) return null;
+    const kinds =
+      kind === undefined ? visible : visible.filter(key => key === kind);
+    if (kinds.length === 0) return null;
     return {
       kinds,
       query: new NoticeQuery(this.deps.db, userId, kinds, filter),
@@ -1078,7 +1146,8 @@ export class NoticesService {
   private async viewsOf(
     rows: NoticeRow[],
     userId: string,
-    groupSizes: ReadonlyMap<string, number>
+    // `null` for a group's members listed apart: each is drawn alone.
+    groupSizes: ReadonlyMap<string, number> | null
   ): Promise<NoticeView[]> {
     const links = new Map<string, ReadonlyMap<string, string> | null>();
     const readable = new Map<string, ReadonlyMap<string, unknown>>();
@@ -1113,7 +1182,7 @@ export class NoticesService {
       const known = links.get(row.kind) ?? null;
       const link = known?.get(row.subjectId) ?? null;
       const gone = known !== null && link === null;
-      const group = groupOf(row, groupSizes);
+      const group = groupSizes === null ? null : groupOf(row, groupSizes);
       const state = stateOf(row, { link, gone }, group);
       // A subject the person may not read, or one that is gone, which no rule can be asked of
       // any more: nothing of what the snapshot says, failing closed whoever reads it.
