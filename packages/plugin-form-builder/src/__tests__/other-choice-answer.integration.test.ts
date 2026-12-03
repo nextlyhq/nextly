@@ -212,6 +212,66 @@ describe.each(getConfiguredTestDialects())(
       ).toEqual([["forms", formId]]);
     });
 
+    it("refuses saving a form whose choice sends what the Other tick sends, on create and update", async () => {
+      const { nextly, formId } = await boot();
+      const colliding = [
+        {
+          type: "radio",
+          name: "colour",
+          label: "Colour",
+          otherChoice: {},
+          options: [{ label: "Odd", value: "__other" }],
+        },
+      ];
+      /** Why a write was refused, as its validation error names it. */
+      const refusal = async (write: Promise<unknown>) => {
+        const error = await write.then(
+          () => undefined,
+          (thrown: unknown) => thrown
+        );
+        expect(error, "the write was refused").toBeDefined();
+        return JSON.stringify(error, Object.getOwnPropertyNames(error));
+      };
+      expect(
+        await refusal(
+          nextly.create({
+            collection: "forms",
+            data: {
+              name: "Clash",
+              slug: "clash",
+              status: "published",
+              fields: colliding,
+            },
+          })
+        )
+      ).toContain('"code":"VALIDATION_ERROR"');
+      expect(
+        await refusal(
+          nextly.update({
+            collection: "forms",
+            id: formId,
+            data: { fields: colliding, _overwrite: true },
+          })
+        )
+      ).toContain('"code":"VALIDATION_ERROR"');
+      // Nothing was kept: no form under the refused create's slug.
+      const { items } = await nextly.find({
+        collection: "forms",
+        where: { slug: { equals: "clash" } },
+      });
+      expect(items).toEqual([]);
+      // The control: the same choice, with no Other to collide with, saves.
+      const saved = await nextly.update({
+        collection: "forms",
+        id: formId,
+        data: {
+          fields: [{ ...colliding[0], otherChoice: undefined }],
+          _overwrite: true,
+        },
+      });
+      expect(saved.item).toBeDefined();
+    });
+
     it("refuses Other ticked with nothing typed, beside its field, keeping nothing", async () => {
       const { nextly, provider, formId } = await boot();
       const refused = await provider.accept(

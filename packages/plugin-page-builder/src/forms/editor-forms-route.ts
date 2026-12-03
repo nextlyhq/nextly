@@ -20,7 +20,10 @@ import type { PluginRouteContext } from "@nextlyhq/plugin-sdk";
 import type {
   FormAccess,
   FormDescription,
+  FormFieldDescription,
+  FormFieldOption,
   FormListing,
+  FormOtherChoice,
   FormProvider,
 } from "@nextlyhq/plugin-sdk/blocks";
 import { respondList } from "nextly";
@@ -87,6 +90,33 @@ function parsedListings(listed: unknown): FormListing[] {
  * the editor is handed it, and the route answers that the form couldn't be
  * read rather than draw something broken.
  */
+/**
+ * One choice of a field, as the canvas draws it: its words, its second line,
+ * and its picture. A picture it cannot read is left out, so the choice draws
+ * its label alone rather than the form being refused.
+ */
+const FORM_OPTION_DRAWING = z.object({
+  value: z.string().max(500),
+  label: z.string().max(500),
+  description: z.string().max(2000).optional().catch(undefined),
+  image: z.string().min(1).max(200).optional().catch(undefined),
+  icon: z.string().min(1).max(200).optional().catch(undefined),
+} satisfies Record<keyof FormFieldOption, z.ZodType>);
+
+/** A choice field's "Other" choice, as the canvas draws it. */
+const FORM_OTHER_DRAWING = z.object({
+  label: z.string().max(500),
+  placeholder: z.string().max(500).optional(),
+  value: z.string().min(1).max(500),
+  textName: z.string().min(1).max(200),
+} satisfies Record<keyof FormOtherChoice, z.ZodType>);
+
+/**
+ * One field as the canvas draws it: every property a provider can describe
+ * has a rule here, which the compiler holds to the description type, so a
+ * picked form draws on the canvas as on its page. A property it cannot read
+ * that only dresses the field is left out, rather than the form refused.
+ */
 const FORM_FIELD_DRAWING = z.object({
   name: z.string().min(1).max(200),
   label: z.string().max(500),
@@ -108,11 +138,24 @@ const FORM_FIELD_DRAWING = z.object({
   required: z.boolean().optional(),
   help: z.string().max(2000).optional(),
   placeholder: z.string().max(500).optional(),
-  options: z
-    .array(z.object({ value: z.string().max(500), label: z.string().max(500) }))
-    .max(500)
-    .optional(),
+  defaultValue: z
+    .union([
+      z.string().max(5000),
+      z.array(z.string().max(500)).max(500),
+      z.boolean(),
+    ])
+    .optional()
+    .catch(undefined),
+  startEmpty: z.boolean().optional().catch(undefined),
+  options: z.array(FORM_OPTION_DRAWING).max(500).optional(),
+  layout: z
+    .enum(["list", "2-columns", "3-columns", "inline"])
+    .optional()
+    .catch(undefined),
+  other: FORM_OTHER_DRAWING.optional().catch(undefined),
   accept: z.string().max(500).optional(),
+  maxSize: z.number().optional().catch(undefined),
+  maxFiles: z.number().optional().catch(undefined),
   min: z.number().optional(),
   max: z.number().optional(),
   pattern: z.string().max(2000).optional(),
@@ -123,7 +166,7 @@ const FORM_FIELD_DRAWING = z.object({
     .enum(["25%", "33%", "50%", "66%", "75%", "100%"])
     .optional()
     .catch(undefined),
-});
+} satisfies Record<keyof FormFieldDescription, z.ZodType>);
 
 const FORM_DRAWING = z.object({
   ref: z.string().min(1).max(200),

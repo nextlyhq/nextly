@@ -260,3 +260,51 @@ describe("forms beforeChange - recording the first publish", () => {
     ).toBeInstanceOf(Date);
   });
 });
+
+describe("forms writes, against a choice sending what the Other tick sends", () => {
+  const colliding = {
+    fields: [
+      { type: "text", name: "note", label: "Note" },
+      {
+        type: "radio",
+        name: "colour",
+        label: "Colour",
+        otherChoice: {},
+        options: [{ label: "Odd", value: "__other" }],
+      },
+    ],
+  };
+
+  it("refuses the write, naming the field's choices, as a form in code is refused", () => {
+    const error = rejectionFrom(colliding, "create");
+    expect(NextlyError.is(error)).toBe(true);
+    expect(
+      (error as { publicData?: { errors?: unknown[] } }).publicData?.errors
+    ).toEqual([
+      {
+        path: "fields.1.options",
+        code: "OTHER_VALUE_TAKEN",
+        message:
+          "A choice's value can't be \"__other\" while the field offers Other",
+      },
+    ]);
+  });
+
+  it("lets the same choice through where the field offers no Other", () => {
+    expect(() =>
+      run(
+        {
+          fields: [
+            {
+              type: "radio",
+              name: "colour",
+              label: "Colour",
+              options: [{ label: "Odd", value: "__other" }],
+            },
+          ],
+        },
+        "update"
+      )
+    ).not.toThrow();
+  });
+});
