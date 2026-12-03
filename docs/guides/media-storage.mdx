@@ -101,6 +101,8 @@ const nextConfig = {
     return [...nextlyUploadHeaders()];
   },
 };
+
+export default nextConfig;
 ```
 
 If the config already has a `headers()`, add `...nextlyUploadHeaders()` to the list it returns, passing your `baseUrl` if you changed it: `nextlyUploadHeaders({ publicPath: "/media" })`.
