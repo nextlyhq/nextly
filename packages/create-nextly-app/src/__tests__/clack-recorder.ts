@@ -106,34 +106,57 @@ export function terminal(options: { columns?: number } = {}): FakeTerminal {
       current.slice(0, col) + text + current.slice(col + text.length);
     col += text.length;
   };
+  // The cursor moves and erases clack writes, by their final letter; `n` is
+  // the count (1 when left out). Any other code, such as m (colour) or
+  // ?25l / ?25h (cursor hidden or shown), changes nothing on screen.
+  const codes: Record<string, (n: number, params: string) => void> = {
+    A: n => {
+      row = Math.max(0, row - n);
+    },
+    B: n => {
+      row += n;
+      line();
+    },
+    C: n => {
+      col += n;
+    },
+    D: n => {
+      col = Math.max(0, col - n);
+    },
+    G: n => {
+      col = Math.max(0, n - 1);
+    },
+    // K: to the line's end (no number), from its start to the cursor (1), or all of it (2).
+    K: (_n, params) => {
+      const text = line();
+      if (params === "" || params === "0") lines[row] = text.slice(0, col);
+      else if (params === "1")
+        lines[row] = " ".repeat(col + 1) + text.slice(col + 1);
+      else lines[row] = "";
+    },
+    // J: the rest of this line and every line below it.
+    J: () => {
+      lines[row] = line().slice(0, col);
+      lines.length = row + 1;
+    },
+  };
+  const newLine = () => {
+    row += 1;
+    col = 0;
+    line();
+  };
   const apply = (chunk: string) => {
     // CSI sequences, then printable runs, \r and \n.
-    const pattern = /\x1b\[(\??)([\d;]*)([A-Za-z])|\r|\n|[^\x1b\r\n]+|\x1b/g;
-    for (const match of chunk.matchAll(pattern)) {
-      const [whole, , params = "", command] = match;
-      if (whole === "\r") col = 0;
-      else if (whole === "\n") {
-        row += 1;
-        col = 0;
-        line();
-      } else if (command) {
-        const n = Number.parseInt(params || "1", 10);
-        if (command === "A") row = Math.max(0, row - n);
-        else if (command === "B") {
-          row += n;
-          line();
-        } else if (command === "C") col += n;
-        else if (command === "D") col = Math.max(0, col - n);
-        else if (command === "G") col = Math.max(0, n - 1);
-        else if (command === "K") {
-          const mode = params === "" ? 0 : n;
-          lines[row] = mode === 0 ? line().slice(0, col) : "";
-        } else if (command === "J") {
-          lines[row] = line().slice(0, col);
-          lines.length = row + 1;
-        }
-        // m (colour) and ?25l / ?25h (cursor shown or hidden) change nothing.
-      } else if (whole !== "\x1b") put(whole);
+    const pattern = /\x1b\[(\?)?([\d;]*)([A-Za-z])|\r|\n|[^\x1b\r\n]+|\x1b/g;
+    for (const [whole, isPrivate, params = "", command] of chunk.matchAll(
+      pattern
+    )) {
+      if (command) {
+        if (!isPrivate)
+          codes[command]?.(Number.parseInt(params || "1", 10), params);
+      } else if (whole === "\r") col = 0;
+      else if (whole === "\n") newLine();
+      else if (whole !== "\x1b") put(whole);
     }
   };
   const output = new Writable({
