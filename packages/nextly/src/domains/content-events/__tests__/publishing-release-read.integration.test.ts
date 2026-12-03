@@ -216,7 +216,9 @@ describe.each(getConfiguredTestDialects())(
 
       // Releases keeps a release that ran as a record and will not delete it,
       // so the row is removed here directly: a release gone by any means.
-      const ofIt = { and: [{ column: "releaseId", op: "=", value: id }] };
+      const ofIt = {
+        and: [{ column: "releaseId", op: "=" as const, value: id }],
+      };
       await t.adapter.delete(RELEASE_MEMBERS_TABLE, ofIt);
       await t.adapter.delete(RELEASES_TABLE, {
         and: [{ column: "id", op: "=", value: id }],

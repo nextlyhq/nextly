@@ -20,13 +20,22 @@
 
 import { AsyncLocalStorage } from "node:async_hooks";
 
-import type { ContentEventActor } from "./actor";
 import type { ContentEventSubject } from "./record";
 
 /** The release a run's publish is recorded as. */
 export interface PublishingRelease {
   id: string;
   /** The release's name as the run read it, kept with the event. */
+  name: string | null;
+}
+
+/**
+ * The actor a run's status-move events record: the release, by id and by its
+ * name then: one of the shapes a content event's actor takes.
+ */
+export interface ReleaseContentEventActor {
+  kind: "release";
+  id: string;
   name: string | null;
 }
 
@@ -63,7 +72,7 @@ export function runWithReleaseEventActor<T>(
  */
 export function releaseEventActorFor(
   subject: ContentEventSubject
-): ContentEventActor | null {
+): ReleaseContentEventActor | null {
   const pin = pinned.getStore();
   if (pin === undefined || subject.kind === "release") return null;
   const { target } = pin;
@@ -72,9 +81,5 @@ export function releaseEventActorFor(
   if (subject.kind === "collection" && subject.id !== target.entryId) {
     return null;
   }
-  return {
-    kind: "release" as const,
-    id: pin.release.id,
-    name: pin.release.name,
-  };
+  return { kind: "release", id: pin.release.id, name: pin.release.name };
 }
