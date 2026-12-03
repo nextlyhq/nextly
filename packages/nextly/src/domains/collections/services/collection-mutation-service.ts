@@ -24120,6 +24120,12 @@ export class CollectionMutationService extends BaseService {
     }
     const shaped = restoredDocuments(entry, this.localization, !!companion);
     if ("issues" in shaped) return refused(shaped.issues);
+    const clashes = await this.restoredEntryClashes(tx, {
+      tableName,
+      id,
+      slug: entry.values.slug,
+    });
+    if (clashes.length > 0) return refused(clashes);
     // One context for the write's before and after hooks, as a create shares.
     const sharedContext: Record<string, unknown> = {};
     const documents = await this.runRestoreBeforeHooks(tx, {
@@ -24179,6 +24185,46 @@ export class CollectionMutationService extends BaseService {
       entry.versions
     );
     return { restored: true, id };
+  }
+
+  /**
+   * What the collection already holds of a restored entry: its id, or its
+   * slug on another entry. The write only adds, so either is refused by name,
+   * before any hook runs, rather than left for the table's keys to refuse.
+   * Replacing an entry that exists is its caller's choice to make, not this
+   * write's.
+   */
+  private async restoredEntryClashes(
+    tx: TransactionContext,
+    args: { tableName: string; id: string; slug: unknown }
+  ): Promise<RestoreIssue[]> {
+    const issues: RestoreIssue[] = [];
+    const held = await tx.selectOne<Record<string, unknown>>(args.tableName, {
+      where: this.whereEq("id", args.id),
+    });
+    if (held) {
+      issues.push({
+        path: "id",
+        code: "DUPLICATE",
+        message: "An entry with this id already exists.",
+        locale: null,
+      });
+    }
+    if (typeof args.slug === "string" && args.slug !== "") {
+      const taken = await tx.selectOne<Record<string, unknown>>(
+        args.tableName,
+        { where: this.whereEq("slug", args.slug) }
+      );
+      if (taken && String(taken.id) !== args.id) {
+        issues.push({
+          path: "slug",
+          code: "DUPLICATE",
+          message: "Another entry already has this slug.",
+          locale: null,
+        });
+      }
+    }
+    return issues;
   }
 
   /**

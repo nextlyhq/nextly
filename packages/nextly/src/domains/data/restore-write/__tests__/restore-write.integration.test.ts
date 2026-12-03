@@ -724,4 +724,31 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       events.filter(event => event.resourceId === id).map(event => event.type)
     ).toContain("single.updated");
   });
+
+  it("refuses an entry whose id or slug the collection already holds, naming it, and writes nothing", async () => {
+    const t = await boot(dialect);
+    const id = "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f";
+    expect(await restore(t, postInTwoLanguages(id))).toEqual({
+      restored: true,
+      id,
+    });
+
+    expect(await restore(t, postInTwoLanguages(id))).toMatchObject({
+      restored: false,
+      entry: { kind: "collection", slug: POSTS, id },
+      issues: [{ path: "id", code: "DUPLICATE", locale: null }],
+    });
+    const other = "4d5e6f7a-8b9c-4d0e-9f1a-2b3c4d5e6f7a";
+    expect(await restore(t, postInTwoLanguages(other))).toMatchObject({
+      restored: false,
+      entry: { kind: "collection", slug: POSTS, id: other },
+      issues: [{ path: "slug", code: "DUPLICATE", locale: null }],
+    });
+    const table = await tableOf(t, POSTS);
+    expect(
+      await t.adapter.select(table, {
+        where: { and: [{ column: "id", op: "=", value: other }] },
+      })
+    ).toEqual([]);
+  });
 });
