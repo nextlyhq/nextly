@@ -210,6 +210,14 @@ function reportNotPutBack(
       `${printable(field)} pointed at an entry deleted since, and is empty now.`
     );
   }
+  // A release would have published it; it came back a draft instead.
+  for (const release of notPutBack.releases) {
+    logger.warn(
+      release.cancelled
+        ? `Release "${printable(release.title)}" held only this entry, and is cancelled.`
+        : `Taken out of release "${printable(release.title)}", which would have published it.`
+    );
+  }
 }
 
 /** The largest page the trash list answers. */

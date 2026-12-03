@@ -40,6 +40,7 @@ While the entry was in the trash, another entry may have taken one of its unique
 - **A collection deleted and made again** under the same slug is another collection: an entry trashed from the earlier one is not restored into it.
 - **Fields changed since the delete.** Suppose a stored column was removed, a required field was added, or a field group's field was renamed. Then the restore is refused, and nothing is written.
 - **Links to entries deleted since** are not put back. The answer counts them in `notPutBack`. A relation field of its own whose target was deleted since comes back empty.
+- **A release that would publish it.** A restored entry is a draft for a person to publish, so the restore takes it out of each release not yet out that would have published it. Each release records that change as its own, and the answer names the releases in `notPutBack.releases`. A release of that one entry on its own is cancelled instead, and keeps it as its record.
 
 ## Emptying the trash
 
@@ -69,7 +70,7 @@ const { items } = await nextly.trash.list({ collection: "posts" });
 // Restore by entry id (or by { trashId }).
 const { item } = await nextly.trash.restore({ collection: "posts", id });
 if (item.restored) {
-  item.notPutBack; // links that could not be put back, if any
+  item.notPutBack; // links, emptied relations and releases left, if any
 } else {
   item.conflicts; // [{ field: "slug", value: "hello", locale?: "fr" }]
   // Free each value named, then restore again.

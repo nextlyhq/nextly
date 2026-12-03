@@ -25,6 +25,8 @@ import type {
 } from "../../revalidation/types";
 import { releasesTables } from "../../schemas/releases";
 import {
+  RELEASE_ASSEMBLABLE_FROM,
+  RELEASE_ASSEMBLABLE_WITH_PUBLISH_FROM,
   RELEASE_CANCELLABLE_FROM,
   RELEASE_DELETABLE_FROM,
   RELEASE_STATES,
@@ -3121,6 +3123,93 @@ export class ReleasesRepository {
 
     // After the commit, as for an add.
     await this.flushMembers(removed === undefined ? [] : [removed]);
+  }
+
+  /**
+   * Take a document out of every release not yet out that would publish it,
+   * on the caller's transaction `tx`: a restore from the trash brings the
+   * document back as a draft for a person to publish, and a release that
+   * still held it would publish it at its instant.
+   *
+   * Each change is the release's own move, as a removal through the service
+   * is: a fenced bump of its revision, recorded by `by`. From an ordinary
+   * release the member is removed (`documentRemoved`); a single-document
+   * release, whose one document this is, is cancelled instead and keeps it
+   * (`cancelled`), as taking that document out cancels it. Answers each
+   * release changed. Its reads are flushed by `revalidateReleases` once the
+   * caller's transaction commits.
+   */
+  async withdrawFromOpenReleasesOn(
+    tx: ReleasesTxApi,
+    document: {
+      scopeKind: VersionScopeKind;
+      scopeSlug: string;
+      entryId: string;
+    },
+    by: ReleaseEventActor
+  ): Promise<{ releaseId: string; title: string; cancelled: boolean }[]> {
+    const members = await tx.select<ReleaseMemberRow>(MEMBERS, {
+      columns: [...MEMBER_COLUMNS],
+      where: {
+        and: [
+          { column: "scopeKind", op: "=", value: document.scopeKind },
+          { column: "scopeSlug", op: "=", value: document.scopeSlug },
+          { column: "entryId", op: "=", value: document.entryId },
+          { column: "action", op: "=", value: "publish" },
+        ],
+      },
+    });
+    const changed: { releaseId: string; title: string; cancelled: boolean }[] =
+      [];
+    for (const releaseId of new Set(members.map(member => member.releaseId))) {
+      const [release] = await tx.select<{ title: string; kind: ReleaseKind }>(
+        RELEASES,
+        {
+          columns: ["title", "kind"],
+          where: { and: [{ column: "id", op: "=", value: releaseId }] },
+        }
+      );
+      if (release === undefined) continue;
+      if (release.kind === "single") {
+        // Its one document: called off, and kept as the record of it.
+        const moved = await this.advanceRevision(
+          tx,
+          releaseId,
+          RELEASE_CANCELLABLE_FROM,
+          { set: { state: "cancelled" satisfies ReleaseState } }
+        );
+        if (moved === null) continue;
+        await this.recordEvent(tx, releaseId, {
+          kind: "cancelled",
+          actor: by,
+          toState: "cancelled",
+        });
+        changed.push({ releaseId, title: release.title, cancelled: true });
+        continue;
+      }
+      // Only a release that has not gone out, nor been called off.
+      const moved = await this.advanceRevision(tx, releaseId, [
+        ...RELEASE_ASSEMBLABLE_FROM,
+        ...RELEASE_ASSEMBLABLE_WITH_PUBLISH_FROM,
+      ]);
+      if (moved === null) continue;
+      for (const member of members) {
+        if (member.releaseId !== releaseId) continue;
+        await tx.delete(MEMBERS, {
+          and: [
+            { column: "id", op: "=", value: member.id },
+            { column: "releaseId", op: "=", value: releaseId },
+          ],
+        });
+        await this.recordEvent(tx, releaseId, {
+          kind: "documentRemoved",
+          actor: by,
+          payload: documentEventPayload(member),
+        });
+      }
+      changed.push({ releaseId, title: release.title, cancelled: false });
+    }
+    return changed;
   }
 
   /**

@@ -23,6 +23,7 @@ import { randomUUID } from "node:crypto";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { superAdminUser } from "../../../__tests__/fixtures/permission-holders";
 import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
 import { defineCollection, text } from "../../../config";
 import { container } from "../../../di/container";
@@ -39,6 +40,8 @@ import { CONTENT_EVENTS_TABLE } from "../../../schemas/content-events";
 import { TRASH_TABLE } from "../../../schemas/trash";
 import { VERSIONS_TABLE } from "../../../schemas/versions/types";
 import { pruneContentEventsSafely } from "../../content-events/prune";
+import { scheduleAsItStands } from "../../releases/__tests__/helpers/release-writes";
+import { ReleasesRepository } from "../../releases/releases-repository";
 import type { WebhookEvent } from "../../webhooks/types";
 import type { CacheRevalidator } from "../../../revalidation/types";
 import { purgeExpiredTrash } from "../trash-records";
@@ -419,6 +422,108 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     } finally {
       flush.mockRestore();
     }
+  });
+
+  it("restores a member of a scheduled release as a draft, taking it out of the release", async () => {
+    const t = await boot(dialect);
+    const admin = await superAdminUser(t, `trashback-admin-${randomUUID()}`);
+    const id = await post(t, "in-release");
+    const other = await post(t, "goes-live");
+    const release = await t.nextly.releases.create({ title: "Launch" });
+    for (const entryId of [id, other]) {
+      await t.nextly.releases.addMember({
+        releaseId: release.id,
+        scopeKind: "collection",
+        scopeSlug: POSTS,
+        entryId,
+        locale: null,
+        action: "publish",
+        // Whom its publish acts as.
+        userId: admin,
+      });
+    }
+    const repository = new ReleasesRepository(t.adapter);
+    const tomorrow = new Date(Date.now() + 86_400_000);
+    expect(
+      await scheduleAsItStands(repository, release.id, tomorrow, "UTC")
+    ).toBe(true);
+    await t.nextly.delete({ collection: POSTS, id });
+    // The delete stops the release: a document it publishes is gone.
+    expect((await t.nextly.releases.findByID({ id: release.id }))?.state).toBe(
+      "blocked"
+    );
+
+    expect(await restoreOf(t, { id })).toMatchObject({
+      restored: true,
+      id,
+      notPutBack: {
+        releases: [
+          { releaseId: release.id, title: "Launch", cancelled: false },
+        ],
+      },
+    });
+    expect(await stored(t, id)).toMatchObject({ status: "draft" });
+    // Out of the release, as the release's own change.
+    const members = await t.nextly.releases.listMembers({
+      releaseId: release.id,
+    });
+    expect(members.map(member => member.entryId)).toEqual([other]);
+    const events = await t.adapter.select<{ kind: string }>(
+      CONTENT_EVENTS_TABLE,
+      {
+        columns: ["kind"],
+        where: { and: [{ column: "subjectId", op: "=", value: release.id }] },
+      }
+    );
+    expect(
+      events.filter(event => event.kind === "release-document-removed")
+    ).toHaveLength(1);
+
+    // Scheduled again, as a person would, the release goes out and leaves
+    // the restored entry a draft.
+    expect(
+      await scheduleAsItStands(repository, release.id, tomorrow, "UTC")
+    ).toBe(true);
+    await t.nextly.releases.publishNow({ id: release.id });
+    expect(await stored(t, other)).toMatchObject({ status: "published" });
+    expect(await stored(t, id)).toMatchObject({ status: "draft" });
+  });
+
+  it("cancels a single-document release of a restored entry, which keeps it", async () => {
+    const t = await boot(dialect);
+    const admin = await superAdminUser(t, `trashback-admin-${randomUUID()}`);
+    const id = await post(t, "on-its-own");
+    const release = await t.nextly.releases.create({
+      title: "Just this",
+      kind: "single",
+    });
+    await t.nextly.releases.addMember({
+      releaseId: release.id,
+      scopeKind: "collection",
+      scopeSlug: POSTS,
+      entryId: id,
+      locale: null,
+      action: "publish",
+      userId: admin,
+    });
+    await t.nextly.delete({ collection: POSTS, id });
+
+    expect(await restoreOf(t, { id })).toMatchObject({
+      restored: true,
+      notPutBack: {
+        releases: [
+          { releaseId: release.id, title: "Just this", cancelled: true },
+        ],
+      },
+    });
+    const after = await t.nextly.releases.findByID({ id: release.id });
+    expect(after).toMatchObject({ state: "cancelled" });
+    // Kept, as the record of what it was for.
+    const members = await t.nextly.releases.listMembers({
+      releaseId: release.id,
+    });
+    expect(members.map(member => member.entryId)).toEqual([id]);
+    expect(await stored(t, id)).toMatchObject({ status: "draft" });
   });
 
   it("restores an entry whose translated unique value is blank in a language another entry leaves blank too", async () => {

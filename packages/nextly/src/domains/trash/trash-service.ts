@@ -45,6 +45,11 @@ import type { UserContext } from "../collections/services/collection-types";
 import { collectionTableName } from "../collections/services/collection-utils";
 import { mayReadDeletedDocument } from "../content-events/deleted-document-access";
 import { COMPANION_PARENT_COLUMN } from "../i18n/companion-columns";
+import {
+  type ReleaseEventActor,
+  SYSTEM_RELEASE_EVENT_ACTOR,
+} from "../releases/release-events";
+import { ReleasesRepository } from "../releases/releases-repository";
 
 import {
   restoreTrashedEntry,
@@ -102,6 +107,21 @@ function readerOf(caller: TrashCaller): ReadAccessCaller {
 }
 
 /** Who acts, as the history records them. */
+/**
+ * Who a release records a change by, for the restore's actor: a person or a
+ * key by id, and the system for anything else (a plugin-defined person, the
+ * system itself), as the releases' own events name no other kind.
+ */
+function releaseEventActorOfRequest(actor: RequestActor): ReleaseEventActor {
+  if (actor.type === "user" && actor.id !== undefined) {
+    return { kind: "person", userId: actor.id };
+  }
+  if (actor.type === "apiKey" && actor.id !== undefined) {
+    return { kind: "apiKey", keyId: actor.id };
+  }
+  return SYSTEM_RELEASE_EVENT_ACTOR;
+}
+
 function actorOf(caller: TrashCaller): RequestActor {
   return actorForWrite(caller.actor, caller.user);
 }
@@ -697,11 +717,33 @@ export async function restoreFor(
   // The record as kept, read before the restore removes it: whose other
   // entries' cached reads to invalidate once it commits.
   const kept = await readTrashRecord(adapter(), record.id);
+  const actor = actorOf(caller);
+  // Its write runs on the restore's transaction. After the commit its
+  // `revalidateReleases` drops the shared memo of release transitions, which
+  // it does with no revalidator wired; the restored entry's own pages are
+  // flushed by `afterRestore`, and no other document's release changes.
+  const releases = new ReleasesRepository(adapter());
   const result = await restoreTrashedEntry(
-    { adapter: adapter(), collectionOf, fieldGroups, entityFieldsOf },
+    {
+      adapter: adapter(),
+      collectionOf,
+      fieldGroups,
+      entityFieldsOf,
+      // Each release changed records it as the person, or key, who restored.
+      withdrawFromReleases: (tx, entry) =>
+        releases.withdrawFromOpenReleasesOn(
+          tx,
+          {
+            scopeKind: "collection",
+            scopeSlug: entry.collection,
+            entryId: entry.id,
+          },
+          releaseEventActorOfRequest(actor)
+        ),
+    },
     {
       trashId: record.id,
-      actor: actorOf(caller),
+      actor,
       actorName: caller.user?.name ?? null,
     }
   );
@@ -710,6 +752,13 @@ export async function restoreFor(
     // of it never turns a committed restore into an error its caller could
     // not retry.
     await afterRestore(result.collection, result.id);
+    // The releases it was taken out of read their members afresh.
+    const changed = result.notPutBack?.releases ?? [];
+    if (changed.length > 0) {
+      await bestEffort(() =>
+        releases.revalidateReleases(changed.map(release => release.releaseId))
+      );
+    }
     await announceRestored(result.collection, result.id, caller.user);
     await invalidateTouchedSources(kept?.stored.incoming ?? []);
   }

@@ -124,6 +124,27 @@ export interface RestoreDeps {
   >;
   /** The fields of a collection or Single, as they are now. */
   entityFieldsOf: EntityFieldsOf;
+  /**
+   * Takes the entry, on the restore's transaction, out of every release not
+   * yet out that would publish it, answering each release changed; none
+   * where releases are not part of this instance.
+   */
+  withdrawFromReleases?(
+    tx: TransactionContext,
+    entry: { collection: string; id: string }
+  ): Promise<TakenOutOfRelease[]>;
+}
+
+/**
+ * A release a restore took the entry out of: one that would have published
+ * it at its instant, where a restore brings the entry back as a draft. An
+ * ordinary release loses the entry; a single-document release, whose one
+ * document it was, is cancelled and keeps it.
+ */
+export interface TakenOutOfRelease {
+  releaseId: string;
+  title: string;
+  cancelled: boolean;
 }
 
 /** One value another entry has taken since the item was trashed. */
@@ -149,12 +170,14 @@ export interface RestoreEntryInput {
 
 /**
  * What a restore could not put back as it was: links to or from entries
- * deleted since, and its own relation fields whose target was deleted since,
- * put back empty. Present only where there is any.
+ * deleted since, its own relation fields whose target was deleted since, put
+ * back empty, and the releases that would have published it, which it was
+ * taken out of. Present only where there is any.
  */
 export interface NotPutBack {
   links: number;
   relationsCleared: string[];
+  releases: TakenOutOfRelease[];
 }
 
 export type RestoreEntryResult =
@@ -1200,6 +1223,13 @@ export async function restoreTrashedEntry(
         ),
       };
     }
+    // Out of every release that would publish it: it comes back a draft for
+    // a person to publish, and each release records the change as its own.
+    const takenOut =
+      (await deps.withdrawFromReleases?.(tx, {
+        collection: record.scopeSlug,
+        id: record.itemId,
+      })) ?? [];
     // Every relation of every row put back whose target is gone since.
     const gone = await goneTargets(tx, record.stored, columns, targetTables);
     const { cleared, clearedOwn } = await putBackEntryRows(
@@ -1268,11 +1298,12 @@ export async function restoreTrashedEntry(
       restored: true,
       collection: record.scopeSlug,
       id: record.itemId,
-      ...(linksLeftOut > 0 || cleared.size > 0
+      ...(linksLeftOut > 0 || cleared.size > 0 || takenOut.length > 0
         ? {
             notPutBack: {
               links: linksLeftOut,
               relationsCleared: [...cleared],
+              releases: takenOut,
             },
           }
         : {}),
