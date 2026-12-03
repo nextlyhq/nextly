@@ -448,7 +448,8 @@ export type {
  *   collection may declare as an app's may (`visibility: "private"`,
  *   `accept`, `maxSize`, ...); `PluginFilesApi` (`ctx.files`), present when
  *   the plugin declares such a collection, with `StoreFileInput`,
- *   `StoredFileInfo` and `StoredFileContent`. Held experimental until the
+ *   `StoredFileInfo`, `StoredFileContent` and `PrivateFileStorageInfo`
+ *   (what `ctx.files.storageOf` answers). Held experimental until the
  *   private files feature is complete (see STABILITY.md).
  */
 export type {
@@ -457,6 +458,7 @@ export type {
   StoreFileInput,
   StoredFileInfo,
   StoredFileContent,
+  PrivateFileStorageInfo,
 } from "nextly";
 
 /**

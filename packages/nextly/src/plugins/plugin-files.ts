@@ -20,6 +20,10 @@ import {
   type StoreFileInput,
 } from "../domains/files/stored-files";
 import { NextlyError } from "../errors/nextly-error";
+import {
+  getMediaStorage,
+  type PrivateFileStorageInfo,
+} from "../storage/storage";
 
 import type { PluginDefinition } from "./plugin-context";
 import type { PluginSelf } from "./self";
@@ -29,6 +33,7 @@ export type {
   StoredFileInfo,
   StoreFileInput,
 } from "../domains/files/stored-files";
+export type { PrivateFileStorageInfo } from "../storage/storage";
 
 /**
  * @experimental Files in the plugin's own collections of private files
@@ -49,6 +54,13 @@ export interface PluginFilesApi {
   read(collection: string, id: string): Promise<StoredFileContent | null>;
   /** Delete file `id` of `collection`, its stored bytes with it. */
   delete(collection: string, id: string): Promise<void>;
+  /**
+   * Where `collection`'s files are kept: the storage's type and whether it
+   * is this server's own disk, so a plugin can tell its people when that
+   * disk will not keep them (a serverless host). Refused, as `store` is,
+   * when the collection's storage cannot keep files private.
+   */
+  storageOf(collection: string): PrivateFileStorageInfo;
 }
 
 /**
@@ -86,5 +98,7 @@ export function createPluginFiles(
       storeFile(owned(collection), input, { kind: "plugin", id: owner }),
     read: async (collection, id) => readStoredFile(owned(collection), id),
     delete: async (collection, id) => deleteStoredFile(owned(collection), id),
+    storageOf: collection =>
+      getMediaStorage().privateStorageOf(owned(collection)),
   };
 }

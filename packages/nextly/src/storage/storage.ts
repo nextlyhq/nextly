@@ -149,6 +149,24 @@ function adapterType(adapter: IStorageAdapter): string {
   }
 }
 
+/**
+ * Where a collection's private files are kept.
+ *
+ * @experimental
+ */
+export interface PrivateFileStorageInfo {
+  /**
+   * The storage's type as its adapter names it: `"local"` for the local
+   * disk's private folder, `"s3"` for `@nextlyhq/storage-s3`, and so on.
+   */
+  type: string;
+  /**
+   * Whether the files are on this server's own disk (`.nextly/private`),
+   * which lasts only as long as the disk does: not on a serverless host.
+   */
+  local: boolean;
+}
+
 /** A write that answered but did not fully succeed: the error to record. */
 type PartialFailure = { error: unknown } | undefined;
 
@@ -526,6 +544,22 @@ export class MediaStorage {
       ...(prefix !== undefined ? { prefix } : {}),
       recordWrite: write => recordedWrite(adapter, write),
     });
+  }
+
+  /**
+   * Where a private collection's files are kept: the storage's type, as the
+   * start's storage log names it, and whether it is the local disk's private
+   * folder. Derived from the one routing answer (`privateStorageFor`), so
+   * what it says is where `getPrivateFiles` writes; refused as that is.
+   *
+   * @experimental
+   */
+  privateStorageOf(collection: string): PrivateFileStorageInfo {
+    const adapter = this.privateStorageFor(collection);
+    return {
+      type: adapterType(adapter),
+      local: adapter === this.localPrivate,
+    };
   }
 
   /**

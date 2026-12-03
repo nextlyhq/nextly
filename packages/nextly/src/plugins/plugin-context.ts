@@ -702,6 +702,7 @@ export type { PluginMediaService } from "./plugin-media";
 // package exports.
 export type {
   PluginFilesApi,
+  PrivateFileStorageInfo,
   StoredFileContent,
   StoredFileInfo,
   StoreFileInput,
@@ -3194,8 +3195,14 @@ export function createPluginContext(
       // A plugin's keys are its own: scoped to its name, so two plugins, or a
       // plugin and the site, never name one send with the same key.
       email: Object.freeze({
+        // Its sends attach private files from its own collections only, the
+        // ones `ctx.files` reaches: `self` names both, so they agree.
         ...methodFacade(
-          scopedSender(emailService, emailScope),
+          scopedSender(
+            emailService,
+            emailScope,
+            Object.values(self.collections)
+          ),
           PLUGIN_EMAIL_METHODS
         ),
         // Its own queued emails only, and its own digests, by its scope.

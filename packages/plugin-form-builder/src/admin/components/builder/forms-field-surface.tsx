@@ -53,6 +53,7 @@ import {
   ONE_RESPONSE_FIELD_REASON,
 } from "../../../utils/one-response-field";
 import { useFormBuilder } from "../../context/FormBuilderContext";
+import { UploadsStatusAlert } from "../uploads-status-alert";
 
 import { ConditionalLogicEditor } from "./ConditionalLogicEditor";
 import { fromPanelField, toPanelField, withFormOnly } from "./panel-field";
@@ -530,6 +531,9 @@ function FileSettings(props: FieldSettingsSurfaceControlProps): JSX.Element {
       {/* Which notifications carry its files is chosen on each
           notification's page (Attach files from); a field's earlier switch
           stays stored as what a notification saved before attaches. */}
+      {/* Said beside the field that takes files, where the author decides
+          to ask for one, when the site cannot keep them. */}
+      <UploadsStatusAlert />
     </div>
   );
 }
