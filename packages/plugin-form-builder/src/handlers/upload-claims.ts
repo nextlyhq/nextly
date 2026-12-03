@@ -134,7 +134,7 @@ function markerOf(
 }
 
 /** A submission's answers, as stored: an object, or a JSON string of one. */
-function answersOf(value: unknown): Record<string, unknown> {
+export function answersOf(value: unknown): Record<string, unknown> {
   let parsed = value;
   if (typeof value === "string") {
     try {

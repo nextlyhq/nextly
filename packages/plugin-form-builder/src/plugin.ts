@@ -110,6 +110,12 @@ import {
   type UploadCleanupDeps,
 } from "./handlers/upload-cleanup";
 import {
+  moveDepsOf,
+  moveVisitorFilesJob,
+  moveWhereKept,
+  type MoveDeps,
+} from "./handlers/visitor-file-move";
+import {
   fileStoreProblem,
   fileStoreWarning,
 } from "./handlers/visitor-file-store";
@@ -364,6 +370,10 @@ export function formBuilder(
   let rebuildDeps: RebuildDeps | undefined;
   // What the nightly retention pass deletes with, set the same way.
   let retentionDeps: RetentionDeps | undefined;
+  // What moves visitors' files sent before they were private, and the
+  // context it checks the site can keep them in, set the same way.
+  let moveDeps: MoveDeps | undefined;
+  let moveContext: Parameters<typeof moveWhereKept>[0] | undefined;
 
   const plugin = definePlugin({
     name: "@nextlyhq/plugin-form-builder",
@@ -400,6 +410,11 @@ export function formBuilder(
           if (retentionDeps) {
             await runRetention(retentionDeps, deadline, cursor);
           }
+        }),
+        // Moves visitors' files sent before they were private out of the
+        // media library (`handlers/visitor-file-move`).
+        moveVisitorFilesJob(async deadline => {
+          if (moveContext) await moveWhereKept(moveContext, moveDeps, deadline);
         }),
       ],
       // Runs the retention pass each night.
@@ -840,12 +855,15 @@ export function formBuilder(
         if (problem !== undefined)
           nextly.logger.warn(fileStoreWarning(problem));
       }
+      moveContext = nextly;
+      moveDeps = moveDepsOf(nextly, resolvedConfig);
       retentionDeps = {
         collections: nextly.services.collections,
         jobs: nextly.services.jobs,
         formsSlug,
         submissionsSlug: submissionSlug,
         uploads: uploadCleanup,
+        ...(moveDeps ? { movedOriginals: moveDeps } : {}),
       };
       nextly.hooks.on("beforeChange", formsSlug, async (context: unknown) => {
         await stampOneResponseVersion(context, async formId =>

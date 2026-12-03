@@ -37,6 +37,7 @@ import {
   type UploadCleanupDeps,
   type UploadSweepCursor,
 } from "./upload-cleanup";
+import { freeMovedOriginals, type MoveDeps } from "./visitor-file-move";
 
 /** The retention job's slug. */
 export const RETENTION_JOB = "form-builder:retention";
@@ -64,6 +65,11 @@ export interface RetentionDeps {
   submissionsSlug: string;
   /** What the uploads' files are freed with; none frees no files. */
   uploads?: UploadCleanupDeps;
+  /**
+   * What frees the originals of visitors' files moved into private storage
+   * that the site still used when they moved; none frees none.
+   */
+  movedOriginals?: MoveDeps;
   /** The time the pass judges ages against; the clock when absent. */
   now?: () => Date;
 }
@@ -154,8 +160,15 @@ export async function runRetention(
   }
   if (!deps.uploads) return "done";
   const swept = await sweepUploads(deps.uploads, now, deadline, cursor);
-  if (swept === "done") return "done";
-  return continueFrom(deps, { spamDone: true, formsDone: true, ...swept });
+  if (swept !== "done") {
+    return continueFrom(deps, { spamDone: true, formsDone: true, ...swept });
+  }
+  // Last, and only once the rest is done: an original nothing uses any more
+  // is deleted; one still used waits for the next night.
+  if (deps.movedOriginals) {
+    await freeMovedOriginals(deps.movedOriginals, deadline);
+  }
+  return "done";
 }
 
 /** Queue the continuation, with where this run stopped. */
