@@ -364,3 +364,10 @@ export { registerBlockEditorModules } from "./block-editor-modules";
 export type { BindingsToFixCardData } from "./bindings-report/BindingsToFixCard";
 export type { BlockEditorModules } from "./block-editor-modules";
 export type { BlocksFieldProps } from "./BlocksField";
+// The Pages list's homepage cell and row action props, named so an app's
+// generated component map, which holds both registered parts, can name them
+// when the app emits declarations.
+export type {
+  HomepageBadgeCellProps,
+  SetHomepageRowActionProps,
+} from "./home-page-list";

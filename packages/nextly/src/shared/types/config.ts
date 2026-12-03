@@ -103,10 +103,23 @@ export interface TypeScriptConfig {
   /**
    * Whether to add module augmentation declarations.
    * When `true`, generates `declare module` blocks for type inference.
+   * `nextly generate:types` and `nextly build` both follow it; their
+   * `--declare` and `--no-declare` flags win over it for one run.
    *
    * @default true
    */
   declare?: boolean;
+
+  /**
+   * Whether `nextly generate:types` and `nextly build` also write a Zod
+   * schema for each collection, in `zod/` under `db.schemasDir`. Their
+   * `--zod` and `--no-zod` flags win over it for one run. Off by default:
+   * nothing in Nextly reads those files, so they are written only for an
+   * app that imports them.
+   *
+   * @default false
+   */
+  zod?: boolean;
 }
 
 // ============================================================
@@ -1514,6 +1527,7 @@ export function sanitizeConfig(config: NextlyConfig): SanitizedNextlyConfig {
       outputFile:
         config.typescript?.outputFile ?? DEFAULT_TYPESCRIPT_CONFIG.outputFile,
       declare: config.typescript?.declare ?? DEFAULT_TYPESCRIPT_CONFIG.declare,
+      zod: config.typescript?.zod ?? DEFAULT_TYPESCRIPT_CONFIG.zod,
     },
     db: {
       schema: {

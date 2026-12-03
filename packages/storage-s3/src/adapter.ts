@@ -618,6 +618,9 @@ export class S3StorageAdapter implements IStorageAdapter {
        * collections in a second `s3Storage` with no `publicUrl`.
        */
       supportsPrivateFiles: !this.resolvedConfig.publicUrl,
+      // Said only when refused: the fix is in this adapter's own terms.
+      privateFilesHint:
+        "A bucket with a publicUrl serves every key in it. Keep private files in a second s3Storage with no publicUrl, ideally on its own bucket.",
     };
   }
 

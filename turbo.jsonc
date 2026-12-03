@@ -131,6 +131,7 @@
   "globalPassThroughEnv": [
     "npm_config_user_agent", // create-nextly-app reads this to detect the invoking PM
     "BLOB_READ_WRITE_TOKEN", // @nextlyhq/storage-vercel-blob runtime config
+    "BLOB_STORE_ID", // @nextlyhq/storage-vercel-blob: a connected store's id, used with Vercel's OIDC token
     "S3_BUCKET",
     "S3_ENDPOINT",
     "S3_REGION",
