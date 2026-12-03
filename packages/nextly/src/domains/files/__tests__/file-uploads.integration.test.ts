@@ -23,6 +23,7 @@ process.env.NEXTLY_SECRET =
   "test-secret-must-be-at-least-32-characters-long!!";
 
 import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -848,13 +849,17 @@ describe("starting an app with a private collection", () => {
       ],
     });
     try {
-      const store = getMediaStorage().getLocalPrivateStore();
-      expect(store.getRoot()).toBe(
-        join(started.basePath, ".nextly", "private")
-      );
-      expect(getMediaStorage().getPrivateFiles(CONTRACTS).collection).toBe(
-        CONTRACTS
-      );
+      const files = getMediaStorage().getPrivateFiles(CONTRACTS);
+      const key = files.newKey();
+      await files.put(key, Buffer.from("%PDF-1.4"), {
+        mimeType: "application/pdf",
+      });
+      expect(
+        (
+          await readFile(join(started.basePath, ".nextly", "private", key))
+        ).toString()
+      ).toBe("%PDF-1.4");
+      await files.delete(key);
     } finally {
       await started.destroy();
     }

@@ -50,7 +50,7 @@ import {
 } from "./local-adapter";
 
 /** The route a link points at, below the admin API. */
-export const LOCAL_FILE_LINK_PATH = "/admin/api/files/local";
+const LOCAL_FILE_LINK_PATH = "/admin/api/files/local";
 
 /** What this use of the install's secret is called, so its key is its own. */
 const LINK_KEY_INFO = "nextly local private file links v1";
@@ -206,11 +206,6 @@ export class LocalPrivateStore implements IStorageAdapter {
       /\/+$/,
       ""
     );
-  }
-
-  /** The folder private files are kept in. */
-  getRoot(): string {
-    return this.root;
   }
 
   getType(): string {

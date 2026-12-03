@@ -146,6 +146,19 @@ describe("routing for a private collection fails closed", () => {
       }).catch(() => []);
       expect(underPublic).toEqual([]);
 
+      // The store the signed-link route answers is the one the collection
+      // writes to: its download link opens these bytes.
+      const link = await files.downloadUrl(key, { filename: "a.pdf" });
+      expect(link).toMatch(/^\/admin\/api\/files\/local\/[^/]+$/);
+      const opened = await storage
+        .getLocalPrivateStore()
+        .openDownload(link.split("/").pop() ?? "");
+      expect(
+        Buffer.from(await new Response(opened?.stream).arrayBuffer()).equals(
+          bytes
+        )
+      ).toBe(true);
+
       // And still no public address, by any call.
       const view = storage.getAdapterForCollection("contracts");
       expect((await view.read?.(key))?.equals(bytes)).toBe(true);
