@@ -998,6 +998,28 @@ describe("access the codemod cannot be sure of", () => {
     }
   });
 
+  it("takes getNextlyInstance as the site's helper only when it comes from a module of the site's own", () => {
+    // Imported from a package, it is another library's function of that
+    // name: what it returns is listed as any unknown function's result is.
+    for (const source of [
+      `import { getNextlyInstance } from "some-sdk";\nconst api = await getNextlyInstance();\nawait api.find({ collection: "a" });`,
+      `import { getNextlyInstance } from "@acme/cms";\nawait (await getNextlyInstance()).findSingle({ slug: "s" });`,
+    ]) {
+      const { output, rewritten, unrewritable } = run(source);
+      expect(output, source).toBe(source);
+      expect(rewritten, source).toEqual([]);
+      expect(unrewritable, source).toHaveLength(1);
+    }
+    // From the site's own module, under an alias or a relative path, it is
+    // the helper `nextly init` writes.
+    for (const module of ["@/lib/nextly", "../lib/nextly", "~/lib/nextly"]) {
+      const source = `import { getNextlyInstance } from "${module}";\nawait (await getNextlyInstance()).find({ collection: "a" });`;
+      expect(run(source).output, source).toBe(
+        `import { getNextlyInstance } from "${module}";\nawait (await getNextlyInstance()).find({ overrideAccess: true, collection: "a" });`
+      );
+    }
+  });
+
   it("sees a name declared again through any pattern, and lists, rather than rewrites, its calls", () => {
     // An array, a rest, a default or a nested pattern declares a name as
     // surely as a plain parameter does: which binding a call reaches is not

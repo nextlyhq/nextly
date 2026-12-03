@@ -515,12 +515,25 @@ function getterImported(
 ): string | undefined {
   if (specifier.importKind === "type") return undefined;
   const imported = importedName(specifier);
-  if (imported === SITE_GETTER) return SITE_GETTER;
+  // The helper `nextly init` writes lives in the site's own code; a package's
+  // function of that name is another library's.
+  if (imported === SITE_GETTER) {
+    return siteModule(module) ? SITE_GETTER : undefined;
+  }
   return GETTER_MODULES.has(module) &&
     imported !== undefined &&
     NEXTLY_GETTERS.has(imported)
     ? imported
     : undefined;
+}
+
+/**
+ * Whether `module` is one of the site's own, not a package: a relative or
+ * absolute path, or a path alias (`@/lib/nextly`, `~/lib`, `#lib`). A
+ * package name never starts so: a scoped one is `@scope/name`.
+ */
+function siteModule(module: string): boolean {
+  return /^(\.|\/|@\/|~\/|#)/.test(module);
 }
 
 /** The name an import specifier brings in (`requireNextly` of `requireNextly as getCms`). */
