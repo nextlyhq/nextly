@@ -642,10 +642,8 @@ function RowActionsMenu<Row extends object>({
                   reason !== undefined || (a.isDisabled?.(row) ?? false)
                 }
                 onSelect={() => a.onSelect(row)}
-                className={cn(
-                  a.destructive && "text-destructive",
-                  reason !== undefined && "items-start"
-                )}
+                variant={a.destructive ? "destructive" : undefined}
+                className={cn(reason !== undefined && "items-start")}
               >
                 {a.icon}
                 {reason === undefined ? (

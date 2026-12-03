@@ -9,9 +9,9 @@ on:
     branches: [main, dev]
     types: [opened, synchronize, reopened, ready_for_review]
   # Nightly on `dev`, the default branch, for the one advisory leg that never
-  # runs on a `dev` push: `Browser tests (Cache Components off)`. Every
+  # runs on a `dev` push: `Browser tests, Cache Components off`. Every
   # other job skips on this event (`changes` does not run, and each depends on
-  # it), so the run costs that one job. At 03:43 UTC: over 2026-11-25 to 12-01
+  # it), so the run costs that one job's parts. At 03:43 UTC: over 2026-11-25 to 12-01
   # the fewest runs of this workflow were created between 03:00 and 06:00,
   # about a quarter of the busiest hour's; Admin speed and Builder speed run
   # nightly in the same hours.
@@ -1906,8 +1906,22 @@ jobs:
   # or `if: !cancelled()` to one of them to make it run after a FAILING `ci`
   # also makes it run after a SKIPPED one, which restores the full cost on
   # every documentation change.
+  # The suite in parts, each on a runner of its own. One runner took about
+  # 30 minutes for the production run while the suite was a third of its
+  # size, and now stops at the job's limit well before the end, so no run
+  # reported on every test. The production run is the suite (`without` the
+  # page builder's specs) and the page builder's specs, each sharded by
+  # Playwright (`E2E_PAGE_BUILDER_SPECS` in `e2e/playwright.config.ts` says
+  # why the two are sharded apart); the runs of the dev server and of the two
+  # site modes take one part of their own. A part costs about four minutes
+  # before its first test: install and packages come from the caches, and
+  # each part builds and seeds its own playground.
+  #
+  # The parts' names share the prefix `Browser tests part (`, which
+  # scripts/main-catch-up.mjs reads as this job's every part; no other job
+  # name starts with it.
   e2e:
-    name: Browser tests
+    name: Browser tests part (${{ matrix.part }})
     needs: changes
     # Not on a draft pull request: the browser tests wait until it is marked
     # ready, which starts a run of its own (`ready_for_review` above). For a
@@ -1919,13 +1933,27 @@ jobs:
     environment:
       name: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')) && 'turbo-cache' || 'turbo-cache-read' }}
       deployment: false
-    # 60. The job runs the production-server suite and then the dev server's own
-    # specs (DEV_SPECS): measured on hosted runners at about 30 to 34 minutes
-    # for the first and about 10 for the second, so a passing run takes about
-    # 45 and a slow runner went past the earlier 45-minute limit mid-way
-    # through the dev specs. 60 keeps a quarter spare, as the integration legs
-    # do, without letting a hung run go on indefinitely.
+    # Each part is cut to finish in about half an hour, so a passing part
+    # stays well under 45 minutes; 60 lets a part slowed by failures, each
+    # waiting out its timeout and then a retry, still reach the end and
+    # report every test, without letting a hung run go on indefinitely.
     timeout-minutes: 60
+    # Every part reports, whatever another one found: a failure in one half
+    # of the suite says nothing about the other.
+    strategy:
+      fail-fast: false
+      matrix:
+        # `specs` is `E2E_PAGE_BUILDER_SPECS` for a production part, or
+        # `modes` for the part that runs the dev server's specs and the two
+        # site modes' specs. `id` names the part's report.
+        include:
+          - { part: "suite 1 of 3", id: suite-1, specs: without, shard: 1/3 }
+          - { part: "suite 2 of 3", id: suite-2, specs: without, shard: 2/3 }
+          - { part: "suite 3 of 3", id: suite-3, specs: without, shard: 3/3 }
+          - { part: "page builder 1 of 3", id: page-builder-1, specs: only, shard: 1/3 }
+          - { part: "page builder 2 of 3", id: page-builder-2, specs: only, shard: 2/3 }
+          - { part: "page builder 3 of 3", id: page-builder-3, specs: only, shard: 3/3 }
+          - { part: "dev server and site modes", id: modes, specs: modes, shard: "" }
 
     # Job-wide, so every turbo here reads the cache the Restore step put in
     # `.turbo`, including the one `pnpm dev:app` runs inside the webServer.
@@ -2009,16 +2037,18 @@ jobs:
       # workers: measured at about four times the dev server's pace, with no
       # flakes. The build is part of this step's time. With Cache Components
       # on, the playground's default; `e2e-cache-components-off` runs it off.
+      # This part's half of the suite, and its shard of that half.
       - name: Run browser tests (production server)
-        run: pnpm --filter @nextlyhq/e2e test:e2e
+        if: matrix.specs != 'modes'
+        run: pnpm --filter @nextlyhq/e2e test:e2e --shard=${{ matrix.shard }}
         env:
           E2E_SERVER: production
+          E2E_PAGE_BUILDER_SPECS: ${{ matrix.specs }}
 
       # The specs a production build cannot serve, on the dev server by
-      # themselves (see DEV_SPECS in e2e/playwright.config.ts). Run whether or
-      # not the step above passed, so a run reports both.
+      # themselves (see DEV_SPECS in e2e/playwright.config.ts).
       - name: Run the dev server's own browser tests
-        if: ${{ !cancelled() }}
+        if: matrix.specs == 'modes'
         run: pnpm --filter @nextlyhq/e2e test:e2e
         env:
           E2E_DEV_SPECS_ONLY: "1"
@@ -2026,8 +2056,9 @@ jobs:
       # The specs of a site that draws its header and footer in code, on a
       # playground started in that mode, by themselves: the runs above leave
       # them out (see HEADER_FOOTER_IN_CODE_SPECS in e2e/playwright.config.ts).
+      # Run whether or not the step above passed, so the part reports each.
       - name: Run the browser tests of a site drawing its header and footer in code
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.specs == 'modes' }}
         run: pnpm --filter @nextlyhq/e2e test:e2e
         env:
           E2E_HEADER_FOOTER_IN_CODE_ONLY: "1"
@@ -2036,16 +2067,17 @@ jobs:
       # playground declaring none, by themselves: the runs above leave them out
       # (see LANGUAGES_UNLOCKED_SPECS in e2e/playwright.config.ts).
       - name: Run the browser tests of a site keeping its languages in Settings
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.specs == 'modes' }}
         run: pnpm --filter @nextlyhq/e2e test:e2e
         env:
           E2E_LANGUAGES_UNLOCKED_ONLY: "1"
 
+      # One report per part, named by it: artifact names are unique in a run.
       - name: Upload report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.id }}
           path: e2e/.playwright/report
           retention-days: 7
 
@@ -2059,8 +2091,12 @@ jobs:
       # cancelled job saves nothing. That is not a detail — it is what makes the Playwright cache
       # guard above safe, because an install killed by its step timeout can never
       # persist a half-populated browser cache for later runs to skip.
+      #
+      # One part saves: every part builds the same packages from the same
+      # commit, so their `.turbo` folders hold the same entries, and a key is
+      # written once (the others' saves would only warn that it exists).
       - name: Save Turbo cache
-        if: success()
+        if: success() && matrix.id == 'suite-1'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .turbo
@@ -2282,8 +2318,10 @@ jobs:
   # On the nightly run `ci` does not run, so the condition reads that skip as
   # expected there, and nowhere else: a `ci` that failed or was skipped on any
   # other event still skips this job, as `needs` alone would.
+  # In the same parts as `e2e`, for the same reason; this one's last part runs
+  # the dev server's specs alone, since the site modes' specs are `e2e`'s.
   e2e-cache-components-off:
-    name: Browser tests (Cache Components off)
+    name: Browser tests, Cache Components off (${{ matrix.part }})
     needs: [ci]
     if: >-
       !cancelled() && (
@@ -2302,8 +2340,19 @@ jobs:
     environment:
       name: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')) && 'turbo-cache' || 'turbo-cache-read' }}
       deployment: false
-    # As `e2e`'s.
+    # As `e2e`'s, and in the same parts.
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: "suite 1 of 3", id: suite-1, specs: without, shard: 1/3 }
+          - { part: "suite 2 of 3", id: suite-2, specs: without, shard: 2/3 }
+          - { part: "suite 3 of 3", id: suite-3, specs: without, shard: 3/3 }
+          - { part: "page builder 1 of 3", id: page-builder-1, specs: only, shard: 1/3 }
+          - { part: "page builder 2 of 3", id: page-builder-2, specs: only, shard: 2/3 }
+          - { part: "page builder 3 of 3", id: page-builder-3, specs: only, shard: 3/3 }
+          - { part: "dev server", id: dev-server, specs: modes, shard: "" }
     env:
       TURBO_TOKEN: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY != '' && secrets.TURBO_TOKEN || '' }}
       TURBO_REMOTE_CACHE_SIGNATURE_KEY: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY }}
@@ -2370,13 +2419,14 @@ jobs:
         run: pnpm turbo build --filter='./packages/*'
 
       - name: Run browser tests (production server)
-        if: steps.decide.outputs.inert != 'true'
-        run: pnpm --filter @nextlyhq/e2e test:e2e
+        if: steps.decide.outputs.inert != 'true' && matrix.specs != 'modes'
+        run: pnpm --filter @nextlyhq/e2e test:e2e --shard=${{ matrix.shard }}
         env:
           E2E_SERVER: production
+          E2E_PAGE_BUILDER_SPECS: ${{ matrix.specs }}
 
       - name: Run the dev server's own browser tests
-        if: ${{ !cancelled() && steps.decide.outputs.inert != 'true' }}
+        if: steps.decide.outputs.inert != 'true' && matrix.specs == 'modes'
         run: pnpm --filter @nextlyhq/e2e test:e2e
         env:
           E2E_DEV_SPECS_ONLY: "1"
@@ -2385,12 +2435,13 @@ jobs:
         if: ${{ !cancelled() && steps.decide.outputs.inert != 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: playwright-report-cache-components-off
+          name: playwright-report-cache-components-off-${{ matrix.id }}
           path: e2e/.playwright/report
           retention-days: 7
 
+      # One part saves, as in `e2e`.
       - name: Save Turbo cache
-        if: success() && steps.decide.outputs.inert != 'true'
+        if: success() && steps.decide.outputs.inert != 'true' && matrix.id == 'suite-1'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .turbo

@@ -32,7 +32,6 @@ import {
   Textarea,
 } from "@admin/components/ui";
 import { useUpdateRelease } from "@admin/hooks/queries/useReleases";
-import { cn } from "@admin/lib/utils";
 import type { Release } from "@admin/types/releases";
 
 import { releaseErrorMessage } from "./release-error";
@@ -380,7 +379,7 @@ function HeaderActions({
                 <DropdownMenuItem
                   key={offer.id}
                   onSelect={() => onOpenDialog({ release, action: offer.id })}
-                  className={cn(offer.destructive && "text-danger-text")}
+                  variant={offer.destructive ? "destructive" : undefined}
                 >
                   {offer.label}
                 </DropdownMenuItem>

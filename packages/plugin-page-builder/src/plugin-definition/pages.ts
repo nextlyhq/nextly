@@ -6,6 +6,7 @@
  * panel's writes and the pages collection's name.
  */
 import { NextlyError, type PluginRoute } from "@nextlyhq/plugin-sdk";
+import { isRetryableConflict } from "@nextlyhq/plugin-sdk/schema";
 
 import { version as PLUGIN_VERSION } from "../../package.json";
 import {
@@ -45,9 +46,11 @@ import { addressWaitingRoute } from "../address-claims/waiting-report-route";
 import { mayBeTemplated } from "../collection-reach";
 import { ADDRESS_CLAIMS_SLUG } from "../collections/address-claims";
 import { PAGES_SLUG } from "../collections/pages";
+import { pagesAddressWarning } from "../collections/pages-address";
 import { TEMPLATES_SLUG } from "../collections/templates";
 import { entriesRoute } from "../entries-route";
 import { homePageRoutes } from "../home-page/route";
+import { rootPageIn } from "../home-page/service";
 import { pageCollectionRoute } from "../layout-choices-route";
 import { pageAddressRoute, pagesSearchRoute } from "../pages-search-route";
 import { pagesWriteRoutes } from "../pages-write-route";
@@ -122,6 +125,10 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
       ctx.config.localization?.locales.map(locale => locale.code) ?? [],
       ctx.config.localization?.defaultLocale
     );
+  // A `pagePreviewPath` that can't be a public address leaves the pages
+  // undeclared (`pagesAddress`): said once a start, with what to use instead.
+  const addressWarning = pagesAddressWarning(opts.pagePreviewPath);
+  if (addressWarning !== null) ctx.logger.warn(addressWarning);
   state.pageClaimsInit += 1;
   state.pageClaimsBackfilled = false;
   const claimsInit = state.pageClaimsInit;
@@ -143,6 +150,55 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
       if (NextlyError.isNotFound(error)) return null;
       throw error;
     }
+  };
+  // The pages `ids` as stored, each matched by its id exactly (a database
+  // may compare loosely): their own columns, no relationship expanded,
+  // past every read hook, as the pages' pass judges their claims.
+  const pagesWithIds = (rows: readonly unknown[], ids: readonly string[]) =>
+    (rows as Readonly<Record<string, unknown>>[]).filter(
+      row =>
+        (typeof row.id === "string" || typeof row.id === "number") &&
+        ids.includes(String(row.id))
+    );
+  // The page `id` as last committed, read on `tx` with no row lock, its
+  // own columns at depth 0: what a page's claims and addresses follow from.
+  const readPageUnlocked = async (
+    tx: Tx,
+    id: string
+  ): Promise<Readonly<Record<string, unknown>> | null> => {
+    const found = await ctx.services.ownCollections.listEntriesInTransaction(
+      tx,
+      pagesSlug,
+      {
+        where: { id: { equals: id } },
+        pagination: { limit: 1 },
+        depth: 0,
+      },
+      { lock: "none" }
+    );
+    return pagesWithIds(found.data, [id])[0] ?? null;
+  };
+  // What the pages `ids` hold now, told to the site's address record on
+  // `tx` as their saves would tell it, where the site's root moved between
+  // them without a save: answered with whether none was refused.
+  const recheckPages = async (
+    tx: Tx,
+    ids: readonly string[]
+  ): Promise<boolean> => {
+    const documents = [];
+    for (const id of ids) {
+      // With no row lock: the caller may hold the page's claims lock, which
+      // a save of the page, holding its row, waits for. A save of it that
+      // has not committed waits for this transaction, so the row as last
+      // committed is the one it holds.
+      const document = await readPageUnlocked(tx, id);
+      if (document !== null) {
+        documents.push({ collection: pagesSlug, id, document });
+      }
+    }
+    if (documents.length === 0) return true;
+    const { refused } = await ctx.publicAddresses.recheck(documents, tx);
+    return refused.length === 0;
   };
   // The Pages collection read on a write's transaction, for the walk a
   // save makes over every published page while the start-up pass runs,
@@ -168,16 +224,10 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
     // last connection never waits for a second one.
     publishedPages: tx => publishedPagesInTransaction(readPagesOn, tx),
     homeInCode: def.siteHomePage === "code",
+    // The homepage taking a language's root in a save, told to the site's
+    // address record on the save's transaction.
+    ...(def.siteHomePage === "code" ? {} : { recheck: recheckPages }),
   });
-  // The pages `ids` as stored, each matched by its id exactly (a database
-  // may compare loosely): their own columns, no relationship expanded,
-  // past every read hook, as the pages' pass judges their claims.
-  const pagesWithIds = (rows: readonly unknown[], ids: readonly string[]) =>
-    (rows as Readonly<Record<string, unknown>>[]).filter(
-      row =>
-        (typeof row.id === "string" || typeof row.id === "number") &&
-        ids.includes(String(row.id))
-    );
   const pageClaimsBackfill = async () => {
     const { getCachedNextly } = await import("@nextlyhq/plugin-sdk");
     const complete = await backfillPageClaims({
@@ -194,20 +244,7 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
       // waiting for that claims lock. At depth 0: a page's claims follow
       // from its own columns, and expanding its relationships costs a
       // read per related document.
-      readPage: async (tx, id) => {
-        const found =
-          await ctx.services.ownCollections.listEntriesInTransaction(
-            tx,
-            pagesSlug,
-            {
-              where: { id: { equals: id } },
-              pagination: { limit: 1 },
-              depth: 0,
-            },
-            { lock: "none" }
-          );
-        return pagesWithIds(found.data, [id])[0] ?? null;
-      },
+      readPage: readPageUnlocked,
       readPages: async ids => {
         const found = await ctx.services.ownCollections.listEntries(pagesSlug, {
           where: { id: { in: [...ids] } },
@@ -219,6 +256,9 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
       withTransaction: work => ctx.services.collections.withTransaction(work),
       warn: (message, meta) => ctx.logger.warn(message, meta),
       current: () => claimsInit === state.pageClaimsInit,
+      // The homepage taking a language's root in the pass, told to the
+      // site's address record as its choice would tell it.
+      ...(def.siteHomePage === "code" ? {} : { recheck: recheckPages }),
     });
     // Only a pass that settled every page ends the saves' part in it: a
     // page it failed to read or claim is still unclaimed, so saves keep
@@ -651,7 +691,24 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
     readPage,
     withTransaction: work => ctx.services.collections.withTransaction(work),
     describe: describeHolder,
+    // The pages the root moved between, told to the site's address record
+    // as their saves would tell it, on the choice's own transaction.
+    recheck: recheckPages,
+    // A choice the database ended as a deadlock with a save of the same
+    // page runs again (`chooseHomePage`).
+    retryable: error => isRetryableConflict(ctx.dialect, error),
   };
+  // The page chosen as the homepage is served at the site's root, so core
+  // answers the root as its public address: its canonical link, what its
+  // saves hold, the sitemap. A site serving `/` from its own code has no
+  // homepage page.
+  if (def.siteHomePage !== "code") {
+    ctx.publicAddresses.siteRoot({
+      collection: pagesSlug,
+      holderIn: (locale, { transaction }) =>
+        rootPageIn(claimsStore, pagesSlug, locale, transaction),
+    });
+  }
   state.contentAddresses = contentAddressService({
     claims: claimsStore,
     homeInCode: def.siteHomePage === "code",
