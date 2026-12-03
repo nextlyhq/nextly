@@ -3,9 +3,13 @@
 /**
  * Field Cards
  *
- * The form builder's fields as one outline: a row per field showing its
- * label, type and name, with badges for what it would otherwise take opening
- * it to see (required, width, a condition, a default). Selecting a row opens
+ * The form builder's fields as one outline: a row per field drawn as every
+ * field list draws one (`FieldListRow` from `@nextlyhq/plugin-sdk/admin`), so a
+ * person who knows the Schema Builder's list knows this one. Each row shows the
+ * type box, the label, the type and name, and Forms' own badges for what it
+ * would otherwise take opening it to see (required, width, a condition, a
+ * default), worked out from the field as it stands, so a width changed in
+ * the settings shows on its row at once. Selecting a row opens
  * the shared settings panel (`FieldInspector`), which places it by the window:
  * docked at its edge, over the list, or as a full-screen sheet on a phone.
  *
@@ -39,6 +43,7 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import {
   describeFieldTypes,
+  FieldListRow,
   FieldPicker,
   type FieldPickerChoice,
   type FieldPickerConfig,
@@ -89,47 +94,9 @@ const CATALOG_BY_TYPE = new Map<
   FieldTypeCatalogEntry<FormFieldCatalogType>
 >(FORM_FIELD_TYPE_CATALOG.map(entry => [entry.type, entry]));
 
-/** Resolve a catalog icon name against lucide; unknown names fall back. */
-function CatalogIcon({
-  name,
-  className,
-}: {
-  name: string | undefined;
-  className?: string;
-}) {
-  const icons = Lucide as unknown as Record<string, React.ElementType>;
-  const Icon = (name && icons[name]) || Lucide.Type;
-  return <Icon className={className} aria-hidden="true" />;
-}
-
 // ---------------------------------------------------------------------------
 // One row
 // ---------------------------------------------------------------------------
-
-/** A row's badges, quiet chips; Required reads in the foreground colour. */
-function Badges({ badges }: { badges: readonly FieldBadge[] }) {
-  if (badges.length === 0) return null;
-  return (
-    <span className="hidden shrink-0 flex-wrap justify-end gap-1 sm:flex">
-      {badges.map(badge => (
-        <span
-          key={badge.kind}
-          title={badge.title}
-          className={`inline-flex h-5 items-center gap-1 whitespace-nowrap rounded border border-border bg-card px-1.5 text-[11px] font-medium ${
-            badge.kind === "required"
-              ? "text-foreground"
-              : "text-muted-foreground"
-          }`}
-        >
-          {badge.kind === "condition" ? (
-            <Lucide.GitBranch className="h-3 w-3" aria-hidden="true" />
-          ) : null}
-          {badge.label}
-        </span>
-      ))}
-    </span>
-  );
-}
 
 interface FieldActionsProps {
   label: string;
@@ -291,55 +258,53 @@ function OutlineRow({
     <li
       ref={setNodeRef}
       style={{ transform: CSS.Transform.toString(transform), transition }}
-      className={`group/row relative border-b border-border last:border-b-0 ${
-        isDragging ? "z-10 bg-card opacity-80" : ""
-      }`}
+      className={`group/row relative ${isDragging ? "z-10 opacity-80" : ""}`}
     >
       {readOnly ? null : <AddHere label={label} onAdd={onAddAbove} />}
-      <div
-        className={`relative flex min-h-[52px] items-center gap-2 pl-1.5 pr-2.5 ${
-          selected
-            ? "bg-accent shadow-[inset_0_0_0_1.5px_var(--nx-foreground)]"
-            : "hover:bg-muted"
-        }`}
-      >
-        <button
-          type="button"
-          ref={setActivatorNodeRef}
-          {...attributes}
-          {...listeners}
-          className="flex h-8 w-6 shrink-0 cursor-grab items-center justify-center text-muted-foreground active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          aria-label={`Reorder ${label}. Press Space to lift, arrow keys to move, Space to drop.`}
-        >
-          <Lucide.GripVertical className="h-4 w-4" aria-hidden="true" />
-        </button>
-        <button
-          type="button"
-          onClick={onSelect}
-          onKeyDown={onKeyDown}
-          aria-expanded={selected}
-          // The one settings panel, wherever `FieldInspector` places it.
-          aria-controls={selected ? DOCKED_PANEL_ID : undefined}
-          aria-keyshortcuts="/"
-          className="flex min-w-0 flex-1 items-center gap-2.5 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <span className="grid h-[30px] w-[30px] shrink-0 place-items-center rounded-md border border-border bg-background text-foreground">
-            <CatalogIcon name={entry?.icon} className="h-4 w-4" />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block truncate text-sm font-medium text-foreground">
-              {label}
-            </span>
-            <span className="block truncate text-xs text-muted-foreground">
-              {entry?.label ?? field.type}
-              <span className="mx-1.5">·</span>
-              <code className="font-mono text-[11.5px]">{field.name}</code>
-            </span>
-          </span>
-          <Badges badges={badges} />
-        </button>
-        <FieldActions label={label} {...actions} />
-      </div>
+      {/* The row every field list draws: the type box, the label, the type
+          and name, and the badges as pills; Forms' own badges and actions. */}
+      <FieldListRow
+        type={field.type}
+        label={label}
+        typeName={entry?.label ?? field.type}
+        name={field.name}
+        badges={badges}
+        selected={selected}
+        // Lifted while dragged, solid so the rows it passes stay behind it.
+        frameClassName={isDragging ? "bg-card" : undefined}
+        leading={
+          <button
+            type="button"
+            ref={setActivatorNodeRef}
+            {...attributes}
+            {...listeners}
+            className="flex h-8 w-6 shrink-0 cursor-grab items-center justify-center text-muted-foreground active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            aria-label={`Reorder ${label}. Press Space to lift, arrow keys to move, Space to drop.`}
+          >
+            <Lucide.GripVertical className="h-4 w-4" aria-hidden="true" />
+          </button>
+        }
+        renderItem={(content, itemClassName) => (
+          <button
+            type="button"
+            onClick={onSelect}
+            onKeyDown={onKeyDown}
+            aria-expanded={selected}
+            // The one settings panel, wherever `FieldInspector` places it.
+            aria-controls={selected ? DOCKED_PANEL_ID : undefined}
+            aria-keyshortcuts="/"
+            // Tinted under the pointer as the Schema Builder's rows are; on a
+            // phone the badges (the row text's last part) stay in the
+            // settings, as they always did here, rather than crowd the row.
+            className={`${itemClassName} text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-sm:[&>span:last-child]:hidden ${
+              selected ? "" : "hover:bg-accent/50"
+            }`}
+          >
+            {content}
+          </button>
+        )}
+        trailing={<FieldActions label={label} {...actions} />}
+      />
     </li>
   );
 }
