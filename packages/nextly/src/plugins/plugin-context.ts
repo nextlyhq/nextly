@@ -138,11 +138,6 @@ import {
 } from "./jobs/plugin-jobs";
 import { createPluginLimits } from "./limits/plugin-limits";
 import { createPluginAudit } from "./plugin-audit-provider";
-import {
-  createPluginFiles,
-  declaresFiles,
-  type PluginFilesApi,
-} from "./plugin-files";
 import { getPluginAuthApi, getPluginAuthApiFor } from "./plugin-auth-provider";
 import { createPluginCache, type PluginCacheApi } from "./plugin-cache";
 import type { PluginCategory } from "./plugin-categories";
@@ -154,6 +149,11 @@ import {
 } from "./plugin-consent";
 import { currentDependencies } from "./plugin-dependencies";
 import { createPluginFetchFor } from "./plugin-fetch-provider";
+import {
+  createPluginFiles,
+  declaresFiles,
+  type PluginFilesApi,
+} from "./plugin-files";
 import { mediaForPlugin, type PluginMediaService } from "./plugin-media";
 import {
   pluginPublicAddresses,
@@ -3384,9 +3384,7 @@ export function createPluginContext(
     ...(plugin?.contributes?.audit ? { audit: createPluginAudit(plugin) } : {}),
     // Only for a plugin with a collection of files, bound to the collections
     // `self` names, so `ctx.files` reaches exactly the plugin's own.
-    ...(declaresFiles(plugin)
-      ? { files: createPluginFiles(self, owner) }
-      : {}),
+    ...(declaresFiles(plugin) ? { files: createPluginFiles(self, owner) } : {}),
     // Only for a plugin that registers kinds: a context with nothing of its
     // own to recognise has no use for it, as one with no settings has none
     // for `settings`.

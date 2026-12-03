@@ -89,7 +89,10 @@ describe("a plugin's collection with files", () => {
     const collection = folded({ collections: [declared] }, "vault-docs");
     const names = (collection.fields ?? []).map(field => field.name);
     for (const name of FILE_FIELDS) {
-      expect(names.filter(n => n === name), name).toHaveLength(1);
+      expect(
+        names.filter(n => n === name),
+        name
+      ).toHaveLength(1);
     }
     expect(names).toContain("note");
   });

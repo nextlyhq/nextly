@@ -312,11 +312,23 @@ export class LocalPrivateStore implements IStorageAdapter {
     await this.disk.uploadAt(this.keyChecked(key), buffer, options);
   }
 
-  async getPrivateUploadUrl(
+  /** A refused key rejects the promise rather than throwing, as an async call would. */
+  getPrivateUploadUrl(
     key: string,
     mimeType: string,
     options: PrivateUploadUrlOptions
   ): Promise<ClientUploadData> {
+    return Promise.resolve().then(() =>
+      this.uploadLink(key, mimeType, options)
+    );
+  }
+
+  /** The upload link for `key`, signed now. */
+  private uploadLink(
+    key: string,
+    mimeType: string,
+    options: PrivateUploadUrlOptions
+  ): ClientUploadData {
     this.pathOf(key);
     const seconds = lifetime(options.expiresIn, PRIVATE_UPLOAD_URL_MAX_SECONDS);
     const expiresAt = Math.floor(Date.now() / 1000) + seconds;
@@ -333,10 +345,19 @@ export class LocalPrivateStore implements IStorageAdapter {
     };
   }
 
-  async getPrivateDownloadUrl(
+  /** A refused key rejects the promise rather than throwing, as an async call would. */
+  getPrivateDownloadUrl(
     key: string,
     options: PrivateDownloadUrlOptions
   ): Promise<string> {
+    return Promise.resolve().then(() => this.downloadLink(key, options));
+  }
+
+  /** The download link for `key`, signed now. */
+  private downloadLink(
+    key: string,
+    options: PrivateDownloadUrlOptions
+  ): string {
     this.pathOf(key);
     const seconds = lifetime(
       options.expiresIn,
@@ -435,11 +456,7 @@ export class LocalPrivateStore implements IStorageAdapter {
    * when it is no longer there. The token is checked first.
    */
   async openDownload(token: string): Promise<LocalFileDownload | null> {
-    const claims = verifyLocalFileLink(
-      token,
-      { method: "GET" },
-      this.secret()
-    );
+    const claims = verifyLocalFileLink(token, { method: "GET" }, this.secret());
     const file = await this.disk.openForServing(this.keyChecked(claims.key));
     if (file === null) return null;
     return {

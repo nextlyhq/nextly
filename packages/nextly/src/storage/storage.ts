@@ -44,7 +44,6 @@
  */
 
 import { NextlyError } from "../errors/nextly-error";
-
 import { env } from "../lib/env";
 
 import { LocalStorageAdapter } from "./adapters/local-adapter";
@@ -459,7 +458,8 @@ export class MediaStorage {
     if (!this.isPrivateCollection(collection)) {
       return refusePrivate(collection, "it is not declared private.");
     }
-    const adapter = this.collectionAdapters.get(collection) ?? this.localPrivate;
+    const adapter =
+      this.collectionAdapters.get(collection) ?? this.localPrivate;
     if (!keepsFilesPrivate(adapter)) {
       return refusePrivate(
         collection,

@@ -538,9 +538,7 @@ export function asFilesCollection<T extends CollectionWithFiles>(
     .filter((name): name is string => typeof name === "string")
     .filter(name => fileNames.has(name));
   const complete = taken.length === fileNames.size;
-  const fields = complete
-    ? own
-    : [...fileFieldsFor(collection.files), ...own];
+  const fields = complete ? own : [...fileFieldsFor(collection.files), ...own];
   const clashes: FilesProblem[] = complete
     ? []
     : taken.map(name => ({

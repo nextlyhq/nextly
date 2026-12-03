@@ -290,9 +290,9 @@ describe.each(getConfiguredTestDialects())(
       const key = String(entry.storageKey);
       expect(key).toMatch(/^files\/vault-docs\/[0-9a-f-]{36}$/);
       // On disk in the private folder, and nowhere below public/.
-      expect(
-        (await readFile(join(privateRoot(), key))).equals(bytes)
-      ).toBe(true);
+      expect((await readFile(join(privateRoot(), key))).equals(bytes)).toBe(
+        true
+      );
       expect(await filesBelow(join(t.basePath, "public"))).toEqual([]);
       // No public address anywhere in the entry.
       expect(JSON.stringify(entry)).not.toContain("/uploads");
@@ -308,9 +308,9 @@ describe.each(getConfiguredTestDialects())(
 
       await files().delete(VAULT, stored.id);
       expect(await files().read(VAULT, stored.id)).toBeNull();
-      expect(await filesBelow(join(privateRoot(), "files", VAULT))).not.toContain(
-        key.slice(`files/${VAULT}/`.length)
-      );
+      expect(
+        await filesBelow(join(privateRoot(), "files", VAULT))
+      ).not.toContain(key.slice(`files/${VAULT}/`.length));
       // Deleting it again is not an error.
       await files().delete(VAULT, stored.id);
     });
@@ -425,7 +425,12 @@ describe.each(getConfiguredTestDialects())(
           "image.png",
           "FILE_TYPE_NOT_ACCEPTED",
         ],
-        ["over the size", Buffer.concat([pdf("big"), Buffer.alloc(2048)]), "big.pdf", "FILE_TOO_LARGE"],
+        [
+          "over the size",
+          Buffer.concat([pdf("big"), Buffer.alloc(2048)]),
+          "big.pdf",
+          "FILE_TOO_LARGE",
+        ],
       ];
       for (const [name, bytes, filename, code] of cases) {
         const error = await thrown(() =>
@@ -468,7 +473,11 @@ describe.each(getConfiguredTestDialects())(
       ).json()) as {
         item: {
           id: string;
-          upload: { url: string; method: string; headers: Record<string, string> };
+          upload: {
+            url: string;
+            method: string;
+            headers: Record<string, string>;
+          };
         };
       };
       const { url, method, headers } = started.item.upload;
@@ -515,10 +524,17 @@ describe.each(getConfiguredTestDialects())(
           "POST",
           ["files", LINKED, "uploads"],
           await staff("uploader"),
-          { filename: "linked.pdf", mimeType: "application/pdf", size: bytes.length }
+          {
+            filename: "linked.pdf",
+            mimeType: "application/pdf",
+            size: bytes.length,
+          }
         )
       ).json()) as {
-        item: { id: string; upload: { url: string; headers: Record<string, string> } };
+        item: {
+          id: string;
+          upload: { url: string; headers: Record<string, string> };
+        };
       };
       await call(
         "PUT",
@@ -544,9 +560,7 @@ describe.each(getConfiguredTestDialects())(
       // The link itself, with no session: the file as an attachment.
       const fetched = await call("GET", linkPath(location), {});
       expect(fetched.status).toBe(200);
-      expect(Buffer.from(await fetched.arrayBuffer()).equals(bytes)).toBe(
-        true
-      );
+      expect(Buffer.from(await fetched.arrayBuffer()).equals(bytes)).toBe(true);
       expect(fetched.headers.get("content-disposition")).toBe(
         `attachment; filename="linked.pdf"; filename*=UTF-8''linked.pdf`
       );

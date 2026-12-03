@@ -148,7 +148,11 @@ describe("a local file link", () => {
       expect(
         NextlyError.isForbidden(
           thrownSync(() =>
-            verifyLocalFileLink(token, { method: "PUT", size, now: NOW }, SECRET)
+            verifyLocalFileLink(
+              token,
+              { method: "PUT", size, now: NOW },
+              SECRET
+            )
           )
         )
       ).toBe(true);
@@ -212,7 +216,10 @@ describe("the local private store", () => {
       )
     ).toBe(true);
     expect(
-      NextlyError.isCode(await thrown(() => store.upload()), "CONFIGURATION_ERROR")
+      NextlyError.isCode(
+        await thrown(() => store.upload()),
+        "CONFIGURATION_ERROR"
+      )
     ).toBe(true);
   });
 
@@ -266,9 +273,9 @@ describe("the local private store", () => {
         ).toBe(true);
       }
     }
-    expect(
-      (await readFile(join(dir, ".nextly", "outside"))).toString()
-    ).toBe("secret");
+    expect((await readFile(join(dir, ".nextly", "outside"))).toString()).toBe(
+      "secret"
+    );
     expect(await filesOnDisk()).toEqual([]);
   });
 
@@ -280,9 +287,7 @@ describe("the local private store", () => {
     expect(link.method).toBe("PUT");
     expect(link.uploadUrl).toMatch(/^\/admin\/api\/files\/local\/[^/]+$/);
     // Capped at five minutes whatever was asked.
-    expect(link.expiresAt.getTime() - Date.now()).toBeLessThanOrEqual(
-      300_000
-    );
+    expect(link.expiresAt.getTime() - Date.now()).toBeLessThanOrEqual(300_000);
     const token = link.uploadUrl.split("/").pop() ?? "";
     const request = new Request("http://x.test/", {
       method: "PUT",
@@ -311,9 +316,7 @@ describe("the local private store", () => {
   });
 
   it("refuses an upload shorter than signed, and leaves nothing", async () => {
-    const error = await thrown(() =>
-      store.writeCounted(KEY, body("%PDF"), 10)
-    );
+    const error = await thrown(() => store.writeCounted(KEY, body("%PDF"), 10));
     expect(NextlyError.isValidation(error)).toBe(true);
     expect(await filesOnDisk()).toEqual([]);
   });
@@ -405,9 +408,9 @@ describe("the local private store", () => {
     const signed = JSON.parse(
       Buffer.from(payload, "base64url").toString()
     ) as LocalFileLinkClaims;
-    expect(signed.expiresAt - Math.floor(Date.now() / 1000)).toBeLessThanOrEqual(
-      60
-    );
+    expect(
+      signed.expiresAt - Math.floor(Date.now() / 1000)
+    ).toBeLessThanOrEqual(60);
     const opened = await store.openDownload(token);
     expect(opened).toMatchObject({
       size: 8,
