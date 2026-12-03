@@ -171,6 +171,15 @@ export interface CliCredentialService {
    */
   listFor(userId: string): Promise<HeldCliCredential[]>;
   /**
+   * One page of what `listFor` lists, newest first, with how many stand in
+   * all. Ended credentials are left out by the store's own query, so the
+   * cost of a page does not grow with them.
+   */
+  listPageFor(
+    userId: string,
+    page: { page: number; limit: number }
+  ): Promise<{ items: HeldCliCredential[]; total: number }>;
+  /**
    * End one of a person's credentials now. Ending a sign-in ends every
    * credential issued from it; ending a pass ends that pass. False when the
    * person holds no such credential, so a known id is not enough to end
@@ -221,6 +230,20 @@ function signInRefusal(
     return "expired";
   }
   return null;
+}
+
+/** A credential as a person's list shows it. */
+function heldOf(row: CliCredentialRow): HeldCliCredential {
+  return {
+    credentialId: row.id,
+    purpose: row.purpose,
+    parentId: row.parentId,
+    agentName: row.agentName,
+    machine: row.machine,
+    createdAt: new Date(row.createdAt),
+    lastUsedAt: row.lastUsedAt === null ? null : new Date(row.lastUsedAt),
+    endsAt: new Date(row.endsAt),
+  };
 }
 
 /** What an access token claims, once its signature and purpose hold. */
@@ -580,16 +603,47 @@ export function createCliCredentialService(
             : standing.has(row.id)
         )
         .sort((a, b) => b.createdAt - a.createdAt)
-        .map(row => ({
-          credentialId: row.id,
-          purpose: row.purpose,
-          parentId: row.parentId,
-          agentName: row.agentName,
-          machine: row.machine,
-          createdAt: new Date(row.createdAt),
-          lastUsedAt: row.lastUsedAt === null ? null : new Date(row.lastUsedAt),
-          endsAt: new Date(row.endsAt),
-        }));
+        .map(heldOf);
+    },
+
+    async listPageFor(userId, { page, limit }) {
+      const now = Date.now();
+      const account = await store.standingOf(userId);
+      if (account?.isActive !== true) return { items: [], total: 0 };
+      const { rows, total } = await store.findStandingFor(userId, {
+        sessionEpoch: account.sessionEpoch,
+        now,
+        limit,
+        offset: (page - 1) * limit,
+      });
+      // A pass stands only while its sign-in does: read the sign-ins this
+      // page's passes came from, so one whose sign-in was ended is left out
+      // even if its own row was missed.
+      const familyIds = [
+        ...new Set(
+          rows
+            .filter(row => row.purpose === "agent-pass")
+            .map(row => row.familyId)
+        ),
+      ];
+      const families =
+        familyIds.length === 0 ? [] : await store.find(familyIds);
+      const standingFamilies = new Set(
+        families
+          .filter(
+            row =>
+              row.sessionEpoch === account.sessionEpoch &&
+              !signInRefusal(row, now)
+          )
+          .map(row => row.id)
+      );
+      const items = rows
+        .filter(
+          row =>
+            row.purpose !== "agent-pass" || standingFamilies.has(row.familyId)
+        )
+        .map(heldOf);
+      return { items, total };
     },
 
     async revoke({ credentialId, userId }, reason) {

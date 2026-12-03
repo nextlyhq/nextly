@@ -104,6 +104,8 @@ function call(
     key?: string;
     origin?: string;
     bearer?: string;
+    /** The address's query, as `?page=2&limit=1`. */
+    query?: string;
   } = {}
 ) {
   const headers: Record<string, string> = {
@@ -113,11 +115,14 @@ function call(
   if (init.key) headers["x-key"] = init.key;
   if (init.origin) headers.origin = init.origin;
   if (init.bearer) headers.authorization = `Bearer ${init.bearer}`;
-  const request = new Request(`${site}/admin/api/cli-sign-in`, {
-    method: init.verb ?? "POST",
-    headers,
-    body: init.verb === "GET" ? undefined : JSON.stringify(init.body ?? {}),
-  });
+  const request = new Request(
+    `${site}/admin/api/cli-sign-in${init.query ?? ""}`,
+    {
+      method: init.verb ?? "POST",
+      headers,
+      body: init.verb === "GET" ? undefined : JSON.stringify(init.body ?? {}),
+    }
+  );
   return dispatchCliSignIn(handlers, request, method, routeParams);
 }
 
@@ -610,6 +615,57 @@ describe("signing out and the person's list", () => {
     expect(
       await credentials.verify(signedIn.accessToken, "command")
     ).toMatchObject({ ok: true });
+  });
+
+  it("lists a page at a time, newest first, leaving out what has ended", async () => {
+    const made: string[] = [];
+    for (const machine of ["first", "second", "third"]) {
+      const signedIn = await credentials.signIn({ userId: "user-1", machine });
+      if (!signedIn.ok) throw new Error(signedIn.reason);
+      made.push(signedIn.credentialId);
+      await new Promise(resolve => setTimeout(resolve, 5));
+    }
+    const revoked = await credentials.signIn({
+      userId: "user-1",
+      machine: "x",
+    });
+    if (!revoked.ok) throw new Error(revoked.reason);
+    await credentials.revoke(
+      { credentialId: revoked.credentialId, userId: "user-1" },
+      "revoked"
+    );
+
+    const listed = await json(
+      await call(
+        "listCliSignIns",
+        {},
+        { ...page(), verb: "GET", query: "?page=2&limit=1" }
+      )
+    );
+    expect(
+      (listed.items as Array<{ credentialId: string }>).map(
+        item => item.credentialId
+      )
+    ).toEqual([made[1]]);
+    expect(listed.meta).toEqual({
+      total: 3,
+      page: 2,
+      limit: 1,
+      totalPages: 3,
+      hasNext: true,
+      hasPrev: true,
+    });
+  });
+
+  it.each([
+    ["a page before the first", "?page=0"],
+    ["a limit past the most a page holds", "?limit=1000"],
+    ["a page that is not a number", "?page=two"],
+  ])("refuses %s", async (_case, query) => {
+    expect(
+      (await call("listCliSignIns", {}, { ...page(), verb: "GET", query }))
+        .status
+    ).toBe(400);
   });
 
   it("is a signed-in person's alone: an API key lists nothing", async () => {

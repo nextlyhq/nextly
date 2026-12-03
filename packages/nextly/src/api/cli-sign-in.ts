@@ -125,6 +125,33 @@ async function bodyOf<T>(request: Request, schema: z.ZodType<T>): Promise<T> {
   return parsed.data;
 }
 
+/** The most credentials one page of a person's list holds. */
+const LIST_LIMIT_MOST = 100;
+
+const listQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(LIST_LIMIT_MOST).default(20),
+});
+
+/** The page of a person's list the address asks for, checked. */
+function listPageOf(request: Request): { page: number; limit: number } {
+  const search = new URL(request.url).searchParams;
+  const parsed = listQuerySchema.safeParse({
+    page: search.get("page") ?? undefined,
+    limit: search.get("limit") ?? undefined,
+  });
+  if (!parsed.success) {
+    throw NextlyError.validation({
+      errors: parsed.error.issues.map(issue => ({
+        path: issue.path.join("."),
+        code: "INVALID",
+        message: `Is not a page of the list: page from 1, limit from 1 to ${LIST_LIMIT_MOST}.`,
+      })),
+    });
+  }
+  return parsed.data;
+}
+
 /** What a page shows of a sign-in, as JSON. */
 function detailsBody(details: CliSignInDetails) {
   return {
@@ -530,14 +557,19 @@ export function createCliSignInHandlers(
     withErrorHandler(async (request: Request) => {
       const deps = await load();
       const userId = await signedInPerson(deps, request);
-      const held = (await deps.credentials.listFor(userId)).map(heldBody);
-      return respondList(held, {
-        total: held.length,
-        page: 1,
-        limit: Math.max(held.length, 1),
-        totalPages: 1,
-        hasNext: false,
-        hasPrev: false,
+      const { page, limit } = listPageOf(request);
+      const { items, total } = await deps.credentials.listPageFor(userId, {
+        page,
+        limit,
+      });
+      const totalPages = Math.max(Math.ceil(total / limit), 1);
+      return respondList(items.map(heldBody), {
+        total,
+        page,
+        limit,
+        totalPages,
+        hasNext: page < totalPages,
+        hasPrev: page > 1,
       });
     })
   );
