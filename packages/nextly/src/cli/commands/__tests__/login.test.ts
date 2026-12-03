@@ -190,6 +190,7 @@ function deps(overrides: Partial<LoginDeps> = {}): LoginDeps {
   };
   return {
     fetch: siteFetch,
+    settingsFolder: folder,
     openStore: async () => ({
       store,
       warning: "No system keychain was found.",
@@ -234,6 +235,26 @@ async function failure(run: Promise<unknown>): Promise<string> {
     return cli.code;
   }
   throw new Error("the run did not fail");
+}
+
+/**
+ * The site, except that the route at `route` answers `status` with `body`
+ * (or, with no status, cannot be reached), as a site under load, a proxy or
+ * a broken deploy might.
+ */
+function answering(
+  route: string,
+  status: number | null,
+  body: Record<string, unknown> = {}
+): SiteFetch {
+  return async (url, init) => {
+    if (new URL(url).pathname !== `/admin/api${route}`) {
+      return siteFetch(url, init);
+    }
+    called.push(route);
+    if (status === null) throw new Error("connect ECONNREFUSED");
+    return { status, json: async () => body };
+  };
 }
 
 /** A site whose sign-in routes all answer with a redirect to `location`. */
@@ -439,6 +460,104 @@ describe("nextly login", () => {
     }
   );
 
+  it("revokes the earlier sign-in on the site when signing in to it again", async () => {
+    await runLogin(site, {}, deps());
+    const first = await store.read(site);
+    await runLogin(site, {}, deps());
+    const second = await store.read(site);
+    if (!first || !second) throw new Error("not signed in");
+    expect(second.credentialId).not.toBe(first.credentialId);
+    expect(
+      await credentials.verify(first.accessToken, "command")
+    ).toMatchObject({ ok: false });
+    expect(
+      await credentials.verify(second.accessToken, "command")
+    ).toMatchObject({ ok: true });
+    expect(printedSecrets()).toEqual([]);
+  });
+
+  it("revokes an earlier sign-in whose access token has ended, renewing it only to revoke it", async () => {
+    await runLogin(site, {}, deps());
+    const first = await store.read(site);
+    if (!first) throw new Error("not signed in");
+    await store.write({
+      ...first,
+      accessTokenExpiresAt: new Date(0).toISOString(),
+    });
+    await runLogin(site, {}, deps());
+    const second = await store.read(site);
+    expect(second?.credentialId).not.toBe(first.credentialId);
+    expect(
+      await credentials.verify(first.accessToken, "command")
+    ).toMatchObject({ ok: false });
+    expect(
+      await credentials.verify(second?.accessToken ?? "", "command")
+    ).toMatchObject({ ok: true });
+  });
+
+  it("keeps the new sign-in, and says so, when the earlier one cannot be revoked", async () => {
+    await runLogin(site, {}, deps());
+    const first = await store.read(site);
+    printed = [];
+    await runLogin(
+      site,
+      {},
+      deps({ fetch: answering("/cli-sign-in/sign-out", null) })
+    );
+    const second = await store.read(site);
+    expect(second?.credentialId).not.toBe(first?.credentialId);
+    expect(printed.join("\n")).toMatch(
+      /earlier sign-in to https:\/\/site\.example could not be revoked/
+    );
+    expect(printedSecrets()).toEqual([]);
+  });
+
+  it("revokes the new sign-in on the site when it cannot be kept here", async () => {
+    // The keychain refuses the write, the disk is full: nothing here would
+    // hold the sign-in, so nothing could ever revoke it later.
+    const refusing: SignInStore = {
+      ...store,
+      write: async () => {
+        throw new Error("the keychain refused the write");
+      },
+    };
+    expect(
+      await failure(
+        runLogin(
+          site,
+          {},
+          deps({ openStore: async () => ({ store: refusing, warning: null }) })
+        )
+      )
+    ).toBe("UNEXPECTED_ERROR");
+    expect(called.at(-1)).toBe("/cli-sign-in/sign-out");
+    expect(await credentials.listFor(person)).toEqual([]);
+    expect(printedSecrets()).toEqual([]);
+  });
+
+  it("opens where it keeps sign-ins before starting one, so a refusal there leaves nothing live on the site", async () => {
+    writeFileSync(store.location, "{damaged", { mode: 0o600 });
+    expect(await failure(runLogin(site, {}, deps()))).toBe(
+      "SIGN_IN_FILE_DAMAGED"
+    );
+    expect(called).toEqual([]);
+  });
+
+  it("waits its own ten minutes for a phone approval, whatever the site's clock says", async () => {
+    // A site whose clock is far behind this machine's: its sign-in ends,
+    // by its own clock, long before this machine's now.
+    const behind: SiteFetch = async (url, init) => {
+      const answer = await siteFetch(url, init);
+      const body = (await answer.json()) as Record<string, unknown>;
+      if (typeof body.expiresAt === "string") {
+        body.expiresAt = new Date(0).toISOString();
+      }
+      return { status: answer.status, json: async () => body };
+    };
+    await runLogin(site, { device: true }, deps({ fetch: behind }));
+    expect(await store.read(site)).not.toBeNull();
+  });
+
   it("prints no control character a site's message carries", async () => {
     const hostile: SiteFetch = async () => ({
       status: 400,
@@ -603,9 +722,92 @@ describe("nextly logout", () => {
     expect(output).not.toContain(token.slice(0, 5));
   });
 
+  it("signs out plainly when the site had already ended the sign-in", async () => {
+    await runLogin(site, {}, deps());
+    const kept = await store.read(site);
+    if (!kept) throw new Error("not signed in");
+    await credentials.revoke(
+      { credentialId: kept.credentialId, userId: person },
+      "revoked"
+    );
+    printed = [];
+    await runLogout(site, {}, logoutDeps());
+    expect(await store.read(site)).toBeNull();
+    expect(printed.at(-1)).toBe(`Signed out of ${site}.`);
+  });
+
+  it.each([
+    ["a 500 from the revoke", "/cli-sign-in/sign-out", 500, false],
+    ["a 429 from the revoke", "/cli-sign-in/sign-out", 429, false],
+    [
+      "a proxy's own 401, which is not the site's refusal",
+      "/cli-sign-in/sign-out",
+      401,
+      false,
+    ],
+    [
+      "a 503 from the renewal before the revoke",
+      "/cli-sign-in/renew",
+      503,
+      true,
+    ],
+  ])(
+    "forgets the sign-in here and says the site did not revoke it, on %s",
+    async (_case, route, status, due) => {
+      await runLogin(site, {}, deps());
+      const kept = await store.read(site);
+      if (!kept) throw new Error("not signed in");
+      if (due) {
+        await store.write({
+          ...kept,
+          accessTokenExpiresAt: new Date(0).toISOString(),
+        });
+      }
+      printed = [];
+      expect(
+        await failure(
+          runLogout(
+            site,
+            {},
+            {
+              ...logoutDeps(),
+              fetch: answering(route, status),
+            }
+          )
+        )
+      ).toBe("SIGN_OUT_SITE_UNREACHABLE");
+      expect(await store.read(site)).toBeNull();
+      expect(printed.join("\n")).toContain(`it answered ${status}`);
+      expect(printed.join("\n")).not.toContain("Signed out of");
+      // The site never revoked it: the sign-in still works there.
+      expect(
+        await credentials.verify(kept.accessToken, "command")
+      ).toMatchObject({ ok: true });
+    }
+  );
+
   it("says so when this command line is not signed in", async () => {
     await runLogout(site, {}, logoutDeps());
     expect(printed.join("\n")).toMatch(/not signed in/);
+  });
+
+  it("does not claim there is no sign-in when the keychain could not be checked", async () => {
+    // The keychain did not answer, so only the file was looked in: a sign-in
+    // kept in the keychain earlier may still be there.
+    await runLogout(
+      site,
+      {},
+      {
+        ...logoutDeps(),
+        openStore: async () => ({
+          store,
+          warning: "No system keychain was found.",
+        }),
+      }
+    );
+    const said = printed.join("\n");
+    expect(said).not.toMatch(/is not signed in to/);
+    expect(said).toMatch(/keychain could not be checked/);
   });
 
   it("with --dry-run, says what it would do, calls no site and removes nothing", async () => {

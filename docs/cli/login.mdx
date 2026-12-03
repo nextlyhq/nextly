@@ -63,4 +63,4 @@ nextly logout https://example.com
 
 ## How long a sign-in lasts
 
-A sign-in lasts 90 days, or 30 days unused, whichever comes first. `nextly logout` revokes it on the site at once.
+A sign-in lasts 90 days, or 30 days unused, whichever comes first. `nextly logout` revokes it on the site at once. Signing in again to the same site replaces the sign-in kept here and revokes the earlier one on the site; if that revoke fails, the command says so and the new sign-in stands.

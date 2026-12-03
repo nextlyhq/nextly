@@ -59,7 +59,7 @@ export const SIGN_IN_CODES = defineCodes({
   },
   SIGN_OUT_SITE_UNREACHABLE: {
     cause:
-      "`nextly logout` could not reach the site, so the sign-in was removed from this machine but stays live on the site.",
+      "`nextly logout` could not reach the site, or the site answered with an error, so the sign-in was removed from this machine but stays live on the site.",
   },
 });
 
@@ -197,10 +197,24 @@ export function signInNotFinished(
   });
 }
 
-export function signOutSiteUnreachable(site: string): CliError {
+/**
+ * The site did not revoke the sign-in: it could not be reached (`status`
+ * null), or it answered with something other than a revoke, named by its
+ * status.
+ */
+export function signOutSiteUnreachable(
+  site: string,
+  status: number | null = null
+): CliError {
   return new CliError("SIGN_OUT_SITE_UNREACHABLE", {
-    what: `Could not reach ${site}, so the sign-in is removed from this machine only.`,
-    why: "The site did not answer, so it could not revoke the sign-in.",
+    what:
+      status === null
+        ? `Could not reach ${site}, so the sign-in is removed from this machine only.`
+        : `${site} did not revoke the sign-in (it answered ${status}), so it is removed from this machine only.`,
+    why:
+      status === null
+        ? "The site did not answer, so it could not revoke the sign-in."
+        : "The site answered with an error rather than revoking the sign-in, so it stays live there.",
     next: "It ends on its own 90 days after it was made, or after 30 days unused, whichever comes first.",
   });
 }

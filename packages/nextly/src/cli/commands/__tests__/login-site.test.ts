@@ -47,7 +47,12 @@ async function serve(
 afterEach(async () => {
   await Promise.all(
     servers.map(
-      server => new Promise<void>(resolve => server.close(() => resolve()))
+      server =>
+        new Promise<void>(resolve => {
+          // A stalled answer holds its connection open; close them first.
+          server.closeAllConnections();
+          server.close(() => resolve());
+        })
     )
   );
   servers = [];
@@ -161,5 +166,49 @@ describe("a site's redirect", () => {
     expect(cli.what).toContain("https://evil.example");
     expect(`${cli.what}\n${cli.why}\n${cli.next}`).not.toContain(SECRET);
     expect(cli.what).not.toContain("collect");
+  });
+});
+
+describe("a site that stops answering", () => {
+  it("ends the call, as unreachable, when the site sends its headers and never finishes its body", async () => {
+    const stalled = createServer((_request, response) => {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.write('{"status":');
+      // Never ends: the body stays open until the server is closed.
+    });
+    servers.push(stalled);
+    await new Promise<void>(resolve => stalled.listen(0, "127.0.0.1", resolve));
+    const { port } = stalled.address() as AddressInfo;
+    const started = Date.now();
+    const answer = await callSite(
+      realFetch,
+      `http://127.0.0.1:${port}`,
+      "/cli-sign-in/phone/token",
+      { body: { pollToken: SECRET }, timeoutMs: 200 }
+    );
+    expect(answer).toBeNull();
+    expect(Date.now() - started).toBeLessThan(5_000);
+    stalled.closeAllConnections();
+  });
+
+  it("ends the call, as unreachable, when the site never answers at all", async () => {
+    const silent = createServer(() => {
+      // Never answers.
+    });
+    servers.push(silent);
+    await new Promise<void>(resolve => silent.listen(0, "127.0.0.1", resolve));
+    const { port } = silent.address() as AddressInfo;
+    expect(
+      await callSite(
+        realFetch,
+        `http://127.0.0.1:${port}`,
+        "/cli-sign-in/renew",
+        {
+          body: { refreshToken: SECRET },
+          timeoutMs: 200,
+        }
+      )
+    ).toBeNull();
+    silent.closeAllConnections();
   });
 });

@@ -88,7 +88,10 @@ type Spawn = (
   command: string,
   args: string[],
   options: { shell: false; stdio: "ignore"; detached: true }
-) => { unref(): void; on(event: "error", listener: () => void): unknown };
+) => {
+  unref(): void;
+  on(event: "spawn" | "error", listener: () => void): unknown;
+};
 
 /**
  * The command that opens an address in the person's browser on each
@@ -121,29 +124,35 @@ function browserCommand(
  * Open an accepted address in the person's browser. False when this system
  * has no way to, so the caller offers another (phone sign-in, a link to
  * copy). The browser runs on its own; nothing waits for it.
+ *
+ * Settled once the opener has started or failed to: a missing opener (a
+ * Linux without xdg-open) is reported only after the child is returned, as
+ * its "error" event, and that is still a browser that did not open.
  */
 export function openInBrowser(
   address: URL,
   deps: { platform?: string; spawn?: Spawn } = {}
-): boolean {
+): Promise<boolean> {
   const opener = browserCommand(
     deps.platform ?? process.platform,
     address.href
   );
-  if (!opener) return false;
+  if (!opener) return Promise.resolve(false);
   const spawn = deps.spawn ?? nodeSpawn;
-  try {
-    const child = spawn(opener.command, opener.args, {
-      shell: false,
-      stdio: "ignore",
-      detached: true,
-    });
-    // A browser that fails to start after this point must not crash the
-    // command; the person still has the link the command printed.
-    child.on("error", () => {});
-    child.unref();
-    return true;
-  } catch {
-    return false;
-  }
+  return new Promise(resolve => {
+    try {
+      const child = spawn(opener.command, opener.args, {
+        shell: false,
+        stdio: "ignore",
+        detached: true,
+      });
+      child.on("spawn", () => resolve(true));
+      // Handled, so a failure never crashes the command: the caller offers
+      // another way instead.
+      child.on("error", () => resolve(false));
+      child.unref();
+    } catch {
+      resolve(false);
+    }
+  });
 }

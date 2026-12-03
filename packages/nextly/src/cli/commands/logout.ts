@@ -20,12 +20,21 @@ import {
   signOutSiteUnreachable,
 } from "../errors/areas/sign-in";
 import { CliError } from "../errors/cli-error";
-import { openSignInStore, type SignInStore } from "../keychain";
+import {
+  openSignInStore,
+  type SignInStore,
+  type StoredSignIn,
+} from "../keychain";
 import { settingsFolder } from "../local-settings";
 import type { Logger } from "../utils/logger";
 
 import { freshSignIn } from "./login-renew";
-import { callSite, siteOrigin, type SiteFetch } from "./login-site";
+import {
+  callSite,
+  endedBySite,
+  siteOrigin,
+  type SiteFetch,
+} from "./login-site";
 
 export interface LogoutDeps {
   fetch: SiteFetch;
@@ -35,18 +44,81 @@ export interface LogoutDeps {
   now: () => number;
 }
 
-/** Revoke on the site: whether the site has ended the sign-in. */
+/**
+ * What signing a sign-in out on its site came to. Only the site's own
+ * answer that the sign-in has ended counts as ended: anything else it
+ * answered, or no answer, or a redirect, leaves it not revoked, since it
+ * may well still stand there.
+ */
+export type SiteSignOut =
+  | { kind: "revoked" }
+  | { kind: "ended" }
+  | {
+      kind: "not-revoked";
+      /** The site's status, or null when it could not be reached. */
+      status: number | null;
+      /** The site's redirect, when that is what stopped it. */
+      redirect: CliError | null;
+    };
+
+const notRevoked = (
+  status: number | null,
+  redirect: CliError | null = null
+): SiteSignOut => ({ kind: "not-revoked", status, redirect });
+
+/** Revoke on the site with a good access token. */
 async function revokeOnSite(
   site: string,
   accessToken: string,
   fetcher: SiteFetch
-): Promise<"revoked" | "ended" | "unreachable"> {
+): Promise<SiteSignOut> {
   const answer = await callSite(fetcher, site, "/cli-sign-in/sign-out", {
     bearer: accessToken,
   });
-  if (answer === null) return "unreachable";
-  // Refused as no longer signed in: the site had ended it already.
-  return answer.status === 200 ? "revoked" : "ended";
+  if (answer === null) return notRevoked(null);
+  if (answer.status === 200) return { kind: "revoked" };
+  if (endedBySite(answer)) return { kind: "ended" };
+  return notRevoked(answer.status);
+}
+
+/**
+ * Sign `stored` out on its site: renewed first when its access token is
+ * due, then revoked. Shared by `nextly logout` and by `nextly login`, which
+ * signs out the sign-in a new one replaces. A redirect, on the renewal or
+ * the revoke, comes back as not revoked rather than thrown, so each caller
+ * still does its part here.
+ */
+export async function signOutOnSite(
+  stored: StoredSignIn,
+  deps: {
+    store: Pick<SignInStore, "read" | "write">;
+    settingsFolder: string;
+    fetch: SiteFetch;
+    now: () => number;
+  }
+): Promise<SiteSignOut> {
+  try {
+    const fresh = await freshSignIn(stored, deps);
+    switch (fresh.kind) {
+      case "fresh":
+        return await revokeOnSite(
+          stored.site,
+          fresh.signIn.accessToken,
+          deps.fetch
+        );
+      case "ended":
+        return { kind: "ended" };
+      case "unreachable":
+        return notRevoked(null);
+      case "refused":
+        return notRevoked(fresh.status);
+    }
+  } catch (error) {
+    if (error instanceof CliError && error.code === "SIGN_IN_SITE_REDIRECTED") {
+      return notRevoked(null, error);
+    }
+    throw error;
+  }
 }
 
 /**
@@ -61,10 +133,17 @@ export async function runLogout(
 ): Promise<void> {
   const site = siteOrigin(given);
   if (site === null) throw signInSiteNotHttps("logout");
-  const { store } = await deps.openStore();
+  const { store, warning } = await deps.openStore();
   const stored = await store.read(site);
   if (stored === null) {
-    deps.logger.info(`This command line is not signed in to ${site}.`);
+    // With no keychain answering, only the file was looked in: a sign-in
+    // kept in the keychain earlier may still be there, so this is not
+    // "not signed in".
+    deps.logger.info(
+      warning === null
+        ? `This command line is not signed in to ${site}.`
+        : `No sign-in to ${site} is kept in ${store.location}. The system keychain could not be checked, so a sign-in kept there, if any, was not seen: run \`nextly logout\` again once the keychain answers.`
+    );
     return;
   }
   if (options.dryRun) {
@@ -79,36 +158,22 @@ export async function runLogout(
     });
     return;
   }
-  // A redirect from the site, on the renewal or the revoke, is met like a
-  // site that cannot be reached: the person asked to be signed out here, so
-  // the sign-in is removed here whatever the site answered, and the error
-  // says the site never revoked it.
-  let onSite: "revoked" | "ended" | "unreachable";
-  let redirect: CliError | null = null;
-  try {
-    const fresh = await freshSignIn(stored, {
-      store,
-      settingsFolder: deps.settingsFolder,
-      fetch: deps.fetch,
-      now: deps.now,
-    });
-    onSite =
-      fresh.kind === "fresh"
-        ? await revokeOnSite(site, fresh.signIn.accessToken, deps.fetch)
-        : fresh.kind;
-  } catch (error) {
-    if (
-      !(error instanceof CliError) ||
-      error.code !== "SIGN_IN_SITE_REDIRECTED"
-    ) {
-      throw error;
-    }
-    redirect = error;
-    onSite = "unreachable";
-  }
+  // The person asked to be signed out here, so the sign-in is removed here
+  // whatever the site answered; when the site did not revoke it (no answer,
+  // an error, a redirect), the command ends saying so.
+  const onSite = await signOutOnSite(stored, {
+    store,
+    settingsFolder: deps.settingsFolder,
+    fetch: deps.fetch,
+    now: deps.now,
+  });
   await store.remove(site);
-  if (redirect !== null) throw signedOutHereAfterRedirect(site, redirect);
-  if (onSite === "unreachable") throw signOutSiteUnreachable(site);
+  if (onSite.kind === "not-revoked") {
+    if (onSite.redirect !== null) {
+      throw signedOutHereAfterRedirect(site, onSite.redirect);
+    }
+    throw signOutSiteUnreachable(site, onSite.status);
+  }
   deps.logger.success(`Signed out of ${site}.`);
 }
 

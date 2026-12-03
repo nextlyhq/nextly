@@ -11,7 +11,7 @@
 import type { SignInStore, StoredSignIn } from "../keychain";
 import { withRenewalLock } from "../keychain/renewal-lock";
 
-import { callSite, type SiteFetch } from "./login-site";
+import { callSite, endedBySite, type SiteFetch } from "./login-site";
 
 /** Renew this long before the access token ends, so a call never meets its end. */
 const RENEW_BEFORE_MS = 60_000;
@@ -50,13 +50,19 @@ export type FreshSignIn =
   | { kind: "fresh"; signIn: StoredSignIn }
   /** The site no longer honours it: revoked, ended, or the account refused. */
   | { kind: "ended" }
-  | { kind: "unreachable" };
+  | { kind: "unreachable" }
+  /**
+   * The site answered something else (a 429, a 500, an answer it could not
+   * have meant): the sign-in may well still stand, so it is not "ended".
+   */
+  | { kind: "refused"; status: number };
 
 /** The stored sign-in for `issuer`, renewed first if its access token is due. */
 export async function freshSignIn(
   signIn: StoredSignIn,
   deps: {
-    store: SignInStore;
+    /** Where the renewed sign-in is kept: read again inside the lock. */
+    store: Pick<SignInStore, "read" | "write">;
     settingsFolder: string;
     fetch: SiteFetch;
     now: () => number;
@@ -76,9 +82,10 @@ export async function freshSignIn(
       }
     );
     if (answer === null) return { kind: "unreachable" };
+    if (endedBySite(answer)) return { kind: "ended" };
     const renewed =
       answer.status === 200 ? renewedFrom(current, answer.body) : null;
-    if (renewed === null) return { kind: "ended" };
+    if (renewed === null) return { kind: "refused", status: answer.status };
     await deps.store.write(renewed);
     return { kind: "fresh", signIn: renewed };
   });

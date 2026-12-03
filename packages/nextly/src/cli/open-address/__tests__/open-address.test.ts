@@ -4,6 +4,8 @@
  * through a shell. A foreign origin, a `file:` address and crafted strings
  * that look like the site are all refused.
  */
+import { spawn as nodeSpawn } from "node:child_process";
+
 import { describe, expect, it, vi } from "vitest";
 
 import { addressToOpen, openInBrowser } from "../index";
@@ -90,12 +92,15 @@ describe("opening an address in the browser", () => {
     ["win32", "rundll32", ["url.dll,FileProtocolHandler", address.href]],
   ] as const)(
     "on %s, starts %s with the address as one argument and no shell",
-    (platform, command, args) => {
+    async (platform, command, args) => {
       const unref = vi.fn();
-      const on = vi.fn();
+      // A child that starts: it reports "spawn".
+      const on = vi.fn((event: string, listener: () => void) => {
+        if (event === "spawn") queueMicrotask(listener);
+      });
       const spawn = vi.fn(() => ({ unref, on }));
 
-      expect(openInBrowser(address, { platform, spawn })).toBe(true);
+      expect(await openInBrowser(address, { platform, spawn })).toBe(true);
 
       expect(spawn).toHaveBeenCalledWith(command, [...args], {
         shell: false,
@@ -106,16 +111,34 @@ describe("opening an address in the browser", () => {
     }
   );
 
-  it("says it could not when the system has no way to open a browser", () => {
+  it("says it could not when the system has no way to open a browser", async () => {
     const spawn = vi.fn();
-    expect(openInBrowser(address, { platform: "aix", spawn })).toBe(false);
+    expect(await openInBrowser(address, { platform: "aix", spawn })).toBe(
+      false
+    );
     expect(spawn).not.toHaveBeenCalled();
   });
 
-  it("says it could not when starting the browser throws", () => {
+  it("says it could not when starting the browser throws", async () => {
     const spawn = vi.fn(() => {
       throw new Error("spawn ENOENT");
     });
-    expect(openInBrowser(address, { platform: "linux", spawn })).toBe(false);
+    expect(await openInBrowser(address, { platform: "linux", spawn })).toBe(
+      false
+    );
+  });
+
+  it("says it could not when the opener is missing, which the system reports only after starting it", async () => {
+    // A Linux without xdg-open: spawning it returns a child, and the failure
+    // arrives afterwards as the child's "error" event. A real spawn of a
+    // command that does not exist does exactly that.
+    const missing = (
+      _command: string,
+      args: string[],
+      options: { shell: false; stdio: "ignore"; detached: true }
+    ) => nodeSpawn("nextly-no-such-browser-opener", args, options);
+    expect(
+      await openInBrowser(address, { platform: "linux", spawn: missing })
+    ).toBe(false);
   });
 });

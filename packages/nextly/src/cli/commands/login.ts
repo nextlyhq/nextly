@@ -54,6 +54,7 @@ import {
   type SiteAnswer,
   type SiteFetch,
 } from "./login-site";
+import { signOutOnSite } from "./logout";
 
 /** How long the command line waits for the person to approve. */
 const APPROVAL_WAIT_MS = 10 * 60_000;
@@ -61,8 +62,11 @@ const APPROVAL_WAIT_MS = 10 * 60_000;
 /** What `nextly login` runs with: the outside world, replaceable in tests. */
 export interface LoginDeps {
   fetch: SiteFetch;
+  /** The person's settings folder, where a renewal takes its lock. */
+  settingsFolder: string;
   openStore: () => Promise<{ store: SignInStore; warning: string | null }>;
-  openBrowser: (address: URL) => boolean;
+  /** Whether a browser opened: false sends the person to phone sign-in. */
+  openBrowser: (address: URL) => boolean | Promise<boolean>;
   listen: typeof listenForRedirect;
   logger: Pick<Logger, "info" | "warn" | "error" | "success" | "debug">;
   device: () => { machine: string; system: string };
@@ -165,7 +169,7 @@ async function browserSignIn(
       throw signInNotStarted(site, siteMessage(started));
     }
     const page = onSite(site, started.body.page);
-    if (!deps.openBrowser(page)) return null;
+    if (!(await deps.openBrowser(page))) return null;
     deps.logger.info(
       `Opened your browser to sign in to ${site}. If it did not open, visit:\n  ${page.href}`
     );
@@ -210,8 +214,7 @@ async function startPhoneSignIn(
   // The one refusal a site answers a phone sign-in's start with as a
   // conflict: its configuration turns phone sign-in off.
   if (started.status === 409) throw phoneSignInOff(site);
-  const { userCode, pollToken, pageWithCode, intervalSeconds, expiresAt } =
-    started.body;
+  const { userCode, pollToken, pageWithCode, intervalSeconds } = started.body;
   if (
     started.status !== 201 ||
     typeof userCode !== "string" ||
@@ -223,10 +226,11 @@ async function startPhoneSignIn(
     userCode,
     pollToken,
     link: onSite(site, pageWithCode),
-    endsAt:
-      typeof expiresAt === "string"
-        ? Date.parse(expiresAt)
-        : deps.now() + APPROVAL_WAIT_MS,
+    // This machine's own ten minutes, never the site's expiresAt: that is by
+    // the site's clock, and a machine whose clock runs ahead would end the
+    // wait before its first poll. The site answers "expired" by its own
+    // clock when the sign-in ends there.
+    endsAt: deps.now() + APPROVAL_WAIT_MS,
     everyMs: (typeof intervalSeconds === "number" ? intervalSeconds : 5) * 1000,
   };
 }
@@ -270,8 +274,12 @@ export async function runLogin(
 ): Promise<void> {
   const site = siteOrigin(given);
   if (site === null) throw signInSiteNotHttps("login");
+  // Where the sign-in will be kept, and what it replaces, before the site is
+  // asked for anything: a store that refuses, or a damaged sign-in file,
+  // then ends the command before a sign-in is made that nothing could keep.
+  const { store, warning } = await deps.openStore();
+  const earlier = await store.read(site);
   if (options.dryRun) {
-    const { store } = await deps.openStore();
     reportDryRun(deps.logger, {
       changes: [
         {
@@ -281,6 +289,14 @@ export async function runLogin(
             : `a sign-in to ${site} through the browser, or by phone where no browser opens`,
         },
         { action: "write", target: `the sign-in to ${store.location}` },
+        ...(earlier === null
+          ? []
+          : [
+              {
+                action: "run",
+                target: `a revoke of the earlier sign-in on ${site}`,
+              },
+            ]),
       ],
     });
     return;
@@ -296,9 +312,17 @@ export async function runLogin(
   }
   const stored = storedFrom(site, tokens);
   if (stored === null) throw signInNotFinished(site, null);
-  const { store, warning } = await deps.openStore();
   if (warning) deps.logger.warn(warning);
-  await store.write(stored);
+  try {
+    await store.write(stored);
+  } catch (error) {
+    // Nothing here holds the sign-in, so nothing could ever revoke it later:
+    // revoke it now with the access token just issued, then end with why
+    // it could not be kept.
+    await signOutKeptNowhere(stored, deps).catch(() => undefined);
+    throw error;
+  }
+  if (earlier !== null) await signOutEarlier(earlier, deps);
   // Who it is signed in as, so a person signed in to the admin as someone
   // else notices before the command line acts as them.
   const email = tokens.email;
@@ -309,10 +333,69 @@ export async function runLogin(
   );
 }
 
+/**
+ * Sign out, on the site, the sign-in a new one has just replaced here: with
+ * no copy kept any more, nothing else could ever revoke it. Renewed first
+ * when its access token is due, in memory only, so the new sign-in already
+ * kept is never written over. A sign-out that fails is said, and the new
+ * sign-in stands.
+ */
+async function signOutEarlier(
+  earlier: StoredSignIn,
+  deps: LoginDeps
+): Promise<void> {
+  const onSite = await signOutOnSite(earlier, {
+    store: inMemory(earlier),
+    settingsFolder: deps.settingsFolder,
+    fetch: deps.fetch,
+    now: deps.now,
+  });
+  if (onSite.kind !== "not-revoked") return;
+  const because =
+    onSite.redirect !== null
+      ? "the site answered with a redirect"
+      : onSite.status !== null
+        ? `the site answered ${onSite.status}`
+        : "the site could not be reached";
+  deps.logger.warn(
+    `Your earlier sign-in to ${earlier.site} could not be revoked: ${because}. ` +
+      "It ends on its own 90 days after it was made, or after 30 days unused."
+  );
+}
+
+/** Sign out, on the site, a sign-in made just now that could not be kept. */
+async function signOutKeptNowhere(
+  signIn: StoredSignIn,
+  deps: LoginDeps
+): Promise<void> {
+  await signOutOnSite(signIn, {
+    store: inMemory(signIn),
+    settingsFolder: deps.settingsFolder,
+    fetch: deps.fetch,
+    now: deps.now,
+  });
+}
+
+/**
+ * A store holding one sign-in in memory: a renewal made only to sign it out
+ * is written here, never over the sign-in kept for the site.
+ */
+function inMemory(signIn: StoredSignIn): Pick<SignInStore, "read" | "write"> {
+  let held = signIn;
+  return {
+    read: () => Promise.resolve(held),
+    write: renewed => {
+      held = renewed;
+      return Promise.resolve();
+    },
+  };
+}
+
 /** The outside world as a real run meets it. */
 function realDeps(cwd: string, logger: LoginDeps["logger"]): LoginDeps {
   return {
     fetch: (url, init) => fetch(url, init),
+    settingsFolder: settingsFolder(),
     openStore: () =>
       openSignInStore({ settingsFolder: settingsFolder(), projectFolder: cwd }),
     openBrowser: address => openInBrowser(address),

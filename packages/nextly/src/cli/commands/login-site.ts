@@ -25,6 +25,8 @@ export type SiteFetch = (
     headers: Record<string, string>;
     body?: string;
     redirect: "manual";
+    /** Ends the call, reading its answer included, after its time limit. */
+    signal: AbortSignal;
   }
 ) => Promise<{
   status: number;
@@ -54,6 +56,29 @@ export function siteOrigin(given: string): string | null {
   }
   return url.origin;
 }
+
+/**
+ * Whether the site refused a call because the sign-in it carried has ended:
+ * revoked, past its end, or its account refused. The site answers that, and
+ * only that, as 401 with its own AUTH_REQUIRED envelope; a bare 401 is a
+ * proxy's, and says nothing about the sign-in.
+ */
+export function endedBySite(answer: SiteAnswer): boolean {
+  if (answer.status !== 401) return false;
+  const error = answer.body.error;
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (error as { code?: unknown }).code === "AUTH_REQUIRED"
+  );
+}
+
+/**
+ * How long one call to the site may take, its answer read included, before
+ * it is given up as unreachable: a site that sends its headers and never
+ * finishes its body would otherwise hold the command past every deadline.
+ */
+const SITE_CALL_TIMEOUT_MS = 30_000;
 
 /** The longest message from a site the command line prints. */
 const LONGEST_SITE_MESSAGE = 300;
@@ -103,7 +128,13 @@ export async function callSite(
   fetcher: SiteFetch,
   site: string,
   path: string,
-  options: { method?: string; body?: unknown; bearer?: string }
+  options: {
+    method?: string;
+    body?: unknown;
+    bearer?: string;
+    /** The call's time limit, for a test; one shared limit otherwise. */
+    timeoutMs?: number;
+  }
 ): Promise<SiteAnswer | null> {
   const headers: Record<string, string> = { accept: "application/json" };
   if (options.body !== undefined) headers["content-type"] = "application/json";
@@ -111,6 +142,7 @@ export async function callSite(
     headers.authorization = `Bearer ${options.bearer}`;
   }
   const url = `${site}${SITE_API_PATH}${path}`;
+  const signal = AbortSignal.timeout(options.timeoutMs ?? SITE_CALL_TIMEOUT_MS);
   let status: number;
   let body: unknown;
   let location: string | null | undefined;
@@ -119,16 +151,22 @@ export async function callSite(
       method: options.method ?? "POST",
       headers,
       redirect: "manual",
+      signal,
       ...(options.body !== undefined
         ? { body: JSON.stringify(options.body) }
         : {}),
     });
     status = response.status;
     location = response.headers?.get("location");
+    // A body that is not JSON is read as empty; one cut off by the time
+    // limit is no answer at all.
     body =
       status >= 300 && status < 400
         ? {}
-        : await response.json().catch(() => ({}));
+        : await response.json().catch((error: unknown) => {
+            if (signal.aborted) throw error;
+            return {};
+          });
   } catch {
     return null;
   }
