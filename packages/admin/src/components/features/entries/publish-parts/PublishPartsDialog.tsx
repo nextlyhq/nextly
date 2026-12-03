@@ -20,8 +20,14 @@
  * @module components/features/entries/publish-parts/PublishPartsDialog
  */
 
-import type { JSX } from "react";
-import { useEffect, useId, useRef, useState, type RefObject } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type JSX,
+  type RefObject,
+} from "react";
 
 import { AlertTriangle, Loader2 } from "@admin/components/icons";
 import {
