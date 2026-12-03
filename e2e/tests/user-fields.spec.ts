@@ -97,7 +97,7 @@ test("adds, edits, reorders and deletes fields from the list, with one save", as
   await addField(page, "text", "Department");
   // The drawer opens on the field just added, its name taken from the label.
   await expect(
-    drawer(page).getByRole("textbox", { name: "Name", exact: true })
+    drawer(page).getByRole("textbox", { name: /^Name in the database and API/ })
   ).toHaveValue("department");
   await drawer(page)
     .getByRole("textbox", { name: "Description" })
@@ -154,7 +154,7 @@ test("fixes a saved field's name and type, and says why", async ({ page }) => {
   // Both identify the backing column, and the reconciler only ever adds
   // columns: renaming would stand the old one up beside its stranded data.
   await expect(
-    drawer(page).getByRole("textbox", { name: "Name", exact: true })
+    drawer(page).getByRole("textbox", { name: /^Name in the database and API/ })
   ).toBeDisabled();
   await expect(
     drawer(page).getByRole("button", { name: "Change type…" })

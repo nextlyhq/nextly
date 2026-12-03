@@ -199,9 +199,11 @@ describe("the user fields page", () => {
     await user.click(screen.getByRole("button", { name: "Add field" }));
     await choose(user, "phone", "Mobile number");
 
-    expect(within(drawer()).getByRole("textbox", { name: "Name" })).toHaveValue(
-      "mobile_number"
-    );
+    expect(
+      within(drawer()).getByRole("textbox", {
+        name: /^Name in the database and API/,
+      })
+    ).toHaveValue("mobile_number");
     await user.type(
       within(drawer()).getByRole("textbox", { name: "Description" }),
       "For delivery calls"
@@ -229,7 +231,9 @@ describe("the user fields page", () => {
     const user = await openPage();
     await menu(user, "team", "Edit settings");
     expect(
-      within(drawer()).getByRole("textbox", { name: "Name" })
+      within(drawer()).getByRole("textbox", {
+        name: /^Name in the database and API/,
+      })
     ).toBeDisabled();
     expect(
       within(drawer()).getAllByText(/cannot change once the field exists/)
@@ -376,9 +380,11 @@ describe("the user fields page", () => {
     await save(user);
     await waitFor(() => expect(api.calls).toHaveLength(1));
     await screen.findByText("No unsaved changes");
-    expect(within(drawer()).getByRole("textbox", { name: "Name" })).toHaveValue(
-      "nickname"
-    );
+    expect(
+      within(drawer()).getByRole("textbox", {
+        name: /^Name in the database and API/,
+      })
+    ).toHaveValue("nickname");
   });
 
   it("says which change was not saved, and keeps it pending", async () => {
