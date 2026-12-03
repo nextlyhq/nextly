@@ -16,7 +16,13 @@ import {
 } from "./placements";
 
 /** A form index row placing `formRef` on `entity`'s `entityKey`. */
-function row(id: string, entity: string, entityKey: string, formRef: string) {
+function row(
+  id: string,
+  entity: string,
+  entityKey: string,
+  formRef: string,
+  variant = "published"
+) {
   return {
     id,
     scope: "collection",
@@ -24,7 +30,7 @@ function row(id: string, entity: string, entityKey: string, formRef: string) {
     entityKey,
     field: "content",
     locale: "",
-    variant: "published",
+    variant,
     kind: "reference",
     formRef,
   };
@@ -39,6 +45,12 @@ function reads(
 ): PlacementReads {
   return {
     rows: () => async () => ({ items: rows, hasNext: false }),
+    publishedRows: () => async () => ({
+      items: rows.filter(
+        item => (item as { variant: string }).variant === "published"
+      ),
+      hasNext: false,
+    }),
     health: async () => ({
       coversExistingDocuments: true,
       anyUndetermined: false,
@@ -49,6 +61,13 @@ function reads(
     layoutsSlug: () => "layouts",
     layoutEditHref: id => `/sets/${id}`,
     hosts: () => ({
+      whole: async () => componentIndexWhole,
+      placing: async ids => ({
+        hosts: ids.flatMap(id => hostsOf[id] ?? []),
+        complete: true,
+      }),
+    }),
+    publishedHosts: () => ({
       whole: async () => componentIndexWhole,
       placing: async ids => ({
         hosts: ids.flatMap(id => hostsOf[id] ?? []),
@@ -195,5 +214,24 @@ describe("the pages a form is placed on, through components", () => {
       layouts: 2,
       complete: true,
     });
+  });
+
+  it("calls a set published only where its whole path to the form is", async () => {
+    const formRef = formRefOf("acme", "f1");
+    // The strip holds the form only in its unpublished draft.
+    const placed = reads(
+      [row("1", "components", "strip", formRef, "draft")],
+      {},
+      new Set(["main"]),
+      true,
+      [{ id: "main", published: new Set(["strip"]), named: new Set(["strip"]) }]
+    );
+    const answer = await placementsOf(placed, "acme", "f1", {
+      as: "user",
+      user: { id: "u1" } as never,
+    });
+    expect(answer.layouts.map(set => [set.id, set.published])).toEqual([
+      ["main", false],
+    ]);
   });
 });

@@ -48,10 +48,14 @@ const MOST_COMPONENT_LEVELS = 5;
 export interface PlacementReads {
   /** The form index's rows, read as stored. */
   rows: () => UsageRowReader;
+  /** The form index's rows of published content only. */
+  publishedRows: () => UsageRowReader;
   /** What is known about the form index as a whole. */
   health: () => Promise<UsageIndexHealth>;
   /** Who places a component, from the component index. */
   hosts: () => HostFinder;
+  /** Who places a component in their published content only. */
+  publishedHosts: () => HostFinder;
   /** The components collection, as this site installed it. */
   componentsSlug: () => string;
   /** Every header & footer set, by the components it names, read as the system. */
@@ -204,16 +208,43 @@ async function throughComponents(
   };
 }
 
-/** The sets naming any of `components`, each once. */
+/**
+ * The sets naming any of `components`, each once. A set is published only
+ * where its published version names a component whose published content
+ * holds the form (`live`), so a form only in a draft somewhere on the way is
+ * not said to be on the site.
+ */
 function setsNaming(
   sets: readonly LayoutSet[],
-  components: ReadonlySet<string>
+  components: ReadonlySet<string>,
+  live: ReadonlySet<string>
 ): SetPlaced[] {
-  const names = (named: ReadonlySet<string>) =>
-    [...named].some(id => components.has(id));
+  const names = (named: ReadonlySet<string>, among: ReadonlySet<string>) =>
+    [...named].some(id => among.has(id));
   return sets
-    .filter(set => names(set.named))
-    .map(set => ({ id: set.id, published: names(set.published) }));
+    .filter(set => names(set.named, components))
+    .map(set => ({ id: set.id, published: names(set.published, live) }));
+}
+
+/** The components whose published content holds form `key`, followed through. */
+async function liveComponents(
+  reads: PlacementReads,
+  key: string,
+  health: UsageIndexHealth
+): Promise<ReadonlySet<string>> {
+  const listings = await listDocumentsUsingEach({
+    index: formUsageIndex,
+    rows: reads.publishedRows(),
+    referenceIds: [key],
+    health,
+  });
+  const listing = listings.get(key) ?? { collections: [], complete: true };
+  const followed = await throughComponents(
+    reads.publishedHosts(),
+    reads.componentsSlug(),
+    placedIn(listing).placed
+  );
+  return followed.components;
 }
 
 /** The documents and sets placing each of `refs`, components followed through. */
@@ -250,7 +281,14 @@ async function placedEach(
         : await (sets ??= reads.layoutSets());
     answers.set(ref, {
       placed: followed.placed,
-      sets: setsNaming(read.sets, followed.components),
+      sets:
+        read.sets.length === 0
+          ? []
+          : setsNaming(
+              read.sets,
+              followed.components,
+              await liveComponents(reads, formRefOf(provider, ref), health)
+            ),
       complete: direct.complete && followed.complete && read.complete,
     });
   }

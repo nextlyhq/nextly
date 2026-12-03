@@ -27,6 +27,7 @@ import {
   type LayoutRecord,
 } from "../layout-component-usage";
 import type { BackfillHost } from "../usage-backfill-wiring";
+import type { UsageRowReader } from "../usage-count";
 import { usageHealthService } from "../usage-health-service";
 import { usageTableOf, usageTableRows } from "../usage-index-tables";
 
@@ -159,20 +160,36 @@ async function readLayoutSets(collection: string): Promise<LayoutSets> {
   }
 }
 
+/** `rows`, narrowed to the rows of published content. */
+function publishedOnly(rows: UsageRowReader): UsageRowReader {
+  return args =>
+    rows({
+      ...args,
+      where: { ...args.where, variant: { equals: "published" } },
+    });
+}
+
 /** The placements reads over the site `ctx` was started for. */
 export function placementReadsOf(
   ctx: Pick<PluginContext, "db" | "services" | "self">,
   requireInstalled: () => BackfillHost
 ): PlacementReads {
   const layoutsSlug = () => ctx.self.collections[LAYOUTS_SLUG] ?? LAYOUTS_SLUG;
+  const formRows = () => usageTableRows(ctx.db, usageTableOf(formUsageIndex));
+  const componentRows = () =>
+    usageTableRows(ctx.db, usageTableOf(componentUsageIndex));
+  const componentHealth = () =>
+    usageHealthService(requireInstalled).read(componentUsageIndex);
   return {
-    rows: () => usageTableRows(ctx.db, usageTableOf(formUsageIndex)),
+    rows: formRows,
+    publishedRows: () => publishedOnly(formRows()),
     health: () => usageHealthService(requireInstalled).read(formUsageIndex),
     hosts: () =>
+      indexHostFinder({ rows: componentRows, health: componentHealth }),
+    publishedHosts: () =>
       indexHostFinder({
-        rows: () => usageTableRows(ctx.db, usageTableOf(componentUsageIndex)),
-        health: () =>
-          usageHealthService(requireInstalled).read(componentUsageIndex),
+        rows: () => publishedOnly(componentRows()),
+        health: componentHealth,
       }),
     componentsSlug: () =>
       ctx.self.collections[COMPONENTS_SLUG] ?? COMPONENTS_SLUG,
