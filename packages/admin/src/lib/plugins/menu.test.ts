@@ -107,7 +107,7 @@ describe("resolveVisibleMenuItems", () => {
   });
 });
 
-describe("resolveVisibleMenuItems — section attribution", () => {
+describe("resolveVisibleMenuItems — where an item is listed", () => {
   const always = () => true;
 
   const plugins = [
@@ -117,47 +117,105 @@ describe("resolveVisibleMenuItems — section attribution", () => {
       placement: "settings",
       menu: [
         { label: "Reports", to: "/r" },
-        { label: "Elsewhere", to: "/e", section: "media" as const },
+        { label: "People report", to: "/pr", section: "users" },
+        { label: "Own panel", to: "/o", section: "standalone" },
+        { label: "Hidden away", to: "/h", section: "none" },
       ],
     },
     {
       name: "@acme/plain",
       collections: [],
+      placement: "none",
       menu: [{ label: "Plain", to: "/p" }],
+    },
+    {
+      // From an older server: places since retired.
+      name: "@acme/legacy",
+      collections: [],
+      menu: [
+        { label: "Old plugins item", to: "/lp", section: "plugins" },
+        { label: "Old media item", to: "/lm", section: "media" },
+        { label: "Old dashboard item", to: "/ld", section: "dashboard" },
+        { label: "Unplaced", to: "/lu" },
+      ],
     },
   ] as unknown as PluginMetadata[];
 
-  it("lists an item under the section its plugin was placed in", () => {
-    // The defect this covers: the field was declarable and nothing read it,
-    // so every item appeared under Plugins whatever it said.
+  const labelsIn = (panel: Parameters<typeof resolveVisibleMenuItems>[2]) =>
+    resolveVisibleMenuItems(plugins, always, panel).map(i => i.label);
+
+  it("lists an item under the place its plugin was placed in", () => {
+    expect(labelsIn("settings")).toEqual(["Reports"]);
+  });
+
+  it("lists an item placed in Users in the Users group, and not in Settings' list", () => {
+    expect(labelsIn("users")).toEqual(["People report"]);
+    expect(labelsIn("settings")).not.toContain("People report");
+  });
+
+  it("lists an item placed standalone in its own plugin's panel alone", () => {
+    expect(labelsIn("standalone-acme-reports")).toEqual(["Own panel"]);
+    expect(labelsIn("standalone-acme-plain")).toEqual([]);
+  });
+
+  it("lists an item placed nowhere in no panel", () => {
+    for (const panel of [
+      "collections",
+      "singles",
+      "settings",
+      "users",
+      "standalone-acme-reports",
+      "standalone-acme-plain",
+    ] as const) {
+      const labels = labelsIn(panel);
+      expect(labels, panel).not.toContain("Hidden away");
+      expect(labels, panel).not.toContain("Plain");
+    }
+  });
+
+  it("lists an item naming a retired place, or none from an older server, in no panel", () => {
+    const everyPanel = [
+      "collections",
+      "singles",
+      "settings",
+      "users",
+      "standalone-acme-legacy",
+    ] as const;
+    const legacy = [
+      "Old plugins item",
+      "Old media item",
+      "Old dashboard item",
+      "Unplaced",
+    ];
+    for (const panel of everyPanel) {
+      for (const label of legacy) {
+        expect(labelsIn(panel), `${label} in ${panel}`).not.toContain(label);
+      }
+    }
+  });
+
+  it("returns every item the reader may open when no panel is named", () => {
+    // Asserts the population the panels are drawn from, so a filter that
+    // dropped everything could not pass the cases above vacuously; and the
+    // items placed nowhere are in it, for the places that list every item.
+    expect(resolveVisibleMenuItems(plugins, always)).toHaveLength(9);
+  });
+
+  it("never lets a place grant what the item's permission withholds", () => {
+    const gated = [
+      {
+        name: "@acme/gated",
+        collections: [],
+        placement: "users",
+        menu: [{ label: "Gated", to: "/g", requiredPermission: "read-g" }],
+      },
+    ] as unknown as PluginMetadata[];
+    expect(resolveVisibleMenuItems(gated, () => false, "users")).toEqual([]);
     expect(
-      resolveVisibleMenuItems(plugins, always, "settings").map(i => i.label)
-    ).toEqual(["Reports"]);
-  });
-
-  it("lets an item OVERRIDE its plugin's placement", () => {
-    expect(
-      resolveVisibleMenuItems(plugins, always, "media").map(i => i.label)
-    ).toEqual(["Elsewhere"]);
-  });
-
-  it("keeps an item whose plugin declared nothing under Plugins", () => {
-    expect(
-      resolveVisibleMenuItems(plugins, always, "plugins").map(i => i.label)
-    ).toEqual(["Plain"]);
-  });
-
-  it("does not list a placed item under Plugins as well", () => {
-    // Appearing in both places is the failure a partition must not have.
-    const underPlugins = resolveVisibleMenuItems(plugins, always, "plugins");
-    expect(underPlugins.map(i => i.label)).not.toContain("Reports");
-    expect(underPlugins.map(i => i.label)).not.toContain("Elsewhere");
-  });
-
-  it("returns every item when no section is named", () => {
-    // Asserts the population the partition is drawn from, so a filter that
-    // dropped everything could not pass the per-section cases vacuously.
-    expect(resolveVisibleMenuItems(plugins, always)).toHaveLength(3);
+      resolveVisibleMenuItems(gated, p => p === "read-g", "users").map(
+        i => i.label
+      )
+    ).toEqual(["Gated"]);
   });
 });
 
@@ -194,38 +252,6 @@ describe("menuItemsMatching", () => {
 
   it("keeps nothing that does not match", () => {
     expect(menuItemsMatching(items, "layouts")).toEqual([]);
-  });
-});
-
-describe("resolveVisibleMenuItems with the panels drawn", () => {
-  const plugins = [
-    {
-      name: "@a/p",
-      collections: [],
-      menu: [
-        { label: "Report", to: "/report", section: "dashboard" },
-        { label: "Library", to: "/library" },
-      ],
-    },
-  ] satisfies PluginMetadata[];
-  const allow = () => true;
-
-  it("lists an item whose section draws no panel under Plugins", () => {
-    const none = (section: string) => section !== "dashboard";
-    expect(
-      resolveVisibleMenuItems(plugins, allow, "plugins", none).map(
-        item => item.label
-      )
-    ).toEqual(["Report", "Library"]);
-  });
-
-  it("keeps it in its own section where that section draws a panel", () => {
-    const all = () => true;
-    expect(
-      resolveVisibleMenuItems(plugins, allow, "plugins", all).map(
-        item => item.label
-      )
-    ).toEqual(["Library"]);
   });
 });
 

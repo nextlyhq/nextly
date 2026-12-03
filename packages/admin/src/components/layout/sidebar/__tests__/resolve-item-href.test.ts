@@ -87,10 +87,10 @@ describe("resolveItemHref", () => {
   });
 
   it("keeps the plugins icon a sub-sidebar opener without the settings permissions", () => {
-    // The icon is shown to users who can read a plugin-owned collection, which
-    // is a wider set than the page's own guard admits. Navigating them would
+    // The icon is shown to a role that may open only a plugin's own settings
+    // page, which the page's own guard does not admit. Navigating them would
     // bounce them to the dashboard and remove their only route to that
-    // collection, so they keep the sub-sidebar.
+    // settings page, so they keep the sub-sidebar.
     expect(
       resolveItemHref(
         makeItem({ id: "plugins", label: "Plugins", href: "#" }),

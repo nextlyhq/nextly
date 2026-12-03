@@ -53,10 +53,7 @@ import {
   sectionShown,
 } from "./lib/content-rail";
 import { hasCollectionsSection as hasCollectionsSectionHelper } from "./lib/has-collections-section";
-import {
-  hasPluginsSection,
-  hasVisiblePluginCollection,
-} from "./lib/has-plugins-section";
+import { hasPluginsSection } from "./lib/has-plugins-section";
 import {
   canAccessApiKeys,
   canAccessWebhooks,
@@ -275,11 +272,6 @@ export function DualSidebar({
 
   const pluginMetadata = branding?.plugins;
 
-  const permittedCollections = useMemo(() => {
-    const allCollections = collectionsData?.items ?? [];
-    return filterCollectionItems(allCollections, capabilities);
-  }, [collectionsData?.items, capabilities]);
-
   // Bound to this render's metadata rather than reimplemented: the rail's
   // visibility and the panel's contents must agree about where a collection
   // belongs, and two implementations of that would let the rail offer a
@@ -316,58 +308,25 @@ export function DualSidebar({
     : capabilities.canViewMedia;
   const apiKeysReachable = canAccessApiKeys(hasPermission);
   const webhooksReachable = canAccessWebhooks(hasPermission);
-  const hasSettingsSection = hasSettingsSectionHelper(capabilities, {
+  // The plugin menu items placed inside Settings or Users that this reader
+  // may open, which the Settings panel alone lists: without the entry, an
+  // item a plugin placed there for them would have no way to it.
+  const settingsPluginItems = [
+    ...resolveVisibleMenuItems(branding?.plugins, hasPermission, "settings"),
+    ...resolveVisibleMenuItems(branding?.plugins, hasPermission, "users"),
+  ];
+  const coreSettingsReachable = hasSettingsSectionHelper(capabilities, {
     isPending: hasPermissionDataPending,
     hasPermission,
   });
+  const hasSettingsSection = hasSettingsSectionHelper(capabilities, {
+    isPending: hasPermissionDataPending,
+    hasPermission,
+    hasPluginItem: settingsPluginItems.length > 0,
+  });
   const hasBuildersSection = showBuilder;
 
-  /**
-   * Whether a section other than Plugins draws a panel this reader can open:
-   * it has one at all, and its rail entry shows to them. A plugin menu item
-   * whose own section fails this is listed under Plugins instead, so every
-   * item the reader may open is reachable.
-   */
-  const sectionReachable = (section: string): boolean => {
-    if (!isSubSidebarCategory(section, isFolderTreeVisible)) return false;
-    if (section.startsWith("standalone-")) {
-      return visibleStandaloneIds.has(section);
-    }
-    switch (section) {
-      case "collections":
-        return hasCollectionsSection;
-      case "singles":
-        return hasSinglesSection;
-      case "media":
-        return hasMediaSection;
-      case "settings":
-        return hasSettingsSection;
-      case "builders":
-        return hasBuildersSection;
-      default:
-        return false;
-    }
-  };
-
   const pluginsSectionVisible = hasPluginsSection(capabilities, {
-    // Loading only. A FAILED collections query is not pending: it will never
-    // resolve into visible collections, and for a user without
-    // `canManageSettings` the panel then has no destination at all, so keeping
-    // the rail item would open an empty panel rather than defer a decision.
-    isPending: contentAnswerPending || isCollectionsLoading,
-    hasVisiblePluginCollection: hasVisiblePluginCollection(
-      permittedCollections,
-      getCollectionPlacement
-    ),
-    // A plugin's own menu item the reader may open is a destination of the
-    // panel too, a page with no collection beside it included.
-    hasVisibleMenuItem:
-      resolveVisibleMenuItems(
-        branding?.plugins,
-        hasPermission,
-        "plugins",
-        sectionReachable
-      ).length > 0,
     // A plugin settings page a role of the plugin's own may open, which only
     // this panel links to: the panel's own function, so the rail shows the
     // entry exactly when the panel draws the link.
@@ -527,11 +486,16 @@ export function DualSidebar({
   // manage-settings and returns 403. The Settings crumb of the pages inside
   // the panel asks the same function (`useSettingsLanding`), so the two
   // cannot disagree.
-  const settingsHref = resolveSettingsLanding({
-    hasPermission,
-    canAccessApiKeys: apiKeysReachable,
-    canAccessWebhooks: webhooksReachable,
-  });
+  // A reader who reaches nothing of the panel's own but may open a plugin
+  // item placed in it lands on that item, rather than on a page that refuses.
+  const settingsHref =
+    !coreSettingsReachable && settingsPluginItems[0] !== undefined
+      ? settingsPluginItems[0].to
+      : resolveSettingsLanding({
+          hasPermission,
+          canAccessApiKeys: apiKeysReachable,
+          canAccessWebhooks: webhooksReachable,
+        });
 
   const resolveItemHref = (item: MainMenuItem): string =>
     resolveItemHrefHelper(
@@ -652,7 +616,6 @@ export function DualSidebar({
           canAccessWebhooks: webhooksReachable,
           pluginCollectionsForSection,
           showBuilder,
-          hasPanel: sectionReachable,
         }}
       />
     </div>

@@ -3,6 +3,10 @@ import { describe, expect, it } from "vitest";
 import { NO_RAIL_SECTION } from "@admin/constants/nav-sections";
 import { ROUTES } from "@admin/constants/routes";
 import { pluginSurfaceSection } from "@admin/lib/navigation/section-resolvers";
+import {
+  clearPluginPages,
+  registerPluginPage,
+} from "@admin/lib/plugins/plugin-route-registry";
 import type { ApiCollection } from "@admin/types/entities";
 
 import { railItemOf } from "../lib/content-rail";
@@ -103,7 +107,7 @@ describe("resolveActiveSection", () => {
       ).toBe(expected);
     });
 
-    it("falls to Plugins when its plugin declares no placement", () => {
+    it("lights no rail entry when its plugin declares no placement", () => {
       expect(
         resolveActiveSection(
           context({
@@ -111,8 +115,23 @@ describe("resolveActiveSection", () => {
             collections: [collection("audit-log", true)],
           })
         )
-      ).toBe("plugins");
+      ).toBe(NO_RAIL_SECTION);
     });
+
+    it.each(["none", "plugins"])(
+      "lights no rail entry when its plugin is placed %s",
+      placement => {
+        expect(
+          resolveActiveSection(
+            context({
+              pathname: "/admin/collections/audit-log",
+              collections: [collection("audit-log", true)],
+              getCollectionPlacement: placementFrom({ "audit-log": placement }),
+            })
+          )
+        ).toBe(NO_RAIL_SECTION);
+      }
+    );
 
     it("leaves a NON-plugin collection to the Collections arm", () => {
       expect(
@@ -214,17 +233,37 @@ describe("resolveActiveSection", () => {
       );
     });
 
-    it("a plugin can't place its page there: naming it lands the page under Plugins", () => {
-      // Only a route the admin declares stands apart from every rail entry;
-      // a plugin page always lands in one, and an unknown name means Plugins.
-      expect(pluginSurfaceSection(NO_RAIL_SECTION, undefined, "acme")).toBe(
-        "plugins"
+    it("a plugin page placed nowhere stands apart too, as the account page does", () => {
+      expect(pluginSurfaceSection("none", undefined, "acme")).toBe(
+        NO_RAIL_SECTION
       );
-      expect(pluginSurfaceSection(undefined, NO_RAIL_SECTION, "acme")).toBe(
-        "plugins"
+      expect(pluginSurfaceSection(undefined, "none", "acme")).toBe(
+        NO_RAIL_SECTION
       );
-      // The positive control: a section the vocabulary has is kept.
-      expect(pluginSurfaceSection("media", undefined, "acme")).toBe("media");
+      // The positive control: a place the vocabulary has is kept.
+      expect(pluginSurfaceSection("collections", undefined, "acme")).toBe(
+        "collections"
+      );
+    });
+
+    it("a registered plugin page placed nowhere lights no rail entry", () => {
+      registerPluginPage({
+        slug: "acme",
+        path: "hidden",
+        component: "@acme/x/admin#Hidden",
+        section: pluginSurfaceSection("none", "standalone", "acme"),
+      });
+      try {
+        const section = resolveActiveSection(
+          context({ pathname: "/admin/plugins/acme/hidden" })
+        );
+        expect(section).toBe(NO_RAIL_SECTION);
+        expect(MAIN_MENU_ITEMS.map(item => item.id)).not.toContain(
+          railItemOf(section!)
+        );
+      } finally {
+        clearPluginPages();
+      }
     });
   });
 

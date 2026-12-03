@@ -83,8 +83,8 @@ describe("usePluginPageRegistration", () => {
         requiredPermission: undefined,
         // Resolved at registration, where the plugin's slug is known. This
         // fixture declares no section and its plugin no placement, so the
-        // page lands under Plugins.
-        section: "plugins",
+        // page lights no rail entry.
+        section: "none",
       },
     ]);
     expect(locationChangeCount(spy)).toBe(1);

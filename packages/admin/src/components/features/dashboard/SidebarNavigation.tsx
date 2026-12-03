@@ -443,7 +443,6 @@ export function SidebarNavigation({
           <SidebarGroupContent>
             <SidebarMenu>
               <DynamicPluginNav isActive={isActive} search={search} />
-              <PluginMenuItems isActive={isActive} section="plugins" />
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
