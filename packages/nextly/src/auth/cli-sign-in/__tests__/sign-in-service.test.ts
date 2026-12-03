@@ -43,7 +43,7 @@ const challenge = createHash("sha256").update(verifier).digest("base64url");
 const redirectUri = "http://127.0.0.1:49152/callback";
 const state = "state-of-the-command-line-0123";
 const details = {
-  machine: "faisal-laptop",
+  machine: "work-laptop",
   system: "macOS 15",
   place: "Lahore, PK",
 };
@@ -358,6 +358,16 @@ describe("what the page shows of the device", () => {
       "laptop\nApprove now",
     ],
     ["a name longer than any machine's", "m".repeat(101)],
+    [
+      "a right-to-left override, which shows its letters in another order",
+      "laptop‮evorppa",
+    ],
+    ["an isolate, which reorders what follows it", "⁧laptop"],
+    ["a zero-width space, which hides inside a word", "lap​top"],
+    [
+      "a line separator, which breaks the line as \\n does",
+      "laptop Approve now",
+    ],
   ])("drops %s", async (_case, machine) => {
     const started = await service.startBrowser({
       codeChallenge: challenge,

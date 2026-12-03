@@ -47,7 +47,7 @@ import CliSignInCodePage from "../cli-sign-in-code";
 
 const asking: CliSignInDetails = {
   flow: "browser",
-  machine: "faisal-laptop",
+  machine: "work-laptop",
   system: "Darwin 25.6.0",
   place: "Lahore, PK",
   userCode: null,
@@ -80,7 +80,7 @@ describe("the browser sign-in page", () => {
     expect(
       await screen.findByText(/a command line on another device is asking/i)
     ).toBeTruthy();
-    expect(screen.getByText("faisal-laptop")).toBeTruthy();
+    expect(screen.getByText("work-laptop")).toBeTruthy();
     expect(screen.getByText("Darwin 25.6.0")).toBeTruthy();
     expect(screen.getByText("Lahore, PK")).toBeTruthy();
     expect(screen.getByText("Asked")).toBeTruthy();
@@ -153,7 +153,7 @@ describe("the phone sign-in page", () => {
     expect(
       screen.getByText(/a command line on another device is asking/i)
     ).toBeTruthy();
-    expect(screen.getByText("faisal-laptop")).toBeTruthy();
+    expect(screen.getByText("work-laptop")).toBeTruthy();
     expect(calls).toEqual(["find BCDF-GHJK"]);
   });
 
