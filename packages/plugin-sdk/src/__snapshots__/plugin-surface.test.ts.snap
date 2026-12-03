@@ -952,6 +952,7 @@ exports[`plugin-sdk public export surface > \`.\` (index) surface is unchanged 1
   "PrincipalRecord (type)",
   "PrincipalRef (type)",
   "PrincipalReportOptions (type)",
+  "PrivateFileStorageInfo (type)",
   "ProviderAvailability (type)",
   "ProxyAnswer (type)",
   "PublicAddress (type)",

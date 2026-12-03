@@ -8,16 +8,22 @@
  * after {@link UNCLAIMED_KEEP_MS}). Once released, its file is deleted after
  * the release commits, never inside it: a file cannot be put back by a
  * rollback. Before deleting, each is checked again: no other record of an
- * upload holds the same file, and nothing else on the site uses it
- * (`ctx.services.media.isInUse`: a document's field, an avatar, a logo). A
- * file in use is kept, with its record, and asked about again on the next
- * nightly pass, so it goes once nothing uses it.
+ * upload holds the same file.
  *
- * The file goes through `ctx.services.media.delete`, which records the
- * item's stored files as left to remove in the delete's own transaction and
- * has core's jobs queue remove them until they are gone. So once it returns
- * the bytes are core's to finish, even when storage refused them this time,
- * and the record here can go.
+ * A private file (`form-files`) is deleted through `ctx.files.delete`: its
+ * entry, and its stored bytes with it. Nothing else on the site can name
+ * one, so nothing else is asked.
+ *
+ * An upload from before visitors' files were private names a media item.
+ * Before it is deleted, nothing else on the site may use it
+ * (`ctx.services.media.isInUse`: a document's field, an avatar, a logo): a
+ * file in use is kept, with its record, and asked about again on the next
+ * nightly pass, so it goes once nothing uses it. It goes through
+ * `ctx.services.media.delete`, which records the item's stored files as left
+ * to remove in the delete's own transaction and has core's jobs queue remove
+ * them until they are gone. So once it returns the bytes are core's to
+ * finish, even when storage refused them this time, and the record here can
+ * go.
  *
  * Every step can run twice: a file or record already gone is what the step
  * wanted. A deletion that could not finish (a database error, a crash between
@@ -26,7 +32,11 @@
  *
  * @module handlers/upload-cleanup
  */
-import { NextlyError, type PluginContext } from "@nextlyhq/plugin-sdk";
+import {
+  NextlyError,
+  type PluginContext,
+  type PluginFilesApi,
+} from "@nextlyhq/plugin-sdk";
 
 /** How long an upload no submission claimed is kept: a day. */
 const UNCLAIMED_KEEP_MS: number = 24 * 60 * 60 * 1000;
@@ -42,12 +52,16 @@ export interface UploadCleanupDeps {
     PluginContext["services"]["media"],
     "findById" | "isInUse" | "delete"
   >;
+  /** The plugin's private files, and the collection visitors' files are in. */
+  files: Pick<PluginFilesApi, "delete"> | undefined;
+  filesSlug: string;
   uploadsSlug: string;
 }
 
-/** An upload as recorded. */
+/** An upload as recorded: its private file, or a media item from before. */
 interface UploadRow {
   id: unknown;
+  file?: unknown;
   media?: unknown;
   submission?: unknown;
   releasedAt?: unknown;
@@ -71,9 +85,13 @@ async function heldElsewhere(
   deps: UploadCleanupDeps,
   upload: UploadRow
 ): Promise<boolean> {
+  const named =
+    typeof upload.file === "string" && upload.file !== ""
+      ? { file: { equals: upload.file } }
+      : { media: { equals: String(upload.media) } };
   const others = await deps.own.count(deps.uploadsSlug, {
     where: {
-      media: { equals: String(upload.media) },
+      ...named,
       id: { not_equals: String(upload.id) },
       releasedAt: { exists: false },
     },
@@ -106,18 +124,41 @@ async function freeUpload(
   deps: UploadCleanupDeps,
   upload: UploadRow
 ): Promise<boolean> {
-  const mediaId = String(upload.media);
-  const fileIsOurs =
-    !(await heldElsewhere(deps, upload)) && (await mediaPresent(deps, mediaId));
-  if (fileIsOurs) {
-    if (await deps.media.isInUse(mediaId)) return false;
-    await goneIsDone(() => deps.media.delete(mediaId, { as: "system" }));
+  const fileId = upload.file;
+  if (typeof fileId === "string" && fileId !== "") {
+    if (!(await heldElsewhere(deps, upload))) {
+      const { files } = deps;
+      // An install without private files keeps the record, for a pass that
+      // can delete the file, rather than drop the only trace of it.
+      if (!files) return false;
+      await goneIsDone(() => files.delete(deps.filesSlug, fileId));
+    }
+  } else if (!(await freeMedia(deps, upload))) {
+    return false;
   }
   await goneIsDone(() =>
     deps.collections.deleteEntry(deps.uploadsSlug, String(upload.id), {
       as: "system",
     })
   );
+  return true;
+}
+
+/**
+ * Delete an upload's media item from before visitors' files were private,
+ * unless another record holds it or something else uses it. Answers false
+ * when it is in use, so its record is kept for the next pass.
+ */
+async function freeMedia(
+  deps: UploadCleanupDeps,
+  upload: UploadRow
+): Promise<boolean> {
+  const mediaId = String(upload.media);
+  const fileIsOurs =
+    !(await heldElsewhere(deps, upload)) && (await mediaPresent(deps, mediaId));
+  if (!fileIsOurs) return true;
+  if (await deps.media.isInUse(mediaId)) return false;
+  await goneIsDone(() => deps.media.delete(mediaId, { as: "system" }));
   return true;
 }
 

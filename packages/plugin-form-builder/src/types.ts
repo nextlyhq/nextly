@@ -72,9 +72,12 @@ export interface FormEmailNotification {
   /** Source notification id; undefined for filter-injected emails. */
   notificationId?: string;
   /**
-   * The files that go with this email, by media id: the notification's own
-   * choice of file fields. Absent on a filter-injected email, which takes the
-   * files of the fields marked to attach to notification emails.
+   * The files that go with this email: the notification's own choice of file
+   * fields. Absent on a filter-injected email, which takes the files of the
+   * fields marked to attach to notification emails. Each is named by the id
+   * a file answer holds, under `mediaId` whatever it is: a visitor's private
+   * file is attached as one when the email is queued, and any other id as a
+   * media item, so a filter may add one of the site's own.
    */
   attachments?: Array<{ mediaId: string }>;
 }
@@ -544,14 +547,22 @@ export interface FormBuilderPluginOptions {
     maxFileSize?: number;
 
     /**
-     * Allowed file types (MIME types).
+     * Allowed file types (MIME types), for a file field that names none of
+     * its own. A visitor's file is also checked, by its bytes, against the
+     * types the private `form-files` collection takes: common images,
+     * documents, text, audio, video and zip, and each type listed here
+     * exactly (not a pattern such as `image/*`), except SVG, HTML, XML and
+     * script types, which are never taken.
      * @default ['image/*', 'application/pdf', 'text/*']
      */
     allowedMimeTypes?: string[];
 
     /**
-     * Collection to store uploaded files.
-     * @default 'media'
+     * Not read. Visitors' files are private files of the plugin's own
+     * `form-files` collection, never the media library; choose where they
+     * are kept by giving that collection a storage plugin.
+     *
+     * @deprecated Has no effect; remove it.
      */
     uploadCollection?: string;
   };
@@ -1372,6 +1383,7 @@ export interface ResolvedFormBuilderConfig {
   uploads: {
     maxFileSize: number;
     allowedMimeTypes: string[];
+    /** @deprecated Not read; visitors' files are kept in `form-files`. */
     uploadCollection: string;
   };
 

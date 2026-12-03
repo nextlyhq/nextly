@@ -28,40 +28,17 @@ import {
   BLOCK_SERVICE,
   PAGE_BUILDER_PLUGIN,
 } from "./blocks/registration-service";
+import { fakeInitContext } from "./__tests__/plugin-init-context";
 import { readStoredOfVia } from "./__tests__/stored-reads-of";
 import { COMPONENTS_SLUG } from "./collections/components";
 import { pageBuilder } from "./plugin";
 
-/** The parts of a plugin context `init` reaches for, and nothing more. */
+/** The shared fake context, with the host's renames. */
 function initContext(renameMap: Record<string, string> = {}) {
+  const base = fakeInitContext();
   return {
-    self: {
-      collections: { ...renameMap },
-      singles: {},
-      name: "@nextlyhq/plugin-page-builder",
-    },
-    hooks: {
-      on: vi.fn(),
-      off: vi.fn(),
-      onBeforeOperation: vi.fn(),
-      offBeforeOperation: vi.fn(),
-      onInTransaction: vi.fn(),
-      offInTransaction: vi.fn(),
-      onCollectionDelete: vi.fn(),
-    },
-    services: {
-      collections: { getCollection: vi.fn(async () => ({})) },
-      plugins: {},
-    },
-    config: {},
-    logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
-    // The plugin's own tables, holding no run: no component is being deleted,
-    // so the fence refuses nothing. Without a table the fence cannot be read,
-    // and every write placing a component is refused. A write that names the
-    // components it places reads them by the run table's index, so the read
-    // is filtered too.
-    dialect: "sqlite",
-    db: { select: () => emptyRead, table: () => ({}) },
+    ...base,
+    self: { ...base.self, collections: { ...renameMap } },
   };
 }
 
@@ -100,12 +77,6 @@ function declaring(
     },
   };
 }
-
-/** A read of the plugin's table, however it is narrowed: no rows. */
-const emptyRead = {
-  all: async () => [],
-  where: () => emptyRead,
-};
 
 /** A component document placing the ids given. */
 const places = (...ids: string[]) => ({

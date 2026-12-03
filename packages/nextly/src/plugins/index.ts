@@ -34,6 +34,7 @@ export {
   type StoreFileInput,
   type StoredFileInfo,
   type StoredFileContent,
+  type PrivateFileStorageInfo,
   type PluginSecurityApi,
   type PluginCapabilities,
   type PluginConfig,

@@ -76,11 +76,15 @@ const SERVER = process.env.E2E_SERVER === "production" ? "production" : "dev";
  *   Builder's, which a production build turns off.
  * - `builder-field-gates`, `builder-runtime-collection`, `builder-nested-field`,
  *   `builder-repeater-row`, `release-add-documents`, `template-addresses`,
- *   `builder-design-card-address`, `builder-entry-content-rich-text`: each
- *   makes its collection through the Schema Builder's own calls.
+ *   `builder-design-card-address`, `builder-entry-content-rich-text`,
+ *   `builders-panel`, `entry-form-widths`: each makes its collection through
+ *   the Schema Builder's own calls.
  * - `builder-fonts` and `builder-fonts-network`: their stand-in font
  *   catalogue is plain http on localhost, which only a development server may
  *   reach; a production server rightly refuses it.
+ * - `admin-frame-renders`: it counts renders from React's own timings
+ *   (`actualStartTime`), which a development build keeps and a production
+ *   build drops, so there every count reads zero.
  * - `admin-hydration`: React reports invalid nesting in a development build
  *   only. The spec also watches the document itself, which holds anywhere.
  * - `builder-publish-requests`: it counts the engine's whole-document survey
@@ -100,10 +104,13 @@ const DEV_SPECS = [
   "**/template-addresses.spec.ts",
   "**/builder-design-card-address.spec.ts",
   "**/builder-entry-content-rich-text.spec.ts",
+  "**/builders-panel.spec.ts",
+  "**/entry-form-widths.spec.ts",
   "**/builder-canvas-embed.spec.ts",
   "**/removed-from-code-singles-list.spec.ts",
   "**/builder-fonts.spec.ts",
   "**/builder-fonts-network.spec.ts",
+  "**/admin-frame-renders.spec.ts",
   "**/admin-hydration.spec.ts",
   "**/builder-publish-requests.spec.ts",
 ];
