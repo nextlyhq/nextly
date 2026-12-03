@@ -37,7 +37,13 @@ import { cn } from "@admin/lib/utils";
 
 import { InboxPageRow } from "./InboxPageRow";
 import { canBeDone } from "./InboxRow";
-import type { InboxView, Notice, ReceivableKind } from "./notices-api";
+import type {
+  InboxCounts,
+  InboxPageResponse,
+  InboxView,
+  Notice,
+  ReceivableKind,
+} from "./notices-api";
 import {
   tabCount,
   useInboxPage,
@@ -126,19 +132,9 @@ export function InboxPage(): JSX.Element {
   };
 
   const rows = list.data?.items ?? [];
-  // A page emptied by a mark (its last items marked Done, say) steps back to
-  // the last page that still has items, rather than saying the view is empty.
-  if (
-    list.data !== undefined &&
-    !list.isPlaceholderData &&
-    rows.length === 0 &&
-    page > 1 &&
-    list.data.meta.total > 0
-  ) {
-    setPage(Math.max(1, list.data.meta.totalPages));
-  }
+  const steppedBack = pageAfterEmptied(list, page);
+  if (steppedBack !== null) setPage(steppedBack);
   const filtered = kind !== undefined || unreadOnly;
-  const filterId = useId();
 
   return (
     <div className="flex flex-col gap-4">
@@ -155,59 +151,21 @@ export function InboxPage(): JSX.Element {
         }}
         className="flex flex-col gap-4"
       >
-        <List
-          aria-label="Inbox views"
-          className="flex flex-wrap gap-1 border-b border-border pb-2"
-        >
-          {VIEWS.map(({ view: each, label }) => (
-            <Trigger
-              key={each}
-              value={each}
-              className="inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary data-[state=active]:bg-muted data-[state=active]:text-foreground"
-            >
-              {label}
-              {each === "done" ? null : (
-                <ViewCount view={each} count={tabCount(counts.data, each)} />
-              )}
-            </Trigger>
-          ))}
-        </List>
+        <ViewTabs counts={counts.data} />
 
-        <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
-          <div className="flex items-center gap-2">
-            <Label htmlFor={`${filterId}-kind`}>Kind</Label>
-            <Select
-              value={kind ?? EVERY_KIND}
-              onValueChange={value => {
-                setKind(value === EVERY_KIND ? undefined : value);
-                restart();
-              }}
-            >
-              <SelectTrigger id={`${filterId}-kind`} className="w-56">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={EVERY_KIND}>All kinds</SelectItem>
-                {kindsForView(kinds.data ?? [], view).map(each => (
-                  <SelectItem key={each.key} value={each.key}>
-                    {each.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="flex items-center gap-2">
-            <Switch
-              id={`${filterId}-unread`}
-              checked={unreadOnly}
-              onCheckedChange={checked => {
-                setUnreadOnly(checked);
-                restart();
-              }}
-            />
-            <Label htmlFor={`${filterId}-unread`}>Unread only</Label>
-          </div>
-        </div>
+        <InboxFilters
+          kinds={kindsForView(kinds.data ?? [], view)}
+          kind={kind}
+          unreadOnly={unreadOnly}
+          onKindChange={next => {
+            setKind(next);
+            restart();
+          }}
+          onUnreadOnlyChange={next => {
+            setUnreadOnly(next);
+            restart();
+          }}
+        />
 
         <SelectionBar
           view={view}
@@ -221,63 +179,214 @@ export function InboxPage(): JSX.Element {
             value={each}
             className="focus-visible:outline-none"
           >
-            {each !== view ? null : list.data === undefined ? (
-              list.isError ? (
-                <p role="alert" className="py-3 text-sm text-destructive">
-                  Your Inbox could not be loaded.
-                </p>
-              ) : (
-                <p role="status" className="py-3 text-sm text-muted-foreground">
-                  Loading…
-                </p>
-              )
-            ) : rows.length === 0 ? (
-              <p className="py-6 text-sm text-muted-foreground">
-                {filtered ? "Nothing matches these filters." : empty}
-              </p>
-            ) : (
-              <ul
-                aria-label={label}
-                className="rounded-lg border border-border"
-              >
-                {rows.map(notice => (
-                  <li key={notice.id}>
-                    <InboxPageRow
-                      notice={notice}
-                      view={view}
-                      selected={selected.has(notice.id)}
-                      onSelect={on => toggle(notice, on)}
-                    />
-                  </li>
-                ))}
-              </ul>
+            {each !== view ? null : (
+              <ViewBody
+                view={view}
+                label={label}
+                empty={filtered ? FILTERED_EMPTY : empty}
+                rows={list.data === undefined ? undefined : rows}
+                failed={list.isError}
+                selected={selected}
+                onSelect={toggle}
+              />
             )}
           </Content>
         ))}
       </Root>
 
-      {list.data !== undefined && list.data.meta.total > 0 ? (
-        <Pagination
-          currentPage={page - 1}
-          totalPages={Math.max(1, list.data.meta.totalPages)}
-          pageSize={pageSize}
-          pageSizeOptions={PAGINATION.TABLE_PAGE_SIZE_OPTIONS}
-          showPageSizeSelector
-          totalItems={list.data.meta.total}
-          pageItemCount={rows.length}
-          itemLabel="items"
-          ariaLabel="Inbox pages"
-          isLoading={list.isFetching}
-          onPageChange={next => setPage(next + 1)}
-          onPageSizeChange={size => {
-            setPageSize(size);
-            // A new page size starts again from the first page; what was
-            // chosen stays chosen, as on any other page change.
-            setPage(1);
-          }}
-        />
-      ) : null}
+      <InboxPagination
+        answer={list.data}
+        loading={list.isFetching}
+        page={page}
+        pageSize={pageSize}
+        onPageChange={setPage}
+        onPageSizeChange={size => {
+          setPageSize(size);
+          // A new page size starts again from the first page; what was
+          // chosen stays chosen, as on any other page change.
+          setPage(1);
+        }}
+      />
     </div>
+  );
+}
+
+/** The views' tabs, For you and Alerts with their counts, then Done. */
+function ViewTabs({
+  counts,
+}: {
+  counts: InboxCounts | undefined;
+}): JSX.Element {
+  return (
+    <List
+      aria-label="Inbox views"
+      className="flex flex-wrap gap-1 border-b border-border pb-2"
+    >
+      {VIEWS.map(({ view, label }) => (
+        <Trigger
+          key={view}
+          value={view}
+          className="inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary data-[state=active]:bg-muted data-[state=active]:text-foreground"
+        >
+          {label}
+          {view === "done" ? null : (
+            <ViewCount view={view} count={tabCount(counts, view)} />
+          )}
+        </Trigger>
+      ))}
+    </List>
+  );
+}
+
+/** The pages of a view, shown once it has items; `page` counts from 1. */
+function InboxPagination({
+  answer,
+  loading,
+  page,
+  pageSize,
+  onPageChange,
+  onPageSizeChange,
+}: {
+  answer: InboxPageResponse | undefined;
+  loading: boolean;
+  page: number;
+  pageSize: number;
+  onPageChange: (page: number) => void;
+  onPageSizeChange: (size: number) => void;
+}): JSX.Element | null {
+  if (answer === undefined || answer.meta.total === 0) return null;
+  return (
+    <Pagination
+      currentPage={page - 1}
+      totalPages={Math.max(1, answer.meta.totalPages)}
+      pageSize={pageSize}
+      pageSizeOptions={PAGINATION.TABLE_PAGE_SIZE_OPTIONS}
+      showPageSizeSelector
+      totalItems={answer.meta.total}
+      pageItemCount={answer.items.length}
+      itemLabel="items"
+      ariaLabel="Inbox pages"
+      isLoading={loading}
+      onPageChange={next => onPageChange(next + 1)}
+      onPageSizeChange={onPageSizeChange}
+    />
+  );
+}
+
+/** What a view says when its filters leave nothing in it. */
+const FILTERED_EMPTY = "Nothing matches these filters.";
+
+/**
+ * The page a list should show instead of `page`, or `null` to stay: a page
+ * emptied by a mark (its last items marked Done, say) steps back to the last
+ * page that still has items, rather than saying the view is empty.
+ */
+function pageAfterEmptied(
+  list: { data?: InboxPageResponse; isPlaceholderData: boolean },
+  page: number
+): number | null {
+  const data = list.data;
+  if (data === undefined || list.isPlaceholderData || page <= 1) return null;
+  if (data.items.length > 0 || data.meta.total === 0) return null;
+  return Math.max(1, data.meta.totalPages);
+}
+
+/** The kind filter and "Unread only", each starting the view again. */
+function InboxFilters({
+  kinds,
+  kind,
+  unreadOnly,
+  onKindChange,
+  onUnreadOnlyChange,
+}: {
+  kinds: readonly ReceivableKind[];
+  kind: string | undefined;
+  unreadOnly: boolean;
+  onKindChange: (kind: string | undefined) => void;
+  onUnreadOnlyChange: (on: boolean) => void;
+}): JSX.Element {
+  const id = useId();
+  return (
+    <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
+      <div className="flex items-center gap-2">
+        <Label htmlFor={`${id}-kind`}>Kind</Label>
+        <Select
+          value={kind ?? EVERY_KIND}
+          onValueChange={value =>
+            onKindChange(value === EVERY_KIND ? undefined : value)
+          }
+        >
+          <SelectTrigger id={`${id}-kind`} className="w-56">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={EVERY_KIND}>All kinds</SelectItem>
+            {kinds.map(each => (
+              <SelectItem key={each.key} value={each.key}>
+                {each.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+      <div className="flex items-center gap-2">
+        <Switch
+          id={`${id}-unread`}
+          checked={unreadOnly}
+          onCheckedChange={onUnreadOnlyChange}
+        />
+        <Label htmlFor={`${id}-unread`}>Unread only</Label>
+      </div>
+    </div>
+  );
+}
+
+/** A view's rows, or why there are none to show. */
+function ViewBody({
+  view,
+  label,
+  empty,
+  rows,
+  failed,
+  selected,
+  onSelect,
+}: {
+  view: InboxView;
+  label: string;
+  empty: string;
+  /** `undefined` until the first answer is in. */
+  rows: Notice[] | undefined;
+  failed: boolean;
+  selected: ReadonlyMap<string, Notice>;
+  onSelect: (notice: Notice, on: boolean) => void;
+}): JSX.Element {
+  if (rows === undefined) {
+    return failed ? (
+      <p role="alert" className="py-3 text-sm text-destructive">
+        Your Inbox could not be loaded.
+      </p>
+    ) : (
+      <p role="status" className="py-3 text-sm text-muted-foreground">
+        Loading…
+      </p>
+    );
+  }
+  if (rows.length === 0) {
+    return <p className="py-6 text-sm text-muted-foreground">{empty}</p>;
+  }
+  return (
+    <ul aria-label={label} className="rounded-lg border border-border">
+      {rows.map(notice => (
+        <li key={notice.id}>
+          <InboxPageRow
+            notice={notice}
+            view={view}
+            selected={selected.has(notice.id)}
+            onSelect={on => onSelect(notice, on)}
+          />
+        </li>
+      ))}
+    </ul>
   );
 }
 

@@ -47,101 +47,103 @@ vi.mock("@admin/lib/api/protectedApi", () => {
           (view === null ||
             (view === "alerts") === (item.intent === "operational"))
     );
-  const mark = (
-    body: Record<string, unknown>,
-    change: (item: Item) => boolean
-  ): number =>
-    server.items.filter(item => named(body, item.id) && change(item)).length;
+  /** The Inbox's counts, as the count route gives them. */
+  const counts = () => {
+    const live = server.items.filter(item => item.doneAt === null);
+    const open = live.filter(
+      item => item.intent === "operational" && item.resolvedAt === null
+    );
+    const forYou = live.filter(
+      item => item.intent === "activity" && item.readAt === null
+    ).length;
+    return {
+      total: forYou + open.filter(item => item.readAt === null).length,
+      forYou,
+      alerts: open.length,
+      critical: open.filter(item => item.critical).length,
+    };
+  };
+  /** The items a list asks for: one group's, or a view's narrowed. */
+  const asked = (search: URLSearchParams): Item[] => {
+    const group = search.get("group");
+    if (group !== null) {
+      return (groupMembers[group] ?? []).map(
+        id => server.items.find(item => item.id === id)!
+      );
+    }
+    const kind = search.get("kind");
+    const unread = search.get("unread") === "true";
+    return inView(search.get("tab")).filter(
+      item =>
+        (kind === null || item.kind === kind) &&
+        (!unread || item.readAt === null)
+    );
+  };
+  /** One page of what a list asks for, in the list envelope. */
+  const listed = (url: URL) => {
+    const items = asked(url.searchParams);
+    const limit = Number(url.searchParams.get("limit") ?? 20);
+    const page = Number(url.searchParams.get("page") ?? 1);
+    return {
+      items: items
+        .slice((page - 1) * limit, page * limit)
+        .map(item => ({ ...item })),
+      meta: {
+        total: items.length,
+        page,
+        limit,
+        totalPages: Math.ceil(items.length / limit),
+        hasNext: page * limit < items.length,
+      },
+    };
+  };
+  const reads: Record<string, (url: URL) => unknown> = {
+    "/notices/kinds": () => ({
+      items: server.kinds.map(kind => ({ ...kind })),
+    }),
+    "/notices/count": counts,
+    "/notices": listed,
+  };
+  /** Each mark: what it changes on one named item, saying whether it did. */
+  const marks: Record<string, (item: Item, now: string) => boolean> = {
+    "/notices/read": (item, now) => {
+      if (item.readAt !== null) return false;
+      item.readAt = now;
+      return true;
+    },
+    "/notices/unread": item => {
+      if (item.readAt === null) return false;
+      item.readAt = null;
+      return true;
+    },
+    "/notices/done": (item, now) => {
+      item.doneAt = now;
+      return true;
+    },
+    "/notices/undone": item => {
+      item.doneAt = null;
+      return true;
+    },
+  };
   return {
     protectedApi: {
       get: vi.fn(async (path: string) => {
         server.asked.push(`GET ${path}`);
         const url = new URL(path, "https://admin.test");
-        if (url.pathname === "/notices/kinds") {
-          return { items: server.kinds.map(kind => ({ ...kind })) };
-        }
-        if (url.pathname === "/notices/count") {
-          const live = server.items.filter(item => item.doneAt === null);
-          const open = live.filter(
-            item => item.intent === "operational" && item.resolvedAt === null
-          );
-          const forYou = live.filter(
-            item => item.intent === "activity" && item.readAt === null
-          ).length;
-          return {
-            total: forYou + open.filter(item => item.readAt === null).length,
-            forYou,
-            alerts: open.length,
-            critical: open.filter(item => item.critical).length,
-          };
-        }
-        if (url.pathname === "/notices") {
-          const kind = url.searchParams.get("kind");
-          const group = url.searchParams.get("group");
-          let items = inView(url.searchParams.get("tab"));
-          if (kind !== null) items = items.filter(item => item.kind === kind);
-          if (url.searchParams.get("unread") === "true") {
-            items = items.filter(item => item.readAt === null);
-          }
-          if (group !== null) {
-            items = (groupMembers[group] ?? []).map(
-              id => server.items.find(item => item.id === id)!
-            );
-          }
-          const limit = Number(url.searchParams.get("limit") ?? 20);
-          const page = Number(url.searchParams.get("page") ?? 1);
-          const shown = items.slice((page - 1) * limit, page * limit);
-          return {
-            items: shown.map(item => ({ ...item })),
-            meta: {
-              total: items.length,
-              page,
-              limit,
-              totalPages: Math.ceil(items.length / limit),
-              hasNext: page * limit < items.length,
-            },
-          };
-        }
-        throw new Error(`no such route: ${path}`);
+        const read = reads[url.pathname];
+        if (read === undefined) throw new Error(`no such route: ${path}`);
+        return read(url);
       }),
       post: vi.fn(async (path: string, body: Record<string, unknown>) => {
         server.asked.push(`POST ${path}`);
+        const change = marks[path];
+        if (change === undefined) throw new Error(`no such route: ${path}`);
         const now = new Date().toISOString();
-        if (path === "/notices/read") {
-          return {
-            marked: mark(body, item => {
-              if (item.readAt !== null) return false;
-              item.readAt = now;
-              return true;
-            }),
-          };
-        }
-        if (path === "/notices/unread") {
-          return {
-            marked: mark(body, item => {
-              if (item.readAt === null) return false;
-              item.readAt = null;
-              return true;
-            }),
-          };
-        }
-        if (path === "/notices/done") {
-          return {
-            marked: mark(body, item => {
-              item.doneAt = now;
-              return true;
-            }),
-          };
-        }
-        if (path === "/notices/undone") {
-          return {
-            marked: mark(body, item => {
-              item.doneAt = null;
-              return true;
-            }),
-          };
-        }
-        throw new Error(`no such route: ${path}`);
+        return {
+          marked: server.items.filter(
+            item => named(body, item.id) && change(item, now)
+          ).length,
+        };
       }),
     },
   };

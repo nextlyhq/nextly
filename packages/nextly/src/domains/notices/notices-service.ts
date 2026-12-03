@@ -1174,6 +1174,10 @@ export class NoticesService {
         .map(r => r.subjectId);
       links.set(kindKey, await kind.link([...new Set(ids)]));
     }
+    // A group's members listed apart each stand alone; otherwise a live row
+    // stands for its group, with the group's size.
+    const groupFor = (row: NoticeRow): NoticeView["group"] =>
+      groupSizes === null ? null : groupOf(row, groupSizes);
     return rows.flatMap(row => {
       const kind = registeredNoticeKind(row.kind);
       // Filtered in the query; a kind unregistered since is skipped, not shown
@@ -1182,7 +1186,7 @@ export class NoticesService {
       const known = links.get(row.kind) ?? null;
       const link = known?.get(row.subjectId) ?? null;
       const gone = known !== null && link === null;
-      const group = groupSizes === null ? null : groupOf(row, groupSizes);
+      const group = groupFor(row);
       const state = stateOf(row, { link, gone }, group);
       // A subject the person may not read, or one that is gone, which no rule can be asked of
       // any more: nothing of what the snapshot says, failing closed whoever reads it.
