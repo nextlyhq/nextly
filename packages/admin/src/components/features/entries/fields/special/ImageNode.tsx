@@ -43,6 +43,7 @@ import type React from "react";
 import { Suspense, useState, useCallback } from "react";
 
 import { Edit } from "@admin/components/icons";
+import { adminMediaSrc } from "@admin/lib/media-utils";
 
 // ============================================================
 // Types
@@ -128,7 +129,7 @@ function ImageComponent({
       <figure className="my-4 relative group">
         <div className="relative">
           <img
-            src={src}
+            src={adminMediaSrc(src)}
             alt={altText}
             title={title}
             width={width}
