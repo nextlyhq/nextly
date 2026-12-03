@@ -288,14 +288,18 @@ const DEVICES: ReadonlyArray<{
 ];
 
 /**
- * How wide the visitor's page is drawn at each size, in CSS px. The form's
- * fields sit at their widths from 640 px of form width and stack below it,
- * so the desktop page shows them side by side and the phone's stacks them.
+ * How wide the form is drawn at each size, in CSS px, inside the page's
+ * padding. Its fields sit at their widths from 640 px of form width and
+ * stack below it, so the desktop form shows them side by side and the
+ * phone's stacks them.
  */
-export const PREVIEW_WIDTH_PX: Readonly<Record<Device, number>> = {
+export const PREVIEW_FORM_WIDTH_PX: Readonly<Record<Device, number>> = {
   desktop: 672,
-  phone: 380,
+  phone: 330,
 };
+
+/** The page's padding and border around the form (`p-6`, `border`), in px. */
+export const PREVIEW_PAGE_INSET_PX = 2 * 24 + 2 * 1;
 
 /**
  * One row of the form's fields, each in a column as wide as its share of the
@@ -513,16 +517,18 @@ export function FormPreview({
       {/* The form on a tinted stage, so the sheet inside reads as the
           visitor's page rather than as more of the admin. */}
       <div className="flex justify-center rounded-md border border-border bg-muted/30 p-4 sm:p-6">
-        {/* The page's width is the form's own: the container its rows read
-            is this box, padding-free, so the form is measured at the width
-            it is drawn. */}
+        {/* The visitor's page, and inside its padding the form itself: the
+            container its rows read is the form's own, padding-free box, as
+            on the site, so the preview stacks where the page would. */}
         <div
-          className="@container/form-preview w-full"
-          style={{ maxWidth: PREVIEW_WIDTH_PX[device] }}
+          className="w-full rounded-md border border-border bg-background p-6"
+          style={{
+            maxWidth: PREVIEW_FORM_WIDTH_PX[device] + PREVIEW_PAGE_INSET_PX,
+          }}
         >
           <div
             data-preview-device={device}
-            className="w-full space-y-5 rounded-md border border-border bg-background p-6"
+            className="@container/form-preview space-y-5"
           >
             <div>
               <h3 className="text-lg font-semibold text-foreground">

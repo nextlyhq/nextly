@@ -117,6 +117,8 @@ export interface FormFieldDrawing {
    * The field's share of its row: fields flow in order and share a row while
    * their widths fit; a field with none is full width. Every field is full
    * width while the form is narrower than 640 px.
+   *
+   * @experimental Settles with the form provider contract.
    */
   readonly width?: "25%" | "33%" | "50%" | "66%" | "75%" | "100%";
 }

@@ -41,8 +41,7 @@ import {
   FORM_SENT_MESSAGE,
   type FormProps,
 } from "./form";
-import { FORM_RESULT_CSS } from "./form-draw";
-import { FORM_WHOLE_ROW_TYPES, formRows } from "./form-fields";
+import { FORM_RESULT_CSS, FORM_WHOLE_ROW_TYPES, formRows } from "./form-draw";
 
 /** A receiver to post to, as a published page's route gives one. */
 const FORMS: PageForms = {

@@ -11,6 +11,8 @@ import {
   type AnyBlockDefinition,
 } from "@nextlyhq/blocks-engine";
 import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import type { ReactElement } from "react";
 import { renderToReadableStream } from "react-dom/server";
@@ -693,10 +695,12 @@ describe("a choice's description", () => {
 
 /** The width below which every surface stacks a form's fields, shared. */
 const { stackBelowPx } = JSON.parse(
+  // Resolved as a path: a jsdom file's global URL is jsdom's, which Node's
+  // file reading refuses.
   readFileSync(
-    new URL(
-      "../../../admin/src/lib/forms/field-width-cases.json",
-      import.meta.url
+    resolve(
+      dirname(fileURLToPath(import.meta.url)),
+      "../../../admin/src/lib/forms/field-width-cases.json"
     ),
     "utf8"
   )
@@ -750,14 +754,17 @@ describe("a provider's fields at their widths", () => {
       formsAnswering(() => Promise.resolve(WIDTHS)),
       PICKED
     );
-    // Hoisted by React as `data-href`, once per page.
-    expect(out).toContain('data-href="nx-form-rows"');
+    // Hoisted by React once per page, named in `data-href`; React draws
+    // styles of one precedence as one element, naming each key it holds.
+    expect(out).toMatch(/<style[^>]*data-href="[^"]*\bnx-form-rows\b[^"]*"/);
     expect(FORM_ROW_CSS).toContain(
       `@container nx-form (min-width:${stackBelowPx}px){[data-nx-form-row]{grid-template-columns:var(--nx-form-row)}}`
     );
     // The form is the width its rows read; below it, a row is one column.
+    // A form sized by its content keeps a floor, rather than collapsing to
+    // nothing as a container's content-free width would.
     expect(FORM_ROW_CSS).toContain(
-      "form[data-nx-form-widths]{container:nx-form/inline-size}"
+      "form[data-nx-form-widths]{container:nx-form/inline-size;min-inline-size:min(100%,20rem)}"
     );
     expect(FORM_ROW_CSS).toContain(
       "[data-nx-form-row]{display:grid;gap:inherit;align-items:start}"
@@ -772,14 +779,13 @@ describe("a provider's fields at their widths", () => {
     expect(out).not.toContain("data-nx-form-row");
     expect(out).not.toContain("data-nx-form-widths");
     expect(out).not.toContain("nx-form-rows");
-    // Full-width fields, or a lone half one, stand alone too.
+    // A field set to the full width stands alone too.
     const alone = await page(
       formsAnswering(() =>
         Promise.resolve({
           ...WIDTHS,
           fields: [
             { name: "a", label: "A", kind: "text", width: "100%" },
-            { name: "b", label: "B", kind: "text", width: "50%" },
             { name: "c", label: "C", kind: "text" },
           ],
         })
@@ -787,6 +793,29 @@ describe("a provider's fields at their widths", () => {
       PICKED
     );
     expect(alone).not.toContain("data-nx-form-row");
+  });
+
+  it("draws a half-width field alone at half the width, as the preview and the admin do", async () => {
+    const doc = parse(
+      await page(
+        formsAnswering(() =>
+          Promise.resolve({
+            ...WIDTHS,
+            fields: [
+              { name: "a", label: "A", kind: "text", width: "100%" },
+              { name: "b", label: "B", kind: "text", width: "50%" },
+              { name: "c", label: "C", kind: "text" },
+            ],
+          })
+        ),
+        PICKED
+      )
+    );
+    const row = rowOf(doc, "b") as HTMLElement | null;
+    expect(row).not.toBeNull();
+    expect(row?.style.getPropertyValue("--nx-form-row")).toBe("50fr 50fr");
+    expect(rowOf(doc, "a")).toBeNull();
+    expect(rowOf(doc, "c")).toBeNull();
   });
 
   it("keeps a hidden input in its place in a row, taking no column", async () => {

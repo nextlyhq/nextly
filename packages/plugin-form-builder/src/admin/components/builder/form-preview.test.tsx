@@ -7,6 +7,8 @@
  * while saving and sending nothing.
  */
 import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -15,14 +17,20 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { AnyFormField } from "../../../types";
 import { FormBuilderProvider } from "../../context/FormBuilderContext";
 
-import { FormPreview, PREVIEW_WIDTH_PX } from "./FormPreview";
+import {
+  FormPreview,
+  PREVIEW_FORM_WIDTH_PX,
+  PREVIEW_PAGE_INSET_PX,
+} from "./FormPreview";
 
 /** The width below which every surface stacks a form's fields, shared. */
 const { stackBelowPx } = JSON.parse(
+  // Resolved as a path: a jsdom file's global URL is jsdom's, which Node's
+  // file reading refuses.
   readFileSync(
-    new URL(
-      "../../../../../admin/src/lib/forms/field-width-cases.json",
-      import.meta.url
+    resolve(
+      dirname(fileURLToPath(import.meta.url)),
+      "../../../../../admin/src/lib/forms/field-width-cases.json"
     ),
     "utf8"
   )
@@ -202,12 +210,16 @@ describe("the preview's fields at their widths", () => {
   /** The row element a field's control is drawn in. */
   const rowOf = (name: string) =>
     screen.getByRole("textbox", { name }).closest("[data-preview-row]");
-  /** The box the rows read the form's width from. */
-  const page = () =>
-    document
-      .querySelector("[data-preview-device]")
-      ?.closest<HTMLElement>("[class*='@container/form-preview']");
-  const pageWidth = () => Number.parseFloat(page()?.style.maxWidth ?? "");
+  /** The box the rows read the form's width from: the form itself. */
+  const form = () =>
+    document.querySelector<HTMLElement>("[data-preview-device]");
+  /**
+   * The form's width: its page's width less the page's padding and border,
+   * since the form is the page's padding-free content.
+   */
+  const formWidth = () =>
+    Number.parseFloat(form()?.parentElement?.style.maxWidth ?? "") -
+    PREVIEW_PAGE_INSET_PX;
 
   it("puts two 50% fields in one row and a full-width field in its own", () => {
     view([FIRST, MAIL, MESSAGE]);
@@ -230,15 +242,19 @@ describe("the preview's fields at their widths", () => {
     );
   });
 
-  it("draws the desktop page wide enough for fields side by side, and the phone's narrow enough to stack them", async () => {
+  it("draws the desktop form wide enough for fields side by side, and the phone's narrow enough to stack them", async () => {
     const { user } = view([FIRST, MAIL, MESSAGE]);
-    expect(pageWidth()).toBe(PREVIEW_WIDTH_PX.desktop);
-    expect(pageWidth()).toBeGreaterThanOrEqual(stackBelowPx);
+    // The rows read the form's own box, which carries no padding of its own,
+    // so the width they measure is the form's width.
+    expect(form()?.className).toContain("@container/form-preview");
+    expect(form()?.className).not.toMatch(/(^|\s)p[xy]?-/);
+    expect(formWidth()).toBe(PREVIEW_FORM_WIDTH_PX.desktop);
+    expect(formWidth()).toBeGreaterThanOrEqual(stackBelowPx);
 
     await user.click(screen.getByRole("button", { name: "Phone" }));
 
-    expect(pageWidth()).toBe(PREVIEW_WIDTH_PX.phone);
-    expect(pageWidth()).toBeLessThan(stackBelowPx);
+    expect(formWidth()).toBe(PREVIEW_FORM_WIDTH_PX.phone);
+    expect(formWidth()).toBeLessThan(stackBelowPx);
     // The rows are the same at both sizes: only the page's width decides
     // whether they sit side by side.
     expect(rowOf("Email")).toBe(rowOf("Full name"));
