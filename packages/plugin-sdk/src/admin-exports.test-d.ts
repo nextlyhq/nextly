@@ -1,5 +1,5 @@
 import { expectTypeOf } from "vitest";
-import type { ComponentType, ReactNode } from "react";
+import type { ComponentType, CSSProperties, ReactNode, Ref } from "react";
 import type {
   FieldTypeCatalogEntry,
   FieldValidationRule,
@@ -278,6 +278,7 @@ expectTypeOf<adminEntry.FieldPickerProps>().toEqualTypeOf<{
     choice: adminEntry.FieldPickerChoice,
     how: { addAnother: boolean }
   ) => void;
+  onCloseAutoFocus?: (event: Event) => void;
 }>();
 expectTypeOf<adminEntry.FieldPickerConfig>().toEqualTypeOf<{
   surface: "entries" | "users" | "forms" | "blocks";
@@ -319,6 +320,47 @@ expectTypeOf(adminEntry.describeFieldTypes<"rating">)
 expectTypeOf(adminEntry.describeFieldTypes<"rating">).returns.toEqualTypeOf<
   adminEntry.FieldTypeDescription<"rating">[]
 >();
+
+// ---------------------------------------------------------------------------
+// The shared field-list row, its badge and the width badge (@experimental).
+// Asserted EXACTLY, so a badge field renamed, dropped or widened fails here
+// rather than in a plugin's list.
+expectTypeOf<adminEntry.FieldListRowBadge>().toEqualTypeOf<{
+  key: string;
+  text: string;
+  spoken?: string;
+  title?: string;
+  tone?: "neutral" | "danger";
+}>();
+expectTypeOf<adminEntry.WidthBadge>().toEqualTypeOf<{
+  text: string;
+  spoken: string;
+}>();
+expectTypeOf(adminEntry.widthBadge).toEqualTypeOf<
+  (width: unknown) => adminEntry.WidthBadge | null
+>();
+// The row's props are spelled out here, not read back from the alias, so a
+// prop renamed, dropped or widened in both declarations still fails.
+type RowProps = Parameters<typeof adminEntry.FieldListRow>[0];
+expectTypeOf<RowProps>().toEqualTypeOf<adminEntry.FieldListRowProps>();
+expectTypeOf<adminEntry.FieldListRowProps>().toEqualTypeOf<{
+  type: string;
+  label: string;
+  typeName: string;
+  name?: string;
+  note?: string | null;
+  badges: readonly adminEntry.FieldListRowBadge[];
+  match?: boolean;
+  level?: number;
+  selected?: boolean;
+  leading?: ReactNode;
+  trailing?: ReactNode;
+  renderItem?: (content: ReactNode, itemClassName: string) => ReactNode;
+  frameRef?: Ref<HTMLDivElement>;
+  frameStyle?: CSSProperties;
+  frameClassName?: string;
+  "data-testid"?: string;
+}>();
 
 // ---------------------------------------------------------------------------
 // The shared field settings panel and its surface configuration

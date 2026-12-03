@@ -148,6 +148,33 @@ describe("the plugin's field types, described", () => {
     ).not.toHaveProperty("provider");
   });
 
+  it("carries each stored width, so the page draws the field at its share of a row", () => {
+    for (const width of ["25%", "33%", "50%", "66%", "75%", "100%"]) {
+      expect(describeField(field("text", { admin: { width } }))?.width).toBe(
+        width
+      );
+    }
+    // A choice field and a file are described at their width too.
+    expect(
+      describeField(field("select", { admin: { width: "50%" } }))?.width
+    ).toBe("50%");
+    expect(
+      describeField(field("file", { admin: { width: "33%" } }))?.width
+    ).toBe("33%");
+  });
+
+  it("carries no width where none is stored, or one that is not a share of a row", () => {
+    expect(describeField(field("text"))).not.toHaveProperty("width");
+    expect(describeField(field("text", { admin: {} }))).not.toHaveProperty(
+      "width"
+    );
+    for (const width of ["40%", "half", "", 50]) {
+      expect(
+        describeField(field("text", { admin: { width } }))
+      ).not.toHaveProperty("width");
+    }
+  });
+
   it("leaves a conditional field's requirement to the server, which knows when it applies", () => {
     const described = describeField(
       field("text", {

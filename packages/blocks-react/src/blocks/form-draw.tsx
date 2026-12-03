@@ -17,7 +17,7 @@
  *
  * @module blocks/form-draw
  */
-import type { ReactElement, ReactNode } from "react";
+import type { CSSProperties, ReactElement, ReactNode } from "react";
 
 import type { FormFieldDrawing } from "../context";
 
@@ -69,6 +69,160 @@ export const FORM_RESULT_CSS: string = [
 
 /** The key the result rules are hoisted under, once per page. */
 export const FORM_RESULT_STYLE_KEY = "nx-form-results";
+
+/**
+ * The field types a form always draws alone, taking a whole row whatever
+ * width they set. No control the block draws is one of them; they are named
+ * because the one width rule every surface follows names them, and the
+ * block's test runs that rule's shared cases.
+ */
+export const FORM_WHOLE_ROW_TYPES: ReadonlySet<string> = new Set([
+  "group",
+  "repeater",
+  "array",
+  "blocks",
+  "component",
+  "richText",
+]);
+
+/** What the width rule reads of a field: its type and width. */
+type Placed = Readonly<{ type: string; width?: unknown }>;
+
+/**
+ * A field's share of its row, 0-100: its width ("50%"), or 100 where it has
+ * none, it cannot be read, or the field always takes a whole row.
+ */
+function formRowShare(field: Placed): number {
+  if (FORM_WHOLE_ROW_TYPES.has(field.type)) return 100;
+  const match =
+    typeof field.width === "string"
+      ? /^(\d+(?:\.\d+)?)%$/.exec(field.width.trim())
+      : null;
+  const share = match ? Number(match[1]) : 100;
+  return share > 0 && share <= 100 ? share : 100;
+}
+
+/**
+ * The items in rows, each placed as `placedOf` reads it, by the width rule
+ * every surface that draws a form follows: fields flow in order and share a
+ * row while their shares fit in it; one that would not fit starts the next;
+ * a full-width field and a whole-row type take a row of their own.
+ *
+ * An item `placedOf` reads as `null` takes no room (a hidden input): it
+ * stays in the row being filled, in its place, or stands alone.
+ */
+export function formRows<T>(
+  items: readonly T[],
+  placedOf: (item: T) => Placed | null
+): T[][] {
+  const rows: T[][] = [];
+  let row: T[] = [];
+  let used = 0;
+  const close = () => {
+    if (row.length > 0) rows.push(row);
+    row = [];
+    used = 0;
+  };
+  for (const item of items) {
+    const placed = placedOf(item);
+    if (placed === null) {
+      if (row.length > 0) row.push(item);
+      else rows.push([item]);
+      continue;
+    }
+    const share = formRowShare(placed);
+    if (share >= 100 || used + share > 100) close();
+    if (share >= 100) {
+      rows.push([item]);
+      continue;
+    }
+    row.push(item);
+    used += share;
+  }
+  close();
+  return rows;
+}
+
+/**
+ * A row's columns, each as wide as its field's share; a row that does not
+ * fill the width keeps the rest empty, so a lone 50% field is half wide.
+ */
+function formRowColumns(shares: readonly number[]): string {
+  const used = shares.reduce((sum, share) => sum + share, 0);
+  const tracks = used < 100 ? [...shares, 100 - used] : shares;
+  return tracks.map(share => `${share}fr`).join(" ");
+}
+
+/**
+ * How a row of fields sits: side by side, each column its field's share,
+ * once the form is 640 px wide or more (`nx-form` is the form itself), and
+ * one under another below that. The row takes the form's own gap between
+ * its fields, so a form's Style settings space a row as they space the
+ * form. Drawn only by a form that has a row, so a form whose fields are all
+ * full width is drawn exactly as before.
+ */
+export const FORM_ROW_CSS: string = [
+  // A container's own width cannot come from its content, so a form sized by
+  // its content (a flex item in a row, say) keeps a floor rather than
+  // collapsing: the room it has, up to 20rem, where its fields stack.
+  "form[data-nx-form-widths]{container:nx-form/inline-size;min-inline-size:min(100%,20rem)}",
+  "[data-nx-form-row]{display:grid;gap:inherit;align-items:start}",
+  "[data-nx-form-row]>*{min-width:0}",
+  "@container nx-form (min-width:640px){[data-nx-form-row]{grid-template-columns:var(--nx-form-row)}}",
+].join("");
+
+/** The key the row rules are hoisted under, once per page. */
+export const FORM_ROW_STYLE_KEY = "nx-form-rows";
+
+/**
+ * The form's fields, drawn in rows by their widths. A full-width field is
+ * drawn alone, as a form drew it before widths; a row of several, or one
+ * field at part of the width, is one element holding them. A hidden input
+ * takes no room: it never splits a row, and is drawn as one of the form's
+ * own children, right after the row it came in. A provider's script may
+ * draw something visible beside its hidden input (a bot check's widget, put
+ * just after it), which would otherwise land in a row's narrow column.
+ * `rows` says whether any row element is drawn, so the form draws the row
+ * rules only then.
+ */
+export function drawFieldRows(
+  fields: readonly FormFieldDrawing[],
+  { stem, partClass }: { stem: string; partClass: (part: string) => string }
+): { drawn: ReactElement[]; rows: boolean } {
+  const items = fields.map((field, index) => ({ field, index }));
+  const takesRoom = (each: (typeof items)[number]) =>
+    each.field.kind !== "hidden";
+  let rows = false;
+  const drawn = formRows(items, each =>
+    takesRoom(each) ? { type: each.field.kind, width: each.field.width } : null
+  ).flatMap(row => {
+    const draw = (each: (typeof items)[number]) =>
+      drawField(each.field, { id: `${stem}-field-${each.index}`, partClass });
+    const placed = row.filter(takesRoom);
+    const shares = placed.map(each =>
+      formRowShare({ type: each.field.kind, width: each.field.width })
+    );
+    // A full-width field alone is drawn as before; a field at part of the
+    // width, even alone, takes its share of a row, as every surface draws it.
+    if (placed.length === 0) return row.map(draw);
+    if (placed.length === 1 && shares[0] >= 100) return row.map(draw);
+    rows = true;
+    const columns = formRowColumns(shares);
+    return [
+      <div
+        key={`${stem}-row-${placed[0].index}`}
+        data-nx-form-row=""
+        style={{ "--nx-form-row": columns } as CSSProperties}
+      >
+        {placed.map(draw)}
+      </div>,
+      // Out of the row, so whatever a script draws after one is the form's
+      // own child, across the form, not a grid item in a column.
+      ...row.filter(each => !takesRoom(each)).map(draw),
+    ];
+  });
+  return { drawn, rows };
+}
 
 /** The id of the message for `outcome`, which the receiver's fragment names. */
 function formResultId(anchor: string, outcome: FormOutcome): string {
@@ -375,10 +529,7 @@ function control(field: FormFieldDrawing, args: FieldDrawArgs): ReactElement {
 }
 
 /** One field, drawn for its kind. */
-export function drawField(
-  field: FormFieldDrawing,
-  args: FieldDrawArgs
-): ReactElement {
+function drawField(field: FormFieldDrawing, args: FieldDrawArgs): ReactElement {
   const { id, partClass } = args;
   if (field.kind === "hidden") {
     return (
