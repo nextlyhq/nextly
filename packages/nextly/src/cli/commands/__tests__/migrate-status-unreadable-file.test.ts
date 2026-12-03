@@ -79,6 +79,10 @@ async function status(check: boolean): Promise<{ code: number; said: string }> {
       keyValue: (key: string, value: unknown) => {
         said.push(`${key}: ${String(value)}`);
       },
+      // The listing's rows, one line each, so a migration it lists is in what was said.
+      table: (_headers: string[], rows: (string | number | boolean)[][]) => {
+        for (const row of rows) said.push(row.map(String).join(" | "));
+      },
     },
     options: {},
     cwd: dir,
@@ -134,12 +138,15 @@ describe("a migration file migrate:status cannot read", () => {
   it.skipIf(!modeBitsDenyReads)(
     "without --check: listed without it, as before",
     async () => {
+      // The listing names a migration without `.sql`; readable, it lists this one (the control).
+      const name = FILE.replace(/\.sql$/, "");
+      expect((await status(false)).said).toContain(name);
       chmodSync(join(dir, "migrations", FILE), 0o000);
 
       const ran = await status(false);
 
       expect(ran.code).toBe(0);
-      expect(ran.said).not.toContain(FILE);
+      expect(ran.said).not.toContain(name);
     }
   );
 });
