@@ -32,24 +32,35 @@ import {
   type FontFaceDef,
   type SiteTokenSet,
   type StyleValue,
+  type TokenMode,
 } from "@nextlyhq/blocks-engine";
 import { Popover, PopoverTrigger } from "@nextlyhq/ui";
 import { ChevronDown } from "lucide-react";
 import * as React from "react";
 
 import { useCanvasTokenMode } from "../../canvas/prefers-dark";
-import { ChoiceList } from "../../choice-list";
+import {
+  FONT_PICK_WORDS,
+  FONT_ROLE_WORDS,
+  fontRoleNamed,
+} from "../../editor-words";
 import { InheritedValue } from "../../inspector/style-inspector/inherited-value";
 import { BuilderPopoverContent } from "../../popups/builder-popover";
 import { variableFor, type SiteVariable } from "../../styles/style-colour";
 
+import { FontChoiceList } from "./font-choice-menu";
 import { familyStack, siteFamilies } from "./font-library";
+import { usePanelFont } from "./panel-fonts";
+import { fontRoleOfVariable } from "./site-font-roles-model";
 import {
   focusAfterUnlink,
   UnlinkButton,
   VariableTipped,
   variableTip,
 } from "./variable-choice";
+
+// The site's fonts, kept beside the previews' loading that reads them too.
+export { FontChoicesContext, type FontChoices } from "./font-choices";
 
 export interface FontFamilyFieldProps {
   /** The control's id, so its label can point at it. */
@@ -79,29 +90,6 @@ export interface FontFamilyFieldProps {
   onManageFonts?: () => void;
 }
 
-/**
- * What the inspector's host knows about the site's fonts: the faces the page
- * loads, the ones the site's code supplies, and a way to Design's fonts.
- */
-export interface FontChoices {
-  /** The faces the page loads, or `undefined` while they are being read. */
-  readonly faces: readonly FontFaceDef[] | undefined;
-  /** The faces the site's code supplies. */
-  readonly fromCode: readonly FontFaceDef[];
-  /** Open Design's fonts. */
-  readonly onManageFonts?: () => void;
-}
-
-/**
- * The site's fonts, for the Font control wherever the inspector draws it.
- *
- * A context rather than a prop threaded through each section and field: only
- * one control reads it, and every layer between the panel and that control
- * would otherwise carry a value it never uses.
- */
-export const FontChoicesContext: React.Context<FontChoices | undefined> =
-  React.createContext<FontChoices | undefined>(undefined);
-
 /** Whether a stored value is one this control can show: none, a stack, a reference. */
 export function fontFamilyShowable(stored: StyleValue | undefined): boolean {
   return (
@@ -122,10 +110,16 @@ interface FontChoice {
 
 type ChoiceGroup = "variables" | "site" | "system";
 
+/**
+ * The sections, as every font picker in Design lists them: the site's own
+ * fonts first (its Body and Headings fonts, named with the font each is,
+ * and any other font it keeps by name), then the families it has files
+ * for, then the system's.
+ */
 const GROUPS: ReadonlyArray<{ group: ChoiceGroup; heading: string }> = [
-  { group: "variables", heading: "Font variables" },
-  { group: "site", heading: "On this site" },
-  { group: "system", heading: "System" },
+  { group: "variables", heading: FONT_ROLE_WORDS.ownFont },
+  { group: "site", heading: FONT_PICK_WORDS.onThisSite },
+  { group: "system", heading: FONT_PICK_WORDS.system },
 ];
 
 /** The generic families in an author's words, the common ones first. */
@@ -162,11 +156,37 @@ function drawable(stack: string): string | undefined {
   return /var\s*\(/i.test(stack) ? undefined : stack;
 }
 
+/**
+ * The font a stack draws, in an author's words: its first family, as the
+ * site's fonts spell it, or a generic family's name ("Serif"). Nothing for
+ * a stack that only resolves on the page.
+ */
+function fontWords(stack: string): string | undefined {
+  const reading = readFamilyList(stack);
+  if (reading.kind !== "families") return undefined;
+  const first = reading.parts[0];
+  if (first === undefined) return undefined;
+  return first.kind === "generic"
+    ? (GENERIC_LABELS[first.part.name] ?? first.part.name)
+    : first.part.name;
+}
+
+/**
+ * A font variable's name in the list: the Body and Headings fonts with the
+ * font each is ("Body font (Inter)"), any other by its own name.
+ */
+function variableWords(identity: string, label: string, value: string): string {
+  const role = fontRoleOfVariable(identity);
+  return role === undefined ? label : fontRoleNamed(role, fontWords(value));
+}
+
 /** Every entry the control offers, in the order it lists them. */
 function choicesFor(
   tokens: SiteTokenSet | undefined,
   faces: readonly FontFaceDef[] | undefined,
-  fromCode: readonly FontFaceDef[]
+  fromCode: readonly FontFaceDef[],
+  /** The mode the canvas draws in, whose value a variable is shown by. */
+  mode: TokenMode
 ): FontChoice[] {
   const variables: FontChoice[] =
     tokens === undefined
@@ -175,11 +195,16 @@ function choicesFor(
           .tokens.filter(token => token.kind === "fontFamily")
           .map(token => {
             const identity = tokenIdentity(token);
+            // What the canvas draws: a variable's dark value in dark mode.
+            const value =
+              mode === "dark"
+                ? (token.values.dark ?? token.values.light)
+                : token.values.light;
             return {
               key: `variable:${identity}`,
               group: "variables",
-              label: tokenDisplayLabel(token),
-              drawn: drawable(token.values.light),
+              label: variableWords(identity, tokenDisplayLabel(token), value),
+              drawn: drawable(value),
               value: { $token: identity },
             };
           });
@@ -218,6 +243,15 @@ function normalised(stack: string): string {
  * family: the first name in a stack is the author's choice.
  */
 /**
+ * The font variable (by its identity) the family reaching the field comes
+ * through, where one does: the field shows that variable's value, and names
+ * it by the variable. Lent by the field's row.
+ */
+export const InheritedFontVariable: React.Context<
+  { readonly identity: string } | undefined
+> = React.createContext<{ readonly identity: string } | undefined>(undefined);
+
+/**
  * The family reaching this block from another tier, shown greyed while none
  * is chosen here: named as the list names it where the site offers it, and
  * as written where it does not.
@@ -226,8 +260,15 @@ function useInheritedFamily(
   choices: readonly FontChoice[]
 ): string | undefined {
   const inherited = React.useContext(InheritedValue);
+  const variable = React.useContext(InheritedFontVariable);
   if (inherited === undefined) return undefined;
-  return currentChoice(inherited, choices)?.label ?? inherited;
+  // A font variable reaching the field by name, as the list names it ("Body
+  // font (Inter)"): its value alone can't say which, where two hold the same.
+  const named =
+    variable === undefined
+      ? undefined
+      : choices.find(choice => choice.key === `variable:${variable.identity}`);
+  return (named ?? currentChoice(inherited, choices))?.label ?? inherited;
 }
 
 function currentChoice(
@@ -273,9 +314,10 @@ export function FontFamilyField({
   onPreview,
   onManageFonts,
 }: FontFamilyFieldProps): React.JSX.Element {
+  const mode = useCanvasTokenMode();
   const choices = React.useMemo(
-    () => choicesFor(tokens, faces, fromCode),
-    [tokens, faces, fromCode]
+    () => choicesFor(tokens, faces, fromCode, mode),
+    [tokens, faces, fromCode, mode]
   );
   const current = currentChoice(stored, choices);
   const unknown = stored !== undefined && current === undefined;
@@ -289,6 +331,11 @@ export function FontFamilyField({
   const inheritedFamily = useInheritedFamily(choices);
   const shownValue = shownFamily(unknown, stored, current, inheritedFamily);
   const held = useHeldFont(stored, tokens);
+  // Every face the site has, for the names drawn in their own fonts.
+  const known = React.useMemo(
+    () => [...(faces ?? []), ...fromCode],
+    [faces, fromCode]
+  );
 
   return (
     <div
@@ -314,6 +361,7 @@ export function FontFamilyField({
               shownValue={shownValue}
               placeholder={current === undefined && !unknown}
               drawn={current?.drawn}
+              faces={known}
             />
           </PopoverTrigger>
         </VariableTipped>
@@ -328,6 +376,7 @@ export function FontFamilyField({
           <FontList
             choices={choices}
             current={current}
+            faces={known}
             onPick={choice => {
               close();
               onCommit(choice.value);
@@ -428,6 +477,7 @@ function FontTrigger({
   shownValue,
   placeholder,
   drawn,
+  faces,
   ...trigger
 }: React.ComponentProps<"button"> & {
   labelledBy: string | undefined;
@@ -435,7 +485,10 @@ function FontTrigger({
   shownValue: string;
   placeholder: boolean;
   drawn: string | undefined;
+  faces: readonly FontFaceDef[];
 }): React.JSX.Element {
+  // The choice in force, drawn in its own font, as the list draws it.
+  const family = usePanelFont(drawn, faces);
   return (
     <button
       {...trigger}
@@ -453,7 +506,7 @@ function FontTrigger({
       <span
         className="nx-font-pick__value"
         data-placeholder={placeholder ? "" : undefined}
-        style={drawn === undefined ? undefined : { fontFamily: drawn }}
+        style={family === undefined ? undefined : { fontFamily: family }}
       >
         {shownValue}
       </span>
@@ -477,50 +530,35 @@ function useHeldFont(
 }
 
 /**
- * The open list: the three groups, searchable once long, and the link to
- * Design's fonts.
+ * The open list: a search, the three sections, each name drawn in its own
+ * font, and the link to Design's fonts.
  */
 function FontList({
   choices,
   current,
+  faces,
   onPick,
   onActive,
   onManageFonts,
 }: {
   choices: readonly FontChoice[];
   current: FontChoice | undefined;
+  faces: readonly FontFaceDef[];
   onPick: (choice: FontChoice) => void;
   /** The author moved onto `choice`, by key or pointer. */
   onActive?: (choice: FontChoice) => void;
   onManageFonts: (() => void) | undefined;
 }): React.JSX.Element {
   return (
-    <div className="nx-font-pick__body">
-      <ChoiceList
-        choices={choices}
-        currentKey={current?.key}
-        onPick={onPick}
-        {...(onActive === undefined ? {} : { onActive })}
-        label="Fonts"
-        searchLabel="Search fonts"
-        noMatch="No fonts match this search."
-        groups={GROUPS}
-        // Each entry is drawn in itself.
-        choiceStyle={choice =>
-          choice.drawn === undefined ? undefined : { fontFamily: choice.drawn }
-        }
-      />
-      {onManageFonts === undefined ? null : (
-        <div className="nx-font-pick__footer">
-          <button
-            type="button"
-            className="nx-vars__link"
-            onClick={onManageFonts}
-          >
-            Manage fonts…
-          </button>
-        </div>
-      )}
-    </div>
+    <FontChoiceList
+      choices={choices}
+      currentKey={current?.key}
+      onPick={onPick}
+      {...(onActive === undefined ? {} : { onActive })}
+      label="Fonts"
+      groups={GROUPS}
+      faces={faces}
+      onManageFonts={onManageFonts}
+    />
   );
 }

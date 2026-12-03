@@ -941,7 +941,10 @@ export function computeMigrationHash(sqlContent: string): string {
 
 /**
  * Verify a SQL file's hash matches the paired snapshot's
- * `migrationHash`. Used by `migrate:check` (PR 4).
+ * `migrationHash`, for `migrate:check`. Only a snapshot that is not there
+ * (no file, or `meta` not a folder) comes back with no `expected`; one that
+ * is there and cannot be read (permissions, an I/O error) rethrows, so the
+ * check ends as could-not-run rather than reporting a missing snapshot.
  */
 export async function verifyMigrationHash(
   metaDir: string,
@@ -954,8 +957,12 @@ export async function verifyMigrationHash(
   let raw: string;
   try {
     raw = await readFile(snapshotPath, "utf-8");
-  } catch {
-    return { ok: false, expected: undefined, actual };
+  } catch (error) {
+    const code = (error as { code?: string }).code;
+    if (code === "ENOENT" || code === "ENOTDIR") {
+      return { ok: false, expected: undefined, actual };
+    }
+    throw error;
   }
   // F11 PR 3 review fix #4: validate the parsed envelope so a malformed
   // snapshot surfaces a clear error instead of "cannot read property

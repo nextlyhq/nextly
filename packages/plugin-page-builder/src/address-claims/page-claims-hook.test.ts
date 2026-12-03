@@ -22,6 +22,8 @@ vi.mock("./claim-store", () => ({
   lockHolder: vi.fn(async () => undefined),
   reconcileHolder: vi.fn(async () => true),
   releaseClaims: vi.fn(async () => undefined),
+  // No page here is the homepage: none holds the root in any language.
+  rootLocalesHeld: vi.fn(async () => []),
   sharePending: vi.fn(),
 }));
 

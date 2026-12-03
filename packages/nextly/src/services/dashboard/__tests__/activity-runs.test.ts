@@ -268,6 +268,23 @@ describe("a run of saves", () => {
         row({ createdAt: before(1), ...agent, door: "command" }),
       ])
     ).toEqual([1, 1]);
+    // An approved save and a refused one, decided in the same place.
+    expect(
+      counts([
+        row({
+          createdAt: before(0),
+          ...agent,
+          approvedVia: "phone",
+          approvalDecision: "approved",
+        }),
+        row({
+          createdAt: before(1),
+          ...agent,
+          approvedVia: "phone",
+          approvalDecision: "refused",
+        }),
+      ])
+    ).toEqual([1, 1]);
     // The key a cut page hands back is checked by its number of parts: the
     // count and the key itself must agree, or every cut run is refused.
     expect(JSON.parse(runKeyOf(row()) ?? "[]")).toHaveLength(RUN_KEY_PARTS);

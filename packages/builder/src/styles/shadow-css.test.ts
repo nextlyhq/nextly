@@ -177,3 +177,83 @@ describe("the preview", () => {
     expect(shadowFollowsDark([layer({})], TOKENS)).toBe(false);
   });
 });
+
+describe("a layer colour at an opacity", () => {
+  const tenPercent = layer({
+    colour: { kind: "variable", identity: "color.text", opacity: 10 },
+  });
+
+  it("writes a colour variable at 10% as a mix that still names the variable", () => {
+    expect(writeShadow([tenPercent], TOKENS)).toBe(
+      "0 4px 12px color-mix(in srgb, var(--site-color-text) 10%, transparent)"
+    );
+  });
+
+  it("reads that CSS back into the fields, variable and opacity", () => {
+    const css = writeShadow([tenPercent], TOKENS);
+    expect(readShadow(css, TOKENS)).toEqual({
+      kind: "layers",
+      layers: [tenPercent],
+    });
+  });
+
+  it("reads the variable back whatever case its var() is spelled in", () => {
+    // CSS function names ignore case, and the engine's reader takes VAR():
+    // read as a raw colour, the layer would lose its variable and its dark
+    // preview.
+    expect(
+      readShadow(
+        "0 4px 12px color-mix(in srgb, VAR(--site-color-text) 10%, transparent)",
+        TOKENS
+      )
+    ).toEqual({ kind: "layers", layers: [tenPercent] });
+  });
+
+  it("does the same for a colour of its own", () => {
+    const own = layer({
+      colour: { kind: "raw", value: "#0f172a", opacity: 25 },
+    });
+    const css = writeShadow([own], TOKENS);
+    expect(css).toBe("0 4px 12px color-mix(in srgb, #0f172a 25%, transparent)");
+    expect(readShadow(css, TOKENS)).toEqual({ kind: "layers", layers: [own] });
+  });
+
+  it("reads back a colour with commas in it, as the default layer's colour has", () => {
+    const own = layer({
+      colour: { kind: "raw", value: "rgba(0, 0, 0, 0.2)", opacity: 10 },
+    });
+    const css = writeShadow([own], TOKENS);
+    expect(css).toBe(
+      "0 4px 12px color-mix(in srgb, rgba(0, 0, 0, 0.2) 10%, transparent)"
+    );
+    expect(readShadow(css, TOKENS)).toEqual({ kind: "layers", layers: [own] });
+  });
+
+  it("writes a colour whole at 100%, as it always was", () => {
+    const whole = layer({
+      colour: { kind: "variable", identity: "color.text", opacity: 100 },
+    });
+    expect(writeShadow([whole], TOKENS)).toBe(
+      "0 4px 12px var(--site-color-text)"
+    );
+  });
+
+  it("previews the variable's value in each mode at the opacity", () => {
+    expect(shadowPreview([tenPercent], TOKENS, "light")).toBe(
+      "0 4px 12px color-mix(in srgb, #111111 10%, transparent)"
+    );
+    expect(shadowPreview([tenPercent], TOKENS, "dark")).toBe(
+      "0 4px 12px color-mix(in srgb, #eeeeee 10%, transparent)"
+    );
+    expect(shadowFollowsDark([tenPercent], TOKENS)).toBe(true);
+  });
+
+  it("keeps a mix of a variable this site doesn't have as CSS", () => {
+    expect(
+      readShadow(
+        "0 4px 12px color-mix(in srgb, var(--site-gone) 10%, transparent)",
+        TOKENS
+      )
+    ).toEqual({ kind: "css" });
+  });
+});

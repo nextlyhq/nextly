@@ -64,6 +64,11 @@ export interface DataTableProps<Row extends object> {
   emptyMessage?: string;
   /** List key for plugin contributions (columns, actions). See DataTableView. */
   registryKey?: string;
+  /**
+   * Whether `registryKey` is a collection's entry list, told to the column
+   * providers. See DataTableView.
+   */
+  registryCollection?: boolean;
 }
 
 const DEFAULT_GET_ROW_ID = (row: object): string => {
@@ -132,6 +137,7 @@ export function DataTable<Row extends object>({
   itemLabel = "item",
   emptyMessage,
   registryKey,
+  registryCollection,
 }: DataTableProps<Row>): JSX.Element {
   // One subscribed snapshot of the plugins' registrations, read by the
   // selection bar's bulk actions here and handed to the view for its columns
@@ -291,6 +297,7 @@ export function DataTable<Row extends object>({
             selection={selection}
             rowActions={rowActions}
             registryKey={registryKey}
+            registryCollection={registryCollection}
             loading={loading}
             error={error}
             emptyMessage={emptyMessage}

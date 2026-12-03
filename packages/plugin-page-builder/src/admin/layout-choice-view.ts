@@ -18,6 +18,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 import {
   HEADER_FOOTER_WORDS,
+  ONE_HEADER_WORDS,
   headerAndFooterLabel,
   headerAndFooterNamed,
 } from "@nextlyhq/builder";
@@ -39,6 +40,12 @@ const UNREADABLE_LAYOUT = "A header & footer you can't view";
 export const SITE_DEFAULT_VALUE = "site-default";
 /** The picker's value for "no header or footer". */
 export const NO_HEADER_FOOTER_VALUE = "no-header-footer";
+/**
+ * The picker's value for "Use a different header on this page": no stored
+ * choice of its own, but the start of one. The caller makes the page its own
+ * header & footer first, then chooses that (`page-layout.tsx`).
+ */
+export const OWN_HEADER_VALUE = "own-header";
 /** The picker's value for one named Layout. */
 export function layoutValue(id: string): string {
   return `layout:${id}`;
@@ -103,6 +110,39 @@ export interface LayoutPickerView {
   readonly readOnly: boolean;
   /** The Layout the page is drawn inside, or null for none. */
   readonly effective: EffectiveLayout | null;
+  /**
+   * Whether the site has one header & footer, its default, and so the menu
+   * is the one-header menu: the site's own, None, and a different header for
+   * this page.
+   */
+  readonly oneHeader: boolean;
+}
+
+/** What the caller asks of the picker beyond the stored values. */
+export interface PickerAsk {
+  /**
+   * Whether "Use a different header on this page" may be offered here: only
+   * where the new header can be edited in place, the builder. Offered then
+   * to an author who may make headers & footers.
+   */
+  readonly offerOwnHeader?: boolean;
+}
+
+/**
+ * Whether the answer lists exactly one header & footer, the site default,
+ * and nothing past it: the site with one header and one footer, whose
+ * header & footer is shown as the site's own rather than as one of a list.
+ */
+export function isOneHeaderSite(
+  choices: Pick<LayoutChoicesResponse, "items" | "meta">
+): boolean {
+  const { items, meta } = choices;
+  return (
+    !meta.more &&
+    !meta.defaultUnreadable &&
+    items.length === 1 &&
+    items[0]?.id === meta.defaultLayout
+  );
 }
 
 /** The note saying which areas a set fills. */
@@ -149,12 +189,83 @@ function optionNote(item: LayoutChoice, site: LayoutSite): string {
  */
 export function layoutPickerView(
   stored: StoredLayoutChoice,
-  state: LayoutChoicesState
+  state: LayoutChoicesState,
+  ask: PickerAsk = {}
 ): LayoutPickerView {
   const named = layoutRelationId(stored.layout);
-  return state.kind === "ready"
-    ? viewFromList(named, stored.noHeaderFooter, state.choices)
-    : viewWithoutList(named, stored.noHeaderFooter, state.kind === "forbidden");
+  if (state.kind !== "ready") {
+    return viewWithoutList(
+      named,
+      stored.noHeaderFooter,
+      state.kind === "forbidden"
+    );
+  }
+  if (isOneHeaderSite(state.choices) && oneHeaderNamed(named, state.choices)) {
+    return oneHeaderView(named, stored.noHeaderFooter, state.choices, ask);
+  }
+  return viewFromList(named, stored.noHeaderFooter, state.choices);
+}
+
+/** Whether the page names nothing, or the site's one header & footer. */
+function oneHeaderNamed(
+  named: string | null,
+  choices: LayoutChoicesResponse
+): boolean {
+  return named === null || named === choices.meta.defaultLayout;
+}
+
+/**
+ * The one-header menu: the site's header & footer, None and, where it may be
+ * offered, "Use a different header on this page". A page naming the site's
+ * one set directly keeps that choice, shown the same way.
+ */
+function oneHeaderView(
+  named: string | null,
+  switchedOff: boolean,
+  choices: LayoutChoicesResponse,
+  ask: PickerAsk
+): LayoutPickerView {
+  const site = choices.items[0];
+  // Drawn while published, a removal under way included: it is unpublished
+  // only when the removal's last write lands. Copied only when not fenced.
+  const drawn = site?.published === true;
+  const usable = drawn && site.removal === undefined;
+  const siteValue = named === null ? SITE_DEFAULT_VALUE : layoutValue(named);
+  const options: PickerOption[] = [
+    {
+      value: siteValue,
+      label: ONE_HEADER_WORDS.siteHeaderAndFooter,
+      note: !drawn
+        ? "None yet: no header or footer shows"
+        : site.removal === undefined
+          ? ONE_HEADER_WORDS.sameOnEveryPage
+          : pickerRemovalNote(site.removal),
+      picture: drawn ? site.regions : [],
+    },
+    { ...NONE_OPTION, note: ONE_HEADER_WORDS.noneOnThisPage },
+    ...(ask.offerOwnHeader === true &&
+    choices.meta.canCreateLayouts === true &&
+    usable
+      ? [
+          {
+            value: OWN_HEADER_VALUE,
+            label: ONE_HEADER_WORDS.differentHeader,
+            note: ONE_HEADER_WORDS.startsAsCopy,
+            picture: [],
+          },
+        ]
+      : []),
+  ];
+  const value = storedValue(named, switchedOff);
+  return {
+    options,
+    value,
+    why: options.find(option => option.value === value)?.note ?? "",
+    readOnly: false,
+    effective:
+      switchedOff || !drawn || site === undefined ? null : effectiveOf(site),
+    oneHeader: true,
+  };
 }
 
 /** The option for "no header or footer", the same in every state. */
@@ -192,6 +303,7 @@ function viewWithoutList(
     why: whyWithoutList(named, switchedOff, forbidden),
     readOnly: forbidden,
     effective: null,
+    oneHeader: false,
   };
 }
 
@@ -264,6 +376,7 @@ function viewFromList(
       resolution.kind === "layout"
         ? effectiveOf(byId.get(resolution.id))
         : null,
+    oneHeader: false,
   };
 }
 
@@ -354,6 +467,7 @@ function unknownLayoutView(
     why: "You can't see this header & footer. It may have been deleted, or you may not have access to it. Choose another header & footer to change it.",
     readOnly: false,
     effective: null,
+    oneHeader: false,
   };
 }
 
@@ -460,6 +574,11 @@ export function storedFor(
   value: string,
   current: StoredLayoutChoice
 ): { layout: string | null; noHeaderFooter: boolean } {
+  if (value === OWN_HEADER_VALUE) {
+    throw new Error(
+      "A different header is made before it is chosen: choose the one made."
+    );
+  }
   if (value === NO_HEADER_FOOTER_VALUE) {
     return { layout: layoutRelationId(current.layout), noHeaderFooter: true };
   }

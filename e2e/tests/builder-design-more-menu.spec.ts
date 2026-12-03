@@ -150,10 +150,10 @@ test("a default site's export ends with a toast naming its files, and no box sta
     page.on("download", download => {
       downloads.push(download.suggestedFilename());
     });
-    await choose(page, "Export design tokens (.json)");
+    await choose(page, "Export variables (.json)");
     const toast = toastSaying(
       page,
-      "Design tokens exported: variables, and dark values in a theme file (2 files)"
+      "Variables exported: variables, and dark values in a theme file (2 files)"
     );
     await expect(toast).toBeVisible();
     await expect
@@ -275,7 +275,7 @@ test("a design token file carries text styles, Site text and the fluid range int
         if (path !== null) saved.set(download.suggestedFilename(), path);
       });
     });
-    await choose(page, "Export design tokens (.json)");
+    await choose(page, "Export variables (.json)");
     await expect
       .poll(() => saved.has("variables.tokens.json"), { timeout: 20_000 })
       .toBe(true);
@@ -295,7 +295,7 @@ test("a design token file carries text styles, Site text and the fluid range int
     await openEditorWith(page, NODES, "more-text");
     await openDesign(page);
     const chooser = page.waitForEvent("filechooser");
-    await choose(page, "Import design tokens…");
+    await choose(page, "Import variables…");
     await (await chooser).setFiles([tokensFile]);
 
     const preview = page.getByRole("dialog", { name: "Import variables" });
@@ -304,7 +304,7 @@ test("a design token file carries text styles, Site text and the fluid range int
       preview.getByRole("heading", { name: "Text styles" })
     ).toBeVisible();
     await expect(preview).toContainText("Eyebrow");
-    await expect(preview).toContainText("Site text: Body, Heading 3");
+    await expect(preview).toContainText("Default text: Body, Heading 3");
     await expect(preview).toContainText(
       "Fluid sizes grow from 320px to 1440px wide"
     );
@@ -481,10 +481,12 @@ for (const scheme of ["light", "dark"] as const) {
     const menu = page.getByRole("menu");
     await expect(menu).toBeVisible();
     await expect(menu.getByRole("menuitem")).toHaveText([
-      "Import design tokens…",
-      /^Export design tokens \(\.json\)\s*DTCG 2025\.10$/,
+      "Import variables…",
+      /^Export variables \(\.json\)\s*DTCG 2025\.10$/,
       "Export for Figma",
       "Copy CSS variables",
+      "Paste colors…",
+      "Style guide",
     ]);
     await expect(menu.getByRole("menuitem").first()).toBeFocused();
     await page.keyboard.press("ArrowDown");

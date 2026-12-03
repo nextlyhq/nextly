@@ -24,6 +24,7 @@ import {
   APPEAR_START_PROPERTY,
   APPEAR_STARTS,
 } from "./appear";
+import { MENU_STYLE_PROPERTIES } from "./catalog-menu";
 import type {
   ColorLeaf,
   CssValueLeaf,
@@ -875,6 +876,25 @@ export const STYLE_CATALOG: readonly StyleProperty[] = [
     summary: "Whether the icon sits before or after each section's title.",
   },
   {
+    property: "iconSize",
+    // Its own group, offered only by a block that draws an icon beside its
+    // text (a Button). Each writes a custom property the block's icon reads,
+    // so a state or a look that sets it reaches the icon, which is not the
+    // element these styles land on.
+    group: "icon",
+    appliesWhen: ["always"],
+    shape: dimension("--nx-pb-button-icon-size"),
+    summary: "How large the icon beside the text is.",
+  },
+  {
+    property: "iconGap",
+    group: "icon",
+    appliesWhen: ["always"],
+    // Named for a gap, so an editor offers the site's spacing values.
+    shape: dimension("--nx-pb-button-icon-gap"),
+    summary: "The space between the icon and the text.",
+  },
+  {
     property: "textDecoration",
     group: "typography",
     appliesWhen: ["always"],
@@ -1199,6 +1219,9 @@ export const STYLE_CATALOG: readonly StyleProperty[] = [
     ]),
     summary: "Opt the element in as a query container for its descendants.",
   },
+
+  // --- menu: a Menu's parts, kept in their own module.
+  ...MENU_STYLE_PROPERTIES,
 ];
 
 // --- Lookups ----------------------------------------------------------------

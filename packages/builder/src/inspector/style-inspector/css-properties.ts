@@ -20,7 +20,6 @@
  *
  * @module css-properties
  */
-import { SECTION_BLOCK } from "../../styles/block-shortcuts";
 import {
   OWN_ROW_FIELDS,
   type InspectorSectionKey,
@@ -48,7 +47,7 @@ export interface CssPropertyRow {
   readonly path: readonly string[];
   /** Its CSS name: "z-index", "mix-blend-mode". */
   readonly cssName: string;
-  /** Its plain name: "Layer order", "Mix blend mode". */
+  /** Its plain name: "Overlap order", "Mix blend mode". */
   readonly plainName: string;
   /** The section it belongs to, which the picker names beside it. */
   readonly section: { readonly key: string; readonly label: string };
@@ -232,9 +231,9 @@ export interface PlainControls {
 /**
  * The properties a section's own plain controls draw, which stay in it
  * whatever their tier: Arrange's space between (rows and columns set apart
- * included) while Arrange reads the Layout in plain words, and the min height
- * a Section's Height presets stand over. Under Arrange: Custom the raw rows
- * hold the layout and its space rows are added like any other.
+ * included) while Arrange reads the Layout in plain words. Under Arrange:
+ * Custom the raw rows hold the layout and its space rows are added like any
+ * other.
  */
 function drawnByPlainControls(
   section: StyleSection,
@@ -244,13 +243,8 @@ function drawnByPlainControls(
     const arranges = plain.arranges ?? arrangesLayout(plain.blockType);
     return arranges ? SPACE_PROPERTIES : NONE;
   }
-  if (section.key === "size" && plain.blockType === SECTION_BLOCK) {
-    return MIN_HEIGHT;
-  }
   return NONE;
 }
-
-const MIN_HEIGHT: ReadonlySet<string> = new Set(["minHeight"]);
 const NONE: ReadonlySet<string> = new Set();
 
 /**

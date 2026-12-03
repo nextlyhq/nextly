@@ -4,7 +4,9 @@
  *
  * - **create-template** gives a collection its template, always a draft,
  *   from the start asked (Article by default where the collection has a
- *   title field, else Blank), and with the address asked where the caller
+ *   title field, else Blank): Article is filled once with a layout connected
+ *   to the collection's own fields (`article-start`), Blank is empty. It is
+ *   made with the address asked where the caller
  *   may manage template routing, which is asked before anything else.
  *   Refused when the collection cannot have one, or already has one, naming
  *   it, or when the address is one the guard would refuse.
@@ -33,6 +35,7 @@
  * @experimental Settles when collection templates ship.
  * @module templates/template-actions-route
  */
+import type { BlockDocument, ListFields } from "@nextlyhq/blocks-engine";
 import {
   templateActionJsonSchema,
   templateActionSchema,
@@ -69,9 +72,15 @@ import {
 import { documentVersionOf, withVersionFrom } from "../document-version";
 import { titleFieldIn } from "../entries-route";
 import { emptyBlockDocument } from "../fields/blocks-document";
+import { listFieldsFrom } from "../fields/list-query-judgement";
 import { JUDGEMENT_CONTEXT, judgeInTransaction } from "../judged-writes";
 import { readingAsUser } from "../library-route";
 
+import {
+  articleStartOf,
+  startReadsVisitorFields,
+  type ArticleStart,
+} from "./article-start";
 import {
   TEMPLATE_ACTIONS_ROUTE_PATH,
   type TemplateAction,
@@ -90,8 +99,14 @@ import {
   type TemplateGuardSetup,
 } from "./template-guard";
 import {
+  publishReachOf,
+  reachedEntries,
+  type PublishReachReads,
+} from "./template-publish-reach";
+import {
   addressRefusal,
   heldAddressMessage,
+  servedAddressOf,
   storedAddressOf,
   storedAddressProblem,
   TEMPLATE_ADDRESS_FIELD,
@@ -140,7 +155,7 @@ export type TemplateActionsContext = CompositionRouteContext & {
  * route asks the questions the write's guard asks with the same functions.
  * Resolved per call, since they need the installed plugin.
  */
-export interface TemplateActionsSetup {
+export interface TemplateActionsSetup extends PublishReachReads {
   readonly guard: () => TemplateGuardSetup;
   /**
    * How many of `collection`'s entries wait for an address another document
@@ -162,7 +177,7 @@ export async function runTemplateAction(
     case "create-template":
       return createTemplate(ctx, action, dryRun, guard);
     case "publish-template":
-      return publishTemplate(ctx, action, dryRun, guard);
+      return publishTemplate(ctx, action, dryRun, guard, setup);
     case "give-entry-design":
       return giveEntryDesign(ctx, action, dryRun, guard);
     case "remove-entry-design":
@@ -679,7 +694,8 @@ async function createTemplate(
     if (!dryRun) throw refusal;
     return createAnswer(
       dryRunAnswer("create-template", asked, refusalMessages(refusal), by),
-      start
+      start,
+      facts.article
     );
   }
   // Asked here as well as by the write's guard, which skips the reads
@@ -698,23 +714,23 @@ async function createTemplate(
     if (!dryRun) throw addressRefusal(addressRefused);
     return createAnswer(
       dryRunAnswer("create-template", asked, [addressRefused], by),
-      start
+      start,
+      facts.article
     );
   }
 
-  // Both starts write an empty template document today; the Article start's
-  // connected layout is filled in by the starter that builds it.
   const data = {
     title,
     [TEMPLATE_COLLECTION_FIELD]: action.collection,
-    [TEMPLATE_CONTENT_FIELD]: emptyBlockDocument(["template"]),
+    [TEMPLATE_CONTENT_FIELD]: startDocument(start, facts.article),
     ...(address === null ? {} : { [TEMPLATE_ADDRESS_FIELD]: address }),
   };
 
   if (dryRun) {
     return createAnswer(
       await dryRunCreate(ctx, "create-template", data, asked, by, templates),
-      start
+      start,
+      facts.article
     );
   }
 
@@ -745,8 +761,24 @@ async function createTemplate(
         by,
       },
     },
-    start
+    start,
+    facts.article
   );
+}
+
+/**
+ * What a new template's document starts as: Article is filled once with the
+ * layout its collection's fields give, Blank is empty. Either is the
+ * template's own from here on: nothing stored names the start, and nothing
+ * follows it later.
+ */
+function startDocument(
+  start: TemplateStart,
+  article: ArticleStart
+): BlockDocument {
+  return start === "article"
+    ? article.document
+    : emptyBlockDocument(["template"]);
 }
 
 /**
@@ -775,12 +807,20 @@ async function dryRunCreate(
     : dryRunAnswer(kind, asked, judged.refusal.messages, by);
 }
 
-/** A create's answer, with the start it was made, or would be made, from. */
+/**
+ * A create's answer, with the start it was made, or would be made, from, and
+ * the parts the collection's Article start connects, so a client names only
+ * those.
+ */
 function createAnswer(
   answer: ActionAnswer<TemplateActionResult>,
-  start: TemplateStart
+  start: TemplateStart,
+  article: ArticleStart
 ): ActionAnswer<TemplateActionResult> {
-  return { ...answer, item: { ...answer.item, start } };
+  return {
+    ...answer,
+    item: { ...answer.item, start, connects: article.connects },
+  };
 }
 
 /**
@@ -813,7 +853,8 @@ async function publishTemplate(
   ctx: TemplateActionsContext,
   action: Extract<TemplateAction, { kind: "publish-template" }>,
   dryRun: boolean,
-  guard: TemplateGuardSetup
+  guard: TemplateGuardSetup,
+  setup: TemplateActionsSetup
 ): Promise<ActionAnswer<TemplateActionResult>> {
   const templates = guard.templatesCollection;
   // Asked of any template: whether the caller may publish THIS one is the
@@ -855,22 +896,57 @@ async function publishTemplate(
   const data = withVersionFrom({ status: "published" }, documentVersionOf(row));
   const collections = ctx.services.collections;
   if (dryRun) {
+    // A collection's template, not an entry's own design: what its publish
+    // reaches is read in the same transaction, after its write.
+    const drawn = stringOf(row[TEMPLATE_COLLECTION_FIELD]);
+    const first =
+      drawn === null ? false : !(await everPublished(templates, action.id));
     const judged = await judgeInTransaction(
       run => collections.withTransaction(run),
-      (tx: PluginCollectionTransaction) =>
-        collections.updateEntryInTransaction(tx, templates, action.id, data, {
-          ...asCaller(ctx),
-          context: { [JUDGEMENT_CONTEXT]: true },
-        })
+      async (tx: PluginCollectionTransaction) => {
+        const written = await collections.updateEntryInTransaction(
+          tx,
+          templates,
+          action.id,
+          data,
+          { ...asCaller(ctx), context: { [JUDGEMENT_CONTEXT]: true } }
+        );
+        const reached =
+          drawn === null ? null : await reachedEntries(setup, drawn, first, tx);
+        return { written, reached };
+      }
     );
-    return judged.refusal === null
-      ? dryRunAnswer(
-          "publish-template",
-          summaryOf(judged.written.item, asked),
-          [],
-          by
-        )
-      : dryRunAnswer("publish-template", asked, judged.refusal.messages, by);
+    if (judged.refusal !== null) {
+      return dryRunAnswer(
+        "publish-template",
+        asked,
+        judged.refusal.messages,
+        by
+      );
+    }
+    const answer = dryRunAnswer(
+      "publish-template",
+      summaryOf(judged.written.written.item, asked),
+      [],
+      by
+    );
+    if (drawn === null || judged.written.reached === null) return answer;
+    const publishing = await publishReachOf(ctx, {
+      collection: drawn,
+      first,
+      reached: judged.written.reached,
+      // As the write left the template: a publish promotes its working
+      // draft, whose address may differ from the live one.
+      address: servedAddressOf(
+        guard.declaredAddresses,
+        drawn,
+        recordOf(judged.written.written.item)?.[TEMPLATE_ADDRESS_FIELD]
+      ),
+      storedAddress: storedAddressOf(
+        recordOf(judged.written.written.item)?.[TEMPLATE_ADDRESS_FIELD]
+      ),
+    });
+    return { ...answer, item: { ...answer.item, publishing } };
   }
   const published = await collections.updateEntry(
     templates,
@@ -1213,12 +1289,15 @@ interface CollectionFacts {
   readonly defaultTitle: string;
   /** Article where the collection has a title field to connect, else Blank. */
   readonly defaultStart: TemplateStart;
+  /** Its Article start, made from its fields, a new copy for each create. */
+  readonly article: ArticleStart;
 }
 
 /**
  * What a new template takes from `collection`, from one read of its record:
  * its name, held to the length a given title is, so a long collection label
- * is cut rather than stored differently on each dialect, and its start.
+ * is cut rather than stored differently on each dialect, its start, and
+ * its Article start.
  */
 async function collectionFacts(
   ctx: TemplateActionsContext,
@@ -1243,7 +1322,35 @@ async function collectionFacts(
       record !== null && titleFieldIn(record) !== undefined
         ? "article"
         : "blank",
+    article: articleStartOf(
+      record,
+      record !== null && startReadsVisitorFields(record)
+        ? await visitorFieldsOf(collection, record)
+        : undefined
+    ),
   };
+}
+
+/**
+ * What visitors may read of `collection`, as the save judges a block's
+ * condition against it, read from the record in hand; `undefined` where it
+ * cannot be read, and the Article start then shows both bodies to everyone
+ * rather than bring a condition nothing checked.
+ */
+async function visitorFieldsOf(
+  collection: string,
+  record: Record<string, unknown>
+): Promise<ListFields | undefined> {
+  const read = listFieldsFrom({
+    record: () => Promise.resolve(record),
+    readable: async slug => {
+      // Imported at call time, as the save's own reader imports it: this
+      // module is reached from the package root, which a browser imports.
+      const { bindingFieldShapes } = await import("nextly/runtime");
+      return bindingFieldShapes({ collection: slug });
+    },
+  });
+  return read(collection).catch(() => undefined);
 }
 
 /** A refusal of the action as a whole, with the reasons given. */
@@ -1269,6 +1376,33 @@ function idOf(item: unknown): string | undefined {
   return typeof id === "string" || typeof id === "number"
     ? String(id)
     : undefined;
+}
+
+/** A non-empty text value, or null. */
+function stringOf(value: unknown): string | null {
+  return typeof value === "string" && value !== "" ? value : null;
+}
+
+/**
+ * Whether the template `id` of `templates` has a published version, read as
+ * the system: a fact of the template the caller is publishing, which tells a
+ * first publish from a later one.
+ */
+async function everPublished(templates: string, id: string): Promise<boolean> {
+  return (
+    recordOf(
+      await readOrNull(async () =>
+        (await getCachedNextly()).findByID({
+          collection: templates,
+          id,
+          overrideAccess: true,
+          status: "published",
+          depth: 0,
+          select: { id: true },
+        })
+      )
+    ) !== null
+  );
 }
 
 function recordOf(value: unknown): Record<string, unknown> | null {

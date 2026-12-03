@@ -111,6 +111,16 @@ test("serves a Schema Builder collection's entries at the address set in the adm
       .getByRole("button", { name: /^Publish/ })
       .first()
       .click();
+    // Publish asks first. The address is typed but not saved, so the
+    // question says so in place of a count, and Publish still goes ahead.
+    const question = page.getByRole("alertdialog");
+    await expect(question).toContainText(
+      "You changed the address. Save first to see what publishing will do."
+    );
+    await question
+      .getByRole("button", { name: "Publish", exact: true })
+      .click();
+    await expect(question).toBeHidden();
     await expect
       .poll(async () => {
         const read = await api.get(
@@ -172,7 +182,7 @@ test("shows the address read-only to someone who may update templates but not ch
       await expect(input).not.toBeEditable();
       await expect(
         other.getByText(
-          "Only someone allowed to manage template routing can set or change this address."
+          "Only someone with the “Manage template routing” permission can set or change this address."
         )
       ).toBeVisible();
     } finally {

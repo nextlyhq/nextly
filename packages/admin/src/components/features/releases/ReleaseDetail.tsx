@@ -187,6 +187,7 @@ function ReleasePage({ release }: { release: Release }) {
             isPending: readiness.isPending,
             isError: readiness.isError,
             refetch: () => void readiness.refetch(),
+            status,
           }}
           releaseTitleOf={releaseTitleOf}
         />

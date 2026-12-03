@@ -98,7 +98,7 @@ describe("an icon field in the entry form", () => {
   it("renders the picker button, named by the label, in a named group", async () => {
     render(<Form />);
     const button = await screen.findByRole("button", {
-      name: "Badge: none chosen",
+      name: "Badge: Choose an icon",
     });
     // Two buttons, the picker and the clear, so the wrapper names a group.
     expect(screen.getByRole("group", { name: "Badge" })).toContainElement(
@@ -109,7 +109,7 @@ describe("an icon field in the entry form", () => {
   it("saves the chosen icon as its id", async () => {
     render(<Form />);
     fireEvent.click(
-      await screen.findByRole("button", { name: "Badge: none chosen" })
+      await screen.findByRole("button", { name: "Badge: Choose an icon" })
     );
     fireEvent.click(await screen.findByRole("option", { name: "Truck" }));
     await waitFor(() =>

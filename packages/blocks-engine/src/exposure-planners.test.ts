@@ -221,6 +221,23 @@ describe("the exposure's type is inferred from the prop it drives", () => {
     });
   });
 
+  it("exposes a node's block style when asked for it, not a prop", () => {
+    const edit = edited(
+      planExposeProperty(
+        component(),
+        { label: "Style", nodeId: "c1", style: true },
+        sources()
+      )
+    );
+
+    expect(edit.document.exposed?.at(-1)).toMatchObject({
+      type: "style",
+      nodeId: "c1",
+      propPath: "blockStyle",
+    });
+    expect(errorsOf(edit.document)).toEqual([]);
+  });
+
   it("refuses a prop no exposure type can edit", () => {
     expect(
       planExposeProperty(
@@ -313,6 +330,16 @@ describe("a `contentOnly` lock is judged when the exposure is added", () => {
       planExposeProperty(
         component(),
         { label: "Show", nodeId: "c2", visibility: true },
+        sources()
+      )
+    ).toEqual({ problem: "content-only" });
+  });
+
+  it("refuses the block style of a node inside the locked area", () => {
+    expect(
+      planExposeProperty(
+        component(),
+        { label: "Style", nodeId: "c2", style: true },
         sources()
       )
     ).toEqual({ problem: "content-only" });

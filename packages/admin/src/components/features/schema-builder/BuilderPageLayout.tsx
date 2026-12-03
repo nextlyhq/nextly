@@ -16,7 +16,7 @@
  */
 import { DndContext } from "@dnd-kit/core";
 import type { JSX, ReactNode } from "react";
-import { useMemo } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { UnsavedChangesGuard } from "@admin/components/features/entries/EntryForm/UnsavedChangesGuard";
 import { SavedFieldsProvider } from "@admin/components/field-ui/settings-panel/saved-fields-context";
@@ -56,7 +56,11 @@ import type { PendingAddress } from "@admin/services/addressCheckApi";
 import type { StoredHookConfig } from "@admin/types/collection";
 
 import type { BuilderConfig } from "./builder-config";
-import { BuilderFieldSettings } from "./BuilderFieldSettings";
+import {
+  BuilderFieldSettings,
+  DRAWER_WIDTH_PX,
+  type DrawerPlacement,
+} from "./BuilderFieldSettings";
 import { BuilderOverlays, type ActiveOverlay } from "./BuilderOverlays";
 import { BuilderReadOnlyNotice } from "./BuilderReadOnlyNotice";
 import type { BuilderSettingsValues } from "./BuilderSettingsModal";
@@ -300,6 +304,10 @@ function BuilderWorkspace(
     () => markPending(built, pending.marks, pending.changes),
     [built, pending.marks, pending.changes]
   );
+  // How wide the outline and the drawer have to share, whatever the admin's
+  // own columns beside them take: the room the docking rule judges.
+  const workspace = useRef<HTMLDivElement>(null);
+  const workspaceWidth = useElementWidth(workspace);
   // What the move rule needs beyond the fields, for every way of moving one.
   const moveContext = useMoveContext({
     config: props.config,
@@ -317,7 +325,7 @@ function BuilderWorkspace(
     navigateTo(buildRoute(ROUTES.BUILDER_FIELD_GROUPS_EDIT, { slug }));
   };
   return (
-    <div className="flex flex-1 items-start">
+    <div ref={workspace} className="flex flex-1 items-start">
       <FieldListRegion
         {...props}
         renameCallbacks={renameCallbacksOf(
@@ -340,13 +348,60 @@ function BuilderWorkspace(
         namedByHooks={namedByHooks}
         outline={outline}
         openFieldGroup={openFieldGroup}
+        workspaceWidth={workspaceWidth}
       />
     </div>
   );
 }
 
-/** Wide enough to dock the settings panel beside the field list. */
-const DOCKED_PANEL_QUERY = "(min-width: 1024px)";
+/**
+ * An element's width, measured before paint and again whenever it changes,
+ * or `null` where it has none to measure (no layout: a server render, a test).
+ */
+function useElementWidth(element: {
+  current: HTMLElement | null;
+}): number | null {
+  const [width, setWidth] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const current = element.current;
+    if (!current) return;
+    const measure = () =>
+      setWidth(current.getBoundingClientRect().width || null);
+    measure();
+    if (typeof ResizeObserver !== "function") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(current);
+    return () => observer.disconnect();
+  }, [element]);
+  return width;
+}
+
+/** From this window width the drawer docks at the right edge, room allowing. */
+const WIDE_QUERY = "(min-width: 1280px)";
+/** From this window width the drawer opens over the list; below it, a full-screen sheet. */
+const OVER_LIST_QUERY = "(min-width: 640px)";
+/** The narrowest the outline may be left beside a docked drawer, and still read its labels. */
+const MIN_LIST_WIDTH_PX = 480;
+
+/**
+ * Where the drawer opens: docked at the right edge on a wide window, while the
+ * outline keeps at least `MIN_LIST_WIDTH_PX` beside it; over the list on a
+ * window too narrow for both (or a wide one whose own columns, an open
+ * Builders panel say, leave too little); and as a full-screen sheet on a
+ * phone. A workspace that cannot be measured (`null`) counts as roomy, so a
+ * wide window without layout docks.
+ */
+function drawerPlacement(
+  wide: boolean,
+  overList: boolean,
+  workspaceWidth: number | null
+): DrawerPlacement {
+  if (!overList) return "sheet";
+  const roomy =
+    workspaceWidth === null ||
+    workspaceWidth - DRAWER_WIDTH_PX >= MIN_LIST_WIDTH_PX;
+  return wide && roomy ? "docked" : "over";
+}
 
 /**
  * The settings panel for the field being edited, if one is: docked beside the
@@ -365,6 +420,7 @@ function EditedFieldSettings({
   pending,
   lifecycleEnabled,
   namedByHooks,
+  workspaceWidth,
 }: Pick<
   Props,
   | "active"
@@ -380,10 +436,14 @@ function EditedFieldSettings({
   namedByHooks: ReadonlyMap<string, string>;
   outline: readonly OutlineNode[];
   openFieldGroup: (slug: string) => void;
+  /** The width the outline and a docked drawer share (`useElementWidth`). */
+  workspaceWidth: number | null;
 }): JSX.Element | null {
-  // Asked here, where the page keeps it from its first render, so the panel
-  // a field opens in is docked from its first frame on a wide screen.
-  const docked = useMediaQuery(DOCKED_PANEL_QUERY);
+  // Asked here, where the page keeps them from its first render, so the
+  // drawer a field opens in is placed right from its first frame.
+  const wide = useMediaQuery(WIDE_QUERY);
+  const overList = useMediaQuery(OVER_LIST_QUERY);
+  const placement = drawerPlacement(wide, overList, workspaceWidth);
   const byId = useMemo(
     () => new Map(flattenOutline(outline).map(node => [node.id, node])),
     [outline]
@@ -404,7 +464,7 @@ function EditedFieldSettings({
       rename={{ asked: active.renaming !== undefined, namedByHooks }}
       savedFieldIds={savedFieldIds}
       readOnly={locked}
-      docked={docked}
+      opensAs={placement}
       // The outline's answer, so the panel and the row never disagree about
       // whether a field can change; and for a field group's field, which the
       // Builder does not hold, where the outline places it.

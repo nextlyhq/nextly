@@ -1,0 +1,27 @@
+---
+title: MIGRATIONS_FOLDER_UNREADABLE
+description: "`migrate:check` could not read the migrations folder: it may not list it, or a file stands where the folder should be."
+---
+
+## Cause
+
+`migrate:check` could not read the migrations folder: it may not list it, or a file stands where the folder should be.
+
+`nextly migrate:check` reads every migration file and snapshot in the migrations folder before it judges anything. A folder that does not exist yet reads as empty, because a project with no migrations has none to check. A folder it cannot read is different: the check cannot tell what is there, so it stops and exits 1 (could not run), rather than report the project in step or out of step. The Why line gives the reason the system reported.
+
+## Fix
+
+- Make the migrations folder, and its `meta/` folder, readable by the user that runs the check.
+- If a file stands where the folder should be, move it away.
+- If the migrations live elsewhere, point `db.migrationsDir` in the configuration at that folder.
+
+Then run `nextly migrate:check` again.
+
+## Example
+
+```text
+✗ The migrations folder `/home/you/app/migrations` could not be read.
+  Why:  EACCES: permission denied, scandir '/home/you/app/migrations'
+  Next: Make it a folder this user may read, or point `db.migrationsDir` in the configuration at the folder that holds the migrations, and run the check again.
+  Docs: https://nextlyhq.com/docs/cli/errors/migrations-folder-unreadable  (MIGRATIONS_FOLDER_UNREADABLE)
+```

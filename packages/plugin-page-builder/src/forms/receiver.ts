@@ -7,7 +7,10 @@
  *    page elsewhere cannot make its visitors' browsers send through a form
  *    here, each with an allowance of its own.
  * 2. Its size and its number of fields are capped before anything is parsed
- *    from it.
+ *    from it. A form carrying files names itself in the address it posts
+ *    to, so its post is counted against the send limit and the form read
+ *    first, and its size capped at what the form's file fields take
+ *    together; a post over it is sent back as refused, unread.
  * 3. A filled spam trap is answered exactly as a success, and the post goes
  *    no further: nothing is read, counted, delivered or stored.
  * 4. Sends per visitor address are limited, in the deployment's shared limit
@@ -34,7 +37,6 @@
 import { migrateDocument, type BlockNode } from "@nextlyhq/blocks-engine";
 import {
   form as FORM_BLOCK,
-  FORM_FILE_NEEDS_SCRIPT,
   FORM_HONEYPOT_FIELD,
   FORM_POST_FIELDS as BLOCK_POST_FIELDS,
   formFieldDrawings,
@@ -44,6 +46,8 @@ import type {
   FormAcceptResult,
   FormAfterSending,
   FormDescription,
+  FormFieldDescription,
+  FormPost,
   FormProvider,
 } from "@nextlyhq/plugin-sdk/blocks";
 
@@ -74,6 +78,12 @@ export const MOST_POST_BYTES: number = 64 * 1024;
 
 /** The most fields one post may carry, its hidden ones included. */
 export const MOST_POST_FIELDS = 200;
+
+/**
+ * The most files one `file` field is read with, whatever its description
+ * says: the cap on a post's size is counted from it.
+ */
+const MOST_FILES_PER_FIELD = 20;
 
 /** The limit rule a send is counted under (`contributes.limits`). */
 export const FORM_SEND_RULE = "form-sends";
@@ -129,7 +139,9 @@ export async function receiveFormPost(
   if (request.headers.get("sec-fetch-site") === "cross-site") {
     return plain(403, "This form can only be sent from its own site.");
   }
-  const read = await readPost(request);
+  const named = namedInAddress(request);
+  if (named !== null) return receiveNamedPost(request, named, deps);
+  const read = await readPost(request, MOST_POST_BYTES);
   if (read.kind === "refused") return plain(read.status, read.message);
   const post = read.fields;
   const back = returnPath(post.get(FORM_POST_FIELDS.returnTo)?.[0]);
@@ -137,43 +149,180 @@ export async function receiveFormPost(
   const answer = (outcome: FormOutcome, retryAfter?: number): Response =>
     redirect(back, anchor, outcome, retryAfter);
 
-  if (read.tooManyFields) return answer("error");
   // First, and answered as a success: a bot told it was refused would try
   // another way in.
-  const trap = post.get(FORM_POST_FIELDS.honeypot) ?? [];
-  if (trap.some(value => value.trim() !== "")) return answer("sent");
+  const screened = screen(read, answer);
+  if (screened !== null) return screened;
 
   const limited = await reserveSend(request, deps);
   if (limited !== null) return answer("error", limited.retryAfter);
 
+  const form = anchor === null ? null : await namedForm(post, deps);
+  if (form === null) return answer("error");
+
+  return sendForm({
+    node: form.node,
+    answers: answersOf(post),
+    files: read.files,
+    back,
+    locale: form.locale,
+    request,
+    deps,
+    answer,
+  });
+}
+
+/** What a post read whole holds. */
+type ReadWhole = Extract<ReadPost, { kind: "read" }>;
+
+/**
+ * A post answered before its form is asked anything: one with too many
+ * fields, or with the spam trap filled, which is answered as a success.
+ * `null` for a post that goes on.
+ */
+function screen(
+  read: ReadWhole,
+  answer: (outcome: FormOutcome) => Response
+): Response | null {
+  if (read.tooManyFields) return answer("error");
+  const trap = read.fields.get(FORM_POST_FIELDS.honeypot) ?? [];
+  return trap.some(value => value.trim() !== "") ? answer("sent") : null;
+}
+
+/**
+ * The form the hidden fields `names` name, read from the published
+ * document, upgraded as its page draws it, and the page's language; `null`
+ * where they name none that can be read. A document reference that cannot
+ * be parsed is refused before any read.
+ */
+async function namedForm(
+  names: ReadonlyMap<string, readonly string[]>,
+  deps: ReceiverDeps
+): Promise<{ readonly node: BlockNode; readonly locale?: string } | null> {
   const document = parseDefiningDocument(
-    post.get(FORM_POST_FIELDS.document)?.[0]
+    names.get(FORM_POST_FIELDS.document)?.[0]
   );
-  const nodeId = post.get(FORM_POST_FIELDS.node)?.[0];
-  if (document === null || nodeId === undefined || anchor === null) {
-    return answer("error");
-  }
-  const locale = localeOf(post.get(FORM_POST_FIELDS.locale)?.[0]);
+  const nodeId = names.get(FORM_POST_FIELDS.node)?.[0];
+  if (document === null || nodeId === undefined) return null;
+  const locale = localeOf(names.get(FORM_POST_FIELDS.locale)?.[0]);
   let node: BlockNode | null;
   try {
     node = await deps.readNode(document, nodeId, locale);
   } catch {
     deps.logger.warn("[page-builder] A form's page could not be read.");
-    return answer("error");
+    return null;
   }
-  if (node === null || node.type !== FORM_BLOCK.name) return answer("error");
+  if (node === null || node.type !== FORM_BLOCK.name) return null;
   const current = upgraded(node);
-  if (current === null) return answer("error");
+  if (current === null) return null;
+  return locale === undefined ? { node: current } : { node: current, locale };
+}
+
+/**
+ * The form a post carrying files names in its address, as the Form block
+ * draws such a form's `action`: the query holds the hidden fields a post
+ * holds in its body. `null` for a post that names none there, or is not
+ * multipart, which is read as every other post is.
+ */
+function namedInAddress(request: Request): Map<string, string[]> | null {
+  const type = (request.headers.get("content-type") ?? "").toLowerCase();
+  if (!type.startsWith("multipart/form-data")) return null;
+  let query: URLSearchParams;
+  try {
+    query = new URL(request.url).searchParams;
+  } catch {
+    return null;
+  }
+  if (
+    !query.has(FORM_POST_FIELDS.document) ||
+    !query.has(FORM_POST_FIELDS.node)
+  )
+    return null;
+  const named = new Map<string, string[]>();
+  for (const name of Object.values(BLOCK_POST_FIELDS)) {
+    const value = query.get(name);
+    if (value !== null) named.set(name, [value]);
+  }
+  return named;
+}
+
+/**
+ * Receive a post whose form its address names: counted against the send
+ * limit, and its form read, before a byte of it is, so its size is capped at
+ * what that form's file fields take together. A post over the cap is sent
+ * back as refused without being read.
+ */
+async function receiveNamedPost(
+  request: Request,
+  named: Map<string, string[]>,
+  deps: ReceiverDeps
+): Promise<Response> {
+  const back = returnPath(named.get(FORM_POST_FIELDS.returnTo)?.[0]);
+  const anchor = anchorOf(named);
+  const answer = (outcome: FormOutcome, retryAfter?: number): Response =>
+    redirect(back, anchor, outcome, retryAfter);
+
+  // Counted first, the spam trap's post too: a post carrying files may be
+  // large, and none is read for a visitor past the limit.
+  const limited = await reserveSend(request, deps);
+  if (limited !== null) return answer("error", limited.retryAfter);
+
+  const form = anchor === null ? null : await namedForm(named, deps);
+  if (form === null) return answer("error");
+  const picked = pickedForm(form.node);
+  const found =
+    picked === null ? undefined : await describeFor(picked, form.locale, deps);
+  if (found !== undefined && found.kind !== "described") {
+    return answer(found.kind);
+  }
+  const read = await readPost(
+    request,
+    MOST_POST_BYTES + fileRoom(found?.description.fields ?? [])
+  );
+  if (read.kind === "refused") {
+    // Too large for its form: the visitor goes back to it, told so.
+    return read.status === 413
+      ? answer("invalid")
+      : plain(read.status, read.message);
+  }
+  const screened = screen(read, answer);
+  if (screened !== null) return screened;
 
   return sendForm({
-    node: current,
-    answers: answersOf(post),
+    node: form.node,
+    answers: answersOf(read.fields),
+    files: read.files,
     back,
-    locale,
+    locale: form.locale,
     request,
     deps,
     answer,
+    ...(found === undefined ? {} : { described: found }),
   });
+}
+
+/**
+ * The bytes a form's files may take in one post: each `file` field's
+ * largest file times the files it takes. A field stating no size adds
+ * nothing. It is an allowance for the whole post, not for each file: the
+ * provider checks every file against its own field's limit.
+ */
+function fileRoom(fields: readonly FormFieldDescription[]): number {
+  let room = 0;
+  for (const field of fields) {
+    if (field.kind !== "file") continue;
+    const size = field.maxSize;
+    if (size === undefined || !Number.isFinite(size) || size <= 0) continue;
+    const count =
+      field.maxFiles !== undefined && Number.isFinite(field.maxFiles)
+        ? Math.min(
+            Math.max(Math.floor(field.maxFiles), 1),
+            MOST_FILES_PER_FIELD
+          )
+        : 1;
+    room += Math.floor(size) * count;
+  }
+  return room;
 }
 
 /**
@@ -184,14 +333,18 @@ export async function receiveFormPost(
 async function sendForm(send: {
   readonly node: BlockNode;
   readonly answers: Map<string, string[]>;
+  /** The files the post carried, by field name. */
+  readonly files: ReadonlyMap<string, readonly File[]>;
   /** The same-site path the visitor came from and goes back to. */
   readonly back: string;
   readonly locale: string | undefined;
   readonly request: Request;
   readonly deps: ReceiverDeps;
   readonly answer: (outcome: FormOutcome) => Response;
+  /** The picked form's description, where it was read before the post. */
+  readonly described?: Described;
 }): Promise<Response> {
-  const { node, answers, back, locale, request, deps, answer } = send;
+  const { node, answers, files, back, locale, request, deps, answer } = send;
   const picked = pickedForm(node);
   const chosen = afterSendingChosen(node, picked !== null);
   // Where the block itself sends a visitor once a send is accepted.
@@ -203,18 +356,17 @@ async function sendForm(send: {
     const sent = await sendSimpleForm(node, answers, deps);
     return sent === "sent" && chosen === "page" ? blockPage() : answer(sent);
   }
-  const outcome = await sendToProvider(
+  const outcome = await sendToProvider({
     picked,
     answers,
+    files,
     locale,
     request,
     deps,
-    chosen
-  );
+    chosen,
+    ...(send.described === undefined ? {} : { described: send.described }),
+  });
   if (outcome.kind === "block-page") return blockPage();
-  if (outcome.kind === "needs-script") {
-    return plain(422, FORM_FILE_NEEDS_SCRIPT);
-  }
   return outcome.kind === "page"
     ? redirect(outcome.href, null, "sent")
     : answer(outcome.kind);
@@ -326,11 +478,13 @@ function webAddress(raw: string): string | null {
   }
 }
 
-/** A post's fields, or why it was refused before any was read. */
+/** A post's fields and files, or why it was refused before any was read. */
 type ReadPost =
   | {
       readonly kind: "read";
       readonly fields: Map<string, string[]>;
+      /** The files it carried, by field name; never an empty file input. */
+      readonly files: Map<string, File[]>;
       readonly tooManyFields: boolean;
     }
   | {
@@ -339,8 +493,11 @@ type ReadPost =
       readonly message: string;
     };
 
-/** Read a post's body, capped, and parse it as the form encodings a browser sends. */
-async function readPost(request: Request): Promise<ReadPost> {
+/**
+ * Read a post's body, capped at `most` bytes, and parse it as the form
+ * encodings a browser sends.
+ */
+async function readPost(request: Request, most: number): Promise<ReadPost> {
   // The media type is compared without case; the header itself is parsed as
   // sent, since a multipart boundary is matched exactly.
   const header = request.headers.get("content-type") ?? "";
@@ -349,9 +506,9 @@ async function readPost(request: Request): Promise<ReadPost> {
   if (!urlencoded && !type.startsWith("multipart/form-data")) {
     return refused(415, "Send this form from its page.");
   }
-  const bytes = await cappedBody(request, MOST_POST_BYTES);
+  const bytes = await cappedBody(request, most);
   if (bytes === null) return refused(413, "This form's answers are too long.");
-  let entries: [string, string | null][];
+  let entries: [string, string | File][];
   try {
     entries = urlencoded
       ? [...new URLSearchParams(new TextDecoder().decode(bytes))]
@@ -361,26 +518,33 @@ async function readPost(request: Request): Promise<ReadPost> {
               headers: { "content-type": header },
             }).formData()
           ).entries(),
-        ].map(([name, value]) => [
-          name,
-          // A file is not an answer the receiver passes on.
-          typeof value === "string" ? value : null,
-        ]);
+        ];
   } catch {
     return refused(400, "This form's answers could not be read.");
   }
   const fields = new Map<string, string[]>();
+  const files = new Map<string, File[]>();
   for (const [name, value] of entries.slice(0, MOST_POST_FIELDS)) {
-    if (value === null) continue;
-    const values = fields.get(name) ?? [];
-    values.push(value);
-    fields.set(name, values);
+    if (typeof value === "string") {
+      fields.set(name, [...(fields.get(name) ?? []), value]);
+    } else if (!leftEmpty(value)) {
+      files.set(name, [...(files.get(name) ?? []), value]);
+    }
   }
   return {
     kind: "read",
     fields,
+    files,
     tooManyFields: entries.length > MOST_POST_FIELDS,
   };
+}
+
+/**
+ * A file input the visitor left empty, which a browser still sends: a part
+ * with no name and no bytes.
+ */
+function leftEmpty(file: File): boolean {
+  return file.name === "" && file.size === 0;
 }
 
 function refused(status: number, message: string): ReadPost {
@@ -546,27 +710,27 @@ function pickedForm(node: BlockNode): PickedForm | null {
 type ProviderOutcome =
   | { readonly kind: FormOutcome }
   | { readonly kind: "page"; readonly href: string }
-  | { readonly kind: "block-page" }
-  | { readonly kind: "needs-script" };
+  | { readonly kind: "block-page" };
+
+/** A picked form's provider and its public description. */
+interface Described {
+  readonly kind: "described";
+  readonly provider: FormProvider;
+  readonly description: FormDescription;
+}
 
 /**
- * Hand a post to the provider of a form the block picked. The provider's
- * public description is read first, so only the fields it describes reach
- * it and a form it no longer offers is refused before it is asked to take
- * anything.
+ * The public description of a form the block picked, with its provider; or
+ * the outcome to show where there is none to send to: not installed, closed,
+ * gone, or failing.
  */
-async function sendToProvider(
+async function describeFor(
   picked: PickedForm,
-  answers: Map<string, string[]>,
   locale: string | undefined,
-  request: Request,
-  deps: ReceiverDeps,
-  chosen: AfterSendingChoice
-): Promise<ProviderOutcome> {
+  deps: ReceiverDeps
+): Promise<Described | { readonly kind: "closed" | "error" }> {
   const provider = deps.provider(picked.provider);
   if (provider === undefined) return { kind: "error" };
-  let result: FormAcceptResult;
-  let description: FormDescription;
   try {
     const described = await provider.describe(picked.ref, {
       access: { as: "public" },
@@ -577,14 +741,57 @@ async function sendToProvider(
         kind: described.unavailable === "closed" ? "closed" : "error",
       };
     }
-    description = described;
-    // A plain form post through the page builder carries no file, and the
-    // file is never dropped without a word: such a form is refused here.
-    if (description.fields.some(field => field.kind === "file")) {
-      return { kind: "needs-script" };
+    return { kind: "described", provider, description: described };
+  } catch {
+    deps.logger.warn("[page-builder] A form provider failed to take a send.", {
+      provider: provider.id,
+    });
+    return { kind: "error" };
+  }
+}
+
+/** The files of the form's own `file` fields, every other name trimmed. */
+function describedFiles(
+  fields: readonly FormFieldDescription[],
+  files: ReadonlyMap<string, readonly File[]>
+): FormPost["files"] {
+  const kept = new Map<string, readonly File[]>();
+  for (const field of fields) {
+    const sent = files.get(field.name);
+    if (field.kind === "file" && sent !== undefined && sent.length > 0) {
+      kept.set(field.name, sent);
     }
+  }
+  return kept.size === 0 ? undefined : kept;
+}
+
+/**
+ * Hand a post to the provider of a form the block picked. The provider's
+ * public description is read first, so only the fields it describes reach
+ * it and a form it no longer offers is refused before it is asked to take
+ * anything.
+ */
+async function sendToProvider(send: {
+  readonly picked: PickedForm;
+  readonly answers: Map<string, string[]>;
+  readonly files: ReadonlyMap<string, readonly File[]>;
+  readonly locale: string | undefined;
+  readonly request: Request;
+  readonly deps: ReceiverDeps;
+  readonly chosen: AfterSendingChoice;
+  /** Read already, before the post was. */
+  readonly described?: Described;
+}): Promise<ProviderOutcome> {
+  const { picked, answers, files, locale, request, deps, chosen } = send;
+  const found = send.described ?? (await describeFor(picked, locale, deps));
+  if (found.kind !== "described") return found;
+  const { provider, description } = found;
+  let result: FormAcceptResult;
+  try {
+    const sentFiles = describedFiles(description.fields, files);
     result = await provider.accept(picked.ref, {
       answers: describedAnswers(description.fields, answers),
+      ...(sentFiles === undefined ? {} : { files: sentFiles }),
       ...(locale === undefined ? {} : { locale }),
       request,
     });

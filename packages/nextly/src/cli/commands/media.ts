@@ -772,8 +772,9 @@ async function runMediaCommand(
  *
  * Booted as the plugin lifecycle command boots, with the config as the app
  * wrote it and boot migrations off, and torn down in a `finally`, so a
- * rebuild that fails leaves no running plugins behind. The connection stays
- * open for the caller to close.
+ * rebuild that fails leaves no running plugins behind, and no readiness read
+ * the boot began still running: the connection stays open for the caller to
+ * close, which it does at once.
  */
 async function reindexUsageWithServices(
   loaded: Awaited<ReturnType<typeof loadConfig>>,
@@ -790,6 +791,9 @@ async function reindexUsageWithServices(
   const { getHookRegistry } = await import("../../hooks/hook-registry");
   const { reindexMediaUsage } = await import(
     "../../domains/media/usage/reindex-usage"
+  );
+  const { stopCompanionReadinessWarmUp } = await import(
+    "../../init/warm-companion-readiness"
   );
   const { appConfig, pluginConsent, projectRoot } = loaded;
   try {
@@ -829,6 +833,8 @@ async function reindexUsageWithServices(
       say: line => console.log(line),
     });
   } finally {
+    // Before the teardown, while the command's connection is still open.
+    await stopCompanionReadinessWarmUp();
     await destroyRegisteredPlugins();
     clearServices();
   }

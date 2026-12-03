@@ -223,7 +223,10 @@ import type { RunProdMigrationsArgs } from "../init/prod-migrations";
 import { isProductionStart } from "../init/production-start";
 import { bootSeedingFollows } from "../init/seed-permissions";
 import { unwrittenSlugs } from "../init/sync-outcome";
-import { startCompanionReadinessWarmUp } from "../init/warm-companion-readiness";
+import {
+  startCompanionReadinessWarmUp,
+  stopCompanionReadinessWarmUp,
+} from "../init/warm-companion-readiness";
 import { env } from "../lib/env";
 import type { RateLimitStore } from "../middleware/rate-limit";
 import { maskingServiceLogger } from "../observability/mask-emails";
@@ -239,7 +242,10 @@ import {
   installedBuilderEntities,
   publishBuilderExtensions,
 } from "../plugins/extended-types";
-import { reportUserMenuItemProblems } from "../plugins/header-item";
+import {
+  reportUserMenuItemProblems,
+  reportUserMenuOverflow,
+} from "../plugins/header-item";
 import { setInitializedPlugins } from "../plugins/initialized-plugins";
 import {
   collectCustomPermissions,
@@ -366,6 +372,7 @@ import { replaceFieldFunctions } from "../shared/lib/field-level-registry";
 import type {
   AdminConfig,
   AuthConfig,
+  NextlyConfig,
   SanitizedRateLimitingConfig,
 } from "../shared/types/config";
 import { DEFAULT_MIGRATIONS_DIR } from "../shared/types/migrations-dir-default";
@@ -677,6 +684,14 @@ export interface NextlyServiceConfig {
    * writes nothing.
    */
   perLanguageStorage?: boolean;
+
+  /**
+   * The config's AI setting, carried so the boot records whether AI is locked
+   * off. Not in the view a plugin's `setup` receives, so no plugin clears it.
+   *
+   * @experimental
+   */
+  ai?: NextlyConfig["ai"];
 }
 
 // ============================================================
@@ -1647,8 +1662,11 @@ async function registerServicesOnce(
   // a provider at request time: the route helpers ask the page-metadata
   // provider for every page's head. From the same list, so a plugin that never
   // ran its `init` is never the one asked.
+  // The config's AI setting goes with them: the AI lock is recorded from it and
+  // `NEXTLY_AI` once, at the same point.
   recordCapabilityProviders(
-    globalForReg.__nextly_pluginTeardown.map(entry => entry.plugin)
+    globalForReg.__nextly_pluginTeardown.map(entry => entry.plugin),
+    { ai: transformedConfig.ai }
   );
 
   // ----------------------------------------
@@ -1711,7 +1729,8 @@ async function registerServicesOnce(
   // Every translated entity's translation table resolved in the background, so
   // a write inside a caller's own transaction finds the verdict it can only
   // read (see `init/warm-companion-readiness`). Not awaited: a cold start does
-  // not wait for one probe per translated entity.
+  // not wait for one probe per translated entity. The services' teardown stops
+  // it, and waits for a read under way, before the connection closes.
   startCompanionReadinessWarmUp({
     adapter,
     registries: {
@@ -2041,6 +2060,12 @@ function logRegisteredPlugins(
   // Beside it for the same reason: a malformed person's-menu item is left
   // out of the menu without a word otherwise.
   reportUserMenuItemProblems(transformedConfig.plugins, logger);
+  // And which well-formed ones the admin moves to Help, past the menu's two.
+  reportUserMenuOverflow(
+    transformedConfig.plugins,
+    transformedConfig.admin?.pluginOverrides,
+    logger
+  );
 
   // Once per start, here rather than in the admin metadata, which is built on
   // every request. Reported in development only and never thrown: the value
@@ -6409,6 +6434,10 @@ async function releaseServices(opts: {
   // A media delete's timer finishes through them too: it stops with them, and
   // the job queued with the delete's marks finishes what it would have.
   stopDeleteWindowTimers();
+  // Before the adapter disconnects, so a readiness read under way finishes
+  // with it rather than failing on the closed pool, and one not yet begun
+  // never begins.
+  await stopCompanionReadinessWarmUp();
   // Before the adapter disconnects, so destroy can still use db.
   await destroyRegisteredPlugins();
   // Before the adapter disconnects, so a sweep under way finishes with it.
@@ -6474,6 +6503,11 @@ export function clearServices(): void {
   // Stopped first, for the reason `releaseServices` gives.
   stopGrantsExpiryRetry();
   stopDeleteWindowTimers();
+  // Synchronous here, so not waited for: a readiness warm-up not yet begun
+  // never begins, and one reading finishes on its own and logs nothing. A
+  // caller about to close the connection awaits `stopCompanionReadinessWarmUp`
+  // first, as the commands' teardowns do.
+  void stopCompanionReadinessWarmUp();
   // Plugins still running are torn down at the next registration, and their
   // `destroy` may still need the services they were started with: those move
   // aside for them rather than vanish, their contexts re-pointed at them for

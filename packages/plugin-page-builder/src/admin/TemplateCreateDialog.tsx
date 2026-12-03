@@ -18,7 +18,8 @@
  *   newest typed value wins: an earlier answer arriving late is dropped.
  * - **The start**: "Article" or "Blank". The same dry run answers which the
  *   site would choose (Article where the collection has a title field), so
- *   the dialog offers the server's default rather than guessing it.
+ *   the dialog offers the server's default rather than guessing it, and
+ *   which parts Article connects, so its line and picture name only those.
  * - **"Create and open builder"**: the template is made as a draft, never
  *   published, and opens in the builder, previewing the entry it was asked
  *   from where there is one, else the most recent.
@@ -57,6 +58,7 @@ import { useEffect, useId, useRef, useState, type JSX } from "react";
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 import {
   TEMPLATE_ROUTING_ROUTE_PATH,
+  type ArticlePart,
   type TemplateAction,
   type TemplateRoutingAccess,
   type TemplateStart,
@@ -140,6 +142,8 @@ type CreateJudgement =
   | {
       readonly kind: "judged";
       readonly start: TemplateStart;
+      /** The parts Article connects, or null where the site did not say. */
+      readonly connects: readonly ArticlePart[] | null;
       readonly refusals: readonly string[];
     }
   | { readonly kind: "failed"; readonly message: string };
@@ -187,6 +191,7 @@ function useCreateJudgement(
                 : {
                     kind: "judged",
                     start: result.start,
+                    connects: result.connects ?? null,
                     refusals: result.refusals,
                   },
           });
@@ -300,18 +305,29 @@ function useAddressState(facts: TemplateCreateFacts): AddressState {
   };
 }
 
-/** The start: the author's choice, else the site's default once it has said. */
+/**
+ * The start: the author's choice, else the site's default once it has said,
+ * and the parts Article connects, as first said: the collection's fields do
+ * not change while the address is typed.
+ */
 function useStart(judgement: CreateJudgement): {
   readonly start: TemplateStart | null;
-  readonly defaulted: TemplateStart | null;
+  readonly connects: readonly ArticlePart[] | null;
   readonly choose: (start: TemplateStart) => void;
 } {
   const [chosen, setChosen] = useState<TemplateStart | null>(null);
-  const [defaulted, setDefaulted] = useState<TemplateStart | null>(null);
+  const [defaulted, setDefaulted] = useState<{
+    readonly start: TemplateStart;
+    readonly connects: readonly ArticlePart[] | null;
+  } | null>(null);
   if (defaulted === null && judgement.kind === "judged") {
-    setDefaulted(judgement.start);
+    setDefaulted({ start: judgement.start, connects: judgement.connects });
   }
-  return { start: chosen ?? defaulted, defaulted, choose: setChosen };
+  return {
+    start: chosen ?? defaulted?.start ?? null,
+    connects: defaulted?.connects ?? null,
+    choose: setChosen,
+  };
 }
 
 /** The template made, and why not, with what makes or opens it. */
@@ -405,7 +421,7 @@ function CreateForm({
     address.mode !== "pending" && address.typedAddress !== null,
     attempt
   );
-  const { start, defaulted, choose } = useStart(judgement);
+  const { start, connects, choose } = useStart(judgement);
   const { refusal, made, make } = useMakeTemplate(facts, onCreating);
   // Nothing changes while the template is made, or once it is.
   const frozen = creating || made !== null;
@@ -427,9 +443,8 @@ function CreateForm({
       />
       <StartSection
         start={start}
-        // Until the site has said, the line names the title, as most
-        // collections have one.
-        hasTitle={defaulted !== "blank"}
+        // Until the site has said, the line names every part.
+        connects={connects}
         onChoose={choose}
         frozen={frozen}
       />
@@ -759,12 +774,12 @@ function JudgementAlert({
 /** "Start from": Article or Blank, each a card with a small picture. */
 function StartSection({
   start,
-  hasTitle,
+  connects,
   onChoose,
   frozen,
 }: {
   start: TemplateStart | null;
-  hasTitle: boolean;
+  connects: readonly ArticlePart[] | null;
   onChoose: (start: TemplateStart) => void;
   frozen: boolean;
 }): JSX.Element {
@@ -784,8 +799,8 @@ function StartSection({
         <StartCard
           value="article"
           label={WORDS.article}
-          says={WORDS.articleSays(hasTitle)}
-          picture={<ArticlePicture title={hasTitle} />}
+          says={WORDS.articleSays(connects)}
+          picture={<ArticlePicture connects={connects} />}
         />
         <StartCard
           value="blank"
@@ -826,20 +841,52 @@ function StartCard({
   );
 }
 
-/** Article's picture: a date, the title where there is one, an image, text. */
-function ArticlePicture({ title }: { title: boolean }): JSX.Element {
+/**
+ * Article's picture: a bar for each part it connects, in the layout's order
+ * (date, title, image, body), every part until the site has said which.
+ */
+function ArticlePicture({
+  connects,
+}: {
+  connects: readonly ArticlePart[] | null;
+}): JSX.Element {
+  const has = (part: ArticlePart): boolean =>
+    connects === null || connects.includes(part);
   return (
     <span
       aria-hidden="true"
       className="grid h-[84px] content-start gap-1 rounded-md border border-border bg-background px-[18px] py-2"
     >
-      <i className="block h-[3px] w-[30%] rounded-sm bg-muted-foreground/50" />
-      {title ? (
-        <i className="block h-[7px] w-3/4 rounded-sm bg-foreground/80" />
+      {has("date") ? (
+        <i
+          data-article-part="date"
+          className="block h-[3px] w-[30%] rounded-sm bg-muted-foreground/50"
+        />
       ) : null}
-      <i className="block h-[26px] rounded-sm bg-muted-foreground/25" />
-      <i className="block h-[3px] rounded-sm bg-border" />
-      <i className="block h-[3px] w-4/5 rounded-sm bg-border" />
+      {has("title") ? (
+        <i
+          data-article-part="title"
+          className="block h-[7px] w-3/4 rounded-sm bg-foreground/80"
+        />
+      ) : null}
+      {has("image") ? (
+        <i
+          data-article-part="image"
+          className="block h-[26px] rounded-sm bg-muted-foreground/25"
+        />
+      ) : null}
+      {has("body") ? (
+        <>
+          <i
+            data-article-part="body"
+            className="block h-[3px] rounded-sm bg-border"
+          />
+          <i
+            data-article-part="body"
+            className="block h-[3px] w-4/5 rounded-sm bg-border"
+          />
+        </>
+      ) : null}
     </span>
   );
 }

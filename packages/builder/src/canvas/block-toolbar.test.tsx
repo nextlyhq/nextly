@@ -23,6 +23,7 @@ import {
   type NestingSource,
 } from "@nextlyhq/blocks-engine";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -48,6 +49,11 @@ import { Canvas } from "./canvas";
 import { useEditorState, type EditorState } from "../editor-state";
 import { HoveredBlockProvider, useHoveredBlockSetter } from "./hovered-block";
 import { BlockKeyboardActions } from "../shell/keyboard-actions";
+import {
+  formatBar,
+  TEXT_FORMAT_ACTIONS,
+  type FormatTarget,
+} from "./format-bar-state";
 import { toolbarActions } from "./toolbar-actions";
 import { EDITING_ATTRIBUTE } from "./use-inline-text";
 import { VisitorUnreadableBadges } from "../shell/visitor-unreadable-badges";
@@ -1325,6 +1331,177 @@ describe("BlockToolbar", () => {
       );
       expect(bar.hasAttribute("data-typing")).toBe(true);
     } finally {
+      boxes.mockRestore();
+    }
+  });
+
+  it("steps aside while words are selected in a block whose bar is inside it", () => {
+    // A header's Text at the top of the canvas: its bar is drawn inside it,
+    // over the words the format bar is drawn for.
+    const boxes = topBlockBoxes();
+    const words = (collapsed: boolean) => ({
+      collapsed,
+      bold: false,
+      italic: false,
+      link: null,
+    });
+    try {
+      render(
+        <div data-scroller="" style={{ overflowY: "auto" }}>
+          {tree(editorSpy(pair(), "a"), {})}
+        </div>
+      );
+      const bar = screen.getByRole("toolbar", { name: "Block actions" });
+      expect(bar.getAttribute("data-side")).toBe("inside");
+      const aside = () => bar.hasAttribute("data-typing");
+      const text = typedText("a");
+      const target: FormatTarget = {
+        element: text,
+        session: {
+          format: vi.fn(),
+          link: vi.fn(),
+          focus: vi.fn(),
+          selection: vi.fn(() => undefined),
+        },
+        actions: TEXT_FORMAT_ACTIONS,
+        finish: vi.fn(),
+      };
+
+      // The caret alone draws no format bar, and the bar stays.
+      act(() => {
+        formatBar.open(target);
+        formatBar.selected(words(true));
+      });
+      expect(aside()).toBe(false);
+
+      // Words selected: the format bar is drawn, and the bar steps aside.
+      act(() => formatBar.selected(words(false)));
+      expect(aside()).toBe(true);
+
+      // The selection goes: back, with no key or pointer move.
+      act(() => formatBar.selected(words(true)));
+      expect(aside()).toBe(false);
+
+      // Selected again, then a pointer move brings it back, as after typing.
+      act(() => formatBar.selected(words(false)));
+      expect(aside()).toBe(true);
+      fireEvent.pointerMove(document);
+      expect(aside()).toBe(false);
+
+      // Typing over selected words closes the format bar: the bar stays
+      // aside for the typing.
+      act(() => formatBar.selected(words(false)));
+      fireEvent.keyDown(text, { key: "h" });
+      act(() => formatBar.selected(words(true)));
+      expect(aside()).toBe(true);
+    } finally {
+      act(() => formatBar.close(typedText("a")));
+      boxes.mockRestore();
+    }
+  });
+
+  it("steps aside at once for words already selected when it is drawn again", () => {
+    // A drag hides the bar while the words stay selected: the bar drawn
+    // after it reads them as it starts listening, with no change to wait for.
+    const boxes = topBlockBoxes();
+    try {
+      const editor = editorSpy(pair(), "a");
+      const shown = (hidden: boolean) => (
+        <div data-scroller="" style={{ overflowY: "auto" }}>
+          {tree(editor, { hidden })}
+        </div>
+      );
+      const { rerender } = render(shown(false));
+      rerender(shown(true));
+      const text = typedText("a");
+      act(() => {
+        formatBar.open({
+          element: text,
+          session: {
+            format: vi.fn(),
+            link: vi.fn(),
+            focus: vi.fn(),
+            selection: vi.fn(() => undefined),
+          },
+          actions: TEXT_FORMAT_ACTIONS,
+          finish: vi.fn(),
+        });
+        formatBar.selected({
+          collapsed: false,
+          bold: false,
+          italic: false,
+          link: null,
+        });
+      });
+      rerender(shown(false));
+      const bar = screen.getByRole("toolbar", { name: "Block actions" });
+      expect(bar.getAttribute("data-side")).toBe("inside");
+      expect(bar.hasAttribute("data-typing")).toBe(true);
+    } finally {
+      act(() => formatBar.close(typedText("a")));
+      boxes.mockRestore();
+    }
+  });
+
+  it("stops listening to the format bar once it is gone", () => {
+    const boxes = topBlockBoxes();
+    const original = formatBar.subscribe;
+    const stops: ReturnType<typeof vi.fn>[] = [];
+    const subscribe = vi
+      .spyOn(formatBar, "subscribe")
+      .mockImplementation(listener => {
+        const stop = vi.fn(original(listener));
+        stops.push(stop);
+        return stop;
+      });
+    try {
+      const view = render(
+        <div data-scroller="" style={{ overflowY: "auto" }}>
+          {tree(editorSpy(pair(), "a"), {})}
+        </div>
+      );
+      expect(stops.length).toBeGreaterThan(0);
+      view.unmount();
+      for (const stop of stops) expect(stop).toHaveBeenCalledTimes(1);
+    } finally {
+      subscribe.mockRestore();
+      boxes.mockRestore();
+    }
+  });
+
+  it("stays when the words selected are in a block that is not selected", () => {
+    const boxes = topBlockBoxes();
+    try {
+      render(
+        <div data-scroller="" style={{ overflowY: "auto" }}>
+          {tree(editorSpy(pair(), "a"), {})}
+        </div>
+      );
+      const bar = screen.getByRole("toolbar", { name: "Block actions" });
+      expect(bar.getAttribute("data-side")).toBe("inside");
+      const other = typedText("b");
+      act(() => {
+        formatBar.open({
+          element: other,
+          session: {
+            format: vi.fn(),
+            link: vi.fn(),
+            focus: vi.fn(),
+            selection: vi.fn(() => undefined),
+          },
+          actions: TEXT_FORMAT_ACTIONS,
+          finish: vi.fn(),
+        });
+        formatBar.selected({
+          collapsed: false,
+          bold: false,
+          italic: false,
+          link: null,
+        });
+      });
+      expect(bar.hasAttribute("data-typing")).toBe(false);
+    } finally {
+      act(() => formatBar.close(typedText("b")));
       boxes.mockRestore();
     }
   });

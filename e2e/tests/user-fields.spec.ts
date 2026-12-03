@@ -41,7 +41,7 @@ async function chooseType(page: Page, search: string, label: string) {
 test.describe.configure({ mode: "serial", lock: [LOCK.usersRoles] });
 
 test("a custom field can be created", async ({ page }) => {
-  await gotoAdmin(page, "/users/fields/create");
+  await gotoAdmin(page, "/builder/user-fields/create");
 
   // The type and label are chosen in the field picker.
   await chooseType(page, "text", FIELD_LABEL);
@@ -56,14 +56,16 @@ test("a custom field can be created", async ({ page }) => {
 
   // Generous timeout: dev mode compiles the list route on first navigation,
   // and a timeout here strands the created row for the retry to collide with.
-  await expect(page).toHaveURL(/\/admin\/users\/fields$/, { timeout: 15_000 });
+  await expect(page).toHaveURL(/\/admin\/builder\/user-fields$/, {
+    timeout: 15_000,
+  });
   await expect(page.getByText(FIELD_NAME).first()).toBeVisible();
 });
 
 test("name and type are fixed once the field exists", async ({ page }) => {
-  await gotoAdmin(page, "/users/fields");
+  await gotoAdmin(page, "/builder/user-fields");
   await page.getByRole("button", { name: FIELD_NAME }).click();
-  await expect(page).toHaveURL(/\/admin\/users\/fields\/edit\//);
+  await expect(page).toHaveURL(/\/admin\/builder\/user-fields\/edit\//);
 
   // Both identify the backing column, and the reconciler only ever adds
   // columns: renaming would stand the old one up alongside its stranded data.
@@ -92,7 +94,7 @@ test("the server refuses a name that would displace a built-in", async ({
   page,
   request,
 }) => {
-  await gotoAdmin(page, "/users/fields");
+  await gotoAdmin(page, "/builder/user-fields");
 
   // Through the API the admin itself uses, carrying the session the browser
   // holds: the form disables these inputs, so the server guard is the one that
@@ -141,9 +143,9 @@ test("a field the server accepts can be edited in the form", async ({
   });
   expect(created.status(), "the server accepts camelCase").toBe(201);
 
-  await gotoAdmin(page, "/users/fields");
+  await gotoAdmin(page, "/builder/user-fields");
   await page.getByRole("button", { name: "phoneNumber" }).click();
-  await expect(page).toHaveURL(/\/admin\/users\/fields\/edit\//);
+  await expect(page).toHaveURL(/\/admin\/builder\/user-fields\/edit\//);
 
   await page
     .getByRole("textbox", { name: "Label", exact: true })
@@ -154,7 +156,9 @@ test("a field the server accepts can be edited in the form", async ({
   // bug did — it never left the edit page. Reading the field back proves the
   // stronger thing the redirect only implies: that the PATCH saved the label,
   // rather than redirecting on a write that changed nothing.
-  await expect(page).toHaveURL(/\/admin\/users\/fields$/, { timeout: 10_000 });
+  await expect(page).toHaveURL(/\/admin\/builder\/user-fields$/, {
+    timeout: 10_000,
+  });
 
   const list = await request.get("/admin/api/user-fields");
   const payload = (await list.json()) as {
@@ -165,7 +169,7 @@ test("a field the server accepts can be edited in the form", async ({
 });
 
 test("the server refuses a rename, and says why", async ({ page, request }) => {
-  await gotoAdmin(page, "/users/fields");
+  await gotoAdmin(page, "/builder/user-fields");
 
   const list = await request.get("/admin/api/user-fields");
   // `fields`, not `items`: this endpoint answers with its own envelope, unlike
@@ -204,18 +208,22 @@ test("the server refuses a rename, and says why", async ({ page, request }) => {
 
 test("adds, edits and reorders a field", async ({ page, request }) => {
   // Its own field to move past, so this does not lean on the tests above.
-  await gotoAdmin(page, "/users/fields/create");
+  await gotoAdmin(page, "/builder/user-fields/create");
   await chooseType(page, "text", "Office");
   await page.getByRole("button", { name: "Create Field" }).click();
-  await expect(page).toHaveURL(/\/admin\/users\/fields$/, { timeout: 15_000 });
+  await expect(page).toHaveURL(/\/admin\/builder\/user-fields$/, {
+    timeout: 15_000,
+  });
 
-  await gotoAdmin(page, "/users/fields/create");
+  await gotoAdmin(page, "/builder/user-fields/create");
   await chooseType(page, "text", "Department");
   await page
     .getByRole("textbox", { name: "Description" })
     .fill("Where they work");
   await page.getByRole("button", { name: "Create Field" }).click();
-  await expect(page).toHaveURL(/\/admin\/users\/fields$/, { timeout: 15_000 });
+  await expect(page).toHaveURL(/\/admin\/builder\/user-fields$/, {
+    timeout: 15_000,
+  });
 
   // Lifted with the keyboard alone and moved above Office, just before it. The
   // pauses give dnd-kit a frame to process each keyboard event.
@@ -256,16 +264,18 @@ test("adds, edits and reorders a field", async ({ page, request }) => {
 });
 
 test("saves and reloads, with no database review", async ({ page }) => {
-  await gotoAdmin(page, "/users/fields");
+  await gotoAdmin(page, "/builder/user-fields");
   await page.getByRole("button", { name: "department", exact: true }).click();
-  await expect(page).toHaveURL(/\/admin\/users\/fields\/edit\//);
+  await expect(page).toHaveURL(/\/admin\/builder\/user-fields\/edit\//);
 
   // A user field's change is saved as it is: nothing asks about the database.
   await page
     .getByRole("textbox", { name: "Description" })
     .fill("The team they belong to");
   await page.getByRole("button", { name: "Update Field" }).click();
-  await expect(page).toHaveURL(/\/admin\/users\/fields$/, { timeout: 15_000 });
+  await expect(page).toHaveURL(/\/admin\/builder\/user-fields$/, {
+    timeout: 15_000,
+  });
   await expect(page.getByRole("dialog")).toHaveCount(0);
 
   await page.getByRole("button", { name: "department", exact: true }).click();

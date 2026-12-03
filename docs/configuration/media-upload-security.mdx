@@ -84,6 +84,15 @@ Claimed: image/png    Bytes: <svg…>           → MAGIC_BYTE_MISMATCH (xml-con
 
 The SVG case is special: `file-type` returns `application/xml` for SVG (not `image/svg+xml`), so the validator treats them as equivalent only when the buffer's first 2KB contains an actual `<svg>` root. This closes a polyglot bypass where an attacker would claim `image/svg+xml` with non-SVG bytes to skip the sanitizer.
 
+## Headers on every served file
+
+Every address Nextly serves a file from on your own site sends the same headers for it: `/api/media/<id>/raw`, the uploads route, and, through `nextlyUploadHeaders()` in your `next.config`, the uploads Next.js serves as static files.
+
+- Every file: `X-Content-Type-Options: nosniff`, so a browser never takes it for another type.
+- An SVG: `Content-Security-Policy: default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox`. Opened directly, it runs no script, loads nothing, and gets an origin of its own, so even a sanitizer miss reaches nothing of your site. It's shown, not downloaded. `<img>` tags and CSS backgrounds draw it as before. The value is exported as `SVG_CSP_HEADER` from `nextly/storage` (with `getSvgSecurityHeaders()`), for a CDN or a route of your own.
+
+S3, Vercel Blob and UploadThing serve their files from their own hosts, apart from your site, with the `Content-Disposition` handling below. To send the same policy there too, add it to your CDN's response-header policy for `image/svg+xml`.
+
 ## Per-adapter Content-Disposition support
 
 `Content-Disposition: attachment` is the strongest mitigation against direct-navigation script execution (browser `<img>` rendering is already sandboxed; the threat is `<a href>` clicks and address-bar pastes).
@@ -92,7 +101,7 @@ The SVG case is special: `file-type` returns `application/xml` for SVG (not `ima
 | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `@nextlyhq/storage-s3` / R2 / MinIO | Full — passes through via `PutObjectCommand` `ContentDisposition`.                                                                                |
 | `@nextlyhq/storage-vercel-blob`     | **SVG: supported** via Vercel Blob's `downloadUrl` (the file URL with `?download=1` appended). The adapter returns this URL when the upload requests `contentDisposition: "attachment"`, so top-level navigation forces download while `<img src>` still renders the SVG inline. **HTML: refused** with `NextlyError.validation` (code `UNSUPPORTED_FOR_BACKEND`) — HTML is unsafe to host on a shared blob CDN regardless of disposition. |
-| `storage-local` (Next.js static `/public`) | Sanitization runs, but per-file response headers cannot be applied. Self-hosters wanting strict headers should serve through a CDN with a response-header policy. |
+| `storage-local` (Next.js static `/public`) | Not used: files are served from your own site, so instead every answer carries the SVG policy below and is shown inline. The uploads route sends it, and `nextlyUploadHeaders()` from `nextly/next` sends it for the files Next.js serves itself (see [How local uploads are served](/docs/guides/media-storage#how-local-uploads-are-served)). |
 | `@nextlyhq/storage-uploadthing`     | Investigation pending — see adapter README.                                                                                                       |
 
 ## Telemetry

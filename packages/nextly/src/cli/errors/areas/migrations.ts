@@ -1451,6 +1451,10 @@ export const MIGRATION_CODES = defineCodes({
       },
     ],
   },
+  MIGRATIONS_FOLDER_UNREADABLE: {
+    cause:
+      "`migrate:check` could not read the migrations folder: it may not list it, or a file stands where the folder should be.",
+  },
   SCHEMA_DRIFT: {
     cause:
       "The configuration has schema changes that no migration file holds yet.",
@@ -1636,6 +1640,48 @@ export function migrationSnapshotInvalid(message: string): CliError {
   });
 }
 
+/**
+ * A migrations folder `migrate:check` could not read: one it may not list, or a file where the
+ * folder should be. The check could not run, which is not the same as a history with no
+ * migrations, where every declared table would read as a change not yet in a migration.
+ */
+export function migrationsFolderUnreadable(
+  folder: string,
+  reason: string
+): CliError {
+  return new CliError("MIGRATIONS_FOLDER_UNREADABLE", {
+    what: `The migrations folder \`${folder}\` could not be read.`,
+    why: reason,
+    next: "Make it a folder this user may read, or point `db.migrationsDir` in the configuration at the folder that holds the migrations, and run the check again.",
+  });
+}
+
+/**
+ * `migrate:status --check` meeting the schema lock held, read without waiting for it or taking it:
+ * a migration is running, so the ledger may be part-written and the check cannot tell whether the
+ * database is in step. `holder` is who holds it, in `describeHolder`'s words.
+ */
+export function migrationInProgress(holder: string): CliError {
+  return new CliError("NEXTLY_MIGRATE_LOCK_BUSY", {
+    what: "A migration is in progress.",
+    why: holder,
+    next: "Run this check again when it finishes.",
+  });
+}
+
+/**
+ * `migrate:status --check` could not read the schema lock, so it cannot tell whether a run is
+ * writing the ledger: the check ends as could-not-run rather than judge a ledger that may be
+ * part-written. `reason` is the reading's, naming each lock that could not be read.
+ */
+export function migrationLockUnreadable(reason: string): CliError {
+  return new CliError("SCHEMA_LOCK_UNAVAILABLE", {
+    what: "Could not tell whether a migration is in progress.",
+    why: `The lock's state could not be read: ${reason}. A run this check cannot see may be writing the ledger.`,
+    next: "Check that the database user can read `nextly_schema_lock`, then run this check again; `--verbose` shows the details.",
+  });
+}
+
 /** A snapshot whose migration file is gone. */
 export function snapshotWithoutMigration(
   snapName: string,
@@ -1666,16 +1712,23 @@ export function schemaChangeWithoutMigration(
 ): CliError {
   if (moves.length > 0) {
     return new CliError("SCHEMA_DRIFT", {
-      what: `${count} pending schema change(s) detected.`,
+      what: notInAMigration(count),
       why: [...lines, perLanguageMoveWhy(moves)].join("\n"),
       next: perLanguageDriftNext(moves, others, CREATE_MIGRATION),
     });
   }
   return new CliError("SCHEMA_DRIFT", {
-    what: `${count} pending schema change(s) detected.`,
+    what: notInAMigration(count),
     why: lines.join("\n"),
-    next: CREATE_MIGRATION,
+    next: "Create a migration for them: `nextly migrate:create`.",
   });
+}
+
+/** The drift list's first line: how many schema changes no migration holds, the list following it. */
+function notInAMigration(count: number): string {
+  return count === 1
+    ? "1 schema change is not in a migration yet:"
+    : `${count} schema changes are not in a migration yet:`;
 }
 
 /**

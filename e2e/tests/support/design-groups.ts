@@ -71,3 +71,18 @@ export async function openDesignGroups(scope: Page | Locator): Promise<void> {
   }
   await expect(folded).toHaveCount(0);
 }
+
+/**
+ * Opens a section of the Text tab, once the tab's first group, Fonts, is
+ * drawn: before then the first group drawn may be the section itself, which
+ * a first visit opens and folds again as Fonts arrives.
+ */
+export async function openTextTabGroup(
+  panel: Locator,
+  name: string
+): Promise<void> {
+  await expect(
+    panel.getByRole("button", { name: headingName("Fonts") })
+  ).toBeVisible({ timeout: 30_000 });
+  await openDesignGroup(panel, name);
+}

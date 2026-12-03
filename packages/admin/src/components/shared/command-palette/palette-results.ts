@@ -2,7 +2,8 @@
  * What the command palette offers one reader, worked out from the same
  * sources the menus draw from: the Content panel's collections and Singles,
  * the Settings panel's table, the Builders pages, the plugins' menu items, the
- * types the reader may create, and the help links no plugin hides.
+ * types the reader may create, the help links no plugin hides, and the
+ * plugins' person's-menu items that menu has no room for.
  *
  * Pure, so what a reader is offered is decided in one place and can be read
  * without rendering: the palette only draws what this returns.
@@ -10,7 +11,12 @@
  * @module components/shared/command-palette/palette-results
  */
 
-import { computeHiddenHeaderButtons } from "@admin/components/layout/header/header-visibility";
+import {
+  computeHiddenHeaderButtons,
+  pluginUserMenuItems,
+  splitPluginUserMenuItems,
+  type PluginUserMenuEntry,
+} from "@admin/components/layout/header/header-visibility";
 import {
   canAccessApiKeys,
   canAccessWebhooks,
@@ -51,7 +57,7 @@ export interface PaletteSources {
   showBuilder: boolean;
 }
 
-export interface PaletteRow {
+interface PaletteRowBase {
   /** Unique across every group, so the list can tell two rows apart. */
   id: string;
   label: string;
@@ -61,7 +67,6 @@ export interface PaletteRow {
    * label, then what sets the row apart from one of the same label.
    */
   value: string;
-  href: string;
   /** Where the destination sits, drawn beside the label ("Settings", a plugin's name). */
   hint?: string;
   /** Opens outside the admin, in a new tab. */
@@ -69,6 +74,23 @@ export interface PaletteRow {
   /** Other words that find the row. */
   keywords?: string[];
 }
+
+/** A row that goes somewhere: in the admin, or away in a new tab. */
+export type PaletteLinkRow = PaletteRowBase & {
+  href: string;
+  pluginAction?: undefined;
+};
+
+/**
+ * A row that does something: a plugin's person's-menu item with an action,
+ * run as that menu runs it.
+ */
+export type PaletteActionRow = PaletteRowBase & {
+  href?: undefined;
+  pluginAction: PluginUserMenuEntry;
+};
+
+export type PaletteRow = PaletteLinkRow | PaletteActionRow;
 
 export interface PaletteResults {
   collections: PaletteRow[];
@@ -196,6 +218,7 @@ export function paletteResults(
           keywords: ["help", link.label],
         })
       ),
+      ...movedPluginMenuRows(sources.plugins),
     ],
   });
 }
@@ -247,7 +270,7 @@ export function openableSettingsHrefs(
 function settingsPages(
   hasPermission: (slug: string) => boolean,
   nav: readonly SettingsNavGroup[]
-): PaletteRow[] {
+): PaletteLinkRow[] {
   const access: SettingsNavAccess = {
     hasPermission,
     canAccessApiKeys: canAccessApiKeys(hasPermission),
@@ -275,8 +298,8 @@ function settingsPages(
 function pluginPages(
   plugins: PluginMetadata[] | undefined,
   hasPermission: (slug: string) => boolean
-): PaletteRow[] {
-  const rows: PaletteRow[] = [];
+): PaletteLinkRow[] {
+  const rows: PaletteLinkRow[] = [];
   const seen = new Set<string>();
   const add = (label: string, to: string, hint?: string) => {
     if (seen.has(to)) return;
@@ -300,4 +323,33 @@ function pluginPages(
       add(child.label, child.to, item.label);
   }
   return rows;
+}
+
+/**
+ * The plugins' person's-menu items past the menu's two, which the rail's Help
+ * menu offers too, in the same order: a link goes where it says (an absolute
+ * URL in a new tab, by the menus' own test), and an action runs as the menu
+ * runs it. Each is matched by its plugin's name as well as its label.
+ */
+function movedPluginMenuRows(
+  plugins: PluginMetadata[] | undefined
+): PaletteRow[] {
+  return splitPluginUserMenuItems(pluginUserMenuItems(plugins)).help.map(
+    (item): PaletteRow => {
+      const row = {
+        id: `action:plugin-menu:${item.plugin}`,
+        label: item.label,
+        // Two plugins may label an item alike; the plugin sets them apart.
+        value: `${item.label} ${item.plugin}`,
+        keywords: [item.label, item.plugin],
+      };
+      return item.to === undefined
+        ? { ...row, pluginAction: item }
+        : {
+            ...row,
+            href: item.to,
+            ...(isExternalHref(item.to) ? { external: true } : {}),
+          };
+    }
+  );
 }

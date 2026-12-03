@@ -16,11 +16,43 @@ export interface CoreIndex<K extends string> {
   readonly name: string;
   readonly columns: readonly [K, ...K[]];
   readonly unique?: true;
+  /**
+   * A hash index on PostgreSQL, for an equality lookup on one unbounded text
+   * column: a B-tree there refuses an entry past 2,704 bytes, so it would
+   * refuse to store a longer value, or to build over one already stored.
+   * MySQL and SQLite build the plain index. One column, never unique.
+   */
+  readonly method?: "hash";
+}
+
+/**
+ * Why PostgreSQL could not build `index` as a hash index, or null when it
+ * can: a hash index covers one column, never an expression list, and is
+ * never unique. The one rule both the Drizzle builder
+ * (`core-indexes-postgres`) and the DDL renderer (`createIndexSql`) refuse
+ * by, so a declaration one of them would build is never built differently,
+ * or quietly without its uniqueness, by the other.
+ */
+export function unbuildableHashIndex(index: {
+  readonly name: string;
+  readonly unique?: boolean;
+  readonly columns: readonly string[];
+  readonly expression?: string;
+}): string | null {
+  if (index.unique !== true && index.columns.length === 1 && !index.expression)
+    return null;
+  return `Index "${index.name}" asks for a hash index, which PostgreSQL builds on one column only and never as unique.`;
 }
 
 export const USERS_INDEXES = [
   { name: "users_email_unique", columns: ["email"], unique: true },
   { name: "users_created_at_idx", columns: ["createdAt"] },
+  // The avatar a user holds, which media's Unused view and count ask after for
+  // every item ("is this file someone's avatar?"): a lookup by value, so the
+  // count's work does not grow with items times users. A hash index on
+  // PostgreSQL, where `image` is unbounded text that an avatar address of any
+  // length must still fit; the lookup is equality only.
+  { name: "users_image_idx", columns: ["image"], method: "hash" },
 ] as const satisfies readonly CoreIndex<string>[];
 
 // Performance indexes for common queries.
@@ -112,6 +144,19 @@ export const NOTICES_INDEXES = [
   },
   // Retention removes the oldest first.
   { name: "nextly_notices_created_idx", columns: ["createdAt"] },
+  // A tab's page, in the order it pages: the person's items of one intent
+  // not yet Done (or Done), newest written first, ties by id. The unread
+  // count reads `nextly_notices_user_idx`, which starts with the person and
+  // `readAt`.
+  {
+    name: "nextly_notices_tab_idx",
+    columns: ["userId", "intent", "doneAt", "updatedAt", "id"],
+  },
+  // A person's open alerts, which the Alerts count and the critical mark read.
+  {
+    name: "nextly_notices_open_idx",
+    columns: ["userId", "intent", "resolvedAt"],
+  },
 ] as const satisfies readonly CoreIndex<string>[];
 
 export const DASHBOARD_PINS_INDEXES = [

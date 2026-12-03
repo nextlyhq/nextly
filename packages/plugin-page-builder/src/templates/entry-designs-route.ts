@@ -60,7 +60,22 @@ import {
 } from "@nextlyhq/plugin-sdk";
 import { z } from "nextly/zod";
 
+import { claimKey, pathOf, servedAddress } from "../address-claims/claim-key";
+import {
+  committedClaims,
+  storedKey,
+  type Claims,
+  type Holder,
+} from "../address-claims/claim-store";
+import {
+  ENTRY_SLUG_FIELD,
+  entryAddresses,
+  NO_ADDRESS,
+  servedAt,
+} from "../address-claims/entry-claims";
+import { claimLocales } from "../address-claims/page-claims";
 import { labelOf, pluralLabelOf } from "../collection-labels";
+import { ADDRESS_CLAIMS_SLUG } from "../collections/address-claims";
 import {
   entryDesignKey,
   TEMPLATE_COLLECTION_FIELD,
@@ -88,6 +103,7 @@ import {
   type EntryDesignsResponse,
   type TemplateState,
 } from "./entry-designs-contract";
+import { addressSegments } from "./template-addresses";
 import {
   templateCollectionProblem,
   type TemplateGuardSetup,
@@ -195,7 +211,10 @@ export interface EntryDesignsSetup {
 }
 
 /** The slice of the route context the read uses. */
-type EntryDesignsContext = Pick<PluginRouteContext, "caller">;
+type EntryDesignsContext = Pick<
+  PluginRouteContext,
+  "caller" | "services" | "self" | "dialect" | "config"
+>;
 
 /** What one read is about: a collection, and perhaps some entries of it. */
 export interface EntryDesignsAsk {
@@ -242,6 +261,20 @@ export interface EntryDesignsReads {
    * read as the caller, or null for one with no value yet to fill it.
    */
   entryAddress(collection: string, entry: string): Promise<string | null>;
+  /**
+   * `entry` as the caller reads it, its working copy included, with only the
+   * `fields` named, or null where they may not read it or it does not exist.
+   */
+  entryRow(
+    collection: string,
+    entry: string,
+    fields: readonly string[]
+  ): Promise<Record<string, unknown> | null>;
+  /**
+   * The document holding the address `path` in the site's default language,
+   * from the address store the content route serves by, or null for none.
+   */
+  addressHolder(path: string): Promise<Holder | null>;
 }
 
 /** A row's id as text, or undefined. */
@@ -318,6 +351,7 @@ function withheldAnswer(
       servedBySite: null,
       // Withheld with the template, which is where a stored one is read.
       address: null,
+      entryPage: null,
       hasPages: false,
       entry: ask.entry ?? null,
       templatesCollection,
@@ -546,6 +580,44 @@ export async function readEntryDesigns(
               : await reads.entryAddress(collection, ask.entry),
         };
 
+  // The asked entry's own page, where the page builder serves it now: by
+  // the runtime's own rule, at the collection's address while its template
+  // or the entry's own design is published.
+  const entry = ask.entry;
+  const served =
+    address === null || entry === undefined
+      ? null
+      : await servedAt({
+          address: addressSegments(address),
+          templatePublished: template?.status === "published",
+          ownDesignPublished: () =>
+            items.some(
+              item => item.entryId === entry && item.status === "published"
+            ),
+        });
+  const lifecycle = record?.status === true;
+  const page =
+    served === null || entry === undefined
+      ? null
+      : entryPageOf(
+          // Only what the page is made of: its slug, and its status where
+          // the collection has drafts, so a large document is not read.
+          await reads.entryRow(
+            collection,
+            entry,
+            lifecycle ? [ENTRY_SLUG_FIELD, "status"] : [ENTRY_SLUG_FIELD]
+          ),
+          served,
+          lifecycle
+        );
+  // Only once the entry holds that address: another published page may hold
+  // it still, and the site serves that page there meanwhile.
+  const holder = page === null ? null : await reads.addressHolder(page);
+  const entryPage =
+    holder !== null && holder.collection === collection && holder.id === entry
+      ? page
+      : null;
+
   return {
     items,
     meta: {
@@ -562,6 +634,7 @@ export async function readEntryDesigns(
       mayGiveDesign: mayCreate && template?.status === "published",
       servedBySite,
       address,
+      entryPage,
       // From what this read already holds: a template address in code, the
       // site's own route, or the template itself. No read of its own.
       hasPages: collectionHasPages(collection, {
@@ -575,6 +648,28 @@ export async function readEntryDesigns(
       collection,
     },
   };
+}
+
+/**
+ * The entry's own page where the page builder serves it at `address` (its
+ * collection's address, as segments): by the page builder's own rule for
+ * what an entry holds (`entryAddresses`, the address and the entry's slug),
+ * so only while it is published, in a collection with a Draft/Published
+ * `lifecycle` or without one. `row` is the entry as the caller reads it,
+ * null where they may not, so a page is never named for a document its
+ * reader cannot open, nor one the site does not serve yet.
+ */
+function entryPageOf(
+  row: Record<string, unknown> | null,
+  address: readonly string[],
+  lifecycle: boolean
+): string | null {
+  if (row === null) return null;
+  // One language's address is enough to name the path, which every
+  // language shares; the language itself goes unused here.
+  const held = entryAddresses(row, address, ["page"], lifecycle);
+  if (held === NO_ADDRESS || held[0] === undefined) return null;
+  return pathOf(held[0]);
 }
 
 /** Whether `value` is a row: an object, not an array. */
@@ -605,6 +700,31 @@ function directEntryDesignsReads(
   ctx: EntryDesignsContext,
   templates: string
 ): EntryDesignsReads {
+  // One entry as the caller reads it: their read rule decides, a filter
+  // included, and anything they may not read is no row.
+  const readEntryRow = async (
+    collection: string,
+    entry: string,
+    fields?: readonly string[]
+  ): Promise<Record<string, unknown> | null> => {
+    const row = await readOrNull(async () =>
+      (await getCachedNextly()).findByID({
+        collection,
+        id: entry,
+        ...(fields === undefined
+          ? {}
+          : {
+              select: Object.fromEntries(
+                ["id", ...fields].map(field => [field, true])
+              ),
+            }),
+        ...(await readingAsUser(ctx)),
+        status: "all",
+        depth: 0,
+      })
+    );
+    return isRecord(row) ? row : null;
+  };
   return {
     // No caller is no reader: the route is authenticated, so this guards a
     // caller the dispatcher could not resolve, and it lists nothing.
@@ -671,21 +791,36 @@ function directEntryDesignsReads(
     // Core's one answer for where an entry is shown, filled from the entry
     // as the caller reads it.
     entryAddress: async (collection, entry) => {
-      const row = await readOrNull(async () =>
-        (await getCachedNextly()).findByID({
-          collection,
-          id: entry,
-          ...(await readingAsUser(ctx)),
-          status: "all",
-          depth: 0,
-        })
-      );
-      if (!isRecord(row)) return null;
+      const row = await readEntryRow(collection, entry);
+      if (row === null) return null;
       const found = await publicAddressOf(
         { kind: "collection", slug: collection },
         row
       );
       return found.status === "resolved" ? found.path : null;
+    },
+    entryRow: readEntryRow,
+    addressHolder: async path => {
+      const locales = claimLocales(
+        ctx.config.localization?.locales.map(locale => locale.code) ?? [],
+        ctx.config.localization?.defaultLocale
+      );
+      const wanted = ctx.config.localization?.defaultLocale;
+      const locale =
+        wanted !== undefined && locales.includes(wanted) ? wanted : locales[0];
+      const address = locale === undefined ? null : servedAddress(locale, path);
+      if (address === null) return null;
+      const claims: Claims = {
+        services: ctx.services,
+        slug: ctx.self.collections[ADDRESS_CLAIMS_SLUG] ?? ADDRESS_CLAIMS_SLUG,
+        dialect: ctx.dialect,
+      };
+      const { rows } = await committedClaims(
+        claims,
+        { claimKey: { equals: storedKey(claimKey("address", address)) } },
+        { limit: 1 }
+      );
+      return rows[0]?.holder ?? null;
     },
   };
 }

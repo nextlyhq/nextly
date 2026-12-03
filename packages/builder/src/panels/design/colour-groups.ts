@@ -13,6 +13,7 @@
  * @module colour-groups
  */
 import {
+  isColourOrder,
   tokenIdentity,
   type SiteToken,
   type SiteTokenSet,
@@ -85,16 +86,29 @@ function pushed<T>(list: T[], item: T): T {
 /**
  * The set laid out as the groups say: each colour carries the group it is
  * listed in, written only where it differs, and the order is every colour in
- * turn. Nothing but those display fields changes.
+ * turn, then what the order holds of every other kind, in its places: one
+ * order serves every list, and each reads only its own. Nothing but those
+ * display fields changes, and nothing at all where the order would be more
+ * than the site can store.
  */
-function laidOut(
+export function laidOut(
   tokens: SiteTokenSet,
   groups: readonly ColourGroup[]
 ): SiteTokenSet {
   const groupOf = new Map<string, string>();
+  const colours = new Set(
+    tokens.tokens.filter(isColour).map(token => tokenIdentity(token))
+  );
   for (const group of groups) {
     for (const identity of group.identities) groupOf.set(identity, group.name);
   }
+  const order = [
+    ...groups.flatMap(group => group.identities),
+    ...(tokens.order ?? []).filter(identity => !colours.has(identity)),
+  ];
+  // An order the site would refuse to store is no change at all: written,
+  // the save would drop every list's order with it.
+  if (!isColourOrder(order)) return tokens;
   return {
     ...tokens,
     tokens: tokens.tokens.map(token => {
@@ -105,7 +119,7 @@ function laidOut(
         ? token
         : { ...token, group };
     }),
-    order: groups.flatMap(group => group.identities),
+    order,
   };
 }
 

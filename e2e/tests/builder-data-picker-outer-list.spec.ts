@@ -126,7 +126,7 @@ test.describe("binding to an outer list's entry", () => {
     const box = await first.boundingBox();
     if (box === null) throw new Error("[e2e] the heading drew no box");
     await page.mouse.click(box.x + box.width - 8, box.y + box.height / 2);
-    await page.getByRole("button", { name: "Bind Text to a field" }).click();
+    await page.getByRole("button", { name: "Connect Text to a field" }).click();
     const picker = page.getByRole("listbox", { name: "Fields for Text" });
     const groups = picker.getByRole("group");
     await expect(groups.first()).toHaveAttribute(
@@ -143,7 +143,9 @@ test.describe("binding to an outer list's entry", () => {
       .click();
 
     await expect(
-      page.getByRole("button", { name: /^Text: bound to Title of each story/ })
+      page.getByRole("button", {
+        name: /^Text: connected to Title of each story/,
+      })
     ).toBeVisible();
     // Each story's row shows the story's own title.
     await expect

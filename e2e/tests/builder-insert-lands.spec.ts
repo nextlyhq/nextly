@@ -8,8 +8,10 @@
  *
  * - A Heading clicked with a Section selected is the Section's last child.
  *   A panel that added after the selection stores it beside the Section.
- * - Box, then Box, stores two sibling Boxes. A rule that put every block
- *   inside a selected container would nest the second in the first.
+ * - Box, then Box, nests the second in the first: an empty container takes
+ *   the new block inside. Then, with that Box (now holding one) selected,
+ *   a third Box goes after it. A rule that kept two siblings, or put every
+ *   block inside a selected container, stores a different shape.
  * - Five Text blocks clicked in a row inside a Section are five siblings in
  *   it. A rule that put a block inside the last one added would nest them.
  * - A Section clicked with a Heading inside a Section selected stores two
@@ -216,6 +218,13 @@ function placementLine(page: Page) {
   return page.locator(".nx-insert-panel__placement").first();
 }
 
+/** The Add panel's Inside / After switch's pressed half. */
+function pressedHalf(page: Page) {
+  return page
+    .getByRole("group", { name: "Where the next block goes" })
+    .locator('[aria-pressed="true"]');
+}
+
 function tile(page: Page, label: string) {
   return page.getByRole("option", { name: label, exact: true });
 }
@@ -241,9 +250,9 @@ test.describe("where a clicked block lands", () => {
     await select(page, HERO);
     await openAdd(page);
 
-    await expect(placementLine(page)).toHaveText(
-      "Adding inside Hero, at the end"
-    );
+    // With a Section selected the line is the Inside / After switch, at
+    // rest on where a content block goes: inside Hero.
+    await expect(pressedHalf(page)).toHaveText("Inside Hero");
     await tile(page, "Heading").click();
     await announced(page, "Heading added inside Hero, at the end");
     // The new Heading is the selection, and the next click's anchor. The
@@ -258,7 +267,9 @@ test.describe("where a clicked block lands", () => {
     ]);
   });
 
-  test("Box, then Box, makes two sibling Boxes", async ({ page }) => {
+  test("Box, then Box, nests the second in the empty first; a third Box goes after the filled one", async ({
+    page,
+  }) => {
     const id = await createPage(page.request, true);
     await openBuilder(page, id);
     await openAdd(page);
@@ -267,15 +278,30 @@ test.describe("where a clicked block lands", () => {
       "Adding at the end of the page"
     );
     await tile(page, "Box").click();
-    // The new Box is the selection; another Box goes after it, as its tile
-    // says.
+    // The new, empty Box is the selection: another Box goes inside it, as
+    // its tile says.
+    await expect(tile(page, "Box")).toHaveAccessibleDescription(
+      /^Goes inside Box, at the end\./
+    );
+    const [first] = await selection(page);
+    if (first === undefined)
+      throw new Error("[e2e] the new Box is not selected");
+    await tile(page, "Box").click();
+
+    // That first Box now holds a block: a Box added with it selected goes
+    // after it, a sibling, as before.
+    await select(page, first);
+    await openAdd(page);
     await expect(tile(page, "Box")).toHaveAccessibleDescription(
       /^Goes after Box\./
     );
     await tile(page, "Box").click();
     await saveDraft(page);
 
-    expect(await shape(page.request, id)).toEqual(["core/box", "core/box"]);
+    expect(await shape(page.request, id)).toEqual([
+      { "core/box": ["core/box"] },
+      "core/box",
+    ]);
   });
 
   test("five Text blocks clicked inside a Section are five siblings in it", async ({

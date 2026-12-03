@@ -16,7 +16,10 @@ import type { PageStyleCascade } from "@nextlyhq/blocks-react";
 
 import { breakpointsAtWidth } from "../../canvas/canvas-width";
 import type { EditorState } from "../../editor-state";
-import { editedTierLive } from "../../styles/breakpoints";
+import {
+  compiledViewportOrder,
+  editedTierLive,
+} from "../../styles/breakpoints";
 import {
   breakpointBadge,
   inheritedProvenance,
@@ -24,7 +27,11 @@ import {
 } from "../../styles/style-provenance";
 import { styleSubjectFor } from "../../styles/style-subject";
 
-import type { CascadeAt, ProvenanceOf } from "./style-field-surroundings";
+import type {
+  AppliedOnDevices,
+  CascadeAt,
+  ProvenanceOf,
+} from "./style-field-surroundings";
 import type { StyleInspectionOptions } from "./style-inspector";
 
 /**
@@ -71,6 +78,34 @@ export function appliedAtReader({
       breakpoint: entry.breakpoint,
       own: entry.origin.kind === "node" && entry.origin.id === nodeId,
     };
+  };
+}
+
+/**
+ * What the cascade applies to any block of the page in its Normal state, at
+ * every device the page's styles are written for, widest first: the same
+ * reading {@link appliedAtReader} gives the selected block, asked of another,
+ * such as the parent a block made Absolute would take as its frame.
+ * `undefined` where the host compiles no cascade.
+ */
+export function appliedOnDevicesReader({
+  cascade,
+  breakpoints,
+}: {
+  cascade: PageStyleCascade | undefined;
+  breakpoints: BreakpointSet | undefined;
+}): AppliedOnDevices | undefined {
+  if (cascade === undefined) return undefined;
+  const devices = compiledViewportOrder(breakpoints);
+  return (nodeId, cssProperty) => {
+    const applied = appliedAtReader({
+      cascade,
+      subject: styleSubjectFor(cascade.nodes, nodeId),
+      state: "base",
+      breakpoints,
+      nodeId,
+    });
+    return devices.map(device => applied?.(device, cssProperty)?.value);
   };
 }
 

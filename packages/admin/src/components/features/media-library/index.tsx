@@ -43,16 +43,13 @@ import {
   useMedia,
   useUpdateMedia,
   useFolderById,
-  useFolderContents,
+  useFolderPath,
   useSubfolders,
   useRootFolders,
 } from "@admin/hooks/queries/useMedia";
 import { useCan } from "@admin/hooks/useCan";
 import { usePagination } from "@admin/hooks/usePagination";
-import {
-  usePersistedState,
-  usePersistedStringSet,
-} from "@admin/hooks/usePersistedState";
+import { usePersistedStringSet } from "@admin/hooks/usePersistedState";
 import { copyableMediaUrl } from "@admin/lib/media-utils";
 import { cn } from "@admin/lib/utils";
 import type {
@@ -67,12 +64,17 @@ import { DeleteFolderDialog } from "./DeleteFolderDialog";
 import { EditFolderDialog } from "./EditFolderDialog";
 import { FolderBreadcrumbs } from "./FolderBreadcrumbs";
 import { FolderCardsRow } from "./FolderCardsRow";
+import { MEDIA_FIRST_PAGE } from "./media-first-page";
 import {
   useDeleteMediaLater,
   useReplaceMediaFile,
   useUndoMediaDelete,
 } from "./media-library-queries";
-import { setMediaLibraryView, useMediaLibraryView } from "./media-library-view";
+import {
+  setMediaLibraryView,
+  useMediaLibraryView,
+  useMediaViewMode,
+} from "./media-library-view";
 import { MediaBulkActionBar } from "./MediaBulkActionBar";
 import { MediaDeleteDialog } from "./MediaDeleteDialog";
 import type { MediaSave } from "./MediaDetails";
@@ -129,9 +131,6 @@ const VIEW_NOTES: Record<MediaLibraryView, string> = {
   "missing-alt": "missing alt text",
   unused: "nothing uses",
 };
-
-const isViewMode = (value: string): value is "grid" | "list" =>
-  value === "grid" || value === "list";
 
 /**
  * Focuses the entry that stands for an item, in whichever view is showing:
@@ -205,9 +204,11 @@ function unusedPendingMessage(list: {
  * Complete media management interface.
  */
 export function MediaLibrary({
-  defaultPageSize = 24,
-  defaultSortBy = "uploadedAt",
-  defaultSortOrder = "desc",
+  // Media's first page, which its route starts asking for ahead of this
+  // screen: the same values, so the screen's first read is that request.
+  defaultPageSize = MEDIA_FIRST_PAGE.pageSize,
+  defaultSortBy = MEDIA_FIRST_PAGE.sortBy,
+  defaultSortOrder = MEDIA_FIRST_PAGE.sortOrder,
   allowedTypes,
   className,
 }: MediaLibraryProps = {}): React.JSX.Element {
@@ -244,13 +245,9 @@ export function MediaLibrary({
     defaultSortOrder
   );
 
-  // State: UI. List view is the default (admins scan tables faster than
-  // grids); the choice persists per browser.
-  const [viewMode, setViewMode] = usePersistedState<"grid" | "list">(
-    "nextly:admin:media:view-mode",
-    "list",
-    isViewMode
-  );
+  // State: UI. The grid is the default; the choice is kept per browser and
+  // drawn from the first render.
+  const [viewMode, setViewMode] = useMediaViewMode();
   const [openMenuId, setOpenMenuId] = React.useState<string | null>(null);
   const [selectedIds, setSelectedIds] = React.useState<Set<string>>(new Set());
 
@@ -341,8 +338,9 @@ export function MediaLibrary({
     triggerAction(null);
   }, [pendingAction, triggerAction]);
 
-  const { data: activeFolderContents } = useFolderContents(activeFolderId);
-  const activeFolderName = activeFolderContents?.folder?.name ?? null;
+  // The open folder's name, from its own record (seeded from the folder lists
+  // already loaded), not its contents, which bring a page of its files too.
+  const activeFolderName = useFolderPath(activeFolderId).folder?.name ?? null;
 
   // Fetch child folders: subfolders when inside a folder, root folders when at root
   const { data: childSubfolders } = useSubfolders(activeFolderId ?? undefined);

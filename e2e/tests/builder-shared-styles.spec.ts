@@ -324,7 +324,11 @@ test.describe("shared styles on a block", () => {
 
     // Only Colour holds a value in this test, so the section is its scope.
     const field = page.getByRole("region", { name: /^Text(\s?has changes)?$/ });
-    await expect(field.getByRole("img", { name: "From Card" })).toBeVisible();
+    // The tag beside the label names the shared style; its whole source is
+    // its name and tooltip.
+    const tag = field.getByRole("note", { name: "Comes from Card" });
+    await expect(tag).toBeVisible();
+    await expect(tag).toHaveText("Card");
 
     // Overridden on this block.
     await colourField(page).fill(BLACK.hex);

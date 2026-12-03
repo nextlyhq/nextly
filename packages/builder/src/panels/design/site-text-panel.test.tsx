@@ -10,6 +10,7 @@
  */
 import { resolveSiteTokens, type SiteTokenSet } from "@nextlyhq/blocks-engine";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -49,6 +50,30 @@ function Hosted(props: HostedProps): React.JSX.Element {
 
 afterEach(cleanup);
 
+/**
+ * The canvas measured: the panel reads it two frames after the panel draws
+ * (the canvas writes an edit's rules in the frame after it), and the frame
+ * after those lets what it read be drawn. Waited on as frames, in the order
+ * they were asked for, rather than within a time limit, so a loaded machine
+ * that runs its frames late still reads the measured value and never the row's
+ * own one.
+ */
+async function canvasMeasured(): Promise<void> {
+  const frame = (): Promise<void> =>
+    new Promise(resolve => {
+      if (typeof window.requestAnimationFrame === "function") {
+        window.requestAnimationFrame(() => resolve());
+      } else {
+        setTimeout(resolve, 0);
+      }
+    });
+  await act(async () => {
+    await frame();
+    await frame();
+    await frame();
+  });
+}
+
 beforeAll(() => {
   const element = window.Element.prototype as unknown as Record<
     string,
@@ -86,13 +111,13 @@ const SITE: SiteTokenSet = resolveSiteTokens({
 
 /** The Site text section of the Type tab. */
 function section(): HTMLElement {
-  return screen.getByRole("region", { name: "Site text" });
+  return screen.getByRole("region", { name: "Default text" });
 }
 
 /** A Site text row's button, by its name after "Site text: ". */
 function siteRow(name: RegExp): HTMLElement {
   return within(section()).getByRole("button", {
-    name: new RegExp(`^Site text: ${name.source.replace(/^\^/, "")}`),
+    name: new RegExp(`^Default text: ${name.source.replace(/^\^/, "")}`),
   });
 }
 
@@ -112,7 +137,7 @@ describe("the Site text rows", () => {
   it("names each row by its own text, with no label laid over the sample it draws", () => {
     render(<Hosted tokens={SITE} groups={["type", "fonts"]} />);
     const rows = within(section()).getAllByRole("button", {
-      name: /^Site text: /,
+      name: /^Default text: /,
     });
     expect(rows).toHaveLength(10);
     for (const row of rows) {
@@ -129,7 +154,7 @@ describe("the Site text rows", () => {
   it("has one row each for Body, the six headings, Links, Buttons and Captions, each with its pair", () => {
     render(<Hosted tokens={SITE} groups={["type", "fonts"]} />);
     const rows = within(section()).getAllByRole("button", {
-      name: /^Site text: (Body|Heading [1-6]|Links|Buttons|Captions)\b/,
+      name: /^Default text: (Body|Heading [1-6]|Links|Buttons|Captions)\b/,
     });
     expect(rows.map(row => row.textContent)).toEqual([
       expect.stringContaining("Body"),
@@ -170,7 +195,7 @@ describe("the Site text rows", () => {
 
   it("is only on the Type tab", () => {
     render(<Hosted tokens={SITE} groups={["colours"]} />);
-    expect(screen.queryByRole("region", { name: "Site text" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Default text" })).toBeNull();
   });
 });
 
@@ -208,12 +233,52 @@ describe("a row's popup", () => {
     );
     const popup = await openRow(/^Body/);
     fireEvent.click(within(popup).getByRole("radio", { name: "Custom size" }));
-    enter(within(popup).getByLabelText("Size"), "18");
+    enter(within(popup).getByLabelText("Size", { selector: "input" }), "18");
     enter(within(popup).getByLabelText("Line height"), "1.6");
     const last = onChange.mock.lastCall?.[0] as SiteTokenSet;
     expect(last.siteText?.body).toEqual({ fontSize: "18px", lineHeight: 1.6 });
-    // "Fluid…" is offered on a typed size.
-    expect(within(popup).getByRole("button", { name: "Fluid…" })).toBeDefined();
+    // Fixed or Fluid is offered on a typed size, as on every size editor.
+    expect(
+      within(popup)
+        .getByRole("radio", { name: "Fixed" })
+        .getAttribute("aria-checked")
+    ).toBe("true");
+    expect(within(popup).getByRole("radio", { name: "Fluid" })).toBeDefined();
+  });
+
+  it("shows a fluid typed size as Fluid with its two sizes, never its code", async () => {
+    const range = { min: 360, max: 1280 };
+    const sizes = { small: 32, large: 48 };
+    render(
+      <Hosted
+        tokens={{
+          ...SITE,
+          siteText: {
+            h1: {
+              fontSize: fluidValue(sizes, range),
+              fluid: sizes,
+              lineHeight: 1.1,
+            },
+          },
+        }}
+        groups={["type", "fonts"]}
+      />
+    );
+    const popup = await openRow(/^Heading 1/);
+    expect(
+      within(popup)
+        .getByRole("radio", { name: "Fluid" })
+        .getAttribute("aria-checked")
+    ).toBe("true");
+    expect(
+      within(popup).getByText("32px at 360px, growing to 48px at 1280px")
+    ).toBeDefined();
+    const fields = [...popup.querySelectorAll("input")].map(
+      field => field.value
+    );
+    expect([popup.textContent ?? "", ...fields].join(" ")).not.toMatch(
+      /clamp\(/
+    );
   });
 
   it("leaves a row to the site's own CSS", async () => {
@@ -369,7 +434,7 @@ describe("removing a type size a row uses", () => {
     fireEvent.click(within(editor).getByRole("button", { name: "Remove" }));
     expect(
       await within(editor).findByText(
-        "Display is used by Site text: Heading 1, so it can't be removed. Point that row at another type size first."
+        "Display is used by Default text: Heading 1, so it can't be removed. Point that row at another type size first."
       )
     ).toBeDefined();
     expect(
@@ -409,8 +474,9 @@ describe("a row following a text style", () => {
           siteRow(/^Body/).querySelector<HTMLElement>(".nx-site-text__preview")
             ?.style.fontSize ?? ""
         );
+      await canvasMeasured();
       // 24px on the samples' curve: 40 × 24 / (24 + 24).
-      await waitFor(() => expect(sample()).toBe(20));
+      expect(sample()).toBe(20);
     } finally {
       page.remove();
     }
@@ -445,10 +511,41 @@ describe("a row following a text style", () => {
     await waitFor(() =>
       expect(
         within(section()).getByRole("button", {
-          name: "Site text: Heading 1 uses Display",
+          name: "Default text: Heading 1 uses Display",
         })
       ).toBe(siteRow(/^Heading 1/))
     );
+  });
+
+  it("lists the text styles in the order Design lists them", async () => {
+    const lead = {
+      ...display,
+      id: "ts-lead",
+      slug: "lead",
+      label: "Lead",
+      orderIndex: 1,
+    };
+    render(
+      <Hosted
+        // Lead moved up past Display, whose orderIndex lists it first.
+        tokens={{
+          ...SITE,
+          order: ["text-style:ts-lead", "text-style:ts-display"],
+        }}
+        groups={["type", "fonts"]}
+        classes={[display, lead]}
+      />
+    );
+    const popup = await openRow(/^Heading 1/);
+    expect(
+      within(popup)
+        .getAllByRole("radio", { name: /^Text style:/ })
+        .map(
+          radio =>
+            radio.getAttribute("aria-label") ??
+            radio.closest("label")?.textContent
+        )
+    ).toEqual(["Text style: Lead", "Text style: Display"]);
   });
 
   it("offers no text style to the Links row", async () => {
@@ -584,9 +681,8 @@ describe("the previews in real fonts and true sizes", () => {
           groups={["type", "fonts"]}
         />
       );
-      await waitFor(() =>
-        expect(preview(/^Body/).style.fontFamily).toBe("Arial")
-      );
+      await canvasMeasured();
+      expect(preview(/^Body/).style.fontFamily).toBe("Arial");
     } finally {
       page.remove();
     }
@@ -600,9 +696,8 @@ describe("the previews in real fonts and true sizes", () => {
     document.body.append(page);
     try {
       render(<Hosted tokens={SITE} groups={["type", "fonts"]} />);
-      await waitFor(() =>
-        expect(siteRow(/^Body/).textContent).toContain("16 / 1.5 · site's own")
-      );
+      await canvasMeasured();
+      expect(siteRow(/^Body/).textContent).toContain("16 / 1.5 · site's own");
       const chip = siteRow(/^Body/).querySelector(".nx-vars__chip");
       expect(chip?.getAttribute("title")).toBe(
         "Not set here. Measured on the page; your site's own CSS sets it."

@@ -19,9 +19,9 @@ See [Production migrations](/docs/guides/production-migrations).
 ## Example
 
 ```text
-✗ 2 pending schema change(s) detected.
+✗ 2 schema changes are not in a migration yet:
   Why:  + add_column dc_posts.subtitle (text)
         + add_table dc_authors
-  Next: Run `nextly migrate:create --name="<migration-name>"` and commit the result.
+  Next: Create a migration for them: `nextly migrate:create`.
   Docs: https://nextlyhq.com/docs/cli/errors/schema-drift  (SCHEMA_DRIFT)
 ```

@@ -224,7 +224,7 @@ function sending(
   ];
   return {
     attributes: {
-      action: forms.action,
+      action: multipart ? namedAction(forms.action, values) : forms.action,
       method: "post",
       ...(multipart ? { encType: "multipart/form-data" } : {}),
     },
@@ -234,6 +234,25 @@ function sending(
         : [<input key={name} type="hidden" name={name} value={value} />]
     ),
   };
+}
+
+/**
+ * The receiver's address with the form's hidden fields in its query, for a
+ * form carrying files: the receiver reads which form it is, and so the most
+ * its post may hold, before it reads a byte of the post. The hidden fields
+ * are drawn too, as every form's are.
+ */
+function namedAction(
+  action: string,
+  values: readonly (readonly [string, string | undefined])[]
+): string {
+  const query = new URLSearchParams();
+  for (const [name, value] of values) {
+    if (value !== undefined && value !== "") query.append(name, value);
+  }
+  const named = query.toString();
+  if (named === "") return action;
+  return `${action}${action.includes("?") ? "&" : "?"}${named}`;
 }
 
 /** A provider's module, drawn only where its address is one a page may load. */

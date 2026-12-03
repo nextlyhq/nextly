@@ -9,7 +9,7 @@
  *
  * @module variable-value-controls.test
  */
-import { type SiteTokenSet } from "@nextlyhq/blocks-engine";
+import { emitTokenBlocks, type SiteTokenSet } from "@nextlyhq/blocks-engine";
 import {
   cleanup,
   fireEvent,
@@ -19,6 +19,8 @@ import {
 } from "@testing-library/react";
 import * as React from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+
+import { fluidValue } from "../../styles/fluid-size";
 
 import { TokensPanel, type TokensPanelProps } from "./tokens-panel";
 
@@ -146,11 +148,9 @@ describe("a size", () => {
 
 describe("a size, answering a refusal and holding a negative", () => {
   it.each([
-    [
-      "a value the field shows whole",
-      "clamp(1rem, 2vw, 2rem)",
-      "clamp(1rem, 2vw, 2rem)",
-    ],
+    // A stored clamp() never shows in the field (it reads "Custom fluid
+    // size"), so a whole value is one of the other kinds.
+    ["a value the field shows whole", "calc(1rem + 2px)", "calc(1rem + 2px)"],
     ["a number beside its unit", "1rem", "1"],
   ])("clears a refusal when %s is typed back", async (_, stored, typed) => {
     const held: SiteTokenSet = {
@@ -278,5 +278,356 @@ describe("a line height", () => {
     expect(
       within(editor).queryByRole("button", { name: "Use 20px" })
     ).toBeNull();
+  });
+});
+
+const RANGE = { min: 360, max: 1280 };
+
+/** Sizes of every kind, as the Spacing and Text tabs list them. */
+const SIZES: SiteTokenSet = {
+  tokens: [
+    { name: "space.gap", kind: "dimension", values: { light: "16px" } },
+    // The built-in Section padding, a fluid value no editor made.
+    {
+      name: "space.section-y",
+      kind: "dimension",
+      values: { light: "clamp(3rem, 2rem + 4vw, 5rem)" },
+    },
+    {
+      name: "radius.soft",
+      kind: "dimension",
+      values: { light: fluidValue({ small: 8, large: 16 }, RANGE) },
+      fluid: { small: 8, large: 16 },
+    },
+    { name: "radius.md", kind: "dimension", values: { light: "8px" } },
+    { name: "font-size.lead", kind: "dimension", values: { light: "18px" } },
+    { name: "line-height.lead", kind: "number", values: { light: "1.4" } },
+    { name: "content.width", kind: "dimension", values: { light: "72rem" } },
+    { name: "size.icon", kind: "dimension", values: { light: "24px" } },
+    {
+      name: "color.brand",
+      kind: "color",
+      values: { light: "#1d4ed8", dark: "#93c5fd" },
+    },
+  ],
+};
+
+/** The radio of the size's Fixed / Fluid switch. */
+function choice(editor: HTMLElement, name: "Fixed" | "Fluid"): HTMLElement {
+  return within(editor).getByRole("radio", { name });
+}
+
+/** The set a write left, the last one handed to the host. */
+function savedSet(onChange: ReturnType<typeof vi.fn>): SiteTokenSet {
+  return onChange.mock.lastCall?.[0] as SiteTokenSet;
+}
+
+/** Every piece of text the editor shows or holds in a field. */
+function everythingIn(editor: HTMLElement): string {
+  const fields = [...editor.querySelectorAll("input")].map(
+    field => field.value
+  );
+  return [editor.textContent ?? "", ...fields].join(" ");
+}
+
+describe("a size, Fixed or Fluid", () => {
+  it.each([
+    [/^Gap/, "space.gap"],
+    [/^Md/, "radius.md"],
+    [/^Lead/, "font-size.lead"],
+    [/^Content width/, "content.width"],
+    [/^Icon/, "size.icon"],
+  ])("opens %s on Fixed: a number and its unit menu", async (row, _name) => {
+    render(<Hosted tokens={SIZES} />);
+    const editor = await openEditor(row);
+    expect(choice(editor, "Fixed").getAttribute("aria-checked")).toBe("true");
+    expect(choice(editor, "Fluid").getAttribute("aria-checked")).toBe("false");
+    const unit = within(editor).getByRole("combobox", { name: /^Unit for/ });
+    expect(unit.closest(".nx-style-inspector__numeric")).not.toBeNull();
+    expect(within(editor).queryByLabelText("On small screens")).toBeNull();
+  });
+
+  it("switched to Fluid, grows from its size and asks for the two sizes", async () => {
+    const onChange = vi.fn();
+    render(<Hosted tokens={SIZES} onChange={onChange} />);
+    const editor = await openEditor(/^Gap/);
+    fireEvent.click(choice(editor, "Fluid"));
+    // Written at once, from the size it had, so nothing on the page jumps.
+    const gap = savedSet(onChange).tokens[0];
+    expect(gap?.fluid).toEqual({ small: 16, large: 16 });
+    expect(gap?.values.light).toBe(fluidValue({ small: 16, large: 16 }, RANGE));
+    expect(choice(editor, "Fluid").getAttribute("aria-checked")).toBe("true");
+    const small = within(editor).getByLabelText("On small screens");
+    const large = within(editor).getByLabelText("On large screens");
+    expect((small as HTMLInputElement).value).toBe("16");
+    // Each size's unit beside its number.
+    expect(small.parentElement?.textContent).toContain("px");
+    enter(large, "24");
+    expect(savedSet(onChange).tokens[0]?.fluid).toEqual({
+      small: 16,
+      large: 24,
+    });
+    expect(editor.textContent).toContain(
+      "16px at 360px, growing to 24px at 1280px"
+    );
+    expect(
+      within(editor).getByRole("button", { name: "Change range" })
+    ).toBeDefined();
+  });
+
+  it("switched back to Fixed, keeps its size on small screens, in px", async () => {
+    const onChange = vi.fn();
+    render(<Hosted tokens={SIZES} onChange={onChange} />);
+    const editor = await openEditor(/^Soft/);
+    fireEvent.click(choice(editor, "Fixed"));
+    const soft = savedSet(onChange).tokens.find(
+      token => token.name === "radius.soft"
+    );
+    expect(soft?.values.light).toBe("8px");
+    expect(soft?.fluid).toBeUndefined();
+  });
+
+  it("never draws the Light label on a size, which has no dark value", async () => {
+    render(<Hosted tokens={SIZES} />);
+    for (const row of [/^Gap/, /^Lead/]) {
+      const editor = await openEditor(row);
+      const shown = within(editor)
+        .queryAllByText(/^Light$/)
+        .filter(label => !label.classList.contains("nx-sr-only"));
+      expect(shown).toEqual([]);
+      expect(within(editor).queryByText(/^Dark$/)).toBeNull();
+      fireEvent.keyDown(editor, { key: "Escape" });
+    }
+  });
+
+  it("keeps Light and Dark on a color", async () => {
+    render(<Hosted tokens={SIZES} />);
+    const editor = await openEditor(/^Brand/);
+    expect(
+      within(editor)
+        .getAllByText(/^Light$/)
+        .some(label => !label.classList.contains("nx-sr-only"))
+    ).toBe(true);
+    expect(within(editor).getAllByText(/^Dark$/).length).toBeGreaterThan(0);
+  });
+});
+
+describe("a fluid value no editor made", () => {
+  it("reads Custom fluid size with its smallest and largest, never its code", async () => {
+    render(<Hosted tokens={SIZES} />);
+    const editor = await openEditor(/^Section padding \(top and bottom\)/);
+    expect(editor.textContent).toContain("Custom fluid size");
+    expect(editor.textContent).toContain("48px to 80px");
+    expect(everythingIn(editor)).not.toContain("clamp(");
+    // Neither Fixed nor Fluid: it is neither until the author picks one.
+    expect(choice(editor, "Fixed").getAttribute("aria-checked")).toBe("false");
+    expect(choice(editor, "Fluid").getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("switched to Fluid, becomes its nearest two sizes", async () => {
+    const onChange = vi.fn();
+    render(<Hosted tokens={SIZES} onChange={onChange} />);
+    const editor = await openEditor(/^Section padding \(top and bottom\)/);
+    fireEvent.click(choice(editor, "Fluid"));
+    const padding = savedSet(onChange).tokens.find(
+      token => token.name === "space.section-y"
+    );
+    // 2rem + 4vw is 46.4px at 360px, held to 48px; 83.2px at 1280px, held
+    // to 80px.
+    expect(padding?.fluid).toEqual({ small: 48, large: 80 });
+    expect(padding?.values.light).toBe(
+      fluidValue({ small: 48, large: 80 }, RANGE)
+    );
+    expect(everythingIn(editor)).not.toContain("clamp(");
+  });
+});
+
+describe("a fluid value no editor made, growing past the screen sizes", () => {
+  // 2vw is 7.2px at 360px, held to 16px, and 25.6px at 1280px; it reaches
+  // its largest, 48px, only at 2400px.
+  const wide: SiteTokenSet = {
+    tokens: [
+      {
+        name: "space.wide",
+        kind: "dimension",
+        values: { light: "clamp(1rem, 2vw, 3rem)" },
+      },
+    ],
+  };
+
+  it("says its own smallest and largest sizes", async () => {
+    render(<Hosted tokens={wide} />);
+    const editor = await openEditor(/^Wide/);
+    expect(editor.textContent).toContain("16px to 48px");
+  });
+
+  it("switched to Fluid, becomes what it is at the two screen sizes", async () => {
+    const onChange = vi.fn();
+    render(<Hosted tokens={wide} onChange={onChange} />);
+    const editor = await openEditor(/^Wide/);
+    fireEvent.click(choice(editor, "Fluid"));
+    expect(savedSet(onChange).tokens[0]?.fluid).toEqual({
+      small: 16,
+      large: 26,
+    });
+  });
+});
+
+describe("switching a custom fluid value to Fixed", () => {
+  it("keeps what it is on the smallest screen, not its lowest bound", async () => {
+    // 4rem - 2vw is 56.8px at 360px, held to its largest, 48px; its lowest
+    // bound, 16px, is what it shrinks to far wider.
+    const onChange = vi.fn();
+    const shrinking: SiteTokenSet = {
+      tokens: [
+        {
+          name: "space.shrink",
+          kind: "dimension",
+          values: { light: "clamp(1rem, 4rem - 2vw, 3rem)" },
+        },
+      ],
+    };
+    render(<Hosted tokens={shrinking} onChange={onChange} />);
+    const editor = await openEditor(/^Shrink/);
+    fireEvent.click(choice(editor, "Fixed"));
+    expect(savedValue(onChange, "space.shrink")).toBe("48px");
+  });
+});
+
+describe("switching a fixed size to Fluid", () => {
+  it("starts from the exact size, unrounded", async () => {
+    const onChange = vi.fn();
+    const exact: SiteTokenSet = {
+      tokens: [
+        { name: "space.fine", kind: "dimension", values: { light: "14.4px" } },
+      ],
+    };
+    render(<Hosted tokens={exact} onChange={onChange} />);
+    const editor = await openEditor(/^Fine/);
+    fireEvent.click(choice(editor, "Fluid"));
+    expect(savedSet(onChange).tokens[0]?.fluid).toEqual({
+      small: 14.4,
+      large: 14.4,
+    });
+  });
+
+  it.each(["0px", "-8px", "50%"])(
+    "from %s, which no fluid size grows from, starts at 16px and writes a size the site keeps",
+    async light => {
+      const onChange = vi.fn();
+      const odd: SiteTokenSet = {
+        tokens: [{ name: "space.odd", kind: "dimension", values: { light } }],
+      };
+      render(<Hosted tokens={odd} onChange={onChange} />);
+      const editor = await openEditor(/^Odd/);
+      fireEvent.click(choice(editor, "Fluid"));
+      const saved = savedSet(onChange);
+      expect(saved.tokens[0]?.fluid).toEqual({ small: 16, large: 16 });
+      expect(emitTokenBlocks(saved, ":root").issues).toEqual([]);
+    }
+  );
+});
+
+describe("a size that still holds a dark value", () => {
+  it("keeps its Light and Dark labels, so the two stay told apart", async () => {
+    const held: SiteTokenSet = {
+      tokens: [
+        {
+          name: "space.gap",
+          kind: "dimension",
+          values: { light: "16px", dark: "12px" },
+        },
+      ],
+    };
+    render(<Hosted tokens={held} />);
+    const editor = await openEditor(/^Gap/);
+    const drawn = (text: RegExp): HTMLElement[] =>
+      within(editor)
+        .queryAllByText(text)
+        .filter(label => !label.classList.contains("nx-sr-only"));
+    expect(drawn(/^Light$/).length).toBe(1);
+    expect(drawn(/^Dark$/).length).toBe(1);
+  });
+});
+
+describe("a radius", () => {
+  it("stored fluid, opens on Fluid with its two sizes", async () => {
+    render(<Hosted tokens={SIZES} />);
+    const editor = await openEditor(/^Soft/);
+    expect(choice(editor, "Fluid").getAttribute("aria-checked")).toBe("true");
+    expect(
+      (within(editor).getByLabelText("On small screens") as HTMLInputElement)
+        .value
+    ).toBe("8");
+    expect(
+      (within(editor).getByLabelText("On large screens") as HTMLInputElement)
+        .value
+    ).toBe("16");
+  });
+
+  it("stored fluid, is still written into the site's stylesheet", () => {
+    const { css } = emitTokenBlocks(SIZES, ":root");
+    expect(css).toContain(
+      `--site-radius-soft:${fluidValue({ small: 8, large: 16 }, RANGE)}`
+    );
+  });
+
+  it("made fluid in its editor, is written into the site's stylesheet", async () => {
+    const onChange = vi.fn();
+    render(<Hosted tokens={SIZES} onChange={onChange} />);
+    const editor = await openEditor(/^Md/);
+    fireEvent.click(choice(editor, "Fluid"));
+    enter(within(editor).getByLabelText("On large screens"), "12");
+    const { css } = emitTokenBlocks(savedSet(onChange), ":root");
+    expect(css).toContain(
+      `--site-radius-md:${fluidValue({ small: 8, large: 12 }, RANGE)}`
+    );
+  });
+});
+
+describe("a new size", () => {
+  /**
+   * Presses a group's add row and returns the new variable's editor. By its
+   * group, since Spacing steps has an "Add spacing" of its own.
+   */
+  async function added(
+    group: string,
+    label: string,
+    name: string
+  ): Promise<HTMLElement> {
+    const list = document.querySelector<HTMLElement>(`[data-group="${group}"]`);
+    if (list === null) throw new Error(`no group ${group}`);
+    fireEvent.click(within(list).getByRole("button", { name: label }));
+    return screen.findByRole("dialog", { name: `Edit ${name}` });
+  }
+
+  it("a radius opens on Fixed, in px, with Fluid still offered", async () => {
+    const onChange = vi.fn();
+    render(<Hosted tokens={SIZES} onChange={onChange} />);
+    const editor = await added("radius", "Add radius", "New radius");
+    expect(choice(editor, "Fixed").getAttribute("aria-checked")).toBe("true");
+    expect(choice(editor, "Fluid")).toBeDefined();
+    const set = savedSet(onChange);
+    expect(set.tokens.at(-1)?.values.light).toBe("4px");
+  });
+
+  it("a spacing starts in px", async () => {
+    const onChange = vi.fn();
+    render(<Hosted tokens={SIZES} onChange={onChange} />);
+    await added("spacing", "Add spacing", "New spacing");
+    expect(savedSet(onChange).tokens.at(-1)?.values.light).toBe("16px");
+  });
+
+  it("a type size starts in rem, as the built-in ones are", async () => {
+    const onChange = vi.fn();
+    render(<Hosted tokens={SIZES} onChange={onChange} />);
+    const editor = await added("type", "Add type size", "New size");
+    const size = savedSet(onChange).tokens.find(
+      token => token.name === "font-size.new-size"
+    );
+    expect(size?.values.light).toBe("1rem");
+    expect(
+      within(editor).getByRole("combobox", { name: /^Unit for/ }).textContent
+    ).toContain("rem");
   });
 });

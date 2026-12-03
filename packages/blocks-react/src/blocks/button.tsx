@@ -8,15 +8,23 @@
  *
  * @module blocks/button
  */
-import { type BlockDefinition, defineBlock } from "@nextlyhq/blocks-engine";
-import type { ReactElement } from "react";
+import {
+  type BlockDefinition,
+  type BlockNode,
+  defineBlock,
+  drawnIcon,
+  type StyleIcon,
+} from "@nextlyhq/blocks-engine";
+import type { ReactElement, ReactNode } from "react";
 
 import type { BlockRenderArgs, PageContext } from "../context";
 
 import { INTERACTIVE } from "./categories";
+import { renderIconSvg } from "./icon";
 import { buttonLooks } from "./looks";
 import {
   boundText,
+  canLink,
   LINK_PROPS,
   linkFor,
   oneOf,
@@ -26,6 +34,16 @@ import {
 
 /** The button's HTML behaviour when it is not a link. */
 export const BUTTON_TYPES = ["button", "submit", "reset"] as const;
+
+/**
+ * The settings a Button offers only while it has no link (its type, and
+ * Disabled): a typed address, or an entry, which is the collection and the
+ * entry together, as the renderer resolves one.
+ */
+const ONLY_WITHOUT_A_LINK = ["href", ["entryCollection", "entryId"]] as const;
+
+/** Where a button's icon sits beside its label. */
+const BUTTON_ICON_PLACES = ["before", "after"] as const;
 
 export interface ButtonProps {
   /** The visible label. */
@@ -44,6 +62,103 @@ export interface ButtonProps {
   type?: "button" | "submit" | "reset";
   /** An accessible name, when the visible label is not descriptive enough. */
   ariaLabel?: string;
+  /**
+   * An icon drawn beside the label, by id (`lucide:arrow-right`), as the Icon
+   * block stores it.
+   * @experimental
+   */
+  icon?: string;
+  /**
+   * Which side of the label the icon sits on. After, by default.
+   * @experimental
+   */
+  iconPlace?: "before" | "after";
+  /**
+   * Visitors can't press it: drawn as a real disabled `<button>`, wearing its
+   * styles' Disabled values. Read only while it has no link, since a link
+   * can't be disabled on the web.
+   * @experimental
+   */
+  disabled?: boolean;
+}
+
+/**
+ * The icon the button draws, with its place, or `null` for none: its own,
+ * over the icon of the style it wears, by the one rule (`drawnIcon`); none
+ * where it is set to "No icon".
+ */
+function chosenIcon(
+  props: ButtonProps,
+  node: BlockNode,
+  ctx: PageContext
+): StyleIcon | null {
+  return drawnIcon(props, ctx.styleIcon?.(node));
+}
+
+/**
+ * The button's icon drawn, or `null` for none: no icon chosen, a host with
+ * no icon set, or one this host can't draw. A resolver that fails is the
+ * same as one that draws no such icon, so the button still renders, as it
+ * would without.
+ */
+async function buttonIcon(
+  chosen: StyleIcon | null,
+  ctx: PageContext,
+  partClass: (name: string) => string
+): Promise<ReactElement | null> {
+  if (chosen === null || ctx.resolveIcon === undefined) return null;
+  const resolved = await ctx.resolveIcon(chosen.icon).catch(() => null);
+  // Drawn with no name, so it is hidden from screen readers: the label, or
+  // the Screen reader label of an icon-only button, names the button.
+  return resolved === null
+    ? null
+    : renderIconSvg(resolved, { className: partClass("icon") });
+}
+
+/**
+ * The label with the icon on its side, before or after it, or the label
+ * alone where there is no icon.
+ */
+function beside(
+  label: ReactNode,
+  icon: ReactElement | null,
+  place: StyleIcon["iconPlace"] | undefined
+): ReactNode {
+  if (icon === null) return label;
+  return place === "before" ? (
+    <>
+      {icon}
+      {label}
+    </>
+  ) : (
+    <>
+      {label}
+      {icon}
+    </>
+  );
+}
+
+/**
+ * What a Button set to Disabled carries: nothing unless it is, so a Button
+ * that can be pressed renders exactly as one did before the setting existed.
+ *
+ * - Only while it has no link, read as every linking block reads one
+ *   (`canLink`): an address that draws no link (spaces, a refused scheme)
+ *   is none, and an entry counts even when it can't be found today, so a
+ *   switch left on from before the link was added never draws a button
+ *   nobody can switch back on.
+ * - On the editor's canvas, `aria-disabled` instead of `disabled`: a
+ *   disabled control receives no clicks, and the canvas selects a block by
+ *   its click. It wears the same Disabled look, since the state's rule
+ *   matches either. A preview of a working draft draws `disabled`, as the
+ *   published page does.
+ */
+function disabledAttributes(
+  props: ButtonProps,
+  ctx: PageContext
+): { disabled?: true; "aria-disabled"?: "true" } {
+  if (props.disabled !== true || canLink(props)) return {};
+  return ctx.canvas === true ? { "aria-disabled": "true" } : { disabled: true };
 }
 
 export async function renderButton({
@@ -52,6 +167,7 @@ export async function renderButton({
   ctx,
   node,
   bound,
+  partClass,
 }: BlockRenderArgs<ButtonProps>): Promise<ReactElement> {
   // A bound date keeps its machine-readable value inside the button or link.
   const label = boundText(text(props.label), bound?.label);
@@ -61,25 +177,73 @@ export async function renderButton({
     ctx.resolveEntryPath(collection, id, readClaimOf(node))
   );
   const ariaLabel = text(props.ariaLabel);
+  const chosen = chosenIcon(props, node, ctx);
+  const icon = await buttonIcon(chosen, ctx, partClass);
   const shared = {
-    className,
+    // With an icon, the button also wears the part that lays the icon and
+    // the label out on one line. Without one, nothing is added, so a Button
+    // with no icon renders exactly as it did before icons existed.
+    className:
+      icon === null ? className : `${className} ${partClass("with-icon")}`,
     ...(ariaLabel === "" ? {} : { "aria-label": ariaLabel }),
   };
+  const content = beside(label, icon, chosen?.iconPlace);
 
   if (link === undefined) {
     return (
-      <button {...shared} type={oneOf(props.type, BUTTON_TYPES, "button")}>
-        {label}
+      <button
+        {...shared}
+        type={oneOf(props.type, BUTTON_TYPES, "button")}
+        {...disabledAttributes(props, ctx)}
+      >
+        {content}
       </button>
     );
   }
 
   return (
     <a {...shared} {...link}>
-      {label}
+      {content}
     </a>
   );
 }
+
+/**
+ * The parts a Button with an icon wears, so the icon and the label sit on one
+ * line, centered on each other, at every size.
+ *
+ * The icon's size and the gap beside it read the button's own custom
+ * properties, so a value set on the button, in a state or in a look, reaches
+ * them. The icon defaults to the label's size (1em), and the gap to half of
+ * it.
+ */
+const BUTTON_PARTS = {
+  "with-icon": {
+    baseStyles: {
+      base: {
+        base: {
+          display: "inline-flex",
+          alignItems: "center",
+          justifyContent: "center",
+          gap: "var(--nx-pb-button-icon-gap, 0.5em)",
+        },
+      },
+    },
+  },
+  icon: {
+    baseStyles: {
+      base: {
+        base: {
+          width: "var(--nx-pb-button-icon-size, 1em)",
+          height: "var(--nx-pb-button-icon-size, 1em)",
+          // Held at its size beside a long label, which would otherwise
+          // squeeze it in the row.
+          minWidth: "var(--nx-pb-button-icon-size, 1em)",
+        },
+      },
+    },
+  },
+} as const;
 
 // Defined against the ENGINE's `defineBlock`, not the plugin SDK's: the engine
 // declares the contract and the SDK re-exports it for third parties. The
@@ -197,6 +361,7 @@ export const button: BlockDefinition<ButtonProps, PageContext> = defineBlock({
     variations: buttonLooks(),
   },
   baseStyles: BUTTON_BASE_STYLES,
+  parts: BUTTON_PARTS,
   props: {
     label: { label: "Label", role: "content", type: "text" },
     ...LINK_PROPS,
@@ -213,7 +378,7 @@ export const button: BlockDefinition<ButtonProps, PageContext> = defineBlock({
       },
       type: "select",
       options: [...BUTTON_TYPES],
-      onlyWithout: ["href", ["entryCollection", "entryId"]],
+      onlyWithout: ONLY_WITHOUT_A_LINK,
       // An HTML-level detail, with the block's other HTML settings.
       group: "advanced",
     },
@@ -222,8 +387,24 @@ export const button: BlockDefinition<ButtonProps, PageContext> = defineBlock({
       role: "content",
       type: "text",
     },
+    // Offered only without a link, as its type is: a link can't be
+    // disabled, and an `<a>` made to look disabled still works.
+    disabled: {
+      label: "Disabled",
+      type: "checkbox",
+      hint: "Visitors can't press it.",
+      onlyWithout: ONLY_WITHOUT_A_LINK,
+    },
+    // The same picker the Icon block uses, and where the icon sits.
+    icon: { label: "Icon", role: "content", type: "icon" },
+    iconPlace: {
+      label: "Place",
+      type: "select",
+      options: [...BUTTON_ICON_PLACES],
+      optionLabels: { before: "Before the text", after: "After the text" },
+    },
   },
-  defaultProps: { label: "", type: "button" },
+  defaultProps: { label: "", type: "button", iconPlace: "after" },
   // A label so a new Button is visible, and no link: an address made up here
   // would be saved as the author's own and point at a page that may not
   // exist. Page checks lists a Button with no link until one is chosen.
@@ -239,7 +420,14 @@ export const button: BlockDefinition<ButtonProps, PageContext> = defineBlock({
     shadow: true,
     effects: true,
     position: true,
+    // Style › Icon: the size of the icon beside the label and the space
+    // between them, shown while the button has an icon.
+    icon: true,
   },
+  // A Button without a link can be disabled, and then wears its styles'
+  // Disabled values; with one it is a link, which the `:disabled` rule
+  // never reaches.
+  mayBeDisabled: true,
   // An `<a>` or a `<button>` either way: interactive phrasing content.
   contentModel: () => ({ is: ["flow", "phrasing", "interactive"] }),
   render: renderButton,

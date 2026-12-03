@@ -742,6 +742,65 @@ describe.each(getConfiguredTestDialects())(
       });
     });
 
+    it("treats who decided a request the same whether they approved or refused it, when they are deleted", async () => {
+      // The decider is named by id, as a target is: deleting them keeps each
+      // decision as it was recorded, approved and refused alike.
+      const decider = await users.createLocalUser({
+        email: "approval-decider@test.local",
+        name: "Decider",
+        password: "TestPassword123!",
+        isActive: true,
+      });
+      const deciderId = String(decider.id);
+      for (const decision of ["approved", "refused"] as const) {
+        await auditWriter.write({
+          kind: "role-assigned",
+          actorUserId: "sentinel",
+          attribution: {
+            door: "command",
+            agent: { name: "Claude Code" },
+            approval: {
+              requestId: `req-${decision}-erasure`,
+              approvedBy: deciderId,
+              via: "phone",
+              decision,
+            },
+          },
+        });
+      }
+
+      await users.deleteUser(decider.id);
+
+      const { auditLog } = tables;
+      const rows = (await db()
+        .select({
+          requestId: auditLog.approvalRequestId,
+          approvedBy: auditLog.approvedByUserId,
+          via: auditLog.approvedVia,
+          decision: auditLog.approvalDecision,
+        })
+        .from(auditLog)
+        .where(eq(auditLog.approvedByUserId, deciderId))
+        .orderBy(asc(auditLog.approvalRequestId))) as unknown as Record<
+        string,
+        unknown
+      >[];
+      expect(rows).toEqual([
+        {
+          requestId: "req-approved-erasure",
+          approvedBy: deciderId,
+          via: "phone",
+          decision: "approved",
+        },
+        {
+          requestId: "req-refused-erasure",
+          approvedBy: deciderId,
+          via: "phone",
+          decision: "refused",
+        },
+      ]);
+    });
+
     it("never stores a token passed as an agent's name, before or after erasing the person", async () => {
       const token =
         "nx_live_0123456789abcdef01234567_c2VjcmV0LXZhbHVlLXRoYXQtbXVzdC1uZXZlci1sYW5k";

@@ -11,12 +11,16 @@
 import { FontChoicesContext, SiteFontRoles } from "@nextlyhq/builder/shell";
 import { useContext, type JSX } from "react";
 
+import { useDesignBrowse } from "./design-panel";
 import { useVariablesStudio } from "./site-style-tokens-studio";
 
 /** The Body and Headings fonts, inside the tokens studio's frame. */
 export function FontRolesTab(): JSX.Element | null {
   const studio = useVariablesStudio();
   const fonts = useContext(FontChoicesContext);
+  // The panel's folds and search: the section folds as the tab's other
+  // groups do, and a search opens it.
+  const { folds, search } = useDesignBrowse();
   if (studio === null) return null;
   // Drawn while the site's variables are still being read, or could not be:
   // the Fonts header and "Manage fonts…" show without the two rows, so the
@@ -30,6 +34,8 @@ export function FontRolesTab(): JSX.Element | null {
       faces={fonts?.faces}
       fromCode={fonts?.fromCode ?? []}
       onManageFonts={fonts?.onManageFonts}
+      folds={folds}
+      searching={search.trim() !== ""}
     />
   );
 }

@@ -14,7 +14,11 @@ import {
   type PagesInTransactionRead,
   type PagesReader,
 } from "../address-claims/backfill";
-import { committedClaims, type Tx } from "../address-claims/claim-store";
+import {
+  committedClaims,
+  holdersIn,
+  type Tx,
+} from "../address-claims/claim-store";
 import { contentAddressService } from "../address-claims/content-addresses";
 import { entryDesignReads } from "../address-claims/design-reads";
 import { ENTRY_SLUG_FIELD } from "../address-claims/entry-claims";
@@ -43,6 +47,7 @@ import { ADDRESS_CLAIMS_SLUG } from "../collections/address-claims";
 import { PAGES_SLUG } from "../collections/pages";
 import { TEMPLATES_SLUG } from "../collections/templates";
 import { entriesRoute } from "../entries-route";
+import { homePageRoutes } from "../home-page/route";
 import { pageCollectionRoute } from "../layout-choices-route";
 import { pageAddressRoute, pagesSearchRoute } from "../pages-search-route";
 import { pagesWriteRoutes } from "../pages-write-route";
@@ -162,6 +167,7 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
     // them, on the save's own transaction: a save holding the pool's
     // last connection never waits for a second one.
     publishedPages: tx => publishedPagesInTransaction(readPagesOn, tx),
+    homeInCode: def.siteHomePage === "code",
   });
   // The pages `ids` as stored, each matched by its id exactly (a database
   // may compare loosely): their own columns, no relationship expanded,
@@ -273,6 +279,51 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
       }
       if (rows.length === 0 || page * 500 >= total) return waiting.size;
     }
+  };
+  // What a template's publish reaches, read on the publish's own
+  // transaction, so a dry run's answer is what its write made happen.
+  state.publishReachOf = {
+    // Held through the template: an entry its own published design serves
+    // holds its address whatever the template does, so it is left out.
+    servedEntries: async (collection, tx) => {
+      const designed = await claimsDeps.publishedDesigns(collection, tx);
+      return (
+        await holdersIn(
+          claimsStore,
+          tx,
+          {
+            kind: { equals: "address" },
+            holderCollection: { equals: collection },
+          },
+          holder => holder.collection === collection
+        )
+      )
+        .map(holder => holder.id)
+        .filter(id => !designed.has(id));
+    },
+    followingEntries: async (collection, tx) => {
+      const designed = await claimsDeps.publishedDesigns(collection, tx);
+      const following: string[] = [];
+      for (let page = 1; ; page += 1) {
+        const { data } =
+          await ctx.services.collections.listEntriesInTransaction(
+            tx,
+            collection,
+            {
+              select: { id: true },
+              sort: { field: "id", direction: "asc" },
+              pagination: { limit: 500, page },
+              depth: 0,
+            }
+          );
+        for (const row of data as Readonly<Record<string, unknown>>[]) {
+          const id = row.id;
+          if (typeof id !== "string" && typeof id !== "number") continue;
+          if (!designed.has(String(id))) following.push(String(id));
+        }
+        if (data.length < 500) return following;
+      }
+    },
   };
   // Each published page among `rows`, with the claims it holds.
   const pageHoldings = (rows: readonly unknown[]) =>
@@ -589,8 +640,21 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
         }),
     };
   };
+  // Which page `/` serves: the holder of the site's root, chosen through
+  // the home page route and read by it.
+  state.homePage = {
+    claims: claimsStore,
+    pages: pagesSlug,
+    locales: siteLocales,
+    defaultLocale: () =>
+      ctx.config.localization?.defaultLocale || siteLocales()[0] || "en",
+    readPage,
+    withTransaction: work => ctx.services.collections.withTransaction(work),
+    describe: describeHolder,
+  };
   state.contentAddresses = contentAddressService({
     claims: claimsStore,
+    homeInCode: def.siteHomePage === "code",
     // The site's default language, where a localized site names one.
     defaultLocale: () =>
       ctx.config.localization?.defaultLocale || siteLocales()[0] || "en",
@@ -664,9 +728,23 @@ export function routesForPages(
   readonly addressWaiting: PluginRoute;
   readonly pagesWrite: PluginRoute[];
   readonly pageCollection: PluginRoute;
+  readonly homePage: PluginRoute[];
 } {
   const { opts } = def;
   return {
+    // Which page the site serves at `/`: read by any person who may read
+    // pages, chosen by one who manages the site and may publish pages.
+    homePage: homePageRoutes({
+      deps: () => {
+        if (def.state.homePage === null) {
+          throw new Error(
+            "[page-builder] the home page was asked for before the plugin was installed"
+          );
+        }
+        return def.state.homePage;
+      },
+      mode: def.siteHomePage,
+    }),
     // What a publish would leave unpublished, asked by the editor before
     // it, and the offer's write: each chosen component or Layout
     // published as the author.

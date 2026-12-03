@@ -454,14 +454,14 @@ export default definePlaygroundConfig({
     // `pagePreviewPath` states where those pages are served, which is what lets
     // an editor mint a shareable preview link for one. It has no default and
     // cannot have one: the plugin can neither install this app's preview route
-    // nor discover that `(frontend)/[...slug]` is mounted at the site root, so
+    // nor discover that `(frontend)/[[...slug]]` is mounted at the site root, so
     // passing it is the only signal available that a minted link will land.
     // Without it every page-builder share is refused at the click.
     pageBuilderPlugin,
     // `redirectRelationships` states where each collection's documents are
     // served, for the same reason `pagePreviewPath` above does and in the same
     // syntax: the plugin cannot discover that this app mounts
-    // `(frontend)/[...slug]` at the site root. Without it a form can still
+    // `(frontend)/[[...slug]]` at the site root. Without it a form can still
     // show a message or redirect to a typed URL, but "redirect to a page" is
     // not offered, because choosing it could only produce a form with nowhere
     // to send anyone.

@@ -24,9 +24,12 @@ import {
 
 test.describe.configure({ lock: [LOCK.homepage] });
 
-const REFUSED = "A Button can't go inside this Card.";
+const REFUSED = "A linked heading can't sit in a linked card.";
 
-/** A linked card, and a button below it that may not go inside one. */
+/**
+ * A linked card, and a heading with a link of its own below it, which may
+ * not go inside one: a Button may, since the card's link is its own element.
+ */
 const LINKED_CARD = [
   {
     id: "ld-card",
@@ -35,10 +38,10 @@ const LINKED_CARD = [
     props: { as: "div", link: "/somewhere" },
   },
   {
-    id: "ld-button",
-    type: "core/button",
+    id: "ld-heading",
+    type: "core/heading",
     version: 1,
-    props: { label: "Go", type: "button" },
+    props: { text: "Go", level: "h3", href: "/elsewhere" },
   },
 ];
 
@@ -86,8 +89,8 @@ test.describe("moving blocks from Layers", () => {
   }) => {
     await openEditorWith(page, LINKED_CARD, "ld-card");
     await openLayers(page);
-    const from = await layerRow(page, "ld-button").boundingBox();
-    if (from === null) throw new Error("[e2e] the button's row has no box");
+    const from = await layerRow(page, "ld-heading").boundingBox();
+    if (from === null) throw new Error("[e2e] the heading's row has no box");
     const x = from.x + 48;
     await page.mouse.move(x, from.y + from.height / 2);
     await page.mouse.down();
@@ -107,7 +110,7 @@ test.describe("moving blocks from Layers", () => {
     await expect(reason).toHaveCount(0);
     // Polled: the page in the canvas's frame is drawn again after the release,
     // and a single reading can land between the two renders.
-    await expect.poll(() => structure(page)).toEqual(["ld-card", "ld-button"]);
+    await expect.poll(() => structure(page)).toEqual(["ld-card", "ld-heading"]);
   });
 
   test("a Layers row moves by keyboard, in and out", async ({ page }) => {

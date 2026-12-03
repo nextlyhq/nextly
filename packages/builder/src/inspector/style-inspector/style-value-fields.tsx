@@ -404,7 +404,9 @@ function LengthOrNumberField({
   const { draft, setDraft, live } = useDraft(stored);
   const typedLive = useTypesLive();
   const mode = useCanvasTokenMode();
-  const hint = useUnsetHint("1.5, 24px or 150%");
+  // Empty while nothing reaches it: an example ("1.5, 24px or 150%") read
+  // as a value the field holds. Each of those forms stays valid to type.
+  const hint = useUnsetHint("");
   // A variable's name typed here is that variable, asked before the text is
   // read as a number or a length, as every text field asks it.
   const valueOf = (text: string): StyleValue | null => {

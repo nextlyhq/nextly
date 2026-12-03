@@ -19,8 +19,14 @@ import {
   type PageContext,
 } from "@nextlyhq/blocks-react";
 import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
-import { act, renderHook, waitFor } from "@testing-library/react";
-import { createElement } from "react";
+import {
+  act,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { createElement, Suspense, use, type JSX } from "react";
 import { renderToReadableStream } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
@@ -50,6 +56,7 @@ const {
   listEntryCollectionOf,
   namedHostRetryDelay,
   useCanvasPageContext,
+  useDrawnCanvasReads,
   usePictureContext,
   useRenewedForForms,
   visitorListWords,
@@ -96,6 +103,67 @@ describe("the canvas's page context", () => {
       height: 900,
     });
     expect(readMedia).toHaveBeenCalledWith("m1");
+  });
+
+  it("resolves a Menu's picked pages on the canvas as visitors read them: one read, published pages with an address only", async () => {
+    readPluginRoute.mockResolvedValueOnce({
+      items: [
+        {
+          id: "a",
+          collection: "pages",
+          title: "About",
+          path: "/about",
+          status: "published",
+        },
+        {
+          id: "d",
+          collection: "pages",
+          title: "Soon",
+          path: "/soon",
+          status: "draft",
+        },
+      ],
+      meta: {},
+    });
+    const { result } = renderHook(() => useCanvasPageContext());
+    const resolve = result.current.resolveEntryLinks;
+    expect(resolve).toBeDefined();
+    const refs = [
+      { collection: "pages", id: "a" },
+      { collection: "pages", id: "d" },
+      { collection: "pages", id: "gone" },
+    ];
+    await expect(resolve?.(refs)).resolves.toEqual([
+      { path: "/about", title: "About" },
+      null,
+      null,
+    ]);
+    // The same pages asked again read nothing again.
+    const before = readPluginRoute.mock.calls.length;
+    await resolve?.([...refs].reverse());
+    expect(readPluginRoute.mock.calls.length).toBe(before);
+  });
+
+  it("draws a published page of another page collection by its title, though the editor knows no address for it", async () => {
+    readPluginRoute.mockResolvedValueOnce({
+      items: [
+        {
+          id: "l1",
+          collection: "landing",
+          title: "Offer",
+          status: "published",
+        },
+      ],
+      meta: {},
+    });
+    const { result } = renderHook(() => useCanvasPageContext());
+    const [drawn] =
+      (await result.current.resolveEntryLinks?.([
+        { collection: "landing", id: "l1" },
+      ])) ?? [];
+    // The live page links it at its real address; the canvas follows no
+    // link, and draws it by its title rather than hiding it.
+    expect(drawn).toEqual({ path: "#", title: "Offer" });
   });
 
   it("answers nothing for an item the library cannot read", async () => {
@@ -149,6 +217,13 @@ describe("the canvas's page context", () => {
     // The canvas's own reader, not the stand-in that answers no rows.
     expect(typeof result.current.data?.find).toBe("function");
     expect(result.current.listsShowingEmpty).toBeUndefined();
+  });
+
+  it("says it is the editor's canvas, where a block is selected by a click", () => {
+    // A disabled Button is drawn selectable here, and really disabled in a
+    // preview, which carries no such signal.
+    const { result } = renderHook(() => useCanvasPageContext());
+    expect(result.current.canvas).toBe(true);
   });
 
   it("names the lists shown empty, and is the editor's one object again when none is", () => {
@@ -632,5 +707,86 @@ describe("the page data limit the canvas draws under", () => {
     rerender();
     expect(result.current).toBe(first);
     expect(takeAll()).toBe(3);
+  });
+});
+
+describe("the context the canvas draws with", () => {
+  /** What a block reads through a context: one answer per context. */
+  function readsThrough(): {
+    answer: (context: PageContext) => Promise<string>;
+    settle: (context: PageContext, words: string) => void;
+  } {
+    const answers = new Map<
+      PageContext,
+      { promise: Promise<string>; resolve: (words: string) => void }
+    >();
+    const entry = (context: PageContext) => {
+      let found = answers.get(context);
+      if (found === undefined) {
+        let resolve: (words: string) => void = () => {};
+        const promise = new Promise<string>(done => {
+          resolve = done;
+        });
+        found = { promise, resolve };
+        answers.set(context, found);
+      }
+      return found;
+    };
+    return {
+      answer: context => entry(context).promise,
+      settle: (context, words) => entry(context).resolve(words),
+    };
+  }
+
+  function Canvas({
+    context,
+    answer,
+  }: {
+    context: PageContext;
+    answer: (context: PageContext) => Promise<string>;
+  }): JSX.Element {
+    const drawn = useDrawnCanvasReads(context);
+    return (
+      <Suspense fallback={<span>waiting</span>}>
+        <Read answer={answer(drawn)} />
+      </Suspense>
+    );
+  }
+
+  function Read({ answer }: { answer: Promise<string> }): JSX.Element {
+    return <span>{use(answer)}</span>;
+  }
+
+  it("draws the first one at once, waiting marks and all", async () => {
+    const reads = readsThrough();
+    const first = {} as PageContext;
+    await act(async () => {
+      render(<Canvas context={first} answer={reads.answer} />);
+    });
+    expect(screen.getByText("waiting")).toBeTruthy();
+    await act(async () => reads.settle(first, "Home · About"));
+    expect(await screen.findByText("Home · About")).toBeTruthy();
+  });
+
+  it("keeps what it shows while a new one's reads are on their way, as after a save", async () => {
+    const reads = readsThrough();
+    const first = {} as PageContext;
+    let rerender: (ui: JSX.Element) => void = () => {};
+    await act(async () => {
+      ({ rerender } = render(<Canvas context={first} answer={reads.answer} />));
+    });
+    await act(async () => reads.settle(first, "Home · About"));
+    await screen.findByText("Home · About");
+    // The save dropped the kept reads: a new context, read afresh.
+    const second = {} as PageContext;
+    await act(async () => {
+      rerender(<Canvas context={second} answer={reads.answer} />);
+    });
+    expect(screen.queryByText("waiting")).toBeNull();
+    expect(screen.getByText("Home · About")).toBeTruthy();
+    await act(async () => reads.settle(second, "Home · About · Contact"));
+    await waitFor(() =>
+      expect(screen.getByText("Home · About · Contact")).toBeTruthy()
+    );
   });
 });

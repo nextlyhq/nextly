@@ -99,50 +99,38 @@ function hasOneTarget(item: PluginUserMenuItemMeta): boolean {
 }
 
 /**
- * The plugins' items in the person's menu, by plugin order, then label. One
+ * The plugins' items in the person's menu, by plugin order, then in the order
+ * the plugins are registered, as the bar and the rail's foot draw theirs. One
  * with neither a link nor an action, or both, is left out.
  */
 export function pluginUserMenuItems(
   plugins: PluginMetadata[] | undefined
 ): PluginUserMenuEntry[] {
-  return pluginsAt(plugins, "menu")
-    .flatMap(plugin => {
-      const item = plugin.header?.item;
-      if (!item || !hasOneTarget(item)) return [];
-      const order = plugin.order ?? DEFAULT_ORDER;
-      return [{ order, entry: { ...item, plugin: plugin.name } }];
-    })
-    .sort(
-      (a, b) => a.order - b.order || a.entry.label.localeCompare(b.entry.label)
-    )
-    .map(({ entry }) => entry);
-}
-
-/** Which of the answers the header's account controls wait on are still unanswered. */
-export interface HeaderAnswersPending {
-  /** The workspace answer: the plugins (what they hide and add) and whether the builder runs. */
-  workspace: boolean;
-  /** The reader's permissions, which the Inbox's place at the foot waits on. */
-  permissions: boolean;
+  return pluginsAt(plugins, "menu").flatMap(plugin => {
+    const item = plugin.header?.item;
+    if (!item || !hasOneTarget(item)) return [];
+    return [{ ...item, plugin: plugin.name }];
+  });
 }
 
 /**
- * Whether the controls left of the account menu are decided, so the row can be drawn whole.
- *
- * The row is right-aligned, so a control that appears after the first paint pushes every control
- * to its LEFT sideways, while the account menu at the right end holds still whatever arrives
- * beside it. The menu is therefore drawn from the first paint, and the rest of the row once the
- * answers deciding it are in: the workspace answer for the links, the plugins' controls and the
- * Inbox, and the permissions for the Inbox where it may be offered. Nothing is drawn on a guess, as
- * a control drawn and then taken back moves its neighbours just the same.
- *
- * `inboxOffered` is read only once the workspace answer is in: whether the Inbox can show at all
- * (no plugin hides it).
+ * How many plugin items the person's menu draws. It keeps the menu short. The
+ * server's development note on start-up names the items past it, with its own
+ * copy of the number, which `header-visibility.parity.test.ts` holds to this
+ * one by comparing what both name.
  */
-export function headerControlsSettled(
-  pending: HeaderAnswersPending,
-  inboxOffered: boolean
-): boolean {
-  if (pending.workspace) return false;
-  return !(inboxOffered && pending.permissions);
+const USER_MENU_PLUGIN_ROWS = 2;
+
+/**
+ * Where each plugin item in the person's menu is drawn: the first two in the
+ * menu itself, and the rest in the rail's Help menu and the command palette,
+ * in the order handed. The one rule all three places read.
+ */
+export function splitPluginUserMenuItems(
+  items: readonly PluginUserMenuEntry[]
+): { menu: PluginUserMenuEntry[]; help: PluginUserMenuEntry[] } {
+  return {
+    menu: items.slice(0, USER_MENU_PLUGIN_ROWS),
+    help: items.slice(USER_MENU_PLUGIN_ROWS),
+  };
 }

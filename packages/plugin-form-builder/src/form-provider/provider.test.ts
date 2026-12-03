@@ -299,6 +299,25 @@ describe("the forms plugin as a provider", () => {
   });
 });
 
+describe("the tags a form's pages are kept under", () => {
+  it("are the form's own entry tag, which every write to the form expires", () => {
+    const { forms } = provider([CONTACT]);
+    expect(forms.cacheTags?.("f1")).toEqual(["nextly:forms:id:f1"]);
+  });
+
+  it("follow the forms collection where the site renamed it", () => {
+    const { forms } = provider([CONTACT], {
+      formOverrides: { slug: "enquiries" },
+    });
+    expect(forms.cacheTags?.("f1")).toEqual(["nextly:enquiries:id:f1"]);
+  });
+
+  it("name nothing for a blank reference, which no write expires", () => {
+    const { forms } = provider([CONTACT]);
+    expect(forms.cacheTags?.(" ")).toEqual([]);
+  });
+});
+
 describe("a native post, accepted", () => {
   const post = (answers: [string, string[]][]) => ({
     answers: new Map(answers),

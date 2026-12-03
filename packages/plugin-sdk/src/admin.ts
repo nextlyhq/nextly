@@ -404,6 +404,32 @@ export {
 } from "@nextlyhq/admin/kit/document";
 
 /**
+ * The rules `<DocumentSaveAndPublish />` reads its Save and Publish by
+ * (@experimental), for a Save and Publish that store something other than
+ * the document, so their states can't drift from the document's:
+ *
+ * - `saveButtonView`: "Save", "Saving…", "Retry save" with the reason, or a
+ *   quiet "Saved" with when in its tooltip, first match wins.
+ * - `publishButtonView`: "Publishing…", "Scheduled", "Publish", "Publish
+ *   changes" or a quiet "Published", first match wins, decided from a
+ *   `DocumentLifecycle` (whether it has ever been live, is live now, and has
+ *   saved changes beside the live version).
+ *
+ * Experimental while editing a second document in place settles: an input
+ * may gain fields as the document's own Save and Publish do, and a view may
+ * gain a state.
+ */
+export {
+  publishButtonView,
+  saveButtonView,
+  type DocumentLifecycle,
+  type PublishButtonInput,
+  type PublishButtonView,
+  type SaveButtonInput,
+  type SaveButtonView,
+} from "@nextlyhq/admin/kit/document";
+
+/**
  * How a document view restores its own field from a recovery point
  * (@experimental).
  *
@@ -469,6 +495,8 @@ export {
  * entry header draws it), `group: "content"` everything else; and
  * `leaveOut` names top-level fields the surface draws its own way, such as
  * another editor of its kind. A left-out field keeps its value in the form.
+ * `addressLabel` names the dialog's address otherwise than "Address", where
+ * the surface draws another address of the entry above it.
  * `null` answers the same question for what is asked: nothing left to draw.
  *
  * ```tsx

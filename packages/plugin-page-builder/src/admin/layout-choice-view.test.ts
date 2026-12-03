@@ -12,6 +12,7 @@ import {
   layoutPickerView,
   layoutValue,
   NO_HEADER_FOOTER_VALUE,
+  OWN_HEADER_VALUE,
   SITE_DEFAULT_VALUE,
   storedFor,
   type LayoutChoicesState,
@@ -431,5 +432,100 @@ describe("a Layout behind Remove Layout's fence", () => {
       view.options.find(option => option.value === layoutValue("landing"))
         ?.disabled
     ).toBe(false);
+  });
+});
+
+describe("the picker on a site with one header & footer", () => {
+  const one = (overrides: Partial<LayoutChoicesResponse["meta"]> = {}) =>
+    ready({ canCreateLayouts: true, ...overrides }, [main]);
+
+  it("offers the site's header & footer, None and a different header for this page", () => {
+    const view = layoutPickerView(page(), one(), { offerOwnHeader: true });
+    expect(
+      view.options.map(option => [option.value, option.label, option.note])
+    ).toEqual([
+      [SITE_DEFAULT_VALUE, "Site header & footer", "The same on every page"],
+      [NO_HEADER_FOOTER_VALUE, "None", "No header or footer on this page"],
+      [
+        OWN_HEADER_VALUE,
+        "Use a different header on this page",
+        "Starts as a copy of the site header",
+      ],
+    ]);
+    // The site's own picture, as the menu's pictures are kept.
+    expect(view.options[0]?.picture).toEqual(main.regions);
+    expect(view.oneHeader).toBe(true);
+  });
+
+  it("draws the site's header & footer while its removal is under way, and offers no copy of it", () => {
+    // Still published until the removal's unpublish lands: pages still draw it.
+    const removing = { ...main, removal: "removing" as const };
+    const view = layoutPickerView(
+      page(),
+      ready({ canCreateLayouts: true }, [removing]),
+      { offerOwnHeader: true }
+    );
+    expect(view.effective).not.toBeNull();
+    expect(view.options[0]?.note).toBe("Being removed");
+    expect(view.options[0]?.picture).toEqual(main.regions);
+    expect(view.options.map(option => option.value)).toEqual([
+      SITE_DEFAULT_VALUE,
+      NO_HEADER_FOOTER_VALUE,
+    ]);
+  });
+
+  it("offers no different header to an author who may not make headers & footers", () => {
+    const view = layoutPickerView(page(), one({ canCreateLayouts: false }), {
+      offerOwnHeader: true,
+    });
+    expect(view.options.map(option => option.value)).toEqual([
+      SITE_DEFAULT_VALUE,
+      NO_HEADER_FOOTER_VALUE,
+    ]);
+  });
+
+  it("offers no different header where the caller does not start one (outside the builder)", () => {
+    const view = layoutPickerView(page(), one());
+    expect(view.options.map(option => option.value)).not.toContain(
+      OWN_HEADER_VALUE
+    );
+  });
+
+  it("says what the choice means under the menu", () => {
+    expect(layoutPickerView(page(), one()).why).toBe("The same on every page");
+    expect(layoutPickerView(page(null, true), one()).why).toBe(
+      "No header or footer on this page"
+    );
+  });
+
+  it("lists every set as today once a second exists, and again the one-header view when it is gone", () => {
+    const two = layoutPickerView(
+      page(),
+      ready({ canCreateLayouts: true }, [main, landing]),
+      {
+        offerOwnHeader: true,
+      }
+    );
+    expect(two.oneHeader).toBe(false);
+    expect(two.options.map(option => option.label)).toEqual([
+      "Site default",
+      "Header & footer: Landing",
+      "None",
+    ]);
+    const back = layoutPickerView(page(), one(), { offerOwnHeader: true });
+    expect(back.options[0]?.label).toBe("Site header & footer");
+  });
+
+  it("is not the one-header view when the one set is not the default, or the list was cut", () => {
+    expect(
+      layoutPickerView(page(), ready({ defaultLayout: null }, [main])).oneHeader
+    ).toBe(false);
+    expect(
+      layoutPickerView(page(), ready({ more: true }, [main])).oneHeader
+    ).toBe(false);
+  });
+
+  it("writes nothing for the different header: the caller makes it first", () => {
+    expect(() => storedFor(OWN_HEADER_VALUE, page())).toThrow();
   });
 });

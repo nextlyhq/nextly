@@ -72,6 +72,12 @@ afterEach(() => {
 const pageOfCall = (call: unknown[]) => (call[0] as { page: number }).page;
 
 describe("the media page's pager", () => {
+  // The list's pager, unless a test picks a view: Media opens in the grid
+  // for someone who never chose one.
+  beforeEach(() => {
+    window.localStorage.setItem("nextly:admin:media:view-mode", "list");
+  });
+
   it("holds its controls while the next page loads", async () => {
     // Answered by page, not by call order: page one again (a refetch of the
     // settled result) must not take the answer meant for the next page.

@@ -134,7 +134,7 @@ describe("the migration a Builder create writes", () => {
     expect(sql).toContain(
       JSON.stringify({
         useAsTitle: "title",
-        group: "content",
+        group: "Content",
         icon: "Sparkles",
         hidden: true,
         order: 7,
