@@ -20,6 +20,7 @@
  */
 
 import { nextly } from "../../direct-api/nextly";
+import { createApiKeyExpiryAlertsJob } from "../../domains/auth/api-key-expiry-alerts";
 import {
   createDocumentLockSweepJob,
   type DocumentLockService,
@@ -248,6 +249,9 @@ export function registerJobServices(ctx: RegistrationContext): void {
     // queued in the step's or assignment's transaction where the site sends email and the
     // trigger's switch is on, and sent once that has committed.
     registry.register(createWorkflowNoticeEmailJob(noticeEmailDeps));
+    // The regular check that alerts an API key's owner and super admins as
+    // the key nears its expiry, and closes the alerts of keys dealt with.
+    registry.register(createApiKeyExpiryAlertsJob(adapter));
 
     // Advisory document locks. A lapsed row is already ignored by every
     // reader, so this buys space rather than correctness: without it the table
