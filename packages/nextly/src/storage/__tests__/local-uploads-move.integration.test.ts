@@ -1,0 +1,276 @@
+/**
+ * Moving an existing site's local uploads out of `public/uploads` into
+ * `.nextly/uploads`, and back, on a seeded site: the dry run changes nothing,
+ * the move loses no file and changes no address or validator, a stopped move
+ * resumes, a conflict keeps both files, and every stored address answers
+ * before, during and after.
+ */
+
+// Set before the harness boots (env validation reads it once).
+process.env.NEXTLY_SECRET =
+  process.env.NEXTLY_SECRET ??
+  "test-secret-must-be-at-least-32-characters-long!!";
+
+import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
+import {
+  mkdir,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
+import { join } from "node:path";
+
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { createUploadsHandlers } from "../../api/uploads";
+import {
+  createTestNextly,
+  getConfiguredTestDialects,
+  type TestDialect,
+  type TestNextly,
+} from "../../plugins/test-nextly";
+import { pdfDocument } from "../../services/upload-validation/__tests__/format-fixtures";
+import {
+  planUploadsMove,
+  runUploadsMove,
+  type UploadsMoveDirection,
+} from "../local-uploads-move";
+
+const ORIGIN = "http://localhost";
+
+/** Every stored file below `dir`, by its stored path; dot-names are the storage's own. */
+async function storedBelow(dir: string): Promise<string[]> {
+  if (!existsSync(dir)) return [];
+  const entries = await readdir(dir, { recursive: true, withFileTypes: true });
+  return entries
+    .filter(entry => entry.isFile())
+    .map(entry => join(entry.parentPath, entry.name).slice(dir.length + 1))
+    .filter(stored => !stored.split("/").some(part => part.startsWith(".")))
+    .sort();
+}
+
+async function sha256(file: string): Promise<string> {
+  return createHash("sha256")
+    .update(await readFile(file))
+    .digest("hex");
+}
+
+/** A signed-out GET of an `/uploads/...` address. */
+function getUploads(url: string): Promise<Response> {
+  return createUploadsHandlers().GET(new Request(`${ORIGIN}${url}`));
+}
+
+describe.each(getConfiguredTestDialects())(
+  "moving a site's local uploads out of public/ (%s)",
+  (dialect: TestDialect) => {
+    let t: TestNextly;
+    let previous: string;
+    let current: string;
+    /** Every address the site handed out, with the bytes it names. */
+    const addresses = new Map<string, Buffer>();
+
+    function options(direction: UploadsMoveDirection) {
+      return {
+        currentFolder: current,
+        previousFolder: previous,
+        direction,
+        appRoot: t.basePath,
+        baseUrl: "/uploads",
+      };
+    }
+
+    async function upload(name: string): Promise<string> {
+      const data = pdfDocument(name);
+      const item = await t.nextly.media.upload({
+        file: {
+          data,
+          name: `${name}.pdf`,
+          mimetype: "application/pdf",
+          size: data.length,
+        },
+      });
+      addresses.set(item.url, data);
+      return item.url;
+    }
+
+    /** Every address answers with its own bytes; their validators, by address. */
+    async function everyAddressAnswers(): Promise<Map<string, string>> {
+      const tags = new Map<string, string>();
+      for (const [url, bytes] of addresses) {
+        const answer = await getUploads(url);
+        expect(answer.status, url).toBe(200);
+        expect(Buffer.from(await answer.arrayBuffer()).equals(bytes)).toBe(
+          true
+        );
+        tags.set(url, answer.headers.get("etag") ?? "");
+      }
+      return tags;
+    }
+
+    beforeAll(async () => {
+      t = await createTestNextly({
+        ...(dialect === "sqlite" ? {} : { dialect }),
+        seedPublic: true,
+      });
+      previous = join(t.basePath, "public/uploads");
+      current = join(t.basePath, ".nextly/uploads");
+      // A site an earlier version made: a file already in public/uploads.
+      const before = pdfDocument("before");
+      await mkdir(join(previous, "2025/01"), { recursive: true });
+      await writeFile(join(previous, "2025/01/from-before.pdf"), before);
+      addresses.set("/uploads/2025/01/from-before.pdf", before);
+    }, 60_000);
+
+    afterAll(async () => {
+      await t?.destroy();
+    });
+
+    it("keeps writing uploads to public/uploads until the site moves, so upgrading changes nothing on disk", async () => {
+      const url = await upload("before-move");
+      expect(await storedBelow(previous)).toContain(
+        url.replace("/uploads/", "")
+      );
+      expect(await storedBelow(current)).toEqual([]);
+      await everyAddressAnswers();
+    });
+
+    it("refuses to move without the route that serves files outside public/, and says which file to add", async () => {
+      const plan = await planUploadsMove(options("forward"));
+      expect(plan.refusals.join(" ")).toContain(
+        "src/app/uploads/[...path]/route.ts"
+      );
+      await expect(runUploadsMove(options("forward"))).rejects.toThrow();
+      expect(await storedBelow(current)).toEqual([]);
+    });
+
+    it("refuses to move files off a mounted disk of their own", async () => {
+      const plan = await planUploadsMove({
+        ...options("forward"),
+        skipRouteCheck: true,
+        deviceOf: async folder => (folder === previous ? 2 : 1),
+      });
+      expect(plan.refusals.join(" ")).toContain("mounted disk");
+    });
+
+    it("plans the move in a dry run and changes nothing", async () => {
+      await mkdir(join(t.basePath, "src/app/uploads/[...path]"), {
+        recursive: true,
+      });
+      await writeFile(
+        join(t.basePath, "src/app/uploads/[...path]/route.ts"),
+        "export {};\n"
+      );
+      const onDisk = await storedBelow(previous);
+
+      const plan = await planUploadsMove(options("forward"));
+
+      expect(plan.refusals).toEqual([]);
+      expect(plan.files.map(file => file.path)).toEqual(onDisk);
+      expect(plan.bytes).toBeGreaterThan(0);
+      expect(await storedBelow(previous)).toEqual(onDisk);
+      expect(await storedBelow(current)).toEqual([]);
+      expect(existsSync(join(t.basePath, ".nextly/uploads-move.ndjson"))).toBe(
+        false
+      );
+    });
+
+    it("moves every file, checked by its checksum, keeping each address and its validator", async () => {
+      const tagsBefore = await everyAddressAnswers();
+      const onDisk = await storedBelow(previous);
+      const sums = new Map<string, string>();
+      const times = new Map<string, number>();
+      for (const stored of onDisk) {
+        sums.set(stored, await sha256(join(previous, stored)));
+        // To the millisecond, the grain the validator is built from.
+        times.set(
+          stored,
+          Math.floor((await stat(join(previous, stored))).mtimeMs)
+        );
+      }
+
+      const result = await runUploadsMove(options("forward"));
+
+      expect(result.moved.sort()).toEqual(onDisk);
+      expect(result.conflicts).toEqual([]);
+      expect(await storedBelow(previous)).toEqual([]);
+      expect(await storedBelow(current)).toEqual(onDisk);
+      for (const stored of onDisk) {
+        expect(await sha256(join(current, stored))).toBe(sums.get(stored));
+        expect(Math.floor((await stat(join(current, stored))).mtimeMs)).toBe(
+          times.get(stored)
+        );
+      }
+      // The same validators: no browser or CDN copy is made stale.
+      expect(await everyAddressAnswers()).toEqual(tagsBefore);
+
+      const journal = (
+        await readFile(join(t.basePath, ".nextly/uploads-move.ndjson"), "utf8")
+      )
+        .trim()
+        .split("\n")
+        .map(line => JSON.parse(line) as { step: string; path?: string });
+      expect(
+        journal
+          .filter(entry => entry.step === "moved")
+          .map(entry => entry.path)
+          .sort()
+      ).toEqual(onDisk);
+      expect(existsSync(join(t.basePath, ".nextly/uploads-move.lock"))).toBe(
+        false
+      );
+    });
+
+    it("writes new uploads outside public/ once moved", async () => {
+      const url = await upload("after-move");
+      expect(await storedBelow(current)).toContain(
+        url.replace("/uploads/", "")
+      );
+      expect(await storedBelow(previous)).toEqual([]);
+    });
+
+    it("resumes a move that stopped part-way, and keeps both files of a conflict", async () => {
+      // Stopped after copying, before deleting: the same bytes in both places.
+      const resumed = "2025/02/copied-not-deleted.pdf";
+      const same = pdfDocument("same");
+      for (const folder of [previous, current]) {
+        await mkdir(join(folder, "2025/02"), { recursive: true });
+        await writeFile(join(folder, resumed), same);
+      }
+      // Two different files under one name: neither may be lost.
+      const clash = "2025/02/two-versions.pdf";
+      await writeFile(join(previous, clash), pdfDocument("old"));
+      await writeFile(join(current, clash), pdfDocument("new"));
+
+      const result = await runUploadsMove(options("forward"));
+
+      expect(result.identical).toEqual([resumed]);
+      expect(result.conflicts).toEqual([clash]);
+      expect(existsSync(join(previous, resumed))).toBe(false);
+      expect(await readFile(join(current, resumed))).toEqual(same);
+      expect(await readFile(join(previous, clash))).toEqual(pdfDocument("old"));
+      expect(await readFile(join(current, clash))).toEqual(pdfDocument("new"));
+    });
+
+    it("moves everything back with --back, and the site writes to public/uploads again", async () => {
+      // The conflict is settled by hand first, as the command asks.
+      await rm(join(previous, "2025/02/two-versions.pdf"));
+      const tagsBefore = await everyAddressAnswers();
+      const inCurrent = await storedBelow(current);
+
+      const result = await runUploadsMove(options("back"));
+
+      expect(result.moved.sort()).toEqual(inCurrent);
+      expect(await storedBelow(current)).toEqual([]);
+      expect(await storedBelow(previous)).toEqual(inCurrent);
+      expect(await everyAddressAnswers()).toEqual(tagsBefore);
+
+      const url = await upload("after-back");
+      expect(await storedBelow(previous)).toContain(
+        url.replace("/uploads/", "")
+      );
+    });
+  }
+);

@@ -450,6 +450,109 @@ describe("LocalStorageAdapter", () => {
   });
 });
 
+// A site's files kept in the folder an earlier version used stay readable,
+// servable and deletable at their keys until they are moved, and new files
+// go on being written there until a move starts.
+describe("LocalStorageAdapter with a previous folder", () => {
+  let root: string;
+  let current: string;
+  let previous: string;
+  let adapter: LocalStorageAdapter;
+
+  beforeEach(async () => {
+    root = await fs.mkdtemp(path.join(os.tmpdir(), "nextly-local-previous-"));
+    current = path.join(root, ".nextly", "uploads");
+    previous = path.join(root, "public", "uploads");
+    adapter = new LocalStorageAdapter({
+      basePath: current,
+      baseUrl: "/uploads",
+      previousBasePath: previous,
+    });
+  });
+
+  afterEach(async () => {
+    await fs.rm(root, { recursive: true, force: true });
+  });
+
+  async function keep(folder: string, key: string, text: string) {
+    await fs.mkdir(path.dirname(path.join(folder, key)), { recursive: true });
+    await fs.writeFile(path.join(folder, key), text);
+  }
+
+  it("reads, serves and finds a file still in the previous folder", async () => {
+    await keep(previous, "2025/01/a.txt", "before");
+    expect((await adapter.read("2025/01/a.txt"))?.toString()).toBe("before");
+    expect(await adapter.exists("2025/01/a.txt")).toBe(true);
+    const opened = await adapter.openForServing("2025/01/a.txt");
+    expect(opened?.size).toBe("before".length);
+    await opened?.handle.close();
+  });
+
+  it("prefers the current folder's file to the previous one's", async () => {
+    await keep(previous, "k.txt", "old");
+    await keep(current, "k.txt", "new");
+    expect((await adapter.read("k.txt"))?.toString()).toBe("new");
+  });
+
+  it("deletes a key from both folders", async () => {
+    await keep(previous, "k.txt", "old");
+    await keep(current, "k.txt", "new");
+    await adapter.delete("k.txt");
+    expect(await fileExists(path.join(previous, "k.txt"))).toBe(false);
+    expect(await fileExists(path.join(current, "k.txt"))).toBe(false);
+  });
+
+  it("lists both folders once per key, leaving out the location record", async () => {
+    await keep(previous, "a.txt", "1");
+    await keep(previous, "b.txt", "2");
+    await keep(current, "b.txt", "2");
+    await keep(current, ".location", "moved");
+    const listed: string[] = [];
+    for await (const entry of adapter.list()) listed.push(entry.path);
+    expect(listed.sort()).toEqual(["a.txt", "b.txt"]);
+  });
+
+  it("writes to the previous folder while it holds files and no move has started", async () => {
+    await keep(previous, "2025/01/a.txt", "before");
+    const result = await adapter.upload(Buffer.from("x"), {
+      filename: "new.txt",
+      mimeType: "text/plain",
+    });
+    expect(await fileExists(path.join(previous, result.path))).toBe(true);
+  });
+
+  it("writes to the current folder on a site with nothing in the previous one", async () => {
+    const result = await adapter.upload(Buffer.from("x"), {
+      filename: "new.txt",
+      mimeType: "text/plain",
+    });
+    expect(await fileExists(path.join(current, result.path))).toBe(true);
+    expect(await fileExists(previous)).toBe(false);
+  });
+
+  it("writes where the location record says, once a move has started or been reversed", async () => {
+    await keep(previous, "2025/01/a.txt", "before");
+    await keep(current, ".location", "moved\n");
+    const moved = await adapter.upload(Buffer.from("x"), {
+      filename: "n.txt",
+      mimeType: "text/plain",
+    });
+    expect(await fileExists(path.join(current, moved.path))).toBe(true);
+
+    await keep(current, ".location", "moved-back\n");
+    const back = await adapter.upload(Buffer.from("x"), {
+      filename: "n.txt",
+      mimeType: "text/plain",
+    });
+    expect(await fileExists(path.join(previous, back.path))).toBe(true);
+  });
+
+  it("never serves the location record", async () => {
+    await keep(current, ".location", "moved");
+    expect(await adapter.openForServing(".location")).toBeNull();
+  });
+});
+
 /**
  * Helper to check if a file exists
  */

@@ -42,5 +42,6 @@ yarn-error.log*
 next-env.d.ts
 
 # nextly: runtime files the app writes for this machine (logs, a save in progress),
-# and private files kept on the local disk (.nextly/private): back those up, never commit them
+# and the files kept on the local disk (.nextly/uploads, .nextly/private): persist and
+# back up .nextly/, never commit it
 /.nextly/

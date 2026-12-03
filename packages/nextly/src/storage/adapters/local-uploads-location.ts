@@ -90,3 +90,18 @@ export async function uploadsWriteFolder(
   if (record === "moved-back") return "previous";
   return (await holdsUploads(previousFolder)) ? "previous" : "current";
 }
+
+/**
+ * Whether a site still keeps its uploads in the previous folder without
+ * having chosen to: no move has started or been reversed, and the previous
+ * folder holds files. A start says so, naming the command that moves them.
+ */
+export async function uploadsAwaitingMove(
+  currentFolder: string,
+  previousFolder: string
+): Promise<boolean> {
+  return (
+    (await readUploadsLocation(currentFolder)) === null &&
+    (await holdsUploads(previousFolder))
+  );
+}

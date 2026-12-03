@@ -428,7 +428,7 @@ function enterProject(
  * given or discovered, that is not the project's own (`assertConfigInside`),
  * or from another directory.
  */
-async function projectConfig(
+export async function projectConfig(
   cwd: string,
   configPath: string | undefined,
   guard: ProjectGuard | null,

@@ -148,9 +148,11 @@ function localUploadsRouteLoaded(): boolean {
  * Warn, once per process, when a production server stores a file locally and
  * no route serving local uploads has loaded.
  *
- * Next.js reads `public/` once when `next start` begins and serves only what
- * was there, so without the route a file uploaded afterwards answers 404
- * until the server restarts. Asked at upload time rather than at boot:
+ * Uploads are kept outside `public/`, so without the route no file has an
+ * address that answers; a site still writing to `public/uploads` (not yet
+ * moved) has a file uploaded after `next start` answer 404 until the server
+ * restarts, since Next.js reads `public/` once. Asked at upload time rather
+ * than at boot:
  * Next.js loads route modules after the instrumentation hook has run, so at
  * boot the route has not loaded yet even where it exists, and by the first
  * upload it has, unless the app turned `preloadEntriesOnStart` off.
@@ -164,7 +166,7 @@ function warnIfUploadUnserved(publicUrl: string, baseUrl: string): void {
   unservedWarningGiven = true;
   consoleLogger.warn(
     `[Nextly] ${publicUrl} was stored on local disk, but no route serving ${baseUrl}/ has loaded in this server, ` +
-      "so Next.js answers 404 for it until the server restarts. " +
+      "so its address answers 404 (a file still kept in public/ answers only once the server restarts). " +
       `Add app${baseUrl}/[...path]/route.ts exporting GET and HEAD from createUploadsHandlers (nextly/api/uploads): ` +
       LOCAL_UPLOADS_DOCS_URL
   );

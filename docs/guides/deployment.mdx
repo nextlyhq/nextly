@@ -62,7 +62,7 @@ If you'd rather run migrations in a separate CI job before the Vercel deploy pro
 
 ### 4. Storage on Vercel
 
-The default zero-config local-disk adapter does **not** work on Vercel -- serverless function instances are ephemeral, so `./public/uploads/` is wiped on cold start. Pick one of:
+The default zero-config local-disk adapter does **not** work on Vercel -- serverless function instances are ephemeral, so `./.nextly/uploads/` is wiped on cold start. Pick one of:
 
 - **Vercel Blob** (easiest) -- install `@nextlyhq/storage-vercel-blob`, set `BLOB_READ_WRITE_TOKEN`. The auto-detection picks it up:
 
@@ -195,6 +195,16 @@ Use a process manager (pm2, systemd, Docker, etc.) and a reverse proxy (nginx, C
 
 To rate-limit sign-in per client and record real client addresses, let Nextly read the address your proxy reports: see [Client addresses and the auth rate limit](#client-addresses-and-the-auth-rate-limit).
 
+### Local disk storage
+
+With no cloud storage configured, Nextly keeps your site's files below the app's folder in `.nextly/`: uploads in `.nextly/uploads`, [private files](/docs/guides/private-files) in `.nextly/private`. **Persist and back up `.nextly/`**: it is your site's data, not a cache, and a deploy must never replace or empty it.
+
+- On a server you deploy to in place (pm2, systemd), keep `.nextly/` out of whatever your deploy wipes, and add it to your backups.
+- In Docker, mount a volume at the app's `.nextly/` folder, as you would for a database file: `docker run -v nextly-data:/app/.nextly ...`, or in Compose, `volumes: ["nextly-data:/app/.nextly"]`.
+- With `output: "standalone"`, the server runs from `.next/standalone`, and the folder it reads is `.nextly/` below the directory the server starts in. Start it from your app's folder, or mount the volume where it starts.
+
+Uploads are served by your app's `src/app/uploads/[...path]/route.ts`, not as static files, so a CDN in front of the site caches them by the headers the route sends (see [How local uploads are served](/docs/guides/media-storage#how-local-uploads-are-served)). A site upgraded from a version that kept uploads in `public/uploads` moves them with `nextly media move-uploads`: see [Moving uploads out of `public/`](/docs/guides/media-storage#moving-uploads-out-of-public-on-an-existing-site).
+
 ### Migrations on deploy
 
 For self-hosted deploys, the same forward-only model applies. Run `nextly migrate --mode production` against the production database **before** the new app binary takes traffic. A production start does not bring the registry, the permissions, the role grants or the tables up to date itself: until `nextly migrate` runs, a declared field the database lacks answers `ENTITY_NOT_MIGRATED`, and against an empty database the start refuses, naming `nextly migrate`. A changed `dbName` needs a migration of its own (see [A changed `dbName`](/docs/guides/production-migrations#a-changed-dbname)), and a site whose tables its starts made before this release takes a baseline before upgrading (see [Upgrading a site whose starts made its tables](/docs/guides/production-migrations#upgrading-a-site-whose-starts-made-its-tables)).
@@ -300,7 +310,7 @@ Before going live, verify:
 - [ ] `DATABASE_URL` points to your production database, not one on your own machine. SQLite is great on your own machine and on a single server; on Vercel, choose PostgreSQL.
 - [ ] `NEXT_PUBLIC_APP_URL` is the public URL of your deployment.
 - [ ] `NEXTLY_ALLOWED_ORIGINS` lists the origin browsers use whenever it differs from the address the self-hosted server listens on (behind a proxy, by IP or hostname, or in a container), and any additional CSRF origins (separate frontend domain, mobile bundle, etc.).
-- [ ] Storage adapter is configured for non-ephemeral filesystems (no local disk on serverless).
+- [ ] Storage adapter is configured for non-ephemeral filesystems (no local disk on serverless). On local disk, `.nextly/` is on a persistent volume and in your backups.
 - [ ] An email provider is configured (Resend, SMTP, or SendLayer) -- without one, password-reset and verification tokens are returned in the API response as a development fallback.
 - [ ] The first administrator exists: created at `/admin/setup` with the setup token, or with `nextly users:create-admin`.
 - [ ] All pending migrations have been applied (`nextly migrate:status` reports zero pending and zero unfinished), by a `nextly migrate --mode production` that runs before each deploy serves: a production start writes no registry rows, permissions or role grants itself, and creates or changes no table.
