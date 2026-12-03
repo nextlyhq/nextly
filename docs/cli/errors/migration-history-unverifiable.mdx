@@ -1,0 +1,39 @@
+---
+title: MIGRATION_HISTORY_UNVERIFIABLE
+description: "A hand-written migration changes the schema and no snapshot accounts for it, so the changes not yet in a migration cannot be listed: `migrate:check` lists none, and `migrate:create` writes nothing."
+---
+
+## Cause
+
+A hand-written migration changes the schema and no snapshot accounts for it, so the changes not yet in a migration cannot be listed: `migrate:check` lists none, and `migrate:create` writes nothing.
+
+A migration that `nextly migrate:create` generates has a snapshot beside it in `meta/`, which records the schema the migrations make up to that one. The next migration is planned by comparing the configuration with the newest snapshot. A hand-written migration (`nextly migrate:create --blank`) has no snapshot of its own, so what its SQL makes is in no snapshot until one says it holds it.
+
+While a hand-written migration that changes the schema is in the folder and no snapshot accounts for it, the newest snapshot is not the schema the migrations make. Compared with it, the configuration can show exactly what the hand-written migration already makes as a change no migration records, and the next generated migration would make it a second time. So:
+
+- `nextly migrate:check` reports the history as unverifiable, names each such migration by the file that runs on the project's database, lists no pending schema change, and exits 2.
+- `nextly migrate:create` writes nothing and exits 1. `nextly migrate:create --blank` still writes a blank migration.
+- `nextly migrate`, a production start and `nextly migrate:fresh` see no pending change while the history is unverifiable.
+
+A snapshot accounts for a hand-written migration only by naming it. Neither the order the files' names sort in nor a generated snapshot written after the migration says so: a generated migration from another branch may sort later and still have been recorded without it. Snapshots written before this release name none, so they account for none.
+
+A hand-written migration that only changes rows (`INSERT`, `UPDATE` and `DELETE`, such as a backfill) leaves every snapshot true and never makes the history unverifiable. Any other statement, one the system cannot classify included, counts as changing the schema.
+
+## Fix
+
+1. Make the configuration describe what the named migrations make: the collection, field or index each one adds, changes or removes.
+2. Run `nextly migrations snapshot`. It lists any difference between the configuration and what the migrations make, asks you to confirm, and records a snapshot that accounts for them. It changes no existing migration file.
+3. Run `nextly migrate:check` again.
+
+From then on, `nextly migrate:create` plans from the new snapshot as usual.
+
+## Example
+
+```text
+✗ The migration history is unverifiable.
+  Why:  No snapshot accounts for these hand-written migrations, which change schema:
+          20261127_101500_000_add_slug_index.sql
+        Pending schema changes can't be listed until one does, so none are.
+  Next: Make the configuration describe what they make, then run `nextly migrations snapshot`.
+  Docs: https://nextlyhq.com/docs/cli/errors/migration-history-unverifiable  (MIGRATION_HISTORY_UNVERIFIABLE)
+```
