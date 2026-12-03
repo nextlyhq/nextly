@@ -256,6 +256,23 @@ export function createCliSignInHandlers(
   }
 
   /** Record how a sign-in the command line tried to finish ended. */
+  /**
+   * The approver's email, which the command line names when it says who it
+   * is signed in as, or null. Looked up after the sign-in is made, so a
+   * failed lookup is left out rather than failing the answer: its tokens
+   * were just issued, and no retry could fetch them again.
+   */
+  async function approverEmail(
+    deps: CliSignInRouteDeps,
+    userId: string
+  ): Promise<string | null> {
+    try {
+      return (await deps.emailOf?.(userId)) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
   async function recordFinish(
     deps: CliSignInRouteDeps,
     request: Request,
@@ -362,7 +379,7 @@ export function createCliSignInHandlers(
       return respondData({
         status: "signed-in",
         ...tokensBody(result.tokens),
-        email: (await deps.emailOf?.(result.userId)) ?? null,
+        email: await approverEmail(deps, result.userId),
       });
     }
   );
@@ -380,7 +397,7 @@ export function createCliSignInHandlers(
     return respondData({
       status: "signed-in",
       ...tokensBody(result.tokens),
-      email: (await deps.emailOf?.(result.userId)) ?? null,
+      email: await approverEmail(deps, result.userId),
     });
   });
 

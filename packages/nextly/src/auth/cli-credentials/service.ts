@@ -126,7 +126,18 @@ export interface CliCredentialService {
   signIn(input: {
     userId: string;
     machine: string | null;
+    /**
+     * The person's session epoch when they approved the sign-in. When
+     * given, the sign-in is refused if their sessions have been ended since,
+     * which moved it.
+     */
+    sessionEpoch?: number;
   }): Promise<CliCredentialResult<CliSignInTokens>>;
+  /**
+   * A person's current session epoch, or null when they are not active: what
+   * an approval records, for `signIn` to check.
+   */
+  sessionEpochOf(userId: string): Promise<number | null>;
   /** Replace a sign-in's refresh token and issue a new access token. */
   renew(refreshToken: string): Promise<CliCredentialResult<CliSignInTokens>>;
   /**
@@ -415,9 +426,12 @@ export function createCliCredentialService(
   }
 
   return {
-    async signIn({ userId, machine }) {
+    async signIn({ userId, machine, sessionEpoch }) {
       const account = await store.standingOf(userId);
       if (account?.isActive !== true) return refused("account");
+      if (sessionEpoch !== undefined && sessionEpoch !== account.sessionEpoch) {
+        return refused("account");
+      }
       const now = Date.now();
       const id = newCredentialId();
       const refreshToken = mintRefreshToken(secret, id, 0);
@@ -585,6 +599,11 @@ export function createCliCredentialService(
         row.familyId === row.id ? { familyId: row.id } : { id: row.id };
       await store.revoke(match, Date.now(), reason);
       return true;
+    },
+
+    async sessionEpochOf(userId) {
+      const account = await store.standingOf(userId);
+      return account?.isActive === true ? account.sessionEpoch : null;
     },
 
     async revokeAllFor(userId, reason) {

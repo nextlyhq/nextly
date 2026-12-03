@@ -920,6 +920,7 @@ export function generateSqliteCoreTableStatements(): string[] {
       "expires_at" INTEGER NOT NULL,
       "approved_by" TEXT REFERENCES "users"("id") ON DELETE CASCADE,
       "approved_at" INTEGER,
+      "approver_session_epoch" INTEGER,
       "denied_at" INTEGER,
       "exchange_code_hash" TEXT,
       "spent_at" INTEGER

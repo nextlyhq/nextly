@@ -10,6 +10,7 @@
 import {
   bigint,
   index,
+  int,
   mysqlTable,
   text,
   uniqueIndex,
@@ -40,6 +41,7 @@ export const nextlyCliSignInRequestsMysql = mysqlTable(
       { onDelete: "cascade" }
     ),
     approvedAt: bigint("approved_at", { mode: "number" }),
+    approverSessionEpoch: int("approver_session_epoch"),
     deniedAt: bigint("denied_at", { mode: "number" }),
     exchangeCodeHash: varchar("exchange_code_hash", { length: 64 }),
     spentAt: bigint("spent_at", { mode: "number" }),

@@ -37,6 +37,7 @@ const COLUMNS = [
   "expiresAt",
   "approvedBy",
   "approvedAt",
+  "approverSessionEpoch",
   "deniedAt",
   "exchangeCodeHash",
   "spentAt",
@@ -60,10 +61,11 @@ const TEXT_COLUMNS = [
 const TIME_COLUMNS = ["approvedAt", "deniedAt", "spentAt"] as const;
 
 /**
- * A stored time as a number. Drivers hand a big integer back as a number, a
- * bigint or a numeric string depending on the dialect and its settings.
+ * A stored whole number (a time in milliseconds, an epoch) as a number.
+ * Drivers hand an integer back as a number, a bigint or a numeric string
+ * depending on the dialect and its settings.
  */
-function millis(value: unknown): number | null {
+function storedNumber(value: unknown): number | null {
   if (typeof value === "number") return value;
   if (typeof value !== "bigint" && typeof value !== "string") return null;
   const read = Number(value);
@@ -80,8 +82,8 @@ function isFlow(value: unknown): value is CliSignInFlow {
  * on: its sign-in is refused rather than guessed at.
  */
 function rowFrom(raw: RawRow): CliSignInRequestRow | null {
-  const createdAt = millis(raw.createdAt);
-  const expiresAt = millis(raw.expiresAt);
+  const createdAt = storedNumber(raw.createdAt);
+  const expiresAt = storedNumber(raw.expiresAt);
   if (
     typeof raw.id !== "string" ||
     !isFlow(raw.flow) ||
@@ -97,7 +99,7 @@ function rowFrom(raw: RawRow): CliSignInRequestRow | null {
     ])
   ) as Record<(typeof TEXT_COLUMNS)[number], string | null>;
   const times = Object.fromEntries(
-    TIME_COLUMNS.map(key => [key, millis(raw[key])])
+    TIME_COLUMNS.map(key => [key, storedNumber(raw[key])])
   ) as Record<(typeof TIME_COLUMNS)[number], number | null>;
   return {
     id: raw.id,
@@ -106,6 +108,7 @@ function rowFrom(raw: RawRow): CliSignInRequestRow | null {
     expiresAt,
     ...texts,
     ...times,
+    approverSessionEpoch: storedNumber(raw.approverSessionEpoch),
   };
 }
 

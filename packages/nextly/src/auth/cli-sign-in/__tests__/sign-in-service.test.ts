@@ -176,6 +176,40 @@ describe("a browser sign-in", () => {
       ok: false,
       reason: "spent",
     });
+    // Whatever the losing exchange was issued is ended, not left live.
+    expect(await credentials.listFor(person)).toHaveLength(1);
+  });
+
+  it("leaves an approved sign-in to finish on a retry when issuing its credential fails", async () => {
+    let failNext = true;
+    const flaky: CliCredentialService = {
+      ...credentials,
+      signIn: async input => {
+        if (failNext) {
+          failNext = false;
+          throw new Error("the credential insert lost its connection");
+        }
+        return credentials.signIn(input);
+      },
+    };
+    service = createCliSignInService({
+      store,
+      credentials: flaky,
+      secret,
+      phoneSignInAllowed: () => phoneOn,
+      now: () => clock,
+    });
+    const { requestId, code } = await approvedBrowserSignIn();
+    await expect(
+      service.exchange({ requestId, code, codeVerifier: verifier })
+    ).rejects.toThrow("lost its connection");
+    const retried = await service.exchange({
+      requestId,
+      code,
+      codeVerifier: verifier,
+    });
+    expect(retried.ok).toBe(true);
+    expect(await credentials.listFor(person)).toHaveLength(1);
   });
 
   it("refuses a code without the command line's verifier, and the code is then spent", async () => {
@@ -340,6 +374,68 @@ describe("a browser sign-in", () => {
     });
   });
 
+  it("refuses an approved sign-in once the approver's sessions are ended before the exchange", async () => {
+    // Ending a person's sessions moves their session epoch: an approval made
+    // before it must not turn into a sign-in after it.
+    const { requestId, code } = await approvedBrowserSignIn();
+    accounts.set(person, { isActive: true, sessionEpoch: 1 });
+    expect(
+      await service.exchange({ requestId, code, codeVerifier: verifier })
+    ).toEqual({
+      ok: false,
+      reason: "account",
+    });
+    expect(await credentials.listFor(person)).toEqual([]);
+  });
+
+  it("records the approver's session epoch with the approval", async () => {
+    accounts.set(person, { isActive: true, sessionEpoch: 4 });
+    const { requestId } = await approvedBrowserSignIn();
+    expect(store.rows.get(requestId)?.approverSessionEpoch).toBe(4);
+    const { code: phoneCode } = await (async () => {
+      codes.push("BCDFGHJK");
+      const started = await service.startPhone(details);
+      if (!started.ok) throw new Error(started.reason);
+      return { code: started.userCode };
+    })();
+    await service.approvePhone({ userCode: phoneCode, userId: person });
+    const phoneRow = [...store.rows.values()].find(row => row.flow === "phone");
+    expect(phoneRow?.approverSessionEpoch).toBe(4);
+  });
+
+  it("judges an approval by the time after its lookup, so a lookup that outlasts the sign-in decides nothing", async () => {
+    const started = await service.startBrowser({
+      codeChallenge: challenge,
+      redirectUri,
+      state,
+      ...details,
+    });
+    if (!started.ok) throw new Error(started.reason);
+    // The lookup itself takes the sign-in past its end.
+    const slow = {
+      ...store,
+      find: async (id: string) => {
+        const row = await store.find(id);
+        clock = started.expiresAt.getTime() + 1;
+        return row;
+      },
+    };
+    service = createCliSignInService({
+      store: slow,
+      credentials,
+      secret,
+      phoneSignInAllowed: () => phoneOn,
+      now: () => clock,
+    });
+    expect(
+      await service.approveBrowser({
+        requestId: started.requestId,
+        userId: person,
+      })
+    ).toEqual({ ok: false, reason: "expired" });
+    expect(store.rows.get(started.requestId)?.approvedBy).toBeNull();
+  });
+
   it("keeps the code and the challenge's answer out of storage", async () => {
     const { requestId, code } = await approvedBrowserSignIn();
     const stored = JSON.stringify([...store.rows.values()]);
@@ -428,6 +524,18 @@ describe("a phone sign-in", () => {
       ok: false,
       reason: "spent",
     });
+  });
+
+  it("refuses the poll once the approver's sessions are ended after the approval", async () => {
+    codes.push("BCDFGHJK");
+    const started = await startedPhone();
+    await service.approvePhone({ userCode: "BCDFGHJK", userId: person });
+    accounts.set(person, { isActive: true, sessionEpoch: 1 });
+    expect(await service.poll(started.pollToken)).toEqual({
+      ok: false,
+      reason: "account",
+    });
+    expect(await credentials.listFor(person)).toEqual([]);
   });
 
   it("makes one sign-in when two polls race after the approval", async () => {

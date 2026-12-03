@@ -120,6 +120,7 @@ describeEachDialect("the command line's waiting sign-ins", dialect => {
     expect(row?.exchangeCodeHash).toMatch(/^[0-9a-f]{64}$/);
     expect(JSON.stringify(row)).not.toContain(code);
     expect(row?.approvedBy).toBe(PERSON.id);
+    expect(row?.approverSessionEpoch).toBe(0);
     expect(row?.spentAt).not.toBeNull();
   });
 
@@ -213,11 +214,26 @@ describeEachDialect("the command line's waiting sign-ins", dialect => {
       expiresAt: clock + CLI_SIGN_IN_LIFETIMES.requestMs,
       approvedBy: null,
       approvedAt: null,
+      approverSessionEpoch: null,
       deniedAt: null,
       exchangeCodeHash: null,
       spentAt: null,
     };
     expect(await store.insert(row)).toBe(true);
     expect(await store.find(row.id)).toEqual(row);
+    // The approval's epoch is read back as the number it was written as.
+    expect(
+      await store.decide(
+        row.id,
+        {
+          approvedBy: PERSON.id,
+          approvedAt: clock,
+          approverSessionEpoch: 7,
+          exchangeCodeHash: null,
+        },
+        clock
+      )
+    ).toBe(true);
+    expect((await store.find(row.id))?.approverSessionEpoch).toBe(7);
   });
 });

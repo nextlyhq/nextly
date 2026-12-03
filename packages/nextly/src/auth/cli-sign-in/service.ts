@@ -308,6 +308,7 @@ export function createCliSignInService(
       expiresAt: at + CLI_SIGN_IN_LIFETIMES.requestMs,
       approvedBy: null,
       approvedAt: null,
+      approverSessionEpoch: null,
       deniedAt: null,
       exchangeCodeHash: null,
       spentAt: null,
@@ -318,14 +319,33 @@ export function createCliSignInService(
    * Make the sign-in for whoever approved, once: the spend is what only one
    * caller wins, so two exchanges or polls never make two sign-ins.
    */
+  /**
+   * Issue the sign-in, then spend the request. In that order, an issuance
+   * that fails (a lost connection) leaves the approved request to finish on
+   * the command line's next try, where spending first would have used it up
+   * with nothing handed out. The spend still decides the one winner: a
+   * finish that loses it ends the credential it was just issued, which
+   * nobody was given.
+   */
   async function finish(row: CliSignInRequestRow, approvedBy: string) {
-    if (!(await store.spend(row.id, now()))) return refused("spent");
+    // Every approval records the approver's epoch; one without it is not an
+    // approval this service made.
+    if (row.approverSessionEpoch === null) return refused("invalid");
     const signedIn = await credentials.signIn({
       userId: approvedBy,
       machine: row.machine,
+      // Refused if the approver's sessions were ended since the approval.
+      sessionEpoch: row.approverSessionEpoch,
     });
     if (!signedIn.ok) {
       return refused(signedIn.reason === "account" ? "account" : "invalid");
+    }
+    if (!(await store.spend(row.id, now()))) {
+      await credentials.revoke(
+        { credentialId: signedIn.credentialId, userId: approvedBy },
+        "revoked"
+      );
+      return refused("spent");
     }
     const { ok: _ok, ...tokens } = signedIn;
     return { ok: true as const, userId: approvedBy, tokens };
@@ -340,22 +360,27 @@ export function createCliSignInService(
   }
 
   /**
-   * A browser sign-in that can still be decided now, with where to send the
-   * browser back to, or why it cannot.
+   * The browser sign-in a decision is about, while it can still be decided,
+   * with where to send the browser back to and the time the decision is
+   * judged at: read after the lookup, so a lookup that outlasts the
+   * sign-in's end never decides it.
    */
-  async function decidableBrowserRow(
-    requestId: string,
-    at: number
-  ): Promise<
-    | { row: CliSignInRequestRow; redirectUri: string; state: string }
+  async function decidableBrowserRow(requestId: string): Promise<
+    | {
+        row: CliSignInRequestRow;
+        redirectUri: string;
+        state: string;
+        at: number;
+      }
     | { refusal: CliSignInRefusal }
   > {
     const row = await browserRow(requestId);
+    const at = now();
     const refusal = openRefusal(row, "browser", at);
     if (refusal || !row?.redirectUri || !row.state) {
       return { refusal: refusal ?? "invalid" };
     }
-    return { row, redirectUri: row.redirectUri, state: row.state };
+    return { row, redirectUri: row.redirectUri, state: row.state, at };
   }
 
   /** The phone sign-in a poll token names, when the token is that sign-in's. */
@@ -415,14 +440,20 @@ export function createCliSignInService(
     },
 
     async approveBrowser({ requestId, userId }) {
-      const at = now();
-      const open = await decidableBrowserRow(requestId, at);
+      const epoch = await credentials.sessionEpochOf(userId);
+      if (epoch === null) return refused("account");
+      const open = await decidableBrowserRow(requestId);
       if ("refusal" in open) return refused(open.refusal);
       const code = randomSecret();
       const decided = await store.decide(
         open.row.id,
-        { approvedBy: userId, approvedAt: at, exchangeCodeHash: sha256(code) },
-        at
+        {
+          approvedBy: userId,
+          approvedAt: open.at,
+          approverSessionEpoch: epoch,
+          exchangeCodeHash: sha256(code),
+        },
+        open.at
       );
       if (!decided) return refused("decided");
       return {
@@ -432,10 +463,9 @@ export function createCliSignInService(
     },
 
     async denyBrowser(requestId) {
-      const at = now();
-      const open = await decidableBrowserRow(requestId, at);
+      const open = await decidableBrowserRow(requestId);
       if ("refusal" in open) return refused(open.refusal);
-      if (!(await store.decide(open.row.id, { deniedAt: at }, at))) {
+      if (!(await store.decide(open.row.id, { deniedAt: open.at }, open.at))) {
         return refused("decided");
       }
       return {
@@ -501,13 +531,20 @@ export function createCliSignInService(
 
     async approvePhone({ userCode, userId }) {
       if (!deps.phoneSignInAllowed()) return refused("phone-sign-in-off");
+      const epoch = await credentials.sessionEpochOf(userId);
+      if (epoch === null) return refused("account");
       const found = await phoneByCode(userCode);
       const at = now();
       if (
         !found ||
         !(await store.decide(
           found.row.id,
-          { approvedBy: userId, approvedAt: at, exchangeCodeHash: null },
+          {
+            approvedBy: userId,
+            approvedAt: at,
+            approverSessionEpoch: epoch,
+            exchangeCodeHash: null,
+          },
           at
         ))
       ) {

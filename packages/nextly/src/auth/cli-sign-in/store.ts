@@ -42,6 +42,12 @@ export interface CliSignInRequestRow {
   /** Who approved it, and when. */
   approvedBy: string | null;
   approvedAt: number | null;
+  /**
+   * The approver's session epoch when they approved. The sign-in is made
+   * only while it still stands: ending the person's sessions before the
+   * command line finishes ends the approval with them.
+   */
+  approverSessionEpoch: number | null;
   deniedAt: number | null;
   /** Browser: the SHA-256 of the code the browser carries back, once approved. */
   exchangeCodeHash: string | null;
@@ -51,7 +57,12 @@ export interface CliSignInRequestRow {
 
 /** An approval or a denial, as {@link CliSignInRequestStore.decide} records it. */
 export type CliSignInDecision =
-  | { approvedBy: string; approvedAt: number; exchangeCodeHash: string | null }
+  | {
+      approvedBy: string;
+      approvedAt: number;
+      approverSessionEpoch: number;
+      exchangeCodeHash: string | null;
+    }
   | { deniedAt: number };
 
 export interface CliSignInRequestStore {

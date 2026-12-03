@@ -16,6 +16,10 @@
  * - `machine`, `system` and `place` are what the sign-in pages show.
  * - `approved_by` is the person who approved; their sign-in is made for them
  *   alone. Deleted with the account.
+ * - `approver_session_epoch` is their session epoch when they approved
+ *   (`users.session_epoch`): the sign-in is made only while it still stands,
+ *   so ending their sessions ends an approval the command line has not yet
+ *   finished.
  * - Deciding and finishing are conditional updates of one row (`approved_at`,
  *   `denied_at`, `spent_at` from null), so only one caller wins on any
  *   instance. Times are milliseconds since the epoch on every dialect.
@@ -30,6 +34,7 @@
 import {
   bigint,
   index,
+  integer,
   pgTable,
   text,
   uniqueIndex,
@@ -59,6 +64,7 @@ export const nextlyCliSignInRequestsPg = pgTable(
       onDelete: "cascade",
     }),
     approvedAt: bigint("approved_at", { mode: "number" }),
+    approverSessionEpoch: integer("approver_session_epoch"),
     deniedAt: bigint("denied_at", { mode: "number" }),
     exchangeCodeHash: varchar("exchange_code_hash", { length: 64 }),
     spentAt: bigint("spent_at", { mode: "number" }),

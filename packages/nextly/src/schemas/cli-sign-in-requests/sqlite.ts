@@ -38,6 +38,7 @@ export const nextlyCliSignInRequestsSqlite = sqliteTable(
       onDelete: "cascade",
     }),
     approvedAt: integer("approved_at"),
+    approverSessionEpoch: integer("approver_session_epoch"),
     deniedAt: integer("denied_at"),
     exchangeCodeHash: text("exchange_code_hash"),
     spentAt: integer("spent_at"),

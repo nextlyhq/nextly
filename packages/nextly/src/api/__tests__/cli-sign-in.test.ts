@@ -36,12 +36,15 @@ const state = "state-of-the-command-line-0123";
 
 let audit: AuditEvent[];
 let phoneOn: boolean;
+/** How the routes find the approver's email, shown by the command line. */
+let emailLookup: (userId: string) => Promise<string | null>;
 let credentials: CliCredentialService;
 let handlers: CliSignInHandlers;
 
 beforeEach(() => {
   audit = [];
   phoneOn = true;
+  emailLookup = async userId => `${userId}@example.com`;
   credentials = createCliCredentialService({
     store: memoryCliCredentialStore(),
     secret,
@@ -63,7 +66,7 @@ beforeEach(() => {
     codeEntryLimiter: new RateLimiter(new SlidingWindowMemoryStore()),
     proxyTrust: { trustProxy: false, trustedProxyIps: [] },
     allowedOrigins: [],
-    emailOf: async (userId: string) => `${userId}@example.com`,
+    emailOf: (userId: string) => emailLookup(userId),
     // A session for `x-person`, an API key for `x-key`, else no one.
     authenticate: async (request: Request): Promise<AuthContext> => {
       const person = request.headers.get("x-person");
@@ -297,6 +300,53 @@ async function signedInThroughTheBrowserFrom(requestId: string) {
     email: string | null;
   };
 }
+
+describe("the approver's email, looked up once the sign-in is made", () => {
+  // Shown by the command line only: a failed lookup must not cost it the
+  // tokens just issued, which no retry could fetch again.
+  beforeEach(() => {
+    emailLookup = async () => {
+      throw new Error("the users read lost its connection");
+    };
+  });
+
+  it("is left out, and the browser sign-in still hands over its tokens, when the lookup fails", async () => {
+    const { requestId } = await startBrowser();
+    const finished = await signedInThroughTheBrowserFrom(requestId);
+    expect(finished.status).toBe("signed-in");
+    expect(finished.email).toBeNull();
+    expect(
+      await credentials.verify(finished.accessToken, "command")
+    ).toMatchObject({ ok: true });
+  });
+
+  it("is left out, and the phone sign-in's poll still hands over its tokens, when the lookup fails", async () => {
+    const started = await json(
+      await call(
+        "startPhoneSignIn",
+        {},
+        { body: { machine: "server", system: "Linux" } }
+      )
+    );
+    await call(
+      "approvePhoneSignIn",
+      {},
+      { ...page(), body: { code: String(started.userCode) } }
+    );
+    const finished = await json(
+      await call(
+        "pollPhoneSignIn",
+        {},
+        { body: { pollToken: started.pollToken } }
+      )
+    );
+    expect(finished.status).toBe("signed-in");
+    expect(finished.email).toBeNull();
+    expect(
+      await credentials.verify(String(finished.accessToken), "command")
+    ).toMatchObject({ ok: true });
+  });
+});
 
 describe("a phone sign-in through the routes", () => {
   async function startPhone() {
