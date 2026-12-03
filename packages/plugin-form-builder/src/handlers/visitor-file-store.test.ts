@@ -110,15 +110,25 @@ describe("whether visitors' files can be kept", () => {
   });
 
   it("says in the start's warning what to put in the config, and where it is written up", () => {
-    const warning = fileStoreWarning({
+    const netlify = fileStoreWarning({
       kind: "ephemeral-disk",
-      host: "Vercel",
+      host: "Netlify",
     });
-    expect(warning).toContain('collections: { "form-files": true }');
-    expect(warning).toContain("No publicUrl");
-    expect(warning).toContain(
+    expect(netlify).toContain("s3Storage(");
+    expect(netlify).toContain('collections: { "form-files": true }');
+    expect(netlify).toContain("No publicUrl");
+    expect(netlify).not.toContain("vercelBlobStorage(");
+    expect(netlify).toContain(
       "https://nextlyhq.com/docs/plugins/form-builder#where-visitors-files-are-kept"
     );
+    expect(fileStoreWarning({ kind: "not-private" })).toContain("s3Storage(");
+  });
+
+  it("gives a site on Vercel the private Blob store as its fix", () => {
+    const vercel = fileStoreWarning({ kind: "ephemeral-disk", host: "Vercel" });
+    expect(vercel).toContain("vercelBlobStorage(");
+    expect(vercel).toContain('access: "private"');
+    expect(vercel).not.toContain("s3Storage(");
   });
 });
 

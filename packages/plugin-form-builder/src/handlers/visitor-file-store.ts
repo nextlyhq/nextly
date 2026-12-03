@@ -86,13 +86,32 @@ export function fileStoreProblem(
 }
 
 /** The configuration that fixes it, to copy into `nextly.config.ts`. */
-const FIX_CONFIG = `storage: [
+const S3_FIX = `storage: [
   s3Storage({
     bucket: process.env.PRIVATE_BUCKET!,
     // No publicUrl: a public URL would serve every file in the bucket.
     collections: { "${FORM_FILES_SLUG}": true },
   }),
 ]`;
+
+/**
+ * The fix on Vercel: a private Blob store, which takes every private
+ * collection, this one among them, once it is connected to the project.
+ */
+const VERCEL_FIX = `storage: [
+  // A second Blob store, created with Private access.
+  vercelBlobStorage({
+    access: "private",
+    storeId: process.env.PRIVATE_BLOB_STORE_ID,
+  }),
+]`;
+
+/** The configuration that fixes `problem` where this server runs. */
+function fixConfig(problem: FileStoreProblem): string {
+  return problem.kind === "ephemeral-disk" && problem.host === "Vercel"
+    ? VERCEL_FIX
+    : S3_FIX;
+}
 
 /** What the start's log says about `problem`: what is wrong and the fix. */
 export function fileStoreWarning(problem: FileStoreProblem): string {
@@ -101,8 +120,8 @@ export function fileStoreWarning(problem: FileStoreProblem): string {
       ? `Visitors' files would be kept on this server's own disk, which ${problem.host} does not keep.`
       : "Visitors' files are kept by a storage that cannot keep them private.";
   return [
-    `[form-builder] ${what} File uploads on forms are refused until a private storage takes the "${FORM_FILES_SLUG}" collection. In nextly.config.ts:`,
-    FIX_CONFIG,
+    `[form-builder] ${what} File uploads on forms are refused until a private storage takes the "${FORM_FILES_SLUG}" collection. In nextly.config.ts, for example:`,
+    fixConfig(problem),
     `Details: ${PRIVATE_STORAGE_DOCS}`,
   ].join("\n");
 }

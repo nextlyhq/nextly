@@ -572,10 +572,11 @@ async function uploadThenSubmit(form: HTMLFormElement, slug: string) {
 
 Visitors' files are private files of the plugin's `form-files` collection. Which storage keeps them is decided as for every [private collection](/docs/guides/private-files#storage):
 
-- **No storage plugin lists `form-files`**: they are kept on the server's own disk, in `.nextly/private` below your app's root. That suits a server with a disk that lasts, such as a VPS or a container with a volume. Back up `.nextly/private` with your database.
-- **A storage plugin lists `form-files`**: they are kept there. It must keep them private: with `@nextlyhq/storage-s3`, that means a bucket with **no `publicUrl`**, since a public URL serves every file in its bucket. On Cloudflare R2, keep public access off for that bucket.
+- **A storage plugin lists `form-files`**: they are kept there, whatever is the default. It must keep them private: with `@nextlyhq/storage-s3`, that means a bucket with **no `publicUrl`**, since a public URL serves every file in its bucket. On Cloudflare R2, keep public access off for that bucket.
+- **A storage plugin is the default for private files** (`defaultForPrivateFiles`): they are kept there, with no need to list `form-files`. A private [Vercel Blob store](/docs/guides/private-files#vercel-blob) is one by default, and an [S3 or R2 bucket](/docs/guides/private-files#s3-and-r2) with no public URL can be marked as one.
+- **Neither**: they are kept on the server's own disk, in `.nextly/private` below your app's root. That suits a server with a disk that lasts, such as a VPS or a container with a volume. Back up `.nextly/private` with your database.
 
-On a serverless host (Vercel, Netlify, AWS Lambda, Google Cloud Run) the server's disk is read-only or gone after each request. The site still starts, and says so in its log with the fix, but every upload is refused with `503` until a private storage takes `form-files`, rather than a file being lost or put where anyone could open it. The Forms admin shows the same, beside each file field. To fix it, in `nextly.config.ts`:
+On a serverless host (Vercel, Netlify, AWS Lambda, Google Cloud Run) the server's disk is read-only or gone after each request. The site still starts, and says so in its log with the fix, but every upload is refused with `503` until a private storage takes `form-files`, rather than a file being lost or put where anyone could open it. The Forms admin shows the same, beside each file field. To fix it, configure a private storage as the default for private files: on Vercel, a [private Blob store](/docs/guides/private-files#vercel-blob); elsewhere, an [S3 or R2 bucket](/docs/guides/private-files#s3-and-r2) with no public URL. Or give `form-files` one of its own, in `nextly.config.ts`:
 
 ```typescript
 import { s3Storage } from "@nextlyhq/storage-s3";
@@ -597,7 +598,7 @@ export default defineConfig({
 });
 ```
 
-A site that already keeps its media in S3 or R2 with a public URL adds this as a second `s3Storage`, without one. A storage that cannot keep files private, such as `@nextlyhq/storage-vercel-blob` today, cannot take `form-files`. `uploads.uploadCollection` is no longer read: remove it.
+A site that already keeps its media in S3 or R2 with a public URL adds this as a second `s3Storage`, without one. A storage that cannot keep files private, such as a public Vercel Blob store, cannot take `form-files`. `uploads.uploadCollection` is no longer read: remove it.
 
 ### Opening visitors' files
 

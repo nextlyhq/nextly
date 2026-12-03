@@ -62,10 +62,17 @@ function file(more: Record<string, unknown> = {}) {
   };
 }
 
+/** The address a `fetch` call asked for, however it was given. */
+function urlOf(input: unknown): string {
+  if (typeof input === "string") return input;
+  if (input instanceof URL) return input.href;
+  return input instanceof Request ? input.url : "";
+}
+
 /** The page's answers, with `fetch` answering as `route` says. */
 function page(route: (url: string, init?: RequestInit) => Promise<Response>) {
   const fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
-    route(String(input), init)
+    route(urlOf(input), init)
   );
   vi.stubGlobal("fetch", fetch);
   render(
@@ -150,7 +157,7 @@ describe("a visitor's private file", () => {
       await screen.findByText("Add a copy to the media library?")
     ).toBeTruthy();
     // Nothing is copied before the person confirms.
-    expect(fetch.mock.calls.map(call => String(call[0]))).not.toContain(
+    expect(fetch.mock.calls.map(call => urlOf(call[0]))).not.toContain(
       "/admin/api/media"
     );
 
@@ -158,15 +165,17 @@ describe("a visitor's private file", () => {
       await user.click(screen.getByRole("button", { name: "Add a copy" }));
     });
 
-    const urls = fetch.mock.calls.map(call => String(call[0]));
+    const urls = fetch.mock.calls.map(call => urlOf(call[0]));
     expect(urls.indexOf(DOWNLOAD)).toBeGreaterThan(-1);
     expect(urls.indexOf("/admin/api/media")).toBeGreaterThan(
       urls.indexOf(DOWNLOAD)
     );
     const upload = fetch.mock.calls.find(
-      call => String(call[0]) === "/admin/api/media"
+      call => urlOf(call[0]) === "/admin/api/media"
     );
-    const sent = (upload?.[1]?.body as FormData).get("file") as File;
+    const body = upload?.[1]?.body;
+    if (!(body instanceof FormData)) throw new Error("no media upload sent");
+    const sent = body.get("file") as File;
     expect(sent.name).toBe("cv.pdf");
     expect(sent.type).toBe("application/pdf");
     // The downloaded bytes, all of them.

@@ -75,9 +75,10 @@ const mailer = definePlugin({
             secret: true,
           },
         ],
-        parseConfig: (input: unknown) => ({
-          apiKey: String((input as { apiKey?: unknown }).apiKey ?? ""),
-        }),
+        parseConfig: (input: unknown) => {
+          const apiKey = (input as { apiKey?: unknown }).apiKey;
+          return { apiKey: typeof apiKey === "string" ? apiKey : "" };
+        },
         createAdapter: () => ({
           send: async (opts: {
             attachments?: Array<{ filename: string; content: Buffer }>;
