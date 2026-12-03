@@ -30,7 +30,7 @@ import {
   vi,
 } from "vitest";
 
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { siteDefaultSource } from "./site-default-source";
 import { StyleInspectorPanel } from "./style-inspector-panel";
 

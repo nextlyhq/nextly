@@ -20,7 +20,7 @@ import { RotateCcw } from "lucide-react";
 import * as React from "react";
 
 import { ChromeTooltip } from "../../chrome-tooltip";
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { InheritedFontVariable } from "../../panels/design/font-family-field";
 import {
   activeTokenMode,

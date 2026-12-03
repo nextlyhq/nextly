@@ -56,14 +56,14 @@ import {
 } from "@nextlyhq/blocks-engine";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import { useFirstAdd, type FirstAdd } from "./canvas/first-add";
+import { useFirstAdd, type FirstAdd } from "../canvas/first-add";
 import {
   EMPTY_SELECTION,
   applySelection,
   pruneSelection,
   type BlockSelection,
   type SelectionMode,
-} from "./canvas/selection";
+} from "../canvas/selection";
 import {
   useEditorAsks,
   type AskedSetting,
@@ -90,11 +90,11 @@ import {
 } from "./lock-refusal";
 import { hostLocksOf, lockSourcesOf, useLockDefinitions } from "./lock-sources";
 import { refusalAnnouncement } from "./move-refusal";
-import { applyOps, type BuilderOp } from "./op-vocabulary";
+import { applyOps, type BuilderOp } from "../op-vocabulary";
 import {
   compositionRefusal,
   type CompositionRefusal,
-} from "./panels/add/inserter";
+} from "../panels/add/inserter";
 import {
   insteadThrough,
   type ApplyGroup,

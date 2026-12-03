@@ -35,9 +35,9 @@ import {
   withEntryContentField,
 } from "../../canvas/entry-content-rules";
 import { usePreviewedCollection } from "../../canvas/previewed-entry";
-import type { EditorState } from "../../editor-state";
-import { lockRefusalWording, type LockRefusalFacts } from "../../lock-refusal";
-import { refusalAnnouncement } from "../../move-refusal";
+import type { EditorState } from "../../store/editor-state";
+import { lockRefusalWording, type LockRefusalFacts } from "../../store/lock-refusal";
+import { refusalAnnouncement } from "../../store/move-refusal";
 import type { BuilderOp } from "../../op-vocabulary";
 import { withArticle } from "../../with-article";
 

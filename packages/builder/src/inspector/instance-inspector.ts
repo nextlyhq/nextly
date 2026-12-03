@@ -58,7 +58,7 @@ import {
   styleNoLongerOffered,
   styleShownInstead,
 } from "../glossary/words";
-import { refusalAnnouncement } from "../move-refusal";
+import { refusalAnnouncement } from "../store/move-refusal";
 import type { BuilderOp, NodePatch } from "../op-vocabulary";
 import type { SavedComponent } from "../panels/add/inserter";
 import { instanceProps, storedComponentId } from "../placement-props";

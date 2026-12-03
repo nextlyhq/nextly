@@ -31,7 +31,7 @@ import {
   vi,
 } from "vitest";
 
-import { useEditorState } from "../editor-state";
+import { useEditorState } from "../store/editor-state";
 import type {
   SitePage,
   SitePagesQuery,

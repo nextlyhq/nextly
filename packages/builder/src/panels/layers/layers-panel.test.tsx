@@ -43,7 +43,7 @@ import { MOVE_KEYS } from "../../shell/keyboard-actions";
 import { LAYERS_DEPTH_PX } from "./layers-drop";
 import { LayersPanel } from "./layers-panel";
 import { componentTitles } from "./layers";
-import { useEditorState, type EditorState } from "../../editor-state";
+import { useEditorState, type EditorState } from "../../store/editor-state";
 
 afterEach(() => {
   cleanup();

@@ -105,9 +105,9 @@ import { DRAG_SOURCE_ATTRIBUTE } from "../../canvas/canvas";
 import { useHoveredBlockSetter } from "../../canvas/hovered-block";
 import type { MoveDirection } from "../../canvas/keyboard-move";
 import { revealNode } from "../../canvas/reveal-node";
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { EDITOR_WORDS } from "../../editor-words";
-import { FieldsOfDocument, useDraftFieldEdit } from "../../field-edit";
+import { FieldsOfDocument, useDraftFieldEdit } from "../../store/field-edit";
 import { HAS_CUSTOM_CSS } from "../../inspector/custom-css";
 import {
   layersLockChangeable,
@@ -116,8 +116,8 @@ import {
   lockViewOf,
   renameOp,
 } from "../../inspector/inspector";
-import { lockRefusalWording } from "../../lock-refusal";
-import { refusalAnnouncement } from "../../move-refusal";
+import { lockRefusalWording } from "../../store/lock-refusal";
+import { refusalAnnouncement } from "../../store/move-refusal";
 import type { BuilderOp } from "../../op-vocabulary";
 import { deviceLabel } from "../../shell/breakpoint-switcher";
 import { keyHint } from "../../shell/key-hint";

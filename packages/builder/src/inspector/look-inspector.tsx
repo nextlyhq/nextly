@@ -38,7 +38,7 @@ import { ArrowLeft } from "lucide-react";
 import * as React from "react";
 
 import { useSiteOrientation } from "../canvas/use-canvas-reading";
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import { SHARED_STYLE_EDITOR_WORDS } from "../editor-words";
 import { blockLabel } from "../panels/add/inserter";
 import {

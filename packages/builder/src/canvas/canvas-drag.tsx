@@ -51,8 +51,8 @@
 import { findNode } from "@nextlyhq/blocks-engine";
 import * as React from "react";
 
-import { layersLockFacts } from "../lock-refusal";
-import { lockBlockingMove } from "../locking";
+import { layersLockFacts } from "../store/lock-refusal";
+import { lockBlockingMove } from "../store/locking";
 import type { OpPosition } from "../op-vocabulary";
 import { placementTypesOf, startingForPlace } from "../panels/add/inserter";
 

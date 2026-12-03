@@ -24,7 +24,7 @@ import * as React from "react";
 
 import { BlockIconMark } from "../block-icon";
 import { useSelectionActions } from "../canvas/selection-actions";
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import {
   InsertAnnouncement,
   placementWords,

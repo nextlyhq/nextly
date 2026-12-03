@@ -68,17 +68,17 @@ import {
   type MovePosition,
 } from "../canvas/toolbar-actions";
 import { runTurnInto, turnIntoOffers } from "../canvas/turn-into-verb";
-import type { EditorState } from "../editor-state";
-import { escapeFieldEdit } from "../field-edit";
+import type { EditorState } from "../store/editor-state";
+import { escapeFieldEdit } from "../store/field-edit";
 import { lockViewOf } from "../inspector/inspector";
 import { placedComponentId } from "../inspector/instance-inspector";
-import { lockedBlockWording, lockRefusalWording } from "../lock-refusal";
-import { lockBlockingMove } from "../locking";
+import { lockedBlockWording, lockRefusalWording } from "../store/lock-refusal";
+import { lockBlockingMove } from "../store/locking";
 import {
   nestingRefusalForMove,
   refusalAnnouncement,
   unmovedAnnouncement,
-} from "../move-refusal";
+} from "../store/move-refusal";
 import { pathTo } from "../panels/layers/layers";
 import { useStyleClipboardVerbs } from "../styles/style-clipboard-verbs";
 

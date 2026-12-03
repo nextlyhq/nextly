@@ -59,13 +59,13 @@ import {
   lockRefusalWording,
   type LockedVerb,
   type LockRefusalFacts,
-} from "../lock-refusal";
+} from "../store/lock-refusal";
 import {
   lockBlockingDelete,
   lockBlockingEdit,
   lockBlockingMove,
-} from "../locking";
-import { refusalAnnouncement } from "../move-refusal";
+} from "../store/locking";
+import { refusalAnnouncement } from "../store/move-refusal";
 import type { BuilderOp, OpPosition } from "../op-vocabulary";
 import { pathTo } from "../panels/layers/layers";
 import {

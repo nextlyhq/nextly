@@ -40,7 +40,7 @@ import {
   vi,
 } from "vitest";
 
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { InheritedValue } from "./inherited-value";
 import { RenderedLengths } from "./rendered-lengths";
 import { styleControlsFor } from "../../styles/style-controls";

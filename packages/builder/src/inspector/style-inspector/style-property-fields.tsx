@@ -13,7 +13,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 import * as React from "react";
 
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { POSITION_WORDS } from "../../glossary/words";
 import { radioGroupStep } from "../../roving-radios";
 import { batchStyleClearOps } from "../../styles/batch-style";

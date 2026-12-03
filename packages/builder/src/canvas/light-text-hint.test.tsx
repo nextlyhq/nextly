@@ -26,7 +26,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { LIGHT_TEXT_WORDS } from "../editor-words";
 import type { Rect } from "../geometry";
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import { CANVAS_ROOT_CLASS } from "../shell-state";
 
 import { CHROME_ATTRIBUTE } from "./canvas-chrome";

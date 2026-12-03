@@ -45,7 +45,7 @@ import {
 import { ChevronDown } from "lucide-react";
 import * as React from "react";
 
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { EDITOR_WORDS, TEXT_STYLE_FROM_BLOCK_WORDS } from "../../editor-words";
 import { useDrawnIn } from "../../panels/design/shared-style-save-dialog";
 import {

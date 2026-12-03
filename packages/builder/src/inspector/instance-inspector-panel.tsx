@@ -76,14 +76,14 @@ import type { UnbindPlanAnswer } from "../bindings/binding-services";
 import { CanvasPassageContext } from "../canvas/canvas-passage";
 import { markExposedParts } from "../canvas/exposed-outline";
 import { ChromeTooltip } from "../chrome-tooltip";
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import {
   CONNECT_WORDS,
   disconnectNamed,
   propertyCount,
 } from "../glossary/words";
-import { refusalAnnouncement } from "../move-refusal";
-import { useStoredDraft } from "../stored-draft";
+import { refusalAnnouncement } from "../store/move-refusal";
+import { useStoredDraft } from "../store/stored-draft";
 
 import { BlockCard, type CardVerbs } from "./block-card";
 import { commitOnEnter } from "./commit-on-enter";

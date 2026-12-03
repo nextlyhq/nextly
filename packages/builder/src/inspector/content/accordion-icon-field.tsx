@@ -19,7 +19,7 @@ import { RotateCcw } from "lucide-react";
 import * as React from "react";
 
 import { ChromeTooltip } from "../../chrome-tooltip";
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { HeldByLock } from "../held-by-lock";
 import type { PanelSection } from "../panel-section";
 import { SettingSlot } from "../settings-filter";

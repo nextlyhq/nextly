@@ -23,7 +23,7 @@ import {
 import { drawsStretchedLink } from "@nextlyhq/blocks-react";
 import * as React from "react";
 
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import {
   drawnRelativeAsLink,
   parentIsNowItsFrame,

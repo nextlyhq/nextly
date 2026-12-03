@@ -33,7 +33,7 @@ import {
   type VariantOption,
 } from "@nextlyhq/blocks-engine";
 
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import type { BuilderOp } from "../../op-vocabulary";
 
 import { envelopeOpFor } from "./component-fields";

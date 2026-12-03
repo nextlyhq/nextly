@@ -34,7 +34,7 @@ import * as React from "react";
 
 import { useCanvasTokenMode } from "../../canvas/prefers-dark";
 import { STYLE_FOLD_WORDS } from "../../editor-words";
-import { typedStyleText } from "../../live-draft";
+import { typedStyleText } from "../../store/live-draft";
 import { useLiveGesture } from "../../live-gesture";
 import {
   focusVariableAfterPick,
