@@ -93,8 +93,45 @@ export interface AgentOperation {
   readonly doors: readonly Door[];
   /** Whether chat apps may see it. */
   readonly chatExposed: boolean;
+  /**
+   * Whether it runs in the background with an ID to check or cancel: a run
+   * answers at once with its `job`, and its result comes later, through the
+   * status operation.
+   */
+  readonly long?: boolean;
   /** Old tool names it still answers to, unlisted. */
   readonly toolNameAliases?: readonly ToolNameAlias[];
+}
+
+/** How far a background run has got, as its record says. */
+export interface OperationJobProgress {
+  /** What the run is doing now, in words. */
+  readonly stage?: string;
+  /** How many of its items are done, and how many there are in all. */
+  readonly done?: number;
+  readonly total?: number;
+}
+
+/**
+ * A background run, as the engine reports it: at once, when a long
+ * operation starts one, and again whenever the status or cancel operation is
+ * asked about it.
+ */
+export interface OperationJob {
+  readonly id: string;
+  /**
+   * The run's state, as its record names it. `done`, `failed` and
+   * `cancelled` end a run; every other state means it is still under way.
+   */
+  readonly state: string;
+  readonly progress?: OperationJobProgress;
+  /** When the run was started, and when it last changed, as ISO 8601 times. */
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  /** Once `done`: its result, in the long operation's own output shape. */
+  readonly result?: unknown;
+  /** Once `failed`: why, in words an agent may be shown. */
+  readonly failure?: { readonly code: string; readonly message: string };
 }
 
 /**
@@ -109,10 +146,15 @@ export interface OperationPage {
   readonly truncated?: boolean;
 }
 
-/** What one run gives back: its result, and for a list, its page. */
+/**
+ * What one run gives back: its result, for a list its page, and for a run
+ * of a long operation, or of the status or cancel operation, the background
+ * run it is about.
+ */
 export interface OperationOutcome {
   readonly result: unknown;
   readonly page?: OperationPage;
+  readonly job?: OperationJob;
 }
 
 /**

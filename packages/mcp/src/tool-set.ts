@@ -22,6 +22,7 @@ import {
   ProtocolErrorCode,
   type CallToolResult,
   type Server,
+  type StandardSchemaV1,
   type Tool,
 } from "@modelcontextprotocol/server";
 import { NextlyError } from "nextly/errors";
@@ -32,8 +33,17 @@ import {
   MAX_ANSWER_CHARACTERS,
   type AnswerContext,
 } from "./answers";
+import {
+  APPROVAL_PAGE_NEXT,
+  approvalPageRefusal,
+  asksPersonFirst,
+  needsApprovalPage,
+  REQUIRES_USER_INTERACTION,
+  withholdsApprovalPageOperations,
+} from "./approvals";
 import { decodeCursor, encodeCursor } from "./cursors";
 import {
+  code,
   errorAnswer,
   logSafely,
   nearestNames,
@@ -41,6 +51,18 @@ import {
   type ToolLogger,
 } from "./errors";
 import { hintsFor, type ToolHints } from "./hints";
+import {
+  declaresTasks,
+  JOB_CANCEL_OPERATION,
+  JOB_STATUS_OPERATION,
+  jobAnswerData,
+  jobAnswerLines,
+  TASKS_EXTENSION,
+  taskIdFor,
+  taskIdParts,
+  taskStateOf,
+  type JobTools,
+} from "./jobs";
 import {
   nameMapOf,
   startUpRefusal,
@@ -51,6 +73,7 @@ import {
 import type {
   AgentOperation,
   Door,
+  OperationJob,
   OperationOutcome,
   OperationPage,
   OperationSource,
@@ -80,6 +103,12 @@ export interface ServedTool {
   readonly inputSchema: Readonly<Record<string, unknown>>;
   readonly outputSchema: Readonly<Record<string, unknown>>;
   readonly annotations: ToolHints;
+  /**
+   * Whether it carries Claude Code's "requires user interaction" flag: its
+   * operation waits for the site's approval page, on a door that reaches a
+   * live site.
+   */
+  readonly requiresUserInteraction: boolean;
   /** Whether it pages, taking `limit` and `after` and answering with `page`. */
   readonly paged: boolean;
   /** The old names it still answers to, unlisted. */
@@ -134,22 +163,31 @@ function titleOf(operation: AgentOperation): string {
   return operation.summary.replace(/\.\s*$/, "");
 }
 
-/** One tool's definition, built once, or the problems that stop it being served. */
+/** One tool's definition on `door`, built once, or the problems that stop it being served. */
 function servedTool(
   name: string,
-  operation: AgentOperation
+  operation: AgentOperation,
+  door: Door
 ): ServedTool | { readonly problems: readonly string[] } {
   const schemas = toolSchemas(name, operation);
   if ("problems" in schemas) return schemas;
   const title = titleOf(operation);
   const annotations = Object.freeze(hintsFor(operation));
+  const requiresUserInteraction = asksPersonFirst(operation, door);
   const definition: Tool = Object.freeze({
     name,
     title,
     description: operation.description,
     inputSchema: schemas.input as Tool["inputSchema"],
-    outputSchema: schemas.output,
+    // A long tool's call answers with its background run, not its result,
+    // so it lists no output schema; the result is still checked against the
+    // operation's own schema when the run ends.
+    ...(operation.long === true ? {} : { outputSchema: schemas.output }),
     annotations,
+    // Only where it is set, so every other tool's definition is unchanged.
+    ...(requiresUserInteraction
+      ? { _meta: Object.freeze({ [REQUIRES_USER_INTERACTION]: true }) }
+      : {}),
   });
   return Object.freeze({
     name,
@@ -158,6 +196,7 @@ function servedTool(
     inputSchema: schemas.input,
     outputSchema: schemas.output,
     annotations,
+    requiresUserInteraction,
     paged: schemas.paged,
     oldNames: Object.freeze(
       (operation.toolNameAliases ?? []).map(alias => alias.name)
@@ -188,6 +227,18 @@ function elementCount(value: unknown, max: number): number {
 
 function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Whether `value` is a background run with what the adapter reads of one. */
+function isJob(value: unknown): value is OperationJob {
+  return (
+    isRecord(value) &&
+    typeof value.id === "string" &&
+    value.id !== "" &&
+    typeof value.state === "string" &&
+    typeof value.createdAt === "string" &&
+    typeof value.updatedAt === "string"
+  );
 }
 
 /** A validation refusal for one input, in core's validation shape. */
@@ -540,6 +591,31 @@ function answerTooLargeNext(tool: ServedTool): string {
 }
 
 /**
+ * `answer` as `tool`'s answer, or, when its text is over the cap, the
+ * refusal saying so: every answer a tool gives is measured and sent here.
+ */
+function sentAnswer(
+  server: Server,
+  tool: ServedTool,
+  answer: { readonly text: string; readonly data: unknown },
+  refuse: (error: unknown, extra?: { readonly next?: string }) => CallToolResult
+): CallToolResult {
+  if (answer.text.length > MAX_ANSWER_CHARACTERS) {
+    return refuse(answerTooLarge(tool), { next: answerTooLargeNext(tool) });
+  }
+  return server.projectCallToolResult(
+    {
+      content: [{ type: "text", text: answer.text }],
+      // Every JSON value, not only objects: the protocol library wraps a
+      // list or a single value for the revisions that need an object.
+      structuredContent: answer.data,
+    },
+    // The schema the tool lists, which a long tool's doesn't.
+    tool.definition.outputSchema
+  );
+}
+
+/**
  * This call's request ID: the door's, or a fresh one when the door gives none,
  * gives something that isn't text, or throws. The door's function runs before
  * anything can be answered, so a throw from it, or a value the answer can't
@@ -553,6 +629,156 @@ function requestIdFor(binding: ToolBinding<unknown>): string {
   } catch {
     return newRequestId();
   }
+}
+
+/**
+ * The operations `door` serves, each with its tool name, and, on a door that
+ * withholds them, the ones that need the approval page, by every name they
+ * answer to. A withheld operation gets no tool: a call naming it is refused
+ * with where to do it instead, and it never runs.
+ */
+function splitWithheld<Caller>(
+  source: OperationSource<Caller>,
+  door: Door
+): {
+  readonly named: readonly {
+    readonly name: string;
+    readonly operation: AgentOperation;
+  }[];
+  readonly withheld: ReadonlyMap<string, AgentOperation>;
+} {
+  const withholds = withholdsApprovalPageOperations(door);
+  const named: { name: string; operation: AgentOperation }[] = [];
+  const withheld = new Map<string, AgentOperation>();
+  for (const operation of source.operations) {
+    if (!servedOn(operation, door)) continue;
+    const name = source.toolNameOf(operation);
+    if (withholds && needsApprovalPage(operation)) {
+      withheld.set(name, operation);
+      for (const alias of operation.toolNameAliases ?? []) {
+        withheld.set(alias.name, operation);
+      }
+    } else {
+      named.push({ name, operation });
+    }
+  }
+  return { named, withheld };
+}
+
+/** The tools that follow a background run, when the door serves both. */
+interface JobToolSet {
+  readonly status: ServedTool;
+  readonly cancel: ServedTool;
+}
+
+/** The status and cancel tools among `tools`, or undefined when either is missing. */
+function jobToolsOf(tools: readonly ServedTool[]): JobToolSet | undefined {
+  const status = tools.find(tool => tool.operation.id === JOB_STATUS_OPERATION);
+  const cancel = tools.find(tool => tool.operation.id === JOB_CANCEL_OPERATION);
+  return status && cancel ? { status, cancel } : undefined;
+}
+
+/**
+ * Why `tools` can't be served on `door`, as far as background runs go: a
+ * long tool answers with the tools that follow its run, so a door serving
+ * one must serve both, or its answer would name a tool the app can't call.
+ */
+function jobToolProblems(
+  tools: readonly ServedTool[],
+  jobTools: JobToolSet | undefined,
+  door: Door
+): string[] {
+  if (jobTools || !tools.some(tool => tool.operation.long === true)) return [];
+  const long = tools
+    .filter(tool => tool.operation.long === true)
+    .map(tool => `"${tool.name}"`)
+    .join(", ");
+  return [
+    `The long tools ${long} need the operations "${JOB_STATUS_OPERATION}" and "${JOB_CANCEL_OPERATION}" served on the "${door}" door too, to follow their runs`,
+  ];
+}
+
+/** The params every Tasks request names its task by. */
+const TASK_PARAMS: StandardSchemaV1<unknown, { readonly taskId: string }> = {
+  "~standard": {
+    version: 1,
+    vendor: "@nextlyhq/mcp",
+    validate: value =>
+      isRecord(value) && typeof value.taskId === "string"
+        ? { value: { taskId: value.taskId } }
+        : { issues: [{ message: "`taskId` must be the task's ID, as text." }] },
+  },
+};
+
+/**
+ * The refusal of a task this caller can't follow: one that doesn't exist and
+ * one they may not see get the same answer, as unknown tools do.
+ */
+function unknownTask(): ProtocolError {
+  return new ProtocolError(
+    ProtocolErrorCode.InvalidParams,
+    "Unknown task. Use the `taskId` this server gave when the task started."
+  );
+}
+
+/**
+ * The refusal of a Tasks request whose status or cancel run failed with
+ * `error`: a run the engine won't show this caller, or that doesn't exist,
+ * is an unknown task; anything else is logged, by its code only.
+ */
+function taskRefusal(
+  error: unknown,
+  binding: ToolBinding<unknown>,
+  tool: string
+): ProtocolError {
+  if (
+    NextlyError.is(error) &&
+    (error.statusCode === 403 || error.statusCode === 404)
+  ) {
+    return unknownTask();
+  }
+  logSafely(
+    binding.logger,
+    "@nextlyhq/mcp: a run's status or cancel operation failed",
+    { tool, ...(NextlyError.is(error) ? { code: error.code } : {}) }
+  );
+  return new ProtocolError(
+    ProtocolErrorCode.InternalError,
+    "The task's state couldn't be read. Try again in a moment."
+  );
+}
+
+/**
+ * A failed run as the error a failed task carries: what the engine says went
+ * wrong, in words an agent may be shown, with its code as data.
+ */
+function failedRun(job: OperationJob): {
+  readonly code: number;
+  readonly message: string;
+  readonly data: { readonly code: string };
+} {
+  return {
+    code: ProtocolErrorCode.InternalError,
+    message: job.failure?.message ?? "The background run failed.",
+    data: { code: job.failure?.code ?? "INTERNAL_ERROR" },
+  };
+}
+
+/**
+ * The answer to a call, by `name`, of an operation that needs the approval
+ * page, on a door that withholds them: refused before anything runs, saying
+ * where it can be done instead.
+ */
+function approvalPageAnswer(
+  binding: ToolBinding<unknown>,
+  name: string
+): CallToolResult {
+  return errorAnswer(approvalPageRefusal(), {
+    requestId: requestIdFor(binding),
+    logger: binding.logger,
+    tool: name,
+    next: APPROVAL_PAGE_NEXT,
+  });
 }
 
 /**
@@ -581,29 +807,34 @@ export function toolSetWithTable<Caller>(
 ): ToolSet<Caller> {
   const maxInputElements =
     options.maxInputElements ?? DEFAULT_MAX_INPUT_ELEMENTS;
-  const named = source.operations
-    .filter(operation => servedOn(operation, options.door))
-    .map(operation => ({ name: source.toolNameOf(operation), operation }));
+  const { named, withheld } = splitWithheld(source, options.door);
 
   const names = nameMapOf(named, table);
   const problems = [...names.problems];
   const tools: ServedTool[] = [];
   for (const { name, operation } of named) {
-    const tool = servedTool(name, operation);
+    const tool = servedTool(name, operation, options.door);
     if ("problems" in tool) problems.push(...tool.problems);
     else tools.push(tool);
   }
+  const jobTools = jobToolsOf(tools);
+  problems.push(...jobToolProblems(tools, jobTools, options.door));
   if (problems.length > 0) throw startUpRefusal(problems);
   const nameMap = names.map;
   const byName = new Map(tools.map(tool => [tool.name, tool]));
 
-  /** Runs `tool` for `binding`'s caller and answers, or answers the refusal. */
+  /**
+   * Runs `tool` for `binding`'s caller and answers, or answers the refusal.
+   * `tasks` says whether the call declared the Tasks extension, which a long
+   * tool answers with a task.
+   */
   async function call(
     server: Server,
     binding: ToolBinding<Caller>,
     resolved: ResolvedName,
     tool: ServedTool,
-    args: unknown
+    args: unknown,
+    tasks: boolean
   ): Promise<CallToolResult> {
     const requestId = requestIdFor(binding);
     const refuse = (
@@ -641,6 +872,18 @@ export function toolSetWithTable<Caller>(
     // be told to try again whatever goes wrong now, or the change is made
     // twice.
     const afterRun = tool.annotations.readOnlyHint ? {} : { next: ALREADY_RAN };
+    if (tool.operation.long === true) {
+      try {
+        return startedAnswer(
+          server,
+          { binding, resolved, tool, outcome, requestId, tasks },
+          refuse,
+          afterRun
+        );
+      } catch (error) {
+        return refuse(error, afterRun);
+      }
+    }
     try {
       return await answerFor(
         server,
@@ -688,17 +931,208 @@ export function toolSetWithTable<Caller>(
       data,
       answerContext(tool, format, binding.adminOrigin, resolved)
     );
-    if (text.length > MAX_ANSWER_CHARACTERS) {
-      return refuse(answerTooLarge(tool), { next: answerTooLargeNext(tool) });
+    return sentAnswer(server, tool, { text, data }, refuse);
+  }
+
+  /**
+   * The answer for a long tool's call, once its run has started: a task for
+   * an app that declared the Tasks extension on the call; for any other, the
+   * run as far as the engine reported it, and the tools that follow it.
+   */
+  function startedAnswer(
+    server: Server,
+    run: {
+      readonly binding: ToolBinding<Caller>;
+      readonly resolved: ResolvedName;
+      readonly tool: ServedTool;
+      readonly outcome: OperationOutcome;
+      readonly requestId: string;
+      readonly tasks: boolean;
+    },
+    refuse: (
+      error: unknown,
+      extra?: { readonly next?: string }
+    ) => CallToolResult,
+    afterRun: { readonly next?: string }
+  ): CallToolResult {
+    const { binding, resolved, tool, outcome, requestId, tasks } = run;
+    const job = outcome.job;
+    // Both are checked at start-up and by the engine; a run without them is
+    // a defect, answered as one rather than sent on.
+    if (!isJob(job) || !jobTools) {
+      logSafely(
+        binding.logger,
+        "@nextlyhq/mcp: a long operation answered without its run",
+        { requestId, tool: tool.name, operation: tool.operation.id }
+      );
+      return refuse(NextlyError.internal(), afterRun);
     }
-    return server.projectCallToolResult(
-      {
-        content: [{ type: "text", text }],
-        // Every JSON value, not only objects: the protocol library wraps a
-        // list or a single value for the revisions that need an object.
-        structuredContent: data,
-      },
-      tool.outputSchema
+    if (tasks) {
+      return {
+        // The protocol library adds an empty `content` to every tool
+        // answer; stated here, so the task is the same object either way.
+        content: [],
+        resultType: "task",
+        ...taskStateOf(taskIdFor(tool.name, job.id), job),
+      };
+    }
+    const names: JobTools = {
+      status: jobTools.status.name,
+      cancel: jobTools.cancel.name,
+    };
+    const data = jobAnswerData(job, names);
+    const text = answerText(data, {
+      ...answerContext(tool, "detailed", binding.adminOrigin, resolved),
+      lead: jobAnswerLines(job, names, code),
+    });
+    return sentAnswer(server, tool, { text, data }, refuse);
+  }
+
+  /**
+   * The answer the call of `tool` would have given had its run finished at
+   * once: the run's result, checked against the operation's own schema and
+   * written in full. A run that answered no valid result is refused as a
+   * defect, never sent on.
+   */
+  async function finishedAnswer(
+    server: Server,
+    binding: ToolBinding<Caller>,
+    tool: ServedTool,
+    job: OperationJob
+  ): Promise<CallToolResult> {
+    const requestId = requestIdFor(binding);
+    const refuse = (
+      error: unknown,
+      extra: { readonly next?: string } = {}
+    ): CallToolResult =>
+      errorAnswer(error, {
+        requestId,
+        logger: binding.logger,
+        tool: tool.name,
+        ...extra,
+      });
+    // The run changed what it changed long ago: never told to try again.
+    const afterRun = tool.annotations.readOnlyHint ? {} : { next: ALREADY_RAN };
+    try {
+      return await answerFor(
+        server,
+        {
+          binding,
+          resolved: { operation: tool.operation, name: tool.name },
+          tool,
+          prepared: { input: undefined, query: {}, format: "detailed" },
+          outcome: { result: job.result },
+          requestId,
+        },
+        refuse,
+        afterRun
+      );
+    } catch (error) {
+      return refuse(error, afterRun);
+    }
+  }
+
+  /**
+   * Answers the Tasks extension's requests for `binding`'s caller. Each runs
+   * the status or cancel operation through the engine as that caller, so the
+   * engine decides who may read or stop a run, and keeps nothing here: the
+   * task's ID names the tool and the run.
+   */
+  function serveTasks(
+    server: Server,
+    binding: ToolBinding<Caller>,
+    visibleNames: ReadonlySet<string>,
+    jobs: JobToolSet
+  ): void {
+    /** The long tool and run `taskId` names, or the refusal of one that names none this caller may follow. */
+    const followed = (
+      taskId: string
+    ): { readonly tool: ServedTool; readonly jobId: string } => {
+      const parts = taskIdParts(taskId);
+      const tool = parts ? byName.get(parts.tool) : undefined;
+      if (
+        !parts ||
+        !tool ||
+        tool.operation.long !== true ||
+        !visibleNames.has(tool.name)
+      ) {
+        throw unknownTask();
+      }
+      return { tool, jobId: parts.jobId };
+    };
+
+    /** Runs `jobTool`'s operation on the run `jobId` as the caller, and gives back the run as it reports it. */
+    const runJob = async (
+      jobTool: ServedTool,
+      jobId: string
+    ): Promise<OperationJob> => {
+      const checked = await jobTool.operation.input["~standard"].validate({
+        id: jobId,
+      });
+      if (checked.issues) throw unknownTask();
+      let outcome: OperationOutcome;
+      try {
+        outcome = await source.run(
+          jobTool.operation,
+          checked.value,
+          binding.caller
+        );
+      } catch (error) {
+        throw taskRefusal(error, binding, jobTool.name);
+      }
+      if (!isJob(outcome.job) || outcome.job.id !== jobId) {
+        logSafely(
+          binding.logger,
+          "@nextlyhq/mcp: a run's status or cancel operation answered without the run",
+          { tool: jobTool.name, operation: jobTool.operation.id }
+        );
+        throw new ProtocolError(
+          ProtocolErrorCode.InternalError,
+          "The task's state couldn't be read. Try again in a moment."
+        );
+      }
+      return outcome.job;
+    };
+
+    server.setRequestHandler(
+      "tasks/get",
+      { params: TASK_PARAMS },
+      async params => {
+        const { tool, jobId } = followed(params.taskId);
+        const job = await runJob(jobs.status, jobId);
+        const state = taskStateOf(params.taskId, job);
+        if (state.status === "completed") {
+          return {
+            resultType: "complete",
+            ...state,
+            result: await finishedAnswer(server, binding, tool, job),
+          };
+        }
+        if (state.status === "failed") {
+          return { resultType: "complete", ...state, error: failedRun(job) };
+        }
+        return { resultType: "complete", ...state };
+      }
+    );
+    server.setRequestHandler(
+      "tasks/cancel",
+      { params: TASK_PARAMS },
+      async params => {
+        const { jobId } = followed(params.taskId);
+        await runJob(jobs.cancel, jobId);
+        return { resultType: "complete" };
+      }
+    );
+    // No long tool asks the app for input, so no task ever has any
+    // outstanding: an update is acknowledged and its responses ignored, as
+    // the extension has a server do with responses it didn't ask for.
+    server.setRequestHandler(
+      "tasks/update",
+      { params: TASK_PARAMS },
+      params => {
+        followed(params.taskId);
+        return { resultType: "complete" };
+      }
     );
   }
 
@@ -706,20 +1140,41 @@ export function toolSetWithTable<Caller>(
     door: options.door,
     tools: Object.freeze(tools),
     serve(server: Server, binding: ToolBinding<Caller>): void {
+      const allowed = (operation: AgentOperation): boolean =>
+        binding.allows?.(operation) ?? true;
+      // A long tool answers with the tools that follow its run, so it is
+      // shown only to a caller who may use both.
+      const followsRuns =
+        jobTools !== undefined &&
+        allowed(jobTools.status.operation) &&
+        allowed(jobTools.cancel.operation);
       // Filtered once for this request: the definitions themselves are the
       // ones built at start-up.
       const visible = tools.filter(
-        tool => binding.allows?.(tool.operation) ?? true
+        tool =>
+          allowed(tool.operation) &&
+          (tool.operation.long !== true || followsRuns)
       );
       const visibleNames = new Set(visible.map(tool => tool.name));
-      server.registerCapabilities({ tools: { listChanged: false } });
+      const servesLong = visible.some(tool => tool.operation.long === true);
+      server.registerCapabilities({
+        tools: { listChanged: false },
+        // Only where a long tool is served: no other tool answers with a task.
+        ...(servesLong ? { extensions: { [TASKS_EXTENSION]: {} } } : {}),
+      });
       server.setRequestHandler("tools/list", () => ({
         tools: visible.map(tool => tool.definition),
       }));
-      server.setRequestHandler("tools/call", async request => {
+      server.setRequestHandler("tools/call", async (request, context) => {
         const resolved = nameMap.resolve(request.params.name);
         const tool = resolved ? byName.get(resolved.name) : undefined;
         if (!resolved || !tool || !visibleNames.has(tool.name)) {
+          // An operation this door withholds, called by a caller who may use
+          // it: refused with where to do it instead, before anything runs.
+          const held = withheld.get(request.params.name);
+          if (held && allowed(held)) {
+            return approvalPageAnswer(binding, request.params.name);
+          }
           // One answer for a tool that doesn't exist and one this caller may
           // not use, so a refusal tells nobody what else the door serves.
           const close = nearestNames(request.params.name, [...visibleNames]);
@@ -730,8 +1185,18 @@ export function toolSetWithTable<Caller>(
               : "Unknown tool. Call tools/list for every tool you may use."
           );
         }
-        return call(server, binding, resolved, tool, request.params.arguments);
+        return call(
+          server,
+          binding,
+          resolved,
+          tool,
+          request.params.arguments,
+          declaresTasks(context.mcpReq.envelope)
+        );
       });
+      if (servesLong && jobTools) {
+        serveTasks(server, binding, visibleNames, jobTools);
+      }
     },
   });
 }

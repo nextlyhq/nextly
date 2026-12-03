@@ -12,6 +12,8 @@ export type {
   DescribedSchema,
   Door,
   OperationEffects,
+  OperationJob,
+  OperationJobProgress,
   OperationOutcome,
   OperationPage,
   OperationSource,
