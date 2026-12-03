@@ -17,11 +17,18 @@ name: Integration
 # a label was measured to save little, since most pull requests that touch code
 # needed the legs anyway, and the narrower path rules that would have saved
 # more skipped the changes that went on to break `main`.
+#
+# A draft pull request runs none of it until it is marked ready: every job
+# below skips by `if:` while `github.event.pull_request.draft` is true, so the
+# three required checks report `skipped` rather than waiting, and
+# `ready_for_review` starts the run that tests it. A draft cannot be merged,
+# so nothing passes through on the skip.
 on:
   push:
     branches: [main, dev]
   pull_request:
     branches: [main, dev]
+    types: [opened, synchronize, reopened, ready_for_review]
   # The merge queue tests each pull request again on the latest `main`, and
   # merges it only if the required checks pass there too.
   merge_group:
@@ -96,6 +103,9 @@ jobs:
   # after a superseded code push still tests that code.
   changes:
     name: Decide what this commit can affect
+    # Not on a draft; each leg below names the draft itself as well, since a
+    # leg's `!cancelled()` or `always()` would otherwise run it after this skip.
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -188,7 +198,7 @@ jobs:
     # gate, and three required checks would read as acceptable with nothing
     # run. A failed question has no outputs, so it falls open to running the
     # suite; only a cancelled workflow stays cancelled.
-    if: ${{ !cancelled() && needs.changes.outputs.superseded != 'true' && needs.changes.outputs.inert != 'true' }}
+    if: ${{ !cancelled() && github.event.pull_request.draft != true && needs.changes.outputs.superseded != 'true' && needs.changes.outputs.inert != 'true' }}
     runs-on: ubuntu-latest
     # The remote cache's credentials, unlocked only for a push to `main` or
     # `dev` (see `env:` at the top of this file).
@@ -357,7 +367,7 @@ jobs:
     # a pass. It runs on the shards' conditions otherwise, and fails unless
     # every shard succeeded; a run cancelled on purpose reads as failed here
     # rather than cancelled, on a head nothing merges.
-    if: ${{ always() && needs.changes.outputs.superseded != 'true' && needs.changes.outputs.inert != 'true' }}
+    if: ${{ always() && github.event.pull_request.draft != true && needs.changes.outputs.superseded != 'true' && needs.changes.outputs.inert != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -383,7 +393,7 @@ jobs:
     # gate, and three required checks would read as acceptable with nothing
     # run. A failed question has no outputs, so it falls open to running the
     # suite; only a cancelled workflow stays cancelled.
-    if: ${{ !cancelled() && needs.changes.outputs.superseded != 'true' && needs.changes.outputs.inert != 'true' }}
+    if: ${{ !cancelled() && github.event.pull_request.draft != true && needs.changes.outputs.superseded != 'true' && needs.changes.outputs.inert != 'true' }}
     runs-on: ubuntu-latest
     # The remote cache's credentials, unlocked only for a push to `main` or
     # `dev` (see `env:` at the top of this file).
@@ -589,7 +599,7 @@ jobs:
     # a pass. It runs on the shards' conditions otherwise, and fails unless
     # every shard succeeded; a run cancelled on purpose reads as failed here
     # rather than cancelled, on a head nothing merges.
-    if: ${{ always() && needs.changes.outputs.superseded != 'true' && needs.changes.outputs.inert != 'true' }}
+    if: ${{ always() && github.event.pull_request.draft != true && needs.changes.outputs.superseded != 'true' && needs.changes.outputs.inert != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -618,7 +628,7 @@ jobs:
     # gate, and three required checks would read as acceptable with nothing
     # run. A failed question has no outputs, so it falls open to running the
     # suite; only a cancelled workflow stays cancelled.
-    if: ${{ !cancelled() && needs.changes.outputs.superseded != 'true' && needs.changes.outputs.inert != 'true' }}
+    if: ${{ !cancelled() && github.event.pull_request.draft != true && needs.changes.outputs.superseded != 'true' && needs.changes.outputs.inert != 'true' }}
     runs-on: ubuntu-latest
     # The remote cache's credentials, unlocked only for a push to `main` or
     # `dev` (see `env:` at the top of this file).
@@ -751,7 +761,7 @@ jobs:
     # a pass. It runs on the shards' conditions otherwise, and fails unless
     # every shard succeeded; a run cancelled on purpose reads as failed here
     # rather than cancelled, on a head nothing merges.
-    if: ${{ always() && needs.changes.outputs.superseded != 'true' && needs.changes.outputs.inert != 'true' }}
+    if: ${{ always() && github.event.pull_request.draft != true && needs.changes.outputs.superseded != 'true' && needs.changes.outputs.inert != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
