@@ -331,5 +331,44 @@ describe.each(getConfiguredTestDialects())(
       expect(existsSync(join(previous, deleted))).toBe(false);
       expect((await getUploads(`/uploads/${deleted}`)).status).toBe(404);
     });
+
+    it("moves an upload that lands in the old folder while the move runs", async () => {
+      await mkdir(join(previous, "2025/04"), { recursive: true });
+      await writeFile(join(previous, "2025/04/first.pdf"), pdfDocument("1st"));
+      const late = "2025/04/late.pdf";
+      let landed = false;
+
+      const result = await runUploadsMove({
+        ...options("forward"),
+        // An upload that chose the old folder just before the switch,
+        // finishing once the first listing was taken.
+        onCopied: async () => {
+          if (landed) return;
+          landed = true;
+          await writeFile(join(previous, late), pdfDocument("late"));
+        },
+      });
+
+      expect(result.moved).toContain(late);
+      expect(await storedBelow(previous)).toEqual([]);
+      expect(await readFile(join(current, late))).toEqual(pdfDocument("late"));
+    });
+
+    it("never moves a file through a folder that links outside the destination", async () => {
+      const outside = join(t.basePath, "outside-uploads");
+      await mkdir(outside, { recursive: true });
+      await symlink(outside, join(current, "2025-linked"));
+      await mkdir(join(previous, "2025-linked"), { recursive: true });
+      const stored = "2025-linked/away.pdf";
+      await writeFile(join(previous, stored), pdfDocument("away"));
+
+      const result = await runUploadsMove(options("forward"));
+
+      expect(result.conflicts).toContain(stored);
+      expect(await readFile(join(previous, stored))).toEqual(
+        pdfDocument("away")
+      );
+      expect(existsSync(join(outside, "away.pdf"))).toBe(false);
+    });
   }
 );

@@ -82,6 +82,8 @@ The move:
 - copies each file, checks the copy's SHA-256 against the original's, keeps the original's modification time (so each address's `ETag`, and every copy browsers and CDNs hold, stays valid), and only then deletes the original;
 - never replaces a file at its new place: a different file with the same name is a conflict, and both are kept for you to choose;
 - records each file in `.nextly/uploads-move.ndjson`, and can be stopped and run again: it carries on where it stopped;
+- lists the old folder again until it finds nothing new, so an upload finishing during the move is moved too. One that lands after the move ends is named at the next start; run the move again to take it. Moving at a quiet time avoids this;
+- never sends a file through a folder that links outside `.nextly/uploads`: such a file is a conflict, left where it was;
 - refuses to start when your app has no uploads route, when `public/uploads` is a mounted disk of its own (mount it at `.nextly/uploads` instead, or its files would leave that disk), when the destination lacks space, or while another move runs.
 
 To go back, run `npx nextly media move-uploads --back`. It moves every file back the same checked way, and new uploads go to `public/uploads` again. Do it before you downgrade Nextly to a version that only reads `public/uploads`.
