@@ -32,7 +32,7 @@
 
 The Forms builder's field list draws each field with the same row as the Schema Builder.
 
-- Each row shows the type box with its short mark, the label, and the type and name under it.
+- Each row shows the type box with its short mark, the label, and the type and name under it. The types only a form offers have marks of their own: "FILE", "TEL", "URL", "TIME", "HID" and "OK" (consent).
 - Forms keeps its own badges, as pills: Required, a width below full ("50%", which a screen reader hears as "half width"), a condition ("Shown if…" or "Hidden if…") and a default value. It also keeps its own actions: Move up and Move down, Duplicate and Delete. A width changed in the settings shows on the row at once.
 - New in `@nextlyhq/plugin-sdk/admin`, `@experimental` until every built-in field list uses them:
   - `FieldListRow`, the row;
