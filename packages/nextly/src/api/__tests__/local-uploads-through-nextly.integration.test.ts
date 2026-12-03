@@ -72,6 +72,24 @@ async function sessionOf(
   return { cookie: `nextly_session=${token}` };
 }
 
+/**
+ * A GET of a stored address through the media route's `file` path, on the
+ * admin's gated mount or the public one: how the admin draws local media.
+ */
+function getThroughMount(
+  address: string,
+  options: { gated: boolean; headers?: Record<string, string> }
+): Promise<Response> {
+  const base = options.gated ? "/admin/api/media" : "/api/media";
+  const segments = address.split("/").filter(Boolean).map(decodeURIComponent);
+  return createMediaHandlers({ requireAuth: options.gated }).GET(
+    new Request(`${ORIGIN}${base}/file${address}`, {
+      headers: { origin: ORIGIN, ...options.headers },
+    }),
+    { params: Promise.resolve({ path: ["file", ...segments] }) }
+  );
+}
+
 /** The year a generated key's answer is kept, by any cache. */
 const KEPT_A_YEAR = "public, max-age=31536000, immutable";
 
@@ -283,6 +301,72 @@ describe.each(getConfiguredTestDialects())(
           expect(refused.status).toBe(404);
           expect(refused.headers.get("cache-control")).toBe("no-store");
         }
+      });
+    });
+
+    describe("drawn by the admin through its gated mount", () => {
+      it("serves a signed-in reader a local file by its address, kept privately, though visitors may not read media", async () => {
+        const item = await uploadPdf("admin-draws");
+        await withoutPublicMedia(async () => {
+          const credential = await sessionOf(reader.id, [reader.roleId]);
+          const answer = await getThroughMount(item.url, {
+            gated: true,
+            headers: credential,
+          });
+          expect(answer.status).toBe(200);
+          expect(answer.headers.get("cache-control")).toBe("private, no-cache");
+          expect(answer.headers.get("content-type")).toBe("application/pdf");
+          const again = await getThroughMount(item.url, {
+            gated: true,
+            headers: {
+              ...credential,
+              "if-none-match": answer.headers.get("etag") ?? "",
+            },
+          });
+          expect(again.status).toBe(304);
+        });
+      });
+
+      it("refuses a person who may not read media, and a visitor", async () => {
+        const item = await uploadPdf("admin-refused");
+        const refused = await getThroughMount(item.url, {
+          gated: true,
+          headers: await sessionOf(stranger.id, [stranger.roleId]),
+        });
+        expect(refused.status).toBe(403);
+        const visitor = await getThroughMount(item.url, { gated: true });
+        expect([401, 403]).toContain(visitor.status);
+      });
+
+      it("has no such path on the public mount", async () => {
+        const item = await uploadPdf("public-mount");
+        expect((await getThroughMount(item.url, { gated: false })).status).toBe(
+          404
+        );
+      });
+
+      it("sends an address no local storage holds on to itself, and never to another host", async () => {
+        const credential = await sessionOf(reader.id, [reader.roleId]);
+        const elsewhere = await getThroughMount("/images/logo.png", {
+          gated: true,
+          headers: credential,
+        });
+        expect(elsewhere.status).toBe(302);
+        expect(elsewhere.headers.get("location")).toBe("/images/logo.png");
+
+        // An empty first segment would make `//host/...`, another host.
+        const offSite = await createMediaHandlers({ requireAuth: true }).GET(
+          new Request(`${ORIGIN}/admin/api/media/file//evil.example/x.png`, {
+            headers: { origin: ORIGIN, ...credential },
+          }),
+          {
+            params: Promise.resolve({
+              path: ["file", "", "evil.example", "x.png"],
+            }),
+          }
+        );
+        expect(offSite.status).toBe(404);
+        expect(offSite.headers.get("location")).toBeNull();
       });
     });
 

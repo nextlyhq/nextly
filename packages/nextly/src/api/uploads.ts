@@ -152,18 +152,38 @@ async function serveStoredFile(
   request: Request,
   withBody: boolean
 ): Promise<Response> {
-  const found = findStoredPath(new URL(request.url).pathname);
-  if (found === null) return notFound(request);
+  const urlPath = new URL(request.url).pathname;
+  if (findStoredPath(urlPath) === null) return notFound(request);
   // Asked before the file is opened: who may read it decides whether it is
   // looked for at all.
   const reader = await readerOf(request);
   if (reader === null) return notFound(request);
-  const file = await found.adapter.openForServing(found.storedPath);
-  if (file === null) return notFound(request);
-  return answerWithStoredFile(request, found.storedPath, file, {
+  const answer = await answerForStoredAddress(request, urlPath, {
     withBody,
     ...(reader === "caller" ? { cacheControl: KEPT_BY_NOBODY } : {}),
   });
+  return answer ?? notFound(request);
+}
+
+/**
+ * Answer with the local file a stored address names (`/uploads/<key>`), or
+ * null when no local storage holds a file there. The one way a stored local
+ * file is found and sent, for the uploads route and for any route that has
+ * already decided the caller may read it (the admin's gated mount).
+ *
+ * @param urlPath - The address the file was given, percent-encoded as a URL path
+ * @experimental
+ */
+export async function answerForStoredAddress(
+  request: Request,
+  urlPath: string,
+  options: { withBody: boolean; cacheControl?: string }
+): Promise<Response | null> {
+  const found = findStoredPath(urlPath);
+  if (found === null) return null;
+  const file = await found.adapter.openForServing(found.storedPath);
+  if (file === null) return null;
+  return answerWithStoredFile(request, found.storedPath, file, options);
 }
 
 // ============================================================

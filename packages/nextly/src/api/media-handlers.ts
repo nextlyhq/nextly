@@ -118,6 +118,7 @@ import {
   respondList,
   respondMutation,
 } from "./response-shapes";
+import { answerForStoredAddress } from "./uploads";
 import { withErrorHandler } from "./with-error-handler";
 import { nextlyValidationFromZod } from "./zod-to-nextly-error";
 
@@ -180,6 +181,8 @@ const MEDIA_ACTION_BY_ROUTE: Partial<
   "serve-media-copy": "read",
   // So is an item's own file, past the fonts its route serves to anyone.
   "serve-media-bytes": "read",
+  // And a stored file by its address, on the admin's mount.
+  "serve-stored-file": "read",
   "upload-media": "create",
   "create-folder": "create",
   "update-media": "update",
@@ -300,6 +303,36 @@ async function gateMediaRoute(
 }
 
 /**
+ * A stored local file by its address, once this mount's gate has let the
+ * caller read media: the admin's way of drawing local media, since its
+ * session never reaches the uploads route. Kept by the browser alone and
+ * revalidated by its `ETag` on each use. Only the gated mount has it: the
+ * public one's visitors use the uploads route itself.
+ *
+ * An address no local storage holds a file at (an image kept on another
+ * host, a file in `public/`) is sent on to itself, so one helper can turn
+ * any stored address into this one. Only a path on this site is followed;
+ * anything that could name another host is refused.
+ */
+async function serveStoredFileOnMount(
+  request: Request,
+  address: string,
+  requireAuth: boolean
+): Promise<Response> {
+  if (!requireAuth) throw NextlyError.notFound();
+  const answer = await answerForStoredAddress(request, address, {
+    withBody: true,
+    cacheControl: "private, no-cache",
+  });
+  if (answer !== null) return answer;
+  if (!/^\/[^/\\]/.test(address)) throw NextlyError.notFound();
+  return new Response(null, {
+    status: 302,
+    headers: { Location: address, "Cache-Control": "no-store" },
+  });
+}
+
+/**
  * Whether this mount's gate lets the caller read the route: the same gate,
  * asked as a question rather than answered with its refusal, for a route
  * that refuses as if the item were absent. Only a refusal is a no; anything
@@ -370,6 +403,7 @@ interface ParsedMediaRoute {
     | "move-media"
     | "serve-media-bytes"
     | "serve-media-copy"
+    | "serve-stored-file"
     | "bulk-delete-media"
     | "list-folders"
     | "create-folder"
@@ -388,6 +422,8 @@ interface ParsedMediaRoute {
   folderId?: string;
   /** A copy's width, as the path wrote it. */
   width?: string;
+  /** A stored file's address, as a URL path (`/uploads/<key>`). */
+  address?: string;
 }
 
 function parseMediaRoute(
@@ -399,6 +435,20 @@ function parseMediaRoute(
   if (segments.length === 0) {
     if (method === "GET") return { type: "list-media" };
     if (method === "POST") return { type: "upload-media" };
+    return { type: "not-found" };
+  }
+
+  // "file" names a stored file by its address (`file/uploads/<key>`), for
+  // the admin to draw local media through its own gated mount: the session
+  // cookie is scoped to `/admin` and never reaches `/uploads`. Matched before
+  // the id blocks, so it is never read as a media id.
+  if (segments[0] === "file") {
+    if (segments.length > 1 && method === "GET") {
+      return {
+        type: "serve-stored-file",
+        address: `/${segments.slice(1).map(encodeURIComponent).join("/")}`,
+      };
+    }
     return { type: "not-found" };
   }
 
@@ -1234,6 +1284,14 @@ export function createMediaHandlers(options?: MediaHandlerOptions) {
 
         // Bytes, not a JSON document, so it skips the date formatting the
         // other reads get.
+        if (route.type === "serve-stored-file") {
+          return await serveStoredFileOnMount(
+            request,
+            route.address!,
+            requireAuth
+          );
+        }
+
         if (route.type === "serve-media-copy") {
           // The copy reads the media service and storage directly, so this
           // worker is set up first, as the raw route's is.

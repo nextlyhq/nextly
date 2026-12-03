@@ -25,7 +25,10 @@ describe("the upload field's preview", () => {
     );
     const image = screen.getByRole("img", { name: "coast.jpg" });
 
-    expect(image).toHaveAttribute("src", "/uploads/thumb_coast.jpg");
+    expect(image).toHaveAttribute(
+      "src",
+      "/admin/api/media/file/uploads/thumb_coast.jpg"
+    );
     expect(image).toHaveClass("object-contain", "h-full", "w-full");
     expect(image).not.toHaveClass("object-cover");
     expect(image.parentElement).toHaveClass("bg-muted");
