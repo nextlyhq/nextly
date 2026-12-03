@@ -1,5 +1,5 @@
 import { expectTypeOf } from "vitest";
-import type { ComponentType, ReactNode } from "react";
+import type { ComponentType, CSSProperties, ReactNode, Ref } from "react";
 import type {
   FieldTypeCatalogEntry,
   FieldValidationRule,
@@ -338,12 +338,28 @@ expectTypeOf<adminEntry.WidthBadge>().toEqualTypeOf<{
 expectTypeOf(adminEntry.widthBadge).toEqualTypeOf<
   (width: unknown) => adminEntry.WidthBadge | null
 >();
-expectTypeOf<
-  Parameters<typeof adminEntry.FieldListRow>[0]
->().toEqualTypeOf<adminEntry.FieldListRowProps>();
-expectTypeOf<adminEntry.FieldListRowProps["badges"]>().toEqualTypeOf<
-  readonly adminEntry.FieldListRowBadge[]
->();
+// The row's props are spelled out here, not read back from the alias, so a
+// prop renamed, dropped or widened in both declarations still fails.
+type RowProps = Parameters<typeof adminEntry.FieldListRow>[0];
+expectTypeOf<RowProps>().toEqualTypeOf<adminEntry.FieldListRowProps>();
+expectTypeOf<adminEntry.FieldListRowProps>().toEqualTypeOf<{
+  type: string;
+  label: string;
+  typeName: string;
+  name?: string;
+  note?: string | null;
+  badges: readonly adminEntry.FieldListRowBadge[];
+  match?: boolean;
+  level?: number;
+  selected?: boolean;
+  leading?: ReactNode;
+  trailing?: ReactNode;
+  renderItem?: (content: ReactNode, itemClassName: string) => ReactNode;
+  frameRef?: Ref<HTMLDivElement>;
+  frameStyle?: CSSProperties;
+  frameClassName?: string;
+  "data-testid"?: string;
+}>();
 
 // ---------------------------------------------------------------------------
 // The shared field settings panel and its surface configuration
