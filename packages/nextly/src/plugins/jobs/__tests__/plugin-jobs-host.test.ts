@@ -14,18 +14,25 @@ import { JobRegistry } from "../../../domains/jobs/job-registry";
 import type { JobsPassDatabase } from "../../../domains/jobs/jobs-runner";
 
 const handed: { database: unknown; registry: unknown; slug: string }[] = [];
+/** The request each run saw pinned, as a hook inside it would. */
+const seenRequests: Array<Request | undefined> = [];
 
 vi.mock("../../../domains/jobs/jobs-runner", () => ({
   runSweepNow: async (database: unknown, registry: unknown, slug: string) => {
     handed.push({ database, registry, slug });
+    seenRequests.push(currentRequest());
     return { claimed: 1, done: 1, failed: 0, retried: 0, unrecorded: 0 };
   },
 }));
 
 const { contextSweepHost } = await import("../plugin-jobs");
+const { currentRequest, runWithRequestScope } = await import(
+  "../../../hooks/request-scope"
+);
 
 afterEach(() => {
   handed.length = 0;
+  seenRequests.length = 0;
 });
 
 describe("the installation a sweep run now runs on", () => {
@@ -46,5 +53,17 @@ describe("the installation a sweep run now runs on", () => {
     expect(handed).toEqual([
       { database, registry: mine, slug: "acme:reindex" },
     ]);
+  });
+
+  it("runs on nobody's request, as a scheduled pass does, even when a request starts it", async () => {
+    const host = contextSweepHost({
+      registry: () => new JobRegistry(),
+      database: () => ({}) as unknown as JobsPassDatabase,
+    });
+    await runWithRequestScope(
+      new Request("http://localhost/admin/api/plugins/acme/run"),
+      () => host.run("acme:reindex", 5_000)
+    );
+    expect(seenRequests).toEqual([undefined]);
   });
 });
