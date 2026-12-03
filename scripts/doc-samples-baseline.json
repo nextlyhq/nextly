@@ -141,7 +141,7 @@
       "compiled": 11
     },
     "docs/guides/private-files.mdx": {
-      "samples": 5,
+      "samples": 6,
       "compiled": 5
     },
     "docs/guides/production-migrations.mdx": {
@@ -265,8 +265,8 @@
       "compiled": 1
     },
     "docs/plugins/form-builder.mdx": {
-      "samples": 25,
-      "compiled": 18
+      "samples": 26,
+      "compiled": 19
     },
     "docs/plugins/index.mdx": {
       "samples": 6,
@@ -716,9 +716,9 @@
       "reader-name #0 error TS2304: Cannot find name 'Posts'.": 1,
       "reader-name #0 error TS2304: Cannot find name 'Users'.": 1,
       "reader-name #0 error TS2304: Cannot find name 'Media'.": 1,
-      "reader-name #22 error TS2304: Cannot find name 'Posts'.": 1,
-      "reader-name #22 error TS2304: Cannot find name 'Users'.": 1,
-      "reader-name #22 error TS2304: Cannot find name 'Media'.": 1
+      "reader-name #23 error TS2304: Cannot find name 'Posts'.": 1,
+      "reader-name #23 error TS2304: Cannot find name 'Users'.": 1,
+      "reader-name #23 error TS2304: Cannot find name 'Media'.": 1
     }
   }
 }

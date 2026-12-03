@@ -217,6 +217,36 @@ describe("routing for a private collection fails closed", () => {
     expect(accepted.getPrivateFiles("contracts").collection).toBe("contracts");
   });
 
+  it("says where a private collection's files are kept, as routing sends them", async () => {
+    const storage = new MediaStorage({
+      plugins: [plugin(privateCapable(true), { contracts: true })],
+      privateCollections: ["contracts", "notes"],
+    });
+    // A storage plugin lists it: that storage, not this server's disk.
+    expect(storage.privateStorageOf("contracts")).toEqual({
+      type: "s3",
+      local: false,
+    });
+    // No plugin lists it: the local private folder.
+    expect(storage.privateStorageOf("notes")).toEqual({
+      type: "local",
+      local: true,
+    });
+    // Refused as the store itself is: not private, or not kept private.
+    expect(
+      isConfigurationError(await thrown(() => storage.privateStorageOf("x")))
+    ).toBe(true);
+    const publicBucket = new MediaStorage({
+      plugins: [plugin(privateCapable(false), { contracts: true })],
+      privateCollections: ["contracts"],
+    });
+    expect(
+      isConfigurationError(
+        await thrown(() => publicBucket.privateStorageOf("contracts"))
+      )
+    ).toBe(true);
+  });
+
   it("refuses storage that says it keeps files private but lacks a private call", async () => {
     const { putPrivate: _dropped, ...partial } = privateCapable(true);
     const storage = new MediaStorage({

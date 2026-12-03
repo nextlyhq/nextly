@@ -36,7 +36,10 @@ import { getNextlyLogger } from "../../observability";
 import type { CollectionsHandler } from "../../services/collections-handler";
 import { detectAndCompareMime } from "../../services/upload-validation/magic-bytes";
 import { resolveClaimedMimeType } from "../../services/upload-validation/mime";
-import { isStorageReadTooLarge } from "../../storage/read-errors";
+import {
+  isStorageReadTooLarge,
+  StorageReadTooLargeError,
+} from "../../storage/read-errors";
 import { getMediaStorage } from "../../storage/storage";
 
 import type { FileUploader } from "./file-caller";
@@ -231,11 +234,18 @@ export async function storeFile(
  * `null` when there is none: no such entry, one not ready, or bytes no
  * longer there.
  *
+ * `maxBytes` is the most the reader can take, such as an email's attachment
+ * limit, where it is less than the collection's own `maxSize`. A file larger
+ * than it is refused with `STORAGE_READ_TOO_LARGE` before its bytes are read
+ * (by the size its entry records), and the read itself is capped at it, so a
+ * reader is never handed more than it asked to hold.
+ *
  * @experimental
  */
 export async function readStoredFile(
   slug: string,
-  id: string
+  id: string,
+  options: { readonly maxBytes?: number } = {}
 ): Promise<StoredFileContent | null> {
   const { policy } = filesCollection(slug);
   const entry = await fileEntry(slug, id);
@@ -247,14 +257,28 @@ export async function readStoredFile(
   ) {
     return null;
   }
+  // The reader's cap binds only where it is tighter than the collection's.
+  const readerCap =
+    options.maxBytes !== undefined && options.maxBytes < policy.maxSize
+      ? options.maxBytes
+      : undefined;
+  const recorded = Number(entry.size);
+  if (readerCap !== undefined && recorded > readerCap) {
+    throw new StorageReadTooLargeError(`${slug}/${id}`, readerCap, recorded);
+  }
   let bytes: Buffer | null;
   try {
     bytes = await getMediaStorage()
       .getPrivateFiles(slug)
-      .read(key, { maxBytes: policy.maxSize });
+      .read(key, { maxBytes: readerCap ?? policy.maxSize });
   } catch (error) {
-    // Larger than the collection takes: not a file this collection holds.
-    if (isStorageReadTooLarge(error)) return null;
+    // Over the reader's own cap (the bytes outgrew what the entry records):
+    // the reader's refusal to answer. Over the collection's: not a file this
+    // collection holds.
+    if (isStorageReadTooLarge(error)) {
+      if (readerCap !== undefined) throw error;
+      return null;
+    }
     throw error;
   }
   if (bytes === null) return null;
