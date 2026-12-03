@@ -186,9 +186,9 @@ describe("runRendered under --json", () => {
     const approval = {
       id: "ap-1",
       link: "https://example.test/admin/approvals/ap-1",
-      expires: "2026-12-01T00:00:00.000Z",
+      expiresAt: "2026-12-01T00:00:00.000Z",
       state: "waiting",
-    };
+    } as const;
     const code = await runRendered({
       operation: LIST,
       command: COMMAND,
