@@ -210,6 +210,7 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
   // The template's live address, read by the publish question: none here.
   useDocumentValues: () => null,
   useDocumentFieldsOfType: () => null,
+  usePublishPartsSection: () => undefined,
   navigateTo: vi.fn(),
   // Where the page's collection opens, as each case sets it.
   useDocumentOpensIn: () => null,

@@ -274,6 +274,21 @@ vi.mock("./publish-offer", () => ({
   // it lists none and these tests stay on what they test.
   askReadiness: async () => null,
 }));
+// The same question in "Choose what to publish…", which the full-screen
+// editor asks since the form's fields are not drawn beside it. What it is
+// asked with is kept; the section has its own tests.
+let sectionAsked:
+  | { enabled: boolean; layout: string | null; subject: string }
+  | undefined;
+vi.mock("./publish-offer-section", () => ({
+  usePublishOfferSection: (input: {
+    enabled: boolean;
+    layout: string | null;
+    subject: string;
+  }) => {
+    sectionAsked = input;
+  },
+}));
 vi.mock("./removal-hold-client", () => ({
   useRemovalHold: () => null,
   useRemovalQuestion: () => ({ hold: () => Promise.resolve(), dialog: null }),
@@ -854,5 +869,14 @@ describe("the question asked before a publish", () => {
     // The edited document as stored, then the field the full-screen editor
     // leaves undrawn: a component only it places is still asked about.
     expect(offered?.documents()).toEqual([EDITED, SIDEBAR]);
+  });
+
+  it("asks it in Choose what to publish too, from the full-screen editor", () => {
+    sectionAsked = undefined;
+    openEditor();
+
+    // The form's blocks fields are not drawn beside the editor, so it is the
+    // one that asks, for the page it edits.
+    expect(sectionAsked).toMatchObject({ enabled: true, subject: "page" });
   });
 });

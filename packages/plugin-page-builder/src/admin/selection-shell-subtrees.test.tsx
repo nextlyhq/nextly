@@ -246,6 +246,7 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
   // The template's live address, read by the publish question: none here.
   useDocumentValues: () => null,
   useDocumentFieldsOfType: () => null,
+  usePublishPartsSection: () => undefined,
   navigateTo: vi.fn(),
   useDocumentLocale: () => null,
   usePluginRoute: () => ({

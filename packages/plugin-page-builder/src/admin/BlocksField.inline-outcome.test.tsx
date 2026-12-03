@@ -237,6 +237,10 @@ vi.mock("./publish-offer", () => ({
   // it lists none and these tests stay on what they test.
   askReadiness: async () => null,
 }));
+// Its question in "Choose what to publish…" has its own tests.
+vi.mock("./publish-offer-section", () => ({
+  usePublishOfferSection: () => undefined,
+}));
 vi.mock("./removal-hold-client", () => ({
   useRemovalHold: () => null,
   useRemovalQuestion: () => ({ hold: () => Promise.resolve(), dialog: null }),

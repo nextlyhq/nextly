@@ -45,6 +45,7 @@ import {
 
 import { usePageLayoutAsk } from "../page-layout";
 import { useBlocksDocuments, usePublishOffer } from "../publish-offer";
+import { usePublishOfferSection } from "../publish-offer-section";
 import { useRemovalHold } from "../removal-hold-client";
 import { withValueAtPath } from "../snapshot-merge";
 
@@ -513,11 +514,17 @@ export function useHostCommit<TFieldValues extends FieldValues>({
   // The form's other blocks fields are stored with this one, drawn or not:
   // the full-screen editor draws only this one.
   const others = useBlocksDocuments();
+  const layoutAsk = usePageLayoutAsk(control);
+  const subject = editor.document.kind === "component" ? "component" : "page";
   const publishOffer = usePublishOffer({
     documents: () => [storing(), ...(others?.(name) ?? [])],
-    ...usePageLayoutAsk(control),
-    subject: editor.document.kind === "component" ? "component" : "page",
+    ...layoutAsk,
+    subject,
   });
+  // The same question in "Choose what to publish…", for the languages and
+  // shared fields it puts live. The form's fields are not drawn here, so this
+  // editor is the one that asks.
+  usePublishOfferSection({ enabled: true, ...layoutAsk, subject });
   /*
    * A publish removing a component's fields, held at the count the designer
    * confirmed. Registered last, so it runs after the questions above: a
