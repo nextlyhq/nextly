@@ -278,6 +278,7 @@ expectTypeOf<adminEntry.FieldPickerProps>().toEqualTypeOf<{
     choice: adminEntry.FieldPickerChoice,
     how: { addAnother: boolean }
   ) => void;
+  onCloseAutoFocus?: (event: Event) => void;
 }>();
 expectTypeOf<adminEntry.FieldPickerConfig>().toEqualTypeOf<{
   surface: "entries" | "users" | "forms" | "blocks";

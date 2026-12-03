@@ -38,3 +38,4 @@ The Schema Builder works better from the keyboard and reads better in both color
 - **Target sizes:** the system fields Hide button is at least 24 pixels tall.
 - **Text:** a saved field fixed name, placeholders in the settings drawer and the system fields chips read at full strength, at 4.5:1 or more.
 - **Edges:** the settings drawer text boxes, its width buttons and the "Add field here" target draw their edges at 3:1 or more against their background.
+- **Field picker (experimental):** `FieldPicker` takes an optional `onCloseAutoFocus(event)`, so a host can choose where focus goes as the picker closes; `preventDefault()` keeps its own placement. Absent, focus returns to what opened the picker, as before.
