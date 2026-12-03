@@ -20,6 +20,7 @@
  */
 
 import { nextly } from "../../direct-api/nextly";
+import { coreRunKinds, createDataRunJob } from "../../domains/data/runs";
 import {
   createDocumentLockSweepJob,
   type DocumentLockService,
@@ -349,6 +350,16 @@ export function registerJobServices(ctx: RegistrationContext): void {
     registry.register(
       createGrantsContentExpiryJob({
         jobs: () => container.get<JobsRepository>("jobsRepository"),
+      })
+    );
+
+    // A long data run's passes: each takes the run's steps until the pass's
+    // deadline nears, then queues the next, so a run finishes across passes.
+    registry.register(
+      createDataRunJob({
+        db: () => adapter,
+        jobs: () => container.get<JobsRepository>("jobsRepository"),
+        kinds: coreRunKinds(),
       })
     );
 
