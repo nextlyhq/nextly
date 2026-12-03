@@ -67,6 +67,11 @@ export interface LoginDeps {
   fetch: SiteFetch;
   /** The person's settings folder, where a renewal takes its lock. */
   settingsFolder: string;
+  /**
+   * How long to wait for the site's lock before giving up: the lock's own
+   * thirty seconds unless a test asks for less.
+   */
+  lockWaitMs?: number;
   openStore: () => Promise<{ store: SignInStore; warning: string | null }>;
   /** Whether a browser opened: false sends the person to phone sign-in. */
   openBrowser: (address: URL) => boolean | Promise<boolean>;
@@ -380,31 +385,43 @@ async function keepReplacing(
   stored: StoredSignIn,
   deps: LoginDeps
 ): Promise<StoredSignIn[]> {
-  const kept = await withRenewalLock(
-    deps.settingsFolder,
-    stored.issuer,
-    async () => {
-      const displaced = await store.readEach(stored.issuer);
-      try {
-        await store.replace(stored);
-        return { displaced, failure: null };
-      } catch (error) {
-        // Kept as thrown, to end the command with once the lock is given
-        // back; anything thrown that is not an error is named as one.
-        const failure =
-          error instanceof Error
-            ? error
-            : NextlyError.internal({
-                logContext: { reason: "sign-in-not-kept" },
-              });
-        return { displaced, failure };
-      }
-    }
-  );
+  let kept: { displaced: StoredSignIn[]; failure: Error | null };
+  try {
+    kept = await withRenewalLock(
+      deps.settingsFolder,
+      stored.issuer,
+      async () => {
+        const displaced = await store.readEach(stored.issuer);
+        try {
+          await store.replace(stored);
+          return { displaced, failure: null };
+        } catch (error) {
+          // Kept as thrown, to end the command with once the lock is given
+          // back.
+          return { displaced, failure: asError(error) };
+        }
+      },
+      deps.lockWaitMs === undefined ? {} : { waitMs: deps.lockWaitMs }
+    );
+  } catch (error) {
+    // The lock was never had (another command held it past the wait), or
+    // what it would replace could not be read: nothing was replaced, and
+    // the new sign-in is kept nowhere, so it is revoked before the command
+    // ends.
+    await signOutKeptNowhere(stored, deps).catch(() => undefined);
+    throw asError(error);
+  }
   if (kept.failure === null) return kept.displaced;
   // Signed out outside the lock, which a renewal made to sign out takes.
   await undoUnkept(store, stored, kept.displaced, deps);
   throw kept.failure;
+}
+
+/** What was thrown, as an error: anything else is named as one. */
+function asError(thrown: unknown): Error {
+  return thrown instanceof Error
+    ? thrown
+    : NextlyError.internal({ logContext: { reason: "sign-in-not-kept" } });
 }
 
 /**

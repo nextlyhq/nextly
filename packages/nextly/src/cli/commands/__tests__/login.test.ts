@@ -8,9 +8,9 @@
  * as here, renewing one at a time, and that nothing either command prints,
  * at any level, holds a token, a code or a verifier.
  */
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { Command } from "commander";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -37,6 +37,7 @@ import {
   type KeychainBinding,
   type SignInStore,
 } from "../../keychain";
+import { renewalLockPath } from "../../keychain/renewal-lock";
 import { runLogin, type LoginDeps } from "../login";
 import { registerLoginCommands } from "../login.command";
 import { listenForRedirect } from "../login-loopback";
@@ -603,6 +604,46 @@ describe("nextly login", () => {
     // Nor is the revoked new sign-in left where the write put it.
     expect(await store.read(site)).toBeNull();
     expect(printedSecrets()).toEqual([]);
+  });
+
+  it("revokes the new sign-in when the site's lock is held past its wait", async () => {
+    // Another command still holds the lock (its process runs, its lease is
+    // fresh): the keep never starts, and the sign-in just made must not be
+    // left live with no copy kept.
+    const lock = renewalLockPath(folder, site);
+    mkdirSync(dirname(lock), { recursive: true });
+    writeFileSync(lock, `${process.pid} 0f1e2d3c-4b5a-4968-8776-655443322110`);
+    expect(await failure(runLogin(site, {}, deps({ lockWaitMs: 100 })))).toBe(
+      "UNEXPECTED_ERROR"
+    );
+    expect(await credentials.listFor(person)).toEqual([]);
+    expect(printedSecrets()).toEqual([]);
+  });
+
+  it("revokes the new sign-in when reading what it replaces fails under the lock", async () => {
+    let reads = 0;
+    const failsSecondRead: SignInStore = {
+      ...store,
+      // The first read, before the site is asked, answers; the one under the
+      // lock, at the moment of keeping, fails.
+      readEach: async issuer => {
+        reads++;
+        if (reads > 1) throw new Error("the keychain stopped answering");
+        return store.readEach(issuer);
+      },
+    };
+    expect(
+      await failure(
+        runLogin(
+          site,
+          {},
+          deps({
+            openStore: async () => ({ store: failsSecondRead, warning: null }),
+          })
+        )
+      )
+    ).toBe("UNEXPECTED_ERROR");
+    expect(await credentials.listFor(person)).toEqual([]);
   });
 
   it("leaves the earlier sign-in standing when the new one could not be written at all", async () => {
