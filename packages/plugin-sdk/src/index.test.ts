@@ -72,6 +72,15 @@ describe("the content-type scope the SDK publishes", () => {
     expect(typeof sdk.typesWithoutAddress).toBe("function");
   });
 
+  it("re-exports publicAddressProblem, the rule a start judges a declared address by", async () => {
+    const sdk = await import("./index");
+    expect(sdk.publicAddressProblem("/{slug}", "collection", [])).toBeNull();
+    expect(sdk.publicAddressProblem(undefined, "collection", [])).toBeNull();
+    expect(sdk.publicAddressProblem("/{slug}.html", "collection", [])).toMatch(
+      /placeholder must be a whole segment/
+    );
+  });
+
   it("re-exports typesReachedBy, which a plugin's extend scope is judged by", async () => {
     const sdk = await import("./index");
     const reached = sdk.typesReachedBy(

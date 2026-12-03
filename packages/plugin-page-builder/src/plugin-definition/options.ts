@@ -20,6 +20,7 @@ import type { PreviewViewportsDeclaration } from "nextly/config";
 import { DELETE_COMPONENT_REPLACEMENT_COMPONENT } from "../builder-view";
 import { COMPONENTS_SLUG } from "../collections/components";
 import type { PagesCollectionOptions } from "../collections/pages";
+import { pagesAddress } from "../collections/pages-address";
 import { withRegisteredLooks } from "../core-looks";
 import type { SiteHomePage } from "../home-page/option";
 import { DEFAULT_COMPONENT_STORE, type ComponentStore } from "../library-route";
@@ -55,8 +56,20 @@ export function pagesOptions(
     ...(opts.pagePreviewPath === undefined
       ? {}
       : { previewPath: opts.pagePreviewPath }),
+    ...pagesPublicAddress(opts),
     ...(pagePreviewBreakpoints(opts, configStyle) ?? {}),
   };
+}
+
+/**
+ * The pages' public address, where the host's `pagePreviewPath` can be one
+ * (`pagesAddress` says when it can't, and the start warns).
+ */
+function pagesPublicAddress(
+  opts: PageBuilderOptions
+): Pick<PagesCollectionOptions, "publicAddress"> {
+  const answer = pagesAddress(opts.pagePreviewPath);
+  return "address" in answer ? { publicAddress: answer.address } : {};
 }
 
 /**
