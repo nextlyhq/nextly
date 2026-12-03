@@ -745,11 +745,15 @@ async function runMediaCommand(
     });
     const drizzle = adapter as unknown as DrizzleAdapter;
     installRegistryResolver(drizzle);
-    // Local disk is where the app keeps it, `public/uploads` in the
-    // project, resolved from --cwd rather than from where this runs.
+    // Local disk is where the app keeps it, `.nextly/uploads` in the
+    // project (and `public/uploads` until a site moves its files), resolved
+    // from --cwd rather than from where this runs.
     const mediaStorage = initializeMediaStorage({
       plugins: config.storage,
-      local: { uploadDir: path.resolve(cwd, "public/uploads") },
+      local: {
+        uploadDir: path.resolve(cwd, ".nextly/uploads"),
+        previousUploadDir: path.resolve(cwd, "public/uploads"),
+      },
     });
     const code = await body({
       context,

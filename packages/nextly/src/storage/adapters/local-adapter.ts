@@ -4,13 +4,17 @@
  * Stores files on the local filesystem. Used as the default storage adapter
  * for development when no cloud storage env vars are detected.
  *
- * Files are stored in `./public/uploads/` by default and served via
- * Next.js static file serving at `/uploads/...`.
+ * Files are stored in `./.nextly/uploads/` by default, outside `public/`, so
+ * Next.js never serves them as static files: every request for one reaches
+ * Nextly's uploads route (`nextly/api/uploads`) at `/uploads/...`, which
+ * checks who may read it and sends its headers. A site that kept its files
+ * in `./public/uploads/` before reads them from there until they are moved
+ * (`previousBasePath`).
  *
  * @example
  * ```typescript
  * const adapter = new LocalStorageAdapter({
- *   basePath: './public/uploads',
+ *   basePath: './.nextly/uploads',
  *   baseUrl: '/uploads',
  * });
  *
@@ -20,7 +24,7 @@
  * });
  * // result.url = '/uploads/2026/04/abc-photo.jpg'
  * // result.path = '2026/04/abc-photo.jpg'
- * // File on disk: ./public/uploads/2026/04/abc-photo.jpg
+ * // File on disk: ./.nextly/uploads/2026/04/abc-photo.jpg
  * ```
  */
 
@@ -46,16 +50,32 @@ import type {
 } from "../types";
 
 import { BaseStorageAdapter } from "./base-adapter";
+import {
+  UPLOADS_LOCATION_FILE,
+  uploadsWriteFolder,
+} from "./local-uploads-location";
 
 // ============================================================
 // Configuration
 // ============================================================
 
 export interface LocalAdapterConfig {
-  /** Directory to store files (default: ./public/uploads) */
+  /** Directory to store files (default: ./.nextly/uploads) */
   basePath: string;
   /** URL prefix for serving files (default: /uploads) */
   baseUrl: string;
+  /**
+   * The folder this storage kept its files in before `basePath`
+   * (`./public/uploads` for the default local storage). A file not found in
+   * `basePath` is read, served and deleted from here, so every stored
+   * address keeps answering before, during and after the files are moved
+   * (`nextly media move-uploads`). New uploads go on being written here
+   * while it holds files and no move has started, so upgrading changes
+   * nothing on disk by itself (`local-uploads-location`).
+   *
+   * @experimental
+   */
+  previousBasePath?: string;
 }
 
 /**
@@ -272,6 +292,8 @@ export function openedFileStream(
 export class LocalStorageAdapter extends BaseStorageAdapter {
   private readonly basePath: string;
   private readonly baseUrl: string;
+  /** The folder files were kept in before `basePath`, if any. */
+  private readonly previousBasePath: string | undefined;
 
   constructor(config: LocalAdapterConfig) {
     super();
@@ -279,6 +301,44 @@ export class LocalStorageAdapter extends BaseStorageAdapter {
     this.basePath = path.resolve(config.basePath);
     // Ensure baseUrl has no trailing slash
     this.baseUrl = config.baseUrl.replace(/\/+$/, "");
+    const previous =
+      config.previousBasePath === undefined
+        ? undefined
+        : path.resolve(config.previousBasePath);
+    // The same folder twice is one folder: nothing to fall back to.
+    this.previousBasePath = previous === this.basePath ? undefined : previous;
+  }
+
+  /**
+   * The folders this storage keeps files in: `current` is where it keeps
+   * them now, and `previous` where it kept them before, when it has one.
+   *
+   * @experimental
+   */
+  getFolders(): { current: string; previous?: string } {
+    return this.previousBasePath === undefined
+      ? { current: this.basePath }
+      : { current: this.basePath, previous: this.previousBasePath };
+  }
+
+  /**
+   * Every folder a stored file is looked for in, the current one first. A
+   * file in both (which a move never makes: it never overwrites a file that
+   * differs) is the current folder's.
+   */
+  private readFolders(): string[] {
+    return this.previousBasePath === undefined
+      ? [this.basePath]
+      : [this.basePath, this.previousBasePath];
+  }
+
+  /** The folder a new file is written to (see `local-uploads-location`). */
+  private async writeFolder(): Promise<string> {
+    if (this.previousBasePath === undefined) return this.basePath;
+    return (await uploadsWriteFolder(this.basePath, this.previousBasePath)) ===
+      "previous"
+      ? this.previousBasePath
+      : this.basePath;
   }
 
   /**
@@ -289,8 +349,8 @@ export class LocalStorageAdapter extends BaseStorageAdapter {
     // Generate a unique key using the base class helper
     const key = this.generateKey(options.filename, options.folder);
 
-    // Resolve full path and verify it's within basePath
-    const fullPath = this.resolveAndValidate(key);
+    // Resolve full path and verify it's within the folder written to
+    const fullPath = this.resolveAndValidate(key, await this.writeFolder());
 
     // Create parent directories
     await fs.mkdir(path.dirname(fullPath), { recursive: true });
@@ -322,15 +382,13 @@ export class LocalStorageAdapter extends BaseStorageAdapter {
     buffer: Buffer,
     _options: { mimeType: string }
   ): Promise<UploadResult> {
-    const fullPath = this.resolveAndValidate(filePath);
+    const folder = await this.writeFolder();
+    const fullPath = this.resolveAndValidate(filePath, folder);
     // Core passes only keys it derived from a stored file, which need no
     // tidying. One that does (a `..`, a leading slash) would be stored under
     // another key than the one it was given, so it is refused rather than
     // reported as somewhere it is not.
-    const stored = path
-      .relative(this.basePath, fullPath)
-      .split(path.sep)
-      .join("/");
+    const stored = path.relative(folder, fullPath).split(path.sep).join("/");
     if (stored !== filePath) {
       throw NextlyError.internal({
         logContext: { reason: "upload-at-key-not-canonical" },
@@ -359,21 +417,25 @@ export class LocalStorageAdapter extends BaseStorageAdapter {
    * Silently succeeds if the file doesn't exist.
    */
   async delete(filePath: string): Promise<void> {
-    // Validate the path is within basePath before deleting
-    let fullPath: string;
-    try {
-      fullPath = this.resolveAndValidate(filePath);
-    } catch {
-      // Path traversal attempt or invalid path - silently ignore
-      return;
-    }
+    // From every folder the file could be in, so a file not yet moved is
+    // deleted as surely as one that was.
+    for (const folder of this.readFolders()) {
+      // Validate the path is within the folder before deleting
+      let fullPath: string;
+      try {
+        fullPath = this.resolveAndValidate(filePath, folder);
+      } catch {
+        // Path traversal attempt or invalid path - silently ignore
+        return;
+      }
 
-    try {
-      await fs.unlink(fullPath);
-    } catch (err) {
-      // ENOENT = file not found - that's fine, it's already gone
-      if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
-        throw err;
+      try {
+        await fs.unlink(fullPath);
+      } catch (err) {
+        // ENOENT = file not found - that's fine, it's already gone
+        if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+          throw err;
+        }
       }
     }
   }
@@ -411,23 +473,39 @@ export class LocalStorageAdapter extends BaseStorageAdapter {
    * Check if file exists on local disk.
    */
   async exists(filePath: string): Promise<boolean> {
-    try {
-      const fullPath = this.resolveAndValidate(filePath);
-      await fs.access(fullPath);
-      return true;
-    } catch {
-      return false;
+    for (const folder of this.readFolders()) {
+      try {
+        await fs.access(this.resolveAndValidate(filePath, folder));
+        return true;
+      } catch {
+        // Not in this folder: the next is asked.
+      }
     }
+    return false;
   }
 
   /**
-   * Every file under the uploads folder, by its stored path (relative, with
-   * `/`), and when it was last written. The `.gitignore` the adapter writes
-   * there is its own, not a stored file.
+   * Every file under the uploads folders, by its stored path (relative, with
+   * `/`), and when it was last written: the current folder's, then the
+   * previous folder's not already listed. The `.gitignore` the adapter writes
+   * there and the current folder's location record are its own, not stored
+   * files.
    */
   async *list(): AsyncIterable<StoredFileEntry> {
+    const listed = new Set<string>();
+    for (const folder of this.readFolders()) {
+      for await (const entry of this.listFolder(folder)) {
+        if (listed.has(entry.path)) continue;
+        listed.add(entry.path);
+        yield entry;
+      }
+    }
+  }
+
+  /** The stored files below one folder, as {@link list} describes them. */
+  private async *listFolder(folder: string): AsyncIterable<StoredFileEntry> {
     const entries = await fs
-      .readdir(this.basePath, { recursive: true, withFileTypes: true })
+      .readdir(folder, { recursive: true, withFileTypes: true })
       .catch((error: NodeJS.ErrnoException) => {
         // No uploads folder yet: nothing is stored.
         if (error.code === "ENOENT") return [];
@@ -436,11 +514,10 @@ export class LocalStorageAdapter extends BaseStorageAdapter {
     for (const entry of entries) {
       if (!entry.isFile()) continue;
       const full = path.join(entry.parentPath, entry.name);
-      const relative = path
-        .relative(this.basePath, full)
-        .split(path.sep)
-        .join("/");
-      if (relative === ".gitignore") continue;
+      const relative = path.relative(folder, full).split(path.sep).join("/");
+      if (relative === ".gitignore" || relative === UPLOADS_LOCATION_FILE) {
+        continue;
+      }
       // A file removed since the folder was read (a delete running at the
       // same time) is no longer stored: skipped, and the listing goes on.
       // Any other failure to read it still ends the listing.
@@ -457,7 +534,7 @@ export class LocalStorageAdapter extends BaseStorageAdapter {
 
   /**
    * Get public URL for a file.
-   * Returns baseUrl + relative path for Next.js static file serving.
+   * Returns baseUrl + relative path, the address the uploads route serves.
    */
   getPublicUrl(filePath: string): string {
     const cleanPath = filePath.replace(/^\/+/, "");
@@ -516,13 +593,25 @@ export class LocalStorageAdapter extends BaseStorageAdapter {
    * @param filePath - A stored path, relative to the storage folder
    */
   async openForServing(filePath: string): Promise<OpenedStoredFile | null> {
+    for (const folder of this.readFolders()) {
+      const opened = await this.openInFolder(filePath, folder);
+      if (opened !== null) return opened;
+    }
+    return null;
+  }
+
+  /** {@link openForServing}, asked of one folder. */
+  private async openInFolder(
+    filePath: string,
+    folder: string
+  ): Promise<OpenedStoredFile | null> {
     let fullPath: string;
     try {
-      fullPath = this.resolveAndValidate(filePath);
+      fullPath = this.resolveAndValidate(filePath, folder);
     } catch {
       return null;
     }
-    const relative = path.relative(this.basePath, fullPath);
+    const relative = path.relative(folder, fullPath);
     if (
       relative === "" ||
       relative.split(path.sep).some(part => part.startsWith("."))
@@ -533,7 +622,7 @@ export class LocalStorageAdapter extends BaseStorageAdapter {
     let realPath: string;
     try {
       const [realBase, realFile] = await Promise.all([
-        fs.realpath(this.basePath),
+        fs.realpath(folder),
         fs.realpath(fullPath),
       ]);
       if (!isWithin(realBase, realFile)) return null;
@@ -590,9 +679,22 @@ export class LocalStorageAdapter extends BaseStorageAdapter {
     filePath: string,
     options?: StorageReadOptions
   ): Promise<Buffer | null> {
+    for (const folder of this.readFolders()) {
+      const bytes = await this.readInFolder(filePath, folder, options);
+      if (bytes !== null) return bytes;
+    }
+    return null;
+  }
+
+  /** {@link read}, asked of one folder. */
+  private async readInFolder(
+    filePath: string,
+    folder: string,
+    options?: StorageReadOptions
+  ): Promise<Buffer | null> {
     let fullPath: string;
     try {
-      fullPath = this.resolveAndValidate(filePath);
+      fullPath = this.resolveAndValidate(filePath, folder);
     } catch {
       // A path escaping the storage directory, which is a refusal rather than
       // an absence — but this method's contract has no way to say so, and its
@@ -705,16 +807,20 @@ export class LocalStorageAdapter extends BaseStorageAdapter {
   }
 
   /**
-   * Resolve a relative file path to an absolute path within basePath.
-   * Throws if the resolved path would escape basePath (path traversal attack).
+   * Resolve a relative file path to an absolute path within `folder` (the
+   * current folder unless one of the others is named).
+   * Throws if the resolved path would escape it (path traversal attack).
    */
-  private resolveAndValidate(filePath: string): string {
+  private resolveAndValidate(
+    filePath: string,
+    folder: string = this.basePath
+  ): string {
     // Sanitize: remove any leading slashes or traversal sequences
     const sanitized = filePath.replace(/^[/\\]+/, "").replace(/\.\.[/\\]/g, "");
-    const fullPath = path.resolve(this.basePath, sanitized);
+    const fullPath = path.resolve(folder, sanitized);
 
-    // Verify the resolved path is still within basePath
-    if (!isWithin(this.basePath, fullPath)) {
+    // Verify the resolved path is still within the folder
+    if (!isWithin(folder, fullPath)) {
       throw new Error(
         `Path traversal detected: ${filePath} resolves outside of storage directory`
       );
@@ -733,7 +839,7 @@ export class LocalStorageAdapter extends BaseStorageAdapter {
 
     try {
       // Find .gitignore relative to basePath (go up to find project root)
-      // basePath is typically ./public/uploads, so project root is ../../
+      // basePath is typically ./.nextly/uploads, so project root is ../../
       const projectRoot = path.resolve(this.basePath, "..", "..");
       const gitignorePath = path.join(projectRoot, ".gitignore");
 

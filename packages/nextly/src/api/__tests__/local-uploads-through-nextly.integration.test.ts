@@ -1,0 +1,303 @@
+/**
+ * A file uploaded to local disk is kept outside `public/`, so Next.js never
+ * serves it as a static file, and every request for it passes through
+ * Nextly's own route, with the headers and the read check its
+ * `/api/media/<id>/raw` address has.
+ */
+
+// Set before the harness boots (env validation reads it once).
+process.env.NEXTLY_SECRET =
+  process.env.NEXTLY_SECRET ??
+  "test-secret-must-be-at-least-32-characters-long!!";
+
+import { existsSync } from "node:fs";
+import { mkdir, readdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { buildClaims } from "../../auth/jwt/claims";
+import { signAccessToken } from "../../auth/jwt/sign";
+import { resetSessionStandingForTests } from "../../auth/session/session-standing";
+import type { ApiKeyService } from "../../domains/auth/services/api-key-service";
+import { PUBLIC_ROLE_SLUG } from "../../domains/auth/services/public-role";
+import {
+  createTestNextly,
+  getConfiguredTestDialects,
+  type TestDialect,
+  type TestNextly,
+} from "../../plugins/test-nextly";
+import { pdfDocument } from "../../services/upload-validation/__tests__/format-fixtures";
+import { createMediaHandlers } from "../media-handlers";
+import { createUploadsHandlers } from "../uploads";
+
+const ORIGIN = "http://localhost";
+
+/** Every file below `dir`, relative to it; none when it does not exist. */
+async function filesBelow(dir: string): Promise<string[]> {
+  if (!existsSync(dir)) return [];
+  const entries = await readdir(dir, { recursive: true, withFileTypes: true });
+  return entries
+    .filter(entry => entry.isFile())
+    .map(entry => join(entry.parentPath, entry.name).slice(dir.length + 1))
+    .sort();
+}
+
+/** A GET of a stored file's `/uploads/...` address, signed out unless `headers` carry a credential. */
+function getUploads(
+  url: string,
+  headers: Record<string, string> = {}
+): Promise<Response> {
+  return createUploadsHandlers().GET(
+    new Request(`${ORIGIN}${url}`, { headers })
+  );
+}
+
+/** A session's cookie for `userId` holding `roleIds`, as the admin signs one. */
+async function sessionOf(
+  userId: string,
+  roleIds: string[]
+): Promise<Record<string, string>> {
+  const token = await signAccessToken(
+    buildClaims({
+      userId,
+      email: `${userId}@example.com`,
+      name: userId,
+      image: null,
+      roleIds,
+      sessionEpoch: 0,
+    }),
+    process.env.NEXTLY_SECRET!
+  );
+  return { cookie: `nextly_session=${token}` };
+}
+
+/** The year a generated key's answer is kept, by any cache. */
+const KEPT_A_YEAR = "public, max-age=31536000, immutable";
+
+/** A signed-out GET of an item's raw address on the public mount. */
+function getRaw(id: string): Promise<Response> {
+  return createMediaHandlers({ requireAuth: false }).GET(
+    new Request(`${ORIGIN}/api/media/${id}/raw`, {
+      headers: { origin: ORIGIN },
+    }),
+    { params: Promise.resolve({ path: [id, "raw"] }) }
+  );
+}
+
+describe.each(getConfiguredTestDialects())(
+  "local uploads are served through Nextly (%s)",
+  (dialect: TestDialect) => {
+    let t: TestNextly;
+    let publicId: string;
+    /** A person whose role reads media, and one whose role reads nothing. */
+    let reader: { id: string; roleId: string; key: string };
+    let stranger: { id: string; roleId: string; key: string };
+
+    /** Sets the Public role's permissions to exactly `slugs`. */
+    async function setPublic(slugs: string[]): Promise<void> {
+      const ids = (await t.nextly.permissions.find({ limit: 1000 })).items
+        .filter(permission => slugs.includes(permission.slug))
+        .map(permission => String(permission.id));
+      await t.nextly.roles.setPermissions({
+        roleId: publicId,
+        permissionIds: ids,
+      });
+    }
+
+    async function uploadPdf(name: string) {
+      const pdf = pdfDocument(name);
+      return t.nextly.media.upload({
+        file: {
+          data: pdf,
+          name: `${name}.pdf`,
+          mimetype: "application/pdf",
+          size: pdf.length,
+        },
+      });
+    }
+
+    beforeAll(async () => {
+      t = await createTestNextly({
+        ...(dialect === "sqlite" ? {} : { dialect }),
+        // A new site's boot: the Public role and its grants, as seeded.
+        seedPublic: true,
+      });
+      const publicRole = (await t.nextly.roles.find({ limit: 100 })).items.find(
+        found => found.slug === PUBLIC_ROLE_SLUG
+      );
+      if (!publicRole) throw new Error("boot seeding made no Public role");
+      publicId = String(publicRole.id);
+
+      const direct = t.nextly as unknown as {
+        users: {
+          create(a: {
+            email: string;
+            password: string;
+            data: Record<string, unknown>;
+          }): Promise<{ item: { id: string } }>;
+        };
+        roles: {
+          create(a: {
+            data: Record<string, unknown>;
+          }): Promise<{ item: { id: string } }>;
+        };
+      };
+      const permissions = (await t.nextly.permissions.find({ limit: 1000 }))
+        .items;
+      // The first person made owns the site and may read anything, so one
+      // is made before the two the tests use.
+      await direct.users.create({
+        email: "owner@example.com",
+        password: "Password123!",
+        data: { name: "Owner", isActive: true },
+      });
+      const keys = t.getService("apiKeyService") as unknown as ApiKeyService;
+      async function person(name: string, slugs: string[]) {
+        const roleId = (
+          await direct.roles.create({
+            data: {
+              name,
+              slug: name,
+              permissionIds: permissions
+                .filter(permission => slugs.includes(permission.slug))
+                .map(permission => permission.id),
+            },
+          })
+        ).item.id;
+        const id = (
+          await direct.users.create({
+            email: `${name}@example.com`,
+            password: "Password123!",
+            data: { name, isActive: true, roles: [roleId] },
+          })
+        ).item.id;
+        const key = (
+          await keys.createApiKey(id, {
+            name: `${name} key`,
+            tokenType: "read-only",
+            expiresIn: "unlimited",
+          })
+        ).key;
+        return { id: String(id), roleId: String(roleId), key };
+      }
+      reader = await person("media-readers", ["read-media"]);
+      // A role holds at least one grant: any read but the media library's.
+      const other = permissions.find(
+        permission =>
+          permission.slug.startsWith("read-") &&
+          permission.slug !== "read-media"
+      );
+      if (!other) throw new Error("no read permission besides read-media");
+      stranger = await person("strangers", [other.slug]);
+    }, 120_000);
+
+    afterAll(async () => {
+      resetSessionStandingForTests();
+      await t?.destroy();
+    });
+
+    /** Runs `work` while the Public role holds every grant it holds now but `read-media`. */
+    async function withoutPublicMedia(work: () => Promise<void>) {
+      const held = (await t.nextly.roles.getPermissions({ id: publicId })).map(
+        permission => permission.slug
+      );
+      await setPublic(held.filter(slug => slug !== "read-media"));
+      try {
+        await work();
+      } finally {
+        await setPublic(held);
+      }
+    }
+
+    it("keeps a new upload outside public/, so Next.js never serves it", async () => {
+      const item = await uploadPdf("outside-public");
+
+      expect(await filesBelow(join(t.basePath, "public"))).toEqual([]);
+      const stored = item.url.replace(/^\/uploads\//, "");
+      expect(await filesBelow(join(t.basePath, ".nextly/uploads"))).toContain(
+        stored
+      );
+    });
+
+    it("answers at its /uploads address with the headers of its raw address", async () => {
+      const item = await uploadPdf("same-headers");
+      const uploads = await getUploads(item.url);
+      const raw = await getRaw(item.id);
+
+      expect(uploads.status).toBe(200);
+      expect(raw.status).toBe(200);
+      for (const name of [
+        "content-type",
+        "x-content-type-options",
+        "content-disposition",
+        "etag",
+      ]) {
+        expect(uploads.headers.get(name)).toBe(raw.headers.get(name));
+      }
+    });
+
+    it("serves anyone while visitors may read media, kept by any cache for a year", async () => {
+      const item = await uploadPdf("anyone");
+      const answer = await getUploads(item.url);
+      expect(answer.status).toBe(200);
+      expect(answer.headers.get("cache-control")).toBe(KEPT_A_YEAR);
+    });
+
+    it("refuses its /uploads address to a visitor who may not read media, as its raw address does, kept by nobody", async () => {
+      const item = await uploadPdf("not-public");
+      await withoutPublicMedia(async () => {
+        expect((await getRaw(item.id)).status).toBe(404);
+        const refused = await getUploads(item.url);
+        expect(refused.status).toBe(404);
+        expect(refused.headers.get("cache-control")).toBe("no-store");
+      });
+    });
+
+    it("serves a signed-in caller who may read media when visitors may not, never to a shared cache", async () => {
+      const item = await uploadPdf("gated");
+      await withoutPublicMedia(async () => {
+        for (const credential of [
+          await sessionOf(reader.id, [reader.roleId]),
+          { authorization: `Bearer ${reader.key}` },
+        ]) {
+          const answer = await getUploads(item.url, credential);
+          expect(answer.status).toBe(200);
+          const kept = answer.headers.get("cache-control") ?? "";
+          expect(kept).toBe("private, no-store");
+          // What a CDN reads: an answer for one caller is never public.
+          expect(kept).not.toMatch(/public|s-maxage/);
+          expect(answer.headers.get("content-type")).toBe("application/pdf");
+        }
+      });
+    });
+
+    it("refuses a signed-in caller who may not read media when visitors may not", async () => {
+      const item = await uploadPdf("gated-refused");
+      await withoutPublicMedia(async () => {
+        for (const credential of [
+          await sessionOf(stranger.id, [stranger.roleId]),
+          { authorization: `Bearer ${stranger.key}` },
+        ]) {
+          const refused = await getUploads(item.url, credential);
+          expect(refused.status).toBe(404);
+          expect(refused.headers.get("cache-control")).toBe("no-store");
+        }
+      });
+    });
+
+    it("keeps answering a file an earlier version left in public/uploads, at its address", async () => {
+      const stored = "2025/01/kept-from-before.pdf";
+      const bytes = pdfDocument("before");
+      await mkdir(join(t.basePath, "public/uploads/2025/01"), {
+        recursive: true,
+      });
+      await writeFile(join(t.basePath, "public/uploads", stored), bytes);
+
+      const answer = await getUploads(`/uploads/${stored}`);
+      expect(answer.status).toBe(200);
+      expect(answer.headers.get("content-type")).toBe("application/pdf");
+      expect(Buffer.from(await answer.arrayBuffer()).equals(bytes)).toBe(true);
+    });
+  }
+);

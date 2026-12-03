@@ -3046,9 +3046,11 @@ async function recordBootParticipation(
 /**
  * Layer 2.5: Initialize Media Storage, and its default adapter if any. The
  * local disk a collection with no storage plugin uploads to is
- * `public/uploads` below `basePath`: the app's root, the working directory
- * unless one is given. A collection of private files with no storage plugin
- * is kept in `.nextly/private` below it instead, outside `public/`.
+ * `.nextly/uploads` below `basePath`: the app's root, the working directory
+ * unless one is given. It is outside `public/`, so Nextly's uploads route
+ * serves every file; `public/uploads`, where uploads were kept before, is
+ * read until its files are moved. A collection of private files with no
+ * storage plugin is kept in `.nextly/private` beside it.
  */
 function registerBootMediaStorage(
   storagePlugins: NextlyServiceConfig["storagePlugins"],
@@ -3066,7 +3068,8 @@ function registerBootMediaStorage(
   const mediaStorage = initializeMediaStorage({
     plugins: storagePlugins,
     local: {
-      uploadDir: join(basePath, "public", "uploads"),
+      uploadDir: join(basePath, ".nextly", "uploads"),
+      previousUploadDir: join(basePath, "public", "uploads"),
       privateDir: join(basePath, ".nextly", "private"),
     },
     privateCollections,
