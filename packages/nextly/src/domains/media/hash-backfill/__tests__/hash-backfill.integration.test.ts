@@ -316,12 +316,13 @@ describe.each(getConfiguredTestDialects())(
         // not read again what an earlier pass had done.
         expect(reads()).toBe(RECORDS);
 
-        // Announced once, naming the file, when the walk reached the end.
+        // Announced once, naming the record but not its file, when the walk
+        // reached the end.
         expect(finishedWithUnreadable()).toHaveLength(1);
-        expect(finishedWithUnreadable()[0][1]).toMatchObject({
+        expect(finishedWithUnreadable()[0][1]).toEqual({
           hashed: RECORDS - 1,
           unreadable: 1,
-          files: [{ id: missing.id, filename: missing.filename }],
+          records: [{ id: missing.id, reason: "missing" }],
         });
 
         // Finished: a later pass reads no file, the missing one included,

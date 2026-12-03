@@ -416,12 +416,14 @@ function announceFinished(
     });
     return;
   }
+  // Named by record id and reason only: a file's name can be the name it was
+  // uploaded under, which a log should not carry. The report keeps the rest.
   logger.warn(
     "Some stored media files could not be read for their fingerprint",
     {
       hashed: report.hashed,
       unreadable: report.unreadableCount,
-      files: report.unreadable,
+      records: report.unreadable.map(({ id, reason }) => ({ id, reason })),
     }
   );
 }
