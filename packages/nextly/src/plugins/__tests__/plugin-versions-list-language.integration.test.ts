@@ -37,6 +37,14 @@ import {
 
 /** Readable in every language but French. */
 const FRENCH_UNREADABLE = "plugin_history_list_french_closed";
+/**
+ * Readable in English alone: told every language at once, as a route naming
+ * no language is told, its rule refuses, so a history read naming none is
+ * admitted where any one language admits it, each asked alone, as REST's
+ * history routes admit one ("opens the published collection history routes
+ * in the only language a read rule admits").
+ */
+const ENGLISH_ONLY = "plugin_history_list_english_only";
 
 interface Row {
   versionNo: number;
@@ -49,6 +57,12 @@ interface PluginVersions {
     options?: { limit?: number; cursor?: number; locale?: string },
     opts?: ServiceOpts
   ): Promise<Row[]>;
+  get(ref: VersionRef, versionNo: number, opts?: ServiceOpts): Promise<Row>;
+  getAutosave(
+    ref: VersionRef,
+    createdBy: string | null,
+    opts?: ServiceOpts
+  ): Promise<unknown>;
 }
 
 interface Handler {
@@ -70,6 +84,7 @@ describe.each(getConfiguredTestDialects())(
     let ownerId: string;
     let readerId: string;
     let ref: VersionRef;
+    let englishOnly: VersionRef;
 
     const probe = definePlugin({
       name: "@acme/history-list-language-probe",
@@ -105,33 +120,52 @@ describe.each(getConfiguredTestDialects())(
             },
             fields: [text({ name: "title", localized: true })],
           }),
+          defineCollection({
+            slug: ENGLISH_ONLY,
+            localized: true,
+            status: true,
+            versions: true,
+            access: {
+              read: ({ locale }: AccessRuleContext) => locale === "en",
+            },
+            fields: [text({ name: "title", localized: true })],
+          }),
         ],
       });
       await seedPermissions(t);
       ownerId = await account(t, "owner@example.com");
       readerId = await account(t, "reader@example.com", [
-        await role(t, "history-list-readers", [`read-${FRENCH_UNREADABLE}`]),
+        await role(t, "history-list-readers", [
+          `read-${FRENCH_UNREADABLE}`,
+          `read-${ENGLISH_ONLY}`,
+        ]),
       ]);
+      ref = await englishThenFrench(FRENCH_UNREADABLE);
+      englishOnly = await englishThenFrench(ENGLISH_ONLY);
+    });
+
+    /** A document saved once in English, then three times in French, by trusted server code. */
+    async function englishThenFrench(slug: string): Promise<VersionRef> {
       const handler = t.getService("collectionsHandler") as unknown as Handler;
       const created = await handler.createEntry(
         {
-          collectionName: FRENCH_UNREADABLE,
+          collectionName: slug,
           locale: "en",
           overrideAccess: true,
           user: { id: ownerId },
         },
         { title: "English", status: "published" }
       );
-      ref = {
+      const made: VersionRef = {
         scopeKind: "collection",
-        scopeSlug: FRENCH_UNREADABLE,
+        scopeSlug: slug,
         entryId: created.data!.id,
       };
       for (const title of ["French 1", "French 2", "French 3"]) {
         await handler.updateEntry(
           {
-            collectionName: FRENCH_UNREADABLE,
-            entryId: ref.entryId,
+            collectionName: slug,
+            entryId: made.entryId,
             locale: "fr",
             overrideAccess: true,
             user: { id: ownerId },
@@ -139,7 +173,8 @@ describe.each(getConfiguredTestDialects())(
           { title, status: "published", _overwrite: true }
         );
       }
-    });
+      return made;
+    }
 
     afterAll(async () => {
       resetSessionStandingForTests();
@@ -180,10 +215,44 @@ describe.each(getConfiguredTestDialects())(
       ).toContain("en");
     });
 
-    it("answers nothing for a language the reader may not read, named alone", async () => {
+    it("opens a history its read rule admits in one language alone, as REST's version routes do", async () => {
+      // Listed, named or not, and read in English, the language the rule
+      // admits; the French versions stay out, as the rule refuses them.
+      const all = await versions.list(englishOnly, {}, { as: "system" });
+      const english = all.find(row => row.locale === "en");
+      const french = all.find(row => row.locale === "fr");
+      expect(english, "an English version is stored").toBeDefined();
+      expect(french, "a French version is stored").toBeDefined();
       expect(
-        await versions.list(ref, { limit: 2, locale: "fr" }, asReader())
-      ).toEqual([]);
+        (await versions.list(englishOnly, {}, asReader())).map(
+          row => row.locale
+        )
+      ).toEqual(["en"]);
+      expect(
+        (await versions.list(englishOnly, { locale: "en" }, asReader())).map(
+          row => row.locale
+        )
+      ).toEqual(["en"]);
+      expect(
+        (await versions.get(englishOnly, english!.versionNo, asReader())).locale
+      ).toBe("en");
+      await expect(
+        versions.get(englishOnly, french!.versionNo, asReader())
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    });
+
+    it("refuses a recovery point its read rule admits in one language alone, as REST's autosave read does", async () => {
+      // REST's autosave read answers the caller's latest whatever its
+      // language, so it is told every language, which this rule refuses.
+      await expect(
+        versions.getAutosave(englishOnly, readerId, asReader())
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    });
+
+    it("refuses a list naming a language the reader may not read, as REST's list does", async () => {
+      await expect(
+        versions.list(ref, { limit: 2, locale: "fr" }, asReader())
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
     });
   }
 );

@@ -36,9 +36,19 @@ import {
   everyLanguage,
   registeredWriteAsNamedLanguagesFor,
   withRuleLanguage,
+  type RuleLanguage,
 } from "../auth/access/rule-language";
 import type { AuthenticatedScope } from "../auth/authenticated-scope";
 import { canReadEntity, readAccessCaller } from "../auth/entity-read-access";
+import {
+  admittingLanguages,
+  authorizeCaller,
+  isErrorResponse,
+  READ_DOCUMENT_HISTORY,
+  type AuthContext,
+  type RouteOperation,
+} from "../auth/middleware";
+import { toNextlyAuthError } from "../auth/middleware/to-nextly-error";
 import { SYSTEM_ACTOR, type RequestActor } from "../auth/request-actor";
 import { getService } from "../di";
 import {
@@ -524,7 +534,8 @@ async function checkedReader(
   ref: VersionRef,
   resolved: ResolvedOpts,
   read: "list" | "get" | "autosave",
-  versionNo?: number
+  // The version a `get` reads, and the language a `list` names.
+  at: { versionNo?: number; locale?: string } = {}
 ): Promise<HistoryReader | null> {
   const caller = checkedCaller({}, callerConfig(resolved));
   if (!caller) return null;
@@ -540,21 +551,72 @@ async function checkedReader(
       logContext: { ...logContext, reason: "checked-page-history-read" },
     });
   }
-  // The route's half: `read-<slug>`, asked in every language, as a history
-  // read naming no language asks it.
-  await withRuleLanguage(everyLanguage(), () =>
-    authorizeChecked(caller, { action: "read", resource: ref.scopeSlug })
+  // The route's half: `read-<slug>`, asked in the languages REST's route for
+  // this read is admitted in.
+  const admitted = await admitHistoryRead(
+    caller,
+    historyRoute(ref.scopeKind, read, at.locale),
+    ref.scopeSlug
   );
   const user = resolved.user as unknown as UserContext;
+  // The handler's half, in the language the read was admitted in, so the
+  // entity's read permission is asked as the route's was; the document and
+  // version gates then ask each language they return in its own right.
   // Page history was refused above, so the kind is a collection or a Single.
-  await assertReadGates(
-    { ...ref, scopeKind: ref.scopeKind },
-    user,
-    resolved,
-    logContext,
-    versionNo
+  const checked = { ...ref, scopeKind: ref.scopeKind };
+  await withRuleLanguage(admitted, () =>
+    assertReadGates(checked, user, resolved, logContext, at.versionNo)
   );
   return { user, authenticatedScope: resolved.authenticatedScope };
+}
+
+/**
+ * The REST route a checked history read is judged as. A list or a version is
+ * judged as the published version routes judge it (`READ_DOCUMENT_HISTORY`):
+ * in the language a list names or, naming none, in any one language alone,
+ * since the document's gate then narrows what is returned to the readable
+ * languages. A recovery point is judged as REST's autosave read, which answers
+ * the caller's latest whatever its language, and so is told every language.
+ */
+function historyRoute(
+  scopeKind: "collection" | "single",
+  read: "list" | "get" | "autosave",
+  locale: string | undefined
+): RouteOperation {
+  if (read === "autosave") {
+    return {
+      method: scopeKind === "single" ? "getSingleAutosave" : "getEntryAutosave",
+      params: {},
+    };
+  }
+  return {
+    method: READ_DOCUMENT_HISTORY,
+    params: read === "list" && !noLanguage(locale) ? { locale: locale! } : {},
+  };
+}
+
+/**
+ * `read-<slug>` for a checked history read, asked as REST's collection gate
+ * asks it of `route`: in each language the route is admitted in
+ * (`admittingLanguages`), admitted in the first that admits it, and refused
+ * as the first refuses where none does. Only the refusal is recorded, as a
+ * route records it once, so a language tried on the way to one that admits
+ * logs nothing. Returns the language that admitted it.
+ */
+async function admitHistoryRead(
+  caller: AuthContext,
+  route: RouteOperation,
+  slug: string
+): Promise<RuleLanguage> {
+  const ask = (language: RuleLanguage) =>
+    withRuleLanguage(language, () => authorizeCaller(caller, "read", slug));
+  const [first, ...others] = admittingLanguages(route);
+  const answer = await ask(first);
+  if (!isErrorResponse(answer)) return first;
+  for (const language of others) {
+    if (!isErrorResponse(await ask(language))) return language;
+  }
+  throw toNextlyAuthError(answer);
 }
 
 /**
@@ -631,7 +693,9 @@ export function pluginVersionReads(
   return {
     list: (ref, options = {}, opts) =>
       runAsCalled(opts, async resolved => {
-        const reader = await checkedReader(ref, resolved, "list");
+        const reader = await checkedReader(ref, resolved, "list", {
+          locale: options.locale,
+        });
         if (!reader) return versions().list(ref, options);
         const languages = await listLanguages(
           checkedRef(ref),
@@ -657,7 +721,9 @@ export function pluginVersionReads(
       }),
     get: (ref, versionNo, opts) =>
       runAsCalled(opts, async resolved => {
-        const reader = await checkedReader(ref, resolved, "get", versionNo);
+        const reader = await checkedReader(ref, resolved, "get", {
+          versionNo,
+        });
         const row = await versions().get(ref, versionNo);
         if (!reader) return row;
         await redactSnapshotForUser(
