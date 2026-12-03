@@ -34,7 +34,6 @@ import {
 import { apiKeyGrantsFor } from "../lib/permissions/api-key-actions";
 import {
   CHANGE_SETTINGS,
-  CREATE_SETTINGS,
   READ_SETTINGS,
 } from "../lib/permissions/system-policy";
 import type { PageProps } from "../lib/routing";
@@ -192,12 +191,6 @@ const TranslationsPage = lazyRoute(
 );
 const CreateUserPage = lazyRoute(() => import("./dashboard/users/create"));
 const EditUserPage = lazyRoute(() => import("./dashboard/users/edit"));
-const CreateUserFieldPage = lazyRoute(
-  () => import("./dashboard/users/fields/create")
-);
-const EditUserFieldPage = lazyRoute(
-  () => import("./dashboard/users/fields/edit/[id]")
-);
 const UserFieldsPage = lazyRoute(
   () => import("./dashboard/users/fields/index")
 );
@@ -953,27 +946,26 @@ export const routeConfig: Record<string, RouteConfig> = {
     requiredPermission: READ_SETTINGS,
     section: builderSection("settings"),
   },
+  // The pages a field was once created and edited on, and where the user
+  // fields pages were under Users: each sends its visitor on to the page,
+  // where fields are added and edited in place. Builder routes like it, so
+  // where the Builder is not offered they leave as any Builder address does.
   [ROUTES.USERS_FIELDS_CREATE]: {
-    component: CreateUserFieldPage,
-    screenName: USER_FIELDS_NAME,
-    type: "private",
-    requiresBuilder: true,
-    requiredPermission: CREATE_SETTINGS,
-    section: builderSection("settings"),
-  },
-  // Opened on read, since the page first loads what it shows and that read
-  // asks `read-settings`; the form is read-only without `update-settings`.
-  [ROUTES.USERS_FIELDS_EDIT]: {
-    component: EditUserFieldPage,
+    component: UserFieldsRedirect,
     screenName: USER_FIELDS_NAME,
     type: "private",
     requiresBuilder: true,
     requiredPermission: READ_SETTINGS,
     section: builderSection("settings"),
   },
-  // Where the user fields pages were, under Users: each sends its visitor on
-  // to its address under Builders. Builder routes like those, so where the
-  // Builder is not offered they leave as any Builder address does.
+  [ROUTES.USERS_FIELDS_EDIT]: {
+    component: UserFieldsRedirect,
+    screenName: USER_FIELDS_NAME,
+    type: "private",
+    requiresBuilder: true,
+    requiredPermission: READ_SETTINGS,
+    section: builderSection("settings"),
+  },
   [ROUTES.USERS_FIELDS_LEGACY]: {
     component: UserFieldsRedirect,
     screenName: USER_FIELDS_NAME,
