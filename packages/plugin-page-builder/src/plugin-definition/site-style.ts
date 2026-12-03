@@ -229,9 +229,11 @@ export function judgeDesignStarter(
   const slug = ctx.self.singles[SITE_STYLE_SLUG] ?? SITE_STYLE_SLUG;
   return judgeStarterAtStart(def.state, {
     facts: async () => {
+      // Read as the system, as the boot step reads everything it judges: a
+      // user call naming nobody is a visitor's, and is refused.
       const accounts = await ctx.services.users.listUsers(
         { pagination: { limit: 1 } },
-        {}
+        { as: "system" }
       );
       return {
         accounts: accounts.pagination.total > 0,

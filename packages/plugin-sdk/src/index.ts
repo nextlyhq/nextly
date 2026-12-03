@@ -1530,10 +1530,12 @@ export {
 /**
  * Resized copies of stored images, for a plugin showing an image at a known
  * width: `ctx.services.media.copyOf(source, width)` answers a copy's address
- * (`MediaCopy`), or `null` when the image is to be used as it is. Copies come
- * only at `MEDIA_COPY_WIDTHS`, and any other width is served the nearest
- * (`nearestMediaCopyWidth`), so a plugin can build `srcset` from the same
- * list the server keeps.
+ * (`MediaCopy`), or `null` when the image is to be used as it is. It is a
+ * media read, checked as the call's options name it: called naming nobody on a
+ * site whose Public role may not read media, it is refused, so a plugin acting
+ * as itself passes `{ as: "system" }`. Copies come only at `MEDIA_COPY_WIDTHS`,
+ * and any other width is served the nearest (`nearestMediaCopyWidth`), so a
+ * plugin can build `srcset` from the same list the server keeps.
  * @experimental until a first-party plugin serves them on a deployed site.
  */
 export {

@@ -1,9 +1,9 @@
 /**
  * Direct API `nextly.translations.*`: a translated field and its source, from server code.
  *
- * The same operations as the REST routes, through the functions those run. Trusted by default, as
- * the rest of the Direct API is: a trusted call reads every field. Keeping a translation as it is
- * stays a signed-in person's act, so it needs `overrideAccess: false` and the `user` who decided.
+ * The same operations as the REST routes, through the functions those run. Checked by default, as
+ * the rest of the Direct API is; a trusted call (`overrideAccess: true`) reads every field. Keeping
+ * a translation as it is stays a signed-in person's act, so it needs the `user` who decided.
  *
  * @experimental
  *
@@ -22,7 +22,12 @@ import type { DirectAPIConfig } from "../types";
 import type { MutationResult } from "../types/shared";
 
 import type { NextlyContext } from "./context";
-import { accessOptions, mergeConfig, runAsCaller } from "./helpers";
+import {
+  accessOptions,
+  mergeConfig,
+  runAsCaller,
+  suppliedByCall,
+} from "./helpers";
 
 /** The document a call is of: an entry, or a Single. */
 type TranslationTarget =
@@ -61,7 +66,9 @@ function documentOf(target: TranslationTarget): TranslatedDocument {
 
 /** The caller a call names, over the instance's defaults. */
 function callerOf(ctx: NextlyContext, args: DirectAPIConfig): DocumentCaller {
-  const config = mergeConfig(ctx.defaultConfig, args);
+  // Read as the access check reads a call: an `undefined` it forwards keeps
+  // the instance's setting rather than replacing it.
+  const config = mergeConfig(ctx.defaultConfig, suppliedByCall(args));
   const { user, authenticatedScope, request, overrideAccess, ...fields } =
     accessOptions(config);
   return {
@@ -69,7 +76,7 @@ function callerOf(ctx: NextlyContext, args: DirectAPIConfig): DocumentCaller {
     authenticatedScope,
     request,
     context: config.context,
-    overrideAccess: overrideAccess !== false,
+    overrideAccess: overrideAccess === true,
     // A trusted call may still ask for the field rules, as whoever it names.
     enforceFieldAccess: fields.enforceFieldAccess,
     fieldAccessUser: fields.fieldAccessUser,

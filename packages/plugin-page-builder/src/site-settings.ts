@@ -1422,6 +1422,8 @@ export async function readSiteSettings(
   // stored record is kept apart too, so the prefix can say which tier set it.
   const { stored } = await readStoredSiteStyleVersioned({
     nextly,
+    // Past Design's read, as the server, as the comment above says.
+    overrideAccess: true,
     // The Single the route writes, renamed or not.
     slug: ctx.self.singles[SITE_STYLE_SLUG] ?? SITE_STYLE_SLUG,
   });

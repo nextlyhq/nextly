@@ -66,7 +66,7 @@ A document is checked when it is added, the same way over REST and from the Dire
 must exist, and the person adding it must be allowed to read it. Its collection or Single
 must have drafts, since a release moves documents between draft and published. A Single is
 recorded by its own stored row, whatever id the caller passed. A trusted Direct API call
-(`overrideAccess`, the default) skips only the read permission. The document still has to
+(`overrideAccess: true`) skips only the read permission. The document still has to
 exist and have drafts.
 
 ### How many documents a release holds
@@ -92,6 +92,7 @@ A release has a kind, set when it is made and never changed:
 
 ```ts
 const release = await nextly.releases.create({
+  overrideAccess: true, // trusted server code
   title: "Launch post",
   kind: "single",
 });
@@ -141,6 +142,7 @@ down, as a single add does:
 
 ```ts
 const { release, members } = await nextly.releases.addMembers({
+  overrideAccess: true, // trusted server code
   releaseId,
   members: [
     {
@@ -198,6 +200,7 @@ A document goes out in one of three ways, chosen by `into`:
 
 ```ts
 await nextly.releases.scheduleDocument({
+  overrideAccess: true, // trusted server code
   into: "own",
   document: {
     scopeKind: "collection",
@@ -457,6 +460,7 @@ import config from "../../nextly.config";
 const nextly = await getNextly({ config });
 
 const { items, meta } = await nextly.releases.find({
+  overrideAccess: true, // trusted server code
   tab: "upcoming",
   search: "spring",
   page: 1,
@@ -464,8 +468,12 @@ const { items, meta } = await nextly.releases.find({
 });
 // meta.total counts every matching release, across all pages
 
-const needsAttention = await nextly.releases.count({ tab: "attention" });
+const needsAttention = await nextly.releases.count({
+  overrideAccess: true, // trusted server code
+  tab: "attention",
+});
 const overdue = await nextly.releases.count({
+  overrideAccess: true, // trusted server code
   tab: "attention",
   reason: "overdue",
 });
@@ -491,6 +499,7 @@ import config from "../../nextly.config";
 const nextly = await getNextly({ config });
 
 const { items, meta } = await nextly.releases.find({
+  overrideAccess: true, // trusted server code
   day: { date: "2026-03-29", timezone: "Europe/Berlin" },
 });
 ```
@@ -533,6 +542,7 @@ import config from "../../nextly.config";
 const nextly = await getNextly({ config });
 
 const calendar = await nextly.releases.calendar({
+  overrideAccess: true, // trusted server code
   from: "2026-03-01",
   to: "2026-04-11",
   timezone: "Europe/Berlin",
@@ -711,7 +721,10 @@ Ask for them with:
 import type { Nextly } from "nextly";
 
 export async function hardProblems(nextly: Nextly, releaseId: string) {
-  const { hard } = await nextly.releases.readiness({ releaseId });
+  const { hard } = await nextly.releases.readiness({
+    overrideAccess: true, // trusted server code
+    releaseId,
+  });
   return hard.map(
     problem => `${problem.code}: ${problem.scopeSlug}/${problem.entryId}`
   );
@@ -917,7 +930,7 @@ live itself.
   never answer for each other.
 - What you may see of a document's links is judged on the document they were read from, at the
   same reading.
-- A trusted Direct API call (`overrideAccess`, the default) may read everything, so it is told
+- A trusted Direct API call (`overrideAccess: true`) may read everything, so it is told
   about every link.
 
 #### Offering the links when a document is added

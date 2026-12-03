@@ -33,6 +33,7 @@ export function readNoteTagged(
     async () => {
       const nextly = await getNextly({ config });
       const result = await nextly.find({
+        overrideAccess: true,
         collection: "notes",
         where: { slug: { equals: NOTE_SLUG } },
         limit: 1,
@@ -48,6 +49,7 @@ export function readNoteTagged(
 /** Sets the note's value through the Direct API, creating the row the first time. */
 export async function writeNote(nextly: Nextly, value: string): Promise<void> {
   const found = await nextly.find({
+    overrideAccess: true,
     collection: "notes",
     where: { slug: { equals: NOTE_SLUG } },
     limit: 1,
@@ -55,12 +57,14 @@ export async function writeNote(nextly: Nextly, value: string): Promise<void> {
   });
   if (found.items.length === 0) {
     await nextly.create({
+      overrideAccess: true,
       collection: "notes",
       data: { title: "Fixture note", slug: NOTE_SLUG, value },
     });
     return;
   }
   await nextly.update({
+    overrideAccess: true,
     collection: "notes",
     where: { slug: { equals: NOTE_SLUG } },
     // Last write wins here: the suite is about what each instance serves after

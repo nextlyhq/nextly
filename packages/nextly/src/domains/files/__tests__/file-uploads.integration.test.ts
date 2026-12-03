@@ -256,14 +256,18 @@ describe.each(getConfiguredTestDialects())(
 
     /** The entry as trusted code reads it. */
     async function entry(id: string, collection = CONTRACTS) {
-      return (await new Nextly().findByID({
+      return (await new Nextly({ overrideAccess: true }).findByID({
         collection,
         id,
       } as never)) as Record<string, unknown> | null;
     }
 
     async function entryCount(collection = CONTRACTS): Promise<number> {
-      return (await new Nextly().count({ collection } as never)).total;
+      return (
+        await new Nextly({ overrideAccess: true }).count({
+          collection,
+        } as never)
+      ).total;
     }
 
     it("starts an upload for staff with the permission, recording it pending, and confirms the bytes", async () => {
@@ -436,7 +440,10 @@ describe.each(getConfiguredTestDialects())(
       expect(storage.objects.has(doneKey)).toBe(true);
       expect(storage.objects.has(waitingKey)).toBe(true);
       for (const id of [done.id, waiting.id]) {
-        await new Nextly().delete({ collection: CONTRACTS, id } as never);
+        await new Nextly({ overrideAccess: true }).delete({
+          collection: CONTRACTS,
+          id,
+        } as never);
       }
       await expect(entry(done.id)).rejects.toMatchObject({ code: "NOT_FOUND" });
       expect(storage.objects.has(doneKey)).toBe(false);
@@ -453,7 +460,7 @@ describe.each(getConfiguredTestDialects())(
       const key = String((await entry(done.id))!.storageKey);
 
       storage.refuseDeletes = 1;
-      await new Nextly().delete({
+      await new Nextly({ overrideAccess: true }).delete({
         collection: CONTRACTS,
         id: done.id,
       } as never);
@@ -481,7 +488,10 @@ describe.each(getConfiguredTestDialects())(
       await complete(await staff("uploader"), kept.id, STAFF_ONLY);
       const key = String((await entry(kept.id, STAFF_ONLY))!.storageKey);
       await expect(
-        new Nextly().delete({ collection: STAFF_ONLY, id: kept.id } as never)
+        new Nextly({ overrideAccess: true }).delete({
+          collection: STAFF_ONLY,
+          id: kept.id,
+        } as never)
       ).rejects.toThrow();
       expect((await entry(kept.id, STAFF_ONLY))!.fileStatus).toBe("ready");
       expect(storage.objects.has(key)).toBe(true);

@@ -63,6 +63,8 @@ interface MediaReader {
   findByID(args: {
     id: string;
     disableErrors?: boolean;
+    /** Asked for by name: the instance's reads are checked unless they ask. */
+    overrideAccess?: boolean;
   }): Promise<Record<string, unknown> | null>;
   /**
    * Several by id, in one read, judged as `findByID` is. Optional, so an
@@ -70,6 +72,7 @@ interface MediaReader {
    */
   findByIDs?(args: {
     ids: readonly string[];
+    overrideAccess?: boolean;
   }): Promise<readonly Record<string, unknown>[]>;
 }
 
@@ -366,7 +369,8 @@ function mediaRowsReader(
   if (findByIDs === undefined) return undefined;
   return async ids => {
     const rows = new Map<string, Record<string, unknown>>();
-    for (const row of await findByIDs({ ids })) {
+    // Trusted, as the named media collection's reads are (`mediaPosture`).
+    for (const row of await findByIDs({ overrideAccess: true, ids })) {
       if (typeof row.id === "string") rows.set(row.id, row);
     }
     return rows;
@@ -545,7 +549,12 @@ function mediaReadOne(
           id,
           ...mediaPosture(config),
         })
-      : await mediaNamespaceOf(reader)?.findByID({ id, disableErrors: true });
+      : await mediaNamespaceOf(reader)?.findByID({
+          // Trusted, as the named media collection's reads are.
+          overrideAccess: true,
+          id,
+          disableErrors: true,
+        });
     return record ? drawnMedia(record) : null;
   };
   return async (id: string) => {

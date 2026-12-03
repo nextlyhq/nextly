@@ -35,10 +35,13 @@
  *   id: 'post-123',
  * });
  *
- * // Create document -> MutationResult<T> = { message, item }
+ * // Create document -> MutationResult<T> = { message, item }. Calls are
+ * // checked by default, as a signed-out visitor where they name nobody;
+ * // trusted server code asks with `overrideAccess: true`.
  * const created = await nextly.create({
  *   collection: 'posts',
  *   data: { title: 'Hello', content: 'World' },
+ *   overrideAccess: true,
  * });
  * created.item;     // Post
  * created.message;  // string
@@ -280,25 +283,29 @@ import type { JobSlug, QueueJobArgs } from "./types/jobs";
  * All methods bypass HTTP and call directly into the service layer.
  *
  * **Default Behavior:**
- * - `overrideAccess: true` - Access control is bypassed by default (trusted server context)
- * - Set `overrideAccess: false` and provide `user` context to enforce access control
+ * - Every call is checked against access rules unless it asks for trust in so
+ *   many words with `overrideAccess: true`.
+ * - A checked call that names no `user` is judged as a site visitor who is not
+ *   signed in, as a REST request with no session is: it reads what the Public
+ *   role may read, and is refused every write.
  *
  * @example
  * ```typescript
  * const nextly = requireNextly();
  *
- * // Default: bypass access control (trusted server context)
- * // Returns ListResult<T> = { items, meta }.
+ * // Default: checked, as a visitor. Returns ListResult<T> = { items, meta }.
  * const posts = await nextly.find({ collection: 'posts' });
- * posts.items;       // Post[]
+ * posts.items;       // Post[] the Public role may read
  * posts.meta.total;  // number
  *
- * // Enforce access control for user-facing operations
+ * // Checked as a person
  * const userPosts = await nextly.find({
  *   collection: 'posts',
- *   overrideAccess: false,
  *   user: { id: 'user-123', role: 'editor' },
  * });
+ *
+ * // Trusted server work (seeding, background jobs): ask for it explicitly
+ * const allPosts = await nextly.find({ collection: 'posts', overrideAccess: true });
  * ```
  */
 export class Nextly implements NextlyContext {
@@ -349,9 +356,12 @@ export class Nextly implements NextlyContext {
    */
   constructor(config: DirectAPIConfig = {}) {
     refusePrincipalDefault(config);
+    // Checked unless the caller asks for trust: a call that says nothing about
+    // access is judged by the rules, and one that names nobody as a visitor.
+    // Only `true` is trust; an `undefined` forwarded from an optional is not.
     this.defaultConfig = {
-      overrideAccess: true,
       ...config,
+      overrideAccess: config.overrideAccess === true,
     };
 
     this.users = withLanguagesPinned(createUsersNamespace(this));
@@ -975,8 +985,8 @@ const globalForDirectApi = globalThis as unknown as {
 /**
  * Refuse a person named as a Direct API default. A person is named per call:
  * each operation reads `principal` off its own arguments only, so a default
- * one would be ignored, and every call would run as the server under the
- * instance's `overrideAccess: true`.
+ * one would be ignored, and every call would run as whoever the instance's
+ * other defaults name instead of as the person.
  */
 function refusePrincipalDefault(config: DirectAPIConfig | undefined): void {
   if (
@@ -991,10 +1001,46 @@ function refusePrincipalDefault(config: DirectAPIConfig | undefined): void {
   });
 }
 
+/**
+ * Refuse trust as a default of the shared instance. The first call to
+ * `requireNextly` builds the instance every caller shares, a hook's
+ * `req.nextly` and the `nextly` import among them, so a default of
+ * `overrideAccess: true` given there would skip the rules for all of them,
+ * whichever code ran first. Trust is asked for per call; an instance of
+ * one's own (`new Nextly({ overrideAccess: true })`) reaches no one else.
+ */
+function refuseSharedTrust(config: DirectAPIConfig | undefined): void {
+  if (config?.overrideAccess !== true) return;
+  throw NextlyError.invalidInput({
+    message:
+      "overrideAccess: true cannot be a default of the shared Direct API instance: pass it on each call that must skip the access rules.",
+    logContext: { reason: "shared-trust-default-refused" },
+  });
+}
+
+/**
+ * Refuse a person or a key's scope as a default of the shared instance. As
+ * with trust ({@link refuseSharedTrust}), the first call to `requireNextly`
+ * sets the defaults every caller shares, so a default `user` or `actor` there
+ * would make every call naming nobody, a hook's `req.nextly` among them, run
+ * with that person's or key's grants, whichever code ran first. A person is
+ * named per call, or on an instance of one's own, which reaches no one else.
+ */
+function refuseSharedPerson(config: DirectAPIConfig | undefined): void {
+  if (config?.user === undefined && config?.actor === undefined) return;
+  throw NextlyError.invalidInput({
+    message:
+      "user and actor cannot be defaults of the shared Direct API instance: pass user on each call made as the person, or make an instance of your own with new Nextly({ user }).",
+    logContext: { reason: "shared-person-default-refused" },
+  });
+}
+
 export function requireNextly(config?: DirectAPIConfig): Nextly {
   // Before the singleton is reused, whose construction would otherwise be
   // the only place a default person is refused.
   refusePrincipalDefault(config);
+  refuseSharedTrust(config);
+  refuseSharedPerson(config);
   // Registered is not the same as allowed to serve: a process whose boot
   // migrations refused must not serve, and a boot still migrating has not
   // answered yet. This getter is synchronous, so it cannot wait for that

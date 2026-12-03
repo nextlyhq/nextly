@@ -60,7 +60,7 @@ import type {
  * Merge operation-specific config with the Direct API's default config.
  *
  * Operation-level options win; defaults fill in the rest (e.g. `overrideAccess`
- * defaults to `true` unless the call sets it to `false`).
+ * is `false`, checked, unless the call asks for trust with `true`).
  */
 export function mergeConfig<T extends DirectAPIConfig>(
   defaultConfig: DirectAPIConfig,
@@ -79,9 +79,9 @@ export function mergeConfig<T extends DirectAPIConfig>(
  * (`auth/principal-scope`), so every access decision, field rule and hook
  * the operation reaches sees the person, however many hops it takes to get
  * there. It runs under access rules: `overrideAccess` is set to `false`
- * for it, which replaces the instance default of `true` rather than
- * inheriting it, and a call that asks to skip the rules, or that also names a
- * staff user or an API key, is refused before anything runs.
+ * for it, whatever the instance's default says, and a call that asks to skip
+ * the rules, or that also names a staff user or an API key, is refused before
+ * anything runs.
  *
  * A call naming no person opens a frame with none, so it never inherits the
  * person of an operation that set it going, such as a hook's own call.
@@ -174,8 +174,8 @@ function runAsCallerInMemo<A extends DirectAPIConfig & RunAsPrincipal, R>(
       // The call's own bound, not an instance default: a bound narrows an
       // override, and a person's call has none for it to narrow.
       trusted: args.trusted,
-      // The call's own setting, never the instance default of `true`, which
-      // a call made as a person replaces rather than asks for.
+      // The call's own setting, never the instance's default, which a call
+      // made as a person replaces rather than asks for.
       overrideAccess: args.overrideAccess,
       // Only `find` and `count` take it; read off the call itself, since no
       // config supplies it.
@@ -189,7 +189,7 @@ function runAsCallerInMemo<A extends DirectAPIConfig & RunAsPrincipal, R>(
  * The acting identity a Direct API call carries, if it carries one.
  *
  * `DirectAPIConfig.user` is how a caller says who this operation is for --
- * required whenever `overrideAccess` is false, and available whenever the
+ * required by a checked call to a system resource, and available whenever the
  * caller knows. Forwarding it is what lets a write through this API be
  * attributed like a write through the admin, instead of the trail silently
  * covering one supported surface and not the other.
@@ -285,7 +285,7 @@ export function accessOptions(config: DirectAPIConfig): AccessOptions {
  * the call by grants that were never the new user's. A call that names
  * `user: undefined` names nobody, and is refused.
  */
-function suppliedByCall(args: DirectAPIConfig): DirectAPIConfig {
+export function suppliedByCall(args: DirectAPIConfig): DirectAPIConfig {
   const supplied: DirectAPIConfig = { ...args };
   if (supplied.overrideAccess === undefined) delete supplied.overrideAccess;
   if ("user" in args && !("actor" in args)) supplied.actor = undefined;
@@ -327,8 +327,8 @@ function asRouteCaller(userId: string, access: AccessOptions): AuthContext {
  * The caller a checked operation on a system resource is made as, or `null`
  * for a trusted one.
  *
- * Checked when the call, over the instance's defaults, says
- * `overrideAccess: false`. Read through `accessOptions`, so the identity and
+ * Checked unless the call, over the instance's defaults, says
+ * `overrideAccess: true`. Read through `accessOptions`, so the identity and
  * the key scope travel together as they do at every other namespace. A checked
  * call names who it is for, as a REST request must be signed in, so one that
  * names nobody is refused here.
@@ -343,7 +343,7 @@ export function checkedCaller(
   const access = accessOptions(
     mergeConfig(defaultConfig, suppliedByCall(args))
   );
-  if (access.overrideAccess !== false) return null;
+  if (access.overrideAccess === true) return null;
 
   const userId = access.user?.id;
   if (!userId) {
@@ -413,6 +413,26 @@ export async function checkWrite(
 export const checkRead = checkWrite;
 
 /**
+ * The check an account's own routes run, as REST's `/api/me` routes ask it: a
+ * person acting on their own account needs only to be named, as a signed-in
+ * caller of `/api/me` needs only a session; another account takes `grant`,
+ * and so does every call made under an API key, its maker's own account
+ * included, as REST asks of a key there. Nothing for a trusted call.
+ */
+export async function checkOwnAccountOr(
+  defaultConfig: DirectAPIConfig,
+  args: DirectAPIConfig,
+  userId: string,
+  grant: RouteGrant
+): Promise<void> {
+  const caller = checkedCaller(defaultConfig, args);
+  if (!caller) return;
+  const ownSession =
+    caller.authMethod === "session" && caller.userId === userId;
+  if (!ownSession) await authorizeChecked(caller, grant);
+}
+
+/**
  * The check a read of media runs first. A checked call naming no user and no
  * key is a visitor's: judged by the one decision with the Public role's grants
  * (`read-media`), as REST's media routes judge a request with no credential,
@@ -462,11 +482,12 @@ export async function checkedRoleChange<T>(
  * The same three fields, for one namespace operation calling another.
  *
  * A nested Direct API call re-enters `mergeConfig`, so anything the caller
- * leaves out is filled from the instance defaults — and `overrideAccess`
- * defaults to `true`. An operation that omits these does not inherit the
- * caller's restrictions, it discards them: a key scoped to update a row could
- * update it under its own grants and then read the result back with access
- * checks off entirely, past field redaction it was never allowed to see.
+ * leaves out is filled from the instance defaults, which may be trusted (an
+ * instance of one's own built with `overrideAccess: true`). An operation that
+ * omits these does not inherit the caller's restrictions, it discards them: a
+ * key scoped to update a row could update it under its own grants and then
+ * read the result back with access checks off entirely, past field redaction
+ * it was never allowed to see.
  *
  * Distinct from `accessOptions` because the boundary is different. A service
  * takes the caller's scope as `authenticatedScope`; a Direct API operation

@@ -161,7 +161,10 @@ describe.each(getConfiguredTestDialects())(
         });
         await startSettled();
         recorder.uninstall();
-        answered = await nextly.find({ collection: "svstart" });
+        answered = await nextly.find({
+          overrideAccess: true,
+          collection: "svstart",
+        });
         const stored = await readSchemaVersion(adapter.getDrizzle(), dialect);
         await nextly.shutdown();
         return {

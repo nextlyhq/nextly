@@ -14,6 +14,146 @@ A new project, or one that has never been deployed, needs none of this: run
 
 What the upgrade moves depends on the release your site runs now.
 
+### Server calls are checked by default
+
+This applies whatever release your site runs now. Your own server code's calls to the Direct API
+(`nextly.find`, `getNextly()`, a hook's `req.nextly`) and a plugin's calls to `ctx.services` are
+now checked against your access rules unless they ask for trust. Before, a Direct API call skipped
+every rule unless it said `overrideAccess: false`, and a plugin service call naming no `user` ran
+as the system. This is a breaking change: code that relied on that trust is refused, or sees less,
+until it asks for trust.
+
+- A Direct API call that passes no `overrideAccess` is judged as the `user` it names, and one that
+  names nobody as a signed-out visitor. A visitor is judged by the built-in Public role first: a
+  read of `posts` needs the Public role to hold `read-posts`, and a create `create-posts`, or the
+  call is refused. Where the Public role holds the permission, an access rule for the operation,
+  if the collection has one, must also answer `true`. See
+  [Permissions](/docs/permissions).
+- A plugin service call that passes no `as` is judged the same way. `as: "system"` asks for the
+  plugin to act as itself.
+- `as` is `"system"`, `"user"` or `"public"`. Any other value, such as a misspelt `"sytem"`, ran as
+  the system before and is now refused with `INVALID_INPUT`, naming the option. TypeScript accepts
+  only those three; in JavaScript, check the spelling, since the codemod leaves such a call as it
+  is.
+- `ctx.services.users`, the media reads (`findById`, `listMedia`, the folder reads, `copyOf`,
+  `copiesOf` and `isInUse`) and the history reads (`ctx.services.versions.list`, `get`,
+  `getAutosave` and `pendingEditRows`) now take the same options, where some took a request
+  context. A call that passed an empty context (`{}`) or none ran as the system, and is now a
+  signed-out visitor's: a user call or a history read is refused, and a media read sees what
+  visitors may see.
+
+  ```ts
+  // Before: ran as the system
+  await ctx.services.users.findById(id, {});
+  // After: the plugin acting as itself
+  await ctx.services.users.findById(id, { as: "system" });
+  ```
+
+  A call to `ctx.services.users` or a media read that passed a request context naming a `user`
+  also ran as the system, since those services ignored the context. It is now checked as that
+  user, so it needs `read-media`, or `read-users` unless it reads the caller's own account.
+
+  A call made as a person is judged as REST judges them, and a person's own account needs only to
+  be named, as on `/api/me`: `findById`, `hasPassword`, `updateProfile` and `changePassword` on
+  their own id. `authenticate` checks the password only and returns the account record, whoever
+  the call names; a sign-in plugin owns lockout, account state and rate limiting.
+  `ctx.services.email` is unchanged.
+
+- The Direct API's system namespaces (users, roles, permissions, field groups, API keys, releases, workflows,
+  email providers and templates, user fields and similar settings) refuse a call that names
+  nobody with `AUTH_REQUIRED`, as REST does.
+- The shared instance can no longer be trusted as a whole: `requireNextly({ overrideAccess: true })`
+  throws `INVALID_INPUT`. Trusted code passes `overrideAccess: true` on each call, or makes an
+  instance of its own with `new Nextly({ overrideAccess: true })`.
+- The shared instance can no longer act as one person for everyone: `requireNextly({ user })` and
+  `requireNextly({ actor })` throw `INVALID_INPUT`. Before, every call naming nobody, a hook's
+  `req.nextly` among them, ran with that person's grants. Pass `user` on each call made as the
+  person, or make an instance of your own with `new Nextly({ user })`.
+
+Code that needs to skip the rules says so: `overrideAccess: true` on a Direct API call,
+`as: "system"` on a plugin service call. A seed script, a background job, or a read of settings
+that visitors may not see are the usual cases.
+
+Two things are not checked, as before:
+
+- `getNextly()` also returns `userService` and `mediaService`, the core services themselves,
+  beside `adapter` and `storage`, which reach the database and the files directly. They check no
+  access: a call through them runs trusted whatever it names. For a checked call, use
+  `nextly.users` and `nextly.media`.
+- `nextly.forms` reads and submits as a signed-out visitor whatever its options say: it does not
+  pass `overrideAccess` or `user` on.
+
+Run the codemod once, after upgrading the packages, to spell out the trust your code relied on:
+
+```bash
+npx nextly codemods run checked-server-calls --dry-run
+npx nextly codemods run checked-server-calls
+```
+
+The first run changes nothing and lists the calls it would rewrite. The second rewrites them, then
+lists the calls it found but could not rewrite safely. When the codemod can't prove a name comes
+from Nextly, it lists the call instead of rewriting it. Change those by hand:
+
+- `requireNextly({ overrideAccess: true })` itself, which now throws: take the trust off it and
+  ask for it on each call;
+- a method chosen at run time, or arguments spread into the call;
+- plugin service options held in a variable, or naming a `user` with no `as`, a media read that
+  passes none of its arguments (`listMedia()`), and `ctx.services.versions` calls;
+- a call on `requireNextly(config)`'s instance, or on `new Nextly(options)` whose options are a
+  variable, whose default the codemod cannot see. Where any file in the project calls
+  `requireNextly(config)`, every call on the shared instance is listed, since that call sets the
+  default they all follow. The project is searched for that file even when you name paths to
+  rewrite;
+- a call on a name declared as `Nextly`, or on what a function of your own returns, directly or
+  through a name holding it (`(await instance()).findSingle(...)`,
+  `const api = await getCms(); api.find({ collection: "posts" })`), when its method is one only
+  the Direct API has or its options name a `collection` or a `slug`;
+- a call on a namespace taken off the instance (`const { users } = nextly`,
+  `const media = nextly.media`), and a method chosen at run time on a namespace or a plugin
+  service;
+- options given as a variable or containing a spread, a `new Nextly({ ...options })`'s included,
+  since they may set `overrideAccess` or name a person;
+- a plugin service taken out of `.services` with a default (`const { media = fallback } =
+  ctx.services`), since the name may hold the default;
+- a name the file also uses for something else;
+- `collections.<method>` called outside `.services`;
+- a `.services` call in a file that imports nothing from Nextly (`nextly`, a `nextly/...` subpath
+  or an `@nextlyhq` package), since it may be another API's;
+- a call on what a function named `getNextly`, `getCachedNextly` or `requireNextly` returns when
+  the file doesn't import it from `nextly` or `nextly/runtime`: a function of your own, another
+  library's, or another object's (`client.getNextly()`), when its method is one only the Direct
+  API has or its options name a `collection` or a `slug`;
+- a call on a name imported from a module of your own (`import { cms } from "@/lib/cms"`), when
+  its method is one only the Direct API has or its options name a `collection` or a `slug`;
+- a `new` whose `Nextly` the file also declares as something else, such as a parameter of that
+  name;
+- a `nextly` imported from a module other than the `nextly` package, such as a site's own
+  `@/lib/nextly`, and a parameter or object property named `nextly`, also under a name your code
+  gives it (`const cms = deps.nextly`) or a namespace taken off it. A request's `nextly`
+  (`req.nextly`) is the shared instance, and is rewritten.
+
+It rewrites calls made on `nextly`, on `getNextly()`, `getCachedNextly()` and `requireNextly()`
+imported from `nextly` or `nextly/runtime` (under any name: `import { requireNextly as loadCms }`,
+or `runtime.requireNextly()` of `import * as runtime`), on `getNextlyInstance()`, the helper
+`nextly init` writes, imported from your own module, on a name your code gives one of those
+(`const cms = nextly`, `import { nextly as cms }`), and on `ctx.services` (or a name your code gives it, `const services = ctx.services`) in a file
+that imports from Nextly, and puts trust on `new Nextly()` where the file imports `Nextly` from `nextly`. It does not follow an instance handed into a
+function of your own under another name (`loadSettings({ cms })`), a method taken off the instance
+(`const { find } = nextly`), nor a call on what a function of your own returns whose method another
+API could share and whose options name no collection or Single (`api.find(query)`): search for
+those by hand. It reads your project's source files only,
+never the database, and skips `node_modules`, `.next`, `dist` and a package's own `build`, `out`
+and `coverage`. Give it files or folders after the codemod's name to limit it to those. Each run
+exits 0; `--json` lists what is left for a script to act on. The command is experimental: its name
+may change in a later release.
+
+A call the codemod puts `overrideAccess: true` on behaves exactly as it did before. Where a call
+serves a page anyone may see, you may prefer to leave trust off, so visitors see only what your
+rules let them.
+
+In a plugin's own tests, `createTestNextly`'s `t.nextly` stays trusted, as your test's own setup
+code. The code under test is checked: `getNextly()`, `requireNextly()` and a hook's `req.nextly`.
+
 ### From 0.0.2-alpha.78 or earlier
 
 Since 0.0.2-alpha.79, every site keeps its translatable fields per language, including a site with
@@ -90,14 +230,14 @@ and times the plugin writes for itself, never words to translate. A site that up
 any of those releases with the SEO plugin has these 37 columns in `_locales` tables, and this
 release moves them back to each collection's own table:
 
-| Translations table | Columns that move back |
-| --- | --- |
-| `dc_nx_seo_addresses_locales` | `claim_key`, `kind`, `locale`, `path`, `holder_collection`, `holder_id`, `holder_label` |
-| `dc_nx_seo_redirects_locales` | `source_key`, `source`, `locale`, `target`, `target_key`, `origin`, `added_by` |
-| `dc_nx_seo_not_found_locales` | `path_key`, `locale`, `path`, `asked`, `kind`, `came_from` |
-| `dc_nx_seo_problems_locales` | `row_key`, `kind`, `holder_collection`, `holder_id`, `locale`, `label`, `path`, `title`, `description`, `checked_at`, `marked_at` |
-| `dc_nx_seo_code_pages_locales` | `path_key`, `path` |
-| `dc_nx_seo_route_values_locales` | `page_key`, `type`, `page_id`, `language` |
+| Translations table               | Columns that move back                                                                                                            |
+| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `dc_nx_seo_addresses_locales`    | `claim_key`, `kind`, `locale`, `path`, `holder_collection`, `holder_id`, `holder_label`                                           |
+| `dc_nx_seo_redirects_locales`    | `source_key`, `source`, `locale`, `target`, `target_key`, `origin`, `added_by`                                                    |
+| `dc_nx_seo_not_found_locales`    | `path_key`, `locale`, `path`, `asked`, `kind`, `came_from`                                                                        |
+| `dc_nx_seo_problems_locales`     | `row_key`, `kind`, `holder_collection`, `holder_id`, `locale`, `label`, `path`, `title`, `description`, `checked_at`, `marked_at` |
+| `dc_nx_seo_code_pages_locales`   | `path_key`, `path`                                                                                                                |
+| `dc_nx_seo_route_values_locales` | `page_key`, `type`, `page_id`, `language`                                                                                         |
 
 What a person writes stays per language: the SEO settings, the `seo` group on your content types,
 and the name, title, description and share image of a page with no entry (`nx_seo_code_pages`).

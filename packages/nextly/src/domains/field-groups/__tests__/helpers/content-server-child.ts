@@ -27,7 +27,7 @@
 import { createInterface } from "node:readline";
 
 import type { CollectionsHandler } from "../../../../services/collections-handler";
-import type { CollectionService } from "../../../collections/services/collection-service";
+import type { PluginCollectionService } from "../../../../plugins/service-opts";
 
 const [dialect, url, layout] = process.argv.slice(2) as [
   "sqlite" | "postgresql" | "mysql",
@@ -59,7 +59,7 @@ const { definePlugin } = await import("../../../../plugins/plugin-context");
 // A plugin of the server's, which writes through its own context as an importer does: one save that
 // opens its own transaction, and one on a transaction the plugin opened.
 type PluginCollections = Pick<
-  CollectionService,
+  PluginCollectionService,
   | "updateEntry"
   | "updateEntryInTransaction"
   | "warmLocalizedReadiness"
@@ -71,8 +71,7 @@ const plugin = definePlugin({
   version: "1.0.0",
   nextly: ">=0.0.0",
   init(ctx) {
-    pluginCollections = ctx.services
-      .collections as unknown as PluginCollections;
+    pluginCollections = ctx.services.collections;
   },
 });
 
@@ -159,7 +158,8 @@ async function pluginSaveInTransaction(
       LIVE_COLLECTION,
       id!,
       saved(heading),
-      {}
+      // The plugin saving as itself.
+      { as: "system" }
     )
   );
   return "OK";
@@ -307,7 +307,8 @@ const COMMANDS: Record<string, (args: string[]) => Promise<string>> = {
       LIVE_COLLECTION,
       id!,
       saved(heading),
-      {}
+      // The plugin saving as itself.
+      { as: "system" }
     );
     return "OK";
   },

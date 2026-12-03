@@ -22,12 +22,12 @@ init(ctx) {
 Every access method takes a trailing `ServiceOpts` (`{ as, user }`) that decides whose
 permissions apply:
 
-| `opts`                 | Behaviour                                                                                                                                                                                                                                                                                                      |
-| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `{ as: "user", user }` | Runs as that caller — **RBAC enforced**. In a plugin route the caller's API-key scope is carried automatically, so a key is judged on its own grants rather than its owner's; pass `authenticatedScope` explicitly only to narrow it.                                                                          |
-| `{ as: "public" }`     | Runs as an anonymous visitor — the collection's `access` rules apply with no user. A read with no rule for it is allowed (the public default); a create, update or delete is **refused unless the collection's rule for it answers `true`**, such as `access: { create: () => true }` on a form's submissions. |
-| `{ as: "system" }`     | Elevates — **bypasses the access check** for trusted, non-user work (jobs, derived data, lookups). Visible and greppable by design.                                                                                                                                                                            |
-| `{}` / omitted         | No user → defaults to **system** (jobs, CLI, migrations).                                                                                                                                                                                                                                                      |
+| `opts`                 | Behaviour                                                                                                                                                                                                                                                                         |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `{ as: "user", user }` | Runs as that caller — **RBAC enforced**. In a plugin route the caller's API-key scope is carried automatically, so a key is judged on its own grants rather than its owner's; pass `authenticatedScope` explicitly only to narrow it.                                             |
+| `{ as: "public" }`     | Runs as an anonymous visitor, judged by the built-in **Public** role first: a call is **refused unless the Public role holds the permission** (`read-posts`, `create-posts`), and where the collection has an `access` rule for the operation, that rule must also answer `true`. |
+| `{ as: "system" }`     | Elevates — **bypasses the access check** for trusted, non-user work (jobs, derived data, lookups). Visible and greppable by design.                                                                                                                                               |
+| `{}` / omitted         | Checked: runs as the `user` named, or as an anonymous visitor (as `public`) when none is. Ask for **system** in so many words.                                                                                                                                                    |
 
 Validation, hooks, and events **always run**, even under `{ as: "system" }` — only the
 access check is skipped. So a `system` write still fires `afterCreate` hooks and emits
@@ -157,6 +157,17 @@ its methods.
 `ctx.services` also has `singles` (the declared Singles), `jobs` (queue
 background work) and `plugins` (services other plugins contribute). The
 service types are `@experimental` and exported from `@nextlyhq/plugin-sdk`.
+
+Calls to `users`, the media reads and the history reads (`versions.list`, `get`,
+`getAutosave` and `pendingEditRows`) take the same options as `collections`, last,
+and are checked the same way. With none, a call is a signed-out visitor's: a user
+call or a history read is refused, and a media read sees what visitors may.
+`{ as: "system" }` is your plugin acting as itself; `{ user }` is judged as REST
+judges that person, and a person's own account needs only to be named, as on
+`/api/me`. `authenticate` checks the password only and returns the account
+record, whoever the call names: it does not count failed attempts, lock an
+account, refuse an inactive, locked or unverified one, or limit the rate, so a
+sign-in plugin owns those. `email` takes no options.
 
 ## Querying
 
@@ -496,7 +507,8 @@ ctx.hooks.onInTransaction("*", async write => {
   const { data } = await ctx.services.collections.listEntriesInTransaction(
     write.transaction,
     "posts",
-    { where: { id: { in: ["p1", "p2"] } }, select: { id: true, slug: true } }
+    { where: { id: { in: ["p1", "p2"] } }, select: { id: true, slug: true } },
+    { as: "system" }
   );
   // ...
 });
@@ -902,7 +914,8 @@ ctx.services.email.onQueuedEmailChange(async (change, { transaction }) => {
     await ctx.services.collections.createEntryInTransaction(
       transaction,
       "my-send-outcomes",
-      { queuedId: change.queuedId, state: change.state, ...recipient }
+      { queuedId: change.queuedId, state: change.state, ...recipient },
+      { as: "system" }
     );
   }
 });
@@ -934,7 +947,9 @@ A plugin that draws images can ask for a resized copy rather than sending the
 original. `ctx.services.media.copyOf(source, width)` (`@experimental`) takes a media
 item as `{ id }`, or an address as `{ url }`, and the width the image is shown at.
 It answers the copy's `url` and the allowed width it snapped to, or `null` when the
-image is to be used as it is. See [Resized copies](/docs/guides/media-storage#resized-copies)
+image is to be used as it is. `copyOf` and `copiesOf` are media reads: a call that names
+nobody, on a site whose Public role lacks `read-media`, is refused with `AUTH_REQUIRED`
+rather than answering `null`. With `{ as: "system" }` they answer as before. See [Resized copies](/docs/guides/media-storage#resized-copies)
 for the widths, formats and storages.
 
 `MEDIA_COPY_WIDTHS` and `nearestMediaCopyWidth` come from `@nextlyhq/plugin-sdk`, so a
@@ -951,7 +966,9 @@ export async function srcsetOf(
 ): Promise<string> {
   const wanted = MEDIA_COPY_WIDTHS.filter(width => width <= shown * 2);
   const copies = await Promise.all(
-    wanted.map(width => ctx.services.media.copyOf({ id: mediaId }, width))
+    wanted.map(width =>
+      ctx.services.media.copyOf({ id: mediaId }, width, { as: "system" })
+    )
   );
   return copies
     .flatMap(copy => (copy === null ? [] : [`${copy.url} ${copy.width}w`]))
@@ -968,7 +985,7 @@ It answers `true` whenever that cannot be known yet: before `nextly migrate` has
 ```ts
 for (const mediaId of fileIdsOfDeletedRecord) {
   if (await stillReferencedByMyRecords(mediaId)) continue;
-  if (await ctx.services.media.isInUse(mediaId)) continue;
-  await ctx.services.media.delete(mediaId);
+  if (await ctx.services.media.isInUse(mediaId, { as: "system" })) continue;
+  await ctx.services.media.delete(mediaId, { as: "system" });
 }
 ```

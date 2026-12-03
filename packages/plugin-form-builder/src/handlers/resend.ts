@@ -299,7 +299,8 @@ export async function resendRoute(
       requestedBy: ctx.user?.id ?? null,
       ticked: parsed.data.tick,
       ...plan,
-    }
+    },
+    { as: "system" }
   );
   return respondMutation(
     "Sent again to the recipients who had not received it.",
@@ -358,7 +359,8 @@ async function retireFailed(
       write.transaction,
       sendsSlugOf(ctx),
       send.id,
-      { retiredBy: String(write.id), _overwrite: true }
+      { retiredBy: String(write.id), _overwrite: true },
+      { as: "system" }
     );
   }
   await ctx.services.email.forgetSends(

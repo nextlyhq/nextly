@@ -817,8 +817,9 @@ export class MediaService {
    * known yet (no usage record, or one not built for older content), so a
    * caller deleting unused items never deletes on a guess.
    */
-  // Reached through the plugin facade's read list (`PLUGIN_MEDIA_READS`),
-  // picked by name, which the dead-code gate cannot trace.
+  // Reached through the plugin facade's checked reads
+  // (`MEDIA_READ_OPTIONS_AT`), picked by name, which the dead-code gate
+  // cannot trace.
   // fallow-ignore-next-line unused-class-member
   async isInUse(mediaId: string): Promise<boolean> {
     return this.legacyMediaService.isInUse(mediaId);
