@@ -15,6 +15,7 @@
  * @module auth/role-presets
  */
 
+import { APP_OWNER } from "../plugins/permissions/collect-permissions";
 import { isSystemResource } from "../schemas/_zod/rbac";
 
 /**
@@ -188,9 +189,19 @@ export function resolvePreset<P extends PresetPermission>(
   return permissions.filter(permission => {
     const opened = reach.presetsFor(permission);
     if (opened !== undefined && !opened.has(preset.slug)) return false;
+    // A plugin's permission whose `presets` name this preset is meant for it,
+    // so the preset's blanket "not a plugin's permission" gives way: an Editor
+    // or an Author takes a plugin's "Use AI" that names them. The preset's own
+    // meaning still decides the rest: an author never takes `manage`, a viewer
+    // only a read. A permission the app's config declares keeps the rule it
+    // had: its `presets` only narrow.
+    const named =
+      permission.owner !== null &&
+      permission.owner !== APP_OWNER &&
+      opened !== undefined;
     return preset.grants(permission, {
       isSystem: isSystemResource(permission.resource),
-      isPlugin: permission.owner !== null,
+      isPlugin: permission.owner !== null && !named,
       isWorkflow: isWorkflow(permission),
     });
   });

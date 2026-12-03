@@ -40,14 +40,23 @@ removed with the rest of your plugin's footprint — see
 
 The preset roles (Admin, Editor, Author, Viewer) apply their own rules to a declared
 permission: Admin takes every plugin permission, and Viewer a plugin's `read`. A permission
-that opens private data names the presets that may hold it instead, `presets: []` for none,
-so only a role an administrator grants it to holds it (`@experimental`):
+can name the presets it is for instead (`@experimental`). Each one named takes it as its own
+meaning allows, so an Editor or an Author takes a plugin permission named for them, though
+an Author never takes a `manage` and a Viewer only a `read`. The grants are applied again at
+every seeding, so a site that adds your plugin later, or upgrades, gets the same ones. A
+permission that opens private data names none, `presets: []`, so only a role an
+administrator grants it to holds it:
 
 ```ts
 definePlugin({
   // ...
   contributes: {
     permissions: [
+      {
+        action: "use",
+        resource: "reports",
+        presets: ["admin", "editor", "author"],
+      },
       { action: "access", resource: "private-records", presets: [] },
     ],
   },

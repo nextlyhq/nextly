@@ -64,6 +64,7 @@ import { createAdapterFromEnv, validateDatabaseEnv } from "../database/factory";
 import { resolveRelations } from "../database/resolve-relations";
 import type { SchemaRegistry } from "../database/schema-registry";
 import { requireNextly } from "../direct-api/nextly";
+import { refuseAIPluginsUnderLock } from "../domains/ai/ai-switch";
 import { resealPrincipalDigestKeyAtBoot } from "../domains/audit/erase-principal";
 import type { ResolvedAuditRetentionConfig } from "../domains/audit/retention-config";
 import type { ApiKeyService } from "../domains/auth/services/api-key-service";
@@ -3812,6 +3813,14 @@ export async function resolveBootPlugins(config: NextlyServiceConfig): Promise<{
   // BOTH setup here and init later in the boot. Runs over all plugins
   // (including disabled ones) so the schema stays deterministic.
   //
+  // AI locked off (`NEXTLY_AI=off`, or the config's `ai: "off"`) stops a start
+  // that configures an AI-providing plugin, here and before anything else, so
+  // the plugin's `setup` and `init` never run and it registers nothing.
+  refuseAIPluginsUnderLock(config.plugins ?? [], {
+    environment: process.env,
+    configuration: config.ai === "off",
+  });
+
   // The consent is read once, here, from the config as the app passed it,
   // and held as a frozen copy: the re-resolution below runs against the SAME
   // grants, and a `setup` transformer, which is plugin code, neither receives

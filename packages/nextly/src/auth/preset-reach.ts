@@ -135,9 +135,11 @@ export interface PresetReachInputs {
  * - A collection's own permissions reach the presets the configuration opens
  *   it to; where it says nothing, those the grandfather record keeps for it;
  *   where neither does, none.
- * - A permission an app or a plugin declares with `presets` reaches those;
- *   one declared without them reaches every preset, as each one's rule
- *   decides (only Admin takes a plugin's permission, and Viewer its read).
+ * - A permission an app or a plugin declares with `presets` reaches those. A
+ *   plugin's is also for them: each takes it as its own meaning allows, an
+ *   Editor or an Author included (`resolvePreset`). One declared without them
+ *   reaches every preset, as each one's rule decides (only Admin takes a
+ *   plugin's permission, and Viewer its read).
  * - Everything else, the framework's own resources and Singles among them,
  *   reaches every preset, as before.
  */
