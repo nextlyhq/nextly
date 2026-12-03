@@ -36,7 +36,8 @@ src/db/migrations/
 # Seed media lives at seed/media/ and IS committed.
 public/uploads/
 
-# Nextly runtime logs (migrations, doctor, etc.) — re-generated each boot.
+# Nextly runtime logs (migrations, doctor, etc.) — re-generated each boot —
+# and private files kept on the local disk (.nextly/private).
 .nextly/
 
 # misc

@@ -585,6 +585,12 @@ export {
   type PluginCategory,
   type PluginAuditApi,
   type PluginAuditDeclaration,
+  // `ctx.files`, for a plugin with collections of private files, and what
+  // its calls take and answer.
+  type PluginFilesApi,
+  type StoreFileInput,
+  type StoredFileInfo,
+  type StoredFileContent,
   // The helpers a plugin receives on `ctx.security`: passwords, opaque
   // secrets, one-purpose secrets and verifying the webhooks it receives.
   type PluginSecurityApi,
@@ -1455,6 +1461,10 @@ export {
 
 // Field types, guards, and helpers
 export * from "./collections/fields";
+
+// A collection's `files` option, which an app's or a plugin's collection may
+// declare (@experimental).
+export type { CollectionFilesConfig } from "./collections/config/collection-files";
 
 // Collection configuration (defineCollection, CollectionConfig, etc.)
 export {
