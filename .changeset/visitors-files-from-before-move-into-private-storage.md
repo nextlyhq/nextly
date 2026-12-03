@@ -34,4 +34,6 @@
 
 The Submissions page shows what will move and what stays, before anything moves, says what to do about the files that stay, and offers **Move now** to people who may change forms. The server's log says how many files are left to move when the move first runs. `form-files` gains a `movedFrom` column (nullable, unique): run `nextly migrate:create` and `nextly migrate` (or `nextly db:sync` in development).
 
-For plugin authors: `ctx.services.media.readBytes(mediaId, { maxBytes })` (experimental) reads a media item's stored file, refusing one over the cap before reading it. A sweep run now (`ctx.services.jobs.runSweepNow`) now runs on nobody's request, as a scheduled pass does, so hooks inside it no longer see the request that started it.
+For plugin authors: `ctx.services.media.readBytes(mediaId, { maxBytes })` (experimental) reads a media item's stored file, refusing one over the cap before reading it.
+
+**A sweep run now runs on nobody's request.** `ctx.services.jobs.runSweepNow` already left the route's caller behind; it now leaves the HTTP request behind too, as its documentation says and as a scheduled pass runs. Hooks inside a sweep started from a route no longer see that route's request (`req.http` is empty), so writes the sweep makes are judged as background work rather than as the request's.
