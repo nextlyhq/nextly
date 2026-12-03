@@ -44,7 +44,6 @@ import {
 import { CONTENT_MEASURE_LENGTH } from "@admin/components/layout/content-measure";
 import { useEditorRevealHold } from "@admin/components/shared/loading-frame/delayed-reveal";
 import { toast } from "@admin/components/ui";
-import { FieldTypeCompanions } from "@admin/lib/plugins/field-type-companions";
 import type { DocumentLatest } from "@admin/hooks/queries/useStoredReferences";
 import { useAutosaveRecovery } from "@admin/hooks/useAutosaveRecovery";
 import { useAutoSlug } from "@admin/hooks/useAutoSlug";
@@ -67,6 +66,7 @@ import {
   type ShownCopyHandle,
 } from "@admin/lib/document-version";
 import { readsHeldDraft } from "@admin/lib/held-draft";
+import { FieldTypeCompanions } from "@admin/lib/plugins/field-type-companions";
 import { cn } from "@admin/lib/utils";
 import { entryApi } from "@admin/services/entryApi";
 import type { PreviewLinkDocument } from "@admin/services/previewLinkApi";
