@@ -1,6 +1,7 @@
 /**
- * PostgreSQL's limits as Nextly writes to it: dates only in the years 0001 to 9999 (Drizzle binds
- * `toISOString()`, and an expanded year does not parse), milliseconds kept, 32-bit integers that
+ * PostgreSQL's limits as Nextly writes and reads it: dates only in the years 0100 to 9999 (an
+ * expanded year does not parse, and a year under 100 reads back as 1950 to 2049), milliseconds
+ * kept, 32-bit integers that
  * refuse a fraction, `numeric(p,s)` that rounds, a bounded `varchar` only for short text, and no
  * NUL character in any text or `jsonb`.
  */
@@ -21,7 +22,17 @@ describe("PostgreSQL value limits", () => {
     const column = pg({ kind: "timestamp", dialectType: "timestamp" });
 
     it.each([
-      ["the first instant of year 1", "0001-01-01T00:00:00.000Z", null],
+      ["the first instant of year 100", "0100-01-01T00:00:00.000Z", null],
+      [
+        "the last ms of year 99, which reads back as 1999",
+        "0099-12-31T23:59:59.999Z",
+        error("date-out-of-range"),
+      ],
+      [
+        "year 1, which reads back as 2001",
+        "0001-01-01T00:00:00.000Z",
+        error("date-out-of-range"),
+      ],
       [
         "the last ms of year 0",
         "0000-12-31T23:59:59.999Z",
@@ -52,7 +63,7 @@ describe("PostgreSQL value limits", () => {
 
     it("names the bound in its message", () => {
       expect(checkValue(column, "0000-12-31T23:59:59.999Z")?.message).toBe(
-        "0000-12-31T23:59:59.999Z is before 0001-01-01T00:00:00.000Z, the earliest date a PostgreSQL timestamp column holds."
+        "0000-12-31T23:59:59.999Z is before 0100-01-01T00:00:00.000Z, the earliest date a PostgreSQL timestamp column holds."
       );
     });
   });
@@ -160,6 +171,43 @@ describe("PostgreSQL value limits", () => {
       ] as const) {
         expect(verdictShape(pg({ kind }), "x".repeat(100_000))).toBeNull();
       }
+    });
+
+    it("takes the width the live type declares over the kind's default", () => {
+      // The Schema Builder creates an email field as varchar(255) where the descriptor says text;
+      // PostgreSQL reports it as `varchar`, with its width beside it.
+      const builderEmail = pg({
+        kind: "text",
+        dialectType: "varchar",
+        length: 255,
+      });
+      expect(verdictShape(builderEmail, "a".repeat(255))).toBeNull();
+      expect(checkValue(builderEmail, "a".repeat(256))).toMatchObject({
+        rule: "text-too-long",
+        message:
+          "A PostgreSQL varchar(255) column holds 255 characters, and this text has 256.",
+      });
+      const spelledOut = pg({
+        kind: "text",
+        dialectType: "character varying(20)",
+      });
+      expect(verdictShape(spelledOut, "a".repeat(21))).toEqual(
+        error("text-too-long")
+      );
+      // A short text field whose column is live `text` is not bounded by the kind's default.
+      const liveText = pg({
+        kind: "shortText",
+        dialectType: "text",
+        length: 10,
+      });
+      expect(verdictShape(liveText, "a".repeat(1000))).toBeNull();
+      // A varchar with no width reported is unbounded.
+      expect(
+        verdictShape(
+          pg({ kind: "text", dialectType: "varchar" }),
+          "a".repeat(1000)
+        )
+      ).toBeNull();
     });
 
     it("refuses a NUL character in any text column", () => {
