@@ -144,14 +144,16 @@ export function collectAITasks(
 
 /** What the AI contract knows of a task, derived from its declaration. */
 function refOf(task: RegisteredAITask): AITaskRef {
-  return {
+  // Frozen: the ref is handed on (to a provider, to a status reader), and a
+  // change made there must not reach the list later runs are judged by.
+  return Object.freeze({
     owner: task.owner,
     name: task.name,
     role: task.role,
     // A suggestion or a draft is about the target, so running the task needs
     // the right to edit it; a result for the caller only changes nothing.
     writesToTarget: task.resultGoesTo !== "caller",
-  };
+  });
 }
 
 /**
@@ -159,12 +161,18 @@ function refOf(task: RegisteredAITask): AITaskRef {
  * pipeline looks tasks up in, and the list the AI contract reports, derived
  * from it.
  *
- * @throws NextlyError as {@link collectAITasks} does; nothing is recorded then.
+ * `checked` is what {@link collectAITasks} returned before any database work,
+ * and only the tasks of the plugins in `started` are recorded. The plugins'
+ * declarations are not read again: a plugin's `init` runs in between, and a
+ * task it broke or added there would otherwise stop a start whose database
+ * work was done, or be recorded without having been checked.
  */
 export function recordStartedAITasks(
-  started: readonly PluginDefinition[]
+  checked: readonly RegisteredAITask[],
+  started: readonly string[]
 ): void {
-  const tasks = collectAITasks(started);
+  const ran = new Set(started);
+  const tasks = checked.filter(task => ran.has(task.owner));
   globalForAITaskRegistry.__nextly_aiTaskRegistry = new Map(
     tasks.map(task => [qualified(task.owner, task.name), task])
   );

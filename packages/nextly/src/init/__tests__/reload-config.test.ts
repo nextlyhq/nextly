@@ -67,6 +67,7 @@ import {
   setAdminComponentPlugins,
 } from "../../domains/widgets/declaration/component-map-store";
 import {
+  collectAITasks,
   forgetAITaskRegistry,
   recordStartedAITasks,
 } from "../../plugins/ai-tasks/registry";
@@ -4137,28 +4138,31 @@ describe("reloadNextlyConfig", () => {
       // Its AI tasks follow its hooks: kept, not listed or run, while the
       // reloaded config has it off or deleted, and back once it is on again.
       setInitializedPlugins(["task-plugin"]);
-      recordStartedAITasks([
-        {
-          name: "task-plugin",
-          version: "1.0.0",
-          nextly: "*",
-          contributes: {
-            aiTasks: [
-              {
-                name: "alt-text",
-                version: 1,
-                title: "Alt text",
-                description: "Describes an image.",
-                input: z.object({}),
-                output: z.object({ alt: z.string() }),
-                role: "vision",
-                instructions: "Describe it.",
-                resultGoesTo: "caller",
-              },
-            ],
+      recordStartedAITasks(
+        collectAITasks([
+          {
+            name: "task-plugin",
+            version: "1.0.0",
+            nextly: "*",
+            contributes: {
+              aiTasks: [
+                {
+                  name: "alt-text",
+                  version: 1,
+                  title: "Alt text",
+                  description: "Describes an image.",
+                  input: z.object({}),
+                  output: z.object({ alt: z.string() }),
+                  role: "vision",
+                  instructions: "Describe it.",
+                  resultGoesTo: "caller",
+                },
+              ],
+            },
           },
-        },
-      ]);
+        ]),
+        ["task-plugin"]
+      );
       const listed = () =>
         recordedAITasks().map(task => `${task.owner}/${task.name}`);
       const { reloadNextlyConfig } = await import("../reload-config");

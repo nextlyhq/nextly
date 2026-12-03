@@ -60,6 +60,17 @@ function refusalOf(fn: () => unknown): Record<string, unknown> | undefined {
   return undefined;
 }
 
+/**
+ * A start's two steps for `plugins`, all of them started: the check before
+ * any database work, then recording what it checked.
+ */
+function start(plugins: PluginDefinition[]): void {
+  recordStartedAITasks(
+    collectAITasks(plugins),
+    plugins.map(p => p.name)
+  );
+}
+
 afterEach(() => forgetAITaskRegistry());
 
 describe("the AI tasks a start records", () => {
@@ -75,7 +86,7 @@ describe("the AI tasks a start records", () => {
   });
 
   it("records them for the AI contract, with where each result goes", () => {
-    recordStartedAITasks([
+    start([
       plugin("@test/seo", [task()]),
       plugin("@test/media", [
         task({ name: "caption", resultGoesTo: "caller" }),
@@ -95,6 +106,9 @@ describe("the AI tasks a start records", () => {
         writesToTarget: false,
       },
     ]);
+    // Frozen, so code handed one (a provider, a status reader) can't change
+    // what later runs see.
+    expect(recordedAITasks().every(ref => Object.isFrozen(ref))).toBe(true);
     // Looked up by owner and name, so the other owner's task is never the one found.
     expect(registeredAITask("@test/media", "caption")?.resultGoesTo).toBe(
       "caller"
@@ -103,8 +117,8 @@ describe("the AI tasks a start records", () => {
   });
 
   it("leaves out a turned-off plugin's tasks, and forgets the last start's", () => {
-    recordStartedAITasks([plugin("@test/seo", [task()])]);
-    recordStartedAITasks([
+    start([plugin("@test/seo", [task()])]);
+    start([
       plugin("@test/seo", [task()], { enabled: false }),
       plugin("@test/media", [task({ name: "caption" })]),
     ]);
@@ -114,9 +128,25 @@ describe("the AI tasks a start records", () => {
     expect(registeredAITask("@test/seo", "alt-text")).toBeUndefined();
   });
 
+  it("records what the start checked, of the plugins that started, whatever their declarations say afterwards", () => {
+    const seo = plugin("@test/seo", [task()]);
+    const late = plugin("@test/late", [task({ name: "caption" })]);
+    const checked = collectAITasks([seo, late]);
+    // After the check, as a plugin's init might: one task broken, one added.
+    const declared = seo.contributes?.aiTasks ?? [];
+    (declared[0] as { output?: unknown }).output = undefined;
+    declared.push(task({ name: "added" }));
+    // `@test/late` did not start.
+    recordStartedAITasks(checked, ["@test/seo"]);
+    expect(recordedAITasks().map(t => `${t.owner}/${t.name}`)).toEqual([
+      "@test/seo/alt-text",
+    ]);
+    expect(registeredAITask("@test/seo", "alt-text")?.output).toBeDefined();
+  });
+
   it("records none for a start whose plugins declare none", () => {
-    recordStartedAITasks([plugin("@test/seo", [task()])]);
-    recordStartedAITasks([plugin("@test/plain", [])]);
+    start([plugin("@test/seo", [task()])]);
+    start([plugin("@test/plain", [])]);
     expect(recordedAITasks()).toEqual([]);
   });
 });
@@ -363,7 +393,7 @@ describe("the context a task's result function gets", () => {
 
 describe("a configuration reload that turns a plugin off", () => {
   it("stops listing and running its tasks, and brings them back when it is on again", () => {
-    recordStartedAITasks([
+    start([
       plugin("@test/seo", [task()]),
       plugin("@test/media", [task({ name: "caption" })]),
     ]);
@@ -382,7 +412,7 @@ describe("a configuration reload that turns a plugin off", () => {
   });
 
   it("adds nothing for a plugin the start did not record", () => {
-    recordStartedAITasks([plugin("@test/media", [task({ name: "caption" })])]);
+    start([plugin("@test/media", [task({ name: "caption" })])]);
     keepAITasksOf(new Set(["@test/media", "@test/late"]));
     expect(recordedAITasks().map(t => `${t.owner}/${t.name}`)).toEqual([
       "@test/media/caption",
@@ -390,9 +420,9 @@ describe("a configuration reload that turns a plugin off", () => {
   });
 
   it("is undone by the next start, which records its own tasks unsuspended", () => {
-    recordStartedAITasks([plugin("@test/seo", [task()])]);
+    start([plugin("@test/seo", [task()])]);
     keepAITasksOf(new Set());
-    recordStartedAITasks([plugin("@test/seo", [task()])]);
+    start([plugin("@test/seo", [task()])]);
     expect(recordedAITasks().map(t => t.owner)).toEqual(["@test/seo"]);
   });
 });

@@ -345,7 +345,8 @@ interface AdmittedTask {
 /**
  * What the provider is handed for one admitted task run. The input is the
  * admitted one, not the caller's: what the task's shape strips, defaults or
- * transforms is what the provider sees.
+ * transforms is what the provider sees. The task is a copy, so a provider
+ * that changes it changes nothing the next run or the status reads.
  */
 function providerRequest(
   caller: AICaller,
@@ -353,7 +354,7 @@ function providerRequest(
   admitted: AdmittedTask
 ): AIProviderRunRequest {
   return {
-    task: admitted.task,
+    task: { ...admitted.task },
     input: admitted.input,
     target: args.target ?? null,
     personId: caller?.userId ?? null,
@@ -572,6 +573,10 @@ export function createAIService(deps: AIServiceDeps): AIService {
    * ends: refused when `admit` throws because core's checks said no, failed
    * when the provider failed (during the admission or in `work`), succeeded
    * otherwise. The error is rethrown as it came.
+   *
+   * `work` tells `spent` what the provider reported using as soon as it is
+   * read, so a run that fails after the provider answered (its answer
+   * refused by the task's output shape) still reports what was paid for.
    */
   async function withUsageEvent<A, T extends { usage: AIRunUsage }>(
     kind: AIUsageEvent["kind"],
@@ -579,7 +584,7 @@ export function createAIService(deps: AIServiceDeps): AIService {
     task: AITaskName | null,
     agent: AIAgent | null | undefined,
     admit: (admission: Admission) => Promise<A>,
-    work: (admitted: A) => Promise<T>
+    work: (admitted: A, spent: (usage: AIRunUsage) => void) => Promise<T>
   ): Promise<T> {
     const admission: Admission = { providerFailed: false };
     let admitted: A;
@@ -597,10 +602,13 @@ export function createAIService(deps: AIServiceDeps): AIService {
       throw error;
     }
     let outcome: T;
+    let used: AIRunUsage = NO_USAGE;
     try {
-      outcome = await work(admitted);
+      outcome = await work(admitted, usage => {
+        used = usage;
+      });
     } catch (error) {
-      await emitEnd(kind, caller, task, agent, NO_USAGE, "failed");
+      await emitEnd(kind, caller, task, agent, used, "failed");
       throw error;
     }
     await emitEnd(kind, caller, task, agent, outcome.usage, "succeeded");
@@ -814,11 +822,13 @@ export function createAIService(deps: AIServiceDeps): AIService {
         args.task,
         args.agent,
         admission => admitTask(caller, args, admission),
-        async admitted => {
+        async (admitted, spent) => {
           const outcome = readAnswer(
             runOutcomeSchema,
             await admitted.provider.run(providerRequest(caller, args, admitted))
           );
+          // Read, so its usage is known: told even if the answer is refused.
+          spent(outcome.usage);
           // The provider's output, checked against the task's own output
           // shape: an answer that doesn't match is one core can't read, and
           // the run ends as failed rather than handing it back.

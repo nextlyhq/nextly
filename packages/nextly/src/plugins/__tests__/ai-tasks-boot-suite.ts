@@ -7,6 +7,8 @@
  * - two plugins may each declare `alt-text`: the site starts, the status
  *   lists two tasks, and a run of one is told to the usage listeners under
  *   its own owner, the other task left unrun;
+ * - what the start checked before any database work is what it records,
+ *   whatever a plugin's `init` changes in its declarations afterwards;
  * - one owner's two tasks of one name, a task with no input or output shape
  *   and one with no model role each stop the start, naming the task and its
  *   owner;
@@ -275,6 +277,29 @@ export function describeAITasksBoot(dialect: TestDialect): void {
         });
       }, 240_000);
 
+      it("records what the start checked before database work, whatever a plugin's init changes afterwards", async () => {
+        // A plugin whose `init`, run after migrations and the schema sync,
+        // adds a task and a broken one to the declarations the start holds
+        // for it (`this`: `init` is called on the started plugin).
+        const changing = taskPlugin("@test/seo", [task()], {
+          init(this: PluginDefinition) {
+            this.contributes?.aiTasks?.push(
+              task({ name: "added" }),
+              task({ name: "broken", output: undefined as never })
+            );
+          },
+        });
+        const site = await boot(dialect, [changing]);
+        try {
+          const status = await site.nextly.ai.status(trusted);
+          expect(status.tasks.map(t => `${t.owner}/${t.name}`)).toEqual([
+            "@test/seo/alt-text",
+          ]);
+        } finally {
+          await site.destroy();
+        }
+      }, 240_000);
+
       it("keeps a plugin's task listed with no AI package, and has it available once one is added", async () => {
         const seo = taskPlugin("@test/seo", [task()]);
         const without = await boot(dialect, [seo]);
@@ -369,6 +394,12 @@ export function describeAITasksBoot(dialect: TestDialect): void {
             stop();
           }
           expect(heard.map(e => e.result)).toEqual(["refused", "failed"]);
+          // The refused input cost nothing; the refused answer was paid for,
+          // and its usage is told though the run failed.
+          expect(heard.map(e => [e.model, e.tokensIn, e.tokensOut])).toEqual([
+            [null, 0, 0],
+            ["stub", 1, 1],
+          ]);
           expect(ai.asked).toHaveLength(1);
         } finally {
           await site.destroy();

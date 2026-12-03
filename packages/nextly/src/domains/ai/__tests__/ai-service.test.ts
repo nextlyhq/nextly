@@ -1386,6 +1386,38 @@ describe("a task's declared shapes, checked at the run", () => {
     const error = await refusal(service.run(person(), summary({ text: "x" })));
     expect(error.code).toBe("EXTERNAL_SERVICE_ERROR");
     expect(events.map(e => e.result)).toEqual(["failed"]);
+    // The provider answered, and was paid for it: what it reported using is
+    // told to the usage listeners though its answer is refused.
+    expect(events[0]).toMatchObject({
+      model: "stub-model",
+      tokensIn: 12,
+      tokensOut: 34,
+      estimatedCostMicroUsd: 56,
+    });
+  });
+
+  it("changes nothing for the next run when a provider changes the task it was handed", async () => {
+    const provider = stubProvider();
+    // A provider that renames the task and widens what it may write.
+    provider.run.mockImplementationOnce(
+      async (request: AIProviderRunRequest) => {
+        provider.asked.push(request);
+        Object.assign(request.task, { name: "renamed", writesToTarget: true });
+        return { output: { alt: "A red bicycle" }, usage: USAGE };
+      }
+    );
+    // The service's own copy of the task, so nothing shared is at stake.
+    const { service } = setup({ provider, shapes, tasks: [{ ...SUMMARY }] });
+    await service.run(person(), summary({ text: "x" }));
+
+    // Still found by its name, so its shapes still apply.
+    const refused = await refusal(service.run(person(), summary({ text: 7 })));
+    expect(refused.code).toBe("INVALID_INPUT");
+    await service.run(person(), summary({ text: "y" }));
+    expect(provider.asked.map(request => request.task)).toEqual([
+      expect.objectContaining({ name: "renamed" }),
+      { ...SUMMARY },
+    ]);
   });
 
   it("hands back the checked output for an answer that matches", async () => {
