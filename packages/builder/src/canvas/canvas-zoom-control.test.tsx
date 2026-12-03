@@ -15,7 +15,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import * as React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { labelNotInName } from "../label-in-name.fixture";
+import { labelNotInName } from "../shared/label-in-name.fixture";
 import { CanvasZoomControl } from "./canvas-zoom-control";
 import { FIT_ZOOM } from "./canvas-zoom";
 

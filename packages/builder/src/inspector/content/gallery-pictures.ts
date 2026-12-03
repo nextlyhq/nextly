@@ -23,7 +23,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 import { whenClickedOf } from "@nextlyhq/blocks-react";
 
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import type { BuilderOp } from "../../op-vocabulary";
 import { authoredName } from "../../panels/layers/layers";
 

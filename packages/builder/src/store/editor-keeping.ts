@@ -20,7 +20,7 @@
 import type { BlockDocument } from "@nextlyhq/blocks-engine";
 import { useEffect, useRef, useState, type RefObject } from "react";
 
-import { pruneSelection, type BlockSelection } from "./canvas/selection";
+import { pruneSelection, type BlockSelection } from "../canvas/selection";
 import { seedOf, useHistoryStacks, type KeptHistory } from "./editor-history";
 
 /**

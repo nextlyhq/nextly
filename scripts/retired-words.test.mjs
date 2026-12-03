@@ -333,7 +333,7 @@ describe("the retired words", () => {
     ).map(file => repoPath(ROOT, file));
     expect(files).toEqual(
       expect.arrayContaining([
-        "packages/builder/src/editor-words.ts",
+        "packages/builder/src/glossary/editor-words.ts",
         "packages/builder/src/shell/shell-top-bar.tsx",
         "packages/plugin-page-builder/src/admin/editor/settings-dialog.tsx",
         "packages/admin/src/components/features/api-keys/CreateApiKeyForm.tsx",
@@ -645,7 +645,7 @@ describe("the retired words", () => {
       'const CODES = ["binding-prop-missing"];',
       'const pick = (s) => (s === "tokens" ? 1 : 2);',
     ].join("\n");
-    expect(shownTexts(source, "packages/builder/src/editor-words.ts")).toEqual([
+    expect(shownTexts(source, "packages/builder/src/glossary/editor-words.ts")).toEqual([
       "colour",
       "size",
     ]);

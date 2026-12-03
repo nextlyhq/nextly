@@ -29,7 +29,7 @@ import {
   EDITOR_WORDS,
   DESIGN_ORDER_WORDS,
   STYLE_GUIDE_WORDS,
-} from "../editor-words";
+} from "../glossary/editor-words";
 import { styleWearers } from "../inspector/style-inspector/style-target";
 import { blockLabel } from "../panels/add/inserter";
 import { SHARED_LOOK_TYPE } from "../panels/design/block-look-rows";

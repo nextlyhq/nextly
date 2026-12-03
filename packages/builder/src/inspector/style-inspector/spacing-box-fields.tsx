@@ -13,7 +13,7 @@ import { TooltipProvider } from "@nextlyhq/ui";
 import { Info } from "lucide-react";
 import * as React from "react";
 
-import { ChromeTooltip } from "../../chrome-tooltip";
+import { ChromeTooltip } from "../../shared/chrome-tooltip";
 import type { StyleControl } from "../../styles/style-controls";
 import {
   physicalSideName,

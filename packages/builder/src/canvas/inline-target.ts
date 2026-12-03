@@ -30,7 +30,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 import { menuLabelProp, menuLinksOf } from "@nextlyhq/blocks-react";
 
-import { lockBlockingEdit } from "../locking";
+import { lockBlockingEdit } from "../store/locking";
 
 import {
   holdsMenuLinks,

@@ -38,7 +38,7 @@ import * as React from "react";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { CANVAS_ROOT_CLASS } from "./canvas";
-import { useEditorState, type EditorState } from "../editor-state";
+import { useEditorState, type EditorState } from "../store/editor-state";
 import { MESSAGE_WORDS } from "../glossary/words";
 import type { SpacingBand } from "./spacing-bands";
 import {

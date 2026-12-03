@@ -21,8 +21,8 @@ import {
 } from "@nextlyhq/blocks-engine";
 import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
 
-import { arrangeCssProperties } from "./inspector/style-inspector/css-properties";
-import { inspectStyle } from "./inspector/style-inspector/style-inspector";
+import { arrangeCssProperties } from "./style-inspector/css-properties";
+import { inspectStyle } from "./style-inspector/style-inspector";
 import {
   CORE_BLOCK_FAMILIES,
   groupsToday,

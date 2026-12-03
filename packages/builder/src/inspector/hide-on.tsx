@@ -19,7 +19,7 @@
 import { findNode, type BreakpointSet } from "@nextlyhq/blocks-engine";
 import * as React from "react";
 
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import {
   deviceStates,
   hiddenDeviceNames,

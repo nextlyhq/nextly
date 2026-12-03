@@ -38,7 +38,7 @@ import {
   vi,
 } from "vitest";
 
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { CHOICE_WORDS } from "../../glossary/words";
 import { InspectorPanel } from "../inspector-panel";
 import {
