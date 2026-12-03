@@ -63,7 +63,7 @@ export function runWithReleaseEventActor<T>(
  */
 export function releaseEventActorFor(
   subject: ContentEventSubject
-): Extract<ContentEventActor, { kind: "release" }> | null {
+): ContentEventActor | null {
   const pin = pinned.getStore();
   if (pin === undefined || subject.kind === "release") return null;
   const { target } = pin;
@@ -72,5 +72,9 @@ export function releaseEventActorFor(
   if (subject.kind === "collection" && subject.id !== target.entryId) {
     return null;
   }
-  return { kind: "release", id: pin.release.id, name: pin.release.name };
+  return {
+    kind: "release" as const,
+    id: pin.release.id,
+    name: pin.release.name,
+  };
 }
