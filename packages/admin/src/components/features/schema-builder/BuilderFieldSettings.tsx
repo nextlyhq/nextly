@@ -33,7 +33,7 @@ import {
   SheetTitle,
 } from "@nextlyhq/ui";
 import { fieldProducesColumn } from "nextly/config";
-import type { JSX } from "react";
+import type { JSX, MutableRefObject } from "react";
 import { useEffect, useRef, useState } from "react";
 
 import {
@@ -361,6 +361,24 @@ function DefinedAt({
   );
 }
 
+/**
+ * Rename…, opened at once when a row's Rename… asked for it: the first time it
+ * mounts it takes the ask and clears it, so it opens once per request however
+ * often General is shown again.
+ */
+function RenameAskedOnce({
+  ask,
+  ...props
+}: Omit<Parameters<typeof RenameFieldAction>[0], "initiallyOpen"> & {
+  ask: MutableRefObject<boolean>;
+}): JSX.Element {
+  const [asked] = useState(ask.current);
+  useEffect(() => {
+    ask.current = false;
+  }, [ask]);
+  return <RenameFieldAction {...props} initiallyOpen={asked} />;
+}
+
 /** How Rename… stands for the field the panel edits. */
 interface FieldRename {
   /** Opened from a row's Rename…: the rename is asked for at once, where it is offered. */
@@ -394,10 +412,10 @@ export function BuilderFieldSettings({
   // A row's Rename… opens the dialog once, as the panel opens for it. Rename…
   // sits in General, which unmounts while another tab is open, so coming back
   // to General must not ask again; a new request remounts the whole panel.
-  const [renameAsked, setRenameAsked] = useState(rename?.asked === true);
-  useEffect(() => {
-    if (renameAsked) setRenameAsked(false);
-  }, [renameAsked]);
+  // The ask is taken by Rename… itself as it first mounts (`RenameAskedOnce`),
+  // not by the panel: in a sheet the panel is drawn through a portal a render
+  // later, and an ask the panel took first would be gone by then.
+  const renameAsk = useRef(rename?.asked === true);
   // Whether the Builder's toolbar is drawn in the shell's bar, as the toolbar
   // itself asks: then the scroll area starts under that bar and the drawer
   // fills it; otherwise the toolbar is a 4rem row of its own above the list.
@@ -494,9 +512,9 @@ export function BuilderFieldSettings({
       }
       nameAction={
         state.renamable ? (
-          <RenameFieldAction
+          <RenameAskedOnce
+            ask={renameAsk}
             field={field}
-            initiallyOpen={renameAsked}
             checkName={checkName}
             onRename={name => onFieldChange({ ...field, name })}
           />

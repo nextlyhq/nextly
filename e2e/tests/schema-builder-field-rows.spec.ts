@@ -15,7 +15,7 @@ import {
   createRuntimeCollection,
   removeRuntimeCollection,
 } from "./support/runtime-collection";
-import { test } from "./support/test";
+import { includingHidden, test } from "./support/test";
 
 // Creating a collection changes the schema and the dashboard's cards, as for
 // the other specs that create one.
@@ -138,6 +138,9 @@ test.describe("the Builder's field rows", () => {
     // Away from every row, so nothing is hovered.
     await page.mouse.move(0, 0);
     await expect(page.getByTestId("focus-address")).toBeVisible();
-    await expect(page.getByTestId("focus-headline")).toHaveCount(0);
+    // Absent altogether, hidden or not: a field that is no container has none.
+    await expect(
+      includingHidden(page).getByTestId("focus-headline")
+    ).toHaveCount(0);
   });
 });
