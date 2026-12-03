@@ -569,6 +569,21 @@ describe("LocalStorageAdapter with a previous folder", () => {
     );
   });
 
+  it("keeps a folder's real path once read, and so refuses a file once the folder is swapped for a link elsewhere", async () => {
+    await keep(current, "a.txt", "inside");
+    const first = await adapter.openForServing("a.txt");
+    expect(first).not.toBeNull();
+    await first?.handle.close();
+
+    // The folder becomes a link to another one holding a file of the same name.
+    const elsewhere = path.join(root, "elsewhere");
+    await keep(elsewhere, "a.txt", "outside");
+    await fs.rm(current, { recursive: true });
+    await fs.symlink(elsewhere, current);
+
+    expect(await adapter.openForServing("a.txt")).toBeNull();
+  });
+
   it("never serves the location record", async () => {
     await keep(current, ".location", "moved");
     expect(await adapter.openForServing(".location")).toBeNull();

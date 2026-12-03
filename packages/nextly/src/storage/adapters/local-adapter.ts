@@ -324,6 +324,12 @@ export class LocalStorageAdapter extends BaseStorageAdapter {
   private readonly baseUrl: string;
   /** The folder files were kept in before `basePath`, if any. */
   private readonly previousBasePath: string | undefined;
+  /**
+   * Each folder's real path, links resolved, once one has been read: it is
+   * asked on every file served, and a stale entry can only refuse a file
+   * (its real path no longer sits under it), never admit one.
+   */
+  private readonly realFolders = new Map<string, string>();
 
   constructor(config: LocalAdapterConfig) {
     super();
@@ -663,7 +669,7 @@ export class LocalStorageAdapter extends BaseStorageAdapter {
     }
     try {
       const [realBase, realFile] = await Promise.all([
-        fs.realpath(folder),
+        this.realFolder(folder),
         fs.realpath(fullPath),
       ]);
       return isWithin(realBase, realFile) ? realFile : null;
@@ -671,6 +677,15 @@ export class LocalStorageAdapter extends BaseStorageAdapter {
       if (isAbsentFileError(error)) return null;
       throw error;
     }
+  }
+
+  /** `folder`'s real path, read once and kept (see `realFolders`). */
+  private async realFolder(folder: string): Promise<string> {
+    const kept = this.realFolders.get(folder);
+    if (kept !== undefined) return kept;
+    const real = await fs.realpath(folder);
+    this.realFolders.set(folder, real);
+    return real;
   }
 
   /**
