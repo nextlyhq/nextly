@@ -1808,8 +1808,13 @@ async function serveServiceRequest(
   // ==================== CLI SIGN-IN DIRECT DISPATCH ====================
   // The command line's sign-in (@experimental): its handlers own their auth,
   // a session for the approval pages and the command line's own secret for
-  // the rest, and parse their own JSON.
+  // the rest, and parse their own JSON. Booted here whatever the request
+  // carries: a sign-in's start, poll, exchange and renewal present neither a
+  // session nor a bearer token by design, so the credential-gated boot above
+  // never runs for them, and on a cold handler they would reach services
+  // nothing had started.
   if (service === "cliSignIn") {
+    await ensureServicesInitialized();
     return handleCliSignInRequest(req, method, routeParams);
   }
 
