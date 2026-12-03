@@ -44,8 +44,10 @@
  */
 
 import { NextlyError } from "../errors/nextly-error";
+import { env } from "../lib/env";
 
 import { LocalStorageAdapter } from "./adapters/local-adapter";
+import { LocalPrivateStore } from "./adapters/local-private-store";
 import { assertClientUploadClaim } from "./client-upload-claim";
 import { keepsCopies } from "./keeps-copies";
 import {
@@ -108,15 +110,24 @@ export interface MediaStorageConfig {
     uploadDir?: string;
     /** URL path prefix for serving files (default: /uploads) */
     publicPath?: string;
+    /**
+     * Directory a private collection's files are kept in when no storage
+     * plugin lists the collection (default: ./.nextly/private). Never below
+     * `uploadDir` or `public/`: nothing serves it but Nextly's checked routes.
+     *
+     * @experimental
+     */
+    privateDir?: string;
   };
 
   /**
    * Collections whose files are private: no public address ever serves them.
    * Routing for these fails closed. A private collection with no storage
-   * plugin, or whose plugin cannot keep files private, is refused rather than
-   * written to the local disk, and every call that would give a file a public
-   * address (`upload`, `getPublicUrl`, client uploads, signed downloads) is
-   * refused for it. Their files are stored through `getPrivateFiles`.
+   * plugin goes to the local private folder (`local.privateDir`), never the
+   * public uploads folder; one whose plugin cannot keep files private is
+   * refused; and every call that would give a file a public address
+   * (`upload`, `getPublicUrl`, client uploads, signed downloads) is refused
+   * for it. Their files are stored through `getPrivateFiles`.
    *
    * @experimental
    */
@@ -286,6 +297,12 @@ export class MediaStorage {
   private privateCollections: ReadonlySet<string>;
 
   /**
+   * The local disk's private store, for a private collection no storage
+   * plugin lists: a folder outside `public/`, reached through signed links.
+   */
+  private localPrivate: LocalPrivateStore;
+
+  /**
    * Create a new MediaStorage instance.
    *
    * @param config - Optional configuration for storage initialization
@@ -297,6 +314,12 @@ export class MediaStorage {
       baseUrl: config?.local?.publicPath ?? "/uploads",
     });
     this.privateCollections = new Set(config?.privateCollections);
+    // Links are signed with the install's secret, read on each use, as the
+    // session handlers read it, so a rotation applies at once.
+    this.localPrivate = new LocalPrivateStore({
+      root: config?.local?.privateDir ?? "./.nextly/private",
+      secret: () => env.NEXTLY_SECRET ?? "",
+    });
 
     // Register plugins if provided
     if (config?.plugins) {
@@ -375,9 +398,11 @@ export class MediaStorage {
    * @returns The storage adapter instance, or null if not configured
    */
   getAdapterOrNull(collection?: string): IStorageAdapter | null {
-    // A private collection never falls back to the local disk.
+    // A private collection never falls back to the public uploads folder:
+    // its plugin's storage, or the local private folder when none lists it.
     if (collection && this.isPrivateCollection(collection)) {
-      const adapter = this.collectionAdapters.get(collection);
+      const adapter =
+        this.collectionAdapters.get(collection) ?? this.localPrivate;
       return keepsFilesPrivate(adapter)
         ? privateAdapterView(collection, adapter)
         : null;
@@ -400,8 +425,8 @@ export class MediaStorage {
    */
   getAdapterForCollection(collection?: string): IStorageAdapter {
     // A private collection fails closed: its own storage, seen through a view
-    // that forms no public address, or a refusal. Never the local disk, which
-    // serves every file it holds publicly.
+    // that forms no public address, or a refusal. Never the public uploads
+    // folder, which serves every file it holds.
     if (collection && this.isPrivateCollection(collection)) {
       return privateAdapterView(collection, this.privateStorageFor(collection));
     }
@@ -424,21 +449,17 @@ export class MediaStorage {
 
   /**
    * The storage a private collection's files go to, or a refusal: when the
-   * collection is not private, when no storage plugin takes it, or when its
-   * storage cannot keep files private. The one answer routing and the
-   * private-file store share.
+   * collection is not private, or when the storage plugin that takes it
+   * cannot keep files private. A collection no storage plugin takes goes to
+   * the local private folder. The one answer routing and the private-file
+   * store share.
    */
   private privateStorageFor(collection: string): PrivateFileStorage {
     if (!this.isPrivateCollection(collection)) {
       return refusePrivate(collection, "it is not declared private.");
     }
-    const adapter = this.collectionAdapters.get(collection);
-    if (adapter === undefined) {
-      return refusePrivate(
-        collection,
-        "no storage plugin lists it, and the local disk serves every file publicly. Add it to a storage plugin that keeps files private."
-      );
-    }
+    const adapter =
+      this.collectionAdapters.get(collection) ?? this.localPrivate;
     if (!keepsFilesPrivate(adapter)) {
       return refusePrivate(
         collection,
@@ -462,6 +483,16 @@ export class MediaStorage {
       ...(prefix !== undefined ? { prefix } : {}),
       recordWrite: write => recordedWrite(adapter, write),
     });
+  }
+
+  /**
+   * The local disk's private store, which answers the signed links of the
+   * collections it holds (`/admin/api/files/local/<token>`).
+   *
+   * @experimental
+   */
+  getLocalPrivateStore(): LocalPrivateStore {
+    return this.localPrivate;
   }
 
   /**

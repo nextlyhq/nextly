@@ -3,13 +3,18 @@
  * forms no public address.
  *
  * What separates a correct implementation from the plausible broken one here
- * is WHERE a private collection's file can end up. The broken one is today's
- * routing: a collection no storage plugin lists falls back to the local disk,
- * which serves every file under `/uploads`. So each refusal below is paired
+ * is WHERE a private collection's file can end up. The broken one is the
+ * public routing: a collection no storage plugin lists falling back to the
+ * local uploads folder, which serves every file under `/uploads`. A private
+ * collection with no plugin goes to the local private folder instead. So each refusal below is paired
  * with a control showing the same setup still routes an ordinary collection,
  * and asserts the write never reached any storage, not only that something
  * threw.
  */
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { NextlyError } from "../../errors/nextly-error";
@@ -106,45 +111,81 @@ function isConfigurationError(error: unknown): boolean {
 }
 
 describe("routing for a private collection fails closed", () => {
-  it("refuses a private collection no storage plugin lists, rather than the local disk", async () => {
-    const storage = new MediaStorage({
-      privateCollections: ["contracts"],
-      local: { uploadDir: "/tmp/never-written", publicPath: "/uploads" },
-    });
-    const local = storage.getDefaultAdapter();
-    const localUpload = vi.spyOn(local, "upload");
+  it("keeps a private collection no storage plugin lists in the local private folder, never under public/", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "nextly-private-files-"));
+    try {
+      const privateDir = join(dir, ".nextly", "private");
+      const storage = new MediaStorage({
+        privateCollections: ["contracts"],
+        local: {
+          uploadDir: join(dir, "public", "uploads"),
+          publicPath: "/uploads",
+          privateDir,
+        },
+      });
+      const local = storage.getDefaultAdapter();
+      const localUpload = vi.spyOn(local, "upload");
 
-    // Control: an ordinary collection with the same setup goes to the local disk.
-    expect(storage.getAdapterForCollection("posts")).toBe(local);
+      // Control: an ordinary collection with the same setup goes to the
+      // public uploads folder.
+      expect(storage.getAdapterForCollection("posts")).toBe(local);
 
-    expect(
-      isConfigurationError(
-        await thrown(() => storage.getAdapterForCollection("contracts"))
-      )
-    ).toBe(true);
-    expect(storage.getAdapterOrNull("contracts")).toBeNull();
-    expect(
-      isConfigurationError(
-        await thrown(() => storage.getPrivateFiles("contracts"))
-      )
-    ).toBe(true);
-    expect(
-      isConfigurationError(
-        await thrown(() =>
-          storage.upload(Buffer.from("x"), {
-            filename: "a.pdf",
-            mimeType: "application/pdf",
-            collection: "contracts",
-          })
+      // The private collection is stored, through its own store, in the
+      // private folder: the key is the private-file key, below that folder.
+      const files = storage.getPrivateFiles("contracts");
+      const key = files.newKey();
+      expect(key).toMatch(new RegExp(`^files/contracts/${UUID}$`));
+      const bytes = Buffer.from("%PDF-1.4 private");
+      await files.put(key, bytes, { mimeType: "application/pdf" });
+      expect((await readFile(join(privateDir, key))).equals(bytes)).toBe(true);
+      expect((await files.read(key))?.equals(bytes)).toBe(true);
+      expect(await files.head(key)).toMatchObject({ size: bytes.length });
+      // Nothing was written below public/.
+      const underPublic = await readdir(join(dir, "public"), {
+        recursive: true,
+      }).catch(() => []);
+      expect(underPublic).toEqual([]);
+
+      // The store the signed-link route answers is the one the collection
+      // writes to: its download link opens these bytes.
+      const link = await files.downloadUrl(key, { filename: "a.pdf" });
+      expect(link).toMatch(/^\/admin\/api\/files\/local\/[^/]+$/);
+      const opened = await storage
+        .getLocalPrivateStore()
+        .openDownload(link.split("/").pop() ?? "");
+      expect(
+        Buffer.from(await new Response(opened?.stream).arrayBuffer()).equals(
+          bytes
         )
-      )
-    ).toBe(true);
-    expect(
-      isConfigurationError(
-        await thrown(() => storage.getPublicUrl("k", "contracts"))
-      )
-    ).toBe(true);
-    expect(localUpload).not.toHaveBeenCalled();
+      ).toBe(true);
+
+      // And still no public address, by any call.
+      const view = storage.getAdapterForCollection("contracts");
+      expect((await view.read?.(key))?.equals(bytes)).toBe(true);
+      expect(storage.getAdapterOrNull("contracts")).not.toBeNull();
+      expect(
+        isConfigurationError(await thrown(() => view.getPublicUrl(key)))
+      ).toBe(true);
+      expect(
+        isConfigurationError(
+          await thrown(() =>
+            storage.upload(Buffer.from("x"), {
+              filename: "a.pdf",
+              mimeType: "application/pdf",
+              collection: "contracts",
+            })
+          )
+        )
+      ).toBe(true);
+      expect(
+        isConfigurationError(
+          await thrown(() => storage.getPublicUrl("k", "contracts"))
+        )
+      ).toBe(true);
+      expect(localUpload).not.toHaveBeenCalled();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it("refuses storage that has the private calls but cannot keep files private as configured", async () => {
