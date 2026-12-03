@@ -105,4 +105,12 @@ describe("who reaches the restore write", () => {
     // The control: the type is the service, which does have its create door.
     expectTypeOf<PluginCollections>().toHaveProperty("createEntry");
   });
+
+  it("the Singles service a plugin is handed has none of its seams", () => {
+    type PluginSingles = PluginContext["services"]["singles"];
+    expectTypeOf<PluginSingles>().not.toHaveProperty("restoreSingleOnTx");
+    expectTypeOf<PluginSingles>().not.toHaveProperty("prepareSingleRestore");
+    // The control: the type is the service, which does list Singles.
+    expectTypeOf<PluginSingles>().toHaveProperty("list");
+  });
 });

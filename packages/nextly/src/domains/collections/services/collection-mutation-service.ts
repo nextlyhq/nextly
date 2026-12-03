@@ -232,12 +232,14 @@ import {
 import {
   restoredChangerColumns,
   restoreIssuesOf,
+  uniqueIssues,
 } from "../../data/restore-write/restored-columns";
 import {
   restoredDocuments,
   type RestoredDocument,
 } from "../../data/restore-write/restored-documents";
 import {
+  historyClashes,
   insertRestoredLanguageRow,
   storeRestoredHistory,
 } from "../../data/restore-write/restored-rows";
@@ -24125,7 +24127,14 @@ export class CollectionMutationService extends BaseService {
       id,
       slug: entry.values.slug,
     });
-    if (clashes.length > 0) return refused(clashes);
+    const historyTaken = await historyClashes(
+      tx,
+      { scopeKind: "collection", scopeSlug: slug, entryId: id },
+      entry.versions
+    );
+    if (clashes.length > 0 || historyTaken.length > 0) {
+      return refused([...clashes, ...historyTaken]);
+    }
     // One context for the write's before and after hooks, as a create shares.
     const sharedContext: Record<string, unknown> = {};
     const documents = await this.runRestoreBeforeHooks(tx, {
@@ -24135,15 +24144,18 @@ export class CollectionMutationService extends BaseService {
       person: run.person,
       sharedContext,
     });
-    const issues = await this.restoreIssues(tx, {
-      slug,
-      id,
-      fields,
-      tableName,
-      companion,
-      documents,
-      person: run.person,
-    });
+    const issues = uniqueIssues([
+      ...this.restoredSlugAndTitleIssues(slug, documents),
+      ...(await this.restoreIssues(tx, {
+        slug,
+        id,
+        fields,
+        tableName,
+        companion,
+        documents,
+        person: run.person,
+      })),
+    ]);
     if (issues.length > 0) return refused(issues);
     const written = await this.writeRestoredEntry(tx, {
       entry,
@@ -24185,6 +24197,57 @@ export class CollectionMutationService extends BaseService {
       entry.versions
     );
     return { restored: true, id };
+  }
+
+  /**
+   * The slug and title a person's create would store changed, refused by name
+   * (see `restoreEntryOnTx`). A create stores a given slug as `slugAsStored`
+   * makes it, and makes up a missing title from the name or slug; a restore
+   * stores what it was given, so a slug that would change, or a missing
+   * title, is refused instead. Asked of the default-language document, which
+   * a create writes, and of another language that gives its own slug.
+   */
+  private restoredSlugAndTitleIssues(
+    collectionName: string,
+    documents: readonly RestoredDocument[]
+  ): RestoreIssue[] {
+    const issues: RestoreIssue[] = [];
+    documents.forEach((document, index) => {
+      const locale = document.locale;
+      const slug =
+        index === 0 || "slug" in document.ownValues
+          ? document.values.slug
+          : undefined;
+      if (typeof slug === "string" && slug.trim() !== "") {
+        const read = slugAsStored(collectionName, slug);
+        if ("problem" in read) {
+          issues.push({
+            path: "slug",
+            code: "INVALID_FORMAT",
+            message: read.problem,
+            locale,
+          });
+        } else if (read.slug !== slug) {
+          issues.push({
+            path: "slug",
+            code: "INVALID_FORMAT",
+            message: `A create would store this slug as "${read.slug}". Give it as it is stored.`,
+            locale,
+          });
+        }
+      }
+      const title = document.values.title;
+      if (index === 0 && (typeof title !== "string" || title.trim() === "")) {
+        issues.push({
+          path: "title",
+          code: "REQUIRED",
+          message:
+            "Title is required. A create would make one up from the name or slug; a restore stores the one it is given.",
+          locale,
+        });
+      }
+    });
+    return issues;
   }
 
   /**

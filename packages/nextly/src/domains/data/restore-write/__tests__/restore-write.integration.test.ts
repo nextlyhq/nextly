@@ -186,6 +186,30 @@ function moment(value: unknown): number {
   return new Date(String(value)).getTime();
 }
 
+/** The Schema Builder collection, made as development makes one. */
+async function makePages(t: TestNextly): Promise<void> {
+  const handler = t.getService("collectionsHandler" as never) as unknown as {
+    createCollection(
+      data: Record<string, unknown>
+    ): Promise<{ success: boolean }>;
+  };
+  vi.stubEnv("NODE_ENV", "development");
+  try {
+    const made = await handler.createCollection({
+      name: PAGES,
+      label: "Page",
+      localized: true,
+      fields: [
+        { name: "heading", type: "text", localized: true },
+        { name: "rank", type: "number" },
+      ],
+    });
+    expect(made.success, JSON.stringify(made)).toBe(true);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+}
+
 /**
  * Each language row's change time, counter and changer, read as stored: the
  * translation table's own model does not declare them.
@@ -443,26 +467,7 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
 
   it("puts back an entry of a collection made in the Schema Builder, in two languages, every system value as given", async () => {
     const t = await boot(dialect);
-    const handler = t.getService("collectionsHandler" as never) as unknown as {
-      createCollection(
-        data: Record<string, unknown>
-      ): Promise<{ success: boolean }>;
-    };
-    vi.stubEnv("NODE_ENV", "development");
-    try {
-      const made = await handler.createCollection({
-        name: PAGES,
-        label: "Page",
-        localized: true,
-        fields: [
-          { name: "heading", type: "text", localized: true },
-          { name: "rank", type: "number" },
-        ],
-      });
-      expect(made.success, JSON.stringify(made)).toBe(true);
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    await makePages(t);
     const id = "7d6e5f4a-3b2c-4d1e-8f0a-9b8c7d6e5f4a";
     const base = postInTwoLanguages(id);
     const entry: RestoredEntry = {
@@ -750,5 +755,107 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
         where: { and: [{ column: "id", op: "=", value: other }] },
       })
     ).toEqual([]);
+  });
+
+  it("refuses a slug a person's create would store changed, naming it, and writes nothing", async () => {
+    const t = await boot(dialect);
+    const id = "5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b";
+    const entry = postInTwoLanguages(id);
+
+    expect(
+      await restore(t, {
+        ...entry,
+        values: { ...entry.values, slug: "Hello World!" },
+      })
+    ).toMatchObject({
+      restored: false,
+      issues: [{ path: "slug", code: "INVALID_FORMAT", locale: "en" }],
+    });
+    const table = await tableOf(t, POSTS);
+    expect(
+      await t.adapter.select(table, {
+        where: { and: [{ column: "id", op: "=", value: id }] },
+      })
+    ).toEqual([]);
+  });
+
+  it("refuses an entry with no title, which a person's create would make up, naming it", async () => {
+    const t = await boot(dialect);
+    await makePages(t);
+    const id = "6f7a8b9c-0d1e-4f2a-9b3c-4d5e6f7a8b9c";
+    const base = postInTwoLanguages(id);
+
+    expect(
+      await restore(t, {
+        ...base,
+        slug: PAGES,
+        status: null,
+        firstPublishedAt: null,
+        values: { slug: "no-title", rank: 1 },
+        languages: {
+          en: { ...base.languages.en, status: null, values: { heading: "Hi" } },
+        },
+      })
+    ).toMatchObject({
+      restored: false,
+      issues: [{ path: "title", code: "REQUIRED", locale: "en" }],
+    });
+  });
+
+  it("refuses a Single's given history where it holds those versions already, and keeps an earlier document's history under its own id", async () => {
+    const t = await boot(dialect);
+    const base = postInTwoLanguages("0c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f");
+    const { createdBy: _author, ...rest } = base;
+    const history = [1, 2].map(versionNo => ({
+      versionNo,
+      status: "draft",
+      locale: "en",
+      snapshot: { headline: `v${versionNo}` },
+      label: null,
+      sourceVersionNo: null,
+      createdBy: null,
+      createdAt: at(`2023-0${versionNo}-01T10:00:00.000Z`),
+      updatedAt: at(`2023-0${versionNo}-01T10:00:00.000Z`),
+    }));
+    const single = (id: string): RestoredEntry => ({
+      ...rest,
+      id,
+      kind: "single",
+      slug: SITE,
+      values: { title: "Site", slug: SITE, year: 2024 },
+      languages: {
+        en: { ...base.languages.en, values: { headline: "Welcome" } },
+      },
+      versions: history,
+    });
+    const first = "0c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f";
+    const second = "1d2e3f4a-5b6c-4d7e-9f8a-0b1c2d3e4f5a";
+    const versionsOf = async (id: string) =>
+      (
+        await t.adapter.select<{ versionNo: unknown }>(VERSIONS_TABLE, {
+          where: { and: [{ column: "entryId", op: "=", value: id }] },
+        })
+      )
+        .map(row => Number(row.versionNo))
+        .sort();
+
+    expect(await restore(t, single(first))).toEqual({
+      restored: true,
+      id: first,
+    });
+    expect(await restore(t, single(first))).toMatchObject({
+      restored: false,
+      entry: { kind: "single", slug: SITE, id: first },
+      issues: [
+        { path: "versions.0", code: "DUPLICATE" },
+        { path: "versions.1", code: "DUPLICATE" },
+      ],
+    });
+    expect(await restore(t, single(second))).toEqual({
+      restored: true,
+      id: second,
+    });
+    expect(await versionsOf(first)).toEqual([1, 2]);
+    expect(await versionsOf(second)).toEqual([1, 2]);
   });
 });

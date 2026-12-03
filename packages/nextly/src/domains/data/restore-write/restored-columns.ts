@@ -43,3 +43,18 @@ export function restoreIssuesOf(
     locale,
   }));
 }
+
+/**
+ * `issues` with each refusal named once: two checks may refuse the same
+ * field in the same language for the same reason (a declared required title
+ * and the restore's own title check), and the answer names it once.
+ */
+export function uniqueIssues(issues: readonly RestoreIssue[]): RestoreIssue[] {
+  const seen = new Set<string>();
+  return issues.filter(issue => {
+    const key = `${issue.locale ?? ""}\u0000${issue.path}\u0000${issue.code}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}

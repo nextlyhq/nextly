@@ -25,7 +25,7 @@ import {
 } from "../../versions/versions-repository";
 
 import { restoredChangerColumns } from "./restored-columns";
-import type { RestoredLanguage, RestoredVersion } from "./types";
+import type { RestoredLanguage, RestoredVersion, RestoreIssue } from "./types";
 
 /** One language's row as the write splits it from the entry's values. */
 export interface RestoredLanguageRow {
@@ -94,6 +94,34 @@ export async function insertRestoredLanguageRow(
         },
       ],
     }
+  );
+}
+
+/**
+ * The given versions whose numbers the document's history holds already, one
+ * refusal each. The write deletes no history: a document replaced or deleted
+ * before keeps its versions under its id, so a restore under that id whose
+ * history reuses a number is refused by name, not left to the table's key.
+ */
+export async function historyClashes(
+  tx: TransactionContext,
+  ref: VersionRef,
+  versions: readonly RestoredVersion[] | undefined
+): Promise<RestoreIssue[]> {
+  if (!versions || versions.length === 0) return [];
+  const held = await new VersionsRepository(tx).listDurableForPrune(ref);
+  const taken = new Set(held.map(version => Number(version.versionNo)));
+  return versions.flatMap((version, index) =>
+    taken.has(version.versionNo)
+      ? [
+          {
+            path: `versions.${index}`,
+            code: "DUPLICATE",
+            message: `Version ${version.versionNo} is in this document's history already.`,
+            locale: version.locale,
+          },
+        ]
+      : []
   );
 }
 

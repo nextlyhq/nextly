@@ -164,6 +164,7 @@ import {
   type RestoredDocument,
 } from "../../data/restore-write/restored-documents";
 import {
+  historyClashes,
   insertRestoredLanguageRow,
   storeRestoredHistory,
 } from "../../data/restore-write/restored-rows";
@@ -7251,6 +7252,12 @@ export class SingleMutationService extends BaseService {
     }
     const shaped = restoredDocuments(entry, this.localization, !!companion);
     if ("issues" in shaped) return refused(shaped.issues);
+    const historyTaken = await historyClashes(
+      tx,
+      { scopeKind: "single", scopeSlug: slug, entryId: id },
+      entry.versions
+    );
+    if (historyTaken.length > 0) return refused(historyTaken);
     // The document the Single holds, locked, which the restore replaces: its
     // save hooks are handed it as the document before the save.
     const held = await readSingleForCreation<Record<string, unknown>>(
