@@ -13,7 +13,7 @@
  */
 import { Button, Input } from "@nextlyhq/ui";
 import type { FormEvent, JSX } from "react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { AuthStatusCard } from "@admin/components/shared/auth/AuthStatusCard";
 import { apiErrorMessage } from "@admin/lib/api/parseApiError";
@@ -105,13 +105,25 @@ export default function CliSignInCodePage({
     fromLink ? { kind: "loading" } : { kind: "entering" }
   );
   const [busy, setBusy] = useState<"approve" | "deny" | null>(null);
+  // The code whose sign-in is on screen: Approve and Deny send this one,
+  // never a code typed or linked since.
+  const [shownCode, setShownCode] = useState<string | null>(null);
+  // Which lookup is the latest: an earlier one that answers late is
+  // dropped, so it never replaces the sign-in a later one found.
+  const latest = useRef(0);
 
   /** Find the sign-in waiting for `typed`. */
   async function find(typed: string): Promise<void> {
+    const lookup = ++latest.current;
+    setShownCode(null);
     setState({ kind: "loading" });
     try {
-      setState({ kind: "asking", details: await findPhoneSignIn(typed) });
+      const details = await findPhoneSignIn(typed);
+      if (lookup !== latest.current) return;
+      setShownCode(typed);
+      setState({ kind: "asking", details });
     } catch (error: unknown) {
+      if (lookup !== latest.current) return;
       setState({
         kind: "entering",
         problem: apiErrorMessage(error, NOT_FOUND),
@@ -125,10 +137,11 @@ export default function CliSignInCodePage({
   }, [fromLink]);
 
   async function decide(choice: "approve" | "deny"): Promise<void> {
+    if (shownCode === null) return;
     setBusy(choice);
     try {
-      if (choice === "approve") await approvePhoneSignIn(code);
-      else await denyPhoneSignIn(code);
+      if (choice === "approve") await approvePhoneSignIn(shownCode);
+      else await denyPhoneSignIn(shownCode);
       setState({ kind: choice === "approve" ? "approved" : "denied" });
     } catch (error: unknown) {
       setState({ kind: "refused", message: apiErrorMessage(error, NOT_FOUND) });

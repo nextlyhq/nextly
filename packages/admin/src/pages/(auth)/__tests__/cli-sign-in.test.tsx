@@ -11,12 +11,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CliSignInDetails } from "@admin/services/cliSignInApi";
 
 const calls: string[] = [];
-let details: () => Promise<CliSignInDetails>;
+/** What a lookup of a request or code answers; by default the same sign-in. */
+let details: (key: string) => Promise<CliSignInDetails>;
 
 vi.mock("@admin/services/cliSignInApi", () => ({
   describeBrowserSignIn: (id: string) => {
     calls.push(`describe ${id}`);
-    return details();
+    return details(id);
   },
   approveBrowserSignIn: (id: string) => {
     calls.push(`approve ${id}`);
@@ -30,7 +31,7 @@ vi.mock("@admin/services/cliSignInApi", () => ({
   },
   findPhoneSignIn: (code: string) => {
     calls.push(`find ${code}`);
-    return details();
+    return details(code);
   },
   approvePhoneSignIn: (code: string) => {
     calls.push(`approve-code ${code}`);
@@ -181,5 +182,76 @@ describe("the phone sign-in page", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Deny" }));
     expect(await screen.findByText("Sign-in denied")).toBeTruthy();
     expect(calls).toContain("deny-code BCDF-GHJK");
+  });
+});
+
+/** A sign-in on the machine named `machine`, to tell two apart on the page. */
+const on = (machine: string): CliSignInDetails => ({ ...asking, machine });
+
+/** A lookup that answers only when `settle` is called. */
+function later(): {
+  promise: Promise<CliSignInDetails>;
+  settle: (answer: CliSignInDetails) => void;
+} {
+  let settle: (answer: CliSignInDetails) => void = () => {};
+  const promise = new Promise<CliSignInDetails>(resolve => {
+    settle = resolve;
+  });
+  return { promise, settle };
+}
+
+describe("a decision is about the sign-in the page shows", () => {
+  it("shows no request's card, and so takes no decision, while the page looks up another", async () => {
+    const second = later();
+    details = id =>
+      id === "ncr_1" ? Promise.resolve(on("first-laptop")) : second.promise;
+    const { rerender } = render(
+      <CliSignInPage searchParams={{ request: "ncr_1" }} />
+    );
+    expect(await screen.findByText("first-laptop")).toBeTruthy();
+    rerender(<CliSignInPage searchParams={{ request: "ncr_2" }} />);
+    expect(screen.queryByText("first-laptop")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+    second.settle(on("second-laptop"));
+    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    await screen.findByText(/command line signed in/i);
+    expect(calls).toContain("approve ncr_2");
+    expect(calls).not.toContain("approve ncr_1");
+  });
+
+  it("approves the code whose sign-in it shows, after the link's code changes", async () => {
+    details = code =>
+      Promise.resolve(
+        on(code === "BCDF-GHJK" ? "first-laptop" : "second-laptop")
+      );
+    const { rerender } = render(
+      <CliSignInCodePage searchParams={{ code: "BCDF-GHJK" }} />
+    );
+    expect(await screen.findByText("first-laptop")).toBeTruthy();
+    rerender(<CliSignInCodePage searchParams={{ code: "LMNP-QRST" }} />);
+    expect(await screen.findByText("second-laptop")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    await screen.findByText(/command line signed in/i);
+    expect(calls).toContain("approve-code LMNP-QRST");
+    expect(calls).not.toContain("approve-code BCDF-GHJK");
+  });
+
+  it("keeps the sign-in a later lookup found when an earlier one answers late", async () => {
+    const first = later();
+    details = code =>
+      code === "BCDF-GHJK"
+        ? first.promise
+        : Promise.resolve(on("second-laptop"));
+    const { rerender } = render(
+      <CliSignInCodePage searchParams={{ code: "BCDF-GHJK" }} />
+    );
+    rerender(<CliSignInCodePage searchParams={{ code: "LMNP-QRST" }} />);
+    expect(await screen.findByText("second-laptop")).toBeTruthy();
+    first.settle(on("first-laptop"));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(screen.queryByText("first-laptop")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    await screen.findByText(/command line signed in/i);
+    expect(calls).toContain("approve-code LMNP-QRST");
   });
 });
