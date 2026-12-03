@@ -228,6 +228,10 @@
       "samples": 34,
       "compiled": 20
     },
+    "docs/plugins/ai-tasks.mdx": {
+      "samples": 1,
+      "compiled": 1
+    },
     "docs/plugins/api-reference.mdx": {
       "samples": 37,
       "compiled": 7
