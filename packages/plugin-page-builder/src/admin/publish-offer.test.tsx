@@ -61,10 +61,7 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async () => {
   const React = await import("react");
   return {
     useBeforeDocumentAction: (
-      handler: (
-        action: string,
-        store: Store
-      ) => Promise<void> | void
+      handler: (action: string, store: Store) => Promise<void> | void
     ) => {
       const latest = React.useRef(handler);
       React.useEffect(() => {
@@ -102,6 +99,9 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async () => {
       type === "blocks" && blocksFields !== null
         ? () => blocksFields ?? []
         : null,
+    // The section of "Choose what to publish…" has tests of its own.
+    usePublishPartsSection: () => undefined,
+    useBeforePublishParts: () => undefined,
   };
 });
 
@@ -421,9 +421,7 @@ describe("before a publish", () => {
       { path: "content", value: DOCUMENT },
       { path: "sections.0.body", value: inRow },
     ];
-    render(
-      <FormField form={{}} name="content" value={DOCUMENT} />
-    );
+    render(<FormField form={{}} name="content" value={DOCUMENT} />);
     await publish();
     expect(
       routes.mock.calls.filter(([path]) => path === "/publish-readiness")

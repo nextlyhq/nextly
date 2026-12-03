@@ -26,7 +26,6 @@ import {
   useBeforeDocumentAction,
   useDocumentFieldsOfType,
   useDocumentIdentity,
-  writePluginRoute,
 } from "@nextlyhq/plugin-sdk/admin";
 import {
   AlertDialog,
@@ -37,14 +36,11 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
   Button,
-  Checkbox,
-  toast,
 } from "@nextlyhq/ui";
-import { Component, PanelRight, TriangleAlert } from "lucide-react";
+import { TriangleAlert } from "lucide-react";
 import {
   useCallback,
   useEffect,
-  useId,
   useMemo,
   useRef,
   useState,
@@ -53,23 +49,33 @@ import {
 } from "react";
 
 import { BLOCKS_TYPE } from "../fields/blocks-type";
-import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
-import {
-  MAX_PUBLISHED_DEPENDENCIES,
-  PUBLISH_DEPENDENCIES_ROUTE_PATH,
-  PUBLISH_READINESS_ROUTE_PATH,
-  type PublishDependenciesRequest,
-  type PublishDependenciesResult,
-  type PublishReadinessRequest,
-  type PublishReadinessResponse,
-  type UnpublishedDependency,
+import type {
+  PublishReadinessRequest,
+  PublishReadinessResponse,
+  UnpublishedDependency,
 } from "../publish-readiness-contract";
 
+import {
+  askReadiness,
+  consequenceFor,
+  DependencyRows,
+  keyOf,
+  listedOrder,
+  publishChosen,
+  reportLeftUnpublished,
+  type PublishSubject,
+} from "./publish-offer-parts";
+import { usePublishOfferSection } from "./publish-offer-section";
 import { PUBLISHING_ACTIONS } from "./publishing-actions";
 import { useTemplatePublishQuestion } from "./template-publish-question";
 
-/** What is being published, in the words the dialog uses for it. */
-export type PublishSubject = "page" | "component" | "header & footer";
+// Where they were first written, for the modules that import them from here.
+export {
+  askReadiness,
+  publishChosen,
+  reportLeftUnpublished,
+  type PublishSubject,
+} from "./publish-offer-parts";
 
 /** The author's answer. */
 export type PublishChoice =
@@ -297,76 +303,13 @@ export function usePublishQuestion(subject: PublishSubject): PublishQuestion {
 }
 
 /**
- * The readiness answer, or null when it could not be had. A failed check is
- * not a reason to stop a publish: the after-publish notice still reports a
- * page that went live without its parts.
- */
-export async function askReadiness(
-  request: PublishReadinessRequest
-): Promise<PublishReadinessResponse | null> {
-  try {
-    const answer = await writePluginRoute<PublishReadinessResponse>({
-      plugin: PAGE_BUILDER_PLUGIN_NAME,
-      path: PUBLISH_READINESS_ROUTE_PATH,
-      body: request,
-    });
-    // An answer without its list is not one to act on: publishing goes ahead
-    // as it would have without the question.
-    return Array.isArray(answer?.dependencies) ? answer : null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Publish the chosen documents, as the author. A request that fails outright
- * refuses the publish: the author asked for the page and its parts together,
- * and putting the page live alone would not be what they chose.
- */
-export async function publishChosen(
-  dependencies: readonly UnpublishedDependency[]
-): Promise<PublishDependenciesResult> {
-  const published: PublishDependenciesResult["published"][number][] = [];
-  const refused: PublishDependenciesResult["refused"][number][] = [];
-  // In batches the route accepts, in order, so each still goes live after
-  // the parts it places.
-  for (let at = 0; at < dependencies.length; at += MAX_PUBLISHED_DEPENDENCIES) {
-    const batch = dependencies.slice(at, at + MAX_PUBLISHED_DEPENDENCIES);
-    let answer: { item: PublishDependenciesResult } | undefined;
-    try {
-      answer = await writePluginRoute<{ item: PublishDependenciesResult }>({
-        plugin: PAGE_BUILDER_PLUGIN_NAME,
-        path: PUBLISH_DEPENDENCIES_ROUTE_PATH,
-        body: {
-          dependencies: batch.map(({ kind, id }) => ({ kind, id })),
-        } satisfies PublishDependenciesRequest,
-      });
-    } catch (error) {
-      const why =
-        error instanceof Error ? error.message : "the request failed.";
-      throw new Error(
-        published.length === 0
-          ? `Nothing was published: ${why} Try again, or publish the page only.`
-          : `${String(published.length)} were published and the rest weren't: ${why} Try again to publish the rest, or publish the page only.`,
-        { cause: error }
-      );
-    }
-    published.push(...(answer?.item.published ?? []));
-    refused.push(...(answer?.item.refused ?? []));
-  }
-  return { published, refused };
-}
-
-/**
  * The blocks documents of the document being edited, but the field at
  * `except`'s: every blocks field the form stores, read from its fields and
  * values rather than from which fields are drawn. A field in a collapsed row,
  * or beside the one a full-screen editor draws, is stored by a publish too.
  * Null outside a document editor.
  */
-export function useBlocksDocuments(): ((
-  except?: string
-) => unknown[]) | null {
+export function useBlocksDocuments(): ((except?: string) => unknown[]) | null {
   const read = useDocumentFieldsOfType(BLOCKS_TYPE);
   return useMemo(
     () =>
@@ -443,6 +386,16 @@ export function useFormPublishOffer(input: {
     // elects the first once its effects run.
     () => false
   );
+  // The same question, asked in "Choose what to publish…" for the languages
+  // and shared fields it puts live, by the field that asks here.
+  usePublishOfferSection({
+    enabled: asking,
+    layout: input.layout,
+    ...(input.siteDefault === undefined
+      ? {}
+      : { siteDefault: input.siteDefault }),
+    subject: input.subject,
+  });
   return usePublishOffer({
     // Outside a document editor, which names no fields, the fields drawn.
     documents: () =>
@@ -456,45 +409,6 @@ export function useFormPublishOffer(input: {
     subject: input.subject,
     enabled: asking,
   });
-}
-
-/** Say which documents the author asked for stayed unpublished, and why. */
-export function reportLeftUnpublished(
-  result: PublishDependenciesResult,
-  readiness: PublishReadinessResponse,
-  subject: PublishSubject
-): void {
-  if (result.refused.length === 0) return;
-  const named = new Map(
-    readiness.dependencies.map(entry => [`${entry.kind}:${entry.id}`, entry])
-  );
-  const lines = result.refused.map(refusal => {
-    const entry = named.get(`${refusal.kind}:${refusal.id}`);
-    return `${entry === undefined ? "One" : nameOf(entry)}: ${refusal.reason}`;
-  });
-  toast.warning(
-    result.refused.length === 1
-      ? `1 wasn't published with this ${subject}`
-      : `${String(result.refused.length)} weren't published with this ${subject}`,
-    { description: lines.join(" "), duration: 10_000 }
-  );
-}
-
-/** A dependency as the dialog names it. */
-function nameOf(entry: UnpublishedDependency): string {
-  if (entry.title !== null) return entry.title;
-  return entry.kind === "layout"
-    ? "A header & footer you can't view"
-    : "A component you can't view";
-}
-
-/** Why the dialog will not publish an entry, or null when it may. */
-function withheldBecause(entry: UnpublishedDependency): string | null {
-  if (entry.mayPublish) return null;
-  if (entry.title === null) return "You can't view it";
-  return entry.kind === "layout"
-    ? "You can't publish headers & footers"
-    : "You can't publish components";
 }
 
 /** The dialog's heading for what the page needs. */
@@ -531,39 +445,6 @@ function headingFor(
       } published`;
 }
 
-/** What visitors will see meanwhile. */
-function consequenceFor(
-  readiness: PublishReadinessResponse,
-  subject: PublishSubject
-): string {
-  const layout = readiness.dependencies.some(entry => entry.kind === "layout");
-  const components = readiness.dependencies.some(
-    entry => entry.kind === "component" && entry.newSettings !== true
-  );
-  const newSettings = readiness.dependencies.some(
-    entry => entry.kind === "component" && entry.newSettings === true
-  );
-  const parts = [
-    components
-      ? `Visitors see nothing where an unpublished component sits until it's published.`
-      : null,
-    newSettings
-      ? `Visitors see a component without its new setting until it's published, and publishing it publishes its other unpublished changes too.`
-      : null,
-    layout
-      ? `Until its header & footer is published, the ${subject} is shown inside the site's default header & footer.`
-      : null,
-    readiness.missing > 0
-      ? `${
-          readiness.missing === 1
-            ? "A component it places no longer exists"
-            : `${String(readiness.missing)} components it places no longer exist`
-        }, so nothing shows there.`
-      : null,
-  ];
-  return parts.filter(part => part !== null).join(" ");
-}
-
 /**
  * The dialog. Exported for its tests and for the default-Layout choice, which
  * asks the same question before a Layout goes site-wide.
@@ -583,21 +464,14 @@ export function PublishOfferDialog({
   /** The offer's words, given how many it would publish. */
   withLabel?: (count: number) => string;
 }): JSX.Element {
-  const listId = useId();
   const [unchecked, setUnchecked] = useState<ReadonlySet<string>>(new Set());
   // A new question starts with everything the author may publish chosen.
   useEffect(() => {
     setUnchecked(new Set());
   }, [readiness]);
 
-  // Published deepest first, but listed in the order the page places them:
-  // the server's order reversed, with a Layout, which wraps the page, last.
   const publishOrder = readiness?.dependencies ?? [];
-  const entries = [
-    ...publishOrder.filter(entry => entry.kind === "component").reverse(),
-    ...publishOrder.filter(entry => entry.kind === "layout"),
-  ];
-  const keyOf = (entry: UnpublishedDependency) => `${entry.kind}:${entry.id}`;
+  const entries = listedOrder(publishOrder);
   const offered = publishOrder.filter(entry => entry.mayPublish);
   const chosen = offered.filter(entry => !unchecked.has(keyOf(entry)));
   const offerWords =
@@ -630,61 +504,11 @@ export function PublishOfferDialog({
           </AlertDialogDescription>
         </AlertDialogHeader>
 
-        {entries.length === 0 ? null : (
-          <ul
-            id={listId}
-            aria-label="Not published"
-            className="max-h-64 divide-y divide-border overflow-y-auto rounded-md border border-border"
-          >
-            {entries.map(entry => {
-              const key = keyOf(entry);
-              const withheld = withheldBecause(entry);
-              const checkboxId = `${listId}-${key}`;
-              const Icon = entry.kind === "layout" ? PanelRight : Component;
-              return (
-                <li key={key} className="flex items-center gap-3 px-3 py-2">
-                  {withheld === null ? (
-                    <Checkbox
-                      id={checkboxId}
-                      checked={!unchecked.has(key)}
-                      onCheckedChange={checked => {
-                        setUnchecked(previous => {
-                          const next = new Set(previous);
-                          if (checked === true) next.delete(key);
-                          else next.add(key);
-                          return next;
-                        });
-                      }}
-                    />
-                  ) : (
-                    <span aria-hidden className="size-4 shrink-0" />
-                  )}
-                  <Icon
-                    aria-hidden
-                    className="size-4 shrink-0 text-muted-foreground"
-                  />
-                  <label
-                    htmlFor={withheld === null ? checkboxId : undefined}
-                    // Wrapped rather than cut off: a long title is read whole.
-                    className="min-w-0 flex-1 text-sm break-words"
-                  >
-                    {nameOf(entry)}
-                    <span className="sr-only">
-                      {entry.kind === "layout"
-                        ? ", header & footer"
-                        : ", component"}
-                    </span>
-                  </label>
-                  {withheld === null ? null : (
-                    <span className="shrink-0 text-xs text-muted-foreground">
-                      {withheld}
-                    </span>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        )}
+        <DependencyRows
+          entries={entries}
+          unchecked={unchecked}
+          onUncheckedChange={setUnchecked}
+        />
 
         <AlertDialogFooter className="gap-2 sm:justify-between">
           {/* The dialog's own cancel, so it takes the first focus: Enter

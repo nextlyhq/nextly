@@ -1614,10 +1614,10 @@ export function EntryForm({
                       draws here: the form body, a document view and a
                       replaced action alike (\`useDocumentValues\`). */}
                   <DocumentFormSource
-            form={form}
-            contentHeld={contentHeld}
-            fields={allFields}
-          >
+                    form={form}
+                    contentHeld={contentHeld}
+                    fields={allFields}
+                  >
                     <DocumentActionsHost
                       input={documentActionsInput}
                       recovery={recoveryPoint}

@@ -1989,10 +1989,10 @@ export function SingleForm({
                   {/* The Single's live values for every component a plugin
                       draws here, the form body and a document view alike. */}
                   <DocumentFormSource
-            form={form}
-            contentHeld={contentHeld}
-            fields={allFields}
-          >
+                    form={form}
+                    contentHeld={contentHeld}
+                    fields={allFields}
+                  >
                     <DocumentActionsHost
                       input={documentActionsInput}
                       recovery={recoveryPoint}

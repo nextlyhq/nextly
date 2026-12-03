@@ -74,8 +74,10 @@ function options(
   };
 }
 
-function host(over: Partial<SmartPublishHost> = {}) {
+function host(over: Partial<SmartPublishHost> = {}): SmartPublishHost {
   return {
+    // Nothing a plugin runs before going live, unless a test gives a step.
+    goingLive: vi.fn(() => Promise.resolve(null)),
     publish: vi.fn(() => Promise.resolve(STORED)),
     save: vi.fn(() => Promise.resolve(STORED)),
     unsaved: () => false,

@@ -90,6 +90,7 @@ import {
   type DependencyKind,
   type PublishDependenciesResult,
   type PublishReadinessResponse,
+  type PublishReadinessStoredRequest,
   type RefusedDependency,
   type UnpublishedDependency,
 } from "./publish-readiness-contract";
@@ -691,14 +692,13 @@ const READINESS_BODY = z.union([
         z.object({ single: NAME }).strict(),
       ]),
       fields: z.array(NAME).min(1).max(MAX_STORED_FIELDS),
-      locales: z.array(z.string().trim().min(1).max(64)).max(MAX_STORED_LOCALES),
+      locales: z
+        .array(z.string().trim().min(1).max(64))
+        .max(MAX_STORED_LOCALES),
       ...LAYOUT_ASKED,
     })
     .strict(),
 ]);
-
-/** A stored request as the route parses it. */
-type StoredBody = Extract<z.infer<typeof READINESS_BODY>, { stored: unknown }>;
 
 /**
  * The blocks documents a publish of chosen stored parts puts live: each
@@ -711,7 +711,7 @@ type StoredBody = Extract<z.infer<typeof READINESS_BODY>, { stored: unknown }>;
  */
 export async function storedDocuments(
   identity: PluginStoredIdentity,
-  body: Pick<StoredBody, "stored" | "fields" | "locales">,
+  body: Pick<PublishReadinessStoredRequest, "stored" | "fields" | "locales">,
   read: typeof readStoredFields = readStoredFields
 ): Promise<unknown[]> {
   const languages: (string | undefined)[] =

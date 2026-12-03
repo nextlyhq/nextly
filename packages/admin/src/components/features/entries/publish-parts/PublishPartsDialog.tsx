@@ -432,6 +432,7 @@ function usePartsMove({
   onPublished,
   onOpenChange,
   onRefused,
+  before,
   choice,
   request,
   parts,
