@@ -9,7 +9,8 @@
  *   (a page placing another form, or the same ref from another provider, is
  *   not: an answer that matched on the ref alone would list it);
  * - each page is listed once, however many times it places the form;
- * - a page that stops placing the form stops being listed.
+ * - a page that stops placing the form stops being listed;
+ * - a person who may not read the pages is told how many, never their names.
  */
 process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
@@ -28,9 +29,16 @@ import {
 } from "@nextlyhq/plugin-sdk/testing";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { formUsageIndex } from "../form-usage";
 import { FORM_SERVICE } from "../forms/providers";
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 import { pageBuilder } from "../plugin";
+import { USAGE_BACKFILL_JOB } from "../usage-backfill-job";
+import {
+  USAGE_HEALTH_SERVICE,
+  type UsageHealthService,
+} from "../usage-health-service";
+import { indexIsWhole } from "../usage-index-health";
 
 /** A provider with no forms of its own to read: only its id matters here. */
 function provider(id: string): FormProvider {
@@ -81,6 +89,36 @@ function page(title: string, nodes: unknown[]) {
 
 let current: TestNextly | undefined;
 
+/**
+ * The form index swept over every stored document by the plugin's own
+ * backfill job, until it says it is whole: a site's pages from before the
+ * index existed are recorded the same way.
+ */
+async function indexSettled(plugin: ReturnType<typeof pageBuilder>) {
+  const job = plugin.contributes?.jobs?.find(
+    entry => entry.slug === USAGE_BACKFILL_JOB
+  );
+  const health = plugin.contributes?.services?.[USAGE_HEALTH_SERVICE]?.() as
+    | UsageHealthService
+    | undefined;
+  if (job === undefined || health === undefined) {
+    throw new Error("the page builder contributed no backfill job");
+  }
+  for (let tick = 0; tick < 20; tick += 1) {
+    if (indexIsWhole(await health.read(formUsageIndex))) return;
+    await job.handler(
+      null as never,
+      {
+        user: null,
+        now: new Date(),
+        deadline: new Date(Date.now() + 60_000),
+        content: {},
+      } as never
+    );
+  }
+  throw new Error("the form usage index never became whole");
+}
+
 afterEach(async () => {
   service = undefined;
   await current?.destroy();
@@ -91,9 +129,10 @@ describe.each(getConfiguredTestDialects())(
   "the pages a provider's form is placed on (%s)",
   (dialect: TestDialect) => {
     it("lists each page placing the form once, and no other", async () => {
+      const plugin = pageBuilder();
       current = await createTestNextly({
         dialect,
-        plugins: [pageBuilder(), providers],
+        plugins: [plugin, providers],
         seedPublic: true,
       });
       const t = current;
@@ -121,16 +160,31 @@ describe.each(getConfiguredTestDialects())(
       await create(page("Newsletter", [formBlock("d", "acme", "form-2")]));
       await create(page("Elsewhere", [formBlock("e", "other", "form-1")]));
 
-      const placements = (
-        service as FormProviderService & {
-          placementsOf?: (
-            provider: string,
-            ref: string
-          ) => Promise<{ pages: Array<{ id: string; title: string }> }>;
-        }
-      ).placementsOf;
-      expect(typeof placements).toBe("function");
-      const placed = await placements!("acme", "form-1");
+      // The instance's first user is its super-admin; the second holds no role.
+      const person = async (name: string) => ({
+        as: "user" as const,
+        user: {
+          id: String(
+            (
+              await t.nextly.users.create({
+                email: `${name}@example.com`,
+                password: "Password123!",
+                data: { name, isActive: true },
+              })
+            ).item.id
+          ),
+        } as never,
+      });
+      const owner = await person("owner");
+      const nobody = await person("nobody");
+      const placements = (provider: string, ref: string, access = owner) =>
+        service!.placementsOf(provider, ref, { access });
+
+      // Before the site's pages are all recorded, the answer is a floor.
+      expect((await placements("acme", "form-1")).complete).toBe(false);
+      await indexSettled(plugin);
+
+      const placed = await placements("acme", "form-1");
       expect(placed.pages.map(entry => entry.title).sort()).toEqual([
         "Careers",
         "Contact",
@@ -138,15 +192,29 @@ describe.each(getConfiguredTestDialects())(
       expect(placed.pages.map(entry => entry.id).sort()).toEqual(
         [careers, contact].sort()
       );
+      expect(placed).toMatchObject({ hidden: 0, complete: true });
+      expect(
+        (
+          await service!.countPlacements("acme", ["form-1", "form-2", "none"])
+        ).get("form-1")
+      ).toEqual({ count: 2, complete: true });
+
+      // Someone who may not read the pages: counted, not named.
+      const unseen = await placements("acme", "form-1", nobody);
+      expect(unseen).toMatchObject({ pages: [], hidden: 2 });
 
       // Careers stops placing it.
       await t.nextly.update({
         collection: "pages",
         id: careers,
-        data: { content: { formatVersion: 1, kind: "page", nodes: [] } },
+        data: {
+          content: { formatVersion: 1, kind: "page", nodes: [] },
+          status: "published",
+          _overwrite: true,
+        },
         overrideAccess: true,
       } as never);
-      const after = await placements!("acme", "form-1");
+      const after = await placements("acme", "form-1");
       expect(after.pages.map(entry => entry.title)).toEqual(["Contact"]);
     });
   }

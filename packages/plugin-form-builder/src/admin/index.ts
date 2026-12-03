@@ -29,8 +29,9 @@ import {
   type ComponentPath,
 } from "@nextlyhq/plugin-sdk/admin";
 
-import { FORM_EDITOR_VIEW } from "../form-pages";
+import { FORM_EDITOR_VIEW, FORM_PAGES_CELL } from "../form-pages";
 
+import { FormPagesCell } from "./components/placements/FormPagesCell";
 import { SubmissionsView } from "./components/submissions/SubmissionsView";
 import { FormBuilderView } from "./FormBuilderView";
 import { SubmissionPage } from "./SubmissionPage";
@@ -38,6 +39,12 @@ import { SubmissionPage } from "./SubmissionPage";
 export { FormBuilderView, type FormBuilderViewProps } from "./FormBuilderView";
 export { SubmissionsView } from "./components/submissions/SubmissionsView";
 export { SubmissionPage, type SubmissionPageProps } from "./SubmissionPage";
+// The Forms list's Pages column, at the path its column declares. A site's
+// generated component map imports it from here.
+export {
+  FormPagesCell,
+  type FormPagesCellProps,
+} from "./components/placements/FormPagesCell";
 
 // ============================================================================
 // Dashboard Widgets
@@ -112,4 +119,5 @@ registerComponents({
   [FORM_BUILDER_VIEW_PATH]: FormBuilderView,
   [SUBMISSIONS_VIEW_PATH]: SubmissionsView,
   [SUBMISSION_PAGE_PATH]: SubmissionPage,
+  [FORM_PAGES_CELL]: FormPagesCell,
 });

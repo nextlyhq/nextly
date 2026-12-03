@@ -39,6 +39,7 @@ import {
 import { embedThumbnailRoute } from "./embed-thumbnail/route";
 import { blocksFieldType } from "./fields/blocksField";
 import { editorFormsRoutes } from "./forms/editor-forms-route";
+import { placementReadsOf } from "./forms/placement-reads";
 import {
   createFormProviders,
   FORM_SERVICE,
@@ -486,7 +487,8 @@ export const pageBuilder = (
       // And `forms`, the channel a plugin adds a form provider through.
       services: {
         ...pluginServices(def, { removalService, readRetiredFor }),
-        [FORM_SERVICE]: () => formProviders.start(),
+        [FORM_SERVICE]: ctx =>
+          formProviders.start(placementReadsOf(ctx, def.requireInstalled)),
         // And `pageChecks`, the channel a plugin adds page checks through.
         [PAGE_CHECKS_SERVICE]: () => pageCheckProviders.start(),
         [SITE_FORMS_SERVICE_NAME]: () => pageForms.service(),

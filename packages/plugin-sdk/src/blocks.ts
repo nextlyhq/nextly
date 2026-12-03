@@ -771,6 +771,59 @@ export interface FormProvider {
 }
 
 /**
+ * One document a provider's form is placed on: a page, or any entry or
+ * Single whose blocks place the form, directly or through a component.
+ *
+ * @experimental The placements read is new; its shape may change until a
+ *   second provider has used it.
+ */
+export interface FormPlacement {
+  /** The collection's slug, or the Single's when {@link single} is set. */
+  readonly collection: string;
+  /** The entry's id; `null` for a Single, which has one document. */
+  readonly id: string | null;
+  /** What the asker reads it as: its title, or its slug where it has none. */
+  readonly title: string;
+  /** Whether the document is published; false for one only in draft. */
+  readonly published: boolean;
+  /** Set when {@link collection} names a Single. */
+  readonly single?: true;
+}
+
+/**
+ * The documents a provider's form is placed on, as one asker may see them.
+ *
+ * @experimental Carried by the placements read.
+ */
+export interface FormPlacements {
+  /** The documents the asker may open, at most a hundred, in title order. */
+  readonly pages: readonly FormPlacement[];
+  /**
+   * How many more documents place the form: ones the asker may not open,
+   * and any past the first hundred. Counted, never named.
+   */
+  readonly hidden: number;
+  /**
+   * Whether every document was read. False while the page builder is still
+   * recording the pages a site had before (`pages` and `hidden` are then a
+   * floor: "at least").
+   */
+  readonly complete: boolean;
+}
+
+/**
+ * How many documents place one form, and whether that is all of them.
+ *
+ * @experimental Carried by the placements read.
+ */
+export interface FormPlacementCount {
+  /** Documents placing the form, those the asker may not open included. */
+  readonly count: number;
+  /** False while the count is a floor: "at least". */
+  readonly complete: boolean;
+}
+
+/**
  * The page builder's cross-plugin `forms` service, as a provider plugin
  * reaches it: `ctx.services.plugins["@nextlyhq/plugin-page-builder"].forms`.
  * Resolve it from `init`. Registering an `id` already registered throws.
@@ -779,6 +832,31 @@ export interface FormProvider {
  */
 export interface FormProviderService {
   register(provider: FormProvider): void;
+  /**
+   * The documents placing form `ref` of provider `provider`, read with
+   * `access`'s rights: one the asker may not read is counted in `hidden`,
+   * never named. So a provider can say "Used on N pages" and list them
+   * before its form is deleted or unpublished.
+   *
+   * @experimental The placements read is new; its shape may change until a
+   *   second provider has used it.
+   */
+  placementsOf(
+    provider: string,
+    ref: string,
+    options: { readonly access: FormAccess }
+  ): Promise<FormPlacements>;
+  /**
+   * How many documents place each of `refs`, for a list of the provider's
+   * forms: one read for the list rather than one per form. Counts every
+   * document, whoever may open it; no title is read.
+   *
+   * @experimental Carried by the placements read.
+   */
+  countPlacements(
+    provider: string,
+    refs: readonly string[]
+  ): Promise<ReadonlyMap<string, FormPlacementCount>>;
 }
 
 /**

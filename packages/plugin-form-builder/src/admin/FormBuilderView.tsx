@@ -68,6 +68,12 @@ import {
   type FormEditorTab,
 } from "./components/editor/FormEditorHeader";
 import { useSubmissionCount } from "./components/editor/useSubmissionCount";
+import {
+  whereItIs,
+  type FormPlacements,
+} from "./components/placements/form-placements";
+import { whatPagesShow } from "./components/placements/UnpublishFormDialog";
+import { usePlacedForm } from "./components/placements/use-placed-form";
 import { SubmissionsView } from "./components/submissions/SubmissionsView";
 import {
   FormBuilderProvider,
@@ -504,6 +510,13 @@ function FormEditor({
 
   // ── Tabs ──────────────────────────────────────────────────────────────────
   const saved = !isCreating && entryId !== undefined;
+  // The pages the form is on, from the page builder where it is installed.
+  const placed = usePlacedForm({
+    formId: entryId,
+    saved,
+    status: formData.status,
+    setStatus: status => updateFormData({ status }),
+  });
   const tabs = formEditorPages(saved && canReadSubmissions).map(
     (each): FormEditorTab =>
       editorTab(each, {
@@ -525,7 +538,7 @@ function FormEditor({
     <>
       <FormEditorBar
         status={formData.status}
-        onStatusChange={status => updateFormData({ status })}
+        onStatusChange={placed.requestStatus}
         changeCount={changeCount}
         saving={isSaving}
         onUndo={undo}
@@ -537,6 +550,7 @@ function FormEditor({
               },
             }
           : {})}
+        placements={placed.placements}
         formId={formData.slug}
         onCopyFormId={() => {
           void copyText(formData.slug).then(copied =>
@@ -636,10 +650,13 @@ function FormEditor({
         {page === "builder" ? <FieldInspector /> : null}
       </div>
 
+      {placed.leaveDialog}
+
       <DeleteFormDialog
         open={confirmingDelete}
         onOpenChange={setConfirmingDelete}
         name={formData.name}
+        placements={placed.placedOn}
         disabled={holdsWrites || readOnly}
         onConfirm={() => {
           void handleDelete();
@@ -716,12 +733,15 @@ function DeleteFormDialog({
   open,
   onOpenChange,
   name,
+  placements,
   disabled,
   onConfirm,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   name: string;
+  /** The pages the form is on, named first; absent for a form on none. */
+  placements: FormPlacements | undefined;
   disabled: boolean;
   onConfirm: () => void;
 }): JSX.Element {
@@ -731,6 +751,11 @@ function DeleteFormDialog({
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>Delete this form?</AlertDialogTitle>
+          {placements === undefined ? null : (
+            <AlertDialogDescription>
+              {whereItIs(placements)} {whatPagesShow("deleted")}
+            </AlertDialogDescription>
+          )}
           <AlertDialogDescription>
             {which} is deleted for good, and the site can no longer show it.
           </AlertDialogDescription>
