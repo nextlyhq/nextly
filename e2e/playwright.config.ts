@@ -79,6 +79,8 @@ const SERVER = process.env.E2E_SERVER === "production" ? "production" : "dev";
  *   `builder-design-card-address`, `builder-entry-content-rich-text`,
  *   `builders-panel`, `entry-form-widths`: each makes its collection through
  *   the Schema Builder's own calls.
+ * - `user-fields`: the user fields page lives under Builders, with the Schema
+ *   Builder, and saves through its calls.
  * - `builder-fonts` and `builder-fonts-network`: their stand-in font
  *   catalogue is plain http on localhost, which only a development server may
  *   reach; a production server rightly refuses it.
@@ -106,6 +108,7 @@ const DEV_SPECS = [
   "**/builder-entry-content-rich-text.spec.ts",
   "**/builders-panel.spec.ts",
   "**/entry-form-widths.spec.ts",
+  "**/user-fields.spec.ts",
   "**/builder-canvas-embed.spec.ts",
   "**/removed-from-code-singles-list.spec.ts",
   "**/builder-fonts.spec.ts",
