@@ -866,19 +866,8 @@ function innermostGroupFields(
   let fields = storedAtLevel(entity.fields);
   let depth = 0;
   for (let at = 0; at < groups.length; at += 1) {
-    const name = groups[at] ?? "";
-    const container =
-      namedGroupIn(fields, name) ??
-      (throughRows && isRowIndex(groups[at + 1])
-        ? namedRepeaterIn(fields, name)
-        : undefined);
-    if (container === undefined) {
-      throw refuse(
-        throughRows
-          ? "is not inside named groups and repeater rows alone"
-          : "is not inside named groups alone"
-      );
-    }
+    const container = containerAt(fields, groups, at, throughRows);
+    if (container === undefined) throw refuse(notContainedWhy(throughRows));
     if (groupKeptPerLanguage(entity, container, depth)) {
       throw refuse(`is inside a ${container.type} kept per language`);
     }
@@ -888,6 +877,29 @@ function innermostGroupFields(
     fields = storedAtLevel(container.fields);
   }
   return fields;
+}
+
+/**
+ * The container `groups[at]` names among `fields`: a named group, or where
+ * rows are walked, a repeater the next step names a row of.
+ */
+function containerAt(
+  fields: readonly FieldDefinition[],
+  groups: readonly string[],
+  at: number,
+  throughRows: boolean
+): NamedGroup | undefined {
+  const name = groups[at] ?? "";
+  const group = namedGroupIn(fields, name);
+  if (group !== undefined || !throughRows) return group;
+  return isRowIndex(groups[at + 1]) ? namedRepeaterIn(fields, name) : undefined;
+}
+
+/** Why a path through anything else is refused. */
+function notContainedWhy(throughRows: boolean): string {
+  return throughRows
+    ? "is not inside named groups and repeater rows alone"
+    : "is not inside named groups alone";
 }
 
 /** Whether `step` names a row by its index: digits alone. */
