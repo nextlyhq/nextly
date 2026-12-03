@@ -28,7 +28,9 @@ import {
 const loadConfig = vi.hoisted(() => vi.fn());
 vi.mock("../../utils/config-loader", () => ({ loadConfig }));
 
-const { runGenerateTypes } = await import("../generate-types");
+const { runGenerateTypes, writeConfiguredTypes } = await import(
+  "../generate-types"
+);
 const { runBuild } = await import("../build");
 const { createContext } = await import("../../program");
 
@@ -82,6 +84,9 @@ async function site(
               type: "relationship",
               options: { target: "open_positions", relationType: "manyToMany" },
             },
+            // An upload as the Builder stores it: no target, since it always
+            // points at media.
+            { name: "cover", type: "upload" },
           ],
         },
         {
@@ -142,7 +147,7 @@ async function generate(
 async function build(
   cwd: string,
   options: { declare?: boolean } = {}
-): Promise<void> {
+): Promise<string[]> {
   const context = createContext({ cwd });
   for (const quiet of [
     "info",
@@ -152,14 +157,15 @@ async function build(
     "newline",
     "divider",
     "item",
-    "warn",
   ] as const) {
     vi.spyOn(context.logger, quiet).mockImplementation(() => {});
   }
+  const warn = vi.spyOn(context.logger, "warn").mockImplementation(() => {});
   vi.spyOn(process, "exit").mockImplementation(code => {
     throw new Error(`exit ${String(code)}`);
   });
   await runBuild({ cwd, skipMigrationsCheck: true, ...options }, context);
+  return warn.mock.calls.map(call => String(call[0]));
 }
 
 const typesOf = (cwd: string) => readFile(join(cwd, TYPES_FILE), "utf8");
@@ -222,6 +228,15 @@ describe("generate:types with Schema Builder entities", () => {
     expect(types).toMatch(/related_roles\??: \(string \| [A-Za-z]+\)\[\]/);
   });
 
+  it("types a Builder upload, which names no target, as a media reference", async () => {
+    const cwd = await site();
+
+    await generate(cwd);
+    const types = await typesOf(cwd);
+
+    expect(types).toMatch(/cover\??: string \| MediaFile\b/);
+  });
+
   it("names the Builder collection's events and permissions in EventName and PermissionSlug", async () => {
     const cwd = await site();
 
@@ -268,6 +283,28 @@ describe("generate:types with Schema Builder entities", () => {
   });
 });
 
+describe("writeConfiguredTypes (db:sync --types)", () => {
+  it("writes the file generate:types writes, Builder entities and the declaration included", async () => {
+    const cwd = await site();
+    const context = createContext({ cwd });
+    vi.spyOn(context.logger, "warn").mockImplementation(() => {});
+
+    const written = await writeConfiguredTypes(
+      await loadConfig(),
+      cwd,
+      context.logger
+    );
+    const synced = await typesOf(cwd);
+    await generate(cwd);
+
+    expect(written).toBe(join(cwd, TYPES_FILE));
+    expect(synced).toMatch(/"open_positions":/);
+    expect(synced).toMatch(/"blog":/);
+    expect(synced).toContain(DECLARATION);
+    expect(await typesOf(cwd)).toBe(synced);
+  });
+});
+
 describe("typescript.declare", () => {
   it("leaves the module declaration out of generate:types where it is false", async () => {
     const cwd = await site({ declare: false });
@@ -293,6 +330,19 @@ describe("typescript.declare", () => {
     await generate(cwd);
 
     expect(await typesOf(cwd)).toContain(DECLARATION);
+  });
+
+  it("says in build where Zod schemas an earlier run wrote are, when it writes none", async () => {
+    const cwd = await site();
+    await mkdir(join(cwd, "src/db/schemas/collections/zod"), {
+      recursive: true,
+    });
+
+    const warned = await build(cwd);
+
+    expect(warned.join("\n")).toMatch(
+      /src\/db\/schemas\/collections\/zod holds Zod schemas an earlier run wrote/
+    );
   });
 
   it("builds the types of a site whose whole schema is made in the Builder", async () => {

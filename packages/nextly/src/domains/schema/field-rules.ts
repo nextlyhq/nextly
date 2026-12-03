@@ -108,20 +108,6 @@ export function usesJunctionTable(field: {
 }
 
 /**
- * Whether a reference field holds several references, which reads serve as a list: one
- * declaring `hasMany`, as code-first fields do, or a relationship kept in a junction table
- * (`usesJunctionTable`), as the Builder and the registry spell a many-to-many. The type and Zod
- * generators ask this, so a Builder many-to-many is typed as the list it is read as.
- */
-export function holdsManyReferences(field: {
-  type?: unknown;
-  hasMany?: unknown;
-  options?: unknown;
-}): boolean {
-  return field.hasMany === true || usesJunctionTable(field);
-}
-
-/**
  * Whether a field becomes a column of the table it is declared on.
  *
  * The single answer to that question: the column descriptor's `classifyFieldKind` and

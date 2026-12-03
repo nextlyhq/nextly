@@ -786,8 +786,13 @@ async function generateAllFiles(
     );
     zodFiles = [...zodSchemas, zodIndex];
   } else {
+    // Said where it is found, and counted with the build's warnings: the count
+    // alone names neither the folder nor what to do about it.
     const notice = earlierZodSchemasNotice(cwd, config);
-    if (notice !== undefined) result.warnings.push(notice);
+    if (notice !== undefined) {
+      logger.warn(notice);
+      result.warnings.push(notice);
+    }
   }
 
   // Generate TypeScript types

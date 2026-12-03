@@ -50,7 +50,7 @@ import { DEFAULT_TYPESCRIPT_CONFIG } from "../../../shared/types/config";
 import { extractFieldGroupReferences } from "../../field-groups/storage/field-group-field-type";
 import { currentFieldGroupTypeKey } from "../../field-groups/storage/field-group-type-key";
 import { workflowAttachedTo } from "../../workflows/registry";
-import { holdsManyReferences } from "../field-rules";
+import { relationHoldsReferenceList } from "../field-rules";
 
 import { renderFieldMember } from "./field-nullability";
 import {
@@ -1186,10 +1186,14 @@ export class TypeGenerator {
     };
 
     // `relationTo` as a code-first field names it, else the `options.target` a Builder or
-    // registry field names it by, as reads resolve it; and many-valued as reads serve it.
+    // registry field names it by, as reads resolve it; and an upload naming neither points at
+    // media, as reads expand it (the Builder's uploads name no target). Many-valued as reads
+    // serve it.
     const relationTo =
-      reference.relationTo ?? relationshipTargetSlug(reference) ?? undefined;
-    const many = holdsManyReferences(reference);
+      reference.relationTo ??
+      relationshipTargetSlug(reference) ??
+      (reference.type === "upload" ? "media" : undefined);
+    const many = relationHoldsReferenceList(reference);
 
     if (!relationTo) {
       return many ? "string[]" : "string";

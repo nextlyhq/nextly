@@ -591,6 +591,38 @@ export function earlierZodSchemasNotice(
 }
 
 /**
+ * Writes the configured types file as `generate:types` writes it, from the same records and with
+ * the same `typescript.declare`, for a command that writes it beside other work (`db:sync
+ * --types`): a sync writing it from its own collections alone dropped every Single, field group
+ * and Schema Builder entity the other commands had typed. Answers the file's path.
+ */
+export async function writeConfiguredTypes(
+  configResult: LoadConfigResult,
+  cwd: string,
+  logger: { warn(message: string): void }
+): Promise<string> {
+  const { config } = configResult;
+  const records = await generationRecordsOf(configResult, cwd, logger);
+  const types = generateTypesFile({
+    cwd,
+    outputFile: config.typescript.outputFile,
+    config,
+    plugins: config.plugins ?? [],
+    ...records,
+    moduleAugmentation: writesModuleDeclaration(undefined, config),
+  });
+  await writeGeneratedOutput(
+    { zod: [], types },
+    {
+      cwd,
+      outputFile: config.typescript.outputFile,
+      warn: message => logger.warn(message),
+    }
+  );
+  return types.path;
+}
+
+/**
  * The records the types and Zod schemas are generated from, for `generate:types` and `build`
  * alike: every entity the configuration declares, plugins' contributions included, then every
  * Schema Builder entity in `db.uiSchemaFile` that no code-first entity of its kind shadows.
