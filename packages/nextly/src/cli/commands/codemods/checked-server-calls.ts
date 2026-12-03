@@ -189,6 +189,9 @@ function unwrapped(node: unknown): unknown {
   while (
     isNode(current) &&
     (current.type === "TSNonNullExpression" ||
+      current.type === "TSAsExpression" ||
+      current.type === "TSSatisfiesExpression" ||
+      current.type === "TSTypeAssertion" ||
       current.type === "AwaitExpression" ||
       current.type === "ParenthesizedExpression")
   ) {
@@ -259,8 +262,22 @@ function isNextly(node: unknown, bound: ReadonlySet<string>): boolean {
   const value = unwrapped(node);
   if (!isNode(value)) return false;
   if (value.type === "Identifier") return bound.has(value.name as string);
-  if (memberName(value) === "nextly") return true;
+  if (memberName(value) === "nextly") return onRequest(value.object);
   return isGetterCall(value);
+}
+
+/**
+ * Whether `node` is a request, whose `nextly` a hook is handed: `req`,
+ * `request`, or any `.req`. Another object's `nextly` was passed in, and may
+ * be an instance whose default the codemod cannot see.
+ */
+function onRequest(node: unknown): boolean {
+  const value = unwrapped(node);
+  const name =
+    isNode(value) && value.type === "Identifier"
+      ? (value.name as string)
+      : memberName(value);
+  return name === "req" || name === "request";
 }
 
 /** Whether `id` is declared with the type `Nextly`: `(api: Nextly) => …`. */
@@ -292,6 +309,16 @@ interface Bound {
    * is not known here: its calls are listed, never rewritten.
    */
   ambiguous: Set<string>;
+  /**
+   * Names bound to what a function of the file's own returns
+   * (`const api = await getCms()`), by that function's name: possibly the
+   * Direct API, which the codemod cannot see.
+   */
+  unknown: Map<string, string>;
+  /** Names a Direct API namespace was taken off into: `const { users } = nextly`. */
+  namespaces: Set<string>;
+  /** The file that configures the shared instance with `requireNextly(config)`, if any. */
+  sharedConfiguredIn?: string;
 }
 
 /** Whether `node` is `new Nextly(…)`: an instance whose default its own options set. */
@@ -367,7 +394,13 @@ function declaredNames(node: SyntaxNode): string[] {
     node.type === "FunctionDeclaration" || node.type === "ClassDeclaration"
       ? named(node.id)
       : [];
-  const params = Array.isArray(node.params) ? node.params.flatMap(named) : [];
+  const params = Array.isArray(node.params)
+    ? node.params.flatMap(param =>
+        isNode(param) && param.type === "ObjectPattern"
+          ? patternNames(param)
+          : named(param)
+      )
+    : [];
   const caught = node.type === "CatchClause" ? named(node.param) : [];
   return [...own, ...params, ...caught];
 }
@@ -402,9 +435,40 @@ function readAssignment(
   const plain = unwrapped(value);
   const service =
     isNode(plain) && nameOf(unwrapped(plain.object)) === "services";
-  if (!bindName(name, value, bound, constructed) && !service) {
-    elsewhere.add(name);
+  if (bindName(name, value, bound, constructed) || service) return;
+  elsewhere.add(name);
+  // `const media = nextly.media`: a namespace taken off the instance.
+  const namespace = memberName(plain);
+  if (
+    namespace !== undefined &&
+    DIRECT_NAMESPACES.has(namespace) &&
+    isNextly((plain as SyntaxNode).object, bound.nextly)
+  ) {
+    bound.namespaces.add(name);
+    return;
   }
+  // `const api = await getCms()`: what a function of the file's own returns.
+  const source = unknownSource(plain);
+  if (source !== undefined) bound.unknown.set(name, source);
+}
+
+/**
+ * `const { … } = value`: names taken out of `.services` are plugin services;
+ * out of anything else, something else (`elsewhere`), and those taken off the
+ * Direct API are its namespaces.
+ */
+function readDestructure(
+  node: SyntaxNode,
+  bound: Bound,
+  elsewhere: Set<string>
+): void {
+  if (node.type !== "VariableDeclarator" || !isNode(node.id)) return;
+  serviceBindings(node.id, node.init, bound.services);
+  if (nameOf(unwrapped(node.init)) === "services") return;
+  const names = patternNames(node.id);
+  for (const name of names) elsewhere.add(name);
+  if (!isNextly(node.init, bound.nextly)) return;
+  for (const name of names) bound.namespaces.add(name);
 }
 
 /**
@@ -445,6 +509,8 @@ function boundNames(root: SyntaxNode): Bound {
     configured: new Set(),
     services: new Map(),
     ambiguous: new Set(),
+    unknown: new Map(),
+    namespaces: new Set(),
   };
   // Every name the file also declares as something else.
   const declaredElsewhere = new Set<string>();
@@ -461,13 +527,7 @@ function boundNames(root: SyntaxNode): Bound {
       bound.typed.add(node.name as string);
       return;
     }
-    if (node.type === "VariableDeclarator" && isNode(node.id)) {
-      serviceBindings(node.id, node.init, bound.services);
-      // Names taken out of anything but `.services` are something else.
-      if (nameOf(unwrapped(node.init)) !== "services") {
-        for (const name of patternNames(node.id)) declaredElsewhere.add(name);
-      }
-    }
+    readDestructure(node, bound, declaredElsewhere);
   });
   for (const name of constructed) bound.nextly.delete(name);
   for (const name of bound.configured) bound.nextly.delete(name);
@@ -479,6 +539,12 @@ function boundNames(root: SyntaxNode): Bound {
       bound.nextly.delete(name);
       bound.ambiguous.add(name);
     }
+  }
+  // `nextly` itself, where the file declares or imports it as something else:
+  // a parameter, or a site's own module's export.
+  if (declaredElsewhere.has("nextly")) {
+    bound.nextly.delete("nextly");
+    bound.ambiguous.add("nextly");
   }
   for (const name of [...bound.services.keys()]) {
     if (declaredElsewhere.has(name)) {
@@ -740,22 +806,8 @@ function directDecision(source: string, call: SyntaxNode): Decision {
       edits: [firstEntry(source, object, "overrideAccess: true")],
     };
   }
-  // Options held in a name: trusted where they leave `overrideAccess`
-  // undefined, as the old default was, and as they say where they set it.
-  if (options.type === "Identifier") {
-    const name = options.name as string;
-    return {
-      kind: "edit",
-      edits: [
-        {
-          start: options.start as number,
-          end: options.end as number,
-          text: `{ ...${name}, overrideAccess: ${name}.overrideAccess ?? true }`,
-        },
-      ],
-    };
-  }
-  // Built by any other expression, which reading twice could change.
+  // Held in a name or built by an expression: it may set `overrideAccess`
+  // to undefined, or name a person, whom trust would refuse.
   return SPREAD_LISTING;
 }
 
@@ -771,14 +823,17 @@ function ambiguousListing(name: string): Decision {
 const SPREAD_LISTING: Decision = {
   kind: "list",
   reason:
-    "its options spread in a value that may set `overrideAccess` to undefined: where it must skip the rules, give it `overrideAccess: true`",
+    "its options are held in or spread in a value, which may set `overrideAccess` to undefined or name a person: where it must skip the rules, give it `overrideAccess: true`",
 };
 
 /** A plugin service call: `as: "system"` where it named no caller and no `as`. */
 function serviceDecision(
   source: string,
   call: SyntaxNode,
-  at: number
+  at: number,
+  // Whether the method ignored the caller its options named, and so ran as
+  // the system whoever they named: `users` and the media reads.
+  ignoredItsCaller = false
 ): Decision {
   const args = (call.arguments as SyntaxNode[]) ?? [];
   if (args.some(arg => arg.type === "SpreadElement")) {
@@ -822,6 +877,15 @@ function serviceDecision(
   if (access.said === "stated") return { kind: "leave" };
   if (access.said === "unsure") return unsureListing(access.key);
   if (keys.has("user")) {
+    // `users` and the media reads ignored the caller they were handed, so
+    // ran as the system whoever it named; they are now checked as that user.
+    if (ignoredItsCaller) {
+      return {
+        kind: "list",
+        reason:
+          'it names a `user` and no `as`: it ran as the system whoever it named, and is now checked as that user; where the plugin acts for itself, add `as: "system"`',
+      };
+    }
     // Checked as the user when one is there, as before; but a user that is
     // absent at run time ran as the system, and is now a visitor.
     return {
@@ -868,7 +932,7 @@ function serviceReached(
   owner: unknown,
   method: string,
   services: ReadonlyMap<string, string>
-): { at: number } | { list: string; at?: number } | undefined {
+): { at: number; service: string } | { list: string; at?: number } | undefined {
   const isIdentifier = isNode(owner) && owner.type === "Identifier";
   const local = isIdentifier ? services.get(owner.name as string) : undefined;
   const parent =
@@ -883,7 +947,7 @@ function serviceReached(
   if (service !== undefined && Object.hasOwn(SERVICE_OPTIONS_AT, service)) {
     const positions = SERVICE_OPTIONS_AT[service];
     return Object.hasOwn(positions, method)
-      ? { at: positions[method] }
+      ? { at: positions[method], service }
       : undefined;
   }
   // `deps.collections.updateEntry(…)`: likely the collection service handed
@@ -980,7 +1044,8 @@ function directHandles(
   const parent = isNode(owner) ? unwrapped(owner.object) : undefined;
   // `nextly.media.folders.list(...)`: a namespace inside `media`.
   const ofNamespace =
-    namespace === "folders" && memberName(parent) === "media"
+    (namespace === "folders" && memberName(parent) === "media") ||
+    (namespace === "settings" && memberName(parent) === "workflows")
       ? unwrapped((parent as SyntaxNode).object)
       : namespace !== undefined && DIRECT_NAMESPACES.has(namespace)
         ? parent
@@ -1051,15 +1116,69 @@ function handleListing(
         "it is made on `requireNextly(config)`'s instance, whose default is set where it was first built: if it must skip the rules, add `overrideAccess: true`",
     };
   }
+  // `deps.nextly.find(…)`: a `nextly` held on something other than a request.
+  if (handles.some(handle => memberName(unwrapped(handle)) === "nextly")) {
+    return {
+      kind: "list",
+      reason:
+        "it is made on a `nextly` passed in, which may be an instance of its own: if it is the shared one, add `overrideAccess: true`",
+    };
+  }
+  // A Direct API method it can tell from another API's: one only the Direct
+  // API has, or one asked of a collection or a Single by name.
+  const recognisable = DISTINCT_DIRECT_METHODS.has(method) || namesTarget(call);
+  // `const api = await getCms(); api.findSingle(…)`.
+  const held = handles.find(
+    handle =>
+      isNode(handle) &&
+      handle.type === "Identifier" &&
+      bound.unknown.has(handle.name as string)
+  );
+  if (held !== undefined && (held === ofNamespace || recognisable)) {
+    return {
+      kind: "list",
+      reason: `it is made on what \`${bound.unknown.get((held as SyntaxNode).name as string)}()\` returns: if that is the shared instance, add \`overrideAccess: true\``,
+    };
+  }
   // `(await instance()).findByID(...)`, `instance().users.find(...)`.
   const source =
     unknownSource(ofNamespace) ??
-    (DISTINCT_DIRECT_METHODS.has(method) ? unknownSource(top) : undefined);
+    (recognisable ? unknownSource(top) : undefined);
   if (source === undefined) return undefined;
   return {
     kind: "list",
     reason: `it is made on what \`${source}()\` returns: if that is the shared instance, add \`overrideAccess: true\``,
   };
+}
+
+/** Whether a call's options name a collection or a Single: `{ collection }`, `{ slug }`. */
+function namesTarget(call: SyntaxNode): boolean {
+  const object = objectLiteral(((call.arguments as SyntaxNode[]) ?? [])[0]);
+  if (!object) return false;
+  const { keys } = keysOf(object);
+  return keys.has("collection") || keys.has("slug");
+}
+
+/**
+ * Whether a computed method, `owner[op](…)`, is called on the Direct API, one
+ * of its namespaces, or a plugin service.
+ */
+function computedReachesServer(owner: unknown, bound: Bound): boolean {
+  if (isNextly(owner, bound.nextly)) return true;
+  const value = unwrapped(owner);
+  if (!isNode(value)) return false;
+  if (value.type === "Identifier") {
+    const name = value.name as string;
+    return bound.services.has(name) || bound.namespaces.has(name);
+  }
+  const namespace = memberName(value);
+  const parent = unwrapped(value.object);
+  return (
+    (namespace !== undefined &&
+      DIRECT_NAMESPACES.has(namespace) &&
+      isNextly(parent, bound.nextly)) ||
+    nameOf(parent) === "services"
+  );
 }
 
 /** What the codemod does with a call to a plugin service, `owner.method(...)`. */
@@ -1086,7 +1205,13 @@ function serviceCallDecision(
   }
   const service = serviceReached(owner, method, bound.services);
   if (!service) return undefined;
-  if (!("list" in service)) return serviceDecision(source, call, service.at);
+  if (!("list" in service)) {
+    const ignoredItsCaller =
+      service.service === "users" ||
+      (service.service === "media" &&
+        Object.hasOwn(MEDIA_READ_OPTIONS_AT, method));
+    return serviceDecision(source, call, service.at, ignoredItsCaller);
+  }
   // Options that already say who the call is made as need nothing.
   const named =
     service.at === undefined
@@ -1110,9 +1235,21 @@ function decide(
 
   // `nextly[operation](...)`: which method runs is decided at run time.
   if (member.computed) {
-    return isNextly(owner, bound.nextly)
+    return computedReachesServer(owner, bound)
       ? { kind: "list", reason: "the method it calls is chosen at run time" }
       : undefined;
+  }
+  // `const { users } = nextly; users.find(…)`: a namespace taken off.
+  if (
+    isNode(owner) &&
+    owner.type === "Identifier" &&
+    bound.namespaces.has(owner.name as string)
+  ) {
+    return {
+      kind: "list",
+      reason:
+        "it is made on a namespace taken off the instance: if that is the shared one, add `overrideAccess: true`",
+    };
   }
   if (method === undefined) return undefined;
 
@@ -1121,7 +1258,14 @@ function decide(
   const { top, ofNamespace } = directHandles(owner, method);
   const instance = isNextly(ofNamespace, bound.nextly) ? ofNamespace : top;
   if (instance !== undefined && isNextly(instance, bound.nextly)) {
-    return directDecision(source, call);
+    const decision = directDecision(source, call);
+    // Its default was set where another file configured it, unseen here.
+    return decision.kind === "edit" && bound.sharedConfiguredIn !== undefined
+      ? {
+          kind: "list",
+          reason: `the shared instance is configured with \`requireNextly(config)\` in ${bound.sharedConfiguredIn}, whose default its calls follow: where one must skip the rules, add \`overrideAccess: true\``,
+        }
+      : decision;
   }
   // A handle whose instance, or whose default, is not known here.
   const listed = handleListing(call, method, { top, ofNamespace }, bound);
@@ -1129,6 +1273,16 @@ function decide(
   // `ctx.services.collections.createEntry(...)`, a service the file bound
   // (`const { media } = ctx.services`), and calls to list instead.
   return serviceCallDecision(source, call, owner, method, bound);
+}
+
+/** What a run knows of the project beyond the file it rewrites. */
+export interface CodemodOptions {
+  /**
+   * The file that configures the shared instance with `requireNextly(config)`,
+   * found by a first pass over the run's files: the shared instance's default
+   * is set there, so its calls elsewhere are listed, not rewritten.
+   */
+  sharedConfiguredIn?: string;
 }
 
 /** The parser `parse` reads a file with, for its extension. */
@@ -1146,7 +1300,8 @@ function parserPlugins(file: string): ("typescript" | "jsx")[] {
 export function rewriteCheckedServerCalls(
   source: string,
   file: string,
-  parser: typeof parse
+  parser: typeof parse,
+  options: CodemodOptions = {}
 ): CodemodResult | { unreadable: string } {
   let root: SyntaxNode;
   try {
@@ -1161,6 +1316,9 @@ export function rewriteCheckedServerCalls(
     };
   }
   const bound = boundNames(root);
+  if (options.sharedConfiguredIn !== undefined) {
+    bound.sharedConfiguredIn = options.sharedConfiguredIn;
+  }
   const edits: Edit[] = [];
   const rewritten: CallSite[] = [];
   const unrewritable: CallSite[] = [];

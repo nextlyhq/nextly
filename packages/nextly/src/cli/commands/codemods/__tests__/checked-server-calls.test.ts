@@ -75,15 +75,20 @@ describe("a Direct API call that relied on the trusted default", () => {
     ]);
   });
 
-  it("keeps options held in a name trusted where they leave it undefined, and lists any other expression", () => {
-    expect(run(`nextly.findSingle(args);`).output).toBe(
-      `nextly.findSingle({ ...args, overrideAccess: args.overrideAccess ?? true });`
-    );
-    const built = `nextly.find(build(slug));`;
-    expect(run(built).output).toBe(built);
-    expect(run(built).unrewritable.map(site => site.reason)).toEqual([
-      expect.stringContaining("may set `overrideAccess` to undefined"),
-    ]);
+  it("lists options held in a name or built by an expression, which may set access or name a person", () => {
+    // Trust added to options that name a `principal` would be refused, and
+    // trust put before them may be overwritten: neither is safe to write.
+    for (const source of [
+      `nextly.findSingle(args);`,
+      `nextly.find(build(slug));`,
+      `nextly.find({ ...asAccount, collection: "orders" });`,
+    ]) {
+      expect(run(source).output, source).toBe(source);
+      expect(
+        run(source).unrewritable.map(site => site.reason),
+        source
+      ).toEqual([expect.stringContaining("may set `overrideAccess`")]);
+    }
   });
 
   it("rewrites a call nested in another's options too", () => {
@@ -572,5 +577,75 @@ describe("access the codemod cannot be sure of", () => {
     expect(rewritten).toEqual([]);
     expect(unrewritable.map(site => site.line)).toEqual([2, 4]);
     expect(unrewritable[0]?.reason).toContain("also names something else");
+  });
+
+  it("lists a `nextly` it cannot place: a parameter, a member, or another module's", () => {
+    for (const source of [
+      `function loadSettings({ nextly }) {\n  return nextly.findSingle({ slug: "s" });\n}`,
+      `const read = (nextly: Nextly) => nextly.find({ collection: "a" });`,
+      `await deps.nextly.find({ collection: "a" });`,
+      `import { nextly } from "@/lib/nextly";\nawait nextly.find({ collection: "a" });`,
+    ]) {
+      const { output, rewritten, unrewritable } = run(source);
+      expect(output, source).toBe(source);
+      expect(rewritten, source).toEqual([]);
+      expect(unrewritable, source).toHaveLength(1);
+    }
+    // A hook's `req.nextly` is the shared instance, and stays rewritten.
+    expect(
+      run(`(req.nextly as Nextly).create({ collection: "a", data: {} });`)
+        .output
+    ).toBe(
+      `(req.nextly as Nextly).create({ overrideAccess: true, collection: "a", data: {} });`
+    );
+  });
+
+  it("lists, rather than misses, a handle it cannot follow", () => {
+    for (const source of [
+      `const api = await getCms();\nawait api.findSingle({ slug: "s" });`,
+      // A module, so `await (…)` is an await and not a call to `await`.
+      `export {};\nawait (await instance()).find({ collection: "a" });`,
+      `const { users } = nextly;\nawait users.find({});`,
+      `const media = nextly.media;\nawait media.find({});`,
+      `await ctx.services.collections[op](slug, data);`,
+      `await nextly.users[op]({});`,
+    ]) {
+      const { output, rewritten, unrewritable } = run(source);
+      expect(output, source).toBe(source);
+      expect(rewritten, source).toEqual([]);
+      expect(unrewritable, source).toHaveLength(1);
+      expect(unrewritable[0]?.reason, source).not.toContain("`await()`");
+    }
+  });
+
+  it("reaches workflows.settings, a namespace inside workflows", () => {
+    expect(run(`await nextly.workflows.settings.read({});`).output).toBe(
+      `await nextly.workflows.settings.read({ overrideAccess: true });`
+    );
+  });
+
+  it("lists the shared instance's calls when another file configures it", () => {
+    const source = `await nextly.find({ collection: "a" });`;
+    const result = rewriteCheckedServerCalls(source, "app/page.ts", parse, {
+      sharedConfiguredIn: "instrumentation.ts",
+    });
+    if ("unreadable" in result) throw new Error(result.unreadable);
+    expect(result.output).toBe(source);
+    expect(result.unrewritable.map(site => site.reason)).toEqual([
+      expect.stringContaining("instrumentation.ts"),
+    ]);
+  });
+
+  it("says a users or media call naming a user ran as the system, unlike a collections call", () => {
+    const users = run(`await ctx.services.users.findById(id, { user });`);
+    expect(users.unrewritable.map(site => site.reason)).toEqual([
+      expect.stringContaining("ran as the system"),
+    ]);
+    const entries = run(
+      `await ctx.services.collections.createEntry(slug, data, { user });`
+    );
+    expect(entries.unrewritable.map(site => site.reason)).toEqual([
+      expect.stringContaining("if the user can be absent"),
+    ]);
   });
 });

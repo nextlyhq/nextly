@@ -86,6 +86,28 @@ describe("nextly codemods run", () => {
     expect(printed).toContain("Dry run: nothing was changed.");
   });
 
+  it("lists the shared instance's calls in every file when one file configures it", async () => {
+    // `requireNextly(config)` sets the default every shared-instance call in
+    // the project follows, wherever it is made.
+    await project({
+      "instrumentation.ts":
+        "export const boot = () => requireNextly({ overrideAccess: false });\n",
+      "app/page.ts": TRUSTED_READ,
+    });
+    const report = JSON.parse(await run({ dryRun: true, json: true })) as {
+      files: {
+        path: string;
+        rewritten: unknown[];
+        unrewritable: { reason: string }[];
+      }[];
+    };
+    const page = report.files.find(file => file.path === "app/page.ts");
+    expect(page?.rewritten).toEqual([]);
+    expect(page?.unrewritable.map(site => site.reason)).toEqual([
+      expect.stringContaining("instrumentation.ts"),
+    ]);
+  });
+
   it("rewrites on a real run, and lists the call it could not", async () => {
     await project({ "src/a.ts": TRUSTED_READ, "src/b.ts": LEFT_FOR_HAND });
     const report = JSON.parse(await run({ json: true })) as {

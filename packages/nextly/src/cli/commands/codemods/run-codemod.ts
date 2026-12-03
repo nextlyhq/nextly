@@ -125,6 +125,24 @@ type Logger = ReturnType<typeof createContext>["logger"];
 type Ran = Awaited<ReturnType<typeof runOver>>;
 
 /** What the codemod came to over `files`, written unless `dryRun`. */
+/**
+ * The first of `files` that configures the shared instance with
+ * `requireNextly(config)`, by its project path. Read before any file is
+ * rewritten: that call sets the default every shared-instance call in the
+ * project follows, wherever they are.
+ */
+async function configuringFile(
+  files: string[],
+  root: string
+): Promise<string | undefined> {
+  for (const file of files) {
+    const source = await readFile(file, "utf8");
+    if (/\brequireNextly\(\s*[^\s)]/.test(source))
+      return projectPath(root, file);
+  }
+  return undefined;
+}
+
 async function runOver(
   files: string[],
   root: string,
@@ -137,10 +155,16 @@ async function runOver(
   const { parse } = await import("@babel/parser");
   const reports: FileReport[] = [];
   const unreadable: { path: string; error: string }[] = [];
+  const sharedConfiguredIn = await configuringFile(files, root);
   for (const file of files) {
     const source = await readFile(file, "utf8");
     const path = projectPath(root, file);
-    const result = codemod(source, file, parse);
+    const result = codemod(
+      source,
+      file,
+      parse,
+      sharedConfiguredIn === undefined ? {} : { sharedConfiguredIn }
+    );
     if ("unreadable" in result) {
       unreadable.push({ path, error: result.unreadable });
       continue;
