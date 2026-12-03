@@ -76,8 +76,9 @@ const SERVER = process.env.E2E_SERVER === "production" ? "production" : "dev";
  *   Builder's, which a production build turns off.
  * - `builder-field-gates`, `builder-runtime-collection`, `builder-nested-field`,
  *   `builder-repeater-row`, `release-add-documents`, `template-addresses`,
- *   `builder-design-card-address`, `builder-entry-content-rich-text`: each
- *   makes its collection through the Schema Builder's own calls.
+ *   `builder-design-card-address`, `builder-entry-content-rich-text`,
+ *   `builders-panel`, `entry-form-widths`: each makes its collection through
+ *   the Schema Builder's own calls.
  * - `builder-fonts` and `builder-fonts-network`: their stand-in font
  *   catalogue is plain http on localhost, which only a development server may
  *   reach; a production server rightly refuses it.
@@ -100,6 +101,8 @@ const DEV_SPECS = [
   "**/template-addresses.spec.ts",
   "**/builder-design-card-address.spec.ts",
   "**/builder-entry-content-rich-text.spec.ts",
+  "**/builders-panel.spec.ts",
+  "**/entry-form-widths.spec.ts",
   "**/builder-canvas-embed.spec.ts",
   "**/removed-from-code-singles-list.spec.ts",
   "**/builder-fonts.spec.ts",
