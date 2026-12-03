@@ -189,7 +189,7 @@ function runAsCallerInMemo<A extends DirectAPIConfig & RunAsPrincipal, R>(
  * The acting identity a Direct API call carries, if it carries one.
  *
  * `DirectAPIConfig.user` is how a caller says who this operation is for --
- * required whenever `overrideAccess` is false, and available whenever the
+ * required by a checked call to a system resource, and available whenever the
  * caller knows. Forwarding it is what lets a write through this API be
  * attributed like a write through the admin, instead of the trail silently
  * covering one supported surface and not the other.
@@ -327,8 +327,8 @@ function asRouteCaller(userId: string, access: AccessOptions): AuthContext {
  * The caller a checked operation on a system resource is made as, or `null`
  * for a trusted one.
  *
- * Checked when the call, over the instance's defaults, says
- * `overrideAccess: false`. Read through `accessOptions`, so the identity and
+ * Checked unless the call, over the instance's defaults, says
+ * `overrideAccess: true`. Read through `accessOptions`, so the identity and
  * the key scope travel together as they do at every other namespace. A checked
  * call names who it is for, as a REST request must be signed in, so one that
  * names nobody is refused here.

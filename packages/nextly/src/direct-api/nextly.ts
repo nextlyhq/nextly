@@ -35,10 +35,13 @@
  *   id: 'post-123',
  * });
  *
- * // Create document -> MutationResult<T> = { message, item }
+ * // Create document -> MutationResult<T> = { message, item }. Calls are
+ * // checked by default, as a signed-out visitor where they name nobody;
+ * // trusted server code asks with `overrideAccess: true`.
  * const created = await nextly.create({
  *   collection: 'posts',
  *   data: { title: 'Hello', content: 'World' },
+ *   overrideAccess: true,
  * });
  * created.item;     // Post
  * created.message;  // string

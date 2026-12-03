@@ -11,8 +11,10 @@
  * `delete-users`, except that a person's own account needs only to be named,
  * as REST's `/api/me` and change-password routes need only a session. The
  * plugin acting as itself asks with `{ as: "system" }`, and is trusted.
- * Signing in (`authenticate`) is judged as REST's sign-in route judges it,
- * which serves a signed-out caller, so it is answered whoever the call names.
+ * `authenticate` asks nothing of its caller, as REST's sign-in serves a
+ * signed-out caller, so it is answered whoever the call names. It checks the
+ * password only: a sign-in plugin owns lockout, account state and rate
+ * limiting, which REST's sign-in route adds around the same check.
  *
  * The plugin view's own limits apply on top, whoever the call is made as: no
  * first account, no role reaching `super-admin`, and no change to such an
@@ -39,7 +41,8 @@ import { callerConfig, runAsCalled, type ServiceOpts } from "./service-opts";
 /**
  * @deprecated Pass {@link ServiceOpts}. A `RequestContext` is still accepted
  * and read as `ServiceOpts`: its `user` is checked as that user, and one
- * naming nobody is a visitor's call.
+ * naming nobody is a visitor's call, whatever else it carries: its
+ * `overrideAccess` is not read, so trust is asked for with `{ as: "system" }`.
  */
 export type LegacyUserCaller = RequestContext;
 
@@ -81,8 +84,10 @@ export interface PluginUserService {
   /** @experimental Delete an account. Needs `delete-users` when checked. */
   delete(userId: string, opts?: PluginUserCaller): Result<"delete">;
   /**
-   * @experimental Check a password and answer the account, as REST's sign-in
-   * does: answered whoever the call names, and refused for wrong credentials.
+   * @experimental Check a password and answer the account record, whoever the
+   * call names; refused for wrong credentials. It checks the password only: it
+   * counts no failed attempts, refuses no inactive, locked or unverified
+   * account, and limits no rate, so a sign-in plugin owns those.
    */
   authenticate(
     email: string,

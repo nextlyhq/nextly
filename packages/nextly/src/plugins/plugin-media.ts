@@ -11,9 +11,11 @@
  * since the library has no rule such a caller can be judged by. A refusal runs
  * before any work, so the library stays as it was.
  *
- * The plugin acting as itself, with no options or `{ as: "system" }`, stays
- * trusted. A `user` named beside `system` is the one the write is attributed
- * to: a folder records them as its creator.
+ * The plugin acting as itself asks with `{ as: "system" }`, and is trusted; a
+ * call with no options is a signed-out visitor's. A `user` named beside
+ * `system` is the one the write is attributed to: a folder records them as its
+ * creator. The reads of stored records are checked the same way
+ * ({@link PluginMediaReads}).
  *
  * @module plugins/plugin-media
  */
