@@ -8,6 +8,7 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 
 import { canvasBlock, canvasLayer } from "../support/canvas-frame";
+import { LOCK } from "../support/locks";
 import { test } from "../support/test";
 
 import { openEditorWith, selection } from "./editor-driver";
@@ -79,6 +80,11 @@ function numberShown(target: Locator): Promise<string> {
     .locator(".nx-spacing-overlay__value")
     .evaluate(element => getComputedStyle(element).visibility);
 }
+
+// Each test stores its blocks as the homepage's layout (`openEditorWith`) and
+// edits them there, so it holds the homepage's lock: no other spec writes the
+// homepage meanwhile.
+test.describe.configure({ lock: [LOCK.homepage] });
 
 test.describe("the spacing overlay over a small block", () => {
   test.describe.configure({ timeout: 180_000 });

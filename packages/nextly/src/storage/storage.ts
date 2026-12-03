@@ -48,6 +48,10 @@ import { env } from "../lib/env";
 
 import { LocalStorageAdapter } from "./adapters/local-adapter";
 import { LocalPrivateStore } from "./adapters/local-private-store";
+import {
+  DEFAULT_LOCAL_UPLOADS_DIR,
+  LEGACY_LOCAL_UPLOADS_DIR,
+} from "./adapters/local-types";
 import { assertClientUploadClaim } from "./client-upload-claim";
 import { keepsCopies } from "./keeps-copies";
 import {
@@ -100,14 +104,26 @@ export interface MediaStorageConfig {
    * @example
    * ```typescript
    * local: {
-   *   uploadDir: './public/uploads',
+   *   uploadDir: './.nextly/uploads',
    *   publicPath: '/uploads',
    * }
    * ```
    */
   local?: {
-    /** Directory to store uploaded files (default: ./public/uploads) */
+    /**
+     * Directory to store uploaded files (default: ./.nextly/uploads, with
+     * ./public/uploads as `previousUploadDir`). Outside `public/`, so every
+     * request for a file reaches Nextly's uploads route.
+     */
     uploadDir?: string;
+    /**
+     * The folder uploads were kept in before `uploadDir`, read from until its
+     * files are moved (`nextly media move-uploads`). Defaults to
+     * ./public/uploads when `uploadDir` is not given, and to none when it is.
+     *
+     * @experimental
+     */
+    previousUploadDir?: string;
     /** URL path prefix for serving files (default: /uploads) */
     publicPath?: string;
     /**
@@ -133,6 +149,27 @@ export interface MediaStorageConfig {
    * @experimental
    */
   privateCollections?: readonly string[];
+}
+
+/**
+ * The local disk adapter a collection no storage plugin lists uploads to. An
+ * upload directory given is used as given; the default is outside `public/`,
+ * reading the folder a site used before it until its files are moved.
+ */
+function defaultLocalAdapter(
+  local: MediaStorageConfig["local"]
+): LocalStorageAdapter {
+  const uploadDir = local?.uploadDir;
+  const previousUploadDir =
+    local?.previousUploadDir ??
+    (uploadDir === undefined ? LEGACY_LOCAL_UPLOADS_DIR : undefined);
+  return new LocalStorageAdapter({
+    basePath: uploadDir ?? DEFAULT_LOCAL_UPLOADS_DIR,
+    baseUrl: local?.publicPath ?? "/uploads",
+    ...(previousUploadDir !== undefined
+      ? { previousBasePath: previousUploadDir }
+      : {}),
+  });
 }
 
 /**
@@ -343,10 +380,7 @@ export class MediaStorage {
    */
   constructor(config?: MediaStorageConfig) {
     // Always create local adapter as the fallback
-    this.localAdapter = new LocalStorageAdapter({
-      basePath: config?.local?.uploadDir ?? "./public/uploads",
-      baseUrl: config?.local?.publicPath ?? "/uploads",
-    });
+    this.localAdapter = defaultLocalAdapter(config?.local);
     this.privateCollections = new Set(config?.privateCollections);
     // Links are signed with the install's secret, read on each use, as the
     // session handlers read it, so a rotation applies at once.

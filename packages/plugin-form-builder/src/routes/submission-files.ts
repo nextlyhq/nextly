@@ -11,6 +11,11 @@
  * - `GET /uploads-status`: whether this site can keep visitors' files, so
  *   the admin can say when it cannot and how to fix it. Asks reading forms
  *   or submissions.
+ * - `GET /visitor-files-move`: the dry run of moving visitors' files sent
+ *   before they were private out of the media library: what will move, and
+ *   what stays and why. Asks reading forms or submissions.
+ * - `POST /visitor-files-move`: run that move now rather than waiting for
+ *   the jobs runner, then answer the dry run again. Asks updating forms.
  *
  * Opening a file is never this plugin's: the link is Nextly's download,
  * which judges the person again by the files collection's read rule and
@@ -30,7 +35,16 @@ import {
 } from "@nextlyhq/plugin-sdk";
 
 import { FORM_UPLOADS_SLUG } from "../collections/uploads";
-import { formFilesSlug, uploadsStatus } from "../handlers/visitor-file-store";
+import {
+  MOVE_VISITOR_FILES_JOB,
+  moveDepsOf,
+  planMove,
+} from "../handlers/visitor-file-move";
+import {
+  fileStoreProblem,
+  formFilesSlug,
+  uploadsStatus,
+} from "../handlers/visitor-file-store";
 import type { ResolvedFormBuilderConfig } from "../types";
 
 import { toPageMeta } from "./public-forms";
@@ -132,11 +146,12 @@ async function listSubmissionFiles(
   return respondList(items, wholeList(items.length));
 }
 
-/** `GET /uploads-status`, for a person who may read forms or submissions. */
-async function readUploadsStatus(
+/** Refused unless the person may read forms or submissions. */
+async function mustReadFormsOrSubmissions(
   ctx: PluginRouteContext,
-  config: ResolvedFormBuilderConfig
-): Promise<Response> {
+  config: ResolvedFormBuilderConfig,
+  reason: string
+): Promise<void> {
   const caller = ctx.caller;
   const may =
     caller !== null &&
@@ -145,12 +160,57 @@ async function readUploadsStatus(
         "read",
         installed(ctx, config.formSubmissionOverrides.slug)
       )));
-  if (!may) {
-    throw NextlyError.forbidden({
-      logContext: { reason: "form-uploads-status" },
-    });
-  }
+  if (!may) throw NextlyError.forbidden({ logContext: { reason } });
+}
+
+/** `GET /uploads-status`, for a person who may read forms or submissions. */
+async function readUploadsStatus(
+  ctx: PluginRouteContext,
+  config: ResolvedFormBuilderConfig
+): Promise<Response> {
+  await mustReadFormsOrSubmissions(ctx, config, "form-uploads-status");
   return respondDoc(uploadsStatus(ctx));
+}
+
+/**
+ * The move's dry run, as the admin shows it: the plan, whether this site
+ * can keep the files now, and whether the person may run the move.
+ */
+async function moveReport(
+  ctx: PluginRouteContext,
+  config: ResolvedFormBuilderConfig
+): Promise<Response> {
+  const deps = moveDepsOf(ctx, config);
+  const plan = deps === undefined ? undefined : await planMove(deps);
+  const mayMove =
+    (await ctx.caller?.can(
+      "update",
+      installed(ctx, config.formOverrides.slug)
+    )) ?? false;
+  return respondDoc({
+    ...plan,
+    canMove: deps !== undefined && fileStoreProblem(ctx) === undefined,
+    mayMove,
+    docs: uploadsStatus(ctx).docs,
+  });
+}
+
+/** `GET /visitor-files-move`, for a person who may read forms or submissions. */
+async function readMovePlan(
+  ctx: PluginRouteContext,
+  config: ResolvedFormBuilderConfig
+): Promise<Response> {
+  await mustReadFormsOrSubmissions(ctx, config, "form-files-move-plan");
+  return moveReport(ctx, config);
+}
+
+/** `POST /visitor-files-move`: the move, run now, then its report again. */
+async function moveNow(
+  ctx: PluginRouteContext,
+  config: ResolvedFormBuilderConfig
+): Promise<Response> {
+  await ctx.services.jobs.runSweepNow(MOVE_VISITOR_FILES_JOB);
+  return moveReport(ctx, config);
 }
 
 /** The visitors' files routes, under the plugin's admin mount. */
@@ -170,6 +230,19 @@ export function submissionFilesRoutes(
       path: "/uploads-status",
       checksAccess: true,
       handler: (_req, ctx) => readUploadsStatus(ctx, config),
+    },
+    {
+      method: "GET",
+      path: "/visitor-files-move",
+      checksAccess: true,
+      handler: (_req, ctx) => readMovePlan(ctx, config),
+    },
+    {
+      method: "POST",
+      path: "/visitor-files-move",
+      requiredPermission: ({ collection }) =>
+        collection(config.formOverrides.slug, "update"),
+      handler: (_req, ctx) => moveNow(ctx, config),
     },
   ];
 }

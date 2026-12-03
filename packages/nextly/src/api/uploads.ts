@@ -1,17 +1,12 @@
 /**
  * Serve files stored by the local disk adapter, at the URLs it hands out.
  *
- * The local adapter writes into `public/uploads` and gives each file a URL
- * under `/uploads`, which Next.js serves as a static file. But `next start`
- * reads `public/` ONCE, when it starts, and serves only the files that were
- * there: a file uploaded afterwards answers 404 until the server restarts.
- * `next dev` reads the folder on every request, which is why the gap shows
- * only in production.
- *
- * Mounted at the adapter's URL as a catch-all route, this answers exactly the
- * requests Next.js has no static file for, since Next.js checks `public/`
- * before any dynamic route. So a file present at start is still served by
- * Next.js, and one uploaded since is served here, at the same URL.
+ * The local adapter writes into `.nextly/uploads`, outside `public/`, and
+ * gives each file a URL under `/uploads`. Next.js has no static file there,
+ * so every request for one reaches this route, mounted at the adapter's URL
+ * as a catch-all. A site whose files are still in `public/uploads` (not yet
+ * moved by `nextly media move-uploads`) has those served by Next.js as
+ * static files, which it checks before any route, and the rest here.
  *
  * ```typescript
  * // src/app/uploads/[...path]/route.ts
@@ -30,14 +25,25 @@
  * media, every request here is 404: those files have their own URLs on their
  * own hosts and never pass through this route.
  *
- * Uploaded media is public, as it is when Next.js serves it, so this asks for
- * no session. It is mounted outside `/admin` on purpose: the admin's session
- * cookie is scoped to `/admin`, and public assets should neither carry it nor
- * share the admin API's rate limits.
+ * A file is served to whoever may read the media library, asked as the media
+ * route asks it for an item's own file (`/api/media/<id>/raw`):
+ * - while the Public role reads media, to anyone, kept by any cache as long
+ *   as its key allows;
+ * - otherwise to a caller whose credential (an API key, or a session where
+ *   one reaches this path) may read media, kept by nobody (`private,
+ *   no-store`), so a shared cache never hands a gated file to someone this
+ *   route would refuse;
+ * - otherwise not at all: 404, the answer for a file that is not there.
+ * It is mounted outside `/admin` on purpose: the admin's session cookie is
+ * scoped to `/admin`, and public assets should neither carry it nor share
+ * the admin API's rate limits.
  *
  * @module api/uploads
  */
+import { isErrorResponse, requirePermission } from "../auth/middleware";
+import { visitorReadsSystemResource } from "../auth/resource-readable";
 import type { SanitizedNextlyConfig } from "../collections/config/define-config";
+import { SYSTEM_READ_POLICY } from "../domains/auth/system-write-policy";
 import { NextlyError } from "../errors/nextly-error";
 import { getCachedNextly, getNextly } from "../init";
 import {
@@ -69,11 +75,33 @@ export interface UploadsHandlerOptions {
 // Responses
 // ============================================================
 
-/** The one answer for every file this route will not send. */
+/**
+ * The one answer for every file this route will not send, kept by nobody:
+ * a refusal can turn into a file once the caller may read it.
+ */
 function notFound(request: Request): Response {
-  return buildErrorResponse(NextlyError.notFound(), {
+  const response = buildErrorResponse(NextlyError.notFound(), {
     requestId: readOrGenerateRequestId(request),
   });
+  response.headers.set("Cache-Control", "no-store");
+  return response;
+}
+
+/** How a file is kept by those it is sent to: by any cache, or by none. */
+const KEPT_BY_NOBODY = "private, no-store";
+
+/**
+ * Who may be sent the files below this route, as the media route decides it
+ * for an item's own file: `"anyone"` while the Public role reads media, a
+ * caller whose credential may read media (`"caller"`), or nobody (`null`).
+ * The visitor is asked first, so a public file's answer is the same for
+ * everyone and any cache may keep it.
+ */
+async function readerOf(request: Request): Promise<"anyone" | "caller" | null> {
+  const resource = SYSTEM_READ_POLICY.media.read.resource;
+  if (await visitorReadsSystemResource(resource)) return "anyone";
+  const auth = await requirePermission(request, "read", resource);
+  return isErrorResponse(auth) ? null : "caller";
 }
 
 /**
@@ -126,9 +154,16 @@ async function serveStoredFile(
 ): Promise<Response> {
   const found = findStoredPath(new URL(request.url).pathname);
   if (found === null) return notFound(request);
+  // Asked before the file is opened: who may read it decides whether it is
+  // looked for at all.
+  const reader = await readerOf(request);
+  if (reader === null) return notFound(request);
   const file = await found.adapter.openForServing(found.storedPath);
   if (file === null) return notFound(request);
-  return answerWithStoredFile(request, found.storedPath, file, { withBody });
+  return answerWithStoredFile(request, found.storedPath, file, {
+    withBody,
+    ...(reader === "caller" ? { cacheControl: KEPT_BY_NOBODY } : {}),
+  });
 }
 
 // ============================================================

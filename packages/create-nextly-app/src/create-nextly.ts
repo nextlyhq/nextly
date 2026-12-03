@@ -1150,7 +1150,7 @@ export async function createNextly(
 
     // Storage note
     lines.push(
-      `  Storage: Using local disk ${pc.dim("(./public/uploads)")} by default.`
+      `  Storage: Using local disk ${pc.dim("(./.nextly/uploads)")} by default.`
     );
     lines.push("  See docs to configure S3, Vercel Blob, or other providers.");
   }

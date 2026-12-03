@@ -2,7 +2,7 @@
   "racy": {},
   "sqlite": {
     "start": {
-      "statements": 71
+      "statements": 83
     },
     "screens": {
       "login": {
@@ -51,7 +51,7 @@
       "list": {
         "requests": 6,
         "rounds": 4,
-        "statements": 20,
+        "statements": 23,
         "kinds": {
           "GET /admin/api/startup": 1,
           "GET /admin/api/admin-meta/content-menu": 1,
@@ -66,7 +66,7 @@
       "edit": {
         "requests": 15,
         "rounds": 6,
-        "statements": 45,
+        "statements": 54,
         "kinds": {
           "GET /admin/api/startup": 1,
           "GET /admin/api/admin-meta/content-menu": 1,
@@ -88,7 +88,7 @@
       "mediaGrid": {
         "requests": 6,
         "rounds": 2,
-        "statements": 17,
+        "statements": 19,
         "kinds": {
           "GET /admin/api/startup": 1,
           "GET /admin/api/media/folders": 1,
@@ -152,7 +152,7 @@
   },
   "postgresql": {
     "start": {
-      "statements": 71
+      "statements": 88
     },
     "screens": {
       "login": {
@@ -201,7 +201,7 @@
       "list": {
         "requests": 6,
         "rounds": 4,
-        "statements": 18,
+        "statements": 21,
         "kinds": {
           "GET /admin/api/startup": 1,
           "GET /admin/api/admin-meta/content-menu": 1,
@@ -216,7 +216,7 @@
       "edit": {
         "requests": 15,
         "rounds": 6,
-        "statements": 44,
+        "statements": 54,
         "kinds": {
           "GET /admin/api/startup": 1,
           "GET /admin/api/admin-meta/content-menu": 1,
@@ -238,7 +238,7 @@
       "mediaGrid": {
         "requests": 6,
         "rounds": 2,
-        "statements": 15,
+        "statements": 17,
         "kinds": {
           "GET /admin/api/startup": 1,
           "GET /admin/api/media/folders": 1,
@@ -302,7 +302,7 @@
   },
   "mysql": {
     "start": {
-      "statements": 80
+      "statements": 98
     },
     "screens": {
       "login": {
@@ -351,7 +351,7 @@
       "list": {
         "requests": 6,
         "rounds": 4,
-        "statements": 18,
+        "statements": 21,
         "kinds": {
           "GET /admin/api/startup": 1,
           "GET /admin/api/admin-meta/content-menu": 1,
@@ -366,7 +366,7 @@
       "edit": {
         "requests": 15,
         "rounds": 6,
-        "statements": 44,
+        "statements": 54,
         "kinds": {
           "GET /admin/api/startup": 1,
           "GET /admin/api/admin-meta/content-menu": 1,
@@ -388,7 +388,7 @@
       "mediaGrid": {
         "requests": 6,
         "rounds": 2,
-        "statements": 15,
+        "statements": 17,
         "kinds": {
           "GET /admin/api/startup": 1,
           "GET /admin/api/media/folders": 1,

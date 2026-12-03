@@ -134,7 +134,7 @@ function markerOf(
 }
 
 /** A submission's answers, as stored: an object, or a JSON string of one. */
-function answersOf(value: unknown): Record<string, unknown> {
+export function answersOf(value: unknown): Record<string, unknown> {
   let parsed = value;
   if (typeof value === "string") {
     try {
@@ -212,11 +212,12 @@ function notClaimable(field: string, fileId: string, terms: ClaimTerms) {
 }
 
 /**
- * The column a record names its file in: `file` for a private file, `media`
- * for an upload from before visitors' files were private.
+ * The column a record names `fileId` in: the private file's, or the media
+ * item's. A record a move switched names both, the copy in `file` and the
+ * original it kept in `media`, so the id decides which.
  */
-function fileColumnOf(upload: UploadRow): "file" | "media" {
-  return upload.file ? "file" : "media";
+function columnNaming(upload: UploadRow, fileId: string): "file" | "media" {
+  return upload.file === fileId ? "file" : "media";
 }
 
 /**
@@ -270,7 +271,7 @@ async function claimOne(
       write.transaction,
       uploadsSlug,
       {
-        [fileColumnOf(held)]: fileId,
+        [columnNaming(held, fileId)]: fileId,
         form: terms.formId,
         field,
         submission: terms.submissionId,
