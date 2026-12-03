@@ -18,6 +18,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -61,8 +62,16 @@ vi.mock("../../utils/adapter", async importOriginal => {
     openDryRunAdapter: async (
       ...args: Parameters<typeof actual.openDryRunAdapter>
     ) => {
-      const opened = await actual.openDryRunAdapter(...args);
-      if ("missing" in opened) return opened;
+      const result = await actual.openDryRunAdapter(...args);
+      if ("missing" in result) return result;
+      // The CLI's adapter type names only what every caller uses; the object is the dialect's
+      // full adapter, whose `tableExists` the ledger read calls. Absent, the order below could
+      // not be recorded, so the test stops rather than pass on a read it never saw.
+      const opened: typeof result &
+        Partial<Pick<DrizzleAdapter, "tableExists">> = result;
+      if (typeof opened.tableExists !== "function") {
+        throw new TypeError("the read-only adapter has no tableExists");
+      }
       const tableExists = opened.tableExists.bind(opened);
       opened.tableExists = async (name: string) => {
         if (
