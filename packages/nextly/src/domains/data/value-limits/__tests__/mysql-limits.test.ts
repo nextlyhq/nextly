@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 import type { TargetColumn } from "../column-limits";
 import { checkValue } from "../check-value";
 
-import { error, verdictShape, warning } from "./verdict-shape";
+import { error, nested, verdictShape, warning } from "./verdict-shape";
 
 const my = (column: Omit<TargetColumn, "dialect">): TargetColumn => ({
   dialect: "mysql",
@@ -467,10 +467,26 @@ describe("MySQL value limits", () => {
       expect(verdictShape(my({ kind: "json" }), { a: "x\uDC00" })).toEqual(
         error("text-unpaired-surrogate")
       );
+      expect(verdictShape(my({ kind: "json" }), [{ "k\uD800": 1 }])).toEqual(
+        error("text-unpaired-surrogate")
+      );
       // A pair, whole, is one character.
       expect(
         verdictShape(my({ kind: "longText" }), "x\uD83D\uDE00y")
       ).toBeNull();
+    });
+
+    it("refuses JSON nested past 100 arrays or objects", () => {
+      const column = my({ kind: "json" });
+      expect(verdictShape(column, nested(100))).toBeNull();
+      expect(verdictShape(column, nested(101))).toEqual(error("json-too-deep"));
+      expect(checkValue(column, nested(101))?.message).toBe(
+        "A MySQL json column holds JSON nested at most 100 arrays or objects deep, and this value is nested deeper."
+      );
+      // A value that refers to itself is cut off at the limit rather than walked forever.
+      const loop: Record<string, unknown> = {};
+      loop.self = loop;
+      expect(verdictShape(column, loop)).toEqual(error("json-too-deep"));
     });
 
     it("keeps a NUL character, in text and in JSON", () => {

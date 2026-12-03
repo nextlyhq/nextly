@@ -39,6 +39,8 @@ import { generateRuntimeSchema } from "../../../schema/services/runtime-schema-g
 import { checkValue, type ValueVerdict } from "../check-value";
 import type { TargetColumn } from "../column-limits";
 
+import { nested } from "./verdict-shape";
+
 /** The adapter surface this suite drives. */
 interface TestAdapter {
   connect(): Promise<void>;
@@ -214,6 +216,9 @@ const PROBES: Array<{
       { a: "x\uD800" },
       // A string value whose text spells an escape: it holds no NUL.
       JSON.stringify({ a: "x\u0000" }),
+      // MySQL's depth limit, at it and one past it.
+      nested(100),
+      nested(101),
     ],
   },
 ];
@@ -223,6 +228,7 @@ const RULES_REACHED: Record<SupportedDialect, string[]> = {
   sqlite: ["date-precision", "number-precision", "text-unpaired-surrogate"],
   postgresql: [
     "date-out-of-range",
+    "json-refused",
     "number-not-whole",
     "number-out-of-range",
     "number-precision",
@@ -233,6 +239,7 @@ const RULES_REACHED: Record<SupportedDialect, string[]> = {
   mysql: [
     "date-out-of-range",
     "date-precision",
+    "json-too-deep",
     "number-out-of-range",
     "number-precision",
     "text-too-long",

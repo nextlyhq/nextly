@@ -15,6 +15,12 @@
  * alike, as it refuses a fraction in a whole-number field.
  */
 import { isWellFormed } from "../../../plugins/security/well-formed";
+import {
+  byteLengthIn,
+  characterLength,
+  keptByDouble,
+  readsAsPostgresJson,
+} from "../../schema/value-conversion/value-readings";
 
 import { UTF8 } from "./character-sets";
 import {
@@ -33,7 +39,9 @@ export type ValueLimitRule =
   | "text-too-long"
   | "text-nul"
   | "text-unpaired-surrogate"
-  | "text-charset";
+  | "text-charset"
+  | "json-refused"
+  | "json-too-deep";
 
 export interface ValueVerdict {
   readonly severity: "error" | "warning";
@@ -264,7 +272,8 @@ function readBackVerdict(
   digits: DecimalDigits,
   stored: DecimalDigits
 ): ValueVerdict | null {
-  const asNumber = Number(spelled(stored));
+  const text = spelled(stored);
+  const asNumber = Number(text);
   if (!Number.isFinite(asNumber)) {
     return {
       severity: "error",
@@ -273,19 +282,27 @@ function readBackVerdict(
       message: `${written} is past the largest number Nextly reads back from ${limits.label}.`,
     };
   }
-  const readBack = decimalDigits(String(asNumber)) ?? stored;
-  if (sameDecimal(readBack, digits)) return null;
+  // Whether the stored digits survive a double is the schema's value readings' question too
+  // (`keptByDouble`), answered once.
+  const kept = keptByDouble(text);
+  if (kept && sameDecimal(stored, digits)) return null;
   const label = capitalised(limits.label);
-  const message =
-    limits.scale !== null && sameDecimal(readBack, stored)
-      ? `${label} keeps ${String(limits.scale)} decimal places: ${written} is stored as ${spelled(stored)}.`
-      : `${label} is read back as a JS number, which keeps about 15 significant digits: ${written} comes back as ${spelled(readBack)}.`;
+  if (kept) {
+    return {
+      severity: "warning",
+      rule: "number-precision",
+      given: written,
+      stored: text,
+      message: `${label} keeps ${String(limits.scale)} decimal places: ${written} is stored as ${text}.`,
+    };
+  }
+  const readBack = spelled(decimalDigits(String(asNumber)) ?? stored);
   return {
     severity: "warning",
     rule: "number-precision",
     given: written,
-    stored: spelled(readBack),
-    message,
+    stored: readBack,
+    message: `${label} is read back as a JS number, which keeps about 15 significant digits: ${written} comes back as ${readBack}.`,
   };
 }
 
@@ -461,7 +478,7 @@ function characterSetVerdict(
   if (charset === UTF8) return null;
   for (const char of value) {
     const point = char.codePointAt(0) ?? 0;
-    if (charset.bytesOf(point) !== null) continue;
+    if (charset.has(point)) continue;
     const named = `U+${point.toString(16).toUpperCase().padStart(4, "0")}`;
     return {
       severity: "error",
@@ -482,7 +499,7 @@ function charWidthVerdict(
 ): ValueVerdict | null {
   // A string has at most as many characters as UTF-16 units, so a short one needs no count.
   if (limits.maxChars === null || value.length <= limits.maxChars) return null;
-  const chars = codePoints(value);
+  const chars = characterLength(value);
   if (chars <= limits.maxChars) return null;
   return {
     severity: "error",
@@ -500,7 +517,7 @@ function byteWidthVerdict(
   // No character set spends more than four bytes on one UTF-16 unit, so a short string needs no count.
   if (limits.maxBytes === null || value.length * 4 <= limits.maxBytes)
     return null;
-  const bytes = bytesIn(value, limits.characterSet);
+  const bytes = byteLengthIn(value, limits.characterSet.name);
   if (bytes <= limits.maxBytes) return null;
   return {
     severity: "error",
@@ -510,19 +527,64 @@ function byteWidthVerdict(
   };
 }
 
+/** The most arrays and objects MySQL nests in one JSON document (`JSON_DOCUMENT_MAX_DEPTH`). */
+const MYSQL_JSON_MAX_DEPTH = 100;
+
 function checkJson(
   limits: Limits<"json">,
   value: unknown
 ): ValueVerdict | null {
-  const found = unstorableString(value, limits);
+  return limits.reader === "postgresql"
+    ? postgresJsonVerdict(limits, value)
+    : mysqlJsonVerdict(limits, value);
+}
+
+/**
+ * Whether PostgreSQL's `jsonb` reads the value, asked of the one judgement the schema's value
+ * readings make of it (`readsAsPostgresJson`), on the text Drizzle sends: `JSON.stringify`'s, which
+ * spells a NUL and a lone surrogate as the escapes `jsonb` refuses.
+ */
+function postgresJsonVerdict(
+  limits: Limits<"json">,
+  value: unknown
+): ValueVerdict | null {
+  const text = serialized(value);
+  if (text === null || readsAsPostgresJson(text)) return null;
+  return {
+    severity: "error",
+    rule: "json-refused",
+    given: "a JSON value",
+    message: `${capitalised(limits.label)} does not read this value: jsonb refuses a NUL or half a surrogate pair in a string or a key, and a number with more digits than its numeric holds.`,
+  };
+}
+
+/** A value's JSON text, or `null` when it has none (a value no write could send either). */
+function serialized(value: unknown): string | null {
+  try {
+    const text = JSON.stringify(value) as string | undefined;
+    return typeof text === "string" ? text : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * MySQL's `json` refuses a document nested more than 100 arrays or objects deep, and a string or
+ * key holding half a surrogate pair. A NUL it keeps.
+ */
+function mysqlJsonVerdict(
+  limits: Limits<"json">,
+  value: unknown
+): ValueVerdict | null {
+  const found = mysqlJsonRefusal(value);
   if (found === null) return null;
   const label = capitalised(limits.label);
-  return found === "nul"
+  return found === "too-deep"
     ? {
         severity: "error",
-        rule: "text-nul",
+        rule: "json-too-deep",
         given: "a JSON value",
-        message: `${label} cannot hold the NUL character (U+0000) in a string or a key, and this value has one.`,
+        message: `${label} holds JSON nested at most ${String(MYSQL_JSON_MAX_DEPTH)} arrays or objects deep, and this value is nested deeper.`,
       }
     : {
         severity: "error",
@@ -533,62 +595,40 @@ function checkJson(
 }
 
 /**
- * The first reason a JSON value's strings or keys cannot be stored, walking each object once
- * however often it is reached. A string value is checked as the string it is.
+ * The first thing MySQL's JSON reader would refuse in a value, walking it with each node's depth.
+ * The walk stops one level past the limit, so even a value that refers to itself ends.
  */
-function unstorableString(
-  root: unknown,
-  limits: Limits<"json">
-): "nul" | "surrogate" | null {
-  const seen = new WeakSet<object>();
-  const pending: unknown[] = [root];
-  while (pending.length > 0) {
-    const next = pending.pop();
-    const strings =
-      typeof next === "string" ? [next] : keysOf(next, seen, pending);
-    for (const text of strings) {
-      if (!limits.nulAllowed && text.includes(NUL)) return "nul";
-      if (!limits.loneSurrogatesAllowed && !isWellFormed(text))
-        return "surrogate";
-    }
+function mysqlJsonRefusal(root: unknown): "too-deep" | "surrogate" | null {
+  const pending: JsonNode[] = [{ node: root, depth: 0 }];
+  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+    const refused = nodeRefusal(next, pending);
+    if (refused !== null) return refused;
   }
   return null;
 }
 
-/** For an object not yet walked, its keys; its values are queued for the walk. */
-function keysOf(
-  node: unknown,
-  seen: WeakSet<object>,
-  pending: unknown[]
-): string[] {
-  if (node === null || typeof node !== "object" || seen.has(node)) return [];
-  seen.add(node);
-  const entries = Object.entries(node);
-  for (const [, inner] of entries) pending.push(inner);
-  return entries.map(([key]) => key);
+/** A node of a JSON value, and how many arrays or objects hold it. */
+interface JsonNode {
+  node: unknown;
+  depth: number;
 }
 
-/** The number of characters (code points) in `value`, which is what a column width counts. */
-function codePoints(value: string): number {
-  let count = 0;
-  for (const _char of value) count++;
-  return count;
-}
-
-/** The bytes `value` takes in `charset`; its characters are already known to be in the set. */
-function bytesIn(
-  value: string,
-  charset: Limits<"text">["characterSet"]
-): number {
-  let bytes = 0;
-  for (const char of value) {
-    bytes += charset.bytesOf(char.codePointAt(0) ?? 0) ?? 0;
-  }
-  return bytes;
+/** What MySQL refuses in one node itself; an array or object's members are queued, one level down. */
+function nodeRefusal(
+  { node, depth }: JsonNode,
+  pending: JsonNode[]
+): "too-deep" | "surrogate" | null {
+  if (typeof node === "string") return isWellFormed(node) ? null : "surrogate";
+  if (node === null || typeof node !== "object") return null;
+  if (depth + 1 > MYSQL_JSON_MAX_DEPTH) return "too-deep";
+  const members = Object.entries(node);
+  for (const [, inner] of members)
+    pending.push({ node: inner, depth: depth + 1 });
+  return members.every(([key]) => isWellFormed(key)) ? null : "surrogate";
 }
 
 function describedText(value: string): string {
-  return `text of ${String(codePoints(value))} characters`;
+  return `text of ${String(characterLength(value))} characters`;
 }
 
 function capitalised(label: string): string {

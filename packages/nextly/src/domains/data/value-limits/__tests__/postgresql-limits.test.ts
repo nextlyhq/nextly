@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
 import type { TargetColumn } from "../column-limits";
 import { checkValue } from "../check-value";
 
-import { error, verdictShape, warning } from "./verdict-shape";
+import { error, nested, verdictShape, warning } from "./verdict-shape";
 
 const pg = (column: Omit<TargetColumn, "dialect">): TargetColumn => ({
   dialect: "postgresql",
@@ -228,30 +228,42 @@ describe("PostgreSQL value limits", () => {
     const column = pg({ kind: "json" });
 
     it("refuses a NUL in a string or a key, at any depth", () => {
-      expect(verdictShape(column, { a: "x\u0000" })).toEqual(error("text-nul"));
-      expect(verdictShape(column, { "k\u0000": 1 })).toEqual(error("text-nul"));
+      expect(verdictShape(column, { a: "x\u0000" })).toEqual(
+        error("json-refused")
+      );
+      expect(verdictShape(column, { "k\u0000": 1 })).toEqual(
+        error("json-refused")
+      );
       expect(verdictShape(column, [1, { b: ["ok", "n\u0000"] }])).toEqual(
-        error("text-nul")
+        error("json-refused")
       );
       expect(verdictShape(column, [1, { b: ["ok"] }])).toBeNull();
+      expect(checkValue(column, { a: "x\u0000" })?.message).toBe(
+        "A PostgreSQL jsonb column does not read this value: jsonb refuses a NUL or half a surrogate pair in a string or a key, and a number with more digits than its numeric holds."
+      );
     });
 
     it("checks a string value as the string it is, not as serialized JSON", () => {
       // A JSON string whose text spells an escape holds no NUL, and PostgreSQL stores it.
       expect(verdictShape(column, JSON.stringify({ a: "x\u0000" }))).toBeNull();
-      expect(verdictShape(column, "x\u0000")).toEqual(error("text-nul"));
+      expect(verdictShape(column, "x\u0000")).toEqual(error("json-refused"));
     });
 
-    it("refuses half a surrogate pair in a string or a key", () => {
+    it("refuses half a surrogate pair in a string or a key, and keeps a whole pair", () => {
       expect(verdictShape(column, { a: "x\uD800" })).toEqual(
-        error("text-unpaired-surrogate")
+        error("json-refused")
       );
       expect(verdictShape(column, { "k\uDC00": 1 })).toEqual(
-        error("text-unpaired-surrogate")
+        error("json-refused")
       );
+      expect(verdictShape(column, { a: "x\uD83D\uDE00" })).toBeNull();
     });
 
-    it("walks an object reached twice only once", () => {
+    it("has no depth limit of MySQL's", () => {
+      expect(verdictShape(column, nested(150))).toBeNull();
+    });
+
+    it("reads a value that holds one object twice", () => {
       const shared = { a: "ok" };
       expect(verdictShape(column, [shared, shared, { b: shared }])).toBeNull();
     });

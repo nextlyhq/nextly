@@ -34,3 +34,10 @@ export const warning = (rule: string, stored: string): VerdictShape => ({
   rule,
   stored,
 });
+
+/** A JSON value of `depth` arrays, each inside the last, around one number. */
+export function nested(depth: number): unknown {
+  let value: unknown = 1;
+  for (let i = 0; i < depth; i++) value = [value];
+  return value;
+}

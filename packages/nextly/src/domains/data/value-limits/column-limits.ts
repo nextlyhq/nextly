@@ -27,6 +27,7 @@ import {
   type ColumnKind,
   type SupportedDialect,
 } from "../../schema/services/field-column-descriptor";
+import { MYSQL_TEXT_BYTES } from "../../schema/value-conversion/value-readings";
 
 import { characterSetOf, UTF8, type CharacterSet } from "./character-sets";
 
@@ -97,7 +98,7 @@ export type ColumnLimits =
       readonly label: string;
       /** Width in characters (code points), or none. */
       readonly maxChars: number | null;
-      /** Width in bytes of `characterSet`, or none. */
+      /** Width in bytes of `characterSet`, as `byteLengthIn` counts them, or none. */
       readonly maxBytes: number | null;
       /** Whether the NUL character (U+0000) can be stored. */
       readonly nulAllowed: boolean;
@@ -106,10 +107,8 @@ export type ColumnLimits =
   | {
       readonly type: "json";
       readonly label: string;
-      /** Whether a NUL character inside any string or key can be stored. */
-      readonly nulAllowed: boolean;
-      /** Whether a string or key holding half a surrogate pair can be stored. */
-      readonly loneSurrogatesAllowed: boolean;
+      /** Whose JSON reader takes the value: each refuses its own things (`check-value.ts`). */
+      readonly reader: "postgresql" | "mysql";
     }
   | { readonly type: "none" };
 
@@ -140,11 +139,10 @@ const MYSQL_DATE_RANGES = {
   },
 } as const;
 
-/** The byte widths of MySQL's text types. */
-const MYSQL_TEXT_MAX_BYTES = 65_535;
-const MYSQL_TEXT_BYTES: Readonly<Record<string, number>> = {
+/** The byte widths of MySQL's text types; `text`'s is the one the schema's value readings use. */
+const MYSQL_TEXT_TYPE_BYTES: Readonly<Record<string, number>> = {
   tinytext: 255,
-  text: MYSQL_TEXT_MAX_BYTES,
+  text: MYSQL_TEXT_BYTES,
   mediumtext: 16_777_215,
   longtext: 4_294_967_295,
 };
@@ -463,7 +461,7 @@ function mysqlText(column: TargetColumn): ColumnLimits {
   const inSet = charset === UTF8 ? "" : ` (${charset.name})`;
   const live = liveType(column);
   if (live !== undefined) {
-    const bytes = MYSQL_TEXT_BYTES[live];
+    const bytes = MYSQL_TEXT_TYPE_BYTES[live];
     if (bytes !== undefined) {
       return text(`a MySQL ${live} column${inSet}`, null, bytes, true, charset);
     }
@@ -476,7 +474,7 @@ function mysqlText(column: TargetColumn): ColumnLimits {
     return text(
       `a MySQL text column${inSet}`,
       null,
-      MYSQL_TEXT_MAX_BYTES,
+      MYSQL_TEXT_BYTES,
       true,
       charset
     );
@@ -495,10 +493,10 @@ function mysqlText(column: TargetColumn): ColumnLimits {
 }
 
 /**
- * A JSON column. PostgreSQL's `jsonb` refuses `\u0000` and a lone surrogate escape anywhere in a
- * string or a key, and MySQL's `json` refuses the lone surrogate. SQLite keeps the text as given:
- * the value is serialized before it is written, and serializing spells a lone surrogate as an
- * ASCII escape that reads back whole.
+ * A JSON column. PostgreSQL's `jsonb` and MySQL's `json` each read the value with a parser of
+ * their own, which refuses things JavaScript's does not; `check-value.ts` asks each one's question.
+ * SQLite keeps the text as given: the value is serialized before it is written, and serializing
+ * spells a lone surrogate as an ASCII escape that reads back whole.
  */
 function jsonLimits(dialect: SupportedDialect): ColumnLimits {
   switch (dialect) {
@@ -506,16 +504,10 @@ function jsonLimits(dialect: SupportedDialect): ColumnLimits {
       return {
         type: "json",
         label: "a PostgreSQL jsonb column",
-        nulAllowed: false,
-        loneSurrogatesAllowed: false,
+        reader: "postgresql",
       };
     case "mysql":
-      return {
-        type: "json",
-        label: "a MySQL json column",
-        nulAllowed: true,
-        loneSurrogatesAllowed: false,
-      };
+      return { type: "json", label: "a MySQL json column", reader: "mysql" };
     case "sqlite":
       return NO_LIMITS;
   }
