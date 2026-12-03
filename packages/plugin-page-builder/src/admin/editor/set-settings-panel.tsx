@@ -461,7 +461,7 @@ function SetMenu({
             <>
               <DropdownMenuSeparator />
               <DropdownMenuItem
-                className="text-destructive focus:text-destructive"
+                variant="destructive"
                 onSelect={() => {
                   // The default is taken down only once another set is the
                   // default: said here, before any check is asked.
