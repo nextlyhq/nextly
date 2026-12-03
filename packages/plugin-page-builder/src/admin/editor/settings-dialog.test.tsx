@@ -129,6 +129,11 @@ vi.mock("../home-page-client", () => ({
 }));
 
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
+  // The admin's address for a stored file, as the real helper builds it.
+  adminMediaSrc: (address: string) =>
+    address.startsWith("/") && !address.startsWith("//")
+      ? `/admin/api/media/file${address}`
+      : address,
   usePluginRoute: ({ path }: { path: string }) => {
     if (path === "/site/code") {
       return {

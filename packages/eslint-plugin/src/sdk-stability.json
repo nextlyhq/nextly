@@ -739,6 +739,7 @@
       "WidgetTableColumn",
       "WidgetTableProps",
       "WidthBadge",
+      "adminMediaSrc",
       "apiErrorMessage",
       "boundProblem",
       "describeFieldTypes",

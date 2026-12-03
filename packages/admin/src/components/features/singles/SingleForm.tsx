@@ -184,7 +184,10 @@ import type { PanelOrderEntry } from "@admin/lib/plugins/document-surfaces";
 import { FieldTypeCompanions } from "@admin/lib/plugins/field-type-companions";
 import { cn } from "@admin/lib/utils";
 import { singleApi } from "@admin/services/singleApi";
-import type { SingleAdminOptions } from "@admin/types/entities";
+import type {
+  SingleAdminOptions,
+  SinglePreviewLinkLanguage,
+} from "@admin/types/entities";
 import type { RemovedFromCodeMark } from "@admin/types/removed-from-code";
 
 import {
@@ -228,6 +231,14 @@ export interface SingleSchema extends RemovedFromCodeMark {
    * `dynamic_singles.localized`.
    */
   localized?: boolean;
+  /**
+   * Whether a preview link of this Single names a language, and which one
+   * where the editor names none, as the server's mint decides it. Absent from
+   * an older server, where the `localized` flag decides as it did.
+   *
+   * @experimental
+   */
+  previewLinkLanguage?: SinglePreviewLinkLanguage;
   /**
    * Whether a status-less save to this published Single is HELD as a pending
    * change rather than written live (the draft/published split). Derived
@@ -1591,6 +1602,7 @@ export function SingleForm({
   // the only place that can.
   const previewLink = useSinglePreviewLink({
     slug: schema.slug,
+    linkLanguage: schema.previewLinkLanguage,
     localized: schema.localized === true,
     hasStatus,
     locale,

@@ -15,6 +15,7 @@
  * @module admin/editor/settings-general
  */
 import {
+  adminMediaSrc,
   useDocumentField,
   useEntryFieldsPanel,
 } from "@nextlyhq/plugin-sdk/admin";
@@ -260,7 +261,7 @@ function SharePreviewCard({ share }: { share: SharePreview }): JSX.Element {
     >
       {share.image === undefined ? null : share.image.kind === "url" ? (
         <img
-          src={share.image.url}
+          src={adminMediaSrc(share.image.url)}
           alt=""
           className="h-40 w-full border-b border-border object-cover"
         />

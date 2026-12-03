@@ -46,6 +46,7 @@ import { formatDateWithAdminTimezone } from "@admin/hooks/useAdminDateFormatter"
 import { useDebouncedValue } from "@admin/hooks/useDebouncedValue";
 import { usePagination } from "@admin/hooks/usePagination";
 import { useRowSelection } from "@admin/hooks/useRowSelection";
+import { adminMediaSrc } from "@admin/lib/media-utils";
 import { navigateTo } from "@admin/lib/navigation";
 import type { UserFieldDefinitionRecord } from "@admin/services/userFieldsApi";
 import type { UserApiResponse } from "@admin/types/user";
@@ -295,7 +296,7 @@ export default function UserTable(): JSX.Element {
               {/* Width and height are set together so the circular avatar
                   cannot flatten into an ellipse. */}
               <Avatar className="size-9">
-                <AvatarImage src={row.image} alt={row.name} />
+                <AvatarImage src={adminMediaSrc(row.image)} alt={row.name} />
                 <AvatarFallback className="bg-muted text-foreground">
                   {initial}
                 </AvatarFallback>

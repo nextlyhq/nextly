@@ -48,14 +48,16 @@ An upload's URL works the moment the upload finishes, under `next dev` and `next
 The route:
 
 - serves only from the local adapter's folder, and only below its `baseUrl`. It answers 404 for a path that leaves the folder, for a link inside it that points outside, and for a name starting with `.`. With S3, Vercel Blob or UploadThing holding media it answers 404 for everything, and their URLs don't change.
-- serves a file to whoever may read the media library, as `/api/media/<id>/raw` does:
-  - while the Public role holds `read-media` (it does by default), to anyone, with the caching below;
-  - otherwise to a caller whose credential may read media, such as an API key (`Authorization: Bearer ...`), with `Cache-Control: private, no-store`, so no shared cache or CDN ever keeps a file visitors may not read;
+- serves a file to whoever may read the collection it belongs to (the media library's files as `/api/media/<id>/raw` does). That collection is one routed to the local storage holding the address, narrowed by the longest `prefix` the file's path starts with. When more than one is still possible, the reader must be able to read every one:
+  - while visitors may read it (the Public role holds `read-media` by default), to anyone, with the caching below;
+  - otherwise to a caller whose credential may read it, such as an API key (`Authorization: Bearer ...`), with `Cache-Control: private, no-store`, so no shared cache or CDN ever keeps a file visitors may not read;
   - otherwise not at all: it answers 404, with `Cache-Control: no-store`.
 - sets each file's type from its extension, with `X-Content-Type-Options: nosniff`. An SVG gets the policy `default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox`, so opened directly it runs no script and loads nothing, while `<img>` and CSS backgrounds draw it as before. A type Nextly doesn't accept by default downloads as `application/octet-stream`.
 - streams the file rather than reading it into memory, and answers `Range` requests, so video and audio can seek.
 - sends an `ETag` and `Last-Modified`, and answers `304` to a client whose copy is current. Uploaded files get unique names that are never rewritten, so while visitors may read media those are cached as `public, max-age=31536000, immutable`: a CDN in front of your site keeps each one for a year, and your server sends it once per CDN location. A file you put in the folder yourself is revalidated on each use.
 - lives outside `/admin`, so the admin's rate limits don't apply to it.
+
+The admin's session cookie is scoped to `/admin`, so it never reaches `/uploads/...`. The admin therefore draws local media through its own media route instead: `/admin/api/media/file/uploads/...`. That route asks what the uploads route asks, whether the signed-in person may read the file's collection, and its answers are kept by their browser alone (`Cache-Control: private, no-cache`). The media library, upload fields, rich-text images, avatars and the other admin screens show images this way, even on a site whose visitors may not read media. A plugin's admin screen does the same with `adminMediaSrc(item.url)` from `@nextlyhq/plugin-sdk/admin`. Keep storing the item's own address, and use the helper only for drawing.
 
 > **Note:** A CDN keeps what it cached. If you take `read-media` away from the Public role, purge your CDN's cache for `/uploads/` so it stops serving files it fetched before.
 
@@ -88,7 +90,22 @@ The move:
 
 To go back, run `npx nextly media move-uploads --back`. It moves every file back the same checked way, and new uploads go to `public/uploads` again. Do it before you downgrade Nextly to a version that only reads `public/uploads`.
 
-Until a site moves, Next.js still serves the files in `public/uploads` itself. `nextlyUploadHeaders()` from `nextly/next` gives them the same `nosniff` and SVG policy through your `next.config`'s `headers()`; `withNextly()` adds it. If the config already has a `headers()`, add `...nextlyUploadHeaders()` to the list it returns, passing your `baseUrl` if you changed it: `nextlyUploadHeaders({ publicPath: "/media" })`.
+Until a site moves, Next.js still serves the files in `public/uploads` itself. `nextlyUploadHeaders()` from `nextly/next` gives them the same `nosniff` and SVG policy through your `next.config`'s `headers()`; `withNextly()` adds it. A config without `withNextly()` adds it by hand:
+
+```typescript title="next.config.ts"
+import { nextlyUploadHeaders } from "nextly/next";
+
+const nextConfig = {
+  // ...your settings
+  async headers() {
+    return [...nextlyUploadHeaders()];
+  },
+};
+
+export default nextConfig;
+```
+
+If the config already has a `headers()`, add `...nextlyUploadHeaders()` to the list it returns, passing your `baseUrl` if you changed it: `nextlyUploadHeaders({ publicPath: "/media" })`.
 
 To keep uploads in `public/uploads` for good, set the local storage's folder to it (below). Nextly then reads and writes only there, and Next.js serves those files as static files.
 

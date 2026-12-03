@@ -1627,6 +1627,17 @@ export { useMediaResolver } from "@nextlyhq/admin/kit/core";
  * @experimental
  */
 export { useMediaSearcher } from "@nextlyhq/admin/kit/core";
+/**
+ * The address to draw a stored media file from in the admin: an image on
+ * this site's local disk (`/uploads/...`) is drawn through the admin's own
+ * media route, which the signed-in session reaches and which checks it may
+ * read media; an address on another host is drawn as it is. Use it for every
+ * `<img>` a plugin's admin screen draws from a media item's `url` or
+ * `thumbnailUrl`, and keep storing the item's own address.
+ *
+ * @experimental
+ */
+export { adminMediaSrc } from "@nextlyhq/admin/kit/core";
 
 /**
  * @experimental The media library as a dialog a plugin can open: browse,

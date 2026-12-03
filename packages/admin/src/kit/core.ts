@@ -161,6 +161,10 @@ export {
   useBulkUpdateMedia,
 } from "../hooks/queries/useMedia";
 
+// Where the admin draws a stored media file from: through its own gated
+// media route, which the signed-in session reaches.
+export { adminMediaSrc } from "../lib/media-utils";
+
 // Dashboard hooks
 export { useDashboardStats } from "../hooks/queries/useDashboardStats";
 
