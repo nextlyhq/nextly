@@ -581,8 +581,10 @@ describe("a storage plugin as the home of private files", () => {
     });
     expect(listed.putPrivate).toHaveBeenCalledTimes(1);
     expect(fallback.putPrivate).toHaveBeenCalledTimes(1);
-    expect(fallback.putPrivate.mock.calls[0]?.[0]).toMatch(
-      /^files\/form-files\//
+    expect(fallback.putPrivate).toHaveBeenCalledWith(
+      expect.stringMatching(/^files\/form-files\//),
+      Buffer.from("b"),
+      { mimeType: "text/plain" }
     );
   });
 

@@ -286,7 +286,9 @@ export default defineConfig({
 });
 ```
 
-If `token` is omitted, the adapter reads `BLOB_READ_WRITE_TOKEN` from the environment automatically.
+If `token` is omitted, the adapter uses `storeId` with Vercel's OIDC token, then `BLOB_READ_WRITE_TOKEN`, then the `BLOB_STORE_ID` Vercel adds to a project when a store is connected to it. So on Vercel a connected store needs no token at all.
+
+A Blob store is public or private from the day it is created, and this store is public. Collections of private files go in a second, private store (`access: "private"`): see [Private Files](/docs/guides/private-files#vercel-blob).
 
 ## Uploadthing adapter
 
