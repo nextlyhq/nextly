@@ -401,7 +401,7 @@ async function readReachableDatabase<T>(
   try {
     const adapter = await database.open();
     if (adapter === undefined) return undefined;
-    return await read(adapter);
+    return await read(adapter as unknown as DrizzleAdapter);
   } catch {
     return undefined;
   } finally {
@@ -1013,17 +1013,9 @@ export async function runMigrateCreate(
       return;
     }
 
-    // While a hand-written migration changes the schema with no snapshot accounting for it, the
-    // newest snapshot is not the schema the migrations make, and a migration planned from it could
-    // make a second time what that one already makes: nothing is written, nor planned, a dry run
-    // included. A blank migration plans from no snapshot, so it is written above as ever.
-    const unverifiable = await unaccountedHandWritten(migrationsDir, dialect);
-    if (unverifiable.length > 0) {
-      exitWithError(
-        logger,
-        migrationHistoryUnverifiable(unverifiable, { nothingWritten: true })
-      );
-    }
+    // Nothing is planned from a history no snapshot can verify; a blank migration, which plans
+    // from no snapshot, is written above as ever.
+    await refuseUnverifiableHistory(migrationsDir, dialect, logger);
 
     // What the run writes from is what the project commits: a Builder definition file git
     // ignores is named, though the run goes on, since the developer writing the migration has it.
@@ -1323,6 +1315,26 @@ export async function runMigrateCreate(
     logger.item("Run `nextly migrate` to apply it", 1);
   } finally {
     await held.release();
+  }
+}
+
+/**
+ * Ends the run, writing nothing, while a hand-written migration changes the schema with no
+ * snapshot accounting for it (`unaccountedHandWritten`). The newest snapshot is then not the
+ * schema the migrations make, and a migration planned from it could make a second time what that
+ * one already makes. A dry run ends here too: there is no plan to report.
+ */
+async function refuseUnverifiableHistory(
+  migrationsDir: string,
+  dialect: SupportedDialect,
+  logger: CommandContext["logger"]
+): Promise<void> {
+  const unverifiable = await unaccountedHandWritten(migrationsDir, dialect);
+  if (unverifiable.length > 0) {
+    exitWithError(
+      logger,
+      migrationHistoryUnverifiable(unverifiable, { nothingWritten: true })
+    );
   }
 }
 
