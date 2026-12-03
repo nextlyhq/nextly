@@ -226,7 +226,7 @@ await ctx.services.email.queueWithTemplate("statement-ready", to, variables, {
 });
 ```
 
-The file's bytes are read from its storage when the email is sent, and count toward the attachment limits as a media item's do. A send naming another plugin's or the app's collection is refused with a validation error (`EMAIL_ATTACHMENT_NOT_ALLOWED`) before anything is read or queued, and so is a template's default attachments naming any private file: a template is site content, and a private file goes only with a send that names it. A file no longer there, or not ready, is refused as a missing media item is. This shape is **experimental**.
+The file's bytes are read from its storage when the email is sent, and count toward the attachment limits as a media item's do: a file larger than the email's total limit is refused (`EMAIL_ATTACHMENT_SIZE_EXCEEDED`) before its bytes are read, even where its collection takes larger files. A send naming another plugin's or the app's collection is refused with a validation error (`EMAIL_ATTACHMENT_NOT_ALLOWED`) before anything is read or queued, and so is a template's default attachments naming any private file: a template is site content, and a private file goes only with a send that names it. A file no longer there, or not ready, is refused as a missing media item is. This shape is **experimental**.
 
 ## Who may call
 

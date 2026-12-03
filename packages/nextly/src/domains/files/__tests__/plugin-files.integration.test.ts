@@ -53,6 +53,8 @@ import {
   type TestNextly,
 } from "../../../plugins/test-nextly";
 import { createDynamicHandlers } from "../../../routeHandler";
+import { getMediaStorage } from "../../../storage/storage";
+import { readStoredFile } from "../stored-files";
 
 const VAULT = "vault-docs";
 const VAULT_NOTES = "vault-notes";
@@ -406,6 +408,33 @@ describe.each(getConfiguredTestDialects())(
         filename: "own.pdf",
       });
       await files().delete(VAULT, own.id);
+    });
+
+    it("refuses a read over the reader's own cap before reading the bytes", async () => {
+      const bytes = pdf("larger than an email may carry");
+      const stored = await files().store(VAULT, {
+        bytes,
+        filename: "big.pdf",
+      });
+      const read = vi.spyOn(getMediaStorage().getLocalPrivateStore(), "read");
+      try {
+        const refused = await thrown(() =>
+          readStoredFile(VAULT, stored.id, { maxBytes: bytes.length - 1 })
+        );
+        expect((refused as NextlyError | undefined)?.code).toBe(
+          "STORAGE_READ_TOO_LARGE"
+        );
+        // Judged by the size the entry records: nothing was read.
+        expect(read).not.toHaveBeenCalled();
+        // Control: a cap the file fits is read whole.
+        const whole = await readStoredFile(VAULT, stored.id, {
+          maxBytes: bytes.length,
+        });
+        expect(Buffer.from(whole?.bytes ?? []).equals(bytes)).toBe(true);
+      } finally {
+        read.mockRestore();
+        await files().delete(VAULT, stored.id);
+      }
     });
 
     it("says where its own collection's files are kept, and refuses to say for another's", async () => {

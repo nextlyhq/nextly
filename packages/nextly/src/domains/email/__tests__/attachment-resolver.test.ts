@@ -230,6 +230,25 @@ describe("resolveAttachments", () => {
       }
     });
 
+    it("passes on a file over the email's size limit as size exceeded", async () => {
+      const tooLarge = NextlyError.validation({
+        errors: [
+          {
+            path: "attachments",
+            code: EmailErrorCode.ATTACHMENT_SIZE_EXCEEDED,
+            message: "Attachment size exceeds the limit.",
+          },
+        ],
+      });
+      const deps = makeDeps({ readFile: vi.fn().mockRejectedValue(tooLarge) });
+      await expect(resolveAttachments([file], deps)).rejects.toMatchObject({
+        code: "VALIDATION_ERROR",
+        publicData: {
+          errors: [{ code: EmailErrorCode.ATTACHMENT_SIZE_EXCEEDED }],
+        },
+      });
+    });
+
     it("wraps a storage failure as STORAGE_READ_FAILED", async () => {
       const deps = makeDeps({
         readFile: vi.fn().mockRejectedValue(new Error("bucket gone")),

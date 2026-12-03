@@ -147,6 +147,9 @@ async function resolveFile(
   try {
     file = await deps.readFile(input.file);
   } catch (err) {
+    // Over the email's size limit: the author can act on that, as for a
+    // media file. Any other refusal reads as a file that is not there.
+    if (NextlyError.is(err) && err.code === "VALIDATION_ERROR") throw err;
     if (NextlyError.is(err) && err.statusCode < 500) throw notFound(where);
     throw NextlyError.internal({
       cause: err instanceof Error ? err : undefined,

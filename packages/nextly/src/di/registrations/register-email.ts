@@ -214,8 +214,19 @@ export function registerEmailServices(ctx: RegistrationContext): void {
         },
         // A collection's private file, read as trusted code: who may attach
         // which collection's files is the send's view's to decide, and a
-        // file that is not ready, or no longer there, reads as none.
-        readFile: file => readStoredFile(file.collection, file.id),
+        // file that is not ready, or no longer there, reads as none. Capped
+        // at the email's own limit, as a media item is, so a collection that
+        // takes larger files never has one buffered only to be refused.
+        readFile: async file => {
+          const limits = getAttachmentLimits();
+          try {
+            return await readStoredFile(file.collection, file.id, {
+              maxBytes: limits.maxTotalBytes,
+            });
+          } catch (err) {
+            throw asAttachmentReadError(err, limits.maxTotalBytes);
+          }
+        },
       };
     }
 
