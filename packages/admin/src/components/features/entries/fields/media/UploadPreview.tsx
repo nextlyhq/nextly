@@ -282,10 +282,16 @@ export function UploadPreview({
             onError={e => {
               // If the generated thumbnail 404s (e.g., the storage
               // adapter never produced one), fall back to the full
-              // URL. Guard against an infinite loop if the full URL
-              // is also broken.
-              if (file.url && e.currentTarget.src !== file.url) {
-                e.currentTarget.src = file.url;
+              // URL, drawn through the admin's own media route as the
+              // thumbnail was. Compared as written, not as the browser
+              // resolved it, so an original that also fails is not
+              // retried forever.
+              const original = adminMediaSrc(file.url);
+              if (
+                original &&
+                e.currentTarget.getAttribute("src") !== original
+              ) {
+                e.currentTarget.src = original;
               }
             }}
           />

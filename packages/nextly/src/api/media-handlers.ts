@@ -122,6 +122,7 @@ import {
   answerForStoredAddress,
   collectionsOfAddress,
   readerOfCollections,
+  storedFileRefusal,
 } from "./uploads";
 import { withErrorHandler } from "./with-error-handler";
 import { nextlyValidationFromZod } from "./zod-to-nextly-error";
@@ -327,14 +328,13 @@ async function serveStoredFileOnMount(
   const collections = collectionsOfAddress(address);
   if (collections === null) return sentOnToItself(request, address);
   if ((await readerOfCollections(request, collections)) === null) {
-    throw NextlyError.notFound();
+    return storedFileRefusal(request);
   }
   const answer = await answerForStoredAddress(request, address, {
     withBody: true,
     cacheControl: "private, no-cache",
   });
-  if (answer !== null) return answer;
-  throw NextlyError.notFound();
+  return answer ?? storedFileRefusal(request);
 }
 
 /**

@@ -80,10 +80,13 @@ export interface UploadsHandlerOptions {
 // ============================================================
 
 /**
- * The one answer for every file this route will not send, kept by nobody:
- * a refusal can turn into a file once the caller may read it.
+ * The one answer for every stored file not sent, here and at the admin's
+ * file route: 404, as if absent, and kept by nobody, since a refusal can
+ * turn into a file once the caller may read it.
+ *
+ * @experimental
  */
-function notFound(request: Request): Response {
+export function storedFileRefusal(request: Request): Response {
   const response = buildErrorResponse(NextlyError.notFound(), {
     requestId: readOrGenerateRequestId(request),
   });
@@ -233,7 +236,12 @@ function findStoredPath(
   let best: { adapter: LocalStorageAdapter; storedPath: string } | null = null;
   for (const candidate of candidates) {
     const adapter = asLocalStorageAdapter(candidate);
-    const storedPath = adapter?.storedPathForUrl(urlPath) ?? null;
+    // Judged and opened by the one canonical key the address names, so a
+    // path spelled to look like another folder's is judged as the file it
+    // opens.
+    const decoded = adapter?.storedPathForUrl(urlPath) ?? null;
+    const storedPath =
+      decoded === null ? null : (adapter?.canonicalKey(decoded) ?? null);
     if (!adapter || storedPath === null) continue;
     if (
       best === null ||
@@ -257,16 +265,16 @@ async function serveStoredFile(
 ): Promise<Response> {
   const urlPath = new URL(request.url).pathname;
   const collections = collectionsOfAddress(urlPath);
-  if (collections === null) return notFound(request);
+  if (collections === null) return storedFileRefusal(request);
   // Asked before the file is opened: who may read it decides whether it is
   // looked for at all.
   const reader = await readerOfCollections(request, collections);
-  if (reader === null) return notFound(request);
+  if (reader === null) return storedFileRefusal(request);
   const answer = await answerForStoredAddress(request, urlPath, {
     withBody,
     ...(reader === "caller" ? { cacheControl: KEPT_BY_NOBODY } : {}),
   });
-  return answer ?? notFound(request);
+  return answer ?? storedFileRefusal(request);
 }
 
 /**

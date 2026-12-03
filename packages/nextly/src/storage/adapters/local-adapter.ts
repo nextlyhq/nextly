@@ -640,6 +640,28 @@ export class LocalStorageAdapter extends BaseStorageAdapter {
   }
 
   /**
+   * The key a stored path names once tidied as every operation here tidies
+   * it (leading slashes dropped, `../` removed, the path resolved inside the
+   * folder), relative and with `/`; or null when it names nothing inside
+   * the folder. Anything that decides about a file by its key decides on
+   * this one, so it judges the very file that is opened.
+   *
+   * @param filePath - A stored path, as an address decodes to it
+   * @experimental
+   */
+  canonicalKey(filePath: string): string | null {
+    try {
+      const key = path
+        .relative(this.basePath, this.resolveAndValidate(filePath))
+        .split(path.sep)
+        .join("/");
+      return key === "" ? null : key;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
    * Open a stored file to send to a client, or null when there is no file
    * this adapter would serve at that path.
    *

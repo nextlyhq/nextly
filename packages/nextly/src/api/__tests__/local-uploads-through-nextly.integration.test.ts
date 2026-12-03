@@ -348,10 +348,13 @@ describe.each(getConfiguredTestDialects())(
             gated: true,
             headers: await sessionOf(stranger.id, [stranger.roleId]),
           });
-          // Refused as if absent, as the uploads route refuses.
+          // Refused as if absent, as the uploads route refuses, and kept by
+          // nobody: the same request may be allowed once the person may.
           expect(refused.status).toBe(404);
+          expect(refused.headers.get("cache-control")).toBe("no-store");
           const visitor = await getThroughMount(item.url, { gated: true });
           expect(visitor.status).toBe(404);
+          expect(visitor.headers.get("cache-control")).toBe("no-store");
         });
 
         // A public image of the site's own is no media file: it is sent on
@@ -500,6 +503,26 @@ describe.each(getConfiguredTestDialects())(
         expect(open.headers.get("cache-control")).toBe(
           "public, max-age=31536000, immutable"
         );
+
+        // A path spelled to look like it is under the documents prefix but
+        // naming the media file is judged as the media file it opens: with
+        // documents public and media not, it is refused.
+        const mediaKey = mediaUrl.replace(/^\/shared\//, "");
+        const disguised = `/shared/docs/....%2F%2F${mediaKey}`;
+        const held = (
+          await t.nextly.roles.getPermissions({ id: publicId })
+        ).map(permission => permission.slug);
+        await setPublic([
+          ...held.filter(slug => slug !== "read-media"),
+          "read-documents",
+        ]);
+        try {
+          expect((await getUploads(docUrl)).status).toBe(200);
+          expect((await getUploads(disguised)).status).toBe(404);
+          expect((await getUploads(mediaUrl)).status).toBe(404);
+        } finally {
+          await setPublic(held);
+        }
       });
     });
   }
