@@ -108,7 +108,7 @@ export default defineConfig({
 A Vercel Blob store is public or private from the day it is created, so a site on Vercel keeps its media in a public store and private files in a second, private one:
 
 1. In your project on Vercel, open **Storage**, select **Create Storage**, choose **Blob**, and set the access to **Private**.
-2. Connect it to the project. Vercel authenticates connected stores with OIDC and adds the store's id as an environment variable. Your media store already uses the default names, so set a **Custom Environment Variable Prefix** when you connect this one, and pass its store id variable (listed under the project's **Settings**, **Environment Variables**) as `storeId`. To use a read-write token instead, tick **Add a read-write token env var** and pass that variable as `token`.
+2. Connect it to the project. Vercel signs in to a connected store with the deployment's own short-lived identity token and adds the store's id as an environment variable. Your media store already uses the default names, so set a **Custom Environment Variable Prefix** when you connect this one, and pass its store id variable (listed under the project's **Settings**, **Environment Variables**) as `storeId`. To use a read-write token instead, tick **Add a read-write token env var** and pass that variable as `token`.
 3. Add a second `vercelBlobStorage` with `access: "private"`:
 
 ```ts title="nextly.config.ts"
