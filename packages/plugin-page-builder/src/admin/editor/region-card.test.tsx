@@ -183,6 +183,49 @@ describe("the starter's card", () => {
   });
 });
 
+describe("the card on a Single, which always shows the site default", () => {
+  const single: RegionCardFacts = { ...header, isDefault: true, single: true };
+
+  it("says the page always shows the default, and sends a different one to Headers & footers", () => {
+    const onOpenSettings = vi.fn();
+    const onShowSets = vi.fn();
+    const shown = card({ facts: single, onOpenSettings, onShowSets });
+    expect(shown.textContent).toContain(
+      "This page always shows the site's default header. To change it, go to Headers & footers."
+    );
+    // Its settings hold no header & footer choice, so none is offered.
+    expect(shown.textContent).not.toContain("Page settings");
+    fireEvent.click(screen.getByRole("button", { name: "Headers & footers" }));
+    expect(onShowSets).toHaveBeenCalledTimes(1);
+    expect(onOpenSettings).not.toHaveBeenCalled();
+  });
+
+  it("says the same for a footer, and keeps Edit", () => {
+    render(
+      <RegionCard
+        facts={{ ...single, area: "footer", componentId: "f" }}
+        pages={{ count: 1, complete: true }}
+        onEdit={vi.fn()}
+        onOpenSettings={vi.fn()}
+        onShowSets={vi.fn()}
+      />
+    );
+    const shown = screen.getByRole("region", { name: "Site footer" });
+    expect(shown.textContent).toContain(
+      "This page always shows the site's default footer. To change it, go to Headers & footers."
+    );
+    expect(screen.getByRole("button", { name: "Edit footer" })).toBeTruthy();
+  });
+
+  it("names Headers & footers without a link where nothing opens them", () => {
+    const shown = card({ facts: single });
+    expect(shown.textContent).toContain("go to Headers & footers.");
+    expect(
+      screen.queryByRole("button", { name: "Headers & footers" })
+    ).toBeNull();
+  });
+});
+
 describe("Delete on a selected header or footer", () => {
   it("is refused in words that say where it is changed", () => {
     expect(regionRefusal("header")).toBe(
@@ -190,6 +233,15 @@ describe("Delete on a selected header or footer", () => {
     );
     expect(regionRefusal("footer")).toBe(
       "The site footer isn't part of this page. Change it in Page settings."
+    );
+  });
+
+  it("sends a Single's author to Headers & footers, where its header is chosen", () => {
+    expect(regionRefusal("header", { single: true })).toBe(
+      "The site header isn't part of this page. Change it in Headers & footers."
+    );
+    expect(regionRefusal("footer", { single: true })).toBe(
+      "The site footer isn't part of this page. Change it in Headers & footers."
     );
   });
 });
