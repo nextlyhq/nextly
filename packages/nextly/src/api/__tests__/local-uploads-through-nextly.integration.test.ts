@@ -20,6 +20,7 @@ import { buildClaims } from "../../auth/jwt/claims";
 import { signAccessToken } from "../../auth/jwt/sign";
 import { resetSessionStandingForTests } from "../../auth/session/session-standing";
 import type { ApiKeyService } from "../../domains/auth/services/api-key-service";
+import { defineCollection, text } from "../../config";
 import { PUBLIC_ROLE_SLUG } from "../../domains/auth/services/public-role";
 import {
   createTestNextly,
@@ -28,6 +29,8 @@ import {
   type TestNextly,
 } from "../../plugins/test-nextly";
 import { pdfDocument } from "../../services/upload-validation/__tests__/format-fixtures";
+import { LocalStorageAdapter } from "../../storage/adapters/local-adapter";
+import { getMediaStorage } from "../../storage/storage";
 import { createMediaHandlers } from "../media-handlers";
 import { createUploadsHandlers } from "../uploads";
 
@@ -111,6 +114,8 @@ describe.each(getConfiguredTestDialects())(
     /** A person whose role reads media, and one whose role reads nothing. */
     let reader: { id: string; roleId: string; key: string };
     let stranger: { id: string; roleId: string; key: string };
+    /** A person whose role reads the documents collection, and not media. */
+    let docReader: { id: string; roleId: string; key: string };
 
     /** Sets the Public role's permissions to exactly `slugs`. */
     async function setPublic(slugs: string[]): Promise<void> {
@@ -140,6 +145,14 @@ describe.each(getConfiguredTestDialects())(
         ...(dialect === "sqlite" ? {} : { dialect }),
         // A new site's boot: the Public role and its grants, as seeded.
         seedPublic: true,
+        // A collection of the site's own, whose files a second local
+        // storage keeps.
+        collections: [
+          defineCollection({
+            slug: "documents",
+            fields: [text({ name: "title" })],
+          }),
+        ],
       });
       const publicRole = (await t.nextly.roles.find({ limit: 100 })).items.find(
         found => found.slug === PUBLIC_ROLE_SLUG
@@ -208,6 +221,7 @@ describe.each(getConfiguredTestDialects())(
       );
       if (!other) throw new Error("no read permission besides read-media");
       stranger = await person("strangers", [other.slug]);
+      docReader = await person("doc-readers", ["read-documents"]);
     }, 120_000);
 
     afterAll(async () => {
@@ -327,15 +341,18 @@ describe.each(getConfiguredTestDialects())(
         });
       });
 
-      it("refuses a person who may not read media, and a visitor", async () => {
+      it("refuses a person who may not read media, and a visitor, when visitors may not read it", async () => {
         const item = await uploadPdf("admin-refused");
-        const refused = await getThroughMount(item.url, {
-          gated: true,
-          headers: await sessionOf(stranger.id, [stranger.roleId]),
+        await withoutPublicMedia(async () => {
+          const refused = await getThroughMount(item.url, {
+            gated: true,
+            headers: await sessionOf(stranger.id, [stranger.roleId]),
+          });
+          // Refused as if absent, as the uploads route refuses.
+          expect(refused.status).toBe(404);
+          const visitor = await getThroughMount(item.url, { gated: true });
+          expect(visitor.status).toBe(404);
         });
-        expect(refused.status).toBe(403);
-        const visitor = await getThroughMount(item.url, { gated: true });
-        expect([401, 403]).toContain(visitor.status);
 
         // A public image of the site's own is no media file: it is sent on
         // to itself whoever asks, rather than refused for want of media.
@@ -404,6 +421,86 @@ describe.each(getConfiguredTestDialects())(
       expect(answer.status).toBe(200);
       expect(answer.headers.get("content-type")).toBe("application/pdf");
       expect(Buffer.from(await answer.arrayBuffer()).equals(bytes)).toBe(true);
+    });
+
+    // Registered last: these storages change where files are routed.
+    describe("a file another collection's local storage keeps", () => {
+      async function storeIn(
+        adapter: LocalStorageAdapter,
+        name: string,
+        folder?: string
+      ): Promise<string> {
+        const data = pdfDocument(name);
+        return (
+          await adapter.upload(data, {
+            filename: `${name}.pdf`,
+            mimeType: "application/pdf",
+            ...(folder !== undefined ? { folder } : {}),
+          })
+        ).url;
+      }
+
+      it("asks that collection's read permission, not media's, on both routes", async () => {
+        const documents = new LocalStorageAdapter({
+          basePath: join(t.basePath, ".nextly/documents"),
+          baseUrl: "/files",
+        });
+        getMediaStorage().registerPlugin({
+          name: "documents-local",
+          type: "local",
+          collections: { documents: true },
+          adapter: documents,
+        });
+        const url = await storeIn(documents, "contract");
+
+        // Public reads media, as seeded, but not documents.
+        const signedOut = await getUploads(url);
+        expect(signedOut.status).toBe(404);
+        expect(signedOut.headers.get("cache-control")).toBe("no-store");
+
+        const docSession = await sessionOf(docReader.id, [docReader.roleId]);
+        const allowed = await getUploads(url, docSession);
+        expect(allowed.status).toBe(200);
+        expect(allowed.headers.get("cache-control")).toBe("private, no-store");
+        const mediaOnly = await sessionOf(reader.id, [reader.roleId]);
+        expect((await getUploads(url, mediaOnly)).status).toBe(404);
+
+        // The admin's file route asks the same.
+        expect(
+          (await getThroughMount(url, { gated: true, headers: docSession }))
+            .status
+        ).toBe(200);
+        expect(
+          (await getThroughMount(url, { gated: true, headers: mediaOnly }))
+            .status
+        ).toBe(404);
+      });
+
+      it("tells collections sharing one storage apart by their prefix, and asks every one it cannot", async () => {
+        const shared = new LocalStorageAdapter({
+          basePath: join(t.basePath, ".nextly/shared"),
+          baseUrl: "/shared",
+        });
+        getMediaStorage().registerPlugin({
+          name: "shared-local",
+          type: "local",
+          collections: { media: true, documents: { prefix: "docs/" } },
+          adapter: shared,
+        });
+        const docUrl = await storeIn(shared, "under-prefix", "docs");
+        const mediaUrl = await storeIn(shared, "no-prefix");
+
+        // Under the documents prefix: the documents grant decides.
+        expect((await getUploads(docUrl)).status).toBe(404);
+        const docSession = await sessionOf(docReader.id, [docReader.roleId]);
+        expect((await getUploads(docUrl, docSession)).status).toBe(200);
+        // Outside it: media's, which visitors hold.
+        const open = await getUploads(mediaUrl);
+        expect(open.status).toBe(200);
+        expect(open.headers.get("cache-control")).toBe(
+          "public, max-age=31536000, immutable"
+        );
+      });
     });
   }
 );

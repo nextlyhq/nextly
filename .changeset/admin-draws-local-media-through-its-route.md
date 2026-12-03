@@ -30,6 +30,8 @@
 "@nextlyhq/mcp": patch
 ---
 
-The admin now draws local media through its own media route, `/admin/api/media/file/uploads/...`, instead of the public `/uploads/...` address. Its session is scoped to `/admin` and never reaches `/uploads`. So the media library, upload fields, rich-text images, user avatars and the other admin screens keep showing images on a site whose visitors may not read media. The route checks that the signed-in person may read media, and its answers are kept privately.
+The admin now draws local media through its own media route, `/admin/api/media/file/uploads/...`, instead of the public `/uploads/...` address. Its session is scoped to `/admin` and never reaches `/uploads`. So the media library, upload fields, rich-text images, user avatars and the other admin screens keep showing images on a site whose visitors may not read media. The route checks that the signed-in person may read the file's collection, and its answers are kept privately.
 
 Plugins can do the same with the new `adminMediaSrc(address)` from `@nextlyhq/plugin-sdk/admin` (experimental). It turns a stored media address into the one the admin draws from, and leaves an address on another host as it is. Stored addresses don't change.
+
+A file another collection's local storage keeps is now served at its address only to whoever may read that collection (`read-<slug>`), not to anyone who may read media. Where one local storage holds several collections, the longest `prefix` the file's path starts with decides which collection it is; when that still leaves more than one, the reader must be able to read all of them.

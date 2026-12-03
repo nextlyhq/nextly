@@ -118,7 +118,11 @@ import {
   respondList,
   respondMutation,
 } from "./response-shapes";
-import { answerForStoredAddress, isStoredAddress } from "./uploads";
+import {
+  answerForStoredAddress,
+  collectionsOfAddress,
+  readerOfCollections,
+} from "./uploads";
 import { withErrorHandler } from "./with-error-handler";
 import { nextlyValidationFromZod } from "./zod-to-nextly-error";
 
@@ -181,8 +185,6 @@ const MEDIA_ACTION_BY_ROUTE: Partial<
   "serve-media-copy": "read",
   // So is an item's own file, past the fonts its route serves to anyone.
   "serve-media-bytes": "read",
-  // And a stored file by its address, on the admin's mount.
-  "serve-stored-file": "read",
   "upload-media": "create",
   "create-folder": "create",
   "update-media": "update",
@@ -303,12 +305,18 @@ async function gateMediaRoute(
 }
 
 /**
- * A stored local file by its address, once this mount's gate has let the
- * caller read media: the admin's way of drawing local media, since its
- * session never reaches the uploads route. Kept by the browser alone and
- * revalidated by its `ETag` on each use. Only the gated mount has it: the
- * public one's visitors use the uploads route itself. Any other address on
- * this site was already sent on to itself ({@link sentOnToItself}).
+ * A stored local file by its address, on the admin's mount: the admin's way
+ * of drawing local media, since its session never reaches the uploads route.
+ * Asked what the uploads route asks: the read permission of every collection
+ * the address can belong to (`collectionsOfAddress`), and refused as if
+ * absent. Kept by the browser alone and revalidated by its `ETag` on each
+ * use. Only the gated mount has it: the public one's visitors use the uploads
+ * route itself.
+ *
+ * An address no local storage gives out (a public image of the site's own)
+ * is sent on to itself, whoever asks: it is no stored file, so no
+ * collection's permission says anything about it. Only a path on this site
+ * is followed; anything that could name another host is refused.
  */
 async function serveStoredFileOnMount(
   request: Request,
@@ -316,6 +324,11 @@ async function serveStoredFileOnMount(
   requireAuth: boolean
 ): Promise<Response> {
   if (!requireAuth) throw NextlyError.notFound();
+  const collections = collectionsOfAddress(address);
+  if (collections === null) return sentOnToItself(request, address);
+  if ((await readerOfCollections(request, collections)) === null) {
+    throw NextlyError.notFound();
+  }
   const answer = await answerForStoredAddress(request, address, {
     withBody: true,
     cacheControl: "private, no-cache",
@@ -325,13 +338,11 @@ async function serveStoredFileOnMount(
 }
 
 /**
- * The redirect of an address no local storage gives out back to itself, or
- * null for one that is a stored file's (served, after the gate, by
- * {@link serveStoredFileOnMount}). Only a path on this site is followed:
- * anything that could name another host is refused.
+ * The redirect of an address no local storage gives out back to itself,
+ * with its query. Only a path on this site is followed: anything that could
+ * name another host is refused.
  */
-function sentOnToItself(request: Request, address: string): Response | null {
-  if (isStoredAddress(address)) return null;
+function sentOnToItself(request: Request, address: string): Response {
   if (!/^\/[^/\\]/.test(address)) throw NextlyError.notFound();
   // The address's own query goes with it (an optimized image's `?url=&w=`);
   // only the path was used to tell a stored file's address.
@@ -1283,13 +1294,16 @@ export function createMediaHandlers(options?: MediaHandlerOptions) {
               passesReadGate(request, route, resolvedParams.path, requireAuth),
           });
         }
-        // An address no local storage gives out (a public image of the
-        // site's own) is sent on to itself before the gate: it is no media
-        // file, so whether the caller may read media says nothing about it.
-        if (route.type === "serve-stored-file" && requireAuth) {
+        // A stored file by its address is asked its own collections' read
+        // permission, by the function the uploads route asks, rather than
+        // the media gate: the address may belong to another collection.
+        if (route.type === "serve-stored-file") {
           await ensureInitialized();
-          const away = sentOnToItself(request, route.address!);
-          if (away !== null) return away;
+          return await serveStoredFileOnMount(
+            request,
+            route.address!,
+            requireAuth
+          );
         }
         const gate = await gateMediaRoute(
           request,
@@ -1302,14 +1316,6 @@ export function createMediaHandlers(options?: MediaHandlerOptions) {
 
         // Bytes, not a JSON document, so it skips the date formatting the
         // other reads get.
-        if (route.type === "serve-stored-file") {
-          return await serveStoredFileOnMount(
-            request,
-            route.address!,
-            requireAuth
-          );
-        }
-
         if (route.type === "serve-media-copy") {
           // The copy reads the media service and storage directly, so this
           // worker is set up first, as the raw route's is.
