@@ -43,7 +43,18 @@ const PLACED: FormPlacements = {
     { collection: "pages", id: "p1", title: "Contact", published: true },
     { collection: "pages", id: "p2", title: "Careers", published: false },
   ],
+  layouts: [
+    {
+      collection: "layouts",
+      id: "l1",
+      title: "Main",
+      published: true,
+      siteDefault: true,
+      editHref: "/admin/collections/layouts/l1/in-builder",
+    },
+  ],
   hidden: 1,
+  hiddenLayouts: 0,
   complete: true,
 };
 
@@ -68,7 +79,11 @@ const pageBuilderStandIn = definePlugin({
           new Map(
             refs.map(ref => [
               ref,
-              { count: provider === "forms" ? 3 : 0, complete: ref !== "b" },
+              {
+                count: provider === "forms" ? 3 : 0,
+                layouts: 1,
+                complete: ref !== "b",
+              },
             ])
           ),
       }),
@@ -167,8 +182,8 @@ describe.each(getConfiguredTestDialects())(
       expect(counts.body).toMatchObject({
         available: true,
         counts: {
-          a: { count: 3, complete: true },
-          b: { count: 3, complete: false },
+          a: { count: 3, layouts: 1, complete: true },
+          b: { count: 3, layouts: 1, complete: false },
         },
       });
 

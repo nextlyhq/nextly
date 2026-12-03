@@ -4,7 +4,8 @@
  * The Forms list's "Pages" column: how many pages each form is on, "—" for
  * none (and on a site without the page builder, where the column still
  * shows), "at least N" while the page builder is still counting the site's
- * older pages. Every row's count is asked for in one read: the cells a page
+ * older pages, and "+ header & footer" where a set places it, never folded
+ * into the page count. Every row's count is asked for in one read: the cells a page
  * of the list draws together are gathered into a single request.
  *
  * @module admin/components/placements/FormPagesCell
@@ -12,13 +13,13 @@
 import { useQuery } from "@tanstack/react-query";
 import type { JSX } from "react";
 
-import { FORM_PLACEMENTS_KEY } from "./form-placements";
+import { FORM_PLACEMENTS_KEY, setsPhrase } from "./form-placements";
 
 const COUNTS_ROUTE =
   "/admin/api/plugins/@nextlyhq/plugin-form-builder/form-placements";
 
 /** One form's count, as the route answers it; `null` where the site cannot say. */
-type Count = { count: number; complete: boolean } | null;
+type Count = { count: number; layouts: number; complete: boolean } | null;
 
 /** The ids asked for since the last read went out, with who waits on each. */
 let waiting = new Map<string, Array<(count: Count) => void>>();
@@ -68,8 +69,13 @@ export interface FormPagesCellProps {
  * the plugin, still shows.
  */
 export function pagesCellText(count: Count): string {
-  if (count === null || count.count === 0) return "—";
-  return count.complete ? String(count.count) : `at least ${count.count}`;
+  if (count === null) return "—";
+  const sets = count.layouts > 0 ? setsPhrase(count.layouts) : "";
+  if (count.count === 0) return sets === "" ? "—" : sets;
+  const pages = count.complete
+    ? String(count.count)
+    : `at least ${count.count}`;
+  return sets === "" ? pages : `${pages} + ${sets}`;
 }
 
 export function FormPagesCell({ row }: FormPagesCellProps): JSX.Element | null {
@@ -82,6 +88,8 @@ export function FormPagesCell({ row }: FormPagesCellProps): JSX.Element | null {
     queryFn: () => countOf(id),
     enabled: id !== "",
     retry: false,
+    // Read again whenever the list opens, as the editor's read is.
+    refetchOnMount: "always",
   });
   // Nothing while the count is on its way.
   if (query.data === undefined) return null;

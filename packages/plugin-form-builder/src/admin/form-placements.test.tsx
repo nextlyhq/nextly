@@ -47,8 +47,25 @@ const PLACED = {
     { collection: "pages", id: "p1", title: "Contact", published: true },
     { collection: "pages", id: "p2", title: "Careers", published: false },
   ],
+  layouts: [],
   hidden: 0,
+  hiddenLayouts: 0,
   complete: true,
+};
+
+/** The same pages, and a footer the site default shows on every page. */
+const IN_A_SET = {
+  ...PLACED,
+  layouts: [
+    {
+      collection: "layouts",
+      id: "l1",
+      title: "Main",
+      published: true,
+      siteDefault: true,
+      editHref: "/admin/collections/layouts/l1/in-builder",
+    },
+  ],
 };
 
 /** The admin's routes, the placements answering `placements`. */
@@ -69,11 +86,11 @@ function server(placements: unknown) {
   });
 }
 
-function view(placements: unknown) {
+function view(placements: unknown, client = new QueryClient()) {
   vi.stubGlobal("fetch", server(placements));
   const user = userEvent.setup();
   render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={client}>
       <FormBuilderView
         entryId="form-1"
         collectionSlug="forms"
@@ -194,6 +211,75 @@ describe("the pages a form is on, in the editor", () => {
     );
   });
 
+  it("reads where the form is again each time the editor opens", async () => {
+    // As the admin's own client holds answers: fresh for five minutes.
+    const client = new QueryClient({
+      defaultOptions: { queries: { staleTime: 5 * 60_000 } },
+    });
+    view(PLACED, client);
+    await within(bar()).findByRole("button", { name: "Used on 2 pages" });
+    cleanup();
+    // The author placed it on a third page meanwhile.
+    const third = {
+      collection: "pages",
+      id: "p3",
+      title: "Jobs",
+      published: true,
+    };
+    view({ ...PLACED, pages: [...PLACED.pages, third] }, client);
+    expect(
+      await within(bar()).findByRole("button", { name: "Used on 3 pages" })
+    ).toBeTruthy();
+  });
+
+  it("lists a header & footer placing it apart from the pages, the default said", async () => {
+    const user = view(IN_A_SET);
+    await user.click(
+      await within(bar()).findByRole("button", {
+        name: "Used on 2 pages + header & footer",
+      })
+    );
+    const main = await screen.findByRole("link", { name: /Main/ });
+    expect(main).toHaveAttribute(
+      "href",
+      "/admin/collections/layouts/l1/in-builder"
+    );
+    expect(main.textContent).toContain("Site default");
+  });
+
+  it("names the header & footer before Delete, and says every default page shows it", async () => {
+    const user = view(IN_A_SET);
+    await within(bar()).findByRole("button", {
+      name: "Used on 2 pages + header & footer",
+    });
+    await user.click(within(bar()).getByRole("button", { name: "More" }));
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Delete form…" })
+    );
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog.textContent).toContain(
+      "This form is on 2 pages, “Contact” and “Careers”, and in the header & footer “Main” (the site default). Every page that follows the site default shows it."
+    );
+    expect(dialog.textContent).toContain(
+      "every page showing it shows nothing where the form was until you remove it where it's placed"
+    );
+  });
+
+  it("asks before a form only in a header & footer moves to draft", async () => {
+    const user = view({ ...IN_A_SET, pages: [] });
+    await within(bar()).findByRole("button", {
+      name: "Used in the header & footer",
+    });
+    await pickStatus(user, /^Draft/);
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog.textContent).toContain(
+      "This form is in the header & footer “Main” (the site default)."
+    );
+    expect(dialog.textContent).toContain(
+      "While it's a draft, every page showing it shows nothing where the form was."
+    );
+  });
+
   it("does not ask for a form on no page", async () => {
     const user = view({ ...PLACED, pages: [] });
     await within(bar()).findByRole("link", { name: "3 submissions" });
@@ -207,11 +293,45 @@ describe("the pages a form is on, in the editor", () => {
 
 describe("the Forms list's Pages column", () => {
   it("says the count, a dash for none, and at least while counting", () => {
-    expect(pagesCellText({ count: 2, complete: true })).toBe("2");
-    expect(pagesCellText({ count: 0, complete: true })).toBe("—");
-    expect(pagesCellText({ count: 4, complete: false })).toBe("at least 4");
+    const cell = (count: number, layouts: number, complete = true) =>
+      pagesCellText({ count, layouts, complete });
+    expect(cell(2, 0)).toBe("2");
+    expect(cell(0, 0)).toBe("—");
+    expect(cell(4, 0, false)).toBe("at least 4");
+    // A header & footer is not folded into the page count.
+    expect(cell(2, 1)).toBe("2 + header & footer");
+    expect(cell(0, 1)).toBe("header & footer");
+    expect(cell(1, 2)).toBe("1 + 2 headers & footers");
     // No page builder: the column, declared with the plugin, says none.
     expect(pagesCellText(null)).toBe("—");
+  });
+
+  it("reads the counts again each time the list opens", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { staleTime: 5 * 60_000 } },
+    });
+    const counted = (count: number) =>
+      vi.fn(() =>
+        answer(200, {
+          available: true,
+          counts: { a: { count, layouts: 0, complete: true } },
+        })
+      );
+    vi.stubGlobal("fetch", counted(1));
+    render(
+      <QueryClientProvider client={client}>
+        <FormPagesCell row={{ id: "a" }} />
+      </QueryClientProvider>
+    );
+    expect(await screen.findByText("1")).toBeTruthy();
+    cleanup();
+    vi.stubGlobal("fetch", counted(2));
+    render(
+      <QueryClientProvider client={client}>
+        <FormPagesCell row={{ id: "a" }} />
+      </QueryClientProvider>
+    );
+    expect(await screen.findByText("2")).toBeTruthy();
   });
 
   it("reads every row's count in one request", async () => {
@@ -219,9 +339,9 @@ describe("the Forms list's Pages column", () => {
       answer(200, {
         available: true,
         counts: {
-          a: { count: 2, complete: true },
-          b: { count: 0, complete: true },
-          c: { count: 1, complete: false },
+          a: { count: 2, layouts: 0, complete: true },
+          b: { count: 0, layouts: 0, complete: true },
+          c: { count: 1, layouts: 0, complete: false },
         },
       }).then(response => {
         expect(url).toContain("ids=a,b,c");

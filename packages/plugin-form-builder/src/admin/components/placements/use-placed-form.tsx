@@ -12,7 +12,7 @@ import { useState, type JSX } from "react";
 import type { FormStatus } from "../editor/FormStatusMenu";
 
 import {
-  placementCount,
+  isPlaced,
   useFormPlacements,
   type FormPlacements,
 } from "./form-placements";
@@ -39,7 +39,7 @@ export function usePlacedForm(args: {
   setStatus: (status: FormStatus) => void;
 }): PlacedForm {
   const placements = useFormPlacements(args.saved ? args.formId : undefined);
-  const placed = placements !== undefined && placementCount(placements) > 0;
+  const placed = placements !== undefined && isPlaced(placements);
   const [leavingFor, setLeavingFor] = useState<"draft" | "closed">();
   return {
     placements,

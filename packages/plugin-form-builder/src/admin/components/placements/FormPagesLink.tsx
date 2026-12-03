@@ -3,8 +3,9 @@
 /**
  * "Used on 2 pages" in the form editor's bar: a quiet link that opens the
  * list of pages the form is on, each with whether it is published and a way
- * to open it. Nothing is drawn while the count loads, for a form on no page,
- * or on a site without the page builder.
+ * to open it, and any header & footer set placing it, listed apart. Nothing
+ * is drawn while the count loads, for a form placed nowhere, or on a site
+ * without the page builder.
  *
  * @module admin/components/placements/FormPagesLink
  */
@@ -21,15 +22,77 @@ import type { JSX } from "react";
 import { followWithinAdmin } from "../editor/form-editor-address";
 
 import {
-  pagesPhrase,
-  placementCount,
+  isPlaced,
+  usedOnLabel,
   type FormPlacements,
   type PlacedPage,
+  type PlacedSet,
 } from "./form-placements";
 
 /** Where a placed page opens in the admin. */
 function pageHref(page: PlacedPage): string {
   return `/admin/collections/${encodeURIComponent(page.collection)}/${encodeURIComponent(page.id ?? "")}`;
+}
+
+/** One row of the list: a title, its badges, and where it opens. */
+function PlacementRow({
+  href,
+  title,
+  badges,
+}: {
+  href: string;
+  title: string;
+  badges: readonly string[];
+}): JSX.Element {
+  return (
+    <li>
+      <a
+        href={href}
+        onClick={event => followWithinAdmin(event, href)}
+        className="flex items-center justify-between gap-3 px-3 py-2 text-sm hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+      >
+        <span className="min-w-0 truncate">{title}</span>
+        <span className="flex shrink-0 gap-1">
+          {badges.map(badge => (
+            <Badge key={badge} variant="outline">
+              {badge}
+            </Badge>
+          ))}
+        </span>
+      </a>
+    </li>
+  );
+}
+
+/** A set's badges: the site default first, then whether it is live. */
+function setBadges(set: PlacedSet): string[] {
+  return [
+    ...(set.siteDefault === true ? ["Site default"] : []),
+    set.published ? "Published" : "Draft",
+  ];
+}
+
+/** "And 1 more page you can't open.", with any sets beside the pages. */
+function hiddenNote(placements: FormPlacements): string | null {
+  const parts = [
+    ...(placements.hidden > 0
+      ? [
+          placements.hidden === 1
+            ? "1 more page"
+            : `${placements.hidden} more pages`,
+        ]
+      : []),
+    ...(placements.hiddenLayouts > 0
+      ? [
+          placements.hiddenLayouts === 1
+            ? "1 more header & footer"
+            : `${placements.hiddenLayouts} more headers & footers`,
+        ]
+      : []),
+  ];
+  return parts.length === 0
+    ? null
+    : `And ${parts.join(" and ")} you can't open.`;
 }
 
 export interface FormPagesLinkProps {
@@ -39,10 +102,9 @@ export interface FormPagesLinkProps {
 export function FormPagesLink({
   placements,
 }: FormPagesLinkProps): JSX.Element | null {
-  if (placements === undefined) return null;
-  const count = placementCount(placements);
-  if (count === 0) return null;
-  const label = `Used on ${pagesPhrase(count, placements.complete)}`;
+  if (placements === undefined || !isPlaced(placements)) return null;
+  const label = usedOnLabel(placements);
+  const hidden = hiddenNote(placements);
   return (
     <Popover>
       <PopoverTrigger asChild>
@@ -61,31 +123,37 @@ export function FormPagesLink({
           {label}
         </p>
         <ul className="max-h-72 overflow-y-auto py-1">
-          {placements.pages.map(page => {
-            const href = pageHref(page);
-            return (
-              <li key={`${page.collection}/${page.id ?? ""}`}>
-                <a
-                  href={href}
-                  onClick={event => followWithinAdmin(event, href)}
-                  className="flex items-center justify-between gap-3 px-3 py-2 text-sm hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
-                >
-                  <span className="min-w-0 truncate">{page.title}</span>
-                  <Badge variant="outline" className="shrink-0">
-                    {page.published ? "Published" : "Draft"}
-                  </Badge>
-                </a>
-              </li>
-            );
-          })}
+          {placements.pages.map(page => (
+            <PlacementRow
+              key={`${page.collection}/${page.id ?? ""}`}
+              href={pageHref(page)}
+              title={page.title}
+              badges={[page.published ? "Published" : "Draft"]}
+            />
+          ))}
         </ul>
-        {placements.hidden > 0 ? (
+        {placements.layouts.length === 0 ? null : (
+          <>
+            <p className="border-t border-border px-3 pt-2 text-xs font-medium text-muted-foreground">
+              Header & footer, shown on every page it wraps
+            </p>
+            <ul className="py-1">
+              {placements.layouts.map(set => (
+                <PlacementRow
+                  key={`${set.collection}/${set.id}`}
+                  href={set.editHref}
+                  title={set.title}
+                  badges={setBadges(set)}
+                />
+              ))}
+            </ul>
+          </>
+        )}
+        {hidden === null ? null : (
           <p className="border-t border-border px-3 py-2 text-xs text-muted-foreground">
-            {placements.hidden === 1
-              ? "And 1 more page you can't open."
-              : `And ${placements.hidden} more pages you can't open.`}
+            {hidden}
           </p>
-        ) : null}
+        )}
         {placements.complete ? null : (
           <p className="border-t border-border px-3 py-2 text-xs text-muted-foreground">
             {"Still counting the site's older pages, so there may be more."}

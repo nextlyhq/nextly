@@ -19,18 +19,35 @@ import {
 } from "@nextlyhq/ui";
 import type { JSX } from "react";
 
-import { whereItIs, type FormPlacements } from "./form-placements";
+import { setCount, whereItIs, type FormPlacements } from "./form-placements";
+
+/** What the pages showing a placed form show once it leaves the site, by where it goes. */
+const WHAT_PAGES_SHOW = {
+  // Placed on pages only: those pages, by name.
+  pages: {
+    closed:
+      "Once it's closed, those pages show its closed message in place of the form.",
+    draft: "While it's a draft, those pages show nothing where the form was.",
+    deleted:
+      "Once it's deleted, those pages show nothing where the form was until you remove it from them.",
+  },
+  // In a header & footer too: every page the set wraps, which no name lists.
+  sets: {
+    closed:
+      "Once it's closed, every page showing it shows its closed message in place of the form.",
+    draft:
+      "While it's a draft, every page showing it shows nothing where the form was.",
+    deleted:
+      "Once it's deleted, every page showing it shows nothing where the form was until you remove it where it's placed.",
+  },
+} as const;
 
 /** What a placed form's pages show once it leaves the site, by where it goes. */
-export function whatPagesShow(target: "draft" | "closed" | "deleted"): string {
-  switch (target) {
-    case "closed":
-      return "Once it's closed, those pages show its closed message in place of the form.";
-    case "draft":
-      return "While it's a draft, those pages show nothing where the form was.";
-    default:
-      return "Once it's deleted, those pages show nothing where the form was until you remove it from them.";
-  }
+export function whatPagesShow(
+  target: "draft" | "closed" | "deleted",
+  placements: FormPlacements
+): string {
+  return WHAT_PAGES_SHOW[setCount(placements) > 0 ? "sets" : "pages"][target];
 }
 
 export interface UnpublishFormDialogProps {
@@ -62,8 +79,9 @@ export function UnpublishFormDialog({
               : "Move this form to draft?"}
           </AlertDialogTitle>
           <AlertDialogDescription>
-            {placements === undefined ? "" : whereItIs(placements)}{" "}
-            {whatPagesShow(target ?? "draft")}
+            {placements === undefined
+              ? ""
+              : `${whereItIs(placements)} ${whatPagesShow(target ?? "draft", placements)}`}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

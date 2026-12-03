@@ -753,7 +753,7 @@ function DeleteFormDialog({
           <AlertDialogTitle>Delete this form?</AlertDialogTitle>
           {placements === undefined ? null : (
             <AlertDialogDescription>
-              {whereItIs(placements)} {whatPagesShow("deleted")}
+              {whereItIs(placements)} {whatPagesShow("deleted", placements)}
             </AlertDialogDescription>
           )}
           <AlertDialogDescription>
