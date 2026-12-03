@@ -177,6 +177,24 @@ describe("applyDueReleases", () => {
     expect(result).toMatchObject({ applied: 1, failed: 0, published: 1 });
   });
 
+  it("hands the write the release by its id and its name as the pass read it", async () => {
+    // The document's history names the release as what published it; the
+    // write still acts as the author, as the case above holds.
+    const publish = vi.fn(async (_input: { release: unknown }) => {});
+    await applyDueReleases(
+      deps({
+        releases: [release({ id: "r1", title: "Spring launch" })],
+        members: [member({ createdBy: "u1" })],
+        mutations: { publish },
+      })
+    );
+
+    expect(publish.mock.calls[0]?.[0].release).toEqual({
+      id: "r1",
+      name: "Spring launch",
+    });
+  });
+
   it("REFUSES a member with no recorded author rather than picking one", async () => {
     // There is nobody to act as, and the only fallback available is exactly
     // the principal this module exists to refuse.

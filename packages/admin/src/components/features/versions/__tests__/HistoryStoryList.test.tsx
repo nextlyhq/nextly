@@ -13,6 +13,8 @@ import type {
   VersionScope,
 } from "@admin/services/versionApi";
 
+import { buildRoute, ROUTES } from "@admin/constants/routes";
+
 import { SHARED_PART } from "../history-story";
 import { HistoryStoryList } from "../HistoryStoryList";
 
@@ -572,5 +574,122 @@ describe("retention", () => {
     expect(
       screen.queryByText(/versions are kept|Every version is kept/)
     ).toBeNull();
+  });
+});
+
+describe("a release's publish", () => {
+  /** A release's event, with what the history read says beside it. */
+  function byRelease(
+    kind: string,
+    minutes: number,
+    release: unknown,
+    overrides: Partial<DocumentEvent> = {}
+  ): DocumentEvent {
+    return {
+      ...event(kind, minutes, {
+        actorKind: "release",
+        actorId: "rel-1",
+        actorName: "Autumn launch",
+        ...overrides,
+      }),
+      release,
+    } as DocumentEvent;
+  }
+  const SCHEDULED = {
+    link: true,
+    startedBy: { how: "scheduled", name: "Ali Hassan" },
+  };
+
+  it("names the release on its publish, with who scheduled it under", () => {
+    renderList(
+      [version(1, 1, { status: "published" })],
+      [byRelease("published", 1, SCHEDULED, { versionNo: 1, parts: ["en"] })],
+      { localized: true }
+    );
+    const list = screen.getByRole("list", { name: "History, newest first" });
+    const row = within(list).getByRole("button", { name: /Autumn launch/ });
+    expect(row).toHaveTextContent("Release “Autumn launch”");
+    expect(row).toHaveTextContent("Published English");
+    expect(row).toHaveTextContent("Scheduled by Ali Hassan");
+    // The write acted for the author, but the row credits the release.
+    expect(row).not.toHaveTextContent("Ana");
+  });
+
+  it("says who pressed Publish now", () => {
+    renderList(
+      [version(1, 1, { status: "published" })],
+      [
+        byRelease(
+          "published",
+          1,
+          { link: true, startedBy: { how: "publish-now", name: "Dev User" } },
+          { versionNo: 1, parts: ["en"] }
+        ),
+      ]
+    );
+    expect(
+      screen.getByRole("list", { name: "History, newest first" })
+    ).toHaveTextContent("Published now by Dev User");
+  });
+
+  it("pins what is live as the release's", () => {
+    renderList(
+      [version(1, 1, { status: "published" })],
+      [byRelease("published", 1, SCHEDULED, { versionNo: 1, parts: ["en"] })]
+    );
+    const pin = screen.getByRole("button", { name: /Currently published/ });
+    expect(pin).toHaveTextContent("By release “Autumn launch”");
+    expect(pin).not.toHaveTextContent("Publisher not recorded");
+  });
+
+  it("links the release's name on a row that is not itself a control", () => {
+    renderList(
+      [version(1, 1)],
+      [byRelease("unpublished", 2, SCHEDULED, { parts: ["en"] })],
+      { lifecycle: false }
+    );
+    expect(
+      screen.getByRole("link", { name: "Release “Autumn launch”" })
+    ).toHaveAttribute(
+      "href",
+      buildRoute(ROUTES.RELEASES_DETAIL, { id: "rel-1" })
+    );
+  });
+
+  it("keeps a deleted release's name, without a link", () => {
+    renderList(
+      [version(1, 1)],
+      [
+        byRelease(
+          "unpublished",
+          2,
+          { ...SCHEDULED, link: false },
+          { parts: ["en"] }
+        ),
+      ],
+      { lifecycle: false }
+    );
+    const list = screen.getByRole("list", { name: "History, newest first" });
+    expect(list).toHaveTextContent("Release “Autumn launch”");
+    expect(screen.queryByRole("link", { name: /Autumn launch/ })).toBeNull();
+  });
+
+  it("gives a reader who may not read releases the name alone", () => {
+    renderList(
+      [version(1, 1)],
+      [
+        byRelease(
+          "unpublished",
+          2,
+          { link: false, startedBy: null },
+          { parts: ["en"] }
+        ),
+      ],
+      { lifecycle: false }
+    );
+    const list = screen.getByRole("list", { name: "History, newest first" });
+    expect(list).toHaveTextContent("Release “Autumn launch”");
+    expect(screen.queryByRole("link", { name: /Autumn launch/ })).toBeNull();
+    expect(list).not.toHaveTextContent(/Scheduled by|Published now by/);
   });
 });

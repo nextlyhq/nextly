@@ -66,6 +66,7 @@ import { NextlyError } from "../../errors";
 import { getNextlyLogger } from "../../observability/logger";
 import { resolveRunAs, type RunAsDeps } from "../../shared/lib/resolve-run-as";
 import type { UserContext } from "../collections/services/collection-types";
+import type { PublishingRelease } from "../content-events/release-actor";
 
 import {
   actionsByComponent,
@@ -121,6 +122,12 @@ export interface ReleaseWrite {
    * hook threw rejects having landed.
    */
   receipt: { memberId: string; revision: number };
+  /**
+   * The release the document's history names as what made this publish, by
+   * its id and its name as this pass read it. Recorded beside the write only:
+   * the write still acts as `user`.
+   */
+  release: PublishingRelease;
 }
 
 export interface ApplyDueReleasesDeps {
@@ -589,11 +596,15 @@ export async function applyDueReleases(
     now: at,
   });
 
+  // Each release's name as this pass read it, which its documents' history
+  // keeps with their publish.
+  const names = new Map(releases.map(r => [r.id, r.title]));
   const { outcomes, unfinished, applied } = await applyWithinBudget(
     deps,
     plan,
     now,
-    deps.random ?? Math.random
+    deps.random ?? Math.random,
+    names
   );
 
   // A release is discharged only when nothing attributed to it failed — AND
@@ -687,7 +698,8 @@ export async function applyDueReleases(
  */
 async function applyOne(
   deps: ApplyDueReleasesDeps,
-  action: MaterialisationAction
+  action: MaterialisationAction,
+  release: PublishingRelease
 ): Promise<MaterialisationOutcome> {
   const base = {
     ref: action.ref,
@@ -738,7 +750,7 @@ async function applyOne(
   const refused = await scheduleRefusal(deps, action, base);
   if (refused !== null) return refused;
 
-  return writeAndConfirm(deps, action, identity.user, base);
+  return writeAndConfirm(deps, action, identity.user, release, base);
 }
 
 /**
@@ -831,6 +843,7 @@ async function writeAndConfirm(
   deps: ApplyDueReleasesDeps,
   action: MaterialisationAction,
   user: UserContext,
+  release: PublishingRelease,
   base: Omit<MaterialisationOutcome, "failure">
 ): Promise<MaterialisationOutcome> {
   try {
@@ -844,6 +857,7 @@ async function writeAndConfirm(
       ref: action.ref,
       user,
       receipt: { memberId: action.memberId, revision: action.revision },
+      release,
     };
     await asReleaseRun(action.ref, () =>
       action.effect === "publish"
@@ -994,7 +1008,8 @@ async function applyWithinBudget(
   deps: ApplyDueReleasesDeps,
   plan: ReturnType<typeof planReleaseMaterialisation>,
   now: () => Date,
-  random: () => number
+  random: () => number,
+  names: ReadonlyMap<string, string>
 ): Promise<{
   outcomes: MaterialisationOutcome[];
   unfinished: Set<string>;
@@ -1082,7 +1097,12 @@ async function applyWithinBudget(
     outcomes.push(
       held !== null && !action.applied
         ? held(action)
-        : await applyOne(deps, action)
+        : await applyOne(deps, action, {
+            id: action.releaseId,
+            // Every action comes from a release this pass read, so a missing
+            // name records none rather than a made-up one.
+            name: names.get(action.releaseId) ?? null,
+          })
     );
   }
 
