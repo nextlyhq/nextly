@@ -1305,16 +1305,22 @@ export {
  */
 export interface PluginAdminConfig {
   /**
-   * Immutable sidebar placement for this plugin's items.
+   * Where this plugin's menu items appear, for each item that names no place
+   * of its own (a menu item's `section` names one per item).
    *
    * Use `AdminPlacement` constants for TypeScript autocomplete:
-   * - `AdminPlacement.COLLECTIONS` (Collections section)
-   * - `AdminPlacement.SINGLES` (Singles section)
-   * - `AdminPlacement.USERS` (Users inner sidebar)
-   * - `AdminPlacement.SETTINGS` (Settings inner sidebar)
-   * - `AdminPlacement.PLUGINS` (Plugins section, default)
+   * - `AdminPlacement.STANDALONE` (the main menu, as the plugin's own item)
+   * - `AdminPlacement.COLLECTIONS` (inside Collections)
+   * - `AdminPlacement.SINGLES` (inside Singles)
+   * - `AdminPlacement.USERS` (inside Users)
+   * - `AdminPlacement.SETTINGS` (inside Settings)
+   * - `AdminPlacement.NONE` (no menu, by choice)
    *
-   * If not set, falls back to `"plugins"`.
+   * If not set, an item that names no place either gets no menu link: its
+   * page opens by its address, from links inside the plugin's own pages and,
+   * as the plugin's main page, from its "Open", and a development start warns
+   * about it. There is no Plugins place. A place never grants access: each
+   * page's own permission decides who sees it.
    */
   placement?: AdminPlacement;
 
@@ -1350,7 +1356,8 @@ export interface PluginAdminConfig {
     | "settings";
 
   /**
-   * Where the plugin's own rail item goes when it is opened, for a plugin
+   * The plugin's main page: where its "Open" goes, wherever its items are
+   * placed, and where its own rail item goes when it is opened, for a plugin
    * placed `AdminPlacement.STANDALONE`. Written the way a menu item's `to` is:
    *
    * - one of the plugin's own pages, as `/admin/plugins/<slug>/<path>`, where
@@ -1379,6 +1386,28 @@ export interface PluginAdminConfig {
    * ```
    */
   landing?: string;
+
+  /**
+   * @experimental The plugin's settings page: where its "Settings" goes.
+   * One of the plugin's own pages, as `/admin/plugins/<slug>/<path>`, where
+   * `<path>` is a `contributes.admin.pages` entry's `path`; it may be placed
+   * anywhere, or nowhere, like any other page.
+   *
+   * A reader who may not open it (a page whose `requiredPermission` they
+   * lack) is sent where "Settings" would go without it. A value naming
+   * anything else is ignored, as if unset, and reported at start-up in
+   * development.
+   *
+   * @example
+   * ```ts
+   * admin: {
+   *   placement: AdminPlacement.STANDALONE,
+   *   landing: "/admin/plugins/analytics/overview",
+   *   settingsPage: "/admin/plugins/analytics/settings",
+   * }
+   * ```
+   */
+  settingsPage?: string;
 
   /** Plugin description shown on the plugin settings page */
   description?: string;

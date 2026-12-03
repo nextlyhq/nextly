@@ -40,8 +40,12 @@ import type {
 } from "./plugin-context";
 import { pluginEntitySlugs } from "./plugin-entity-slugs";
 import {
+  itemOverride,
+  resolvedItemPlace,
+  resolvedPagePlace,
   resolvedPluginPlacement,
   resolvePluginLanding,
+  resolvePluginSettingsPage,
 } from "./plugin-landing";
 import { publishedPluginPanel } from "./plugin-panel";
 import { pluginAdminSlug } from "./plugin-slug";
@@ -110,6 +114,12 @@ export interface PluginAdminMeta {
    * first visible collection.
    */
   landing?: string;
+  /**
+   * @experimental The plugin's settings page, where its "Settings" goes: the
+   * plugin's `admin.settingsPage` when it names one of its own pages. Absent
+   * without one, and for a disabled plugin, whose pages are not drawn.
+   */
+  settingsPage?: string;
   appearance?: PluginAdminAppearance;
   collections: string[];
   /** Slugs of contributed singles, for the detail page's contributions view. */
@@ -285,6 +295,26 @@ export { pluginAdminSlug } from "./plugin-slug";
  * Children are resolved too, so a nested item is no more likely to be stranded
  * than a top-level one.
  */
+/**
+ * A top-level menu item as served: with the place it is drawn in, resolved
+ * from the site's override for it, its own `section` and its plugin's
+ * placement, and the order the site's override gives it. The admin draws it
+ * there and nowhere else; `"none"` draws no link.
+ */
+function placedMenuItem(
+  plugin: PluginDefinition,
+  declared: PluginMenuItem,
+  served: PluginMenuItem,
+  hostOverride: PluginOverride | undefined
+): PluginMenuItem {
+  const order = itemOverride(plugin, declared, hostOverride)?.order;
+  return {
+    ...served,
+    section: resolvedItemPlace(plugin, declared, hostOverride).place,
+    ...(order === undefined ? {} : { order }),
+  };
+}
+
 function resolvedMenuItem(
   item: PluginMenuItem,
   renameMap: Record<string, string>
@@ -531,6 +561,10 @@ export function buildPluginAdminMeta(
     // and start-up has already reported it (`pluginLandingWarnings`).
     const landing = resolvePluginLanding(plugin, hostOverride);
     if (isEnabled && landing.kind === "resolved") meta.landing = landing.href;
+    const settingsPage = resolvePluginSettingsPage(plugin);
+    if (isEnabled && settingsPage.kind === "resolved") {
+      meta.settingsPage = settingsPage.href;
+    }
 
     const admin = plugin.contributes?.admin;
     if (isEnabled && admin) {
@@ -540,11 +574,23 @@ export function buildPluginAdminMeta(
       const panel = publishedPluginPanel(plugin);
       if (panel.menu.length > 0) {
         meta.menu = panel.menu.map(item =>
-          resolvedMenuItem(item, plugin.renameMap ?? {})
+          placedMenuItem(
+            plugin,
+            item,
+            resolvedMenuItem(item, plugin.renameMap ?? {}),
+            hostOverride
+          )
         );
       }
       if (panel.groups) meta.panel = { groups: panel.groups };
-      if (admin.pages && admin.pages.length > 0) meta.pages = admin.pages;
+      if (admin.pages && admin.pages.length > 0) {
+        // Each with the place it belongs to, resolved once here, so the rail
+        // the admin lights on it is the one its menu link sits in.
+        meta.pages = admin.pages.map(page => ({
+          ...page,
+          section: resolvedPagePlace(plugin, page, hostOverride).place,
+        }));
+      }
       // With the permission the request gate asks for, from the same function,
       // so the page gate is derived from it rather than decided again.
       if (admin.settings) {

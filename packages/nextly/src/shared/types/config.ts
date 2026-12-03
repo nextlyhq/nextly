@@ -681,6 +681,16 @@ export interface AdminBrandingConfig {
 }
 
 /**
+ * @experimental A site's override for one of a plugin's menu items.
+ */
+export interface PluginItemOverride {
+  /** Where the item appears; `"none"` draws no menu link for it. */
+  placement?: AdminPlacement;
+  /** Its order among the items in that place (lower = higher). */
+  order?: number;
+}
+
+/**
  * Per-plugin overrides for sidebar placement and appearance.
  *
  * The host developer can override any subset of a plugin's admin config
@@ -688,8 +698,29 @@ export interface AdminBrandingConfig {
  * only specified fields override the plugin author's defaults.
  */
 export interface PluginOverride {
-  /** Override the plugin's sidebar placement */
+  /**
+   * Override where the plugin's menu items appear, for each item that names
+   * no place of its own. There is no Plugins place: one naming nothing gets
+   * no menu link, and a development start warns about its page.
+   */
   placement?: AdminPlacement;
+  /**
+   * @experimental Override one menu item's place or order, keyed by the
+   * item's `to` as the plugin writes it (a collection link may also be keyed
+   * by the slug this site renamed it to). Wins over the item's own `section`
+   * and over `placement` above. There is no admin screen for this; it is
+   * changed here, in code.
+   *
+   * @example
+   * ```ts
+   * pluginOverrides: {
+   *   "acme-reports": {
+   *     items: { "/admin/plugins/acme-reports/settings": { placement: "standalone" } },
+   *   },
+   * }
+   * ```
+   */
+  items?: Record<string, PluginItemOverride>;
   /** Override the plugin's sort order */
   order?: number;
   /** Override the position anchor for standalone plugins (which built-in section to appear after) */
