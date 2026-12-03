@@ -121,8 +121,8 @@
       "compiled": 13
     },
     "docs/guides/deployment.mdx": {
-      "samples": 3,
-      "compiled": 3
+      "samples": 4,
+      "compiled": 4
     },
     "docs/guides/draft-published-status.mdx": {
       "samples": 4,
@@ -137,8 +137,8 @@
       "compiled": 6
     },
     "docs/guides/media-storage.mdx": {
-      "samples": 16,
-      "compiled": 10
+      "samples": 17,
+      "compiled": 11
     },
     "docs/guides/private-files.mdx": {
       "samples": 5,
@@ -188,6 +188,10 @@
       "samples": 1,
       "compiled": 1
     },
+    "docs/page-builder/home-page.mdx": {
+      "samples": 4,
+      "compiled": 1
+    },
     "docs/page-builder/index.mdx": {
       "samples": 12,
       "compiled": 10
@@ -233,7 +237,7 @@
       "compiled": 1
     },
     "docs/plugins/api-reference.mdx": {
-      "samples": 37,
+      "samples": 38,
       "compiled": 7
     },
     "docs/plugins/auth.mdx": {
@@ -285,8 +289,8 @@
       "compiled": 3
     },
     "docs/plugins/public-addresses.mdx": {
-      "samples": 4,
-      "compiled": 3
+      "samples": 5,
+      "compiled": 4
     },
     "docs/plugins/routes.mdx": {
       "samples": 13,
@@ -305,8 +309,8 @@
       "compiled": 3
     },
     "docs/plugins/seo.mdx": {
-      "samples": 36,
-      "compiled": 24
+      "samples": 37,
+      "compiled": 25
     },
     "docs/plugins/services.mdx": {
       "samples": 20,
@@ -493,10 +497,10 @@
       "suppressed #46 error TS2322: Type 'unknown' is not assignable to type 'Key | null | undefined'.": 1,
       "suppressed #46 error TS2322: Type 'unknown' is not assignable to type 'ReactNode'.": 1,
       "suppressed #46 error TS2322: Type 'unknown' is not assignable to type 'string | TrustedHTML'.": 1,
+      "suppressed #10 error TS2322: Type 'unknown' is not assignable to type 'string'.": 2,
       "suppressed #11 error TS2322: Type 'unknown' is not assignable to type 'string'.": 2,
       "suppressed #15 error TS2322: Type 'unknown' is not assignable to type 'string'.": 2,
       "suppressed #16 error TS2322: Type 'unknown' is not assignable to type 'string'.": 2,
-      "suppressed #10 error TS2322: Type 'unknown' is not assignable to type 'string'.": 2,
       "context #10 error TS18004: No value exists in scope for the shorthand property 'id'. Either declare one or provide an initializer.": 2,
       "context #10 error TS18047: 'page' is possibly 'null'.": 1,
       "reader-file #0 error TS2307: Cannot find module '../../nextly.config' or its corresponding type declarations.": 1,
@@ -545,7 +549,7 @@
     },
     "docs/guides/media-storage.mdx": {
       "uninstalled #0 error TS2307: Cannot find module '@nextly-config' or its corresponding type declarations.": 1,
-      "reader-file #11 error TS2307: Cannot find module '../../../nextly.config' or its corresponding type declarations.": 1
+      "reader-file #12 error TS2307: Cannot find module '../../../nextly.config' or its corresponding type declarations.": 1
     },
     "docs/plugins/admin-ui.mdx": {
       "uninstalled #33 error TS2307: Cannot find module '@acme/nextly-plugin-reports' or its corresponding type declarations.": 1,
@@ -681,8 +685,8 @@
       "reader-file #1 error TS2307: Cannot find module '../nextly.config' or its corresponding type declarations.": 1
     },
     "docs/plugins/seo.mdx": {
-      "reader-file #22 error TS2307: Cannot find module '../nextly.config' or its corresponding type declarations.": 1,
       "reader-file #23 error TS2307: Cannot find module '../nextly.config' or its corresponding type declarations.": 1,
+      "reader-file #24 error TS2307: Cannot find module '../nextly.config' or its corresponding type declarations.": 1,
       "reader-file #8 error TS2307: Cannot find module '../nextly.config' or its corresponding type declarations.": 1,
       "reader-file #9 error TS2307: Cannot find module '../nextly.config' or its corresponding type declarations.": 1
     },
