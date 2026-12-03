@@ -319,16 +319,82 @@ interface Bound {
   namespaces: Set<string>;
   /** The file that configures the shared instance with `requireNextly(config)`, if any. */
   sharedConfiguredIn?: string;
+  /** The names the Nextly class is reached by in the file. */
+  constructors: Constructors;
 }
 
 /** Whether `node` is `new Nextly(…)`: an instance whose default its own options set. */
-function isNewNextly(node: unknown): boolean {
+function isNewNextly(node: unknown, constructors: Constructors): boolean {
   const value = unwrapped(node);
   if (!isNode(value) || value.type !== "NewExpression") return false;
-  const callee = value.callee;
+  const callee = unwrapped(value.callee);
+  if (!isNode(callee)) return false;
+  if (callee.type === "Identifier") {
+    return constructors.names.has(callee.name as string);
+  }
+  // `new N.Nextly(…)`, where `import * as N from "nextly"`.
+  const module = unwrapped(callee.object);
   return (
-    isNode(callee) && callee.type === "Identifier" && callee.name === "Nextly"
+    memberName(callee) === "Nextly" &&
+    isNode(module) &&
+    module.type === "Identifier" &&
+    constructors.modules.has(module.name as string)
   );
+}
+
+/**
+ * The names the Nextly class is reached by in a file: `Nextly` itself, unless
+ * the file imports a `Nextly` from another module; any alias it imports from
+ * `nextly` (`import { Nextly as CMS }`); and the names of `nextly` imported
+ * whole (`import * as N`), whose `.Nextly` it is.
+ */
+interface Constructors {
+  names: ReadonlySet<string>;
+  modules: ReadonlySet<string>;
+}
+
+/** The {@link Constructors} of the file `root`, read from its imports. */
+function constructorsOf(root: SyntaxNode): Constructors {
+  const names = new Set(["Nextly"]);
+  const modules = new Set<string>();
+  walk(root, node => {
+    const imports = importedNames(node);
+    if (!imports) return;
+    for (const { local, specifier } of imports.names) {
+      const imported = isNode(specifier.imported)
+        ? (specifier.imported.name as string | undefined)
+        : undefined;
+      if (imports.fromNextly && specifier.type === "ImportNamespaceSpecifier") {
+        modules.add(local);
+      } else if (imports.fromNextly && imported === "Nextly") {
+        names.add(local);
+      } else if (local === "Nextly") {
+        names.delete(local);
+      }
+    }
+  });
+  return { names, modules };
+}
+
+/**
+ * An import declaration's local names, each with its specifier, and whether
+ * it imports from Nextly's own package; undefined for any other node.
+ */
+function importedNames(node: SyntaxNode):
+  | {
+      fromNextly: boolean;
+      names: { local: string; specifier: SyntaxNode }[];
+    }
+  | undefined {
+  if (node.type !== "ImportDeclaration") return undefined;
+  const fromNextly =
+    isNode(node.source) && node.source.value === NEXTLY_PACKAGE;
+  const names = ((node.specifiers as unknown[]) ?? []).flatMap(specifier =>
+    isNode(specifier) && isNode(specifier.local)
+      ? [{ local: specifier.local.name as string, specifier }]
+      : []
+  );
+  return { fromNextly, names };
 }
 
 /** The service `init` reads, where it is `<…>.services.<service>`. */
@@ -481,13 +547,10 @@ function readImport(
   bound: Bound,
   elsewhere: Set<string>
 ): void {
-  if (node.type !== "ImportDeclaration") return;
-  const fromNextly =
-    isNode(node.source) && node.source.value === NEXTLY_PACKAGE;
-  for (const specifier of (node.specifiers as unknown[]) ?? []) {
-    if (!isNode(specifier) || !isNode(specifier.local)) continue;
-    const local = specifier.local.name as string;
-    if (fromNextly && importsNextly(specifier)) {
+  const imports = importedNames(node);
+  if (!imports) return;
+  for (const { local, specifier } of imports.names) {
+    if (imports.fromNextly && importsNextly(specifier)) {
       bound.nextly.add(local);
       continue;
     }
@@ -511,6 +574,7 @@ function boundNames(root: SyntaxNode): Bound {
     ambiguous: new Set(),
     unknown: new Map(),
     namespaces: new Set(),
+    constructors: constructorsOf(root),
   };
   // Every name the file also declares as something else.
   const declaredElsewhere = new Set<string>();
@@ -578,7 +642,7 @@ function bindName(
   bound: Bound,
   constructed: Set<string>
 ): boolean {
-  if (isNewNextly(value)) {
+  if (isNewNextly(value, bound.constructors)) {
     constructed.add(name);
     return true;
   }
@@ -1151,6 +1215,27 @@ function handleListing(
   };
 }
 
+/**
+ * `requireNextly({ overrideAccess: true })`: the shared instance now refuses
+ * trust as its default, and throws `INVALID_INPUT` before any call runs. A
+ * value other than a literal `false` may be `true`, so it is listed too.
+ */
+function trustedSharedDefault(call: SyntaxNode): Decision | undefined {
+  if (calleeName(call) !== "requireNextly") return undefined;
+  const object = objectLiteral(((call.arguments as SyntaxNode[]) ?? [])[0]);
+  if (!object) return undefined;
+  const { values } = keysOf(object);
+  if (!values.has("overrideAccess")) return undefined;
+  const value = unwrapped(values.get("overrideAccess"));
+  if (isNode(value) && value.type === "BooleanLiteral" && value.value === false)
+    return undefined;
+  return {
+    kind: "list",
+    reason:
+      "`requireNextly({ overrideAccess: true })` now throws `INVALID_INPUT`: the shared instance cannot be trusted as a whole. Take the trust off here, and pass `overrideAccess: true` on each call that must skip the rules, or make an instance of your own with `new Nextly({ overrideAccess: true })`",
+  };
+}
+
 /** Whether a call's options name a collection or a Single: `{ collection }`, `{ slug }`. */
 function namesTarget(call: SyntaxNode): boolean {
   const object = objectLiteral(((call.arguments as SyntaxNode[]) ?? [])[0]);
@@ -1229,6 +1314,8 @@ function decide(
   call: SyntaxNode,
   bound: Bound
 ): Decision | undefined {
+  const refused = trustedSharedDefault(call);
+  if (refused) return refused;
   const member = calledMember(call);
   if (!member) return undefined;
   const { owner, method } = member;
@@ -1323,7 +1410,10 @@ export function rewriteCheckedServerCalls(
   const rewritten: CallSite[] = [];
   const unrewritable: CallSite[] = [];
   walk(root, node => {
-    if (node.type === "NewExpression" && isNewNextly(node)) {
+    if (
+      node.type === "NewExpression" &&
+      isNewNextly(node, bound.constructors)
+    ) {
       const construction = constructionDecision(source, node);
       const at = node.loc?.start ?? { line: 0, column: 0 };
       const site = { line: at.line, column: at.column + 1, call: "new Nextly" };

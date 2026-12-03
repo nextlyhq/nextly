@@ -648,4 +648,33 @@ describe("access the codemod cannot be sure of", () => {
       expect.stringContaining("if the user can be absent"),
     ]);
   });
+
+  it("follows the Nextly constructor through an alias or a namespace import", () => {
+    expect(
+      run(
+        `import { Nextly as CMS } from "nextly";\nconst api = new CMS();\nawait api.find({ collection: "a" });`
+      ).output
+    ).toBe(
+      `import { Nextly as CMS } from "nextly";\nconst api = new CMS({ overrideAccess: true });\nawait api.find({ collection: "a" });`
+    );
+    expect(
+      run(`import * as N from "nextly";\nconst api = new N.Nextly({ secret });`)
+        .output
+    ).toBe(
+      `import * as N from "nextly";\nconst api = new N.Nextly({ overrideAccess: true, secret });`
+    );
+    // Another module's `Nextly` is not the Direct API's.
+    const elsewhere = `import { Nextly } from "other-library";\nconst api = new Nextly();`;
+    expect(run(elsewhere).output).toBe(elsewhere);
+  });
+
+  it("lists requireNextly asked for trust as its default, which now throws", () => {
+    const source = `const api = requireNextly({ overrideAccess: true });\nawait api.find({ collection: "a", overrideAccess: true });`;
+    const { output, unrewritable } = run(source);
+    expect(output).toBe(source);
+    expect(unrewritable.map(site => site.reason)).toEqual([
+      expect.stringContaining("INVALID_INPUT"),
+    ]);
+    expect(unrewritable[0]?.line).toBe(1);
+  });
 });
