@@ -354,6 +354,19 @@ describe.each(getConfiguredTestDialects())(
         expect(elsewhere.status).toBe(302);
         expect(elsewhere.headers.get("location")).toBe("/images/logo.png");
 
+        // A same-site image whose address needs its query keeps it.
+        const optimized = await createMediaHandlers({ requireAuth: true }).GET(
+          new Request(
+            `${ORIGIN}/admin/api/media/file/_next/image?url=%2Fimages%2Fhero.jpg&w=640&q=75`,
+            { headers: { origin: ORIGIN, ...credential } }
+          ),
+          { params: Promise.resolve({ path: ["file", "_next", "image"] }) }
+        );
+        expect(optimized.status).toBe(302);
+        expect(optimized.headers.get("location")).toBe(
+          "/_next/image?url=%2Fimages%2Fhero.jpg&w=640&q=75"
+        );
+
         // An empty first segment would make `//host/...`, another host.
         const offSite = await createMediaHandlers({ requireAuth: true }).GET(
           new Request(`${ORIGIN}/admin/api/media/file//evil.example/x.png`, {

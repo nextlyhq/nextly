@@ -326,9 +326,12 @@ async function serveStoredFileOnMount(
   });
   if (answer !== null) return answer;
   if (!/^\/[^/\\]/.test(address)) throw NextlyError.notFound();
+  // The address's own query goes with it (an optimized image's `?url=&w=`);
+  // only the path was used to look for a stored file.
+  const query = new URL(request.url).search;
   return new Response(null, {
     status: 302,
-    headers: { Location: address, "Cache-Control": "no-store" },
+    headers: { Location: `${address}${query}`, "Cache-Control": "no-store" },
   });
 }
 
