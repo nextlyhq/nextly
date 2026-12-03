@@ -235,6 +235,7 @@ function isJob(value: unknown): value is OperationJob {
     isRecord(value) &&
     typeof value.id === "string" &&
     value.id !== "" &&
+    typeof value.operation === "string" &&
     typeof value.state === "string" &&
     typeof value.createdAt === "string" &&
     typeof value.updatedAt === "string"
@@ -711,6 +712,21 @@ const TASK_PARAMS: StandardSchemaV1<unknown, { readonly taskId: string }> = {
 };
 
 /**
+ * Refuses a Tasks request whose own `_meta` envelope doesn't declare the
+ * extension, as a server without it would answer: to an app that didn't
+ * declare it, the Tasks methods don't exist, and its long runs are followed
+ * through the status and cancel tools instead.
+ */
+function refuseUndeclared(envelope: unknown, method: string): void {
+  if (!declaresTasks(envelope)) {
+    throw new ProtocolError(
+      ProtocolErrorCode.MethodNotFound,
+      `Method not found: ${method}`
+    );
+  }
+}
+
+/**
  * The refusal of a task this caller can't follow: one that doesn't exist and
  * one they may not see get the same answer, as unknown tools do.
  */
@@ -957,9 +973,10 @@ export function toolSetWithTable<Caller>(
   ): CallToolResult {
     const { binding, resolved, tool, outcome, requestId, tasks } = run;
     const job = outcome.job;
-    // Both are checked at start-up and by the engine; a run without them is
-    // a defect, answered as one rather than sent on.
-    if (!isJob(job) || !jobTools) {
+    // Both are checked at start-up and by the engine; a run without them, or
+    // one another operation started, is a defect, answered as one rather
+    // than sent on.
+    if (!isJob(job) || job.operation !== tool.operation.id || !jobTools) {
       logSafely(
         binding.logger,
         "@nextlyhq/mcp: a long operation answered without its run",
@@ -1094,18 +1111,38 @@ export function toolSetWithTable<Caller>(
       return outcome.job;
     };
 
+    /**
+     * The run `taskId` names, read through the status operation, when that
+     * run is the one the task's tool started: one another tool started is
+     * an unknown task under this ID.
+     */
+    const followedRun = async (
+      taskId: string
+    ): Promise<{ readonly tool: ServedTool; readonly job: OperationJob }> => {
+      const { tool, jobId } = followed(taskId);
+      const job = await runJob(jobs.status, jobId);
+      if (job.operation !== tool.operation.id) throw unknownTask();
+      return { tool, job };
+    };
+
     server.setRequestHandler(
       "tasks/get",
       { params: TASK_PARAMS },
-      async params => {
-        const { tool, jobId } = followed(params.taskId);
-        const job = await runJob(jobs.status, jobId);
+      async (params, context) => {
+        refuseUndeclared(context.mcpReq.envelope, "tasks/get");
+        const { tool, job } = await followedRun(params.taskId);
         const state = taskStateOf(params.taskId, job);
         if (state.status === "completed") {
           return {
             resultType: "complete",
             ...state,
-            result: await finishedAnswer(server, binding, tool, job),
+            // The answer the call would have given, as the protocol revision
+            // that has tasks writes a tool's answer: marked complete. The
+            // protocol library marks only the outermost result it sends.
+            result: {
+              resultType: "complete",
+              ...(await finishedAnswer(server, binding, tool, job)),
+            },
           };
         }
         if (state.status === "failed") {
@@ -1117,9 +1154,11 @@ export function toolSetWithTable<Caller>(
     server.setRequestHandler(
       "tasks/cancel",
       { params: TASK_PARAMS },
-      async params => {
-        const { jobId } = followed(params.taskId);
-        await runJob(jobs.cancel, jobId);
+      async (params, context) => {
+        refuseUndeclared(context.mcpReq.envelope, "tasks/cancel");
+        // Which run the task follows is checked before anything is stopped.
+        const { job } = await followedRun(params.taskId);
+        await runJob(jobs.cancel, job.id);
         return { resultType: "complete" };
       }
     );
@@ -1129,7 +1168,8 @@ export function toolSetWithTable<Caller>(
     server.setRequestHandler(
       "tasks/update",
       { params: TASK_PARAMS },
-      params => {
+      (params, context) => {
+        refuseUndeclared(context.mcpReq.envelope, "tasks/update");
         followed(params.taskId);
         return { resultType: "complete" };
       }

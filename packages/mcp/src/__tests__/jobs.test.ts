@@ -7,6 +7,28 @@
  * fixtures standing in for the engine's (none exists in core yet), with the
  * shapes the adapter reads: a run's ID, state, progress, times and outcome.
  */
+import {
+  CLIENT_CAPABILITIES_META_KEY,
+  CLIENT_INFO_META_KEY,
+  createMcpHandler,
+  PROTOCOL_VERSION_META_KEY,
+  Server,
+  type McpHttpHandler,
+} from "@modelcontextprotocol/server";
+import {
+  Client,
+  StreamableHTTPClientTransport,
+} from "@modelcontextprotocol/client";
+import {
+  createTaskSessionFromClient,
+  type JsonRpcResponse,
+  type TaskEnabledSession,
+} from "@modelcontextprotocol/ext-tasks/client";
+import {
+  taskId,
+  type JsonValue,
+  type TaskId,
+} from "@modelcontextprotocol/ext-tasks/core";
 import { NextlyError } from "nextly/errors";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -32,6 +54,8 @@ const NONE = {
 /** A run as the fixture store keeps it. */
 interface StoredRun {
   readonly owner: string;
+  /** The long operation that started it. */
+  readonly operation: string;
   state: string;
   progress?: { stage?: string; done?: number; total?: number };
   result?: unknown;
@@ -75,6 +99,15 @@ const EXPORT_ENTRIES: AgentOperation = {
   long: true,
 };
 
+/** A second long operation, so a run can be named under a tool that didn't start it. */
+const EXPORT_MEDIA: AgentOperation = {
+  ...EXPORT_ENTRIES,
+  id: "media.export",
+  summary: "Export media.",
+  description: "Exports the media library in the background.",
+  input: z.object({ folder: z.string() }).strict(),
+};
+
 /** The status operation: a run's state and progress. */
 const GET_JOB: AgentOperation = {
   id: "jobs.get",
@@ -103,6 +136,7 @@ const CANCEL_JOB: AgentOperation = {
 
 const JOB_NAMES: ReadonlyMap<string, string> = new Map([
   ["entries.export", "export_entries"],
+  ["media.export", "export_media"],
   ["jobs.get", "get_job"],
   ["jobs.cancel", "cancel_job"],
 ]);
@@ -121,6 +155,7 @@ class FixtureRuns {
     if (!run) throw NextlyError.notFound();
     return {
       id,
+      operation: run.operation,
       state: run.state,
       ...(run.progress ? { progress: run.progress } : {}),
       createdAt: run.createdAt,
@@ -157,10 +192,11 @@ class FixtureRuns {
     caller: FixtureCaller
   ): OperationOutcome {
     this.ran.push(operation.id);
-    if (operation.id === "entries.export") {
+    if (operation.long === true) {
       const id = `run-${this.runs.size + 1}`;
       this.runs.set(id, {
         owner: caller.person,
+        operation: operation.id,
         state: "queued",
         createdAt: "2026-12-03T10:00:00.000Z",
         updatedAt: "2026-12-03T10:00:00.000Z",
@@ -363,5 +399,419 @@ describe("a door serving long tools", () => {
       .catch((error: unknown) => error);
     expect(String(hidden)).toMatch(/Unknown tool\./);
     expect(runs.ran).toEqual([]);
+  });
+});
+
+/**
+ * The protocol revision the Tasks extension belongs to, which carries the
+ * client's capabilities on each request. The SDK names no constant for it:
+ * its `LATEST_PROTOCOL_VERSION` is the newest of the revisions before it.
+ */
+const TASKS_REVISION = "2026-07-28";
+
+/** A JSON-RPC answer, as a raw session reads it. */
+interface RawAnswer {
+  readonly id?: string | number;
+  readonly result?: { readonly [key: string]: JsonValue };
+  readonly error?: { readonly code: number; readonly message: string };
+}
+
+/** The `_meta` envelope of a request on the current revision, declaring Tasks or not. */
+function envelope(tasks: boolean): Record<string, unknown> {
+  return {
+    [PROTOCOL_VERSION_META_KEY]: TASKS_REVISION,
+    [CLIENT_INFO_META_KEY]: { name: "raw-client", version: "0.0.0" },
+    [CLIENT_CAPABILITIES_META_KEY]: tasks
+      ? { extensions: { "io.modelcontextprotocol/tasks": {} } }
+      : {},
+  };
+}
+
+/** A raw session: requests written out, and whole JSON-RPC requests passed through. */
+interface RawSession {
+  request(
+    method: string,
+    params: Record<string, unknown>,
+    declares: { readonly tasks: boolean }
+  ): Promise<RawAnswer>;
+  dispatch(message: unknown): Promise<RawAnswer>;
+}
+
+/** The address the fixture door answers at. */
+const DOOR = "http://localhost/mcp";
+
+/**
+ * The fixture door over HTTP, as a deployed door serves it: each request
+ * builds a server of its own, served by `toolSet` for the fixture caller,
+ * which the door's keeping nothing between requests allows. The current
+ * protocol revision is served only this way.
+ */
+function doorHandler(toolSet: ToolSet<FixtureCaller>): McpHttpHandler {
+  return createMcpHandler(() => {
+    const server = new Server(
+      { name: "fixture", version: "0.0.0" },
+      { capabilities: {} }
+    );
+    toolSet.serve(server, {
+      caller: { person: "sara" },
+      logger: { error: () => undefined },
+    });
+    return server;
+  });
+}
+
+/** The JSON-RPC answer in an HTTP response, whether JSON or one event-stream frame. */
+async function answerIn(response: Response): Promise<RawAnswer> {
+  const text = await response.text();
+  const line = text
+    .split("\n")
+    .find(
+      each => each.startsWith("data: ") || each.trimStart().startsWith("{")
+    );
+  const json = line?.startsWith("data: ") ? line.slice(6) : (line ?? text);
+  return JSON.parse(json) as RawAnswer;
+}
+
+/**
+ * A session sending raw JSON-RPC requests to the door, on the current
+ * protocol revision, each with its own client capabilities in its `_meta`.
+ *
+ * Its `request` sends what no conforming client would: a Tasks request from
+ * an app that didn't declare the extension, and a task ID the server never
+ * gave; the SDK's own client refuses to send a Tasks request to a server on
+ * this revision at all. Its `dispatch` is the raw path the official Tasks
+ * client asks its host for.
+ */
+function rawSession(handler: McpHttpHandler): RawSession {
+  let sent = 0;
+  // Framed as a host does: an ID added where the request has none (the
+  // official client hands over only its method and params), and the method
+  // and the name it acts on repeated in headers, which the current revision
+  // requires to agree with the body.
+  const dispatch = async (request: unknown): Promise<RawAnswer> => {
+    const message: Record<string, unknown> = {
+      jsonrpc: "2.0",
+      id: `raw-${++sent}`,
+      ...(request as Record<string, unknown>),
+    };
+    const params = (message.params ?? {}) as Record<string, unknown>;
+    const name = params.name ?? params.taskId;
+    const response = await handler.fetch(
+      new Request(DOOR, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          "mcp-protocol-version": TASKS_REVISION,
+          "mcp-method": String(message.method),
+          ...(typeof name === "string" ? { "mcp-name": name } : {}),
+        },
+        body: JSON.stringify(message),
+      })
+    );
+    return answerIn(response);
+  };
+  return {
+    request: (method, params, declares) =>
+      dispatch({
+        method,
+        params: { ...params, _meta: envelope(declares.tasks) },
+      }),
+    dispatch,
+  };
+}
+
+/** The params each Tasks request takes, for the task `taskId`. */
+function taskParams(method: string, taskId: string): Record<string, unknown> {
+  return method === "tasks/update"
+    ? { taskId, inputResponses: {} }
+    : { taskId };
+}
+
+describe("the Tasks requests", () => {
+  it("answer only a request that declares the extension, so an app that didn't can't read or stop a run through them", async () => {
+    const runs = new FixtureRuns();
+    const session = rawSession(doorHandler(jobTools(runs)));
+    const started = await session.request(
+      "tools/call",
+      { name: "export_entries", arguments: { collection: "posts" } },
+      { tasks: false }
+    );
+    expect(started.result?.resultType).not.toBe("task");
+    for (const method of ["tasks/get", "tasks/cancel", "tasks/update"]) {
+      const answer = await session.request(
+        method,
+        taskParams(method, "export_entries:run-1"),
+        { tasks: false }
+      );
+      expect(answer.error?.code, method).toBe(-32601);
+    }
+    expect(runs.runs.get("run-1")?.state).toBe("queued");
+    expect(runs.ran).toEqual(["entries.export"]);
+
+    // The same requests, declaring the extension, are answered.
+    const read = await session.request(
+      "tasks/get",
+      { taskId: "export_entries:run-1" },
+      { tasks: true }
+    );
+    expect(read.result).toMatchObject({
+      taskId: "export_entries:run-1",
+      status: "working",
+    });
+    const stopped = await session.request(
+      "tasks/cancel",
+      { taskId: "export_entries:run-1" },
+      { tasks: true }
+    );
+    expect(stopped.error).toBeUndefined();
+    expect(runs.runs.get("run-1")?.state).toBe("cancelled");
+  });
+
+  it("answer a task whose run another long tool started as an unknown task, and stop nothing", async () => {
+    const runs = new FixtureRuns();
+    const session = rawSession(
+      doorHandler(
+        jobTools(runs, [EXPORT_ENTRIES, EXPORT_MEDIA, GET_JOB, CANCEL_JOB])
+      )
+    );
+    const started = await session.request(
+      "tools/call",
+      { name: "export_entries", arguments: { collection: "posts" } },
+      { tasks: true }
+    );
+    expect(started.result).toMatchObject({
+      resultType: "task",
+      taskId: "export_entries:run-1",
+    });
+    for (const method of ["tasks/get", "tasks/cancel"]) {
+      const answer = await session.request(
+        method,
+        { taskId: "export_media:run-1" },
+        { tasks: true }
+      );
+      expect(answer.error?.code, method).toBe(-32602);
+    }
+    expect(runs.runs.get("run-1")?.state).toBe("queued");
+    // The run under the tool that started it is answered.
+    const read = await session.request(
+      "tasks/get",
+      { taskId: "export_entries:run-1" },
+      { tasks: true }
+    );
+    expect(read.result).toMatchObject({ status: "working" });
+  });
+});
+
+/** The Tasks extension, as an app declares it. */
+const DECLARES_TASKS = {
+  extensions: { "io.modelcontextprotocol/tasks": {} },
+};
+
+const taskSessions: TaskEnabledSession[] = [];
+
+afterEach(async () => {
+  await Promise.all(taskSessions.splice(0).map(session => session.close()));
+});
+
+const httpClients: Client[] = [];
+
+afterEach(async () => {
+  await Promise.all(httpClients.splice(0).map(client => client.close()));
+});
+
+/**
+ * A session of the official Tasks client, declaring the extension, over the
+ * door serving `toolSet` on the current protocol revision, where the
+ * extension lives: the SDK's client, over its own HTTP transport, for what it
+ * sends itself, and a raw session for the Tasks requests it hands its host.
+ */
+async function officialTasksSession(
+  toolSet: ToolSet<FixtureCaller>
+): Promise<TaskEnabledSession> {
+  const handler = doorHandler(toolSet);
+  // The client speaks the oldest revision unless told otherwise.
+  const client = new Client(
+    { name: "fixture-client", version: "0.0.0" },
+    {
+      capabilities: DECLARES_TASKS,
+      versionNegotiation: { mode: { pin: TASKS_REVISION } },
+    }
+  );
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(DOOR), {
+      fetch: (url, init) => handler.fetch(new Request(url, init)),
+    })
+  );
+  httpClients.push(client);
+  const raw = rawSession(handler);
+  const session = createTaskSessionFromClient(client, {
+    endpointId: "fixture-door",
+    rawDispatch: async (request): Promise<JsonRpcResponse> => {
+      const answer = await raw.dispatch(request);
+      return answer.error
+        ? { kind: "error", error: answer.error }
+        : { kind: "result", result: answer.result ?? {} };
+    },
+    v2RequestFraming: {
+      protocolVersion: TASKS_REVISION,
+      clientInfo: { name: "fixture-client", version: "0.0.0" },
+      clientCapabilities: DECLARES_TASKS,
+    },
+  });
+  taskSessions.push(session);
+  return session;
+}
+
+/** The ID of the task `execution` started, failing when the call wasn't answered with a task. */
+function startedTask(execution: {
+  readonly kind: string;
+  readonly handle?: { readonly taskId: TaskId };
+}): TaskId {
+  expect(execution.kind).toBe("task");
+  if (!execution.handle)
+    throw new Error("the call was answered at once, not with a task");
+  return execution.handle.taskId;
+}
+
+describe("a long tool's call, for an app that follows tasks (the official client)", () => {
+  it("gets a task, whose progress and finished result it reads", async () => {
+    const runs = new FixtureRuns();
+    const session = await officialTasksSession(jobTools(runs));
+    const execution = await session.callTool("export_entries", {
+      collection: "posts",
+    });
+    const started = startedTask(execution);
+    expect(started).toBe("export_entries:run-1");
+    const task = session.task(started);
+    expect(await task.snapshot()).toMatchObject({ status: "working" });
+
+    runs.advance("run-1", {
+      state: "running",
+      progress: { stage: "Exporting entries", done: 5, total: 20 },
+    });
+    expect(await task.snapshot()).toMatchObject({
+      status: "working",
+      statusMessage: "Exporting entries: 5 of 20 done",
+    });
+
+    runs.advance("run-1", { state: "done", result: { count: 20 } });
+    const outcome = await task.result();
+    expect(outcome.status).toBe("completed");
+    expect(outcome.status === "completed" && outcome.result).toMatchObject({
+      structuredContent: { count: 20 },
+    });
+    // One run, read through the status operation as the same caller.
+    expect(runs.ran.filter(id => id === "entries.export")).toHaveLength(1);
+    expect(runs.ran).toContain("jobs.get");
+  });
+
+  it("cancels the run and has an update acknowledged", async () => {
+    const runs = new FixtureRuns();
+    const session = await officialTasksSession(jobTools(runs));
+    const execution = await session.callTool("export_entries", {
+      collection: "posts",
+    });
+    const task = session.task(startedTask(execution));
+    await task.update({});
+    expect(runs.runs.get("run-1")?.state).toBe("queued");
+    await task.cancel();
+    expect(runs.runs.get("run-1")?.state).toBe("cancelled");
+    expect(await task.snapshot()).toMatchObject({ status: "cancelled" });
+  });
+
+  it("reports a failed run as a failed task, in the engine's words", async () => {
+    const runs = new FixtureRuns();
+    const session = await officialTasksSession(jobTools(runs));
+    const execution = await session.callTool("export_entries", {
+      collection: "posts",
+    });
+    runs.advance("run-1", {
+      state: "failed",
+      failure: {
+        code: "STORAGE_READ_TIMEOUT",
+        message: "The storage didn't answer.",
+      },
+    });
+    const outcome = await session.task(startedTask(execution)).result();
+    expect(outcome.status).toBe("failed");
+    expect(outcome.status === "failed" && outcome.error.message).toBe(
+      "The storage didn't answer."
+    );
+  });
+
+  it("never answers for a run under a tool that didn't start it", async () => {
+    const runs = new FixtureRuns();
+    const session = await officialTasksSession(
+      jobTools(runs, [EXPORT_ENTRIES, EXPORT_MEDIA, GET_JOB, CANCEL_JOB])
+    );
+    await session.callTool("export_entries", { collection: "posts" });
+    await expect(
+      session.task(taskId("export_media:run-1")).snapshot()
+    ).rejects.toThrow();
+    await expect(
+      session.task(taskId("export_media:run-1")).cancel()
+    ).rejects.toThrow();
+    expect(runs.runs.get("run-1")?.state).toBe("queued");
+  });
+});
+
+describe("what a door says it can do", () => {
+  /** The extensions the door serving `toolSet` declares, as a client on the current revision reads them. */
+  async function declaredExtensions(
+    toolSet: ToolSet<FixtureCaller>
+  ): Promise<string[]> {
+    const handler = doorHandler(toolSet);
+    const client = new Client(
+      { name: "fixture-client", version: "0.0.0" },
+      {
+        capabilities: DECLARES_TASKS,
+        versionNegotiation: { mode: { pin: TASKS_REVISION } },
+      }
+    );
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(DOOR), {
+        fetch: (url, init) => handler.fetch(new Request(url, init)),
+      })
+    );
+    httpClients.push(client);
+    return Object.keys(client.getServerCapabilities()?.extensions ?? {});
+  }
+
+  it("declares the Tasks extension only where a long tool is served", async () => {
+    expect(await declaredExtensions(jobTools(new FixtureRuns()))).toEqual([
+      "io.modelcontextprotocol/tasks",
+    ]);
+    // The status tool alone answers nothing with a task.
+    expect(
+      await declaredExtensions(jobTools(new FixtureRuns(), [GET_JOB]))
+    ).toEqual([]);
+  });
+});
+
+describe("a long run the engine reports wrongly", () => {
+  it("is refused as a defect when it is another operation's run", async () => {
+    const runs = new FixtureRuns();
+    const source = jobSource(runs);
+    const mislabelled: OperationSource<FixtureCaller> = {
+      ...source,
+      run: async (operation, input, caller) => {
+        const outcome = await source.run(operation, input, caller);
+        return operation.id === "entries.export" && outcome.job
+          ? { ...outcome, job: { ...outcome.job, operation: "media.export" } }
+          : outcome;
+      },
+    };
+    const { client, logged } = await connect(
+      toolSetWithTable(mislabelled, { door: "chat" }, JOB_TABLE)
+    );
+    const answer = await client.callTool({
+      name: "export_entries",
+      arguments: { collection: "posts" },
+    });
+    expect(answer.isError).toBe(true);
+    expect(logged[0]?.message).toBe(
+      "@nextlyhq/mcp: a long operation answered without its run"
+    );
   });
 });

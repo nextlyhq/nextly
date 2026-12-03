@@ -120,6 +120,11 @@ export interface OperationJobProgress {
 export interface OperationJob {
   readonly id: string;
   /**
+   * The ID of the long operation that started the run, so a task naming the
+   * run under another tool is told apart from the run's own.
+   */
+  readonly operation: string;
+  /**
    * The run's state, as its record names it. `done`, `failed` and
    * `cancelled` end a run; every other state means it is still under way.
    */
