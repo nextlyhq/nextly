@@ -40,11 +40,14 @@ export type PublishPartsDocument =
   | { readonly kind: "collection"; readonly slug: string; readonly id: string }
   | { readonly kind: "single"; readonly slug: string };
 
-/** The parts a publish moves, as chosen. */
+/** The parts a publish puts live. */
 export interface PublishPartsChosen {
   /** The languages chosen, in the order the app configures them. */
   readonly locales: readonly string[];
-  /** Whether the shared fields are chosen. */
+  /**
+   * Whether the shared fields go live: chosen, or taken by a first publish,
+   * which always puts them live with the languages.
+   */
   readonly shared: boolean;
 }
 

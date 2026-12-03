@@ -201,6 +201,33 @@ describe("a plugin's section of the publish dialog", () => {
     ).toBeInTheDocument();
   });
 
+  it("is told of the shared fields a first publish takes, though the request leaves them out", async () => {
+    // A document never published: publishing any language puts its shared
+    // fields live too, which the server adds itself.
+    api.publishParts.mockImplementation(
+      (_s: string, _i: string, _d: string, choice: PublishPartsChoice) => {
+        if (choice.describe !== true) order.push("publish");
+        const asked = choice.locales === "all" ? LANGUAGES : choice.locales;
+        return Promise.resolve({
+          id: "post-1",
+          languages: OUTCOMES.filter(({ locale }) => asked.includes(locale)),
+          shared: { changes: true, added: false },
+        } satisfies PublishPartsResult);
+      }
+    );
+    const step = vi.fn<BeforePublishParts>();
+    const { onDone } = openWith(sectionGiving(step));
+
+    expect(
+      await screen.findByText("Drawn for collection post-1: en and shared")
+    ).toBeInTheDocument();
+    await pressConfirm(confirm());
+
+    await waitFor(() => expect(onDone).toHaveBeenCalled());
+    expect(step).toHaveBeenCalledWith({ locales: ["en"], shared: true });
+    expect(moves()).toEqual([{ locales: ["en"], shared: false }]);
+  });
+
   it("says why the step failed, and publishes nothing", async () => {
     const { onDone } = openWith(
       sectionGiving(() => {

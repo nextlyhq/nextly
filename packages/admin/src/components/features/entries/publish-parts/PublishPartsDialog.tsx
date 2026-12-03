@@ -435,6 +435,7 @@ function usePartsMove({
   before,
   choice,
   request,
+  moved,
   parts,
 }: Pick<
   PublishPartsDialogProps,
@@ -456,6 +457,8 @@ function usePartsMove({
   choice: PartsChoice;
   /** What is sent: the choice, less what is not offered. */
   request: PartsChoice;
+  /** What goes live: what is sent, and the shared fields a first publish takes with it. */
+  moved: PartsChoice;
   /** The parts as the server describes them, and so what is sent was made of. */
   parts: DescribedParts;
 }): {
@@ -486,7 +489,7 @@ function usePartsMove({
     setStepRefusal(null);
     setStepping(true);
     try {
-      await before({ locales: request.locales, shared: request.shared });
+      await before({ locales: moved.locales, shared: moved.shared });
       return true;
     } catch (error) {
       if (!isAbort(error)) {
@@ -675,10 +678,14 @@ export function PublishPartsDialog(
   // What plugins add to a publish: drawn under the parts, and asked before
   // they go live.
   const sections = usePartsSections();
+  // What goes live, a first publish's shared fields among it: what a section
+  // is asked about, though the request leaves them to the server.
+  const moved = movedParts(request, { languages, ...parts });
   const move = usePartsMove({
     ...props,
     choice,
     request,
+    moved,
     parts,
     before: sections.before,
     onRefused: () => setReason(null),
@@ -690,7 +697,7 @@ export function PublishPartsDialog(
   // What holds Publish where a workflow governs the document, each with its fix. A field it
   // lists is said there, and not again among the general refusals.
   const problems = problemsOf(review, direction, {
-    choice: movedParts(request, { languages, ...parts }),
+    choice: moved,
     refusal,
     translated,
     labelOf,
@@ -752,8 +759,8 @@ export function PublishPartsDialog(
         {direction === "publish"
           ? sections.draw({
               document: props.target,
-              locales: request.locales,
-              shared: request.shared,
+              locales: moved.locales,
+              shared: moved.shared,
             })
           : null}
 
