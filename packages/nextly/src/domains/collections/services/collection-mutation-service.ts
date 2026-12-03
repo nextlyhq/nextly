@@ -237,9 +237,12 @@ import {
   restoredDocuments,
   type RestoredDocument,
 } from "../../data/restore-write/restored-documents";
+import {
+  insertRestoredLanguageRow,
+  storeRestoredHistory,
+} from "../../data/restore-write/restored-rows";
 import type {
   RestoredEntry,
-  RestoredLanguage,
   RestoreIssue,
   RestoreRun,
   RestoreWriteAnswer,
@@ -365,7 +368,6 @@ import {
   fieldsStoredOnRow,
   usesJunctionTable,
 } from "../../schema/services/field-column-descriptor";
-import { systemColumnDriverValue } from "../../schema/services/runtime-schema-generator";
 import {
   sharedComparison,
   type SharedComparison,
@@ -386,7 +388,6 @@ import {
 } from "../../versions/described-from";
 import {
   bumpDocumentRevision,
-  CHANGED_AT_COLUMN,
   changerColumns,
   documentVersionOn,
   mainRowBump,
@@ -24142,21 +24143,11 @@ export class CollectionMutationService extends BaseService {
       });
       return { restored: true, id };
     }
-    const versions = new VersionsRepository(tx);
-    for (const version of entry.versions ?? []) {
-      await versions.insertRestoredVersion({
-        ref: { scopeKind: "collection", scopeSlug: slug, entryId: id },
-        versionNo: version.versionNo,
-        status: version.status,
-        snapshot: version.snapshot,
-        label: version.label,
-        locale: version.locale,
-        sourceVersionNo: version.sourceVersionNo,
-        createdBy: version.createdBy,
-        createdAt: version.createdAt,
-        updatedAt: version.updatedAt,
-      });
-    }
+    await storeRestoredHistory(
+      tx,
+      { scopeKind: "collection", scopeSlug: slug, entryId: id },
+      entry.versions
+    );
     return { restored: true, id };
   }
 
@@ -24419,8 +24410,9 @@ export class CollectionMutationService extends BaseService {
       [first.locale, firstLanguage?.localizedFieldValues ?? {}],
     ]);
     if (firstLanguage && first.language) {
-      await this.insertRestoredLanguageRow(
+      await insertRestoredLanguageRow(
         tx,
+        this.dialect,
         firstLanguage,
         id,
         first.language
@@ -24493,8 +24485,9 @@ export class CollectionMutationService extends BaseService {
       executor
     );
     if (language) {
-      await this.insertRestoredLanguageRow(
+      await insertRestoredLanguageRow(
         tx,
+        this.dialect,
         language,
         args.id,
         document.language
@@ -24511,70 +24504,6 @@ export class CollectionMutationService extends BaseService {
       person: args.person,
     });
     return language?.localizedFieldValues ?? {};
-  }
-
-  /**
-   * A restored entry's row in one language, with its status, change time,
-   * counter and changer as that language's row held them. The counter and
-   * changer go through an update, as a person's create writes the changer:
-   * the translation table's own model does not declare those columns.
-   */
-  private async insertRestoredLanguageRow(
-    tx: TransactionContext,
-    language: {
-      companionTableName: string;
-      writeLocale: string;
-      companionData: Record<string, unknown>;
-      hasStatus: boolean;
-    },
-    parentId: string,
-    restored: RestoredLanguage
-  ): Promise<void> {
-    const companionData = { ...language.companionData };
-    if (language.hasStatus) {
-      companionData[COMPANION_STATUS_COLUMN] =
-        restored.status ?? COMPANION_DEFAULT_STATUS;
-    }
-    await tx.insert(
-      language.companionTableName,
-      {
-        [COMPANION_PARENT_COLUMN]: parentId,
-        [COMPANION_LOCALE_COLUMN]: language.writeLocale,
-        ...companionData,
-        ...companionContentStamp(
-          companionData,
-          language.companionTableName,
-          this.dialect,
-          restored.updatedAt
-        ),
-      },
-      {}
-    );
-    await tx.update(
-      language.companionTableName,
-      {
-        _revision: restored.revision,
-        ...restoredChangerColumns(restored.changedBy),
-        [CHANGED_AT_COLUMN]:
-          restored.changedAt === null
-            ? null
-            : systemColumnDriverValue(
-                this.dialect,
-                CHANGED_AT_COLUMN,
-                restored.changedAt
-              ),
-      },
-      {
-        and: [
-          { column: COMPANION_PARENT_COLUMN, op: "=", value: parentId },
-          {
-            column: COMPANION_LOCALE_COLUMN,
-            op: "=",
-            value: language.writeLocale,
-          },
-        ],
-      }
-    );
   }
 
   /**
