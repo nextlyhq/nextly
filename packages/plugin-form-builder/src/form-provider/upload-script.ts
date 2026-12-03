@@ -87,6 +87,9 @@ function uploadField(input) {
   input.after(list, live);
   const rows = [];
   let held = false;
+  // True while a picked file replaces the listed one, so a held send is not
+  // made in the moment between the old file leaving and the new one arriving.
+  let replacing = false;
   function say(words) {
     live.textContent = words;
   }
@@ -125,13 +128,15 @@ function uploadField(input) {
   // Called whenever an upload ends: a held send goes once none still runs,
   // and stays unsent while one has failed.
   function settle() {
-    if (!held || rows.some(row => row.state === "uploading")) return;
+    if (!held || replacing || rows.some(row => row.state === "uploading")) return;
     releaseSend();
     if (rows.some(row => row.state === "failed")) {
       say("Your form was not sent. Some files were not uploaded: try them again or remove them.");
       return;
     }
-    if (form.requestSubmit) form.requestSubmit();
+    // Called on the form, as a control named \`requestSubmit\` or \`submit\`
+    // would stand in the form's own property of that name.
+    if (HTMLFormElement.prototype.requestSubmit) HTMLFormElement.prototype.requestSubmit.call(form);
     else HTMLFormElement.prototype.submit.call(form);
   }
   function fail(row, words, passing) {
@@ -247,6 +252,7 @@ function uploadField(input) {
     const picked = Array.from(input.files || []);
     if (picked.length === 0) return;
     // A field that takes one file takes the one picked last.
+    replacing = true;
     if (most === 1) for (const row of rows.slice()) drop(row, false);
     for (const file of picked) {
       if (rows.length >= most) {
@@ -255,7 +261,9 @@ function uploadField(input) {
       }
       add(file);
     }
+    replacing = false;
     input.value = "";
+    settle();
   });
   // Before any other listener on the form, so a held send reaches none of
   // them; the send made once the uploads end reaches them all.

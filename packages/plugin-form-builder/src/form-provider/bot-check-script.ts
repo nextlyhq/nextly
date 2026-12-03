@@ -26,8 +26,15 @@ export const BOT_CHECK_SCRIPT_PATH = "/page-forms/bot-check.js";
  * `data-forms-*` values the form's description put on its hidden answer.
  */
 export const BOT_CHECK_SCRIPT = `
-// The form's own submit, called on it: a control named \`submit\` is the
-// form's \`submit\` property, and would be called in its place.
+// The form's own send, called on it: a control named \`submit\` or
+// \`requestSubmit\` is the form's property of that name, and would be called
+// in its place. Made as a send (\`requestSubmit\`), so every other check on
+// the form (a file still uploading) is asked again; posted directly only in
+// a browser without it.
+function resume(form) {
+  if (HTMLFormElement.prototype.requestSubmit) HTMLFormElement.prototype.requestSubmit.call(form);
+  else HTMLFormElement.prototype.submit.call(form);
+}
 const loaded = new Map();
 function load(src) {
   if (!loaded.has(src)) {
@@ -64,7 +71,7 @@ function turnstile(input, siteKey) {
         input.value = token;
         if (held && form) {
           held = false;
-          HTMLFormElement.prototype.submit.call(form);
+          resume(form);
         }
       },
       // A lapsed or failed token is cleared, so a send made before the
@@ -93,7 +100,7 @@ function recaptcha(input, siteKey) {
       .then(() => window.grecaptcha.execute(siteKey, { action: "submit" }))
       .then(token => {
         input.value = token;
-        HTMLFormElement.prototype.submit.call(form);
+        resume(form);
       });
   });
 }

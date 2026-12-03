@@ -230,6 +230,36 @@ describe("a page form's files, uploaded as they are picked", () => {
     );
   });
 
+  it("keeps a held send waiting while a single file field's file is replaced", () => {
+    const { input, form } = page();
+    const requestSubmit = vi
+      .spyOn(HTMLFormElement.prototype, "requestSubmit")
+      .mockImplementation(() => undefined);
+    pick(input, [file("first.pdf")]);
+    form.dispatchEvent(new Event("submit", { cancelable: true }));
+
+    pick(input, [file("second.pdf")]);
+    expect(requestSubmit).not.toHaveBeenCalled();
+    FakeRequest.made[1]?.answer(201, { fileId: "u2" });
+    expect(requestSubmit).toHaveBeenCalledTimes(1);
+    expect(posted(form)).toEqual([["cv", "u2"]]);
+  });
+
+  it("sends a held form whose control is named like the form's own send method", () => {
+    const { input, form } = page();
+    const named = document.createElement("input");
+    named.type = "hidden";
+    named.name = "requestSubmit";
+    form.append(named);
+    const requestSubmit = vi
+      .spyOn(HTMLFormElement.prototype, "requestSubmit")
+      .mockImplementation(() => undefined);
+    pick(input, [file("cv.pdf")]);
+    form.dispatchEvent(new Event("submit", { cancelable: true }));
+    FakeRequest.made[0]?.answer(201, { fileId: "u1" });
+    expect(requestSubmit).toHaveBeenCalledTimes(1);
+  });
+
   it("does not send while a file failed, and says so", () => {
     const { input, form } = page();
     pick(input, [file("cv.pdf")]);
