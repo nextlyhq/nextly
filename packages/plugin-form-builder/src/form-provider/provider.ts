@@ -50,6 +50,7 @@ import { formAvailabilityNow } from "../utils/form-closing";
 import { normalizeFormSettings } from "../utils/form-settings";
 import { transformFormData } from "../utils/generate-schema";
 import { foldOtherAnswer } from "../utils/other-choice";
+import { visitorWordsFor, type VisitorWords } from "../utils/visitor-words";
 
 import { BOT_CHECK_SCRIPT_PATH } from "./bot-check-script";
 import { describeField } from "./describe-fields";
@@ -59,9 +60,6 @@ export const FORMS_PROVIDER_ID = "forms";
 
 /** What authors read: "Fields … come from Forms." */
 const FORMS_PROVIDER_LABEL = "Forms";
-
-/** The words a form's button says when its author wrote none. */
-const DEFAULT_SUBMIT_TEXT = "Submit";
 
 /** Where Nextly's handler is mounted in a scaffolded project. */
 const API_MOUNT = "/admin/api";
@@ -118,6 +116,13 @@ function installedConfig(parts: FormsProviderParts): ResolvedFormBuilderConfig {
 /** Text, or `undefined` where there is none. */
 function textOf(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() !== "" ? value : undefined;
+}
+
+/** The send button's words as the form's author stored them, if any. */
+function ownSubmitText(settings: unknown): string | undefined {
+  return typeof settings === "object" && settings !== null
+    ? textOf((settings as { submitButtonText?: unknown }).submitButtonText)
+    : undefined;
 }
 
 /**
@@ -227,14 +232,15 @@ function uploadAddressOf(
  */
 function describedFields(
   parts: FormsProviderParts,
-  row: FormRow
+  row: FormRow,
+  words: VisitorWords
 ): { fields: FormFieldDescription[]; script: boolean } {
   const stored = Array.isArray(row.fields)
     ? (row.fields as AnyFormField[])
     : [];
   const upload = uploadAddressOf(parts, row);
   const fields = stored.flatMap(field => {
-    const described = describeField(field, parts.config.uploads);
+    const described = describeField(field, parts.config.uploads, words);
     if (described === undefined) return [];
     // Read by the script alone: without it the file is posted with the form.
     // The field's limits too, so a file larger than it takes, or one too
@@ -531,6 +537,8 @@ export function formsProvider(parts: FormsProviderParts): FormProvider {
     options: { readonly access: FormAccess; readonly locale?: string }
   ): Promise<FormDescription | FormUnavailable> => {
     const row = await formById(parts, ref, options.access, options.locale);
+    // The words its author did not write, in the language it is read in.
+    const words = visitorWordsFor(options.locale, parts.config.words);
     // A draft reaches the public as no form at all, as at the JSON address.
     const byStatus = formAvailability(row);
     if (row === undefined) return { unavailable: "missing" };
@@ -538,20 +546,25 @@ export function formsProvider(parts: FormsProviderParts): FormProvider {
       if (byStatus.kind === "absent") return { unavailable: "missing" };
       const availability = await availabilityOf(parts, row);
       if (availability.kind === "closed") {
-        const message = plainWords(textOf(availability.message));
+        // The author's own message where they wrote one; otherwise the
+        // plugin's words for a closed form, in the page's language, rather
+        // than the generic English sentence the availability carries.
         return {
           unavailable: "closed",
-          ...(message === undefined ? {} : { message }),
+          message: plainWords(textOf(row.closedMessage)) ?? words.closed,
         };
       }
     }
     const settings = normalizeFormSettings(row.settings);
-    const { fields, script } = describedFields(parts, row);
+    const { fields, script } = describedFields(parts, row, words);
     return {
       ref,
       title: textOf(row.name) ?? textOf(row.slug) ?? ref,
       fields,
-      submitText: textOf(settings.submitButtonText) ?? DEFAULT_SUBMIT_TEXT,
+      // Read from the stored settings, not the normalized ones, which fill
+      // in an English default: words the author did not write follow the
+      // page's language.
+      submitText: ownSubmitText(row.settings) ?? words.submit,
       afterSending: afterSendingOf(settings),
       encoding: fields.some(field => field.kind === "file")
         ? "multipart"
@@ -565,6 +578,16 @@ export function formsProvider(parts: FormsProviderParts): FormProvider {
             },
           }
         : {}),
+      words: {
+        choose: words.choose,
+        required: words.required,
+        requiredNote: words.requiredNote,
+        sent: words.sent,
+        invalid: words.invalid,
+        closed: words.closed,
+        error: words.error,
+        refused: words.refused,
+      },
     };
   };
 

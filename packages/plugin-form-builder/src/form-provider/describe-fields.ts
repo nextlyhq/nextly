@@ -23,6 +23,10 @@ import {
   otherTextName,
 } from "../utils/other-choice";
 import { uploadLimitOf, type UploadSettings } from "../utils/upload-rules";
+import {
+  BUILT_IN_VISITOR_WORDS,
+  type VisitorWords,
+} from "../utils/visitor-words";
 
 /** The control each of the plugin's own field types is drawn as. */
 export const FIELD_KINDS: Readonly<Record<string, FormFieldKind>> = {
@@ -116,9 +120,13 @@ const CHOICE_LAYOUTS: ReadonlySet<string> = new Set<
  */
 function choiceExtrasOf(
   field: AnyFormField,
-  raw: Record<string, unknown>
+  raw: Record<string, unknown>,
+  words: VisitorWords
 ): Pick<FormFieldDescription, "layout" | "other"> {
-  const other = otherChoiceOf(field);
+  const other = otherChoiceOf(field, {
+    label: words.other,
+    placeholder: words.otherPlaceholder,
+  });
   const listed =
     field.type === "radio" ||
     (field.type === "select" && raw.allowMultiple === true);
@@ -272,7 +280,8 @@ function fileLimitsOf(
  */
 export function describeField(
   field: AnyFormField,
-  uploads?: UploadSettings
+  uploads?: UploadSettings,
+  words: VisitorWords = BUILT_IN_VISITOR_WORDS.en
 ): FormFieldDescription | undefined {
   const raw = field as unknown as Record<string, unknown>;
   const kind = FIELD_KINDS[field.type];
@@ -292,7 +301,8 @@ export function describeField(
     ...(choices
       ? { options: optionsOf(raw, field.type === "radio" || many) }
       : {}),
-    ...(choices ? choiceExtrasOf(field, raw) : {}),
+    ...(choices ? choiceExtrasOf(field, raw, words) : {}),
+    ...(choices ? refusalOf(field, many, words) : {}),
     ...defaultOf(field, raw, many),
     // Only a single-choice dropdown has an empty first choice to leave out;
     // absent, it starts empty, as every form saved before this setting does.
@@ -304,6 +314,25 @@ export function describeField(
     ...providerData(raw),
     ...widthOf(field),
   };
+}
+
+/**
+ * Why the server refuses a choice field's answer where a browser can't say
+ * so itself, in the page's language, drawn beside it after a send with no
+ * script: a required set of checkboxes with none ticked, or "Other" ticked
+ * and its box left empty. A field the server may refuse for both, or for
+ * neither, gives no reason of its own, and the form's general words stand.
+ */
+function refusalOf(
+  field: AnyFormField,
+  many: boolean,
+  words: VisitorWords
+): Pick<FormFieldDescription, "refusal"> {
+  const other = otherChoiceOf(field) !== undefined;
+  const none = many && field.required === true;
+  if (other && none) return {};
+  if (other) return { refusal: words.otherEmpty };
+  return none ? { refusal: words.atLeastOne } : {};
 }
 
 /** A share of a row a field may take, as the description names it. */

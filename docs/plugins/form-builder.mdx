@@ -114,8 +114,35 @@ const fb = formBuilder({
 
   // Collections that can serve as redirect targets after submission
   redirectRelationships: ["pages"],
+
+  // Your own words for what visitors see that no form's author wrote,
+  // per language (experimental)
+  words: {
+    fr: { choose: "Faites un choix…" },
+    pl: { submit: "Wyślij", other: "Inne" },
+  },
 });
 ```
+
+### Words visitors see in their language
+
+A form on a page shows some words its author didn't write: a dropdown's empty first choice
+("Choose…") where it has no placeholder, the send button ("Submit") where the form names
+none, the required marks, the messages a send comes back to, an Other choice's "Other" and
+"Please say", and why an answer was refused. They follow the page's language. The plugin
+ships them in English, Spanish (`es`), French (`fr`), German (`de`), Portuguese (`pt`),
+Italian (`it`) and Dutch (`nl`); where a browser says the same thing in its own form checks,
+the words are the browser's own. A regional language (`fr-CA`) reads its base language's
+words, and a language the plugin doesn't ship reads English.
+
+The experimental `words` option gives your own, for any language code, word by word; yours
+come first, then the plugin's. The words are `submit`, `choose`, `required` (said to a
+screen reader after a required field's label), `requiredNote` (after the `*` above a form),
+`sent`, `invalid`, `closed`, `error`, `refused` (beside a refused field with no reason of
+its own), `other`, `otherPlaceholder`, `otherEmpty` and `atLeastOne`. A word the plugin has
+no place for, or one that isn't text, stops the app at start-up with the option named.
+Words a form's author wrote (a placeholder, an Other choice's words, the button, the
+confirmation message) always come first, in each language the form is written in.
 
 ### Collection Overrides
 
@@ -202,6 +229,14 @@ can carry a `description`: a second line under its label, such as
 `{ label: "Pay by the hour", value: "hourly", description: "Billed in 15-minute steps" }`.
 In the builder, each such option has **+ Add description** under it. A one-choice
 dropdown's options show one line, so it offers none.
+
+In the builder, a `select`'s or a `radio` list's default is marked on its choice's own row: a
+radio for a field taking one answer, a checkbox on each row for a `select` with
+`allowMultiple`, whose `defaultValue` is then a list. **Clear default** above the choices
+removes it. Turning **Allow several choices** off keeps the first default. Each choice's
+stored `value` is taken from its label and kept out of sight until **Show values** is on;
+the switch stays on while a value differs from the one its label gives, or two values are
+the same, so a value you set is never hidden.
 
 A `radio` list and a `select` with `allowMultiple` can also take, in the builder under their
 choices (all experimental):
@@ -962,6 +997,11 @@ same validation, storage, emails, honeypot, rate limit, bot check and one-respon
   mounted at `/admin/api`, as a scaffolded project mounts it.
 - A **conditional** field that is required is checked by the server only while its condition
   holds; the page does not ask the browser to require it.
+- The words the form shows that its author didn't write follow the page's language (see
+  [Words visitors see in their language](#words-visitors-see-in-their-language)).
+- A send refused for an answer the browser can't check itself (a required set of
+  checkboxes with none ticked, or Other picked and its box left empty) comes back with the
+  reason beside that field, with no JavaScript.
 
 The JSON address, `POST /api/forms/:slug/submit`, is unchanged. The two plugins reach each
 other only through the page builder's `forms` service and the plugin SDK's form provider

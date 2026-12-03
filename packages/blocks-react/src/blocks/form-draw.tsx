@@ -15,11 +15,25 @@
  * hidden from screen readers, and " (required)" in the label, read by them
  * and taken off screen. "* Required" is said once above the fields.
  *
+ * **A field refused with no script says why beside it.** Each field carries
+ * its refusal, hidden; a send refused for it comes back to
+ * `#form-<id>-invalid-<n>`, its place among the fields, and the same
+ * `:target` rule shows that line and puts focus on it, named with the
+ * field's label for a screen reader.
+ *
+ * **The words the block writes itself follow the page's language** where a
+ * provider gives them (`FormDrawing.words`), and are English otherwise.
+ *
  * @module blocks/form-draw
  */
 import type { CSSProperties, ReactElement, ReactNode } from "react";
 
-import type { FormFieldDrawing, ResolvedIcon, ResolvedMedia } from "../context";
+import type {
+  FormFieldDrawing,
+  FormWordsDrawing,
+  ResolvedIcon,
+  ResolvedMedia,
+} from "../context";
 
 import { renderIconSvg } from "./icon";
 
@@ -52,6 +66,31 @@ export const FORM_REFUSALS: Readonly<
   error: "Something went wrong. Please try again.",
 };
 
+/** Every word the block writes itself, as it is drawn. */
+export type FormWordsDrawn = Readonly<Required<FormWordsDrawing>>;
+
+/** The words the block writes itself, in English. */
+export const FORM_WORDS: FormWordsDrawn = {
+  choose: "Choose…",
+  required: "required",
+  requiredNote: "Required",
+  sent: FORM_SENT_MESSAGE,
+  invalid: FORM_REFUSALS.invalid,
+  closed: FORM_REFUSALS.closed,
+  error: FORM_REFUSALS.error,
+  refused: "Please check this answer.",
+};
+
+/** `given` words over the English ones, a blank one taken as none given. */
+export function formWords(given: FormWordsDrawing | undefined): FormWordsDrawn {
+  const out: Record<keyof FormWordsDrawing, string> = { ...FORM_WORDS };
+  for (const key of Object.keys(FORM_WORDS) as (keyof FormWordsDrawing)[]) {
+    const word = given?.[key];
+    if (typeof word === "string" && word.trim() !== "") out[key] = word;
+  }
+  return out;
+}
+
 /**
  * The rules that hide every message but the one a send came back to, and
  * hide the fields once it was sent. Hoisted and deduped to one copy per page
@@ -62,10 +101,12 @@ export const FORM_REFUSALS: Readonly<
  * such as Tailwind's Preflight makes `[hidden]` `display: none !important`
  * inside a cascade layer, which no rule of the page's can then override, so
  * a message drawn `hidden` would never show. A sent message hides every
- * other part of its form, so it stands in the form's place.
+ * other part of its form, so it stands in the form's place. A field's
+ * refusal shows only when the address names it.
  */
 export const FORM_RESULT_CSS: string = [
   "[data-nx-form-result]:not(:target){display:none}",
+  "[data-nx-form-refusal]:not(:target){display:none}",
   'form:has(>[data-nx-form-result="sent"]:target)>:not([data-nx-form-result="sent"]){display:none}',
 ].join("");
 
@@ -193,11 +234,14 @@ export function drawFieldRows(
     stem,
     partClass,
     pictures = NO_PICTURES,
+    words = FORM_WORDS,
   }: {
     stem: string;
     partClass: (part: string) => string;
     /** The choices' pictures, read ahead (`choicePicturesOf`). */
     pictures?: ChoicePictures;
+    /** The words the block writes itself; English where absent. */
+    words?: FormWordsDrawn;
   }
 ): { drawn: ReactElement[]; rows: boolean; choices: boolean } {
   const items = fields.map((field, index) => ({ field, index }));
@@ -212,6 +256,9 @@ export function drawFieldRows(
         id: `${stem}-field-${each.index}`,
         partClass,
         pictures,
+        words,
+        // The fragment a send refused for this field comes back to.
+        refusalId: formRefusalId(stem, each.index),
       });
     const placed = row.filter(takesRoom);
     const shares = placed.map(each =>
@@ -244,6 +291,14 @@ function formResultId(anchor: string, outcome: FormOutcome): string {
   return `form-${anchor}-${outcome}`;
 }
 
+/**
+ * The id of the field at `index`'s refusal, which the receiver's fragment
+ * names when a send is refused for that field.
+ */
+function formRefusalId(anchor: string, index: number): string {
+  return `${formResultId(anchor, "invalid")}-${index}`;
+}
+
 /** What drawing one field needs beyond the field itself. */
 export interface FieldDrawArgs {
   /** The id its control is drawn with; its help and error ids follow it. */
@@ -251,6 +306,10 @@ export interface FieldDrawArgs {
   readonly partClass: (part: string) => string;
   /** The choices' pictures, read ahead; none where absent. */
   readonly pictures?: ChoicePictures;
+  /** The words the block writes itself; English where absent. */
+  readonly words?: FormWordsDrawn;
+  /** The id its refusal is drawn with; none drawn where absent. */
+  readonly refusalId?: string;
 }
 
 /**
@@ -374,7 +433,7 @@ function providerData(
 /** The label's words, with the required marks. */
 function labelWords(
   field: FormFieldDrawing,
-  partClass: FieldDrawArgs["partClass"]
+  { partClass, words = FORM_WORDS }: FieldDrawArgs
 ): ReactNode {
   return (
     <>
@@ -383,7 +442,7 @@ function labelWords(
         <>
           {/* Decoration: " (required)" says it to a screen reader. */}
           <span aria-hidden="true"> *</span>
-          <span className={partClass("spoken")}> (required)</span>
+          <span className={partClass("spoken")}>{` (${words.required})`}</span>
         </>
       ) : null}
     </>
@@ -399,10 +458,8 @@ function describedBy(field: FormFieldDrawing, id: string): string {
 }
 
 /** The help line and the error slot every field ends with. */
-function fieldEnd(
-  field: FormFieldDrawing,
-  { id, partClass }: FieldDrawArgs
-): ReactNode {
+function fieldEnd(field: FormFieldDrawing, args: FieldDrawArgs): ReactNode {
+  const { id, partClass } = args;
   return (
     <>
       {field.help === undefined || field.help === "" ? null : (
@@ -421,7 +478,37 @@ function fieldEnd(
         data-nx-form-error=""
         hidden
       />
+      {refusalLine(field, args)}
     </>
+  );
+}
+
+/**
+ * Why the field was refused, hidden (`FORM_RESULT_CSS`) until a send with
+ * no script comes back naming it. Focus lands on it then (`tabindex="-1"`),
+ * and a screen reader hears the field's label before the reason. Named by
+ * no control's `aria-describedby`: a description names hidden text too, and
+ * every control would then say it was refused.
+ */
+function refusalLine(
+  field: FormFieldDrawing,
+  { refusalId, partClass, words = FORM_WORDS }: FieldDrawArgs
+): ReactNode {
+  if (refusalId === undefined) return null;
+  const reason =
+    field.refusal === undefined || field.refusal.trim() === ""
+      ? words.refused
+      : field.refusal;
+  return (
+    <p
+      id={refusalId}
+      className={partClass("error")}
+      data-nx-form-refusal=""
+      tabIndex={-1}
+    >
+      <span className={partClass("spoken")}>{`${field.label}: `}</span>
+      {reason}
+    </p>
   );
 }
 
@@ -492,7 +579,7 @@ function drawChoices(
       aria-describedby={describedBy(field, id)}
       {...providerData(field)}
     >
-      <legend>{labelWords(field, partClass)}</legend>
+      <legend>{labelWords(field, args)}</legend>
       {/*
         Laid out by the choice rules where the field asks for columns, a row,
         or pictures; drawn as before otherwise.
@@ -704,7 +791,7 @@ function drawCheckbox(
           aria-describedby={describedBy(field, id)}
           {...providerData(field)}
         />
-        {labelWords(field, partClass)}
+        {labelWords(field, args)}
       </label>
       {fieldEnd(field, args)}
     </div>
@@ -735,13 +822,14 @@ type SharedControl = Record<string, unknown> & { readonly id: string };
  */
 function drawSelect(
   field: FormFieldDrawing,
-  shared: SharedControl
+  shared: SharedControl,
+  { choose }: FormWordsDrawn
 ): ReactElement {
   const chosen = defaultsOf(field)[0];
   const empty = field.startEmpty !== false;
   const words =
     field.placeholder === undefined || field.placeholder === ""
-      ? "Choose…"
+      ? choose
       : field.placeholder;
   const start =
     chosen !== undefined
@@ -773,7 +861,9 @@ function control(field: FormFieldDrawing, args: FieldDrawArgs): ReactElement {
     "aria-describedby": describedBy(field, id),
     ...providerData(field),
   };
-  if (field.kind === "select") return drawSelect(field, shared);
+  if (field.kind === "select") {
+    return drawSelect(field, shared, args.words ?? FORM_WORDS);
+  }
   if (field.kind === "textarea") {
     return (
       <textarea
@@ -816,7 +906,7 @@ function drawField(field: FormFieldDrawing, args: FieldDrawArgs): ReactElement {
   if (field.kind === "checkbox") return drawCheckbox(field, args);
   return (
     <div key={id} className={partClass("field")}>
-      <label htmlFor={id}>{labelWords(field, partClass)}</label>
+      <label htmlFor={id}>{labelWords(field, args)}</label>
       {control(field, args)}
       {fieldEnd(field, args)}
     </div>
@@ -832,7 +922,10 @@ export function drawResults(args: {
   readonly anchor: string;
   readonly sentMessage: string;
   readonly partClass: (part: string) => string;
+  /** The refusals' words; English where absent. */
+  readonly words?: FormWordsDrawn;
 }): ReactElement[] {
+  const words = args.words ?? FORM_WORDS;
   return FORM_OUTCOMES.map(outcome => (
     <div
       key={`result-${outcome}`}
@@ -841,7 +934,7 @@ export function drawResults(args: {
       data-nx-form-result={outcome}
       tabIndex={-1}
     >
-      {outcome === "sent" ? args.sentMessage : FORM_REFUSALS[outcome]}
+      {outcome === "sent" ? args.sentMessage : words[outcome]}
     </div>
   ));
 }

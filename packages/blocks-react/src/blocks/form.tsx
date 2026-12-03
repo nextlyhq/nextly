@@ -50,6 +50,9 @@ import {
   FORM_ROW_CSS,
   FORM_ROW_STYLE_KEY,
   FORM_SENT_MESSAGE,
+  FORM_WORDS,
+  formWords,
+  type FormWordsDrawn,
 } from "./form-draw";
 import {
   FORM_FIELD_TYPES,
@@ -211,6 +214,8 @@ interface FormSpec {
   readonly script?: FormDrawing["script"];
   /** The choices' pictures, read ahead; none where absent. */
   readonly pictures?: ChoicePictures;
+  /** The words the block writes itself; English where absent. */
+  readonly words?: FormWordsDrawn;
 }
 
 /**
@@ -289,9 +294,11 @@ function drawForm(
   // each copy's ids its own, and is the fragment a send comes back to.
   const stem =
     ctx.itemPosition === undefined ? node.id : `${node.id}-${ctx.itemPosition}`;
+  const blockWords = spec.words ?? FORM_WORDS;
   const fields = drawFieldRows(spec.fields, {
     stem,
     partClass,
+    words: blockWords,
     ...(spec.pictures === undefined ? {} : { pictures: spec.pictures }),
   });
   return (
@@ -323,12 +330,13 @@ function drawForm(
         anchor: stem,
         sentMessage: spec.sentMessage,
         partClass,
+        words: blockWords,
       })}
       {spec.fields.some(field => field.required === true) ? (
         // Each required field says "required" to a screen reader itself, so
         // this line is for the eye only.
         <p className={partClass("note")} aria-hidden="true">
-          * Required
+          {`* ${blockWords.requiredNote}`}
         </p>
       ) : null}
       {fields.drawn}
@@ -348,13 +356,20 @@ function words(value: unknown, fallback: string): string {
   return written === "" ? fallback : written;
 }
 
-/** The message a provider's form shows once sent, the block's choice first. */
-function providerSentMessage(props: FormProps, drawing: FormDrawing): string {
+/**
+ * The message a provider's form shows once sent, the block's choice first;
+ * the provider's `sent` words, in the page's language, where none is written.
+ */
+function providerSentMessage(
+  props: FormProps,
+  drawing: FormDrawing,
+  sent: string
+): string {
   const chosen = oneOf(props.afterSending, FORM_AFTER_SENDING, "form");
-  if (chosen === "message") return words(props.message, FORM_SENT_MESSAGE);
+  if (chosen === "message") return words(props.message, sent);
   return drawing.afterSending.kind === "message"
-    ? words(drawing.afterSending.message, FORM_SENT_MESSAGE)
-    : FORM_SENT_MESSAGE;
+    ? words(drawing.afterSending.message, sent)
+    : sent;
 }
 
 /**
@@ -420,11 +435,13 @@ async function renderPicked(
       </div>
     );
   }
+  const drawnWords = formWords(drawing.words);
   return drawForm(
     {
       fields: drawing.fields,
       submitText: words(drawing.submitText, "Send"),
-      sentMessage: providerSentMessage(props, drawing),
+      sentMessage: providerSentMessage(props, drawing, drawnWords.sent),
+      words: drawnWords,
       multipart: drawing.encoding === "multipart",
       ...(drawing.script === undefined ? {} : { script: drawing.script }),
       pictures: await readChoicePictures(drawing.fields, args),

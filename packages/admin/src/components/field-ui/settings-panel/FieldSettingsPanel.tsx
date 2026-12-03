@@ -231,6 +231,8 @@ export function FieldSettingsPanel({
               words={words}
               nameAction={nameAction}
               width={surface.widthSetting !== false}
+              // The type's own settings mark its default where they say so.
+              defaultValue={typeSettings?.definesDefault !== true}
               defining={
                 Defining && (
                   <TypeOwnSettings readOnly={readOnly}>

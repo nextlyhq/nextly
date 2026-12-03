@@ -193,6 +193,12 @@ function FormChoices(props: FieldSettingsControlProps): JSX.Element {
   // so they take pictures, an Other choice and a layout too.
   const listed = field.type === "radio" || several;
   const extras = fromPanelField(field) as ChoiceExtras;
+  // The default is marked on its choice's row, one place for it: a radio
+  // where the field takes one answer, a checkbox on each where several.
+  // Several defaults are the form's own setting, which the panel's field
+  // has no place for, so they are written through the form field.
+  const setDefaults = (values: string[]) =>
+    onChange(withDefaults(field, values, several));
   return (
     <div className="space-y-4">
       <fieldset disabled={readOnly} className="contents">
@@ -203,6 +209,13 @@ function FormChoices(props: FieldSettingsControlProps): JSX.Element {
           {...(listed && extras.choicePictures !== undefined
             ? { pictures: extras.choicePictures }
             : {})}
+          defaults={{
+            several,
+            chosen: chosenDefaults(fromPanelField(field).defaultValue),
+            onDefaultsChange: setDefaults,
+          }}
+          // A value is taken from its label until the author asks to see it.
+          valuesSwitch
         />
       </fieldset>
       {listed && <ChoiceExtrasSettings {...props} />}
@@ -213,11 +226,49 @@ function FormChoices(props: FieldSettingsControlProps): JSX.Element {
           help="A visitor may pick more than one option."
           checked={field.hasMany === true}
           readOnly={readOnly}
-          onChange={hasMany => onChange({ ...field, hasMany })}
+          // Several defaults become the first where one answer is taken.
+          onChange={hasMany =>
+            onChange(
+              withDefaults(
+                { ...field, hasMany },
+                chosenDefaults(fromPanelField(field).defaultValue),
+                hasMany
+              )
+            )
+          }
         />
       )}
       {field.type === "select" && !several && <EmptyChoice {...props} />}
     </div>
+  );
+}
+
+/** A choice field's default as the values chosen, none where it has none. */
+function chosenDefaults(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value.filter(
+      (each): each is string => typeof each === "string" && each !== ""
+    );
+  }
+  return typeof value === "string" && value !== "" ? [value] : [];
+}
+
+/**
+ * `field` with `chosen` as its default, in the shape `several` takes: a list,
+ * or the first value alone; none where none is chosen.
+ */
+function withDefaults(
+  field: FieldSettingsControlProps["field"],
+  chosen: readonly string[],
+  several: boolean
+): FieldSettingsControlProps["field"] {
+  const { defaultValue: _dropped, ...form } = fromPanelField(field);
+  void _dropped;
+  const first = chosen[0];
+  if (first === undefined) return toPanelField(form, field.id);
+  return toPanelField(
+    { ...form, defaultValue: several ? [...chosen] : first },
+    field.id
   );
 }
 
@@ -795,7 +846,8 @@ export const FORMS_FIELD_SURFACE: FieldSettingsSurface = {
     checkbox: {},
     // What the visitor agrees to is what makes a consent, so it comes first.
     consent: { defining: ConsentText },
-    select: { defining: FormChoices },
-    radio: { defining: FormChoices },
+    // Each marks its default on the choice's own row.
+    select: { defining: FormChoices, definesDefault: true },
+    radio: { defining: FormChoices, definesDefault: true },
   },
 };

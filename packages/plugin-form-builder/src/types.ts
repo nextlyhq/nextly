@@ -10,6 +10,7 @@ import type { CollectionConfig, FieldDefinition, RequestContext } from "nextly";
 import type { ComponentType } from "react";
 
 import type { RedirectRelationships } from "./utils/redirect-target";
+import type { SiteVisitorWords } from "./utils/visitor-words";
 
 // ============================================================
 // Supporting Types
@@ -589,6 +590,25 @@ export interface FormBuilderPluginOptions {
      */
     fileUploads?: boolean;
   };
+
+  /**
+   * The words a form shows visitors that its author did not write, per
+   * language code: a dropdown's empty first choice ("Choose…"), the send
+   * button ("Submit"), the required marks, the messages a send comes back
+   * to, an "Other" choice's words and why an answer was refused. The plugin
+   * ships them in English, Spanish, French, German, Portuguese, Italian and
+   * Dutch; a page reads them in its own language, a regional code (`fr-CA`)
+   * falling back to its base language (`fr`), then English. Give any of
+   * them here, for any language, and yours come first, word by word.
+   *
+   * @example
+   * ```ts
+   * formBuilder({ words: { fr: { choose: "Faites un choix…" }, pl: { other: "Inne" } } })
+   * ```
+   *
+   * @experimental
+   */
+  words?: SiteVisitorWords;
 }
 
 // ============================================================
@@ -1379,6 +1399,9 @@ export interface ResolvedFormBuilderConfig {
   formSubmissionOverrides: ResolvedCollectionOverrides;
 
   fields: FormFieldToggles;
+
+  /** `FormBuilderPluginOptions["words"]`, checked; none given is `{}`. */
+  words: SiteVisitorWords;
 
   /**
    * The collection-to-URL map, with the array shorthand already expanded.
