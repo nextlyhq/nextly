@@ -140,7 +140,17 @@ export function defaultOnlyProvider(
 ): BlocksLayoutsProvider | undefined {
   const provider = checkedLayoutsProvider(value);
   if (provider === undefined) return undefined;
-  const copy: BlocksLayoutsProvider = { ...provider };
+  // Each member named rather than spread: a spread copies own properties
+  // only, so a provider whose read is a method of its class would lose it,
+  // and the read is called on the provider itself, which its own state may
+  // need. `pageFields` is left out, since a Single reads no choice.
+  const copy: BlocksLayoutsProvider = {
+    readDefault: () => provider.readDefault(),
+    singles: provider.singles,
+    ...(provider.collection === undefined
+      ? {}
+      : { collection: provider.collection }),
+  };
   DEFAULT_ONLY.add(copy);
   return copy;
 }

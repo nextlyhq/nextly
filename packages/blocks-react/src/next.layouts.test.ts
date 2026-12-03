@@ -23,6 +23,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { afterOverrunLines } from "./__tests__/overrun-quiet";
 
 import { coreBlocks } from "./blocks";
+import type { BlocksLayoutsProvider } from "./next-layouts";
 import { createBlockResolver } from "./resolver";
 import { throughBoundary } from "./__tests__/through-boundary";
 
@@ -1005,11 +1006,13 @@ describe("a Single drawn inside the site's default", () => {
   /** A Single's route over `single`, with the default named, or none. */
   async function renderSingle(
     single: Record<string, unknown>,
-    defaultLayout: string | null | false
+    defaultLayout: string | null | false,
+    given?: BlocksLayoutsProvider
   ) {
     cached.mockClear();
     const r = siteReader({ page: {} });
-    const layouts = provider(defaultLayout === false ? null : defaultLayout);
+    const layouts =
+      given ?? provider(defaultLayout === false ? null : defaultLayout);
     const route = createSinglePage({
       slug: "landing-page",
       field: "content",
@@ -1051,6 +1054,24 @@ describe("a Single drawn inside the site's default", () => {
 
     const off = await renderSingle({ noHeaderFooter: true }, "main");
     expect(off.html).toContain("Main header");
+  });
+
+  it("takes a provider whose read is a method of its own class", async () => {
+    // A provider is any object of the right shape, a class instance among
+    // them: its read lives on the prototype and reads the instance's state.
+    class SettingsProvider implements BlocksLayoutsProvider {
+      readonly singles = [SETTINGS];
+      constructor(private readonly id: string) {}
+      async readDefault(): Promise<string | null> {
+        return this.id;
+      }
+    }
+    const { html } = await renderSingle(
+      {},
+      "main",
+      new SettingsProvider("main")
+    );
+    expect(html).toContain("Main header");
   });
 
   it("draws the Single exactly as before while the site has no default", async () => {
