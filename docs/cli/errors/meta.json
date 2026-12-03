@@ -178,6 +178,7 @@
     "migration-create-cancelled",
     "migration-drift",
     "migration-history-forked",
+    "migration-history-unverifiable",
     "migration-irreversible",
     "migration-language-differs",
     "migration-missing",
