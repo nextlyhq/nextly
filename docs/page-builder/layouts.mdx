@@ -500,8 +500,32 @@ If your site renamed the headers & footers collection or the `page-builder-setti
 pass the new names, or the route reads the old ones:
 `pageBuilderLayouts({ layoutsCollection: "frames", settingsSingle: "site-settings" })`.
 For a route that reads through its own Nextly instance, pass that reader as
-`nextly`. The option is not offered on a Single's route. A homepage you serve from
-your pages wears its header & footer like any other page: see [Homepage](/docs/page-builder/home-page).
+`nextly`. A homepage you serve from your pages wears its header & footer like any other
+page: see [Homepage](/docs/page-builder/home-page).
+
+### Singles
+
+A Single served at its own address, such as a landing page, takes the same option on its
+route:
+
+```tsx title="app/(frontend)/landing/page.tsx"
+import { createSinglePage } from "@nextlyhq/blocks-react/next";
+import { pageBuilderLayouts } from "@nextlyhq/plugin-page-builder";
+
+const { SinglePage, generateMetadata } = createSinglePage({
+  slug: "landing-page",
+  field: "content",
+  layouts: pageBuilderLayouts(),
+});
+
+export { generateMetadata };
+export default SinglePage;
+```
+
+A Single has no header & footer picker: it always wears the site's default, and is drawn
+exactly as before while the site has none. It updates like a page that uses the default:
+changing or publishing the default refreshes it. `createPublicSinglePage` takes the
+option too.
 
 ## A site that draws its header and footer in code
 
@@ -523,10 +547,10 @@ export default defineConfig({
 });
 ```
 
-| Value                          | Who draws the header and footer                                                           |
-| ------------------------------ | ----------------------------------------------------------------------------------------- |
+| Value                          | Who draws the header and footer                                                        |
+| ------------------------------ | -------------------------------------------------------------------------------------- |
 | `"page-builder"` (the default) | The headers & footers authors build, drawn by a page route given the `layouts` option. |
-| `"code"`                       | Your site's own layout, around its page route.                                            |
+| `"code"`                       | Your site's own layout, around its page route.                                         |
 
 The option says who draws them; your page route decides what visitors get. A route
 draws a header & footer only when it is given the `layouts` option, so on a site
