@@ -36,6 +36,7 @@ import { pipeline } from "node:stream/promises";
 
 import { NextlyError } from "../errors/nextly-error";
 
+import { isWithin } from "./adapters/local-adapter";
 import { writeUploadsLocation } from "./adapters/local-uploads-location";
 
 /** Which way the files go: into the current folder, or back out of it. */
@@ -62,6 +63,12 @@ export interface UploadsMoveOptions {
    * system's own answer unless a test gives one.
    */
   deviceOf?: (folder: string) => Promise<number>;
+  /**
+   * Called once a file's checked copy is in its new place, before the move
+   * looks at the original again: where a delete running beside the move can
+   * land, so a test can make it land there.
+   */
+  onCopied?: (storedPath: string) => Promise<void>;
 }
 
 /** A file a move would carry, by its stored path. */
@@ -167,6 +174,18 @@ async function entriesBelow(
   return { files, others: others.sort() };
 }
 
+/**
+ * `folder`'s real path, links resolved, through its nearest existing folder
+ * when it is not there yet.
+ */
+async function realPathOf(folder: string): Promise<string> {
+  const existing = await existingAncestor(folder);
+  return path.join(
+    await fs.realpath(existing),
+    path.relative(existing, folder)
+  );
+}
+
 /** The nearest folder at or above `folder` that exists. */
 async function existingAncestor(folder: string): Promise<string> {
   let candidate = folder;
@@ -198,48 +217,88 @@ async function refusalsFor(
   to: string,
   bytes: number
 ): Promise<string[]> {
-  const refusals: string[] = [];
+  const found = await Promise.all([
+    aliasRefusal(from, to),
+    routeRefusal(options),
+    mountRefusal(options, from, to),
+    spaceRefusal(to, bytes),
+    lockRefusal(options),
+  ]);
+  return found.filter((reason): reason is string => reason !== null);
+}
+
+/**
+ * Two names for one folder (one a link to the other, or one inside the
+ * other): every file would be compared with itself and its only copy
+ * deleted, so the move refuses before reading a file.
+ */
+async function aliasRefusal(from: string, to: string): Promise<string | null> {
+  const [realFrom, realTo] = await Promise.all([
+    realPathOf(from),
+    realPathOf(to),
+  ]);
+  return isWithin(realFrom, realTo) || isWithin(realTo, realFrom)
+    ? `${from} and ${to} are the same folder, or one is inside the other (${realFrom}, ${realTo}). Point them at two separate folders.`
+    : null;
+}
+
+/** A forward move needs the route that serves files outside `public/`. */
+async function routeRefusal(
+  options: UploadsMoveOptions
+): Promise<string | null> {
+  if (options.direction !== "forward" || options.skipRouteCheck === true) {
+    return null;
+  }
+  const candidates = routeCandidates(options.appRoot, options.baseUrl);
+  const found = await Promise.all(candidates.map(statOrNull));
+  if (found.some(Boolean)) return null;
+  const route = [
+    "src/app",
+    ...options.baseUrl.split("/").filter(Boolean),
+    "[...path]",
+    "route.ts",
+  ].join("/");
+  return `No route serves ${options.baseUrl}/ from outside public/. Add ${route} (app/... in an app without a src/ folder) exporting GET and HEAD from createUploadsHandlers (nextly/api/uploads), then run this again. If your app serves ${options.baseUrl}/ another way, pass --skip-route-check.`;
+}
+
+/**
+ * A folder on a disk of its own (a mounted volume) keeps its files when the
+ * server is replaced; moved off it, they would be lost with the server.
+ */
+async function mountRefusal(
+  options: UploadsMoveOptions,
+  from: string,
+  to: string
+): Promise<string | null> {
+  if (!(await statOrNull(from))) return null;
   const deviceOf =
     options.deviceOf ?? (async (folder: string) => (await fs.stat(folder)).dev);
+  const [own, parent] = await Promise.all([
+    deviceOf(from),
+    deviceOf(path.dirname(from)),
+  ]);
+  return own !== parent
+    ? `${from} is a mounted disk of its own. Files moved off it are no longer on that disk. Mount it at ${to} instead (or copy its files there), or keep this folder by setting the local storage's basePath to it.`
+    : null;
+}
 
-  if (options.direction === "forward" && options.skipRouteCheck !== true) {
-    const candidates = routeCandidates(options.appRoot, options.baseUrl);
-    const found = await Promise.all(candidates.map(statOrNull));
-    if (!found.some(Boolean)) {
-      refusals.push(
-        `No route serves ${options.baseUrl}/ from outside public/. Add ${["src/app", ...options.baseUrl.split("/").filter(Boolean), "[...path]", "route.ts"].join("/")} (app/... in an app without a src/ folder) exporting GET and HEAD from createUploadsHandlers (nextly/api/uploads), then run this again. If your app serves ${options.baseUrl}/ another way, pass --skip-route-check.`
-      );
-    }
-  }
-
-  // A folder on a disk of its own (a mounted volume) keeps its files when
-  // the server is replaced; moved off it, they would be lost with the server.
-  if (await statOrNull(from)) {
-    const [own, parent] = await Promise.all([
-      deviceOf(from),
-      deviceOf(path.dirname(from)),
-    ]);
-    if (own !== parent) {
-      refusals.push(
-        `${from} is a mounted disk of its own. Files moved off it are no longer on that disk. Mount it at ${to} instead (or copy its files there), or keep this folder by setting the local storage's basePath to it.`
-      );
-    }
-  }
-
+/** The destination must have room for every file the move copies. */
+async function spaceRefusal(to: string, bytes: number): Promise<string | null> {
   const free = await fs.statfs(await existingAncestor(to));
-  if (free.bavail * free.bsize < bytes) {
-    refusals.push(
-      `${to} has ${String(free.bavail * free.bsize)} bytes free; the files to copy need ${String(bytes)}.`
-    );
-  }
+  const available = free.bavail * free.bsize;
+  return available < bytes
+    ? `${to} has ${String(available)} bytes free; the files to copy need ${String(bytes)}.`
+    : null;
+}
 
+/** One move at a time. */
+async function lockRefusal(
+  options: UploadsMoveOptions
+): Promise<string | null> {
   const { lock } = movePaths(options.currentFolder);
-  if (await statOrNull(lock)) {
-    refusals.push(
-      `Another move is running (${lock} exists). If none is, delete that file and run this again.`
-    );
-  }
-  return refusals;
+  return (await statOrNull(lock))
+    ? `Another move is running (${lock} exists). If none is, delete that file and run this again.`
+    : null;
 }
 
 /**
@@ -366,6 +425,29 @@ async function removeEmptyFolders(folder: string): Promise<void> {
 }
 
 /**
+ * A file already at its new place: "identical" when it holds the original's
+ * bytes as a file of its own (a move that stopped after copying), so the
+ * original may go; otherwise a "conflict", both kept. The same file under
+ * two names is no copy: deleting the "original" would delete the only one.
+ */
+async function settleCopied(
+  source: string,
+  target: string,
+  sourceStats: Stats,
+  targetStats: Stats
+): Promise<"identical" | "conflict"> {
+  if (
+    targetStats.dev === sourceStats.dev &&
+    targetStats.ino === sourceStats.ino
+  ) {
+    return "conflict";
+  }
+  return (await sha256Of(target)) === (await sha256Of(source))
+    ? "identical"
+    : "conflict";
+}
+
+/**
  * Move one file: copy, check, record, then delete the original if it is
  * unchanged since it was copied.
  */
@@ -374,7 +456,8 @@ async function moveOne(
   from: string,
   to: string,
   journalFile: string,
-  result: UploadsMoveResult
+  result: UploadsMoveResult,
+  onCopied?: (storedPath: string) => Promise<void>
 ): Promise<void> {
   const source = path.join(from, stored);
   const target = path.join(to, stored);
@@ -383,19 +466,30 @@ async function moveOne(
     result.gone.push(stored);
     return;
   }
-  if (await statOrNull(target)) {
-    if ((await sha256Of(target)) !== (await sha256Of(source))) {
-      result.conflicts.push(stored);
-      return;
+  const there = await statOrNull(target);
+  if (there) {
+    const settled = await settleCopied(source, target, before, there);
+    if (settled === "identical") {
+      await journal(journalFile, { step: "identical", path: stored });
+      await fs.unlink(source);
     }
-    await journal(journalFile, { step: "identical", path: stored });
-    await fs.unlink(source);
-    result.identical.push(stored);
+    result[settled === "identical" ? "identical" : "conflicts"].push(stored);
     return;
   }
   const copied = await copyVerified(source, target, before);
   if (copied === "conflict") {
     result.conflicts.push(stored);
+    return;
+  }
+  await onCopied?.(stored);
+  // Deleted by the site while it was copied: a delete removes the original
+  // first and its new place second, so an original gone now means the
+  // delete may have looked at the new place before the copy was there. The
+  // copy is taken back, so a deleted file never comes back.
+  if (!(await statOrNull(source))) {
+    await fs.rm(target, { force: true });
+    await journal(journalFile, { step: "gone", path: stored });
+    result.gone.push(stored);
     return;
   }
   await journal(journalFile, {
@@ -465,7 +559,7 @@ export async function runUploadsMove(
     // the plan is moved too.
     const { files } = await entriesBelow(from);
     for (const file of files) {
-      await moveOne(file.path, from, to, journalFile, result);
+      await moveOne(file.path, from, to, journalFile, result, options.onCopied);
     }
     await removeEmptyFolders(from);
     await journal(journalFile, {

@@ -19,6 +19,7 @@ import {
   readFile,
   rm,
   stat,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import { join } from "node:path";
@@ -33,6 +34,7 @@ import {
   type TestNextly,
 } from "../../plugins/test-nextly";
 import { pdfDocument } from "../../services/upload-validation/__tests__/format-fixtures";
+import { getMediaStorage } from "../storage";
 import {
   planUploadsMove,
   runUploadsMove,
@@ -155,6 +157,26 @@ describe.each(getConfiguredTestDialects())(
       expect(plan.refusals.join(" ")).toContain("mounted disk");
     });
 
+    it("refuses to move between two names for one folder, and deletes nothing", async () => {
+      const real = join(t.basePath, "alias/public/uploads");
+      const alias = join(t.basePath, "alias/.nextly/uploads");
+      await mkdir(join(real, "2025/03"), { recursive: true });
+      await writeFile(join(real, "2025/03/only-copy.pdf"), pdfDocument("only"));
+      await mkdir(join(t.basePath, "alias/.nextly"), { recursive: true });
+      await symlink(real, alias);
+      const aliased = {
+        ...options("forward"),
+        currentFolder: alias,
+        previousFolder: real,
+        skipRouteCheck: true,
+      };
+
+      const plan = await planUploadsMove(aliased);
+      expect(plan.refusals.join(" ")).toContain("same folder");
+      await expect(runUploadsMove(aliased)).rejects.toThrow();
+      expect(existsSync(join(real, "2025/03/only-copy.pdf"))).toBe(true);
+    });
+
     it("plans the move in a dry run and changes nothing", async () => {
       await mkdir(join(t.basePath, "src/app/uploads/[...path]"), {
         recursive: true,
@@ -271,6 +293,29 @@ describe.each(getConfiguredTestDialects())(
       expect(await storedBelow(previous)).toContain(
         url.replace("/uploads/", "")
       );
+    });
+
+    it("never brings back a file the site deletes while it is being moved", async () => {
+      const deleted = (await storedBelow(previous))[0];
+      const adapter = getMediaStorage().getAdapterForCollection("media");
+      let deletedOnce = false;
+
+      const result = await runUploadsMove({
+        ...options("forward"),
+        // The site deletes the file once its copy is in place, as a delete
+        // running beside the move can.
+        onCopied: async stored => {
+          if (stored !== deleted || deletedOnce) return;
+          deletedOnce = true;
+          await adapter.delete(stored);
+        },
+      });
+
+      expect(deletedOnce).toBe(true);
+      expect(result.gone).toContain(deleted);
+      expect(existsSync(join(current, deleted))).toBe(false);
+      expect(existsSync(join(previous, deleted))).toBe(false);
+      expect((await getUploads(`/uploads/${deleted}`)).status).toBe(404);
     });
   }
 );

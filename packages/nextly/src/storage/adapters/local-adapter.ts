@@ -454,8 +454,17 @@ export class LocalStorageAdapter extends BaseStorageAdapter {
    */
   async delete(filePath: string): Promise<void> {
     // From every folder the file could be in, so a file not yet moved is
-    // deleted as surely as one that was.
-    for (const folder of this.readFolders()) {
+    // deleted as surely as one that was. The folder new files go to is
+    // last: a move running beside this copies from the other folder into
+    // that one, and checks after each copy that the original is still there,
+    // so a delete that removes the original first is always seen, and the
+    // copy taken back, rather than leaving the deleted file served.
+    const writeFolder = await this.writeFolder();
+    const folders = [
+      ...this.readFolders().filter(folder => folder !== writeFolder),
+      writeFolder,
+    ];
+    for (const folder of folders) {
       // Validate the path is within the folder before deleting
       let fullPath: string;
       try {
