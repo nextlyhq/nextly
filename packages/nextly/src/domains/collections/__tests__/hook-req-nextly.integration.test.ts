@@ -203,4 +203,63 @@ describe("the harness's own handle is trusted, and the code under test is checke
       "AUTH_REQUIRED"
     );
   });
+
+  /**
+   * What a read asking for nothing about access comes to on `nextly`: "read",
+   * or the code it is refused with. Any other failure is thrown.
+   */
+  async function reads(nextly: Nextly, extra: object = {}): Promise<string> {
+    try {
+      await nextly.find({ collection: NOTES, ...extra });
+      return "read";
+    } catch (error) {
+      if (NextlyError.is(error)) return error.code;
+      throw error;
+    }
+  }
+
+  it("refuses a person as the shared instance's default, so a hook's unnamed read stays a visitor's", async () => {
+    await shutdownServices();
+    resetAll();
+    current = await createTestNextly({
+      dialect: "sqlite",
+      // No rule names a read, so a visitor may not read it.
+      collections: [
+        defineCollection({ slug: NOTES, fields: [text({ name: "body" })] }),
+      ],
+    });
+    // The first user is the super-admin.
+    const owner = await current.nextly.users.create({
+      email: "owner@example.com",
+      password: "Password123!",
+      data: { name: "Owner", isActive: true },
+    });
+    const person = { user: { id: owner.item.id } };
+    // The control: named on the call, the owner reads it.
+    expect(await reads(requireNextly(), person)).toBe("read");
+
+    // A site's own module builds the shared instance first, naming a person
+    // as its default, before anything else has built it.
+    resetNextlyInstance();
+    let refused: unknown;
+    try {
+      requireNextly(person);
+    } catch (error) {
+      refused = error;
+    }
+    // A hook's `req.nextly`, naming nobody, reads as a visitor's: the person
+    // asked for first is not every caller's.
+    expect(await reads(container.get("nextlyDirectAPI") as Nextly)).toBe(
+      "AUTH_REQUIRED"
+    );
+    expect(refused).toMatchObject({ code: "INVALID_INPUT" });
+
+    // A key's scope as the default is refused the same way.
+    resetNextlyInstance();
+    expect(() =>
+      requireNextly({
+        actor: { actorType: "apiKey", permissions: [`read-${NOTES}`] },
+      })
+    ).toThrow(expect.objectContaining({ code: "INVALID_INPUT" }));
+  });
 });

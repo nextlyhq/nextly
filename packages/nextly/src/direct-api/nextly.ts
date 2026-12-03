@@ -1018,11 +1018,29 @@ function refuseSharedTrust(config: DirectAPIConfig | undefined): void {
   });
 }
 
+/**
+ * Refuse a person or a key's scope as a default of the shared instance. As
+ * with trust ({@link refuseSharedTrust}), the first call to `requireNextly`
+ * sets the defaults every caller shares, so a default `user` or `actor` there
+ * would make every call naming nobody, a hook's `req.nextly` among them, run
+ * with that person's or key's grants, whichever code ran first. A person is
+ * named per call, or on an instance of one's own, which reaches no one else.
+ */
+function refuseSharedPerson(config: DirectAPIConfig | undefined): void {
+  if (config?.user === undefined && config?.actor === undefined) return;
+  throw NextlyError.invalidInput({
+    message:
+      "user and actor cannot be defaults of the shared Direct API instance: pass user on each call made as the person, or make an instance of your own with new Nextly({ user }).",
+    logContext: { reason: "shared-person-default-refused" },
+  });
+}
+
 export function requireNextly(config?: DirectAPIConfig): Nextly {
   // Before the singleton is reused, whose construction would otherwise be
   // the only place a default person is refused.
   refusePrincipalDefault(config);
   refuseSharedTrust(config);
+  refuseSharedPerson(config);
   // Registered is not the same as allowed to serve: a process whose boot
   // migrations refused must not serve, and a boot still migrating has not
   // answered yet. This getter is synchronous, so it cannot wait for that
