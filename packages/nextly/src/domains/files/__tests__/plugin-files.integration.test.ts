@@ -408,6 +408,45 @@ describe.each(getConfiguredTestDialects())(
       await files().delete(VAULT, own.id);
     });
 
+    it("says where its own collection's files are kept, and refuses to say for another's", async () => {
+      // No storage plugin lists the collection, so the local private folder.
+      expect(files().storageOf(VAULT)).toEqual({ type: "local", local: true });
+      for (const slug of [OTHER, APP]) {
+        expect(
+          NextlyError.isForbidden(await thrown(() => files().storageOf(slug))),
+          slug
+        ).toBe(true);
+      }
+    });
+
+    it("lets the plugin's sends attach its own collections' files, and no other's", async () => {
+      const email = vault!.services.email;
+      const send = (collection: string) =>
+        thrown(() =>
+          email.queue({
+            to: "someone@example.com",
+            subject: "A file",
+            html: "<p>Attached.</p>",
+            attachments: [{ file: { collection, id: "f1" } }],
+          })
+        );
+      const codeOf = (error: unknown) =>
+        (
+          (error as NextlyError | undefined)?.publicData as
+            | { errors?: Array<{ code?: string }> }
+            | undefined
+        )?.errors?.[0]?.code;
+      for (const slug of [OTHER, APP]) {
+        expect(codeOf(await send(slug)), slug).toBe(
+          "EMAIL_ATTACHMENT_NOT_ALLOWED"
+        );
+      }
+      // Control: its own collection is not refused for being another's.
+      expect(codeOf(await send(VAULT))).not.toBe(
+        "EMAIL_ATTACHMENT_NOT_ALLOWED"
+      );
+    });
+
     it("refuses a file whose bytes are not an accepted type, and one over the size, writing nothing", async () => {
       const before = await filesBelow(privateRoot());
       const entries = await entriesOf(VAULT);

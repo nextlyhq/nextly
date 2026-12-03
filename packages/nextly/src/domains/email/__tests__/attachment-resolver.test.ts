@@ -181,4 +181,103 @@ describe("resolveAttachments", () => {
     });
     expect(findMedia).toHaveBeenCalledTimes(2);
   });
+
+  describe("a collection's private file", () => {
+    const file = { file: { collection: "claim-files", id: "f1" } };
+    const stored = {
+      filename: "claim.pdf",
+      mimeType: "application/pdf",
+      bytes: new Uint8Array(Buffer.from("private-bytes")),
+    };
+
+    it("reads it through readFile, by its own name and type", async () => {
+      const readFile = vi.fn().mockResolvedValue(stored);
+      const deps = makeDeps({ readFile });
+      const result = await resolveAttachments(
+        [file, { ...file, filename: "renamed.pdf" }],
+        deps
+      );
+      expect(readFile).toHaveBeenCalledWith(file.file);
+      expect(result).toEqual([
+        {
+          filename: "claim.pdf",
+          mimeType: "application/pdf",
+          content: Buffer.from("private-bytes"),
+        },
+        {
+          filename: "renamed.pdf",
+          mimeType: "application/pdf",
+          content: Buffer.from("private-bytes"),
+        },
+      ]);
+      expect(deps.findMedia).not.toHaveBeenCalled();
+    });
+
+    it("answers not found for one that is not there, not ready, or with no reader", async () => {
+      for (const deps of [
+        makeDeps({ readFile: vi.fn().mockResolvedValue(null) }),
+        makeDeps({
+          readFile: vi.fn().mockRejectedValue(NextlyError.notFound()),
+        }),
+        makeDeps(),
+      ]) {
+        await expect(resolveAttachments([file], deps)).rejects.toMatchObject({
+          code: "VALIDATION_ERROR",
+          publicData: {
+            errors: [{ code: EmailErrorCode.ATTACHMENT_MEDIA_NOT_FOUND }],
+          },
+        });
+      }
+    });
+
+    it("wraps a storage failure as STORAGE_READ_FAILED", async () => {
+      const deps = makeDeps({
+        readFile: vi.fn().mockRejectedValue(new Error("bucket gone")),
+      });
+      await expect(resolveAttachments([file], deps)).rejects.toMatchObject({
+        code: "INTERNAL_ERROR",
+        logContext: {
+          emailAttachmentCode: EmailErrorCode.ATTACHMENT_STORAGE_READ_FAILED,
+        },
+      });
+    });
+
+    it("refuses a collection the send may not attach from, before reading anything", async () => {
+      const readFile = vi.fn().mockResolvedValue(stored);
+      const deps = makeDeps({
+        readFile,
+        fileCollections: new Set(["own-files"]),
+      });
+      await expect(
+        resolveAttachments([{ mediaId: "m1" }, file], deps)
+      ).rejects.toMatchObject({
+        code: "VALIDATION_ERROR",
+        publicData: {
+          errors: [{ code: EmailErrorCode.ATTACHMENT_NOT_ALLOWED }],
+        },
+      });
+      expect(readFile).not.toHaveBeenCalled();
+      expect(deps.findMedia).not.toHaveBeenCalled();
+      // Control: its own collection's file is read.
+      await resolveAttachments(
+        [{ file: { collection: "own-files", id: "f2" } }],
+        deps
+      );
+      expect(readFile).toHaveBeenCalledTimes(1);
+    });
+
+    it("counts its bytes toward the total", async () => {
+      const deps = makeDeps({
+        limits: { maxCount: 10, maxTotalBytes: 5 },
+        // A media file small enough, so only the private file's bytes count.
+        readBytes: vi.fn().mockResolvedValue(Buffer.from("x")),
+        readFile: vi.fn().mockResolvedValue(stored),
+      });
+      await expect(resolveAttachments([file], deps)).rejects.toMatchObject({
+        publicData: {
+          errors: [{ code: EmailErrorCode.ATTACHMENT_SIZE_EXCEEDED }],
+        },
+      });
+    });
+  });
 });

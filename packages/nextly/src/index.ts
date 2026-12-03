@@ -591,6 +591,7 @@ export {
   type StoreFileInput,
   type StoredFileInfo,
   type StoredFileContent,
+  type PrivateFileStorageInfo,
   // The helpers a plugin receives on `ctx.security`: passwords, opaque
   // secrets, one-purpose secrets and verifying the webhooks it receives.
   type PluginSecurityApi,
