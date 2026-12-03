@@ -13,10 +13,11 @@ const labels = new Map([
 ]);
 const labelOf = (name: string) => labels.get(name) ?? name;
 
+/** Each badge as what it is, what it says, and its tooltip. */
 const badges = (field: AnyFormField) =>
-  fieldBadges(field, labelOf).map(({ kind, label, title }) => ({
-    kind,
-    label,
+  fieldBadges(field, labelOf).map(({ key, text, title }) => ({
+    kind: key,
+    label: text,
     title,
   }));
 
@@ -145,5 +146,19 @@ describe("fieldBadges", () => {
         labelOf
       ).map(badge => badge.kind)
     ).toEqual(["required", "width", "condition", "default"]);
+  });
+
+  it("says a width in words, as every field list's width badge does", () => {
+    const [width] = fieldBadges({
+      name: "first",
+      label: "First name",
+      type: "text",
+      admin: { width: "50%" },
+    } as AnyFormField);
+    expect(width).toMatchObject({
+      key: "width",
+      text: "50%",
+      spoken: "half width",
+    });
   });
 });

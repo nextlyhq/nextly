@@ -321,6 +321,31 @@ expectTypeOf(adminEntry.describeFieldTypes<"rating">).returns.toEqualTypeOf<
 >();
 
 // ---------------------------------------------------------------------------
+// The shared field-list row, its badge and the width badge (@experimental).
+// Asserted EXACTLY, so a badge field renamed, dropped or widened fails here
+// rather than in a plugin's list.
+expectTypeOf<adminEntry.FieldListRowBadge>().toEqualTypeOf<{
+  key: string;
+  text: string;
+  spoken?: string;
+  title?: string;
+  tone?: "neutral" | "danger";
+}>();
+expectTypeOf<adminEntry.WidthBadge>().toEqualTypeOf<{
+  text: string;
+  spoken: string;
+}>();
+expectTypeOf(adminEntry.widthBadge).toEqualTypeOf<
+  (width: unknown) => adminEntry.WidthBadge | null
+>();
+expectTypeOf<
+  Parameters<typeof adminEntry.FieldListRow>[0]
+>().toEqualTypeOf<adminEntry.FieldListRowProps>();
+expectTypeOf<adminEntry.FieldListRowProps["badges"]>().toEqualTypeOf<
+  readonly adminEntry.FieldListRowBadge[]
+>();
+
+// ---------------------------------------------------------------------------
 // The shared field settings panel and its surface configuration
 // (@experimental). Asserted EXACTLY, as the picker is, so a prop renamed,
 // dropped or widened to `any` fails here rather than in a plugin.
