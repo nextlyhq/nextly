@@ -199,16 +199,16 @@ test("draws the fixture's groups, counts and badges in its own panel", async ({
   ]);
 });
 
-test("keeps the fixture's older pages in the Plugins panel, which asks no count", async ({
+test("opens the fixture's older pages beside its own panel, as there is no Plugins panel to keep them in", async ({
   page,
 }) => {
-  // The showcase page keeps to the Plugins section, so the panel beside it is
-  // the Plugins panel, as before the fixture had one of its own.
+  // The showcase page names no section of its own, so it sits in its plugin's
+  // place: the fixture's own section, with its panel beside it.
   await page.setViewportSize({ width: 1440, height: 900 });
   const batches = panelBatches(page);
   await gotoAdmin(page, "/plugins/style-fixture/showcase");
   const panel = page.getByTestId("sub-sidebar");
-  await expect(panel.getByText("Plugins", { exact: true })).toBeVisible();
-  await expect(panel.getByRole("group", { name: "Library" })).toHaveCount(0);
-  expect(batches).toHaveLength(0);
+  await expect(panel.getByRole("group", { name: "Library" })).toBeVisible();
+  await expect(panel.getByText("Plugins", { exact: true })).toHaveCount(0);
+  expect(batches).toHaveLength(1);
 });

@@ -66,6 +66,11 @@ import { pageCheckFixturePlugin } from "./src/plugins/page-check-fixture/plugin"
 import { contributionsFixturePlugin } from "./src/plugins/contributions-fixture/plugin";
 import { missingWidgetFixturePlugin } from "./src/plugins/missing-widget-fixture/plugin";
 import { pageSummaryFixturePlugin } from "./src/plugins/page-summary-fixture/plugin";
+import { UNPLACED_SLUG } from "./src/plugins/placement-fixture/constants";
+import {
+  placementFixturePlugin,
+  unplacedFixturePlugin,
+} from "./src/plugins/placement-fixture/plugin";
 import { readingListsFixturePlugin } from "./src/plugins/reading-lists-fixture/plugin";
 import { slowWidgetFixturePlugin } from "./src/plugins/slow-widget-fixture/plugin";
 import { startupReadFixturePlugin } from "./src/plugins/startup-read-fixture/plugin";
@@ -300,6 +305,17 @@ export const pageBuilderPlugin = pageBuilder({
 
 export default definePlaygroundConfig({
   admin: {
+    // Under the e2e suite only: the placement fixture's second plugin put in
+    // the retired Plugins place, as an older site's config would, so its pages
+    // get no menu link and a development start warns about each. The value is
+    // no longer one the type offers, which is the point.
+    ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1"
+      ? {
+          pluginOverrides: {
+            [UNPLACED_SLUG]: { placement: "plugins" as never },
+          },
+        }
+      : {}),
     branding: {
       logoUrlLight: "/Nextly_Icon_dark.svg",
       logoUrlDark: "/Nextly_Icon_Light.svg",
@@ -473,6 +489,11 @@ export default definePlaygroundConfig({
     mcpPlugin({ enabled: true }),
     ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1"
       ? [styleFixturePlugin]
+      : []),
+    // A plugin menu item in each place, and pages in none, for the browser
+    // suite's menu-place spec.
+    ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1"
+      ? [placementFixturePlugin, unplacedFixturePlugin]
       : []),
     // A plugin's own item at the rail's foot and in the person's menu, for the
     // browser suite and the visual checks, which run with the same switch.

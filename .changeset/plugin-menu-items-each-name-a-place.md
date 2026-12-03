@@ -1,0 +1,56 @@
+---
+"nextly": patch
+"create-nextly-app": patch
+"@nextlyhq/admin": patch
+"@nextlyhq/admin-css": patch
+"@nextlyhq/blocks-engine": patch
+"@nextlyhq/blocks-react": patch
+"@nextlyhq/ui": patch
+"@nextlyhq/adapter-drizzle": patch
+"@nextlyhq/adapter-postgres": patch
+"@nextlyhq/adapter-mysql": patch
+"@nextlyhq/adapter-sqlite": patch
+"@nextlyhq/storage-s3": patch
+"@nextlyhq/storage-uploadthing": patch
+"@nextlyhq/storage-vercel-blob": patch
+"@nextlyhq/plugin-accounts": patch
+"@nextlyhq/plugin-commerce": patch
+"@nextlyhq/plugin-form-builder": patch
+"@nextlyhq/plugin-mcp": patch
+"@nextlyhq/mcp": patch
+"@nextlyhq/plugin-page-builder": patch
+"@nextlyhq/plugin-seo": patch
+"@nextlyhq/plugin-sdk": patch
+"@nextlyhq/eslint-config": patch
+"@nextlyhq/eslint-plugin": patch
+"@nextlyhq/prettier-config": patch
+"@nextlyhq/telemetry": patch
+"@nextlyhq/tsconfig": patch
+"@nextlyhq/builder": patch
+"@nextlyhq/module-specifiers": patch
+---
+
+A plugin places each of its admin menu items where it chooses, or nowhere,
+and names its main and settings pages.
+
+- Each menu item names its own place with `section`: the main menu
+  (`"standalone"`), `"collections"`, `"singles"`, `"users"`, `"settings"`, or
+  `"none"`. An item that names none takes the plugin's `admin.placement`.
+- There is no Plugins place any more. An item that names `plugins`, or names
+  no place while its plugin names none either, gets no menu link. Its page
+  still opens by its address, from links inside the plugin's own pages and,
+  as the main page, from the plugin's Open. A development start warns about
+  it: "Plugin <name>'s page <page> has no place in the menu. It opens only
+  from Installed. Name a place in its admin menu to show it." The admin
+  never shows that text. To keep such an item in a menu, name a place for it
+  or for the plugin.
+- `admin.landing` is the plugin's main page, wherever its items are placed.
+  The new `admin.settingsPage` marks its settings page, which must be one of
+  its own pages (anything else is ignored, with a development warning).
+- A site's `admin.pluginOverrides` keeps working, and gains `items` to move
+  one item, keyed by its `to`. An override naming `plugins` draws no menu
+  link. There is still no admin screen for moving or hiding plugin items.
+- A place never grants access: each page's own permission decides who sees
+  it.
+- Nextly's own plugins: SEO, Forms and Page Builder stay in the main menu,
+  Accounts moves under Users, and SEO's Settings page is its settings page.
