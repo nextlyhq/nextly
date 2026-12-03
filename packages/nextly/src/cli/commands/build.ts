@@ -36,13 +36,9 @@ import type { Command } from "commander";
 import type { CollectionConfig } from "../../collections/config/define-collection";
 import { assertValidCollectionConfig } from "../../collections/config/validate-config";
 import { declaredNamesOf } from "../../domains/schema/migrate/resolved-schema";
-import { ZodGenerator } from "../../domains/schema/services/zod-generator";
 import { describeError } from "../../errors/index";
 import type { FieldGroupConfig } from "../../field-groups/config/types";
 import { assertValidFieldGroupConfig } from "../../field-groups/config/validate-field-group";
-import type { DynamicCollectionRecord } from "../../schemas/dynamic-collections/types";
-import { generatedZodDir } from "../../shared/lib/generated-output-paths";
-import { toSingularLabel, toPluralLabel } from "../../shared/lib/pluralization";
 import type { SingleConfig } from "../../singles/config/types";
 import { assertValidSingleConfig } from "../../singles/config/validate-single";
 import { projectPath, reportDryRun, type DryRunChange } from "../dry-run";
@@ -80,11 +76,13 @@ import {
 } from "../utils/write-generated-types";
 
 import {
-  convertToComponentRecords,
-  convertToSingleRecords,
-  convertToUserFieldRecords,
+  earlierZodSchemasNotice,
+  generationRecordsOf,
+  planZodSchemas,
   publishConfiguredWorkflows,
   reportedAsRefusal,
+  writesModuleDeclaration,
+  writesZodSchemas,
 } from "./generate-types";
 
 // ============================================================================
@@ -114,8 +112,16 @@ export interface BuildCommandOptions {
   types?: boolean;
 
   /**
-   * Skip Zod validation schema generation
-   * @default false (Zod schemas are generated)
+   * `--declare` or `--no-declare`: whether the types file carries the
+   * `declare module "nextly"` block. Undefined when neither is given, and
+   * `typescript.declare` decides (`writesModuleDeclaration`).
+   */
+  declare?: boolean;
+
+  /**
+   * `--zod` or `--no-zod`: whether a Zod schema is written per collection.
+   * Undefined when neither is given, and `typescript.zod` decides
+   * (`writesZodSchemas`).
    */
   zod?: boolean;
 
@@ -738,41 +744,26 @@ async function generateAllFiles(
   // run names exactly the files a real build writes.
   const dryRun = options.dryRun === true;
 
-  // Convert CollectionConfig[] to DynamicCollectionRecord[] for generators
-  const records = convertToRecords(config.collections);
-
-  // The other entity kinds, converted with the same functions `generate:types`
-  // uses. Passing collections alone produced a different types file from the
-  // two commands, so a field declared on a single, a field group, or the user
-  // schema was absent from the build-generated types.
-  const singleRecords = convertToSingleRecords(config.singles ?? []);
-  const componentRecords = convertToComponentRecords(config.fieldGroups ?? []);
-  const userFieldRecords = convertToUserFieldRecords(
-    config.users?.fields ?? []
-  );
+  // The records `generate:types` generates from, from the same function: every
+  // kind of entity, the Schema Builder's included. Two lists drifted before, a
+  // build writing a types file without a single's or a field group's fields.
+  const records = await generationRecordsOf(configResult, cwd, logger);
 
   let zodFiles: GeneratedFile[] = [];
   let typesFile: GeneratedFile | undefined;
 
   // Generate Zod schemas
-  if (options.zod !== false) {
+  if (writesZodSchemas(options.zod, config)) {
     logger.debug("Generating Zod schemas...");
-
-    const zodGenerator = new ZodGenerator({
-      generateTypes: true,
-      includeComments: true,
-    });
-
-    // schemasDir/zod, fitted to the app's layout as `generate:types` fits it.
-    const zodDir = generatedZodDir(cwd, config.db.schemasDir);
-    const indexFile = zodGenerator.generateIndexFile(records);
-    zodFiles = [
-      ...zodGenerator.generateAllSchemas(records).map(schema => ({
-        path: resolve(zodDir, schema.filename),
-        code: schema.code,
-      })),
-      { path: resolve(zodDir, indexFile.filename), code: indexFile.code },
-    ];
+    const { zodSchemas, zodIndex } = planZodSchemas(
+      records.collections,
+      cwd,
+      config
+    );
+    zodFiles = [...zodSchemas, zodIndex];
+  } else {
+    const notice = earlierZodSchemasNotice(cwd, config);
+    if (notice !== undefined) result.warnings.push(notice);
   }
 
   // Generate TypeScript types
@@ -786,11 +777,8 @@ async function generateAllFiles(
       outputFile: config.typescript.outputFile,
       config,
       plugins: config.plugins ?? [],
-      collections: records,
-      singles: singleRecords,
-      components: componentRecords,
-      userFields: userFieldRecords,
-      moduleAugmentation: true,
+      ...records,
+      moduleAugmentation: writesModuleDeclaration(options.declare, config),
     });
   }
 
@@ -809,38 +797,6 @@ async function generateAllFiles(
   }
 
   return result;
-}
-
-/**
- * Convert CollectionConfig[] to DynamicCollectionRecord[] format
- */
-function convertToRecords(
-  collections: CollectionConfig[]
-): DynamicCollectionRecord[] {
-  return collections.map(collection => ({
-    id: collection.slug,
-    slug: collection.slug,
-    labels: {
-      singular: collection.labels?.singular ?? toSingularLabel(collection.slug),
-      plural: collection.labels?.plural ?? toPluralLabel(collection.slug),
-    },
-    tableName: collection.dbName ?? collection.slug.replace(/-/g, "_"),
-    fields: collection.fields,
-    timestamps: collection.timestamps ?? true,
-    // Why: status defaults to false for code-first collections unless the
-    // defineCollection() input explicitly opts in. The structurally-typed
-    // collection object may carry a status flag from the user's config.
-    status: (collection as { status?: boolean }).status === true,
-    localized: (collection as { localized?: boolean }).localized === true,
-    description: collection.admin?.description ?? collection.description,
-    source: "code" as const,
-    locked: true,
-    schemaHash: "",
-    schemaVersion: 1,
-    migrationStatus: "synced" as const,
-    createdAt: new Date(),
-    updatedAt: new Date(),
-  }));
 }
 
 /**

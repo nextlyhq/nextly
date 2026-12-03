@@ -22,6 +22,10 @@ import {
   COMPONENT_PATHS_FILENAME,
 } from "../../../plugins/codegen/component-import-map";
 import { definePlugin } from "../../../plugins/plugin-context";
+import {
+  DEFAULT_DB_CONFIG,
+  DEFAULT_TYPESCRIPT_CONFIG,
+} from "../../../shared/types/config";
 
 const loadConfig = vi.hoisted(() => vi.fn());
 vi.mock("../../utils/config-loader", () => ({ loadConfig }));
@@ -55,7 +59,8 @@ function schemaFreeConfig(plugins: unknown[]) {
       fieldGroups: [],
       users: { fields: [] },
       plugins,
-      typescript: { outputFile: OUTPUT },
+      typescript: { ...DEFAULT_TYPESCRIPT_CONFIG, outputFile: OUTPUT },
+      db: DEFAULT_DB_CONFIG,
     },
   };
 }
