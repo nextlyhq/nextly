@@ -20,6 +20,7 @@ import {
 import type { JSX } from "react";
 import { useState } from "react";
 
+import { Link } from "@admin/components/ui/link";
 import { buildRoute, ROUTES } from "@admin/constants/routes";
 import { cn } from "@admin/lib/utils";
 import type { VersionMeta, VersionScope } from "@admin/services/versionApi";
@@ -93,6 +94,30 @@ function StartedBy({ release }: { release: EventRelease | null }) {
   return release?.startedBy ? (
     <span className="text-xs text-muted-foreground">{release.startedBy}</span>
   ) : null;
+}
+
+/**
+ * Under a release's publish: who started its run, and the release's name as a
+ * link to it. Drawn just outside the row's button, as part of the row, since a
+ * link inside the button would be a control within a control.
+ */
+function ReleaseRunLine({ release }: { release: EventRelease | null }) {
+  const href = releaseHref(release);
+  if (!release || (!release.startedBy && href === undefined)) return null;
+  return (
+    <p className="col-start-2 -mt-1.5 px-2.5 pb-2 text-xs text-muted-foreground">
+      {release.startedBy}
+      {release.startedBy && href !== undefined ? " · " : null}
+      {href !== undefined ? (
+        <Link
+          href={href}
+          className="rounded-sm font-medium text-foreground underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          Release “{release.name}”
+        </Link>
+      ) : null}
+    </p>
+  );
 }
 
 /** The first line of a row: when, who, and the version number last. */
@@ -194,6 +219,9 @@ export function VersionStoryRow(props: VersionStoryRowProps): JSX.Element {
           <RenameButton versionNo={versionNo} onRename={onRename} />
         ) : null}
       </div>
+      <ReleaseRunLine
+        release={entry.publishedBy ? eventRelease(entry.publishedBy) : null}
+      />
       {entry.folded.length > 0 ? <FoldedSaves {...props} /> : null}
     </div>
   );
@@ -232,8 +260,7 @@ function VersionRowBody({
         versionNo={version.versionNo ?? 0}
         previous={previous(version)}
         enabled={summarised}
-      />{" "}
-      <StartedBy release={release} />
+      />
     </>
   );
 }

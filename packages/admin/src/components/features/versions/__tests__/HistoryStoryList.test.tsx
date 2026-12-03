@@ -610,9 +610,39 @@ describe("a release's publish", () => {
     const row = within(list).getByRole("button", { name: /Autumn launch/ });
     expect(row).toHaveTextContent("Release “Autumn launch”");
     expect(row).toHaveTextContent("Published English");
-    expect(row).toHaveTextContent("Scheduled by Ali Hassan");
     // The write acted for the author, but the row credits the release.
     expect(row).not.toHaveTextContent("Ana");
+    // Who started it, and the link, sit under the row's button, not in it.
+    expect(row).not.toHaveTextContent("Scheduled by");
+    expect(list).toHaveTextContent(
+      "Scheduled by Ali Hassan · Release “Autumn launch”"
+    );
+  });
+
+  it("links the release from under its publish, outside the row's button and reachable by Tab", async () => {
+    const user = userEvent.setup();
+    renderList(
+      [version(1, 1, { status: "published" })],
+      [byRelease("published", 1, SCHEDULED, { versionNo: 1, parts: ["en"] })]
+    );
+    const list = screen.getByRole("list", { name: "History, newest first" });
+    const link = within(list).getByRole("link", {
+      name: "Release “Autumn launch”",
+    });
+    expect(link).toHaveAttribute(
+      "href",
+      buildRoute(ROUTES.RELEASES_DETAIL, { id: "rel-1" })
+    );
+    // No control within a control: the link has no button around it.
+    expect(link.closest("button")).toBeNull();
+    const row = within(list).getByRole("button", { name: /Autumn launch/ });
+    row.focus();
+    let reached = false;
+    for (let step = 0; step < 4 && !reached; step += 1) {
+      await user.tab();
+      reached = document.activeElement === link;
+    }
+    expect(reached).toBe(true);
   });
 
   it("says who pressed Publish now", () => {
