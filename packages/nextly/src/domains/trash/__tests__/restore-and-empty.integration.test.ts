@@ -426,7 +426,10 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
 
   it("restores a member of a scheduled release as a draft, taking it out of the release", async () => {
     const t = await boot(dialect);
-    const admin = await superAdminUser(t, `trashback-admin-${randomUUID()}`);
+    const admin = await superAdminUser(
+      t,
+      `trashback-admin-${randomUUID().slice(0, 8)}`
+    );
     const id = await post(t, "in-release");
     const other = await post(t, "goes-live");
     const release = await t.nextly.releases.create({ title: "Launch" });
@@ -491,7 +494,10 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
 
   it("cancels a single-document release of a restored entry, which keeps it", async () => {
     const t = await boot(dialect);
-    const admin = await superAdminUser(t, `trashback-admin-${randomUUID()}`);
+    const admin = await superAdminUser(
+      t,
+      `trashback-admin-${randomUUID().slice(0, 8)}`
+    );
     const id = await post(t, "on-its-own");
     const release = await t.nextly.releases.create({
       title: "Just this",
