@@ -643,6 +643,34 @@ describe("access the codemod cannot be sure of", () => {
     );
   });
 
+  it("lists, rather than rewrites, calls through a name holding a `nextly` passed in", () => {
+    // `deps.nextly` may be another library's member or an instance of the
+    // site's own, held under a name as surely as written inline.
+    for (const source of [
+      `const api = deps.nextly;\nawait api.find({ collection: "a" });`,
+      `const api = deps.nextly;\nconst again = api;\nawait again.find({ collection: "a" });`,
+      `let api;\napi = this.nextly;\nawait api.users.find({});`,
+      `const api = deps.nextly as Nextly;\nawait api.findSingle({ slug: "s" });`,
+      `const media = deps.nextly.media;\nawait media.find({});`,
+      `const { users } = deps.nextly;\nawait users.find({});`,
+    ]) {
+      const { output, rewritten, unrewritable } = run(source);
+      expect(output, source).toBe(source);
+      expect(rewritten, source).toEqual([]);
+      expect(
+        unrewritable.map(site => site.reason),
+        source
+      ).toEqual([expect.stringContaining("a `nextly` passed in")]);
+    }
+    // A request's `nextly` is the shared instance, under any name.
+    for (const holder of ["req", "request", "args.req"]) {
+      const source = `const api = ${holder}.nextly;\nawait api.find({ collection: "a" });`;
+      expect(run(source).output, source).toBe(
+        `const api = ${holder}.nextly;\nawait api.find({ overrideAccess: true, collection: "a" });`
+      );
+    }
+  });
+
   it("lists, rather than misses, a handle it cannot follow", () => {
     for (const source of [
       `const api = await getCms();\nawait api.findSingle({ slug: "s" });`,

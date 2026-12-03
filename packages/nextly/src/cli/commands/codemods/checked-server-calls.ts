@@ -321,6 +321,12 @@ interface Bound {
   typed: Set<string>;
   /** Names given `requireNextly(config)`: an instance whose default is set elsewhere. */
   configured: Set<string>;
+  /**
+   * Names holding a `nextly` passed in on something other than a request
+   * (`const api = deps.nextly`): another library's member, or an instance of
+   * the site's own, so their calls are listed, as `deps.nextly.find(…)` is.
+   */
+  passed: Set<string>;
   /** Names of a plugin service, by which: `const { collections } = ctx.services`. */
   services: Map<string, string>;
   /**
@@ -676,19 +682,46 @@ function readAssignment(
     isNode(plain) && nameOf(unwrapped(plain.object)) === "services";
   if (bindName(name, value, bound, constructed) || service) return;
   elsewhere.add(name);
-  // `const media = nextly.media`: a namespace taken off the instance.
-  const namespace = memberName(plain);
-  if (
-    namespace !== undefined &&
-    DIRECT_NAMESPACES.has(namespace) &&
-    isNextly((plain as SyntaxNode).object, bound)
-  ) {
-    bound.namespaces.add(name);
-    return;
-  }
+  if (bindHeld(name, plain, bound)) return;
   // `const api = await getCms()`: what a function of the file's own returns.
   const source = heldSource(plain, bound);
   if (source !== undefined) bound.unknown.set(name, source);
+}
+
+/**
+ * Binds `name` where `value` is an instance not known to be the shared one,
+ * or part of one: a `nextly` passed in (`deps.nextly`), a namespace taken off
+ * the instance (`nextly.media`), or one taken off a `nextly` passed in
+ * (`deps.nextly.media`). Whether it bound `name`.
+ */
+function bindHeld(name: string, value: unknown, bound: Bound): boolean {
+  if (passedNextly(value, bound)) {
+    bound.passed.add(name);
+    return true;
+  }
+  const namespace = memberName(value);
+  if (namespace === undefined || !DIRECT_NAMESPACES.has(namespace)) {
+    return false;
+  }
+  const owner = (value as SyntaxNode).object;
+  if (isNextly(owner, bound)) {
+    bound.namespaces.add(name);
+    return true;
+  }
+  if (!passedNextly(unwrapped(owner), bound)) return false;
+  bound.passed.add(name);
+  return true;
+}
+
+/**
+ * Whether `value` is a `nextly` passed in on something other than a request
+ * (`deps.nextly`, `this.nextly`), or a name already holding one.
+ */
+function passedNextly(value: unknown, bound: Bound): boolean {
+  if (!isNode(value)) return false;
+  if (value.type === "Identifier")
+    return bound.passed.has(value.name as string);
+  return memberName(value) === "nextly" && !onRequest(value.object);
 }
 
 /**
@@ -721,6 +754,11 @@ function readDestructure(
   // `readAssignment`.
   const names = node.id.type === "Identifier" ? [] : bindingNames(node.id);
   for (const name of names) elsewhere.add(name);
+  // `const { users } = deps.nextly`: namespaces of a `nextly` passed in.
+  if (passedNextly(unwrapped(node.init), bound)) {
+    for (const name of names) bound.passed.add(name);
+    return;
+  }
   if (!isNextly(node.init, bound)) return;
   for (const name of names) bound.namespaces.add(name);
 }
@@ -765,6 +803,7 @@ function boundNames(root: SyntaxNode): Bound {
     nextly: new Set(["nextly"]),
     typed: new Set(),
     configured: new Set(),
+    passed: new Set(),
     services: new Map(),
     ambiguous: new Set(),
     unknown: new Map(),
@@ -831,8 +870,8 @@ function importsNextly(node: SyntaxNode): boolean {
 
 /**
  * What `name = value` binds `name` to: an instance of its own, the shared
- * Direct API (from a getter, a `.nextly`, or another name bound to it), or
- * `requireNextly(config)`'s instance.
+ * Direct API (from a getter, a request's `.nextly`, or another name bound to
+ * it), or `requireNextly(config)`'s instance.
  */
 function bindName(
   name: string,
@@ -844,17 +883,14 @@ function bindName(
     constructed.add(name);
     return true;
   }
-  const getter = getterCall(value, bound.getters);
-  if (getter === "configured") {
+  if (getterCall(value, bound.getters) === "configured") {
     bound.configured.add(name);
     return true;
   }
-  const plain = unwrapped(value);
-  const alias =
-    isNode(plain) &&
-    plain.type === "Identifier" &&
-    bound.nextly.has(plain.name as string);
-  if (getter === "shared" || alias || memberName(plain) === "nextly") {
+  // The shared Direct API as `isNextly` reads it: a getter's call, a name
+  // bound to it, or a request's `nextly`. Another object's `nextly` is passed
+  // in (`passedNextly`).
+  if (isNextly(value, bound)) {
     bound.nextly.add(name);
     return true;
   }
@@ -1389,8 +1425,15 @@ function handleListing(
         "it is made on `requireNextly(config)`'s instance, whose default is set where it was first built: if it must skip the rules, add `overrideAccess: true`",
     };
   }
-  // `deps.nextly.find(…)`: a `nextly` held on something other than a request.
-  if (handles.some(handle => memberName(unwrapped(handle)) === "nextly")) {
+  // `deps.nextly.find(…)`: a `nextly` held on something other than a
+  // request, written inline or held under a name (`const api = deps.nextly`).
+  if (
+    handles.some(
+      handle =>
+        memberName(unwrapped(handle)) === "nextly" ||
+        passedNextly(unwrapped(handle), bound)
+    )
+  ) {
     return {
       kind: "list",
       reason:
