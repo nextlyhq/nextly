@@ -5,13 +5,16 @@
  * agent can parse it whole. Everything the run prints on its way (progress, the logger's lines,
  * `console.log`, notices) is sent to standard error while it runs, and a program it starts is
  * handed standard error for its output too (`childStdio`). A run that throws still ends with one
- * document, not ok, with the error in the CLI's error shape. As text, the command renders its own
+ * document, not ok, with the error in the CLI's error shape. So does a run that ends the process
+ * before its document (an interrupt ends with 130 through `process.exit`): its exit code goes in
+ * the document, written as the process ends. As text, the command renders its own
  * outcome and standard output is left alone.
  *
  * @module cli/render/run-rendered
  * @experimental
  */
 import type { StdioOptions } from "node:child_process";
+import { writeSync } from "node:fs";
 
 import type { OperationDefinition } from "../../operations/definition";
 
@@ -85,6 +88,36 @@ function writeToStandardOutput(line: string): Promise<void> {
   });
 }
 
+/** The exit status of a run interrupted by Ctrl+C (128 + SIGINT), as a shell reports it. */
+const INTERRUPTED = 130;
+
+/**
+ * `work`, with the document still written when the process ends before `work` does. Ctrl+C where
+ * nothing else listens for it ends the run with 130 through `process.exit`, as the CLI's own
+ * interrupt handling does, rather than killing the process with no word; where something does
+ * listen (a held schema lock, which lets go and then ends the run), the ending is left to it. The
+ * process's end writes `documentAt(code)` at once, since an exit gives a stream no later turn.
+ */
+async function withDocumentOnEarlyExit<T>(
+  documentAt: (code: number) => string,
+  work: () => Promise<T>
+): Promise<T> {
+  const onExit = (code: number): void => {
+    writeSync(1, documentAt(code));
+  };
+  const onInterrupt = (): void => {
+    if (process.listenerCount("SIGINT") === 1) process.exit(INTERRUPTED);
+  };
+  process.once("exit", onExit);
+  process.on("SIGINT", onInterrupt);
+  try {
+    return await work();
+  } finally {
+    process.off("exit", onExit);
+    process.off("SIGINT", onInterrupt);
+  }
+}
+
 /**
  * Runs `run` and lays out its outcome in `mode`, answering the exit code for the caller to end
  * with. Under `--json` it writes the one document; as text it hands the outcome to `renderText`,
@@ -105,8 +138,16 @@ export async function runRendered<Result>(args: {
     args.renderText(outcome);
     return outcome.exitCode;
   }
-  const outcome = await withStandardOutputOnStandardError(() =>
-    outcomeOf(() => args.run(io))
+  const documentAt = (exitCode: number): string =>
+    `${JSON.stringify(
+      documentOf({
+        operation: args.operation,
+        command: args.command,
+        outcome: { exitCode, result: null },
+      })
+    )}\n`;
+  const outcome = await withDocumentOnEarlyExit(documentAt, () =>
+    withStandardOutputOnStandardError(() => outcomeOf(() => args.run(io)))
   );
   const document = documentOf({
     operation: args.operation,

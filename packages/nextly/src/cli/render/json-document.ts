@@ -11,8 +11,14 @@
  * @module cli/render/json-document
  * @experimental
  */
-import type { OperationDefinition } from "../../operations/definition";
+import type {
+  Door,
+  OperationDefinition,
+  RiskLevel,
+} from "../../operations/definition";
 import { getCoreVersion } from "../../plugins/core-version";
+import type { DatabasePlace } from "../../shared/lib/database-place";
+import { databaseText, type DatabaseTarget } from "../database-target";
 import { toCliError } from "../errors/from-thrown";
 import { cliErrorDocsUrl } from "../errors/registry";
 
@@ -24,6 +30,77 @@ export interface DocumentProblem {
   cause: string | null;
   next: string | null;
   docs: string | null;
+}
+
+/**
+ * Where a run happened: the door it came through, then the database it used, as the run's target
+ * line names it (never a user name, a password or a query parameter) and whether that database is
+ * on this machine, or the saved site it reached and that site's role.
+ */
+export interface DocumentTarget {
+  door: Door;
+  /** The database as the target line names it: `<target> · <dialect>`. */
+  database?: string;
+  place?: DatabasePlace;
+  site?: { name: string; role: string };
+}
+
+/** Who a run acted as: the person, and the agent acting for them where one did. */
+export interface DocumentActor {
+  person: string | null;
+  agent?: string;
+}
+
+/**
+ * The document's `target` for a run through `door` on `database` (the run's own, from
+ * `runDatabaseTarget`): the database in the words its line prints, never a credential, and whether
+ * it is on this machine. A run with no database named, or none known, gives the door alone.
+ */
+export function documentTargetOf(
+  door: Door,
+  database: Readonly<DatabaseTarget> | undefined
+): DocumentTarget {
+  if (database === undefined || database.kind === "none") return { door };
+  return { door, database: databaseText(database), place: database.place };
+}
+
+/** A run's plan, for a dry run or a plan refused because its target changed. */
+export interface DocumentPlan {
+  id: string;
+  /** A digest of the target the plan was made against, re-read before it runs. */
+  fingerprint: string;
+  level: RiskLevel;
+  /** What it would do, one line each. */
+  steps: readonly string[];
+}
+
+/** Where an approval request stands, as the approval page shows it. */
+export type ApprovalState =
+  | "waiting"
+  | "approved"
+  | "refused"
+  | "withdrawn"
+  | "expired"
+  | "out of date"
+  | "ran"
+  | "failed";
+
+/** A run waiting for a person's approval (exit 5): the request and where to give it. */
+export interface DocumentApproval {
+  id: string;
+  /** The approval page for this request. */
+  link: string;
+  /** When the request ends unanswered, as an ISO 8601 time. */
+  expiresAt: string;
+  state: ApprovalState;
+}
+
+/** A long operation's background run. */
+export interface DocumentJob {
+  id: string;
+  state: "running" | "done" | "failed";
+  /** How far along it is, from 0 to 1, where the run can tell. */
+  progress: number | null;
 }
 
 /** A list's page, as the JSON document's `page` carries it: for lists only, null otherwise. */
@@ -47,11 +124,11 @@ export interface RunOutcome<Result> {
   result: Result | null;
   errors?: readonly unknown[];
   warnings?: readonly unknown[];
-  target?: unknown;
-  actor?: unknown;
-  plan?: unknown;
-  approval?: unknown;
-  job?: unknown;
+  target?: DocumentTarget;
+  actor?: DocumentActor;
+  plan?: DocumentPlan;
+  approval?: DocumentApproval;
+  job?: DocumentJob;
   page?: ListPage;
 }
 
@@ -67,12 +144,12 @@ export interface JsonDocument<Result> {
   ok: boolean;
   /** The process's own exit code. */
   exitCode: number;
-  target: unknown;
-  actor: unknown;
+  target: DocumentTarget | null;
+  actor: DocumentActor | null;
   result: Result | null;
-  plan: unknown;
-  approval: unknown;
-  job: unknown;
+  plan: DocumentPlan | null;
+  approval: DocumentApproval | null;
+  job: DocumentJob | null;
   page: ListPage | null;
   errors: DocumentProblem[];
   warnings: DocumentProblem[];

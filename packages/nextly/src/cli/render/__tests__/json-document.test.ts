@@ -9,11 +9,13 @@ import { NextlyError } from "../../../errors/nextly-error";
 import { readOperation } from "../../../operations/__tests__/fixtures";
 import { getCoreVersion } from "../../../plugins/core-version";
 import { CliError } from "../../errors/cli-error";
+import { databaseTarget } from "../../database-target";
 import { cliErrorDocsUrl } from "../../errors/registry";
 import {
   documentOf,
   documentProblemOf,
   documentSchemaOf,
+  documentTargetOf,
 } from "../json-document";
 
 const LIST = readOperation();
@@ -122,28 +124,98 @@ describe("documentOf", () => {
   });
 
   it("carries what the run reports of its target, actor, plan, approval, job and page", () => {
+    const reported = {
+      target: {
+        door: "local",
+        database: "./data/nextly.db · SQLite",
+        place: "local",
+      },
+      actor: { person: "A person", agent: "claude" },
+      plan: {
+        id: "plan-1",
+        fingerprint: "fp-1",
+        level: "change",
+        steps: ["Publish post 128"],
+      },
+      job: { id: "job-1", state: "running", progress: 0.5 },
+      page: { total: 2, limit: 20, next: null, truncated: false },
+    } as const;
     const document = documentOf({
       operation: LIST,
       command: COMMAND,
-      outcome: {
-        exitCode: 5,
-        result: null,
-        target: { door: "local", database: "sqlite ./data/nextly.db" },
-        actor: { person: "A person" },
-        plan: { id: "plan-1" },
-        approval: { id: "ap-1", state: "waiting" },
-        job: { id: "job-1", state: "running" },
-        page: { total: 2, limit: 20, next: null, truncated: false },
-      },
+      outcome: { exitCode: 0, result: null, ...reported },
     });
 
-    expect(document).toMatchObject({
-      target: { door: "local", database: "sqlite ./data/nextly.db" },
-      actor: { person: "A person" },
-      plan: { id: "plan-1" },
-      approval: { id: "ap-1", state: "waiting" },
-      job: { id: "job-1", state: "running" },
-      page: { total: 2, limit: 20, next: null, truncated: false },
+    expect(document).toMatchObject(reported);
+  });
+
+  it("waiting for a person's approval: exit 5, not ok, with the request's ID, link, expiry and state", () => {
+    const approval = {
+      id: "ap-1",
+      link: "https://shop.example/admin/approvals/ap-1",
+      expiresAt: "2026-12-04T09:00:00.000Z",
+      state: "waiting",
+    } as const;
+    const document = documentOf({
+      operation: LIST,
+      command: COMMAND,
+      outcome: { exitCode: 5, result: null, approval },
     });
+
+    expect(document.ok).toBe(false);
+    expect(document.exitCode).toBe(5);
+    expect(document.approval).toEqual(approval);
+    expect(document.errors).toEqual([]);
+  });
+});
+
+describe("documentTargetOf", () => {
+  it("names a server database by host, port and name, never its user, password or parameters", () => {
+    const target = documentTargetOf(
+      "local",
+      databaseTarget({
+        url: "postgres://shop_user:s3cret-pass@db.internal:5432/shop?sslmode=require",
+        folder: "/srv/app",
+      })
+    );
+    const written = JSON.stringify(
+      documentOf({
+        operation: LIST,
+        command: COMMAND,
+        outcome: { exitCode: 0, result: null, target },
+      })
+    );
+
+    expect(target).toEqual({
+      door: "local",
+      database: "db.internal:5432/shop · PostgreSQL",
+      place: "live",
+    });
+    for (const secret of ["s3cret-pass", "shop_user", "sslmode"]) {
+      expect(written).not.toContain(secret);
+    }
+  });
+
+  it("names a SQLite file by its path, on this machine", () => {
+    expect(
+      documentTargetOf(
+        "local",
+        databaseTarget({ url: "file:./data/nextly.db", folder: "/srv/app" })
+      )
+    ).toEqual({
+      door: "local",
+      database: "/srv/app/data/nextly.db · SQLite",
+      place: "local",
+    });
+  });
+
+  it("gives the door alone where no database is named or known", () => {
+    expect(documentTargetOf("site", undefined)).toEqual({ door: "site" });
+    expect(
+      documentTargetOf(
+        "local",
+        databaseTarget({ url: undefined, folder: "/srv/app" })
+      )
+    ).toEqual({ door: "local" });
   });
 });
