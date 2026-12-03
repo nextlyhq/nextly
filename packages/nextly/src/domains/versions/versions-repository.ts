@@ -329,6 +329,23 @@ export interface InsertVersionInput {
   createdBy?: string | null;
 }
 
+/**
+ * One durable version of a restored entry's history, every value as it was
+ * recorded where it came from; see `VersionsRepository.insertRestoredVersion`.
+ */
+export interface RestoredVersionInput {
+  ref: VersionRef;
+  versionNo: number;
+  status: RecordedVersionStatus;
+  snapshot: unknown;
+  label: string | null;
+  locale: string | null;
+  sourceVersionNo: number | null;
+  createdBy: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
 /** A full version row (camelCase, as the adapter returns it). */
 export interface VersionRow {
   id: string;
@@ -537,6 +554,42 @@ export class VersionsRepository {
       // returning). This skips RETURNING on the transaction path and the
       // select-back reread on MySQL, so a large snapshot is never transferred
       // or re-read on a capture.
+      { returning: [] }
+    );
+  }
+
+  /**
+   * Store one version of a restored entry's history as it was recorded where
+   * it came from: its number, status, language, author and dates are given,
+   * not decided here.
+   *
+   * Only the restore write calls it. Every other version is numbered and
+   * dated as it is captured ({@link insertVersion}). Nothing is pruned: the
+   * history is put back whole, as the source kept it, and the next capture
+   * prunes as it always does. What parts a version changed is not carried,
+   * so it is stored as unknown, as on a version recorded before that existed.
+   */
+  async insertRestoredVersion(input: RestoredVersionInput): Promise<void> {
+    await this.db.insert(
+      TABLE,
+      {
+        id: crypto.randomUUID(),
+        scopeKind: input.ref.scopeKind,
+        scopeSlug: input.ref.scopeSlug,
+        entryId: input.ref.entryId,
+        versionNo: input.versionNo,
+        status: input.status,
+        isAutosave: false,
+        snapshot: this.serializeSnapshot(input.snapshot),
+        label: input.label,
+        locale: input.locale,
+        sourceVersionNo: input.sourceVersionNo,
+        fieldSources: null,
+        ...storedParts(null),
+        createdBy: input.createdBy,
+        createdAt: input.createdAt,
+        updatedAt: input.updatedAt,
+      },
       { returning: [] }
     );
   }
