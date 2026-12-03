@@ -45,8 +45,9 @@
  *
  * ## When it is checked
  *
- * At boot and on each queued send (with the late-email warning), after each
- * queued email's attempt, and on every jobs run ({@link createEmailSendingCheckJob}).
+ * At boot (with the check of the providers this install cannot run), after
+ * each queued email's attempt, its first one included, and on every jobs run
+ * ({@link createEmailSendingCheckJob}).
  * Needs attention reads the same rule (`email-sending-attention`).
  *
  * @module domains/email/email-not-sending
@@ -227,92 +228,127 @@ export async function readEmailSending(
   const newestSent = instant(sent?.at);
 
   // An attempt that failed leaves its failure on the row: retrying (waiting
-  // with a failure) or failed for good. Its row was last written by that
-  // attempt. Only a failure of the provider counts; the newest are read and
-  // judged here, as the stored failure is JSON no dialect filters alike.
-  const failures = await db
-    .select({ at: queue.updatedAt, failure: queue.failure })
+  // with a failure) or failed for good. Only a failure of the provider
+  // counts, judged here on the newest rows, as the stored failure is JSON no
+  // dialect filters alike.
+  const failureRows = await db
+    .select({
+      state: queue.state,
+      failure: queue.failure,
+      jobId: queue.jobId,
+      updatedAt: queue.updatedAt,
+      settledAt: queue.settledAt,
+    })
     .from(queue)
     .where(
       and(isNotNull(queue.failure), inArray(queue.state, ["waiting", "failed"]))
     )
     .orderBy(desc(queue.updatedAt))
     .limit(FAILURES_JUDGED);
-  const newestFailure = instant(
-    failures.find(row => failureIsTheProviders(row.failure))?.at
+  const attempted = await jobsAttempted(
+    deps.adapter,
+    failureRows.flatMap(row =>
+      row.state === "waiting" && typeof row.jobId === "string"
+        ? [row.jobId]
+        : []
+    )
   );
+  // When each provider failure was the attempt's. A failed email settled at
+  // its last attempt. A waiting one was last written by its attempt, unless a
+  // person retried it since: Retry keeps the last failure and moves the email
+  // to a new job, so its failure counts again only once that job has tried.
+  const failedAt = failureRows.flatMap(row => {
+    if (!failureIsTheProviders(row.failure)) return [];
+    const at =
+      row.state === "failed"
+        ? instant(row.settledAt)
+        : typeof row.jobId === "string" && attempted.has(row.jobId)
+          ? instant(row.updatedAt)
+          : null;
+    return at === null ? [] : [at];
+  });
+  const after = newestSent ?? Number.NEGATIVE_INFINITY;
+  const failedSince = failedAt.filter(at => at > after);
+  const keepsFailing = failedSince.length > 0;
 
   // Settled after the newest email that reached someone (every one, while
   // none ever did).
   const sinceNewestSent = (state: SQL | undefined) =>
     newestSent === null ? state : and(state, gt(queue.settledAt, newestSent));
+  const loggedOnly = and(sentState, eq(queue.providerType, LOG_PROVIDER_TYPE));
+
+  // In production, the first email sent only to the log since then, asked
+  // directly so no number of other unsent emails hides it.
+  const [firstLogged] = logReachesNobody
+    ? await db
+        .select({ at: queue.settledAt })
+        .from(queue)
+        .where(sinceNewestSent(loggedOnly))
+        .orderBy(asc(queue.settledAt))
+        .limit(1)
+    : [];
+  const loggedAt = instant(firstLogged?.at);
+
+  // A late email's job exists only while it waits: the queue's own rule.
+  const stuck = (await lateQueuedEmails(deps.adapter, now)) > 0;
+
   // Not sent since the outage began: still to go, failed, or, in production,
-  // written to the log, after the newest email that was sent.
+  // written to the log, after the newest email that was sent. Counted to one
+  // past the cap.
   const unsentRows = await db
-    .select({
-      state: queue.state,
-      failure: queue.failure,
-      createdAt: queue.createdAt,
-      updatedAt: queue.updatedAt,
-      settledAt: queue.settledAt,
-    })
+    .select({ state: queue.state })
     .from(queue)
     .where(
       or(
         inArray(queue.state, ["waiting", "sending"]),
         sinceNewestSent(eq(queue.state, "failed")),
-        ...(logReachesNobody
-          ? [
-              sinceNewestSent(
-                and(sentState, eq(queue.providerType, LOG_PROVIDER_TYPE))
-              ),
-            ]
-          : [])
+        ...(logReachesNobody ? [sinceNewestSent(loggedOnly)] : [])
       )
     )
     .orderBy(asc(queue.createdAt))
     .limit(UNSENT_EMAILS_COUNTED + 1);
   const unsent = unsentRows.length;
-  const pending = unsentRows.filter(
-    row => row.state === "waiting" || row.state === "sending"
-  );
-  // Sent through the log, in production: no provider is delivering.
-  const logged = unsentRows.some(row => row.state === "sent");
-
-  const keepsFailing =
-    newestFailure !== null &&
-    (newestSent === null || newestFailure > newestSent);
-  // Asked only while something waits: with nothing to send, a stopped trigger
-  // is holding no email back.
-  const stuck =
-    pending.length > 0 && (await lateQueuedEmails(deps.adapter, now)) > 0;
 
   // An outage is about emails: with none unsent there is nothing to report.
-  const notSending = unsent > 0 && (keepsFailing || stuck || logged);
+  const notSending = unsent > 0 && (keepsFailing || stuck || loggedAt !== null);
   if (!notSending) return { notSending, unsent, startedAt: null };
 
   // Dated from what went wrong after the newest email that reached someone,
   // never from an older email still retrying, so an outage after a fixed one
-  // is a new one.
-  const after = newestSent ?? Number.NEGATIVE_INFINITY;
-  const wentWrong = unsentRows.flatMap(row => {
-    const at =
-      row.state === "sent"
-        ? instant(row.settledAt)
-        : row.failure === null ||
-            row.failure === undefined ||
-            !failureIsTheProviders(row.failure)
-          ? null
-          : row.state === "failed"
-            ? instant(row.settledAt)
-            : instant(row.updatedAt);
-    return at !== null && at > after ? [at] : [];
-  });
-  const startedAt =
-    wentWrong.length > 0
-      ? Math.min(...wentWrong)
-      : (instant(pending[0]?.createdAt) ?? now.getTime());
+  // is a new one; for emails that are only stuck, the oldest waiting one.
+  const wentWrong = [...failedSince, ...(loggedAt === null ? [] : [loggedAt])];
+  if (wentWrong.length > 0) {
+    return { notSending, unsent, startedAt: Math.min(...wentWrong) };
+  }
+  const [oldestWaiting] = await db
+    .select({ at: queue.createdAt })
+    .from(queue)
+    .where(inArray(queue.state, ["waiting", "sending"]))
+    .orderBy(asc(queue.createdAt))
+    .limit(1);
+  const startedAt = instant(oldestWaiting?.at) ?? now.getTime();
   return { notSending, unsent, startedAt };
+}
+
+/** The jobs table, as the job queue names it (`JobsRepository`). */
+const JOBS_TABLE = "nextly_jobs";
+
+/** Of these jobs, the ones that have made at least one attempt. */
+async function jobsAttempted(
+  adapter: DrizzleAdapter,
+  jobIds: readonly string[]
+): Promise<ReadonlySet<string>> {
+  if (jobIds.length === 0) return new Set();
+  const rows = await adapter.select<{ id: string; attemptCount: unknown }>(
+    JOBS_TABLE,
+    {
+      columns: ["id", "attemptCount"],
+      where: { and: [{ column: "id", op: "IN", value: [...jobIds] }] },
+    }
+  );
+  return new Set(
+    rows.filter(row => Number(row.attemptCount) > 0).map(row => row.id)
+  );
 }
 
 /** How many emails the alert says, as it says it: a band, not a count. */
@@ -418,8 +454,15 @@ async function openAlert(
   );
   if (row === undefined) return undefined;
   // A JSON column comes back parsed on some dialects and as text on others.
-  const data: unknown =
-    typeof row.data === "string" ? JSON.parse(row.data) : row.data;
+  // A row that cannot be read keeps its start and shows no band to keep.
+  let data: unknown = row.data;
+  if (typeof row.data === "string") {
+    try {
+      data = JSON.parse(row.data);
+    } catch {
+      data = undefined;
+    }
+  }
   const parsed = notSendingData.safeParse(data);
   return {
     occurrence: row.occurrence,
@@ -468,7 +511,7 @@ export async function checkEmailSending(
 
 /**
  * {@link checkEmailSending} on the running install, for the paths that report
- * as a side effect (boot, a queued send, an attempt). Never throws: a check
+ * as a side effect (boot, and each queued email's attempt). Never throws: a check
  * that cannot run must not fail what it rides on.
  */
 export async function checkEmailSendingQuietly(now?: Date): Promise<void> {

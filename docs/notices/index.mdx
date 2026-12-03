@@ -74,8 +74,8 @@ alert doesn't reopen. A release that misses any other time gets a new alert as u
 ### Email isn't sending
 
 While the site's email isn't going out, every super admin and every person who may change the email
-settings has one open alert, "Email isn't sending", linked to the email settings and showing when it
-started. Email isn't going out when:
+settings has one open alert, "Email isn't sending", linked to the email settings; the Inbox shows when
+it was raised. Email isn't going out when:
 
 - the newest attempt the provider failed came after the newest email that was sent: the provider
   can't be reached, or refuses the site's key or login. One address the provider refuses, or a
@@ -90,7 +90,7 @@ more" and "100 or more". It is shown again, unread, only when the number passes 
 every email. The dashboard's Needs attention lists the same problem, by the same rule, with the
 exact number.
 
-The site checks at start-up, whenever an email is queued or attempted, and on every run of its jobs.
+The site checks at start-up, after every attempt to send an email, and on every run of its jobs.
 A person given the permission while email is still not going out gets the alert at the next check.
 Once email is going out again (an email was sent to someone after the provider's last failure, and
 no email is left waiting past its time), the alert is fixed for everyone.

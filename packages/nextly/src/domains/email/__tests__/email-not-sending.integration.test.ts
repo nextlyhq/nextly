@@ -469,6 +469,41 @@ describe.each(getConfiguredTestDialects())(
       expect(second.id).not.toBe(first.id);
     });
 
+    it("does not alert when a person retries an email that failed in a fixed outage", async () => {
+      const t = await boot(dialect);
+      const { admin } = await people(t);
+
+      behaviour.failures = [httpFailure(401)];
+      const refused = await queueOne(t);
+      expect(await openAlertOf(t, admin)).toBeDefined();
+      await queueOne(t);
+      expect(await allFixed(t, admin)).toBe(true);
+
+      // Retry keeps its last failure until the new attempt: that failure is
+      // the fixed outage's, not news.
+      await t.nextly.email.retryQueued({ id: refused });
+      await checkAt(new Date());
+      expect((await alertsOf(t, admin)).every(r => r.resolvedAt !== null)).toBe(
+        true
+      );
+
+      await trigger(t);
+      expect((await alertsOf(t, admin)).every(r => r.resolvedAt !== null)).toBe(
+        true
+      );
+    });
+
+    it("finds an email sent only to the log in production behind more than 100 older waiting ones", async () => {
+      const t = await boot(dialect, false);
+      const { admin } = await people(t);
+
+      for (let i = 0; i < 101; i++) await storeOne(t);
+      await inProduction(async () => {
+        await queueOne(t);
+        expect(await openAlertOf(t, admin)).toBeDefined();
+      });
+    });
+
     it("keeps the band it showed when fewer emails are waiting, left read", async () => {
       const t = await boot(dialect);
       const { admin } = await people(t);
