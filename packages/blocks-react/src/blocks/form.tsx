@@ -38,11 +38,13 @@ import type {
 
 import { INTERACTIVE } from "./categories";
 import {
-  drawField,
+  drawFieldRows,
   drawResults,
   FORM_REFUSALS,
   FORM_RESULT_CSS,
   FORM_RESULT_STYLE_KEY,
+  FORM_ROW_CSS,
+  FORM_ROW_STYLE_KEY,
   FORM_SENT_MESSAGE,
 } from "./form-draw";
 import {
@@ -274,12 +276,24 @@ function drawForm(
   // each copy's ids its own, and is the fragment a send comes back to.
   const stem =
     ctx.itemPosition === undefined ? node.id : `${node.id}-${ctx.itemPosition}`;
+  const fields = drawFieldRows(spec.fields, { stem, partClass });
   return (
-    <form className={className} {...attributes}>
+    <form
+      className={className}
+      {...attributes}
+      // The form is the width its rows read (`FORM_ROW_CSS`), only where it
+      // has a row of fields side by side.
+      {...(fields.rows ? { "data-nx-form-widths": "" } : {})}
+    >
       {/* Hoisted and deduped by React: one copy per page. */}
       <style href={FORM_RESULT_STYLE_KEY} precedence="default">
         {FORM_RESULT_CSS}
       </style>
+      {fields.rows ? (
+        <style href={FORM_ROW_STYLE_KEY} precedence="default">
+          {FORM_ROW_CSS}
+        </style>
+      ) : null}
       {drawResults({
         anchor: stem,
         sentMessage: spec.sentMessage,
@@ -292,9 +306,7 @@ function drawForm(
           * Required
         </p>
       ) : null}
-      {spec.fields.map((field, index) =>
-        drawField(field, { id: `${stem}-field-${index}`, partClass })
-      )}
+      {fields.drawn}
       {honeypot(stem, partClass("trap"))}
       {hidden}
       <button className={partClass("submit")} type="submit">

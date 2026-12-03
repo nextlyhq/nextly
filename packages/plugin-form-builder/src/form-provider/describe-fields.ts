@@ -236,7 +236,36 @@ export function describeField(
     ...limitsOf(field, raw),
     ...fileLimitsOf(field, raw, uploads),
     ...providerData(raw),
+    ...widthOf(field),
   };
+}
+
+/** A share of a row a field may take, as the description names it. */
+type Width = NonNullable<FormFieldDescription["width"]>;
+
+/** Every share of a row a field may take. */
+const WIDTHS: ReadonlySet<string> = new Set<Width>([
+  "25%",
+  "33%",
+  "50%",
+  "66%",
+  "75%",
+  "100%",
+]);
+
+/** Whether `value` is one of the six shares a description can carry. */
+function isWidth(value: unknown): value is Width {
+  return typeof value === "string" && WIDTHS.has(value);
+}
+
+/**
+ * A field's stored width (`admin.width`), so the page draws it at its share
+ * of a row as the preview does. Nothing where none is stored, or where what
+ * is stored is not one of the six, so the field is drawn full width.
+ */
+function widthOf(field: AnyFormField): Pick<FormFieldDescription, "width"> {
+  const width: unknown = field.admin?.width;
+  return isWidth(width) ? { width } : {};
 }
 
 /** Whether a field's showing depends on a condition. */
