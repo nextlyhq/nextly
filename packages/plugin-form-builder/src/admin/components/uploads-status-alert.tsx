@@ -11,6 +11,7 @@
  */
 
 import { Alert, AlertDescription, AlertTitle } from "@nextlyhq/ui";
+import { TriangleAlert } from "lucide-react";
 import { type JSX, useEffect, useState } from "react";
 
 /** Whether visitors' files can be kept, as the route answers it. */
@@ -61,27 +62,41 @@ function whatIsWrong(status: UploadsStatus): string {
   }
 }
 
+/**
+ * The private storage that fits where the site runs: on Vercel, whose Blob
+ * stores can be private, a private Blob store; elsewhere a bucket.
+ */
+function storageExample(status: UploadsStatus): string {
+  return status.host === "Vercel"
+    ? "a private Vercel Blob store"
+    : "an S3 or R2 bucket with no public address";
+}
+
 /** The alert, or nothing while visitors' files can be kept. */
 export function UploadsStatusAlert(): JSX.Element | null {
   const status = useUploadsStatus();
   if (!status || status.ok) return null;
   return (
     <Alert variant="destructive">
-      <AlertTitle>File uploads are turned off on your forms</AlertTitle>
-      <AlertDescription>
-        {whatIsWrong(status)} Until a private storage, such as an S3 or R2
-        bucket with no public address, takes the form-files collection, visitors
-        cannot send files, and a form with a file field cannot be submitted with
-        one. Your site&apos;s developer can set this up in a few lines.{" "}
-        <a
-          href={status.docs}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="underline underline-offset-4"
-        >
-          How to set it up
-        </a>
-      </AlertDescription>
+      <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+      {/* Title over text, beside the icon, as the alert lays them out. */}
+      <div>
+        <AlertTitle>File uploads are turned off on your forms</AlertTitle>
+        <AlertDescription>
+          {whatIsWrong(status)} Until a private storage, such as{" "}
+          {storageExample(status)}, takes the form-files collection, visitors
+          cannot send files, and a form with a file field cannot be submitted
+          with one. Your site&apos;s developer can set this up in a few lines.{" "}
+          <a
+            href={status.docs}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="underline underline-offset-4"
+          >
+            How to set it up
+          </a>
+        </AlertDescription>
+      </div>
     </Alert>
   );
 }
