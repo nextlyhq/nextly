@@ -267,17 +267,23 @@ const placed = await forms.placementsOf("acme", formId, {
   access: { as: "user", user: ctx.user },
 });
 // placed.pages: [{ collection, id, title, published }], read as that user, drafts too
-// placed.hidden: how many more place it that they may not open, never named
+// placed.layouts: header & footer sets placing it, with siteDefault and editHref
+// placed.hidden, placed.hiddenLayouts: how many more they may not open, never named
 // placed.complete: false while the page builder is still recording older pages
 
 const counts = await forms.countPlacements("acme", formIds);
-// counts.get(formId): { count, complete }, for a list of forms in one read
+// counts.get(formId): { count, layouts, complete }, for a list of forms in one read
 ```
 
 A page places a form when its published version or its working draft has a Form block
 picking it, directly or inside a component the page places. The page builder records this
 when a page is saved, and for the pages a site had before, in the background; until that is
 done each answer has `complete: false`, and the numbers are a floor ("at least").
+
+A header & footer set names its components in a relationship rather than in blocks, so the
+sets are read as they are asked about. A set whose header or footer places the form, through
+a component, is in `layouts`, apart from `pages`: it shows the form on every page it wraps.
+`published` is false where only a draft of the set, or an unpublished edit, places it.
 
 ### When a provider's form changes
 
