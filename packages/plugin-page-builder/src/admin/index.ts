@@ -21,7 +21,10 @@
  * @module @nextlyhq/plugin-page-builder/admin
  */
 
-import { registerComponents } from "@nextlyhq/plugin-sdk/admin";
+import {
+  registerComponents,
+  registerFieldTypeCompanion,
+} from "@nextlyhq/plugin-sdk/admin";
 
 import {
   BINDINGS_TO_FIX_CARD_COMPONENT,
@@ -46,6 +49,7 @@ import {
   TEMPLATE_DESIGN_DETAILS_COMPONENT,
   TEMPLATE_OWN_DESIGNS_COMPONENT,
 } from "../builder-view";
+import { BLOCKS_TYPE } from "../fields/blocks-type";
 import { TRANSFER_IMPORT_COMPONENT } from "../transfer/transfer-contract";
 
 import type { BindingsToFixCard as BindingsToFixCardPart } from "./bindings-report/BindingsToFixCard";
@@ -71,6 +75,7 @@ import { lazyPart, preloadPart, withEditorStylesheet } from "./lazy-part";
 import type { LayoutListTools as LayoutListToolsPart } from "./make-default-action";
 import type { NewPageCreateDialog as NewPageCreateDialogPart } from "./new-page/new-page-dialog";
 import type { PageBuilderOverview as PageBuilderOverviewPart } from "./overview/PageBuilderOverview";
+import type { PublishOfferCompanion as PublishOfferCompanionPart } from "./publish-offer-companion";
 import { PUBLISHING_ACTIONS } from "./publishing-actions";
 import type { RemoveLayoutToolbarSlot as RemoveLayoutToolbarSlotPart } from "./RemoveLayoutAction";
 import { registerReuseColumnPlace } from "./reuse-column-place";
@@ -301,6 +306,13 @@ const COMPONENTS = {
 
 // Eager registration on module load.
 registerComponents(COMPONENTS);
+
+// The publish question in "Choose what to publish…", asked once for each
+// document with a blocks field, drawn or not; fetched with the editor.
+const PublishOfferCompanion: typeof PublishOfferCompanionPart = lazyPart(() =>
+  import("./publish-offer-companion").then(m => m.PublishOfferCompanion)
+);
+registerFieldTypeCompanion(BLOCKS_TYPE, PublishOfferCompanion);
 // "Export" on the Components, Patterns and Layouts lists.
 registerExportActions();
 // "Delete component…" on the component store's list is registered by the

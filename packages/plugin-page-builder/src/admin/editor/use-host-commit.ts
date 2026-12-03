@@ -45,7 +45,6 @@ import {
 
 import { usePageLayoutAsk } from "../page-layout";
 import { useBlocksDocuments, usePublishOffer } from "../publish-offer";
-import { usePublishOfferSection } from "../publish-offer-section";
 import { useRemovalHold } from "../removal-hold-client";
 import { withValueAtPath } from "../snapshot-merge";
 
@@ -388,11 +387,9 @@ function useUnsavedWorkReport(
 }
 
 /**
- * The publish question the full-screen editor asks, before its own Publish
- * and in "Choose what to publish…", about every blocks field the form
- * stores: the form's other blocks fields are stored with this one, drawn or
- * not, and the editor draws only this one. The form's fields are not drawn
- * beside it, so the editor is the one that asks in the dialog too.
+ * The publish question the full-screen editor asks before its own Publish,
+ * about every blocks field the form stores: the form's other blocks fields
+ * are stored with this one, drawn or not, and the editor draws only this one.
  */
 function useHostPublishQuestions<TFieldValues extends FieldValues>(input: {
   control: Control<TFieldValues>;
@@ -401,15 +398,9 @@ function useHostPublishQuestions<TFieldValues extends FieldValues>(input: {
   subject: "component" | "page";
 }): JSX.Element {
   const others = useBlocksDocuments();
-  const layoutAsk = usePageLayoutAsk(input.control);
-  usePublishOfferSection({
-    enabled: true,
-    ...layoutAsk,
-    subject: input.subject,
-  });
   return usePublishOffer({
     documents: () => [input.storing(), ...(others?.(input.name) ?? [])],
-    ...layoutAsk,
+    ...usePageLayoutAsk(input.control),
     subject: input.subject,
   });
 }

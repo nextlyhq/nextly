@@ -25,6 +25,7 @@ import { COMPONENTS_SLUG } from "../collections/components";
 import { LAYOUTS_SLUG } from "../collections/layouts";
 import { PAGES_SLUG } from "../collections/pages";
 import { PAGE_BUILDER_SETTINGS_SLUG } from "../default-layout/settings-single";
+import { BLOCKS_TYPE } from "../fields/blocks-type";
 import { writeLayoutSettings } from "../default-layout/store";
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 import { pageBuilder } from "../plugin";
@@ -77,6 +78,9 @@ interface ApiKeys {
 }
 
 const ORIGIN = "http://localhost";
+
+/** A collection holding blocks fields in a repeater's rows. */
+const SECTIONED = "sectioned";
 
 const idOf = (created: { item: { id: string | number } }) =>
   String(created.item.id);
@@ -198,6 +202,22 @@ describe.each(getConfiguredTestDialects())(
       t = await createTestNextly({
         ...(dialect === "sqlite" ? {} : { dialect }),
         plugins: [pageBuilder()],
+        collections: [
+          {
+            // Blocks fields in a repeater's rows, which no field draws until
+            // its row is opened.
+            slug: SECTIONED,
+            status: true,
+            fields: [
+              { name: "title", type: "text" },
+              {
+                name: "sections",
+                type: "repeater",
+                fields: [{ name: "body", type: BLOCKS_TYPE }],
+              },
+            ],
+          } as never,
+        ],
       });
       direct = t.nextly as unknown as Direct;
 
@@ -247,6 +267,8 @@ describe.each(getConfiguredTestDialects())(
       outsider = await keyHolding("outsider", reads);
       siteEditor = await keyHolding("site-editor", [
         ...pageGrants,
+        `read-${SECTIONED}`,
+        `update-${SECTIONED}`,
         ...reads,
         `update-${COMPONENTS_SLUG}`,
         `publish-${COMPONENTS_SLUG}`,
@@ -373,6 +395,57 @@ describe.each(getConfiguredTestDialects())(
       const said = await res.text();
       expect(said).not.toContain(card);
       expect(said).not.toContain(badge);
+    });
+
+    it("answers for the blocks fields in a repeater's rows, each row by its index", async () => {
+      const make = async (collection: string, data: Record<string, unknown>) =>
+        idOf(
+          await direct.create({
+            collection,
+            data: { status: "draft", ...data },
+            overrideAccess: true,
+          })
+        );
+      const banner = await make(COMPONENTS_SLUG, {
+        title: "Row banner",
+        slug: "row-banner",
+        content: componentDocument("banner"),
+      });
+      const live = await make(COMPONENTS_SLUG, {
+        title: "Row quote",
+        slug: "row-quote",
+        content: componentDocument("quote"),
+        status: "published",
+      });
+      // Two rows: the first places a live component, the second one that
+      // isn't published.
+      const sectioned = await make(SECTIONED, {
+        title: "Sectioned",
+        sections: [
+          { body: pageDocument([live]) },
+          { body: pageDocument([banner]) },
+        ],
+      });
+
+      const res = await route(PUBLISH_READINESS_ROUTE_PATH, siteEditor, {
+        stored: { collection: SECTIONED, id: sectioned },
+        fields: [],
+        sharedFields: ["sections.0.body", "sections.1.body"],
+        locales: [],
+        layout: null,
+      });
+      expect(res.status, await res.clone().text()).toBe(200);
+      expect((await res.json()) as PublishReadinessResponse).toEqual({
+        dependencies: [
+          {
+            kind: "component",
+            id: banner,
+            title: "Row banner",
+            mayPublish: true,
+          },
+        ],
+        missing: 0,
+      });
     });
 
     it("refuses a stored request naming no field", async () => {

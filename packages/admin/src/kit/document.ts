@@ -263,6 +263,13 @@ export {
   type PublishPartsSectionProps,
 } from "../components/features/entries/publish-parts/publish-parts-sections";
 
+// What a plugin draws once per document editor for a field type it owns.
+export {
+  registerFieldTypeCompanion,
+  type FieldTypeCompanion,
+  type FieldTypeCompanionProps,
+} from "../lib/plugins/field-type-companions";
+
 // A document's live values, for a plugin's component inside the editor.
 export {
   useDocumentField,

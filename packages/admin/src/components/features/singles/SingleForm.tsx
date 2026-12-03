@@ -181,6 +181,7 @@ import {
 } from "@admin/lib/form/stored-references";
 import type { SidebarSectionProps } from "@admin/lib/plugins/component-registry";
 import type { PanelOrderEntry } from "@admin/lib/plugins/document-surfaces";
+import { FieldTypeCompanions } from "@admin/lib/plugins/field-type-companions";
 import { cn } from "@admin/lib/utils";
 import { singleApi } from "@admin/services/singleApi";
 import type { SingleAdminOptions } from "@admin/types/entities";
@@ -2008,6 +2009,12 @@ export function SingleForm({
                         onCancel={documentView ? undefined : handleCancel}
                         hasUnsavedWork={hasUnsavedWork}
                         isSubmitting={busy}
+                      />
+                      {/* What a plugin does for every field of one of its
+                      types at once, drawn or not: mounted once here. */}
+                      <FieldTypeCompanions
+                        fields={allFields}
+                        control={form.control}
                       />
                       {documentView ? (
                         <DocumentViewBody

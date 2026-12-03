@@ -14,12 +14,14 @@
  * Confirm it asks again, and an answer that changed is put to the author
  * before anything goes live; one that cannot be had publishes as chosen.
  *
- * A stored read names each blocks field at top level or through named groups
- * (`hero.body`), as the server's read does: a field in a repeater's rows is
- * not asked about here, and the server still says afterwards what went live
- * without its parts. A field kept per language is read in each language
- * chosen; one kept once for every language, and the page's Layout, only when
- * the shared fields go live.
+ * A stored read names each blocks field at top level, through named groups
+ * (`hero.body`) or through a repeater's rows by each row's index
+ * (`sections.2.body`), as the form holds them when the question is asked. A
+ * field kept per language is read in each language chosen; one kept once for
+ * every language, and the page's Layout, only when the shared fields go live.
+ * What the read refuses (a field inside a group or repeater kept per language
+ * whole) leaves the section saying it couldn't check, and the server still
+ * says afterwards what went live without its parts.
  *
  * @module admin/publish-offer-section
  */
@@ -81,14 +83,10 @@ export interface OfferSectionSource {
   readonly subject: PublishSubject;
 }
 
-/**
- * The fields a stored read can name: those through no repeater's rows, whose
- * steps are row numbers. Each once.
- */
+/** The fields a stored read names: each once. */
 function storableFields(fields: readonly StorableField[]): StorableField[] {
   const byPath = new Map<string, StorableField>();
   for (const field of fields) {
-    if (field.path.split(".").some(step => /^\d+$/.test(step))) continue;
     if (!byPath.has(field.path)) {
       byPath.set(field.path, {
         path: field.path,

@@ -518,6 +518,18 @@ export function fieldFormPaths<F extends object>(
 }
 
 /**
+ * Whether `fields` declare a field of `fieldType` anywhere the walk above
+ * reaches: at the top level, inside named groups, or in a repeater's rows,
+ * whether any row holds one now or not.
+ */
+export function holdsFieldOfType<F extends object>(
+  fieldType: string,
+  fields: readonly F[] | undefined
+): boolean {
+  return viewableFields(fields).some(entry => ofType(entry, fieldType));
+}
+
+/**
  * A candidate as the field a view edits. Its chooser label stays behind: the
  * view reads the declaration's own.
  */

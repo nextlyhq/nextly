@@ -151,11 +151,12 @@ async function confirm(chosen: Chosen): Promise<void> {
 const BOTH: Chosen = { locales: ["en", "es"], shared: false };
 
 describe("the publish question in the choice of what to publish", () => {
-  it("asks about the stored blocks fields of the chosen languages, leaving out those in rows", async () => {
+  it("asks about the stored blocks fields of the chosen languages, those in a repeater's rows among them", async () => {
     blocksFields = [
       { path: "content", value: {}, perLanguage: true },
       { path: "hero.body", value: {}, perLanguage: true },
       { path: "sections.0.body", value: {}, perLanguage: true },
+      { path: "sections.1.body", value: {}, perLanguage: true },
     ];
     serve(answer([]));
 
@@ -165,7 +166,12 @@ describe("the publish question in the choice of what to publish", () => {
       expect(readinessBodies()).toEqual([
         {
           stored: { collection: "pages", id: "p1" },
-          fields: ["content", "hero.body"],
+          fields: [
+            "content",
+            "hero.body",
+            "sections.0.body",
+            "sections.1.body",
+          ],
           locales: ["en", "es"],
           // The Layout goes live with the shared fields, not chosen here.
           layout: null,
@@ -252,8 +258,8 @@ describe("the publish question in the choice of what to publish", () => {
     expect(routes).not.toHaveBeenCalled();
   });
 
-  it("asks nothing where no blocks field is stored outside rows", () => {
-    blocksFields = [{ path: "sections.0.body", value: {}, perLanguage: true }];
+  it("asks nothing where no blocks field is stored, a repeater with no rows among them", () => {
+    blocksFields = [];
 
     openSection(BOTH);
 

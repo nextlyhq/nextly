@@ -1253,7 +1253,8 @@ screen, again only where its check finds the work changed, and not at all where
 calls the publish off.
 
 That dialog takes sections of its own. A component inside the editor registers
-one with `usePublishPartsSection(section)`; the section is drawn under the parts
+one with `usePublishPartsSection(section)`, usually from a field type's
+companion (below); the section is drawn under the parts
 with `{ document, locales, shared }` as chosen, and the dialog draws none of its
 words. Inside it, `useBeforePublishParts(step)` runs once the person confirms,
 before the parts go live, with the parts as sent: the confirm waits for it, an
@@ -1281,6 +1282,22 @@ export function ReviewLog() {
   usePublishPartsSection(ReviewNote);
   return null;
 }
+```
+
+A field's own component is drawn only while the field is, so a field in a
+collapsed group or a repeater row not yet open has none on screen. For what a
+plugin does for every field of one of its types at once,
+`registerFieldTypeCompanion(fieldType, component)` (`@experimental`) draws
+`component` once in each document editor whose fields include a field of that
+type, at any depth and whether or not it is drawn. It is given the document's
+form (`{ control }`), is drawn in the document's own editor only, never in a
+nested form such as a related entry created in a dialog, and is registered as
+your admin entry loads, as your components are.
+
+```tsx
+import { registerFieldTypeCompanion } from "@nextlyhq/plugin-sdk/admin";
+
+registerFieldTypeCompanion("review-notes", ReviewLog);
 ```
 
 The entry list draws blocks around its own header (`toolbar`) and its list

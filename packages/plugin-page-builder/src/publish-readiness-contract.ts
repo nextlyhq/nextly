@@ -36,10 +36,11 @@ export interface PublishReadinessRequest {
 
 /**
  * How many blocks fields, and how many languages, one stored request may name:
- * more than any form holds, and than any site is translated into, so a
- * request past either is not one an editor makes.
+ * more than any form holds, a field in each row of a long repeater counted
+ * once per row, and than any site is translated into, so a request past
+ * either is not one an editor makes.
  */
-export const MAX_STORED_FIELDS = 32;
+export const MAX_STORED_FIELDS = 500;
 export const MAX_STORED_LOCALES = 64;
 
 /**
@@ -55,8 +56,9 @@ export interface PublishReadinessStoredRequest {
     | { readonly single: string };
   /**
    * Its blocks fields that keep a value per language, each by its name at
-   * top level or its path through named groups (`hero.body`): read in each
-   * language going live.
+   * top level, its path through named groups (`hero.body`), or its path
+   * through a repeater's rows, each row by its index (`sections.2.body`):
+   * read in each language going live.
    */
   readonly fields: readonly string[];
   /**

@@ -66,7 +66,6 @@ import {
   withheldParts,
   type PublishSubject,
 } from "./publish-offer-parts";
-import { usePublishOfferSection } from "./publish-offer-section";
 import { PUBLISHING_ACTIONS } from "./publishing-actions";
 import { useTemplatePublishQuestion } from "./template-publish-question";
 
@@ -387,16 +386,6 @@ export function useFormPublishOffer(input: {
     // elects the first once its effects run.
     () => false
   );
-  // The same question, asked in "Choose what to publish…" for the languages
-  // and shared fields it puts live, by the field that asks here.
-  usePublishOfferSection({
-    enabled: asking,
-    layout: input.layout,
-    ...(input.siteDefault === undefined
-      ? {}
-      : { siteDefault: input.siteDefault }),
-    subject: input.subject,
-  });
   return usePublishOffer({
     // Outside a document editor, which names no fields, the fields drawn.
     documents: () =>

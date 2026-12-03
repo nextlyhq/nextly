@@ -44,6 +44,7 @@ import {
 import { CONTENT_MEASURE_LENGTH } from "@admin/components/layout/content-measure";
 import { useEditorRevealHold } from "@admin/components/shared/loading-frame/delayed-reveal";
 import { toast } from "@admin/components/ui";
+import { FieldTypeCompanions } from "@admin/lib/plugins/field-type-companions";
 import type { DocumentLatest } from "@admin/hooks/queries/useStoredReferences";
 import { useAutosaveRecovery } from "@admin/hooks/useAutosaveRecovery";
 import { useAutoSlug } from "@admin/hooks/useAutoSlug";
@@ -1643,6 +1644,13 @@ export function EntryForm({
                       language being edited and the document's actions as
                       any surface of the editor does. */}
                       {pluginSurfaces.replacement}
+                      {/* What a plugin does for every field of one of its
+                      types at once, drawn or not: mounted once here, in
+                      the document's own editor and never an embedded one. */}
+                      <FieldTypeCompanions
+                        fields={allFields}
+                        control={form.control}
+                      />
                       {documentView ? (
                         <DocumentViewBody
                           view={documentView}

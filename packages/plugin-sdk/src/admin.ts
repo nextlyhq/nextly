@@ -1090,6 +1090,30 @@ export type {
 } from "@nextlyhq/admin/kit/document";
 
 /**
+ * A component drawn once in each document editor whose fields include a field
+ * of a type the plugin owns (@experimental), at any depth and whether that
+ * field is drawn or not: a field in a collapsed group or a repeater row not
+ * shown has no component of its own on screen. For what a plugin does for
+ * every such field at once, such as asking about all of them before a
+ * publish (`usePublishPartsSection` with `useDocumentFieldsOfType`). Drawn in
+ * the document's own editor only, never in a nested form, and given the
+ * document's form (`control`).
+ *
+ * ```tsx
+ * function AskBeforePublish(): null {
+ *   usePublishPartsSection(UsedParts);
+ *   return null;
+ * }
+ * registerFieldTypeCompanion("my-field", AskBeforePublish);
+ * ```
+ */
+export { registerFieldTypeCompanion } from "@nextlyhq/admin/kit/document";
+export type {
+  FieldTypeCompanion,
+  FieldTypeCompanionProps,
+} from "@nextlyhq/admin/kit/document";
+
+/**
  * The live values of the document being edited (@experimental), for any
  * component a plugin draws inside the editor: a block, a side panel section
  * or a tab, on an entry, a new one or a Single. A place's `entry` prop is the
