@@ -296,8 +296,12 @@ export class MediaStorage {
    */
   private privateFilesHome: StoragePlugin | undefined;
 
-  /** Storage adapter per collection */
-  private collectionAdapters: Map<string, IStorageAdapter> = new Map();
+  /**
+   * The plugin that holds each collection: the last one to list it. Its
+   * adapter stores the files and its signers make the links, both read from
+   * this one entry so they cannot point at different storages.
+   */
+  private collectionPlugins: Map<string, StoragePlugin> = new Map();
 
   /** Storage configuration per collection */
   private collectionConfigs: Map<string, CollectionStorageConfig> = new Map();
@@ -392,7 +396,7 @@ export class MediaStorage {
       const collectionConfig: CollectionStorageConfig =
         typeof config === "boolean" ? {} : config;
 
-      this.collectionAdapters.set(collectionSlug, plugin.adapter);
+      this.collectionPlugins.set(collectionSlug, plugin);
       this.collectionConfigs.set(collectionSlug, collectionConfig);
     }
   }
@@ -429,10 +433,10 @@ export class MediaStorage {
         ? privateAdapterView(collection, adapter)
         : null;
     }
-    if (collection && this.collectionAdapters.has(collection)) {
-      return this.collectionAdapters.get(collection)!;
-    }
-    return this.localAdapter;
+    const plugin = collection
+      ? this.collectionPlugins.get(collection)
+      : undefined;
+    return plugin ? plugin.adapter : this.localAdapter;
   }
 
   /**
@@ -452,12 +456,11 @@ export class MediaStorage {
     if (collection && this.isPrivateCollection(collection)) {
       return privateAdapterView(collection, this.privateStorageFor(collection));
     }
-    if (collection && this.collectionAdapters.has(collection)) {
-      return this.collectionAdapters.get(collection)!;
-    }
-
+    const plugin = collection
+      ? this.collectionPlugins.get(collection)
+      : undefined;
     // Fall back to local storage adapter (always available)
-    return this.localAdapter;
+    return plugin ? plugin.adapter : this.localAdapter;
   }
 
   /**
@@ -503,7 +506,7 @@ export class MediaStorage {
    */
   private privateHomeOf(collection: string): IStorageAdapter {
     return (
-      this.collectionAdapters.get(collection) ??
+      this.collectionPlugins.get(collection)?.adapter ??
       this.privateFilesHome?.adapter ??
       this.localPrivate
     );
@@ -768,19 +771,16 @@ export class MediaStorage {
       size: options.size,
     });
 
-    // Find the plugin for this collection
-    for (const plugin of this.plugins.values()) {
-      if (collection in plugin.collections && plugin.getClientUploadUrl) {
-        return plugin.getClientUploadUrl(
-          filename,
-          judged.mimeType,
-          collection,
-          options
-        );
-      }
-    }
-
-    return null;
+    // The plugin that holds the collection signs it, so the upload lands
+    // where the collection's reads and deletes will look for it.
+    const plugin = this.collectionPlugins.get(collection);
+    if (!plugin?.getClientUploadUrl) return null;
+    return plugin.getClientUploadUrl(
+      filename,
+      judged.mimeType,
+      collection,
+      options
+    );
   }
 
   // ============================================================
@@ -835,17 +835,14 @@ export class MediaStorage {
 
     const config = this.getCollectionConfig(collection);
 
-    // Find the plugin for this collection
-    for (const plugin of this.plugins.values()) {
-      if (collection in plugin.collections && plugin.getSignedDownloadUrl) {
-        return plugin.getSignedDownloadUrl(
-          filePath,
-          expiresIn ?? config?.signedUrlExpiresIn ?? 3600
-        );
-      }
-    }
-
-    return null;
+    // The plugin that holds the collection signs the link, so it points at
+    // the storage the file was written to.
+    const plugin = this.collectionPlugins.get(collection);
+    if (!plugin?.getSignedDownloadUrl) return null;
+    return plugin.getSignedDownloadUrl(
+      filePath,
+      expiresIn ?? config?.signedUrlExpiresIn ?? 3600
+    );
   }
 
   // ============================================================
@@ -890,7 +887,7 @@ export class MediaStorage {
    * @returns True if a plugin is configured for this collection
    */
   hasCollectionAdapter(collection: string): boolean {
-    return this.collectionAdapters.has(collection);
+    return this.collectionPlugins.has(collection);
   }
 
   /**
@@ -899,7 +896,7 @@ export class MediaStorage {
    * @returns Array of collection slugs that have plugin storage
    */
   getConfiguredCollections(): string[] {
-    return Array.from(this.collectionAdapters.keys());
+    return Array.from(this.collectionPlugins.keys());
   }
 
   /**
