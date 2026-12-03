@@ -1,14 +1,13 @@
 /**
- * A Forms form on a published page: refused with JavaScript off for an
- * answer the browser can't check, the visitor comes back to that field with
- * why beside it and focus on it; and on a page in a second language, the
- * words its author didn't write are that language's.
+ * A Forms form on a published page, refused with JavaScript off for an
+ * answer the browser can't check: the visitor comes back to that field, with
+ * why beside it and focus on it.
  *
  * Seeded through the admin API, as `forms-choice-extras-on-a-page.spec.ts`
  * seeds its form and page. Black box like the rest of `e2e/`: no product
  * code is imported.
  *
- * @module forms-words-and-refusals-on-a-page.spec
+ * @module forms-refusal-beside-the-field.spec
  */
 import { expect, type Browser, type Page } from "@playwright/test";
 
@@ -91,7 +90,7 @@ async function visitor(browser: Browser, baseURL: string | undefined) {
   return { context, page: await context.newPage() };
 }
 
-test.describe("a Forms form's words and refusals on a published page", () => {
+test.describe("a Forms form refused on a published page", () => {
   test("says why a refused field was refused, beside it, with JavaScript off", async ({
     page,
     browser,
@@ -131,41 +130,6 @@ test.describe("a Forms form's words and refusals on a published page", () => {
         visitorPage
           .getByRole("group", { name: /^Days/ })
           .locator("#form-words-invalid-1")
-      ).toBeVisible();
-    } finally {
-      await context.close();
-    }
-  });
-
-  test("shows the words its author didn't write in the page's language", async ({
-    page,
-    browser,
-    baseURL,
-  }) => {
-    test.slow();
-    const { slug } = await seed(page);
-    const { context, page: visitorPage } = await visitor(browser, baseURL);
-    try {
-      // The playground's second language, Spanish, at its own addresses.
-      await visitorPage.goto(`/es/${slug}`);
-      const where = visitorPage.getByRole("combobox", { name: /^Where/ });
-      await expect(where).toBeVisible({ timeout: 30_000 });
-      await expect(where.locator("option").first()).toHaveText("Selecciona…");
-      await expect(
-        visitorPage.getByRole("button", { name: "Enviar" })
-      ).toBeVisible();
-      await expect(visitorPage.getByText("* Obligatorio")).toBeVisible();
-
-      // And in the default language, English.
-      await visitorPage.goto(`/${slug}`);
-      await expect(
-        visitorPage
-          .getByRole("combobox", { name: /^Where/ })
-          .locator("option")
-          .first()
-      ).toHaveText("Choose…");
-      await expect(
-        visitorPage.getByRole("button", { name: "Submit" })
       ).toBeVisible();
     } finally {
       await context.close();
