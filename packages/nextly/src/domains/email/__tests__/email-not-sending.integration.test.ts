@@ -214,6 +214,17 @@ async function checkAt(at: Date): Promise<void> {
   );
 }
 
+/** Run `body` as a production server runs, `NODE_ENV` restored after. */
+async function inProduction(body: () => Promise<void>): Promise<void> {
+  const before = process.env.NODE_ENV;
+  process.env.NODE_ENV = "production";
+  try {
+    await body();
+  } finally {
+    process.env.NODE_ENV = before;
+  }
+}
+
 const DIGEST: WidgetQuery = {
   source: ATTENTION_SOURCE_ID,
   op: "list",
@@ -281,17 +292,31 @@ describe.each(getConfiguredTestDialects())(
       expect(await needsAttention(admin)).toBeNull();
     });
 
-    it("alerts while emails wait and no provider is set up, until one is and they are sent", async () => {
+    it("alerts in production while no provider is set up, as every email goes only to the log, until one is", async () => {
+      const t = await boot(dialect, false);
+      const { admin } = await people(t);
+
+      await inProduction(async () => {
+        // Taken by the log provider: written to the server log, sent to no one.
+        await queueOne(t);
+        expect(await openAlertOf(t, admin)).toBeDefined();
+        expect(await needsAttention(admin)).toBe(1);
+
+        await addProvider(t);
+        await queueOne(t);
+        expect(await allFixed(t, admin)).toBe(true);
+        expect(await needsAttention(admin)).toBeNull();
+      });
+      // Delivered through the provider, never through the log alone.
+      expect(calls).toHaveLength(1);
+    });
+
+    it("stays silent in development while no provider is set up: the log is the intended setup there", async () => {
       const t = await boot(dialect, false);
       const { admin } = await people(t);
 
       await queueOne(t);
-      expect(await openAlertOf(t, admin)).toBeDefined();
-      expect(await needsAttention(admin)).toBe(1);
-
-      await addProvider(t);
-      await trigger(t, 2 * 60 * MINUTE);
-      expect(await allFixed(t, admin)).toBe(true);
+      expect(await alerted(t, admin)).toBe(false);
       expect(await needsAttention(admin)).toBeNull();
     });
 

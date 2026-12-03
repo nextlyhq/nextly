@@ -14,11 +14,15 @@
  *   waiting or being sent, and either no provider can send it (none is set,
  *   or the one a send would use cannot be built here), or one is more than
  *   `LATE_QUEUED_EMAIL_MS` (15 minutes) past due, the queued email warning's
- *   own threshold: the jobs trigger is not running.
+ *   own threshold: the jobs trigger is not running;
+ * - **in production, no provider is delivering**: an email was written to the
+ *   server log by the log provider, which a send falls back to when no
+ *   provider is set up, after the newest email that reached someone. In
+ *   development the log provider is the intended setup and counts as sent.
  *
  * The emails it counts are those not sent since the outage began: the ones
- * waiting or being sent, and the ones that failed after the newest email that
- * was sent. The alert, the Needs attention item and the check that fixes the
+ * waiting or being sent, and the ones that failed (or, in production, went
+ * only to the log) after the newest email that was sent. The alert, the Needs attention item and the check that fixes the
  * alert all ask {@link readEmailSending}, so they never disagree.
  *
  * ## The alert
@@ -45,17 +49,31 @@
  */
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
-import { and, asc, desc, eq, gt, inArray, isNotNull, or } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  ne,
+  or,
+  type SQL,
+} from "drizzle-orm";
 import { z } from "zod";
 
 import { loadedDialect } from "../../database/dialect-tables";
 import { container } from "../../di/container";
 import { NOTICES_TABLE } from "../../schemas/notices/table-name";
+import { isProductionRuntime } from "../../shared/builder-refusal";
 import { defineJob, type JobDefinition } from "../jobs/job-registry";
 import { defineNoticeKind, type NoticeAudience } from "../notices/notice-kinds";
 import type { NoticesService } from "../notices/notices-service";
 
 import { lateQueuedEmails } from "./queued-email-warning";
+import { LOG_PROVIDER_TYPE } from "./services/providers/log-provider";
 
 /** What the alert is about: the site's email as a whole. */
 export const EMAIL_SENDING_SUBJECT = "email-sending";
@@ -135,10 +153,26 @@ export async function readEmailSending(
   const queue = loadedDialect(dialect).tables.emailQueue;
   const db = deps.adapter.getDrizzle<SendingDb>();
 
+  // In production an email the log provider took was written to the server
+  // log and reached nobody: with no provider set up, every send goes there.
+  // In development that is the intended setup, and it counts as sent.
+  const logReachesNobody = isProductionRuntime();
+  const sentState = eq(queue.state, "sent");
+  // A row from before the provider was recorded names none: a real send.
+  const reachedSomeone = logReachesNobody
+    ? and(
+        sentState,
+        or(
+          isNull(queue.providerType),
+          ne(queue.providerType, LOG_PROVIDER_TYPE)
+        )
+      )
+    : sentState;
+
   const [sent] = await db
     .select({ at: queue.settledAt })
     .from(queue)
-    .where(eq(queue.state, "sent"))
+    .where(reachedSomeone)
     .orderBy(desc(queue.settledAt))
     .limit(1);
   const newestSent = instant(sent?.at);
@@ -156,17 +190,26 @@ export async function readEmailSending(
     .limit(1);
   const newestFailure = instant(failed?.at);
 
-  // Not sent since the outage began: still to go, or failed after the newest
-  // email that was sent (every failed one, while none ever was).
+  // Settled after the newest email that reached someone (every one, while
+  // none ever did).
+  const sinceNewestSent = (state: SQL | undefined) =>
+    newestSent === null ? state : and(state, gt(queue.settledAt, newestSent));
+  // Not sent since the outage began: still to go, failed, or, in production,
+  // written to the log, after the newest email that was sent.
   const unsentRows = await db
     .select({ state: queue.state, createdAt: queue.createdAt })
     .from(queue)
     .where(
       or(
         inArray(queue.state, ["waiting", "sending"]),
-        newestSent === null
-          ? eq(queue.state, "failed")
-          : and(eq(queue.state, "failed"), gt(queue.settledAt, newestSent))
+        sinceNewestSent(eq(queue.state, "failed")),
+        ...(logReachesNobody
+          ? [
+              sinceNewestSent(
+                and(sentState, eq(queue.providerType, LOG_PROVIDER_TYPE))
+              ),
+            ]
+          : [])
       )
     )
     .orderBy(asc(queue.createdAt))
@@ -176,6 +219,8 @@ export async function readEmailSending(
   const pending = unsentRows.some(
     row => row.state === "waiting" || row.state === "sending"
   );
+  // Sent through the log, in production: no provider is delivering.
+  const logged = unsentRows.some(row => row.state === "sent");
 
   const keepsFailing =
     newestFailure !== null &&
@@ -188,7 +233,7 @@ export async function readEmailSending(
       (await lateQueuedEmails(deps.adapter, now)) > 0);
 
   // An outage is about emails: with none unsent there is nothing to report.
-  const notSending = unsent > 0 && (keepsFailing || cannotGo);
+  const notSending = unsent > 0 && (keepsFailing || cannotGo || logged);
   return { notSending, unsent, oldestUnsentAt };
 }
 

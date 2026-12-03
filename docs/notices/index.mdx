@@ -80,7 +80,10 @@ started. Email isn't going out when:
 - the newest attempt to send an email failed and nothing has been sent since, for example because
   the provider refuses the site's key, or can't be reached; or
 - emails are waiting and either no provider can send them, or one has waited more than 15 minutes
-  past its time, which means the site's jobs aren't running (call `/api/jobs/run` every few minutes).
+  past its time, which means the site's jobs aren't running (call `/api/jobs/run` every few minutes);
+  or
+- in production, no email provider is set up, so emails are only written to the server log. In
+  development that is the intended setup, and no alert is shown.
 
 The alert says roughly how many emails haven't been sent: "Emails haven't been sent", then "10 or
 more" and "100 or more". It is shown again, unread, only when the number passes 10 or 100, not with
@@ -89,8 +92,8 @@ exact number.
 
 The site checks at start-up, whenever an email is queued or attempted, and on every run of its jobs.
 A person given the permission while email is still not going out gets the alert at the next check.
-Once email is going out again (the newest attempt was sent, and no email is left waiting past its
-time or without a provider), the alert is fixed for everyone.
+Once email is going out again (the newest attempt was sent to someone, and no email is left waiting
+past its time or without a provider), the alert is fixed for everyone.
 
 This alert is never emailed, since the email would not arrive, and it can't be turned off in the
 app.
