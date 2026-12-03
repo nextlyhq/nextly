@@ -238,6 +238,8 @@ describe("could not run", () => {
       const [older] = readdirSync(meta)
         .filter(name => name.endsWith(".snapshot.json"))
         .sort();
+      // Readable, the same project passes (the control), so the 1 below is the unreadable file's.
+      expect((await check(project("title", "summary"))).code).toBeUndefined();
       // The older one, so the newest is still read. Both the hash check and the history-line read
       // meet the file; whichever does first, the answer is could-not-run. That the hash check
       // itself rethrows is `snapshot-io.test.ts`'s to show.
@@ -247,6 +249,9 @@ describe("could not run", () => {
       const said = ran.said.join("\n");
 
       expect(ran.code).toBe(1);
+      // The read that failed is the snapshot's, refused for its mode.
+      expect(said).toContain(older);
+      expect(said).toContain("EACCES");
       expect(said).not.toContain("(MISSING_SNAPSHOT)");
     }
   );
