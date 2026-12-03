@@ -563,6 +563,7 @@ exports[`plugin-sdk public export surface > \`./schema\` surface is unchanged 1`
   "TableDefinition (type)",
   "col (value)",
   "defineTable (value)",
+  "isRetryableConflict (value)",
   "isUniqueViolation (value)",
   "migrationChecksum (value)",
 ]
@@ -942,6 +943,7 @@ exports[`plugin-sdk public export surface > \`.\` (index) surface is unchanged 1
   "ProviderAvailability (type)",
   "ProxyAnswer (type)",
   "PublicAddress (type)",
+  "PublicAddressKind (type)",
   "PublicAddressParticipant (type)",
   "PublicAddressTemplateContext (type)",
   "PublicAddressType (type)",
@@ -959,6 +961,7 @@ exports[`plugin-sdk public export surface > \`.\` (index) surface is unchanged 1
   "ReadableContent (type)",
   "ReadableContentCaller (type)",
   "ReadableContentEntity (type)",
+  "RecheckedDocument (type)",
   "RefusedAddressUpdate (type)",
   "RegisteredEmailProvider (type)",
   "RequestContext (type)",
@@ -976,6 +979,7 @@ exports[`plugin-sdk public export surface > \`.\` (index) surface is unchanged 1
   "ServiceOpts (type)",
   "SettingEditorProps (type)",
   "SingleFieldRewriteRequest (type)",
+  "SiteRootProvider (type)",
   "SubjectEventsQuery (type)",
   "TIMESERIES_INTERVALS (value)",
   "TimeseriesInterval (type)",
@@ -1079,6 +1083,8 @@ exports[`plugin-sdk public export surface > \`.\` (index) surface is unchanged 1
   "pluginPackageDeclarationJsonSchema (value)",
   "previewUrlFromTemplate (value)",
   "publicAddressOf (value)",
+  "publicAddressProblem (value)",
+  "publicAddressesOf (value)",
   "readPluginPackageDeclaration (value)",
   "readStoredFields (value)",
   "readableContent (value)",
@@ -1107,5 +1113,6 @@ exports[`plugin-sdk public export surface > \`.\` (index) surface is unchanged 1
   "upload (value)",
   "validateFieldValues (value)",
   "widgetChartColour (value)",
+  "withSiteRootsRead (value)",
 ]
 `;

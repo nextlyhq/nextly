@@ -834,10 +834,22 @@ export { FRAMEWORK_CRAWL_EXCLUSIONS } from "./shared/crawl-exclusions";
 // @experimental
 export {
   publicAddressOf,
+  publicAddressesOf,
   typesWithoutAddress,
   type PublicAddress,
   type PublicAddressType,
 } from "./domains/public-addresses/public-address";
+// Why a `publicAddress` cannot be a type's address, judged by the rule a
+// start judges it by, for a plugin that derives one from its host's options.
+// @experimental
+export {
+  declaredPublicAddressProblem as publicAddressProblem,
+  type PublicAddressKind,
+} from "./domains/public-addresses/public-address-template";
+// The entry served at each home root read once for a scope of many reads, as
+// a sitemap makes.
+// @experimental
+export { withSiteRootsRead } from "./domains/public-addresses/site-root";
 
 // How each language's address is formed, by prefix or by domain, as the site
 // declares it: the address a path kept in one language is opened at.
@@ -863,7 +875,9 @@ export type {
   ParticipantTransaction,
   PluginPublicAddresses,
   PublicAddressParticipant,
+  RecheckedDocument,
   RefusedAddressUpdate,
+  SiteRootProvider,
 } from "./plugins/plugin-public-addresses";
 
 // The plugin limiter: `contributes.limits` rules and `ctx.limits`.
