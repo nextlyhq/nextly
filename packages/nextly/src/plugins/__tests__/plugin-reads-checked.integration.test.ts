@@ -97,12 +97,29 @@ interface PluginHistoryReads {
     ref: VersionRef,
     options?: Record<string, unknown>,
     opts?: ServiceOpts
-  ): Promise<{ versionNo: number }[]>;
+  ): Promise<
+    {
+      versionNo: number | null;
+      fieldSources?: Record<string, number> | null;
+    }[]
+  >;
   get(
     ref: VersionRef,
     versionNo: number,
     opts?: ServiceOpts
-  ): Promise<{ snapshot: unknown }>;
+  ): Promise<{
+    snapshot: unknown;
+    fieldSources?: Record<string, number> | null;
+  }>;
+  autosave(
+    input: {
+      ref: VersionRef;
+      status: "draft";
+      snapshot: unknown;
+      createdBy?: string | null;
+    },
+    opts?: ServiceOpts
+  ): Promise<unknown>;
   getAutosave(
     ref: VersionRef,
     createdBy: string | null,
@@ -120,6 +137,8 @@ interface PluginHistoryReads {
 
 /** A collection with history, one of whose fields no reader may see. */
 const HISTORY = "plugin_reads_history";
+/** The same, kept without drafts, so each save is a version a restore names. */
+const KEPT = "plugin_reads_kept";
 
 /** What a refused call threw, by code, or "ran" when it was not refused. */
 async function outcome(call: () => Promise<unknown>): Promise<string> {
@@ -198,9 +217,18 @@ describe.each(getConfiguredTestDialects())(
         seedPublic: true,
         collections: [
           defineCollection({
+            slug: KEPT,
+            status: true,
+            versions: true,
+            fields: [
+              text({ name: "title" }),
+              text({ name: "internal", access: { read: () => false } }),
+            ],
+          }),
+          defineCollection({
             slug: HISTORY,
             status: true,
-            versions: { drafts: true },
+            versions: { drafts: { autosave: true } },
             fields: [
               text({ name: "title" }),
               text({ name: "internal", access: { read: () => false } }),
@@ -219,7 +247,10 @@ describe.each(getConfiguredTestDialects())(
       ]);
       plainId = await account(t, "plain@example.com");
       historyReaderId = await account(t, "history-reader@example.com", [
-        await role(t, "plugin-history-readers", [`read-${HISTORY}`]),
+        await role(t, "plugin-history-readers", [
+          `read-${HISTORY}`,
+          `read-${KEPT}`,
+        ]),
       ]);
       const entry = await trusted.create({
         collection: HISTORY,
@@ -464,6 +495,82 @@ describe.each(getConfiguredTestDialects())(
         expect(rows.length).toBeGreaterThanOrEqual(1);
         const version = await history.get(historyRef, 1, system);
         expect(version.snapshot).toMatchObject({ internal: "held back" });
+      });
+
+      it("names only the restored fields a person may read, and lists no one's recovery point", async () => {
+        // A save that puts back the first version's title and its withheld
+        // field, naming where each came from.
+        const kept = await trusted.create({
+          collection: KEPT,
+          data: { title: "One", internal: "held back", status: "published" },
+        });
+        const keptRef: VersionRef = {
+          scopeKind: "collection",
+          scopeSlug: KEPT,
+          entryId: String((kept.item as { id: unknown }).id),
+        };
+        await trusted.update({
+          collection: KEPT,
+          id: keptRef.entryId,
+          data: { title: "Two", internal: "changed", _overwrite: true },
+        });
+        const handler = t.getService("collectionsHandler") as unknown as {
+          updateEntry(
+            target: Record<string, unknown>,
+            data: Record<string, unknown>
+          ): Promise<{ success: boolean }>;
+        };
+        const saved = await handler.updateEntry(
+          {
+            collectionName: KEPT,
+            entryId: keptRef.entryId,
+            overrideAccess: true,
+          },
+          {
+            title: "One",
+            internal: "held back",
+            _restoredFrom: { title: 1, internal: 1 },
+            _overwrite: true,
+          }
+        );
+        expect(saved.success, JSON.stringify(saved)).toBe(true);
+        // Another author's recovery point on the same document.
+        await history.autosave(
+          {
+            ref: historyRef,
+            status: "draft",
+            snapshot: { title: "Unsaved" },
+            createdBy: ownerId,
+          },
+          system
+        );
+        const restoredIn = (rows: Awaited<ReturnType<typeof history.list>>) =>
+          rows.find(row => row.fieldSources != null);
+
+        // The control: the plugin itself is told both.
+        const whole = restoredIn(await history.list(keptRef, {}, system));
+        expect(whole?.fieldSources).toEqual({ title: 1, internal: 1 });
+
+        const asReader = asUser(historyReaderId);
+        expect(
+          restoredIn(await history.list(keptRef, {}, asReader))?.fieldSources
+        ).toEqual({ title: 1 });
+        const version = await history.get(keptRef, whole!.versionNo!, asReader);
+        expect(version.fieldSources).toEqual({ title: 1 });
+
+        // The control: the plugin itself may list recovery points.
+        const withAutosave = await history.list(
+          historyRef,
+          { includeAutosave: true },
+          system
+        );
+        expect(withAutosave.some(row => row.versionNo === null)).toBe(true);
+        const listed = await history.list(
+          historyRef,
+          { includeAutosave: true },
+          asReader
+        );
+        expect(listed.some(row => row.versionNo === null)).toBe(false);
       });
 
       it("judges a read made as a person as REST's history reads judge them", async () => {

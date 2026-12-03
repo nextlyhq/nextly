@@ -24,6 +24,7 @@ import {
   assertDocumentUpdatable,
   assertVersionDocumentReadable,
   assertVersionLanguageReadable,
+  readableFieldSources,
   readableHistoryLocales,
   redactSnapshotForUser,
   resolveVersionsPolicy,
@@ -592,7 +593,12 @@ export function pluginVersionReads(
     list: (ref, options = {}, opts) =>
       runAsCalled(opts, async resolved => {
         const reader = await checkedReader(ref, resolved, "list");
-        const rows = await versions().list(ref, options);
+        // A checked list never includes recovery points, as REST's history
+        // list never does: they are their authors' own (`getAutosave`).
+        const rows = await versions().list(
+          ref,
+          reader ? { ...options, includeAutosave: false } : options
+        );
         if (!reader) return rows;
         // Only the languages the reader may see the document in, as REST's
         // list answers them.
@@ -606,24 +612,39 @@ export function pluginVersionReads(
             ),
           ]
         );
-        return rows.filter(
-          row => noLanguage(row.locale) || readable.has(row.locale!)
+        // Each row names only the restored fields this reader may read, as
+        // REST's list answers them.
+        return readableFieldSources(
+          rows.filter(
+            row => noLanguage(row.locale) || readable.has(row.locale!)
+          ),
+          {
+            ref,
+            user: reader.user,
+            authenticatedScope: reader.authenticatedScope,
+          }
         );
       }),
     get: (ref, versionNo, opts) =>
       runAsCalled(opts, async resolved => {
         const reader = await checkedReader(ref, resolved, "get", versionNo);
         const row = await versions().get(ref, versionNo);
-        if (reader) {
-          await redactSnapshotForUser(
-            row,
-            checkedRef(ref).scopeKind,
-            ref.scopeSlug,
-            reader.user,
-            reader.authenticatedScope
-          );
-        }
-        return row;
+        if (!reader) return row;
+        await redactSnapshotForUser(
+          row,
+          checkedRef(ref).scopeKind,
+          ref.scopeSlug,
+          reader.user,
+          reader.authenticatedScope
+        );
+        // The restored fields it names, as the reader may read them, as
+        // REST's version read answers them.
+        const [judged] = await readableFieldSources([row], {
+          ref,
+          user: reader.user,
+          authenticatedScope: reader.authenticatedScope,
+        });
+        return { ...row, fieldSources: judged.fieldSources };
       }),
     getAutosave: (ref, createdBy, opts) =>
       runAsCalled(opts, async resolved => {
