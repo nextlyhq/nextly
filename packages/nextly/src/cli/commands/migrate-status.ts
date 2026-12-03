@@ -107,8 +107,8 @@ import {
 import { loadConfig, type LoadConfigResult } from "../utils/config-loader";
 import { formatCount } from "../utils/logger";
 import {
+  migrationFilesWithText,
   oldBuilderFileLine,
-  readableMigrationFiles,
   readMigrationFolder,
   type DeclaredNames,
 } from "../utils/migration-discovery";
@@ -403,6 +403,7 @@ export async function runMigrateStatus(
       migrationsDir,
       dialect,
       declared,
+      ...unreadableFileEndsCheck(options, logger),
     });
     logger.debug(`Found ${migrationFiles.length} migration file(s)`);
 
@@ -624,6 +625,27 @@ function displayVerdict(
 }
 
 /**
+ * With `--check`, what ends the run on a migration file that is there and cannot be read: it may
+ * be a migration not applied here, so the check cannot answer "in step", and the run ends as
+ * could-not-tell (1). Without it, nothing: the listing leaves such a file out, as it always has.
+ */
+function unreadableFileEndsCheck(
+  options: ResolvedMigrateStatusOptions,
+  logger: CommandContext["logger"]
+): { onUnreadable?: (filePath: string, error: unknown) => void } {
+  if (options.check !== true) return {};
+  return {
+    onUnreadable: (filePath, error) =>
+      endWithError(
+        options,
+        logger,
+        `Could not read the migration file ${filePath}: ${describeError(error)}`,
+        error
+      ),
+  };
+}
+
+/**
  * What a status run does with the schema lock as it read it, returning the holder where it is
  * held. With `--check` a held lock ends the run as could-not-run (exit 1): a migration is in
  * progress, so the ledger may be part-written, and "out of step" read from it would be wrong.
@@ -741,24 +763,37 @@ export async function migrationEntries(args: {
   dialect: SupportedDialect;
   /** What the run's declared schema names, which old Builder files are judged against. */
   declared?: DeclaredNames;
+  /**
+   * Told of each app migration file that is there and could not be read, before the entries are
+   * returned. Without it such a file is left out.
+   */
+  onUnreadable?: (filePath: string, error: unknown) => void;
 }): Promise<MigrationEntry[]> {
   return args.plugin
     ? pluginModuleEntries(args.plugins, args.plugin)
-    : discoverMigrations(args.migrationsDir, args.dialect, args.declared);
+    : discoverMigrations(
+        args.migrationsDir,
+        args.dialect,
+        args.declared,
+        args.onUnreadable
+      );
 }
 
 async function discoverMigrations(
   migrationsDir: string,
   dialect: SupportedDialect,
-  declared: DeclaredNames | undefined
+  declared: DeclaredNames | undefined,
+  onUnreadable: ((filePath: string, error: unknown) => void) | undefined
 ): Promise<ParsedMigration[]> {
-  const migrations = (
-    await readableMigrationFiles(migrationsDir, dialect, declared)
-  ).map(({ baseName, filePath, content }) =>
+  const { readable, unreadable } = await migrationFilesWithText(
+    migrationsDir,
+    dialect,
+    declared
+  );
+  for (const { filePath, error } of unreadable) onUnreadable?.(filePath, error);
+  return readable.map(({ baseName, filePath, content }) =>
     parseMigrationFile(baseName, filePath, content)
   );
-
-  return migrations;
 }
 
 function parseMigrationFile(
