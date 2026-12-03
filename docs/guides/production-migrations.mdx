@@ -1280,20 +1280,43 @@ Single or Field Group left behind passes `migrate:check`, so nothing reminds you
 
 ## What `nextly migrate:check` does (CI-friendly, no DB)
 
-Runs five integrity checks; first failure exits non-zero with a specific code.
+Runs every check and reports every finding, each once, in the error shape,
+rather than stopping at the first, so one run in CI shows everything to fix.
+It ends with an exit code a CI step can read on its own:
+
+| Exit | Meaning                                                                                                                                                                                       |
+| ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0`  | Every check passed, and no change is waiting for a migration.                                                                                                                                 |
+| `2`  | Out of step: one or more of the findings below. Fix the project.                                                                                                                              |
+| `1`  | Could not run: no configuration, an invalid one, a migrations folder or snapshot it cannot read (`MIGRATIONS_FOLDER_UNREADABLE` for the folder), or an error it has no code for. Fix the job. |
+
+A step that treats any non-zero exit as a failure needs no change. A script
+that tested for exactly `1` should test for non-zero, or for `2` when it means
+"out of step".
+
 Before the drift check it also warns, without failing, about any statement
 `nextly migrate` or `migrate:down` would refuse (`REFUSED_STATEMENT`), and
 names each file marked `-- nextly:no-transaction`. It does not connect, so it
 cannot tell a file still pending from one already applied, which never runs
 again.
 
-| Check               | What it catches                                                                                                                   |
-| ------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `CHECKSUM_MISMATCH` | A `.sql` file's content differs from its paired `.snapshot.json`'s recorded hash. Someone edited the file after it was generated. |
-| `MISSING_SNAPSHOT`  | A `.sql` file has no paired `.snapshot.json` (operator deleted the snapshot or the file was hand-added).                          |
-| `INVALID_SNAPSHOT`  | A `.snapshot.json` exists but is corrupt, hand-edited, or version-incompatible.                                                   |
-| `MISSING_MIGRATION` | A `.snapshot.json` has no paired `.sql` (someone deleted the SQL but kept the snapshot).                                          |
-| `SCHEMA_DRIFT`      | Your current `nextly.config.ts` doesn't match the latest snapshot. You forgot to run `migrate:create` after editing config.       |
+| Finding                             | What it catches                                                                                                                     |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `CHECKSUM_MISMATCH`                 | A `.sql` file's content differs from its paired `.snapshot.json`'s recorded hash. Someone edited the file after it was generated.   |
+| `MISSING_SNAPSHOT`                  | A `.sql` file has no paired `.snapshot.json` (operator deleted the snapshot or the file was hand-added).                            |
+| `INVALID_SNAPSHOT`                  | A `.snapshot.json` exists but is corrupt, hand-edited, or version-incompatible.                                                     |
+| `MISSING_MIGRATION`                 | A `.snapshot.json` has no paired `.sql` (someone deleted the SQL but kept the snapshot).                                            |
+| `MIGRATION_HISTORY_FORKED`          | Migrations written without each other, on two branches or by two writers, that no migration yet records together.                   |
+| `SCHEMA_DRIFT`                      | Your current `nextly.config.ts` doesn't match the latest snapshot. You forgot to run `migrate:create` after editing config.         |
+| `SETTINGS_CHANGE_WITHOUT_MIGRATION` | An entity's settings changed in the configuration, and no migration records the change.                                             |
+| `BUILDER_DEFINITION_IGNORED`        | The Schema Builder's definition file is one git ignores, so the changes not yet in a migration cannot be told from what you commit. |
+
+The changes not yet in a migration are listed in full, one line per change,
+under "3 schema changes are not in a migration yet:", followed by "Create a
+migration for them: `nextly migrate:create`." Where a finding leaves them
+unknowable (the newest snapshot cannot be read, the newest migration has no
+snapshot, or the Builder's definition file is one git ignores), the list is
+withheld with a line saying why; the finding itself still exits `2`.
 
 Run it in your PR CI to catch mistakes before they reach production.
 
