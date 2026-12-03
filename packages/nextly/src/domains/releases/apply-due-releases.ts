@@ -997,6 +997,18 @@ function messageOf(error: unknown): string {
 }
 
 /**
+ * The release an action's write is recorded as, by its id and the name this
+ * pass read for it. Every action comes from a release the pass read, so a
+ * missing name records none rather than a made-up one.
+ */
+function publishingRelease(
+  names: ReadonlyMap<string, string>,
+  action: MaterialisationAction
+): PublishingRelease {
+  return { id: action.releaseId, name: names.get(action.releaseId) ?? null };
+}
+
+/**
  * Perform the plan's actions until the budget runs out, a COMPONENT at a time.
  *
  * Extracted because it is a separate decision from what the pass then does with
@@ -1097,12 +1109,7 @@ async function applyWithinBudget(
     outcomes.push(
       held !== null && !action.applied
         ? held(action)
-        : await applyOne(deps, action, {
-            id: action.releaseId,
-            // Every action comes from a release this pass read, so a missing
-            // name records none rather than a made-up one.
-            name: names.get(action.releaseId) ?? null,
-          })
+        : await applyOne(deps, action, publishingRelease(names, action))
     );
   }
 
