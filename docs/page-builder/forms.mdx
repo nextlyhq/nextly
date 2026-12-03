@@ -266,7 +266,7 @@ can show "Used on N pages" and name the pages before its form is deleted or unpu
 const placed = await forms.placementsOf("acme", formId, {
   access: { as: "user", user: ctx.user },
 });
-// placed.pages: [{ collection, id, title, published }], titles read as that user
+// placed.pages: [{ collection, id, title, published }], read as that user, drafts too
 // placed.hidden: how many more place it that they may not open, never named
 // placed.complete: false while the page builder is still recording older pages
 
