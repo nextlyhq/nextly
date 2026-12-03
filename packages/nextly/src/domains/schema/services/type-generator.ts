@@ -50,6 +50,7 @@ import { DEFAULT_TYPESCRIPT_CONFIG } from "../../../shared/types/config";
 import { extractFieldGroupReferences } from "../../field-groups/storage/field-group-field-type";
 import { currentFieldGroupTypeKey } from "../../field-groups/storage/field-group-type-key";
 import { workflowAttachedTo } from "../../workflows/registry";
+import { holdsManyReferences } from "../field-rules";
 
 import { renderFieldMember } from "./field-nullability";
 import {
@@ -66,6 +67,7 @@ import {
   pluginTsType,
   reserveAppliedGlobals,
 } from "./plugin-codegen";
+import { relationshipTargetSlug } from "./relationship-target-slug";
 
 // ============================================================
 // Types
@@ -1177,14 +1179,20 @@ export class TypeGenerator {
     allCollections: DynamicCollectionRecord[]
   ): string {
     const reference = field as {
+      type?: string;
       relationTo?: string | string[];
       hasMany?: boolean;
+      options?: unknown;
     };
 
-    const relationTo = reference.relationTo;
+    // `relationTo` as a code-first field names it, else the `options.target` a Builder or
+    // registry field names it by, as reads resolve it; and many-valued as reads serve it.
+    const relationTo =
+      reference.relationTo ?? relationshipTargetSlug(reference) ?? undefined;
+    const many = holdsManyReferences(reference);
 
     if (!relationTo) {
-      return reference.hasMany ? "string[]" : "string";
+      return many ? "string[]" : "string";
     }
 
     const targets = Array.isArray(relationTo) ? relationTo : [relationTo];
@@ -1192,7 +1200,7 @@ export class TypeGenerator {
       .map(rel => `string | ${this.relationTargetType(rel, allCollections)}`)
       .join(" | ");
 
-    if (reference.hasMany) {
+    if (many) {
       return `(${relationType})[]`;
     }
 

@@ -78,6 +78,7 @@ import {
 import {
   earlierZodSchemasNotice,
   generationRecordsOf,
+  type GenerationRecords,
   planZodSchemas,
   publishConfiguredWorkflows,
   reportedAsRefusal,
@@ -298,10 +299,28 @@ export async function runBuild(
   );
   result.errors.push(...entityValidation.errors);
 
+  // The records the files are generated from, the Schema Builder's entities
+  // among them, read before the return below: an app whose schema is all made
+  // in the Builder has one to build. A definition file that cannot be read is
+  // held, and fails the generation step below with its reason, as the build
+  // reported it before.
+  const records = await generationRecordsOf(
+    configResult,
+    options.cwd ?? process.cwd(),
+    logger
+  ).catch((error: unknown) => ({ unreadable: error }));
+
   // Any supported entity is enough to build for. Gating on collections alone
   // meant an app of singles, field groups, or plugin-backed user fields wrote
   // no types at all, or kept a stale file from a previous run.
-  const hasSchema = hasSchemaToSync(configResult.config);
+  const hasSchema =
+    "unreadable" in records ||
+    hasSchemaToSync({
+      collections: records.collections,
+      singles: records.singles,
+      fieldGroups: records.components,
+      users: { fields: records.userFields },
+    });
 
   if (!hasSchema) {
     if (entityValidation.errors.length > 0) {
@@ -317,8 +336,10 @@ export async function runBuild(
       }
       exitWithError(logger, invalid);
     }
-    logger.warn("No schema defined in config");
-    logger.info("Add collections to your nextly.config.ts to build.");
+    logger.warn("No schema defined in config or the Schema Builder");
+    logger.info(
+      "Add collections to your nextly.config.ts, or make them in the Schema Builder, to build."
+    );
     // Nothing to generate; a dry run still ends as every dry run ends.
     if (options.dryRun === true) reportDryRun(logger, { changes: [] });
     return;
@@ -387,8 +408,10 @@ export async function runBuild(
     logger.info("Generating files...");
 
     try {
+      if ("unreadable" in records) throw records.unreadable;
       const generationResult = await generateAllFiles(
         configResult,
+        records,
         options,
         context
       );
@@ -721,6 +744,8 @@ function validateFieldRelationships(
  */
 async function generateAllFiles(
   configResult: LoadConfigResult,
+  /** What `generate:types` generates from (`generationRecordsOf`), read once by the build. */
+  records: GenerationRecords,
   options: ResolvedBuildOptions,
   context: CommandContext
 ): Promise<{
@@ -744,10 +769,9 @@ async function generateAllFiles(
   // run names exactly the files a real build writes.
   const dryRun = options.dryRun === true;
 
-  // The records `generate:types` generates from, from the same function: every
-  // kind of entity, the Schema Builder's included. Two lists drifted before, a
-  // build writing a types file without a single's or a field group's fields.
-  const records = await generationRecordsOf(configResult, cwd, logger);
+  // `records` comes from the function `generate:types` uses: every kind of
+  // entity, the Schema Builder's included. Two lists drifted before, a build
+  // writing a types file without a single's or a field group's fields.
 
   let zodFiles: GeneratedFile[] = [];
   let typesFile: GeneratedFile | undefined;

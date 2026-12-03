@@ -54,9 +54,14 @@ afterEach(async () => {
 /**
  * A site with one code-first collection, `posts`, and a definition file
  * declaring a Builder collection `open_positions`, a Builder Single `blog`,
- * and a Builder collection `posts` that the code-first one shadows.
+ * and a Builder collection `posts` that the code-first one shadows. With
+ * `builderOnly`, the config declares nothing and the Builder's entities are
+ * the whole schema.
  */
-async function site(typescript: { declare?: boolean } = {}): Promise<string> {
+async function site(
+  typescript: { declare?: boolean } = {},
+  { builderOnly = false }: { builderOnly?: boolean } = {}
+): Promise<string> {
   const cwd = await mkdtemp(join(tmpdir(), "nextly-types-builder-"));
   dirs.push(cwd);
   await mkdir(join(cwd, "src/app"), { recursive: true });
@@ -70,6 +75,13 @@ async function site(typescript: { declare?: boolean } = {}): Promise<string> {
           fields: [
             { name: "role", type: "text" },
             { name: "posted_on", type: "date" },
+            // A many-to-many as the Builder stores it: its target and how it
+            // relates in `options`, with no `relationTo` or `hasMany`.
+            {
+              name: "related_roles",
+              type: "relationship",
+              options: { target: "open_positions", relationType: "manyToMany" },
+            },
           ],
         },
         {
@@ -86,9 +98,9 @@ async function site(typescript: { declare?: boolean } = {}): Promise<string> {
     projectRoot: cwd,
     dependencies: [],
     config: {
-      collections: [
-        { slug: "posts", fields: [{ name: "title", type: "text" }] },
-      ],
+      collections: builderOnly
+        ? []
+        : [{ slug: "posts", fields: [{ name: "title", type: "text" }] }],
       singles: [],
       fieldGroups: [],
       users: { fields: [] },
@@ -200,6 +212,27 @@ describe("generate:types with Schema Builder entities", () => {
     expect(types).toMatch(/posted_on/);
   });
 
+  it("types a Builder many-to-many as the list it is read as", async () => {
+    const cwd = await site();
+
+    await generate(cwd);
+    const types = await typesOf(cwd);
+
+    // The id or the populated row, many of them: not a single string.
+    expect(types).toMatch(/related_roles\??: \(string \| [A-Za-z]+\)\[\]/);
+  });
+
+  it("names the Builder collection's events and permissions in EventName and PermissionSlug", async () => {
+    const cwd = await site();
+
+    await generate(cwd);
+    const types = await typesOf(cwd);
+
+    expect(types).toContain('"collection.open_positions.created"');
+    expect(types).toContain('"read-open_positions"');
+    expect(types).toContain('"collection.posts.created"');
+  });
+
   it("lets the code-first collection shadow the Builder one of its slug, and says so", async () => {
     const cwd = await site();
 
@@ -260,6 +293,16 @@ describe("typescript.declare", () => {
     await generate(cwd);
 
     expect(await typesOf(cwd)).toContain(DECLARATION);
+  });
+
+  it("builds the types of a site whose whole schema is made in the Builder", async () => {
+    const cwd = await site({}, { builderOnly: true });
+
+    await build(cwd);
+    const built = await typesOf(cwd);
+
+    expect(built).toMatch(/"open_positions":/);
+    expect(built).toMatch(/"blog":/);
   });
 
   it("leaves the module declaration out of build where it is false, and --declare wins", async () => {

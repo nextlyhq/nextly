@@ -43,6 +43,7 @@ import {
 } from "../../../collections/fields/types/icon";
 import type { DynamicCollectionRecord } from "../../../schemas/dynamic-collections/types";
 import { isRequired } from "../../../shared/lib/entry-validation";
+import { holdsManyReferences } from "../field-rules";
 
 import { fieldAdmitsNull } from "./field-nullability";
 import {
@@ -738,15 +739,16 @@ export class ZodGenerator {
       const itemSchema =
         "z.object({ relationTo: z.string(), value: z.string() })";
 
-      if ("hasMany" in field && field.hasMany) {
+      if (holdsManyReferences(field)) {
         return `z.array(${itemSchema})`;
       }
 
       return itemSchema;
     }
 
-    // Simple relationship - store as ID string
-    if ("hasMany" in field && field.hasMany) {
+    // Simple relationship - store as ID string; a list where it holds several, a Builder
+    // many-to-many included.
+    if (holdsManyReferences(field)) {
       return "z.array(z.string())";
     }
 
