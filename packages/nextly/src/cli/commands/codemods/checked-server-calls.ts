@@ -336,6 +336,11 @@ interface Bound {
   constructors: Constructors;
   /** The names the getters are called by in the file. */
   getters: Getters;
+  /**
+   * Whether the file imports from one of Nextly's packages, as a plugin's
+   * does. Only there is a `.services` read as a plugin's `ctx.services`.
+   */
+  importsFromNextly: boolean;
 }
 
 /** Whether `node` is `new Nextly(…)`: an instance whose default its own options set. */
@@ -485,6 +490,25 @@ function serviceBindings(
 /** The package whose `nextly` export is the Direct API. */
 const NEXTLY_PACKAGE = "nextly";
 
+/**
+ * Whether the file `root` imports from one of Nextly's packages: `nextly`,
+ * a subpath of it, or an `@nextlyhq` package, a type import included.
+ */
+function importsFromNextlyIn(root: SyntaxNode): boolean {
+  let found = false;
+  walk(root, node => {
+    const module = importedNames(node)?.module;
+    if (
+      module === NEXTLY_PACKAGE ||
+      module?.startsWith(`${NEXTLY_PACKAGE}/`) === true ||
+      module?.startsWith("@nextlyhq/") === true
+    ) {
+      found = true;
+    }
+  });
+  return found;
+}
+
 /** The modules of Nextly's own package that export a getter. */
 const GETTER_MODULES: ReadonlySet<string> = new Set([
   NEXTLY_PACKAGE,
@@ -627,6 +651,7 @@ function boundNames(root: SyntaxNode): Bound {
     namespaces: new Set(),
     constructors: constructorsOf(root),
     getters: gettersOf(root),
+    importsFromNextly: importsFromNextlyIn(root),
   };
   // Every name the file also declares as something else.
   const declaredElsewhere = new Set<string>();
@@ -1321,6 +1346,20 @@ function computedReachesServer(owner: unknown, bound: Bound): boolean {
   );
 }
 
+/**
+ * A service rewrite, kept only in a file that imports from Nextly:
+ * `client.services.users.findById(id)` elsewhere may be another API's, whose
+ * arguments are not Nextly's to change, so it is listed instead.
+ */
+function inNextlyFile(decision: Decision, bound: Bound): Decision {
+  if (decision.kind !== "edit" || bound.importsFromNextly) return decision;
+  return {
+    kind: "list",
+    reason:
+      "it is a `.services` call in a file that imports nothing from Nextly, so it may be another API's: if it is a plugin's `ctx.services`, add `as: \"system\"` where the plugin acts for itself",
+  };
+}
+
 /** What the codemod does with a call to a plugin service, `owner.method(...)`. */
 function serviceCallDecision(
   source: string,
@@ -1350,7 +1389,10 @@ function serviceCallDecision(
       service.service === "users" ||
       (service.service === "media" &&
         Object.hasOwn(MEDIA_READ_OPTIONS_AT, method));
-    return serviceDecision(source, call, service.at, ignoredItsCaller);
+    return inNextlyFile(
+      serviceDecision(source, call, service.at, ignoredItsCaller),
+      bound
+    );
   }
   // Options that already say who the call is made as need nothing.
   const named =

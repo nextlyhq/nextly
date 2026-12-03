@@ -26,6 +26,27 @@ function run(source: string, file = "app/page.ts"): CodemodResult {
   return result;
 }
 
+/** The line a plugin's file starts with: an import from Nextly. */
+const PLUGIN_IMPORT = `import type { PluginContext } from "@nextlyhq/plugin-sdk";\n`;
+
+/**
+ * Run `source` as a plugin's file, which imports from Nextly, so its
+ * `.services` is read as `ctx.services`; output and lines are `source`'s own.
+ */
+function runPlugin(source: string): CodemodResult {
+  const result = run(PLUGIN_IMPORT + source);
+  expect(result.output.startsWith(PLUGIN_IMPORT)).toBe(true);
+  const own = <Site extends { line: number }>(site: Site): Site => ({
+    ...site,
+    line: site.line - 1,
+  });
+  return {
+    output: result.output.slice(PLUGIN_IMPORT.length),
+    rewritten: result.rewritten.map(own),
+    unrewritable: result.unrewritable.map(own),
+  };
+}
+
 describe("a Direct API call that relied on the trusted default", () => {
   it("gains overrideAccess: true when it passes options", () => {
     const { output, rewritten } = run(
@@ -320,12 +341,13 @@ describe("a Direct API call that relied on the trusted default", () => {
 describe("a plugin service call that relied on the trusted default", () => {
   it("gains as: system where it passed no options, filling arguments left off", () => {
     expect(
-      run(`await ctx.services.collections.listEntries(slug);`).output
+      runPlugin(`await ctx.services.collections.listEntries(slug);`).output
     ).toBe(
       `await ctx.services.collections.listEntries(slug, undefined, { as: "system" });`
     );
     expect(
-      run(`await ctx.services.collections.createEntry(slug, data);`).output
+      runPlugin(`await ctx.services.collections.createEntry(slug, data);`)
+        .output
     ).toBe(
       `await ctx.services.collections.createEntry(slug, data, { as: "system" });`
     );
@@ -333,50 +355,53 @@ describe("a plugin service call that relied on the trusted default", () => {
 
   it("gains as: system in options naming no caller", () => {
     expect(
-      run(
+      runPlugin(
         `await ctx.services.collections.updateEntry(slug, id, data, { context: { quiet: true } });`
       ).output
     ).toBe(
       `await ctx.services.collections.updateEntry(slug, id, data, { as: "system", context: { quiet: true } });`
     );
-    expect(run(`await services.media.delete(id, undefined);`).output).toBe(
-      `await services.media.delete(id, { as: "system" });`
-    );
+    expect(
+      runPlugin(`await services.media.delete(id, undefined);`).output
+    ).toBe(`await services.media.delete(id, { as: "system" });`);
   });
 
   it("gives the user service and the media reads as: system where the plugin relied on trust", () => {
     // A request context naming nobody, as these took before, is options now.
-    expect(run(`await ctx.services.users.findById(id, {});`).output).toBe(
+    expect(runPlugin(`await ctx.services.users.findById(id, {});`).output).toBe(
       `await ctx.services.users.findById(id, { as: "system" });`
     );
     expect(
-      run(`await ctx.services.users.listUsers({ pagination });`).output
+      runPlugin(`await ctx.services.users.listUsers({ pagination });`).output
     ).toBe(
       `await ctx.services.users.listUsers({ pagination }, { as: "system" });`
     );
     // A method that took no context gains options after its own arguments.
     expect(
-      run(`await ctx.services.users.changePassword(id, now, next);`).output
+      runPlugin(`await ctx.services.users.changePassword(id, now, next);`)
+        .output
     ).toBe(
       `await ctx.services.users.changePassword(id, now, next, { as: "system" });`
     );
-    expect(run(`await ctx.services.media.findById(id, {});`).output).toBe(
+    expect(runPlugin(`await ctx.services.media.findById(id, {});`).output).toBe(
       `await ctx.services.media.findById(id, { as: "system" });`
     );
-    expect(run(`await ctx.services.media.isInUse(id);`).output).toBe(
+    expect(runPlugin(`await ctx.services.media.isInUse(id);`).output).toBe(
       `await ctx.services.media.isInUse(id, { as: "system" });`
     );
-    expect(run(`await ctx.services.media.listMedia();`).unrewritable).toEqual([
+    expect(
+      runPlugin(`await ctx.services.media.listMedia();`).unrewritable
+    ).toEqual([
       expect.objectContaining({ reason: "it passes none of its arguments" }),
     ]);
     // A media helper that reads no stored record takes no options.
     const helper = `ctx.services.media.isImage(type);`;
-    expect(run(helper).output).toBe(helper);
+    expect(runPlugin(helper).output).toBe(helper);
   });
 
   it("lists a call naming a user with no as: absent at run time, it ran as the system", () => {
     const source = `ctx.services.collections.createEntry(slug, data, { user });`;
-    const { output, rewritten, unrewritable } = run(source);
+    const { output, rewritten, unrewritable } = runPlugin(source);
     expect(output).toBe(source);
     expect(rewritten).toEqual([]);
     expect(unrewritable.map(site => site.reason)).toEqual([
@@ -390,7 +415,7 @@ describe("a plugin service call that relied on the trusted default", () => {
       `ctx.services.collections.deleteEntry(slug, id, { as: "public" });`,
       `ctx.services.collections.findEntryById(slug, id, { principal });`,
     ]) {
-      const result = run(source);
+      const result = runPlugin(source);
       expect(result.output).toBe(source);
       expect(result.rewritten).toEqual([]);
     }
@@ -398,13 +423,13 @@ describe("a plugin service call that relied on the trusted default", () => {
 
   it("lists options it cannot see into, which may name a user", () => {
     const source = `ctx.services.collections.createEntry(slug, data, opts);`;
-    const { output, unrewritable } = run(source);
+    const { output, unrewritable } = runPlugin(source);
     expect(output).toBe(source);
     expect(unrewritable.map(site => site.reason)).toEqual([
       "its options are held in a variable, which may name a user",
     ]);
     expect(
-      run(
+      runPlugin(
         `ctx.services.collections.createEntry(slug, data, { ...opts });`
       ).unrewritable.map(site => site.reason)
     ).toEqual(["its options spread in a value, which may name a user"]);
@@ -417,19 +442,19 @@ describe("a plugin service call that relied on the trusted default", () => {
       `await deps.collections.updateEntryInTransaction(tx, slug, id, data);`,
       `await collections.findEntryById(slug, id);`,
     ]) {
-      const { output, unrewritable } = run(source);
+      const { output, unrewritable } = runPlugin(source);
       expect(output).toBe(source);
       expect(unrewritable).toHaveLength(1);
     }
     // One that already names its `as` needs nothing.
     const said = `await deps.collections.updateEntry(slug, id, data, { as: "system" });`;
-    expect(run(said)).toMatchObject({ output: said, unrewritable: [] });
+    expect(runPlugin(said)).toMatchObject({ output: said, unrewritable: [] });
     // A name any API could have is not even listed.
     for (const source of [
       `await deps.collections.count(slug, where);`,
       `await deps.media.delete(id);`,
     ]) {
-      const result = run(source);
+      const result = runPlugin(source);
       expect(result.output).toBe(source);
       expect(result.unrewritable).toEqual([]);
     }
@@ -443,7 +468,7 @@ describe("a plugin service call that relied on the trusted default", () => {
       "const direct = ctx.services.collections;",
       "await direct.listEntries(slug);",
     ].join("\n");
-    expect(run(source).output).toBe(
+    expect(runPlugin(source).output).toBe(
       [
         "const { collections, media: files } = ctx.services;",
         'await collections.createEntry(slug, data, { as: "system" });',
@@ -456,7 +481,7 @@ describe("a plugin service call that relied on the trusted default", () => {
 
   it("lists a versions call, whose options sit in no one place", () => {
     const source = `await ctx.services.versions.restore(ref, 3, options);`;
-    const { output, unrewritable } = run(source);
+    const { output, unrewritable } = runPlugin(source);
     expect(output).toBe(source);
     expect(unrewritable.map(site => site.call)).toEqual([
       "ctx.services.versions.restore",
@@ -466,22 +491,24 @@ describe("a plugin service call that relied on the trusted default", () => {
   it("reads each method's options where the service takes them", () => {
     // A transactional write's options sit one place further out.
     expect(
-      run(`ctx.services.collections.createEntryInTransaction(tx, slug, data);`)
-        .output
+      runPlugin(
+        `ctx.services.collections.createEntryInTransaction(tx, slug, data);`
+      ).output
     ).toBe(
       `ctx.services.collections.createEntryInTransaction(tx, slug, data, { as: "system" });`
     );
     // A read on a transaction takes them after `listEntries`' own arguments.
     expect(
-      run(`ctx.services.collections.listEntriesInTransaction(tx, slug, query);`)
-        .output
+      runPlugin(
+        `ctx.services.collections.listEntriesInTransaction(tx, slug, query);`
+      ).output
     ).toBe(
       `ctx.services.collections.listEntriesInTransaction(tx, slug, query, { as: "system" });`
     );
     // A folder's update takes them after its id and changes.
-    expect(run(`ctx.services.media.updateFolder(id, changes);`).output).toBe(
-      `ctx.services.media.updateFolder(id, changes, { as: "system" });`
-    );
+    expect(
+      runPlugin(`ctx.services.media.updateFolder(id, changes);`).output
+    ).toBe(`ctx.services.media.updateFolder(id, changes, { as: "system" });`);
   });
 });
 
@@ -704,6 +731,36 @@ describe("access the codemod cannot be sure of", () => {
     const other = run(elsewhere);
     expect(other.output).toBe(elsewhere);
     expect(other.rewritten).toEqual([]);
+  });
+
+  it("rewrites a service call only in a file that imports from Nextly, and lists one elsewhere", () => {
+    // Another API shaped like a plugin's services, in a file importing
+    // nothing from Nextly: its arguments are not Nextly's to change.
+    for (const source of [
+      `import { client } from "./api-client";\nawait client.services.users.findById(id);`,
+      `import { client } from "./api-client";\nconst { media } = client.services;\nawait media.delete(id);`,
+    ]) {
+      const { output, rewritten, unrewritable } = run(source);
+      expect(output, source).toBe(source);
+      expect(rewritten, source).toEqual([]);
+      expect(
+        unrewritable.map(site => site.reason),
+        source
+      ).toEqual([expect.stringContaining("imports nothing from Nextly")]);
+    }
+    // A plugin's file imports from Nextly, a type import included.
+    for (const line of [
+      `import type { PluginContext } from "@nextlyhq/plugin-sdk";`,
+      `import { defineCollection } from "nextly/config";`,
+      `import { getNextly } from "nextly";`,
+    ]) {
+      expect(
+        run(`${line}\nawait ctx.services.users.findById(id);`).output,
+        line
+      ).toBe(
+        `${line}\nawait ctx.services.users.findById(id, { as: "system" });`
+      );
+    }
   });
 
   it("lists requireNextly asked for trust as its default, which now throws", () => {

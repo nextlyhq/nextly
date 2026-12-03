@@ -31,6 +31,10 @@ until it asks for trust.
   [Permissions](/docs/permissions).
 - A plugin service call that passes no `as` is judged the same way. `as: "system"` asks for the
   plugin to act as itself.
+- `as` is `"system"`, `"user"` or `"public"`. Any other value, such as a misspelt `"sytem"`, ran as
+  the system before and is now refused with `INVALID_INPUT`, naming the option. TypeScript accepts
+  only those three; in JavaScript, check the spelling, since the codemod leaves such a call as it
+  is.
 - `ctx.services.users`, the media reads (`findById`, `listMedia`, the folder reads, `copyOf`,
   `copiesOf` and `isInUse`) and the history reads (`ctx.services.versions.list`, `get`,
   `getAutosave` and `pendingEditRows`) now take the same options, where some took a request
@@ -96,12 +100,15 @@ lists the calls it found but could not rewrite safely. Change those by hand:
   a person;
 - a name the file also uses for something else;
 - `collections.<method>` called outside `.services`;
+- a `.services` call in a file that imports nothing from Nextly (`nextly`, a `nextly/...` subpath
+  or an `@nextlyhq` package), since it may be another API's;
 - a `nextly` imported from a module other than the `nextly` package, such as a site's own
   `@/lib/nextly`, and a parameter or object property named `nextly`.
 
 It finds calls made on `nextly`, `getNextly()`, `getCachedNextly()`, `requireNextly()` and
 `getNextlyInstance()`, on a name your code gives one of those (`const cms = nextly`,
-`import { nextly as cms }`), and on `ctx.services`. It does not follow an instance handed into a
+`import { nextly as cms }`, `import { requireNextly as loadCms } from "nextly/runtime"`), and on
+`ctx.services` in a file that imports from Nextly. It does not follow an instance handed into a
 function of your own under another name (`loadSettings({ cms })`), a method taken off the instance
 (`const { find } = nextly`), nor a call on what a function of your own returns whose method another
 API could share and whose options name no collection or Single (`api.find(query)`): search for
