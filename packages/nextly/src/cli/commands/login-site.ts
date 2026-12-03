@@ -89,15 +89,22 @@ export function siteMessage(answer: SiteAnswer): string | null {
   if (typeof error !== "object" || error === null) return null;
   const message = (error as { message?: unknown }).message;
   if (typeof message !== "string") return null;
-  // Printed in the terminal: no control character from the site's answer may
-  // reach it, where an escape sequence could rewrite what the person reads.
-  let text = "";
-  for (const character of message) {
-    const code = character.codePointAt(0) ?? 0;
-    text += code < 0x20 || (code >= 0x7f && code < 0xa0) ? " " : character;
-  }
-  text = text.trim();
+  const text = terminalText(message);
   return text === "" ? null : text.slice(0, LONGEST_SITE_MESSAGE);
+}
+
+/**
+ * Text from the site, made safe to print in the terminal: every control
+ * character (an escape sequence, a line break, a bell) becomes a space, so
+ * nothing the site sends can rewrite what the person reads.
+ */
+export function terminalText(text: string): string {
+  let safe = "";
+  for (const character of text) {
+    const code = character.codePointAt(0) ?? 0;
+    safe += code < 0x20 || (code >= 0x7f && code < 0xa0) ? " " : character;
+  }
+  return safe.trim();
 }
 
 /**

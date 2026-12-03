@@ -53,6 +53,7 @@ import {
   callSite,
   siteMessage,
   siteOrigin,
+  terminalText,
   type SiteAnswer,
   type SiteFetch,
 } from "./login-site";
@@ -204,6 +205,22 @@ interface StartedPhoneSignIn {
   everyMs: number;
 }
 
+/** A phone sign-in's code as the site shows it: four letters, a dash, four. */
+const USER_CODE_SHAPE = /^[A-Z]{4}-[A-Z]{4}$/;
+
+/**
+ * How long to wait between polls: the site's interval, kept between a
+ * second and a minute, so a site that asks for none never has the command
+ * poll it in a tight loop, and one that asks for hours never stops it.
+ */
+function pollEveryMs(intervalSeconds: unknown): number {
+  const seconds =
+    typeof intervalSeconds === "number" && Number.isFinite(intervalSeconds)
+      ? Math.min(Math.max(intervalSeconds, 1), 60)
+      : 5;
+  return seconds * 1000;
+}
+
 /** Ask the site to start a phone sign-in, and read its answer. */
 async function startPhoneSignIn(
   site: string,
@@ -217,9 +234,12 @@ async function startPhoneSignIn(
   // conflict: its configuration turns phone sign-in off.
   if (started.status === 409) throw phoneSignInOff(site);
   const { userCode, pollToken, pageWithCode, intervalSeconds } = started.body;
+  // The code is printed for the person to compare: only one of its shape,
+  // eight letters, is, so nothing else the site sends reaches the terminal.
   if (
     started.status !== 201 ||
     typeof userCode !== "string" ||
+    !USER_CODE_SHAPE.test(userCode) ||
     typeof pollToken !== "string"
   ) {
     throw signInNotStarted(site, siteMessage(started));
@@ -233,7 +253,7 @@ async function startPhoneSignIn(
     // wait before its first poll. The site answers "expired" by its own
     // clock when the sign-in ends there.
     endsAt: deps.now() + APPROVAL_WAIT_MS,
-    everyMs: (typeof intervalSeconds === "number" ? intervalSeconds : 5) * 1000,
+    everyMs: pollEveryMs(intervalSeconds),
   };
 }
 
@@ -249,7 +269,10 @@ async function phoneSignIn(
       `Check that it shows the code ${started.userCode}, then approve.`
   );
   while (deps.now() < started.endsAt) {
-    await deps.sleep(started.everyMs);
+    // Never past the wait's own end.
+    await deps.sleep(
+      Math.min(started.everyMs, Math.max(started.endsAt - deps.now(), 0))
+    );
     const answer = await callSite(
       deps.fetch,
       site,
@@ -365,11 +388,10 @@ export async function runLogin(
   }
   // Who it is signed in as, so a person signed in to the admin as someone
   // else notices before the command line acts as them.
-  const email = tokens.email;
+  const email =
+    typeof tokens.email === "string" ? terminalText(tokens.email) : "";
   deps.logger.success(
-    typeof email === "string"
-      ? `Signed in to ${site} as ${email}.`
-      : `Signed in to ${site}.`
+    email !== "" ? `Signed in to ${site} as ${email}.` : `Signed in to ${site}.`
   );
 }
 

@@ -693,6 +693,79 @@ describe("nextly login", () => {
     expect(await store.read(site)).not.toBeNull();
   });
 
+  /** The site, with the phone start's or the finish's answer changed. */
+  function answeringWith(change: (body: Record<string, unknown>) => void) {
+    const changed: SiteFetch = async (url, init) => {
+      const answer = await siteFetch(url, init);
+      const body = (await answer.json()) as Record<string, unknown>;
+      change(body);
+      return { status: answer.status, json: async () => body };
+    };
+    return changed;
+  }
+
+  it.each([
+    ["nothing at all", 0, 1_000],
+    ["less than nothing", -5, 1_000],
+    ["longer than the whole wait", 1e9, 60_000],
+  ])(
+    "waits between polls neither less than a second nor more than a minute when the site asks for %s",
+    async (_case, intervalSeconds, expected) => {
+      const waits: number[] = [];
+      await runLogin(
+        site,
+        { device: true },
+        deps({
+          fetch: answeringWith(body => {
+            if ("intervalSeconds" in body)
+              body.intervalSeconds = intervalSeconds;
+          }),
+          sleep: async ms => {
+            waits.push(ms);
+            await approveFromThePrintedLink();
+          },
+        })
+      );
+      expect(waits[0]).toBe(expected);
+    }
+  );
+
+  it("refuses a phone code that is not one, printing nothing of it", async () => {
+    expect(
+      await failure(
+        runLogin(
+          site,
+          { device: true },
+          deps({
+            fetch: answeringWith(body => {
+              if (typeof body.userCode === "string") {
+                body.userCode = "\u001b[2J\u001b[1;1HBCDF-GHJK";
+              }
+            }),
+          })
+        )
+      )
+    ).toBe("SIGN_IN_NOT_STARTED");
+    expect(printed.join("\n")).not.toContain("\u001b");
+  });
+
+  it("prints no control character the site's email for the person carries", async () => {
+    await runLogin(
+      site,
+      {},
+      deps({
+        fetch: answeringWith(body => {
+          if (body.status === "signed-in") {
+            body.email = "user-1\u001b]0;evil\u0007@example.com";
+          }
+        }),
+      })
+    );
+    // The line naming who it is signed in as, where the email is printed.
+    expect(printed.at(-1)).toContain("Signed in to");
+    expect(printed.at(-1)).not.toMatch(/[\u0000-\u001f\u007f-\u009f]/u);
+  });
+
   it("prints no control character a site's message carries", async () => {
     const hostile: SiteFetch = async () => ({
       status: 400,
