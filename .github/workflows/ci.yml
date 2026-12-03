@@ -3,8 +3,20 @@ name: CI
 on:
   push:
     branches: [main, dev]
+  # A draft runs no browser test (each browser job's `if:`), so marking it ready
+  # has to start a run that does: `ready_for_review` beside the default three.
   pull_request:
     branches: [main, dev]
+    types: [opened, synchronize, reopened, ready_for_review]
+  # Nightly on `dev`, the default branch, for the one advisory leg that never
+  # runs on a `dev` push: `Browser tests (Cache Components off)`. Every
+  # other job skips on this event (`changes` does not run, and each depends on
+  # it), so the run costs that one job. At 03:43 UTC: over 2026-11-25 to 12-01
+  # the fewest runs of this workflow were created between 03:00 and 06:00,
+  # about a quarter of the busiest hour's; Admin speed and Builder speed run
+  # nightly in the same hours.
+  schedule:
+    - cron: "43 3 * * *"
   # The merge queue tests each pull request again, combined with the latest
   # `main` and anything ahead of it in the queue, and merges it only if the
   # required checks pass there too. A required job that did not run on this
@@ -117,6 +129,9 @@ jobs:
   # runs the full suite. Wrong guesses cost minutes instead of coverage.
   changes:
     name: Decide what this commit can affect
+    # Not on the nightly run, which exists for the one advisory leg below; every
+    # job that depends on this one skips with it.
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     # `actions: read` for one question: whether a newer push to `main` already
@@ -1786,8 +1801,9 @@ jobs:
     name: CI gate
     # `always()`, and it is the whole point: a gate that is skipped when
     # something upstream fails reports nothing, and nothing is what a required
-    # check must never report.
-    if: always()
+    # check must never report. The nightly run tests one advisory leg on `dev`
+    # and gates no merge, so it has no verdict to give.
+    if: always() && github.event_name != 'schedule'
     needs:
       - changes
       - comments
@@ -1820,6 +1836,13 @@ jobs:
           RESULTS: ${{ toJSON(needs) }}
           INERT: ${{ needs.changes.outputs.inert }}
           SUPERSEDED: ${{ needs.changes.outputs.superseded }}
+          # A draft pull request skips its browser jobs until it is marked
+          # ready, which runs this workflow again; the gate accepts that skip
+          # for the jobs named here, on a draft alone. Each one's `if:` reads
+          # `github.event.pull_request.draft`, and a test holds the two lists
+          # to each other.
+          DRAFT: ${{ github.event.pull_request.draft == true }}
+          DEFERRED_ON_DRAFT: e2e-postgres e2e-mysql
         run: node scripts/ci-gate.mjs
 
   # While pull requests narrow their unit tests, every commit on `main` must have
@@ -1886,7 +1909,10 @@ jobs:
   e2e:
     name: Browser tests
     needs: changes
-    if: needs.changes.outputs.inert != 'true'
+    # Not on a draft pull request: the browser tests wait until it is marked
+    # ready, which starts a run of its own (`ready_for_review` above). For a
+    # push or the queue the field is absent, so this reads as not a draft.
+    if: needs.changes.outputs.inert != 'true' && github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     # The remote cache's credentials, unlocked only for a push to `main` or
     # `dev` (see `env:` at the top of this file).
@@ -2057,7 +2083,9 @@ jobs:
   e2e-postgres:
     name: Browser tests (PostgreSQL)
     needs: changes
-    if: needs.changes.outputs.inert != 'true'
+    # Not on a draft, as `e2e`; `CI gate` reads that skip as deferred, since
+    # this job is in its `DEFERRED_ON_DRAFT`.
+    if: needs.changes.outputs.inert != 'true' && github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -2152,7 +2180,9 @@ jobs:
   e2e-mysql:
     name: Browser tests (MySQL)
     needs: changes
-    if: needs.changes.outputs.inert != 'true'
+    # Not on a draft, as `e2e`; `CI gate` reads that skip as deferred, since
+    # this job is in its `DEFERRED_ON_DRAFT`.
+    if: needs.changes.outputs.inert != 'true' && github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -2238,14 +2268,33 @@ jobs:
   # it off, so the admin and the content routes are held to both, here with the
   # same production server and dev-server specs as `e2e`.
   #
-  # Scoped on a pull request to what can behave differently between the two
-  # modes: the playground, the admin and the styles it draws with, the runtime
-  # that renders content routes, the browser suite itself and this workflow.
-  # Run on every push to main and in the merge queue. Advisory, and reported on
-  # main by `main-red`, as `cache-components` is.
+  # Advisory, and reported on main by `main-red`, as `cache-components` is.
+  # So it runs where main's verdict and the queue need it, on a push to main,
+  # main's catch-up dispatch and in the merge queue, and nightly on `dev` (the
+  # `schedule` above), rather than on every `dev` push and pull request: an
+  # hour of runner for a check that blocks nothing. A pull request asks for it
+  # with the `ci:advisory-checks` label, read from its next push or when it is
+  # marked ready; never on a draft. There it is scoped further, below, to what
+  # can behave differently between the two modes: the playground, the admin
+  # and the styles it draws with, the runtime that renders content routes, the
+  # browser suite itself and this workflow.
+  #
+  # On the nightly run `ci` does not run, so the condition reads that skip as
+  # expected there, and nowhere else: a `ci` that failed or was skipped on any
+  # other event still skips this job, as `needs` alone would.
   e2e-cache-components-off:
     name: Browser tests (Cache Components off)
     needs: [ci]
+    if: >-
+      !cancelled() && (
+        (github.event_name == 'schedule' && needs.ci.result == 'skipped') ||
+        (needs.ci.result == 'success' && (
+          github.event_name == 'merge_group' ||
+          ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main') ||
+          (github.event_name == 'pull_request' && github.event.pull_request.draft != true &&
+            contains(github.event.pull_request.labels.*.name, 'ci:advisory-checks'))
+        ))
+      )
     runs-on: ubuntu-latest
     # Whether its check ran; see `dev-reload`.
     outputs:

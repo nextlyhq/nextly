@@ -150,6 +150,36 @@ describe("the Content navigation's removed-from-code mark", () => {
   });
 });
 
+/**
+ * The Content panel's props over these collections: one Collections heading
+ * listing them all, as a server that sets no groups answers, searched by
+ * nothing, every page arrived.
+ */
+function panelProps(collections: Array<{ name: string }>) {
+  const types = {
+    collections: collections as never,
+    singles: [],
+    plugin: { collections: 0, singles: 0 },
+  };
+  return {
+    groups: [
+      {
+        kind: "collections" as const,
+        items: collections.map(c => ({
+          kind: "collection" as const,
+          slug: c.name,
+        })),
+      },
+    ],
+    listed: types,
+    matched: types,
+    available: { collections: true, singles: true },
+    complete: { collections: true, singles: true },
+    search: "",
+    isActive: () => false,
+  };
+}
+
 describe("the Content panel's Removed fold", () => {
   it("keeps removed collections out of the list, behind a fold that starts closed", async () => {
     const { ContentCollections } = await import(
@@ -162,14 +192,7 @@ describe("the Content panel's Removed fold", () => {
     function Panel() {
       const folds = useContentFolds();
       return (
-        <ContentCollections
-          matched={lists.collections as never}
-          pluginMatches={0}
-          loading={false}
-          search=""
-          isActive={() => false}
-          folds={folds}
-        />
+        <ContentCollections {...panelProps(lists.collections)} folds={folds} />
       );
     }
     render(
@@ -200,11 +223,7 @@ describe("the Content panel's Removed fold", () => {
     render(
       <TooltipProvider>
         <ContentCollections
-          matched={kept as never}
-          pluginMatches={0}
-          loading={false}
-          search=""
-          isActive={() => false}
+          {...panelProps(kept)}
           folds={{ isFolded: () => false, toggle: () => {} }}
         />
       </TooltipProvider>

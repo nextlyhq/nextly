@@ -37,6 +37,16 @@ test.beforeAll(async ({ request }) => {
       unique: false,
       index: false,
     },
+    {
+      // A long label, so the condition picker has to cut it to fit its card.
+      name: "first_draft_author",
+      type: "text",
+      label:
+        "The name of the person who wrote the very first draft of this article",
+      required: false,
+      unique: false,
+      index: false,
+    },
   ]);
 });
 
@@ -187,4 +197,59 @@ test.describe("the field drawer", () => {
       await expect(sheet).toHaveCount(0);
     });
   }
+
+  test("offers the six widths on one line at the docked width", async ({
+    page,
+  }) => {
+    await openBuilder(page, 1440);
+    await openHeadline(page);
+    const drawer = docked(page);
+    const widths = drawer
+      .getByRole("radiogroup", { name: "Width in the form" })
+      .getByRole("radio");
+    await expect(widths).toHaveText([
+      "25%",
+      "33%",
+      "50%",
+      "66%",
+      "75%",
+      "100%",
+    ]);
+    const tops = await widths.evaluateAll(each =>
+      each.map(radio => Math.round(radio.getBoundingClientRect().top))
+    );
+    expect(new Set(tops).size).toBe(1);
+  });
+
+  test("keeps a chosen condition source inside its card", async ({ page }) => {
+    await openBuilder(page, 1440);
+    await openHeadline(page);
+    const drawer = docked(page);
+    await drawer.getByRole("tab", { name: "Conditions" }).click();
+    await drawer.getByRole("button", { name: "Add condition" }).click();
+    // Add condition starts on the first field beside this one (the built-in
+    // Title); choose the long-label one, which is the case under test.
+    await drawer.getByRole("combobox", { name: /^Condition field/ }).click();
+    await page
+      .getByRole("option", { name: /very first draft of this article/ })
+      .click();
+    const card = drawer
+      .getByText("Show this field when:")
+      .locator("xpath=ancestor::div[contains(@class,'rounded-md')][1]");
+    const picker = drawer.getByRole("combobox", { name: /^Condition field: / });
+    await expect(picker).toBeVisible();
+    const [cardBox, pickerBox] = await Promise.all([
+      card.boundingBox(),
+      picker.boundingBox(),
+    ]);
+    if (!cardBox || !pickerBox)
+      throw new Error("the card or picker has no box");
+    expect(pickerBox.x).toBeGreaterThanOrEqual(cardBox.x);
+    expect(pickerBox.x + pickerBox.width).toBeLessThanOrEqual(
+      cardBox.x + cardBox.width + 0.5
+    );
+    // One line: no taller than the picker is drawn for a short label.
+    expect(pickerBox.height).toBeLessThanOrEqual(40);
+    await expect(picker).toHaveAttribute("title", /very first draft/);
+  });
 });

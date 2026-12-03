@@ -84,6 +84,23 @@ const ITEM_CLASS =
   "flex min-h-10 min-w-0 flex-1 items-center gap-2.5 rounded-md px-1.5 outline-none";
 
 /**
+ * A field's type box: its type's short mark in a small square, as the board
+ * draws it on a row and at the head of the field's settings. Decorative: the
+ * plain type name is always written beside it.
+ */
+export function FieldTypeMark({ type }: { type: string }): JSX.Element {
+  return (
+    <span
+      aria-hidden="true"
+      data-testid="field-type-mark"
+      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-border bg-muted text-[10px] font-semibold tracking-[.02em] text-foreground"
+    >
+      {fieldTypeMark(type)}
+    </span>
+  );
+}
+
+/**
  * One badge as a pill: a row draws its badges with it, and anything that
  * shows a row's badge apart from the row (a breadcrumb's crumb) draws it the
  * same way.
@@ -130,13 +147,7 @@ function FieldListRowContent({
 }: FieldListRowContentProps): JSX.Element {
   return (
     <>
-      <span
-        aria-hidden="true"
-        data-testid="field-type-mark"
-        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-border bg-muted text-[10px] font-semibold tracking-[.02em] text-foreground"
-      >
-        {fieldTypeMark(type)}
-      </span>
+      <FieldTypeMark type={type} />
       <span className="flex min-w-24 flex-1 flex-col">
         <span
           className={cn(

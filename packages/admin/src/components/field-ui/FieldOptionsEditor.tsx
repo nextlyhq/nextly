@@ -591,6 +591,20 @@ export function FieldOptionsEditor({
         </div>
       </div>
 
+      {/* The columns' captions, above the inputs they name, as a table's
+          headings are. */}
+      {options.length > 0 && (
+        <div
+          data-testid="field-options-captions"
+          className="flex items-center gap-2 px-2 text-xs text-muted-foreground"
+        >
+          <div className="w-6" />
+          <div className="flex-1">Label (displayed)</div>
+          <div className="flex-1">Value (stored)</div>
+          <div className="w-7" />
+        </div>
+      )}
+
       {options.length > 0 ? (
         <DndContext
           sensors={sensors}
@@ -631,15 +645,6 @@ export function FieldOptionsEditor({
           {duplicateValues.map(value => `"${value}"`).join(", ")}. Each
           option&apos;s stored value must be unique.
         </p>
-      )}
-
-      {options.length > 0 && (
-        <div className="flex items-center gap-2 px-2 text-xs text-muted-foreground">
-          <div className="w-6" />
-          <div className="flex-1">Label (displayed)</div>
-          <div className="flex-1">Value (stored)</div>
-          <div className="w-7" />
-        </div>
       )}
 
       {allowImport && (

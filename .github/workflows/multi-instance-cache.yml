@@ -20,8 +20,11 @@ name: Multi-instance cache
 on:
   push:
     branches: [main, dev]
+  # A draft runs nothing here until it is marked ready (`changes` below), and
+  # marking it ready starts the run that does.
   pull_request:
     branches: [main, dev]
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "packages/nextly/src/runtime/cache/**"
       - "packages/nextly/src/revalidation/**"
@@ -55,6 +58,9 @@ concurrency:
 jobs:
   changes:
     name: Decide whether this commit can affect the shared cache
+    # Not on a draft pull request; the suite below needs this job, so it skips
+    # with it.
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

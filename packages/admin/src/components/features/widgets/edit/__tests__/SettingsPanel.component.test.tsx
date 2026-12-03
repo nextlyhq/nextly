@@ -298,13 +298,13 @@ describe("the settings sheet with content settings", () => {
     const onSave = open({ collection: "posts" }, withFilter);
     await userEvent.click(screen.getByRole("button", { name: "+ Add filter" }));
     await userEvent.click(
-      screen.getByRole("combobox", { name: "Condition field" })
+      screen.getByRole("combobox", { name: /^Condition field/ })
     );
     await userEvent.click(screen.getByRole("option", { name: "Title" }));
     // The row has a field and no value yet, which writes nothing; the field
     // must still be the one chosen.
     expect(
-      screen.getByRole("combobox", { name: "Condition field" }).textContent
+      screen.getByRole("combobox", { name: /^Condition field/ }).textContent
     ).toContain("Title");
     await userEvent.type(
       screen.getByRole("textbox", { name: "Condition value" }),
@@ -329,7 +329,7 @@ describe("the settings sheet with content settings", () => {
       screen.getByText("This card has a filter that can't be shown here.")
     ).toBeTruthy();
     expect(
-      screen.queryByRole("combobox", { name: "Condition field" })
+      screen.queryByRole("combobox", { name: /^Condition field/ })
     ).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "Clear filter" }));
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -398,7 +398,7 @@ describe("the settings sheet with content settings", () => {
     open({ collection: "posts" }, withFilter);
     await userEvent.click(screen.getByRole("button", { name: "+ Add filter" }));
     await userEvent.click(
-      screen.getByRole("combobox", { name: "Condition field" })
+      screen.getByRole("combobox", { name: /^Condition field/ })
     );
     await userEvent.click(screen.getByRole("option", { name: "State" }));
     await userEvent.click(
@@ -446,7 +446,7 @@ describe("the settings sheet with content settings", () => {
     const onSave = open({ collection: "posts" }, withFilter);
     await userEvent.click(screen.getByRole("button", { name: "+ Add filter" }));
     await userEvent.click(
-      screen.getByRole("combobox", { name: "Condition field" })
+      screen.getByRole("combobox", { name: /^Condition field/ })
     );
     // Updated is a field of Posts only, and the row is left without a value.
     await userEvent.click(screen.getByRole("option", { name: "Updated" }));
