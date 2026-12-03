@@ -224,7 +224,7 @@ reason.
 
 ## Storage (per-adapter)
 
-The default storage backend is **local disk** under `./public/uploads/`. No env vars are needed for default storage.
+The default storage backend is **local disk** under `./.nextly/uploads/`. No env vars are needed for default storage.
 
 Cloud adapters are opt-in. The variables below are read **by the adapter packages**, not by the central env schema, so they only need to exist when you actually configure that adapter in `nextly.config.ts`. Nothing else (env-validation, etc.) checks for them.
 

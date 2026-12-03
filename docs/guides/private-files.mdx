@@ -137,7 +137,7 @@ A private store is the home of private files by default (`defaultForPrivateFiles
 
 ### On the local disk
 
-A private collection that no storage plugin lists, with no plugin marked `defaultForPrivateFiles`, is kept on the local disk, in `.nextly/private` below your app's root: beside `public/`, never inside it, so Next.js never serves what it holds. Media uploads still go to `public/uploads` as before.
+A private collection that no storage plugin lists, with no plugin marked `defaultForPrivateFiles`, is kept on the local disk, in `.nextly/private` below your app's root: beside `public/`, never inside it, so Next.js never serves what it holds. Media uploads go beside it, to `.nextly/uploads`, served by your app's uploads route (see [Media & Storage](/docs/guides/media-storage#how-local-uploads-are-served)); persist and back up `.nextly/`.
 
 The links a bucket would sign are Nextly's own here, all to one route, `/admin/api/files/local/:token`:
 

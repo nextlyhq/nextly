@@ -1,11 +1,12 @@
 /**
- * The route that serves local uploads Next.js has no static file for.
+ * The route that serves local uploads, kept outside `public/`.
  *
  * Driven through the real `MediaStorage` and `LocalStorageAdapter` over a
- * temporary folder, with only the singleton accessor and Nextly's start-up
- * replaced: which adapter answers, how a URL becomes a path, and whether
- * that path stays in the folder are the properties under test, so none of
- * them is doubled.
+ * temporary folder, with only the singleton accessor, Nextly's start-up and
+ * the two read decisions replaced: which adapter answers, how a URL becomes a
+ * path, and whether that path stays in the folder are the properties under
+ * test, so none of them is doubled. The decisions themselves are the media
+ * route's, checked end to end in `local-uploads-through-nextly`.
  *
  * @module api/uploads.test
  */
@@ -22,6 +23,22 @@ import type { IStorageAdapter } from "../storage/types";
 
 const mocks = vi.hoisted(() => ({
   storage: null as MediaStorage | null,
+  /** Whether the Public role reads media. */
+  visitorReads: true,
+  /** Whether the request's credential may read media. */
+  callerReads: false,
+}));
+
+vi.mock("../auth/resource-readable", () => ({
+  visitorReadsSystemResource: vi.fn(async () => mocks.visitorReads),
+}));
+
+vi.mock("../auth/middleware", () => ({
+  requirePermission: vi.fn(async () =>
+    mocks.callerReads ? { userId: "reader" } : { statusCode: 401 }
+  ),
+  isErrorResponse: (result: object | null) =>
+    result !== null && "statusCode" in result,
 }));
 
 vi.mock("../init", () => ({
@@ -54,7 +71,7 @@ let adapter: LocalStorageAdapter;
 
 beforeEach(async () => {
   root = await fs.mkdtemp(path.join(os.tmpdir(), "nextly-uploads-route-"));
-  uploads = path.join(root, "public", "uploads");
+  uploads = path.join(root, ".nextly", "uploads");
   await fs.mkdir(uploads, { recursive: true });
   mocks.storage = new MediaStorage({
     local: { uploadDir: uploads, publicPath: "/uploads" },
@@ -66,6 +83,8 @@ beforeEach(async () => {
 
 afterEach(async () => {
   mocks.storage = null;
+  mocks.visitorReads = true;
+  mocks.callerReads = false;
   await fs.rm(root, { recursive: true, force: true });
 });
 
@@ -321,13 +340,24 @@ describe("what is not served", () => {
   });
 
   it("a file beside the storage folder, reached by an encoded ../, is 404", async () => {
-    await fs.writeFile(path.join(root, "public", "secret.txt"), "private");
+    await fs.writeFile(
+      path.join(path.dirname(uploads), "secret.txt"),
+      "private"
+    );
     const response = await get("/uploads/..%2Fsecret.txt");
     expect(response.status).toBe(404);
   });
 
+  it("a private file beside the uploads folder, reached by an encoded ../, is 404", async () => {
+    const privateDir = path.join(path.dirname(uploads), "private");
+    await fs.mkdir(privateDir, { recursive: true });
+    await fs.writeFile(path.join(privateDir, "secret.png"), PNG);
+    const response = await get("/uploads/..%2Fprivate%2Fsecret.png");
+    expect(response.status).toBe(404);
+  });
+
   it("a sibling folder sharing the storage folder's name as a prefix is 404", async () => {
-    const sibling = path.join(root, "public", "uploads-private");
+    const sibling = path.join(path.dirname(uploads), "uploads-private");
     await fs.mkdir(sibling);
     await fs.writeFile(path.join(sibling, "secret.txt"), "private");
     const response = await get("/uploads/....//uploads-private/secret.txt");
@@ -463,5 +493,36 @@ describe("local adapters whose URLs nest", () => {
     expect((await bytesOf(response)).toString()).toBe(
       "from the documents folder"
     );
+  });
+});
+
+describe("who a file is served to", () => {
+  it("is anyone while visitors may read media, kept by any cache", async () => {
+    const url = await upload("open.png", PNG);
+    const response = await get(url);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe(
+      "public, max-age=31536000, immutable"
+    );
+  });
+
+  it("is a caller who may read media when visitors may not, kept by nobody", async () => {
+    mocks.visitorReads = false;
+    mocks.callerReads = true;
+    const url = await upload("gated.png", PNG);
+    const response = await get(url, { authorization: "Bearer key" });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(await bytesOf(response)).toEqual(PNG);
+  });
+
+  it("is nobody else: 404, kept by nobody, whether or not the file is there", async () => {
+    mocks.visitorReads = false;
+    const url = await upload("refused.png", PNG);
+    for (const address of [url, "/uploads/2026/01/none.png"]) {
+      const response = await get(address);
+      expect(response.status).toBe(404);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+    }
   });
 });
