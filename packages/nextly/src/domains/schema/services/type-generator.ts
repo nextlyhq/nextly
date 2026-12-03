@@ -46,6 +46,7 @@ import type { DynamicCollectionRecord } from "../../../schemas/dynamic-collectio
 import type { DynamicFieldGroupRecord } from "../../../schemas/dynamic-field-groups/types";
 import type { DynamicSingleRecord } from "../../../schemas/dynamic-singles/types";
 import type { UserFieldDefinitionRecord } from "../../../schemas/user-field-definitions/types";
+import { addressableFieldsOf } from "../../../shared/addressable-fields";
 import { DEFAULT_TYPESCRIPT_CONFIG } from "../../../shared/types/config";
 import { extractFieldGroupReferences } from "../../field-groups/storage/field-group-field-type";
 import { currentFieldGroupTypeKey } from "../../field-groups/storage/field-group-type-key";
@@ -582,7 +583,7 @@ export class TypeGenerator {
     lines.push(DOCUMENT_VERSION_MEMBER);
 
     // Generate field types
-    for (const field of collection.fields) {
+    for (const field of addressableFieldsOf(collection.fields)) {
       if (!isDataField(field) && !isPluginDataField(field)) continue;
 
       const fieldType = this.generateFieldType(
@@ -671,7 +672,7 @@ export class TypeGenerator {
     lines.push(DOCUMENT_VERSION_MEMBER);
 
     // Generate field types
-    for (const field of single.fields) {
+    for (const field of addressableFieldsOf(single.fields)) {
       if (!isDataField(field) && !isPluginDataField(field)) continue;
 
       const fieldType = this.generateFieldType(
@@ -759,7 +760,7 @@ export class TypeGenerator {
     lines.push(`  ${currentFieldGroupTypeKey}: "${component.slug}";`);
 
     // Generate field types
-    for (const field of component.fields) {
+    for (const field of addressableFieldsOf(component.fields)) {
       if (!isDataField(field) && !isPluginDataField(field)) continue;
 
       const fieldType = this.generateFieldType(
@@ -1337,7 +1338,7 @@ ${properties}
   ): string {
     const lines: string[] = [];
 
-    for (const field of fields) {
+    for (const field of addressableFieldsOf(fields)) {
       if (!isDataField(field) && !isPluginDataField(field)) continue;
 
       const fieldType = this.generateFieldType(
@@ -1639,7 +1640,7 @@ ${properties}
     builtIn: readonly string[]
   ): string {
     const names = [...builtIn];
-    for (const field of fields) {
+    for (const field of addressableFieldsOf(fields)) {
       if (!("name" in field) || !field.name) continue;
       if (isDateField(field) || pluginStorageFieldType(field) === "date") {
         names.push(field.name);

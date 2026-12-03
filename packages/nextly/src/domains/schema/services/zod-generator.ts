@@ -42,7 +42,8 @@ import {
   ICON_ID_PATTERN,
 } from "../../../collections/fields/types/icon";
 import type { DynamicCollectionRecord } from "../../../schemas/dynamic-collections/types";
-import { isRequired } from "../../../shared/lib/entry-validation";
+import { addressableFieldsOf } from "../../../shared/addressable-fields";
+import { isRequired, numberRule } from "../../../shared/lib/entry-validation";
 import { relationHoldsReferenceList } from "../field-rules";
 
 import { fieldAdmitsNull } from "./field-nullability";
@@ -139,6 +140,20 @@ export interface ZodGeneratorOptions {
  * const indexFile = generator.generateIndexFile(collections);
  * ```
  */
+/**
+ * `.min(n)` or `.max(n)` for a field's `key` rule, read in either spelling, on the field or under
+ * `validation` as the Builder writes it (`numberRule`, the entry validator's own lookup), or
+ * nothing when the field states no such rule.
+ */
+function boundOf(
+  field: DataFieldConfig,
+  key: string,
+  method: "min" | "max"
+): string {
+  const value = numberRule(field, key);
+  return value === undefined ? "" : `.${method}(${value})`;
+}
+
 export class ZodGenerator {
   private readonly generateTypes: boolean;
 
@@ -361,7 +376,7 @@ export class ZodGenerator {
     lines.push(`  _rev: z.string().optional(),`);
 
     // Add field schemas
-    for (const field of collection.fields) {
+    for (const field of addressableFieldsOf(collection.fields)) {
       if (!isDataField(field) && !isPluginDataField(field)) continue;
 
       const fieldSchema = this.generateFieldSchema(field);
@@ -453,12 +468,8 @@ export class ZodGenerator {
     // Textarea fields
     else if (isTextareaField(field)) {
       zodSchema = "z.string()";
-      if ("minLength" in field && field.minLength !== undefined) {
-        modifiers.push(`.min(${field.minLength})`);
-      }
-      if ("maxLength" in field && field.maxLength !== undefined) {
-        modifiers.push(`.max(${field.maxLength})`);
-      }
+      modifiers.push(boundOf(field, "minLength", "min"));
+      modifiers.push(boundOf(field, "maxLength", "max"));
     }
     // RichText fields
     else if (isRichTextField(field)) {
@@ -471,12 +482,8 @@ export class ZodGenerator {
     // Password fields
     else if (isPasswordField(field)) {
       zodSchema = "z.string()";
-      if ("minLength" in field && field.minLength !== undefined) {
-        modifiers.push(`.min(${field.minLength})`);
-      }
-      if ("maxLength" in field && field.maxLength !== undefined) {
-        modifiers.push(`.max(${field.maxLength})`);
-      }
+      modifiers.push(boundOf(field, "minLength", "min"));
+      modifiers.push(boundOf(field, "maxLength", "max"));
     }
     // Code fields
     else if (isCodeField(field)) {
@@ -592,12 +599,8 @@ export class ZodGenerator {
   private buildTextSchema(field: DataFieldConfig): string {
     const modifiers: string[] = [];
 
-    if ("minLength" in field && field.minLength !== undefined) {
-      modifiers.push(`.min(${field.minLength})`);
-    }
-    if ("maxLength" in field && field.maxLength !== undefined) {
-      modifiers.push(`.max(${field.maxLength})`);
-    }
+    modifiers.push(boundOf(field, "minLength", "min"));
+    modifiers.push(boundOf(field, "maxLength", "max"));
 
     const baseSchema = `z.string()${modifiers.join("")}`;
 
@@ -605,12 +608,8 @@ export class ZodGenerator {
     if ("hasMany" in field && field.hasMany) {
       let arraySchema = `z.array(${baseSchema})`;
 
-      if ("minRows" in field && field.minRows !== undefined) {
-        arraySchema += `.min(${field.minRows})`;
-      }
-      if ("maxRows" in field && field.maxRows !== undefined) {
-        arraySchema += `.max(${field.maxRows})`;
-      }
+      arraySchema += boundOf(field, "minRows", "min");
+      arraySchema += boundOf(field, "maxRows", "max");
 
       return arraySchema;
     }
@@ -624,12 +623,8 @@ export class ZodGenerator {
   private buildNumberSchema(field: DataFieldConfig): string {
     const modifiers: string[] = [];
 
-    if ("min" in field && field.min !== undefined) {
-      modifiers.push(`.min(${field.min})`);
-    }
-    if ("max" in field && field.max !== undefined) {
-      modifiers.push(`.max(${field.max})`);
-    }
+    modifiers.push(boundOf(field, "min", "min"));
+    modifiers.push(boundOf(field, "max", "max"));
 
     const baseSchema = `z.number()${modifiers.join("")}`;
 
@@ -637,12 +632,8 @@ export class ZodGenerator {
     if ("hasMany" in field && field.hasMany) {
       let arraySchema = `z.array(${baseSchema})`;
 
-      if ("minRows" in field && field.minRows !== undefined) {
-        arraySchema += `.min(${field.minRows})`;
-      }
-      if ("maxRows" in field && field.maxRows !== undefined) {
-        arraySchema += `.max(${field.maxRows})`;
-      }
+      arraySchema += boundOf(field, "minRows", "min");
+      arraySchema += boundOf(field, "maxRows", "max");
 
       return arraySchema;
     }
@@ -775,12 +766,8 @@ export class ZodGenerator {
     let arraySchema = `z.array(${itemSchema})`;
 
     // Apply min/max rows
-    if ("minRows" in field && field.minRows !== undefined) {
-      arraySchema += `.min(${field.minRows})`;
-    }
-    if ("maxRows" in field && field.maxRows !== undefined) {
-      arraySchema += `.max(${field.maxRows})`;
-    }
+    arraySchema += boundOf(field, "minRows", "min");
+    arraySchema += boundOf(field, "maxRows", "max");
 
     return arraySchema;
   }
@@ -804,12 +791,8 @@ export class ZodGenerator {
   private buildChipsSchema(field: DataFieldConfig): string {
     let arraySchema = "z.array(z.string())";
 
-    if ("minChips" in field && field.minChips !== undefined) {
-      arraySchema += `.min(${field.minChips})`;
-    }
-    if ("maxChips" in field && field.maxChips !== undefined) {
-      arraySchema += `.max(${field.maxChips})`;
-    }
+    arraySchema += boundOf(field, "minChips", "min");
+    arraySchema += boundOf(field, "maxChips", "max");
 
     return arraySchema;
   }
@@ -826,7 +809,7 @@ export class ZodGenerator {
   ): string {
     const fieldSchemas: string[] = [...leading];
 
-    for (const field of fields) {
+    for (const field of addressableFieldsOf(fields)) {
       if (!isDataField(field) && !isPluginDataField(field)) continue;
 
       const fieldSchema = this.generateFieldSchema(field);

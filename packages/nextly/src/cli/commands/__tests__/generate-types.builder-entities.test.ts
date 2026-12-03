@@ -11,7 +11,14 @@
  * them. Driven through the commands themselves, with only the config loader
  * replaced, so the definition file is read from the project as a run reads it.
  */
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -87,6 +94,11 @@ async function site(
             // An upload as the Builder stores it: no target, since it always
             // points at media.
             { name: "cover", type: "upload" },
+            // A bound as the Builder stores it, under `validation`.
+            { name: "summary", type: "text", validation: { minLength: 3 } },
+            // A group with no name, which only lays its field out: `location`
+            // is stored on the entry itself.
+            { type: "group", fields: [{ name: "location", type: "text" }] },
           ],
         },
         {
@@ -124,7 +136,7 @@ async function site(
 /** Runs `generate:types` in `cwd`, answering what it warned. */
 async function generate(
   cwd: string,
-  options: { declare?: boolean } = {}
+  options: { declare?: boolean; zod?: boolean } = {}
 ): Promise<string[]> {
   const context = createContext({ cwd });
   for (const quiet of [
@@ -169,6 +181,14 @@ async function build(
 }
 
 const typesOf = (cwd: string) => readFile(join(cwd, TYPES_FILE), "utf8");
+
+/** The generated Zod schema file whose name starts with `prefix`. */
+async function zodOf(cwd: string, prefix: string): Promise<string> {
+  const dir = join(cwd, "src/db/schemas/collections/zod");
+  const name = (await readdir(dir)).find(file => file.startsWith(prefix));
+  if (name === undefined) throw new Error(`no Zod schema starting ${prefix}`);
+  return readFile(join(dir, name), "utf8");
+}
 
 /**
  * Compiles `source` against the generated types, with `nextly` resolving to a
@@ -235,6 +255,26 @@ describe("generate:types with Schema Builder entities", () => {
     const types = await typesOf(cwd);
 
     expect(types).toMatch(/cover\??: string \| MediaFile\b/);
+  });
+
+  it("types the fields of a group with no name where the group sits", async () => {
+    const cwd = await site();
+
+    await generate(cwd, { zod: true });
+    const types = await typesOf(cwd);
+    const zod = await zodOf(cwd, "open");
+
+    expect(types).toMatch(/\blocation\??: /);
+    expect(zod).toMatch(/\blocation: z\./);
+  });
+
+  it("carries a Builder field's bounds under validation into its Zod schema", async () => {
+    const cwd = await site();
+
+    await generate(cwd, { zod: true });
+    const zod = await zodOf(cwd, "open");
+
+    expect(zod).toMatch(/summary: z\.string\(\)\.min\(3\)/);
   });
 
   it("names the Builder collection's events and permissions in EventName and PermissionSlug", async () => {
