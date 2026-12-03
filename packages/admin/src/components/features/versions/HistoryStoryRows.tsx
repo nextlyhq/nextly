@@ -179,7 +179,12 @@ function VersionTag({ version }: { version: VersionMeta }) {
 
 export interface VersionStoryRowProps {
   scope: VersionScope;
-  entry: Pick<StoryVersion, "version" | "parts" | "publish" | "folded">;
+  /**
+   * The row's version; `publishedBy` names a release that published it, and a
+   * save folded under a publish has none.
+   */
+  entry: Pick<StoryVersion, "version" | "parts" | "publish" | "folded"> &
+    Partial<Pick<StoryVersion, "publishedBy">>;
   /** The version this one is compared with, for its changed fields. */
   previous: (version: VersionMeta) => Predecessor;
   partsLabel: PartsLabel;
