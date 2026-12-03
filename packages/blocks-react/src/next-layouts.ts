@@ -118,11 +118,45 @@ export function checkedLayoutsProvider(
   return value as BlocksLayoutsProvider;
 }
 
+/**
+ * The providers handed to a Single's route, each a copy made for that route
+ * by {@link defaultOnlyProvider}. Kept by identity, so nothing about them is
+ * public and no entry's field can claim the same treatment.
+ */
+const DEFAULT_ONLY = new WeakSet<BlocksLayoutsProvider>();
+
+/**
+ * `provider`, checked, as a Single's route takes it: every entry it draws
+ * follows the site's default.
+ *
+ * A Single has no Layout picker and no switch of its own, so it never reads
+ * one off the document: a Single whose fields happen to share the page
+ * fields' names must not choose another set, or none, by accident. The copy
+ * reads the default through the same provider, so its reads and tags are the
+ * ones every page that follows the default makes.
+ */
+export function defaultOnlyProvider(
+  value: unknown
+): BlocksLayoutsProvider | undefined {
+  const provider = checkedLayoutsProvider(value);
+  if (provider === undefined) return undefined;
+  const copy: BlocksLayoutsProvider = { ...provider };
+  DEFAULT_ONLY.add(copy);
+  return copy;
+}
+
+/** The choice of an entry that names no Layout and keeps its regions. */
+const FOLLOWS_DEFAULT: PageLayoutChoice = {
+  layout: null,
+  noHeaderFooter: false,
+};
+
 /** What the entry says about its Layout, read through the configured names. */
 function pageChoice(
   entry: ContentEntry,
   provider: BlocksLayoutsProvider
 ): PageLayoutChoice {
+  if (DEFAULT_ONLY.has(provider)) return FOLLOWS_DEFAULT;
   const fields = provider.pageFields ?? {};
   return {
     layout: layoutRelationId(entry[fields.layout ?? "layout"]),
