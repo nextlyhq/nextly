@@ -95,6 +95,10 @@ function reads(
     siteDefault: async () => "main",
     layoutsSlug: () => "layouts",
     layoutEditHref: id => `/sets/${id}`,
+    readableSingles: async slugs =>
+      slugs
+        .filter(slug => readableIds.has(slug))
+        .map(slug => ({ id: slug, title: `Single ${slug}`, published: true })),
     readable: async (collection, ids) =>
       ids
         .filter(id => readableIds.has(id))

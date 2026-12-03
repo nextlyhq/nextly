@@ -13,7 +13,9 @@
  * - a person who may not read the pages is told how many, never their names;
  * - a page is named as its collection names its entries (`useAsTitle`);
  * - a header & footer set placing the form through a component is listed as
- *   a set, apart from the pages, and the site's default is said to be it.
+ *   a set, apart from the pages, and the site's default is said to be it;
+ * - a Single placing the form (a homepage, most often) is named by its label
+ *   for someone who may read it, and counted for someone who may not.
  */
 process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
@@ -30,7 +32,7 @@ import {
   type TestDialect,
   type TestNextly,
 } from "@nextlyhq/plugin-sdk/testing";
-import { defineCollection, text } from "nextly/config";
+import { defineCollection, defineSingle, text } from "nextly/config";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { LAYOUTS_SLUG } from "../collections/layouts";
@@ -112,6 +114,14 @@ const articles = defineCollection({
     text({ name: "heading" }),
     { name: "content", type: BLOCKS_TYPE } as never,
   ],
+});
+
+/** A Single holding blocks, as a site's homepage often is. */
+const HOME = "fp_home";
+const home = defineSingle({
+  slug: HOME,
+  label: { singular: "Homepage" },
+  fields: [{ name: "content", type: BLOCKS_TYPE } as never],
 });
 
 const SLUGS = {
@@ -365,6 +375,51 @@ describe.each(getConfiguredTestDialects())(
         hidden: 1,
         hiddenLayouts: 2,
       });
+    });
+
+    it("names a Single placing the form for a reader, and counts it for anyone else", async () => {
+      const plugin = pageBuilder();
+      current = await createTestNextly({
+        dialect,
+        plugins: [plugin, providers],
+        singles: [home],
+        seedPublic: true,
+      });
+      const t = current;
+      const owner = await person(t, "owner");
+      const nobody = await person(t, "nobody");
+      await t.nextly.updateSingle({
+        slug: HOME,
+        data: {
+          content: {
+            formatVersion: 1,
+            kind: "page",
+            nodes: [formBlock("h", "acme", "form-7")],
+          },
+          _overwrite: true,
+        },
+        overrideAccess: true,
+      } as never);
+      await indexSettled(plugin);
+
+      const placed = await service!.placementsOf("acme", "form-7", {
+        access: owner,
+      });
+      expect(placed.pages).toEqual([
+        {
+          collection: HOME,
+          id: null,
+          title: "Homepage",
+          published: true,
+          single: true,
+        },
+      ]);
+      expect(placed).toMatchObject({ hidden: 0, complete: true });
+
+      const unseen = await service!.placementsOf("acme", "form-7", {
+        access: nobody,
+      });
+      expect(unseen).toMatchObject({ pages: [], hidden: 1 });
     });
   }
 );

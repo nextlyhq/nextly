@@ -9,6 +9,7 @@
 import { NextlyError, type PluginContext } from "@nextlyhq/plugin-sdk";
 import type { FormAccess } from "@nextlyhq/plugin-sdk/blocks";
 
+import { singleLabelsOf } from "../bindings-report/route";
 import { setBuilderPath } from "../builder-view";
 import { COMPONENTS_SLUG } from "../collections/components";
 import { LAYOUTS_SLUG } from "../collections/layouts";
@@ -132,6 +133,56 @@ async function readableEntries(
   return entries;
 }
 
+/** Single `slug`'s status as `access` reads it, or `null` where they may not. */
+async function singleStatusAs(
+  slug: string,
+  access: FormAccess
+): Promise<{ status?: unknown } | null> {
+  const { requireNextly } = await import("nextly/runtime");
+  try {
+    const row: unknown = await requireNextly().findSingle({
+      slug,
+      ...readingAs(access),
+      // A Single never saved reads as its default, which is still placed.
+      createIfMissing: false,
+      whenAbsent: "default",
+      select: { id: true, status: true },
+      depth: 0,
+    });
+    return row !== null && typeof row === "object" ? row : null;
+  } catch (error) {
+    if (NextlyError.isForbidden(error) || NextlyError.isNotFound(error)) {
+      return null;
+    }
+    throw error;
+  }
+}
+
+/**
+ * The Singles `slugs` the asker may read, each by its label: one read each,
+ * as the asker, of no field but its status. One they may not read is left
+ * out, to be counted.
+ */
+async function readableSingles(
+  ctx: Pick<PluginContext, "services">,
+  slugs: readonly string[],
+  access: FormAccess
+): Promise<ReadableEntry[]> {
+  if (slugs.length === 0 || access.as === "public") return [];
+  const labels = await singleLabelsOf(ctx, new Set(slugs));
+  const entries: ReadableEntry[] = [];
+  for (const slug of slugs) {
+    const row = await singleStatusAs(slug, access);
+    if (row === null) continue;
+    entries.push({
+      id: slug,
+      title: labels.get(slug) ?? slug,
+      published: row.status === undefined || row.status === "published",
+    });
+  }
+  return entries;
+}
+
 /** The components a set's stored forms name: published, and any at all. */
 function layoutSetOf(record: LayoutRecord): LayoutSet | null {
   const id = relationId(record.stored);
@@ -197,5 +248,6 @@ export function placementReadsOf(
     layoutEditHref: id => setBuilderPath(layoutsSlug(), id),
     readable: (collection, ids, access) =>
       readableEntries(ctx, collection, ids, access),
+    readableSingles: (slugs, access) => readableSingles(ctx, slugs, access),
   };
 }

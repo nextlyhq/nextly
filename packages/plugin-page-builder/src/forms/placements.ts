@@ -15,7 +15,7 @@
  * page it wraps.
  *
  * Titles are read with the asker's rights, so a document they may not open
- * is counted and never named. A Single is counted, not named. While the
+ * is counted and never named; a Single is named by its label. While the
  * index is still being filled for a site's older pages, or a read was cut
  * short, the answer says it is a floor (`complete: false`).
  *
@@ -64,6 +64,11 @@ export interface PlacementReads {
   layoutsSlug: () => string;
   /** Where an author edits set `id` in the admin. */
   layoutEditHref: (id: string) => string;
+  /** The Singles `slugs` the asker may read, by label (`id` is the slug). */
+  readableSingles: (
+    slugs: readonly string[],
+    access: FormAccess
+  ) => Promise<readonly ReadableEntry[]>;
   /** The entries `ids` of `collection` the asker may read: id, title, status. */
   readable: (
     collection: string,
@@ -441,9 +446,12 @@ async function namedPages(
   access: FormAccess
 ): Promise<FormPlacement[]> {
   const byCollection = new Map<string, string[]>();
+  const singles: string[] = [];
   for (const document of placed) {
-    // A Single is counted, not named.
-    if (document.single) continue;
+    if (document.single) {
+      singles.push(document.collection);
+      continue;
+    }
     byCollection.set(document.collection, [
       ...(byCollection.get(document.collection) ?? []),
       document.id,
@@ -459,6 +467,16 @@ async function namedPages(
         published: entry.published,
       });
     }
+  }
+  // A Single (a homepage, most often) by its label, where the asker may read it.
+  for (const entry of await reads.readableSingles(singles, access)) {
+    pages.push({
+      collection: entry.id,
+      id: null,
+      title: entry.title,
+      published: entry.published,
+      single: true,
+    });
   }
   return pages.sort((a, b) => a.title.localeCompare(b.title));
 }
