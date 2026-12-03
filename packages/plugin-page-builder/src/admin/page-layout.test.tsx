@@ -1209,6 +1209,85 @@ describe("the default's empty areas, where the canvas draws its band", () => {
   });
 });
 
+describe("a Single in the builder", () => {
+  /** The Single's form, its own fields named as a page's picker and switch. */
+  const own = { layout: "landing", noHeaderFooter: true };
+
+  beforeEach(() => {
+    answering(choices);
+    identity.mockImplementation(() => ({
+      kind: "single",
+      slug: "landing-page",
+    }));
+  });
+  afterEach(() => {
+    clientConfig = undefined;
+  });
+
+  function drawn(defaults: FieldValues = own) {
+    return renderHook(() => {
+      const form = useForm({ defaultValues: defaults });
+      return usePageLayoutRegions(form.control, null);
+    }).result.current;
+  }
+
+  it("draws the site default around it, whatever its own fields hold", () => {
+    const { canvas, cards, followsDefault } = drawn();
+    expect(canvas.map(region => region.label)).toEqual([
+      "Site header, from the site default",
+    ]);
+    expect(cards.map(card => [card.setId, card.isDefault])).toEqual([
+      ["main", true],
+    ]);
+    expect(followsDefault).toBe(true);
+    // Asked for the default alone: nothing the Single holds is selected.
+    expect(choicePaths().every(path => !path.includes("selected="))).toBe(true);
+  });
+
+  it("names the area the default leaves empty, as a page that follows it does", () => {
+    // Main fills the header only, so the footer gets the band a page that
+    // follows the default gets: the site has no footer, and this is where
+    // an author learns it.
+    expect(drawn().empty).toEqual([
+      { area: "footer", setId: "main", setTitle: "Main" },
+    ]);
+  });
+
+  it("marks its cards as a Single's, which a page's are not", () => {
+    expect(drawn().cards.map(card => card.single)).toEqual([true]);
+    identity.mockImplementation(() => ({ kind: "collection", slug: "pages" }));
+    expect(
+      drawn({ layout: null, noHeaderFooter: false }).cards.map(
+        card => card.single
+      )
+    ).toEqual([undefined]);
+  });
+
+  it("offers no header & footer menu and no Settings section", () => {
+    renderPicker(own);
+    expect(
+      screen.queryByRole("combobox", { name: "Header & footer" })
+    ).toBeNull();
+    function Section() {
+      const form = useForm({ defaultValues: own });
+      return <>{usePageLayoutSettings(form.control)}</>;
+    }
+    const { container } = render(<Section />);
+    expect(container.textContent).toBe("");
+  });
+
+  it("draws nothing where the site draws its header and footer in code", () => {
+    clientConfig = { siteHeaderFooter: "code" };
+    expect(drawn().canvas).toEqual([]);
+  });
+
+  it("draws nothing for a collection's entry that is not a page", () => {
+    formCollection = "campaigns";
+    answering(choices);
+    expect(drawn().canvas).toEqual([]);
+  });
+});
+
 describe("the menu on a site with one header & footer", () => {
   const oneSet = (canCreateLayouts: boolean): LayoutChoicesResponse => ({
     ...choices,
