@@ -73,10 +73,12 @@ function uploadField(input) {
   const name = input.getAttribute("name");
   const address = input.dataset.formsUpload;
   if (!form || !name || !address) return;
-  uploadStyle();
   const most = Number(input.dataset.formsMaxFiles) || (input.multiple ? Infinity : 1);
   const largest = Number(input.dataset.formsMaxSize) || Infinity;
   const required = input.required;
+  // The list and the live region are added when a file is first picked,
+  // not when the field is readied: the page is still being hydrated then,
+  // and a node added inside it would make the framework draw it again.
   const list = document.createElement("ul");
   list.className = "nx-forms-files";
   list.setAttribute("aria-label", "Files");
@@ -84,7 +86,11 @@ function uploadField(input) {
   const live = document.createElement("p");
   live.className = "nx-forms-files-live";
   live.setAttribute("aria-live", "polite");
-  input.after(list, live);
+  function placed() {
+    if (list.isConnected) return;
+    uploadStyle();
+    input.after(list, live);
+  }
   const rows = [];
   let held = false;
   // True while a picked file replaces the listed one, so a held send is not
@@ -248,9 +254,10 @@ function uploadField(input) {
     }
     send(row);
   }
-  input.addEventListener("change", () => {
+  function picked() {
     const picked = Array.from(input.files || []);
     if (picked.length === 0) return;
+    placed();
     // A field that takes one file takes the one picked last.
     replacing = true;
     if (most === 1) for (const row of rows.slice()) drop(row, false);
@@ -264,7 +271,11 @@ function uploadField(input) {
     replacing = false;
     input.value = "";
     settle();
-  });
+  }
+  input.addEventListener("change", picked);
+  // A file picked before the field was readied (the module loads after the
+  // page) is taken now, rather than left to the plain post.
+  if (input.files && input.files.length > 0) picked();
   // Before any other listener on the form, so a held send reaches none of
   // them; the send made once the uploads end reaches them all.
   form.addEventListener("submit", event => {

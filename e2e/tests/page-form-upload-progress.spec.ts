@@ -104,6 +104,15 @@ async function kept(page: Page, formId: string) {
     .items;
 }
 
+/** The page as a visitor with JavaScript sees it: the files field readied by the forms plugin's script. */
+async function open(visitorPage: Page, slug: string): Promise<void> {
+  await visitorPage.goto(`/${slug}`);
+  await expect(visitorPage.getByLabel("Papers")).toHaveAttribute(
+    "data-forms-ready",
+    ""
+  );
+}
+
 /** Fill the email and send, then see the form's own thanks. */
 async function sendAndSeeThanks(visitorPage: Page): Promise<void> {
   await visitorPage
@@ -139,7 +148,7 @@ test.describe("a page form's files, with JavaScript on", () => {
           // The visitor removed the file: the request is gone.
         }
       });
-      await visitorPage.goto(`/${slug}`);
+      await open(visitorPage, slug);
       await visitorPage
         .getByLabel("Papers")
         .setInputFiles([pdf("first"), pdf("second")]);
@@ -192,7 +201,7 @@ test.describe("a page form's files, with JavaScript on", () => {
           // The page went away mid-upload.
         }
       });
-      await visitorPage.goto(`/${slug}`);
+      await open(visitorPage, slug);
       await visitorPage.getByLabel("Papers").setInputFiles([pdf("late")]);
       await visitorPage
         .getByRole("textbox", { name: "Email (required)" })
@@ -237,7 +246,7 @@ test.describe("a page form's files, with JavaScript on", () => {
           }),
         })
       );
-      await visitorPage.goto(`/${slug}`);
+      await open(visitorPage, slug);
       await visitorPage.getByLabel("Papers").setInputFiles([pdf("kept-out")]);
       await expect(
         visitorPage.getByRole("listitem").filter({ hasText: "kept-out.pdf" })

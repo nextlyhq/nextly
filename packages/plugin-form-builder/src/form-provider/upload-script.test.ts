@@ -125,6 +125,13 @@ const posted = (form: HTMLFormElement) =>
   );
 
 describe("a page form's files, uploaded as they are picked", () => {
+  it("adds nothing to the page until a file is picked, so the page's hydration sees what the server drew", () => {
+    const { form } = page();
+    expect(form.querySelector("ul")).toBeNull();
+    expect(document.querySelector("[aria-live]")).toBeNull();
+    expect(document.getElementById("nextly-forms-files-style")).toBeNull();
+  });
+
   it("uploads a picked file at once to the form's upload address, showing its progress", () => {
     const { input } = page();
     pick(input, [file("cv.pdf")]);
@@ -133,7 +140,9 @@ describe("a page form's files, uploaded as they are picked", () => {
     expect(request?.method).toBe("POST");
     expect(request?.url).toBe("/admin/api/forms/contact/upload");
     expect(request?.body?.get("field")).toBe("cv");
-    expect((request?.body?.get("file") as File).name).toBe("cv.pdf");
+    expect((request?.body?.get("file") as File | undefined)?.name).toBe(
+      "cv.pdf"
+    );
 
     const bar = document.querySelector("progress")!;
     expect(bar.getAttribute("aria-label")).toBe("Uploading cv.pdf");
