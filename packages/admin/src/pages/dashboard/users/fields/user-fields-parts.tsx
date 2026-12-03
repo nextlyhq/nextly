@@ -314,7 +314,7 @@ function RowMenu({
         {offers.deletes && (
           <>
             <DropdownMenuSeparator />
-            <DropdownMenuItem className="text-destructive" onSelect={onDelete}>
+            <DropdownMenuItem variant="destructive" onSelect={onDelete}>
               Delete
             </DropdownMenuItem>
           </>
