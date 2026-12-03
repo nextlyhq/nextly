@@ -421,12 +421,8 @@ function localDeclarations(root: SyntaxNode): Set<string> {
   const declared = new Set<string>();
   walk(root, node => {
     for (const name of declaredNames(node)) declared.add(name);
-    if (node.type !== "VariableDeclarator" || !isNode(node.id)) return;
-    const names =
-      node.id.type === "Identifier"
-        ? [node.id.name as string]
-        : patternNames(node.id);
-    for (const name of names) declared.add(name);
+    if (node.type !== "VariableDeclarator") return;
+    for (const name of bindingNames(node.id)) declared.add(name);
   });
   return declared;
 }
@@ -614,39 +610,47 @@ const GETTER_MODULES: ReadonlySet<string> = new Set([
  * `node`: names that may be something other than the Direct API.
  */
 function declaredNames(node: SyntaxNode): string[] {
-  const named = (value: unknown): string[] => {
-    const plain =
-      isNode(value) && value.type === "AssignmentPattern"
-        ? value.left
-        : isNode(value) && value.type === "TSParameterProperty"
-          ? value.parameter
-          : value;
-    return isNode(plain) && plain.type === "Identifier"
-      ? [plain.name as string]
-      : [];
-  };
   const own =
     node.type === "FunctionDeclaration" || node.type === "ClassDeclaration"
-      ? named(node.id)
+      ? bindingNames(node.id)
       : [];
   const params = Array.isArray(node.params)
-    ? node.params.flatMap(param =>
-        isNode(param) && param.type === "ObjectPattern"
-          ? patternNames(param)
-          : named(param)
-      )
+    ? node.params.flatMap(param => bindingNames(param))
     : [];
-  const caught = node.type === "CatchClause" ? named(node.param) : [];
+  const caught = node.type === "CatchClause" ? bindingNames(node.param) : [];
   return [...own, ...params, ...caught];
 }
 
-/** The local names an object pattern declares: `{ a, b: c }` declares `a` and `c`. */
-function patternNames(id: SyntaxNode): string[] {
-  if (id.type !== "ObjectPattern") return [];
-  return ((id.properties as unknown[]) ?? []).flatMap(property => {
-    const named = renamedProperty(property);
-    return named ? [named.value] : [];
-  });
+/**
+ * Every name a binding declares, whatever its pattern: `a`, `a = b`,
+ * `...a`, `[a, b]`, `{ a, b: { c } }`, and a constructor's `private a`.
+ */
+function bindingNames(pattern: unknown): string[] {
+  if (!isNode(pattern)) return [];
+  switch (pattern.type) {
+    case "Identifier":
+      return [pattern.name as string];
+    case "AssignmentPattern":
+      return bindingNames(pattern.left);
+    case "RestElement":
+      return bindingNames(pattern.argument);
+    case "TSParameterProperty":
+      return bindingNames(pattern.parameter);
+    case "ArrayPattern":
+      return ((pattern.elements as unknown[]) ?? []).flatMap(bindingNames);
+    case "ObjectPattern":
+      return ((pattern.properties as unknown[]) ?? []).flatMap(property =>
+        isNode(property)
+          ? bindingNames(
+              property.type === "RestElement"
+                ? property.argument
+                : property.value
+            )
+          : []
+      );
+    default:
+      return [];
+  }
 }
 
 /**
@@ -713,7 +717,9 @@ function readDestructure(
   if (node.type !== "VariableDeclarator" || !isNode(node.id)) return;
   serviceBindings(node.id, node.init, bound.services);
   if (nameOf(unwrapped(node.init)) === "services") return;
-  const names = patternNames(node.id);
+  // `const [a, b] = …` and `const { a } = …`; a plain name is read by
+  // `readAssignment`.
+  const names = node.id.type === "Identifier" ? [] : bindingNames(node.id);
   for (const name of names) elsewhere.add(name);
   if (!isNextly(node.init, bound)) return;
   for (const name of names) bound.namespaces.add(name);

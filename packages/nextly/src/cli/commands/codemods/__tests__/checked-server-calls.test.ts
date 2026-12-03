@@ -886,6 +886,28 @@ describe("access the codemod cannot be sure of", () => {
     }
   });
 
+  it("sees a name declared again through any pattern, and lists, rather than rewrites, its calls", () => {
+    // An array, a rest, a default or a nested pattern declares a name as
+    // surely as a plain parameter does: which binding a call reaches is not
+    // known here, so its calls are listed.
+    for (const source of [
+      `import { nextly as api } from "nextly";\nfunction f([api]) { return api.find({ collection: "a" }); }`,
+      `import { nextly as api } from "nextly";\nfunction f(...api) { return api.find({ collection: "a" }); }`,
+      `import { nextly as api } from "nextly";\nfunction f(api = other) { return api.find({ collection: "a" }); }`,
+      `import { nextly as api } from "nextly";\nfunction f({ deps: { api } }) { return api.find({ collection: "a" }); }`,
+      `import { nextly as api } from "nextly";\nconst [api2, api] = pair;\nawait api.find({ collection: "a" });`,
+      `import { nextly as api } from "nextly";\ntry { run(); } catch ([api]) { await api.find({ collection: "a" }); }`,
+    ]) {
+      const { output, rewritten, unrewritable } = run(source);
+      expect(output, source).toBe(source);
+      expect(rewritten, source).toEqual([]);
+      expect(
+        unrewritable.map(site => site.reason),
+        source
+      ).toEqual([expect.stringContaining("also names something else")]);
+    }
+  });
+
   it("lists a construction whose Nextly name the file also declares as something else", () => {
     // A parameter, a variable, a function or a class of that name may be
     // what a given `new` reaches: the file is read as a whole, not scope by
