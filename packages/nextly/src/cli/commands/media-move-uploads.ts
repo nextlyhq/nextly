@@ -22,6 +22,10 @@ import { initializeMediaStorage } from "../../storage/storage";
 import { createContext } from "../context";
 import { projectPath, reportDryRun, type DryRunPlan } from "../dry-run";
 import { exitWithError } from "../errors";
+import {
+  mediaUploadsMoveRefused,
+  mediaUploadsMoveUnfinished,
+} from "../errors/areas/commands";
 
 import { projectConfig } from "./media";
 
@@ -125,8 +129,7 @@ export async function mediaMoveUploadsAction(
       process.exit(0);
     }
     if (plan.refusals.length > 0) {
-      for (const reason of plan.refusals) console.error(`Refused: ${reason}`);
-      process.exit(1);
+      exitWithError(context.logger, mediaUploadsMoveRefused(plan.refusals));
     }
 
     const result = await runUploadsMove(options);
@@ -138,12 +141,10 @@ export async function mediaMoveUploadsAction(
       console.warn(`Left in place (not a plain file): ${file}`);
     }
     if (result.conflicts.length > 0) {
-      for (const file of result.conflicts) {
-        console.error(
-          `Not moved: ${file}. A different file has that name in ${to}, or it changed while it was copied. Both are kept; keep the one you want and run this again.`
-        );
-      }
-      process.exit(1);
+      exitWithError(
+        context.logger,
+        mediaUploadsMoveUnfinished(result.conflicts, to)
+      );
     }
     process.exit(0);
   } catch (error) {
