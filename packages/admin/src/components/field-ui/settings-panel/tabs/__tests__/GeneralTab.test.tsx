@@ -56,7 +56,9 @@ function Controlled(props: {
 describe("GeneralTab", () => {
   it("disables Name for system fields, Label remains editable", () => {
     render(<Controlled initial={systemTitle} />);
-    expect(screen.getByRole("textbox", { name: "Name" })).toBeDisabled();
+    expect(
+      screen.getByRole("textbox", { name: /^Name in the database and API/ })
+    ).toBeDisabled();
     expect(screen.getByLabelText(/^label$/i)).not.toBeDisabled();
   });
 
@@ -64,7 +66,9 @@ describe("GeneralTab", () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
     render(<Controlled initial={userTextarea} onChange={onChange} />);
-    const input = screen.getByRole("textbox", { name: "Name" });
+    const input = screen.getByRole("textbox", {
+      name: /^Name in the database and API/,
+    });
     await user.clear(input);
     await user.type(input, "summary");
     const last = onChange.mock.lastCall?.[0] as BuilderField;
@@ -87,7 +91,9 @@ describe("GeneralTab", () => {
         nameFixedReason="A user field's name is fixed once it is created."
       />
     );
-    const name = screen.getByRole("textbox", { name: "Name" });
+    const name = screen.getByRole("textbox", {
+      name: /^Name in the database and API/,
+    });
     expect(name).toBeDisabled();
     expect(name).toHaveAccessibleDescription(
       /a user field's name is fixed once it is created/i
@@ -118,7 +124,9 @@ describe("GeneralTab", () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
     render(<Controlled initial={userTextarea} onChange={onChange} />);
-    const widths = screen.getByRole("radiogroup", { name: "Width" });
+    const widths = screen.getByRole("radiogroup", {
+      name: "Width in the form",
+    });
     expect(widths).toBeInTheDocument();
     await user.click(screen.getByRole("radio", { name: "50%" }));
     const last = onChange.mock.lastCall?.[0] as BuilderField;
@@ -127,9 +135,11 @@ describe("GeneralTab", () => {
 
   it("disables every input in readOnly mode", () => {
     render(<Controlled initial={userTextarea} readOnly />);
-    expect(screen.getByRole("textbox", { name: "Name" })).toBeDisabled();
+    expect(
+      screen.getByRole("textbox", { name: /^Name in the database and API/ })
+    ).toBeDisabled();
     expect(screen.getByLabelText(/^label$/i)).toBeDisabled();
-    expect(screen.getByLabelText(/description/i)).toBeDisabled();
+    expect(screen.getByLabelText(/help text/i)).toBeDisabled();
     expect(screen.getByRole("switch", { name: /required/i })).toBeDisabled();
     for (const radio of screen.getAllByRole("radio")) {
       expect(radio).toBeDisabled();
@@ -150,7 +160,9 @@ describe("GeneralTab -- PR E1 Label-first + Name auto-derive", () => {
   it("renders Label BEFORE Name in the DOM", () => {
     render(<Controlled initial={blank} />);
     const labelInput = screen.getByLabelText(/^Label$/);
-    const nameInput = screen.getByRole("textbox", { name: "Name" });
+    const nameInput = screen.getByRole("textbox", {
+      name: /^Name in the database and API/,
+    });
     expect(labelInput.compareDocumentPosition(nameInput)).toBe(
       Node.DOCUMENT_POSITION_FOLLOWING
     );
@@ -283,7 +295,7 @@ describe("GeneralTab -- PR E1 Label-first + Name auto-derive", () => {
     render(<Controlled initial={seeded} onChange={onChange} />);
     // Override Name manually.
     const nameInput = screen.getByRole("textbox", {
-      name: "Name",
+      name: /^Name in the database and API/,
     }) as HTMLInputElement;
     await user.clear(nameInput);
     await user.type(nameInput, "content");
@@ -308,7 +320,9 @@ describe("GeneralTab — what a field must have", () => {
 
   it("marks an editable Name required, and Label not", () => {
     render(<Controlled initial={userTextarea} />);
-    const name = screen.getByRole("textbox", { name: "Name" });
+    const name = screen.getByRole("textbox", {
+      name: /^Name in the database and API/,
+    });
     expect(name).toBeRequired();
     expect(requiredMark(name)).toHaveTextContent("*");
 
@@ -322,9 +336,112 @@ describe("GeneralTab — what a field must have", () => {
 
   it("does not mark a Name that cannot be changed", () => {
     render(<Controlled initial={systemTitle} />);
-    const name = screen.getByRole("textbox", { name: "Name" });
+    const name = screen.getByRole("textbox", {
+      name: /^Name in the database and API/,
+    });
     expect(name).toBeDisabled();
     expect(name).not.toBeRequired();
     expect(requiredMark(name)).toBeNull();
+  });
+
+  it("lays the tab out as the board does: Label, Name, Help text, Required, Width", () => {
+    render(<Controlled initial={userTextarea} />);
+    const order = [
+      screen.getByRole("textbox", { name: "Label" }),
+      screen.getByRole("textbox", { name: /^Name in the database and API/ }),
+      screen.getByRole("textbox", { name: "Help text" }),
+      screen.getByRole("switch", { name: "Required" }),
+      screen.getByRole("radiogroup", { name: "Width in the form" }),
+    ];
+    for (let i = 1; i < order.length; i++) {
+      expect(
+        order[i - 1].compareDocumentPosition(order[i]) &
+          Node.DOCUMENT_POSITION_FOLLOWING
+      ).toBeTruthy();
+    }
+    expect(screen.queryByText(/^Description$/)).not.toBeInTheDocument();
+    expect(screen.getByPlaceholderText("Shown under the field")).toBe(
+      screen.getByRole("textbox", { name: "Help text" })
+    );
+  });
+
+  it("draws Required as a card that says what it stops, in the surface's words", () => {
+    render(
+      <GeneralTab
+        field={userTextarea}
+        onChange={() => {}}
+        words={{
+          labelHelp: "What visitors see above the field.",
+          requiredHelp: "Visitors can't submit the form without it",
+          defaultValueHelp: "Filled in when a visitor opens the form.",
+          hiddenHelp: "Not shown.",
+        }}
+      />
+    );
+    const required = screen.getByRole("switch", { name: "Required" });
+    expect(required).toHaveAccessibleDescription(
+      "Visitors can't submit the form without it"
+    );
+    expect(
+      screen.getByText("What visitors see above the field.")
+    ).toBeInTheDocument();
+  });
+
+  it("uses the neutral words where the surface names none", () => {
+    render(<GeneralTab field={userTextarea} onChange={() => {}} />);
+    expect(
+      screen.getByText(
+        "What people see above the field. Left blank, the name is shown."
+      )
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("switch", { name: "Required" })
+    ).toHaveAccessibleDescription("It can't be saved without a value");
+    expect(screen.queryByText(/record editor|entry/i)).not.toBeInTheDocument();
+  });
+
+  it.each(["25%", "33%", "50%", "66%", "75%", "100%"] as const)(
+    "offers six widths on one row, with a field stored at %s shown chosen",
+    width => {
+      render(
+        <GeneralTab
+          field={{ ...userTextarea, admin: { width } }}
+          onChange={() => {}}
+        />
+      );
+      const row = screen.getByRole("radiogroup", { name: "Width in the form" });
+      const widths = screen.getAllByRole("radio");
+      expect(widths.map(each => each.textContent)).toEqual([
+        "25%",
+        "33%",
+        "50%",
+        "66%",
+        "75%",
+        "100%",
+      ]);
+      // One row of buttons: a flex row that does not wrap.
+      expect(row.className).toMatch(/(^|\s)flex(\s|$)/);
+      expect(row.className).not.toMatch(/flex-wrap/);
+      expect(screen.getByRole("radio", { name: width })).toBeChecked();
+      expect(
+        widths.filter(each => each.getAttribute("aria-checked") === "true")
+      ).toHaveLength(1);
+    }
+  );
+
+  it("draws the host's name action beside the name", () => {
+    render(
+      <GeneralTab
+        field={userTextarea}
+        onChange={() => {}}
+        nameAction={<button type="button">Rename…</button>}
+      />
+    );
+    const name = screen.getByRole("textbox", {
+      name: /^Name in the database and API/,
+    });
+    expect(name.parentElement).toContainElement(
+      screen.getByRole("button", { name: "Rename…" })
+    );
   });
 });

@@ -18,6 +18,8 @@ import { useId, useMemo, useState } from "react";
 
 import type { BuilderField } from "@admin/components/features/schema-builder/types";
 
+import { NEUTRAL_FIELD_SETTINGS_WORDS } from "../types";
+
 const TEXT_INPUT_TYPES = new Set([
   "text",
   "textarea",
@@ -55,6 +57,8 @@ type Props = {
   field: BuilderField;
   readOnly?: boolean;
   onChange: (value: Value) => void;
+  /** When the default is used, in the surface's words; the neutral line otherwise. */
+  help?: string;
 };
 
 /**
@@ -67,6 +71,7 @@ export function DefaultValueField({
   field,
   readOnly = false,
   onChange,
+  help = NEUTRAL_FIELD_SETTINGS_WORDS.defaultValueHelp,
 }: Props): JSX.Element | null {
   const inputId = useId();
 
@@ -90,9 +95,7 @@ export function DefaultValueField({
         readOnly,
         onChange,
       })}
-      <p className="text-xs text-muted-foreground">
-        Used when creating a new entry without an explicit value.
-      </p>
+      <p className="text-xs text-muted-foreground">{help}</p>
       {PICKER_TYPES.has(field.type) && <StaleDefaultWarning field={field} />}
     </div>
   );

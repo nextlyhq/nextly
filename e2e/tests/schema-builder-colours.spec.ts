@@ -105,7 +105,7 @@ test("the save confirmation is primary without a deletion and destructive with o
   // Selecting the field's row in the outline opens its settings.
   await page.getByTestId("field-row-headline").click();
   await page.getByRole("tab", { name: "Advanced" }).click();
-  await page.getByRole("switch", { name: "Localized" }).click();
+  await page.getByRole("switch", { name: "Translatable" }).click();
   // No Apply: the settings panel keeps each change as it is made.
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByRole("alertdialog")).toBeVisible();

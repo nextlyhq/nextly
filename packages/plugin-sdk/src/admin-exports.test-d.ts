@@ -336,6 +336,7 @@ expectTypeOf<adminEntry.FieldSettingsPanelProps>().toEqualTypeOf<{
   onChange: (next: adminEntry.FieldSettingsField) => void;
   onClose?: () => void;
   actions?: ReactNode;
+  nameAction?: ReactNode;
 }>();
 expectTypeOf<adminEntry.FieldSettingsSurface>().toEqualTypeOf<{
   surface: "entries" | "users" | "forms" | "blocks";
@@ -353,6 +354,12 @@ expectTypeOf<adminEntry.FieldSettingsSurface>().toEqualTypeOf<{
     | "none"
     | ComponentType<adminEntry.FieldSettingsConditionsProps>;
   tabs?: readonly adminEntry.FieldSettingsTab[];
+  words?: Partial<{
+    labelHelp: string;
+    requiredHelp: string;
+    defaultValueHelp: string;
+    hiddenHelp: string;
+  }>;
   validationRules?: (
     type: string,
     allowed: readonly FieldValidationRule[]

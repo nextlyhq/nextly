@@ -152,4 +152,27 @@ describe("the form editor's field settings", () => {
       within(row!.closest("li")!).queryByRole("textbox", { hidden: true })
     ).toBeNull();
   });
+
+  it("speak of visitors and submissions, never of entries or the record editor", async () => {
+    windowOf(1440);
+    rowOf(1368);
+    await openEmail();
+    const panel = screen.getByRole("complementary", { name: "Field settings" });
+    expect(
+      within(panel).getByText(
+        "What visitors see above the field. Left blank, the name is shown."
+      )
+    ).toBeTruthy();
+    expect(
+      within(panel)
+        .getByRole("switch", { name: "Required" })
+        .getAttribute("aria-describedby")
+    ).toBeTruthy();
+    expect(panel.textContent).toContain(
+      "Visitors can't submit the form without it"
+    );
+    expect(panel.textContent).not.toMatch(
+      /record editor|\bentry\b|\bentries\b/i
+    );
+  });
 });

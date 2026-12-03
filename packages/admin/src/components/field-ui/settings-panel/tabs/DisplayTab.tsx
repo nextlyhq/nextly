@@ -13,6 +13,7 @@ import type { JSX, ReactNode } from "react";
 import type { BuilderField } from "@admin/components/features/schema-builder/types";
 
 import { hasPlaceholder } from "../placeholder-types";
+import { NEUTRAL_FIELD_SETTINGS_WORDS } from "../types";
 
 type Props = {
   /** The surface the panel is on, which decides who owns a type's id. */
@@ -22,6 +23,8 @@ type Props = {
   onChange: (next: BuilderField) => void;
   /** Whether "Read only" and "Hidden" are offered; the surface decides. */
   switches?: boolean;
+  /** Where a hidden field is not shown, in the surface's words. */
+  hiddenHelp?: string;
   /** The type's and the surface's own display settings. */
   children?: ReactNode;
 };
@@ -32,6 +35,7 @@ export function DisplayTab({
   readOnly = false,
   onChange,
   switches = true,
+  hiddenHelp = NEUTRAL_FIELD_SETTINGS_WORDS.hiddenHelp,
   children,
 }: Props): JSX.Element {
   const a = field.admin ?? {};
@@ -65,7 +69,7 @@ export function DisplayTab({
           <SwitchRow
             ariaLabel="Hidden"
             label="Hidden"
-            help="Not shown in the record editor."
+            help={hiddenHelp}
             checked={a.hidden === true}
             disabled={readOnly}
             onChange={v => setA({ hidden: v })}
