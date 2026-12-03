@@ -204,9 +204,27 @@ function starterParts(ctx: InstallContext): StarterParts {
  * from `onReady` fails the boot, and the repair sweep runs the same check on
  * every jobs pass, so a seed that could not run here is not lost.
  */
-export async function seedDefaultLayoutAtStart(
+export function seedDefaultLayoutAtStart(
   setup: DefaultLayoutSetup
 ): Promise<void> {
+  const run = seedAtStart(setup);
+  lastSeed = run;
+  return run;
+}
+
+/** The last start's seed, kept so it can be waited for. */
+let lastSeed: Promise<void> | undefined;
+
+/**
+ * The seed the last start began, to wait for: it never rejects, since it
+ * catches and logs every failure. Undefined before any start has seeded.
+ */
+export function lastSeedAtStart(): Promise<void> | undefined {
+  return lastSeed;
+}
+
+/** {@link seedDefaultLayoutAtStart}'s run. */
+async function seedAtStart(setup: DefaultLayoutSetup): Promise<void> {
   try {
     const { getCachedNextly } = await import("@nextlyhq/plugin-sdk");
     const nextly = await getCachedNextly();

@@ -28,7 +28,6 @@ import { type JSX, useId, useState } from "react";
 
 import { usePluginFieldTypeEntries } from "@admin/components/field-ui";
 import { namesFollowingName } from "@admin/lib/builder/entity-names";
-import { suggestIcon } from "@admin/lib/builder/icon-suggestion";
 import type { OfferedTemplate } from "@admin/lib/builder/schema-templates";
 import {
   entryKindChoices,
@@ -131,19 +130,22 @@ function optionsName(
 }
 
 /**
- * The new entity's icon: one picked here wins; else the picked template's,
- * which says what the entity is better than its name may; else the name's
- * suggestion.
+ * The new entity's icon, only as the person chose it: one picked here, else
+ * the template they picked, whose icon comes with it. With neither, none: the
+ * admin then marks it as its kind (a list for a collection, a framed page for
+ * a Single), as it marks a type made in code with no icon, rather than with an
+ * icon nobody chose.
  */
 function entityIcon(
   picked: string | null,
-  template: OfferedTemplate | null,
-  name: string
+  template: OfferedTemplate | null
 ): string {
-  return picked ?? template?.template.icon ?? suggestIcon(name);
+  return picked ?? template?.template.icon ?? "";
 }
 
+/** The picker's name for an icon, or what it says when none is chosen. */
 function iconLabel(name: string): string {
+  if (name === "") return "none chosen";
   return ICON_PICKER_ICONS.find(icon => icon.name === name)?.label ?? name;
 }
 
@@ -161,7 +163,7 @@ export function NewEntityDialog({
   const [values, setValues] = useState<BuilderSettingsValues>(() =>
     createDefaults(config)
   );
-  // Until the person picks an icon, the template or the name suggests one.
+  // Until the person picks an icon, the picked template's is the one chosen.
   const [pickedIcon, setPickedIcon] = useState<string | null>(null);
 
   const pluginEntries = usePluginFieldTypeEntries("entries");
@@ -182,7 +184,7 @@ export function NewEntityDialog({
   // Nothing typed yet is not a refusal to show.
   const typed = values.singularName !== "" || values.slug !== "";
   const pick = useTemplatePick(config, values);
-  const icon = entityIcon(pickedIcon, pick.picked, values.singularName);
+  const icon = entityIcon(pickedIcon, pick.picked);
   const address = values.slug.trim();
   const needs = useTemplateNeeds(
     pick.needs,
