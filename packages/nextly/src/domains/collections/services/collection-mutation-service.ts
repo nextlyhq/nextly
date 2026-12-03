@@ -1979,6 +1979,16 @@ interface CreateEntryWriteParams {
 }
 
 /** The only things that differ between the two create entry points. */
+/**
+ * What a restore wrote of an entry: its own row as stored, and each language's
+ * translated values as written to that language's row (keyed by language;
+ * null for an entry with no languages), which its versions are recorded from.
+ */
+interface RestoredRows {
+  row: Record<string, unknown>;
+  languageValues: ReadonlyMap<string | null, Record<string, unknown>>;
+}
+
 interface CreateEntryWriteOptions {
   /**
    * Run the collection-level `create` access check here. False only for the
@@ -24091,7 +24101,7 @@ export class CollectionMutationService extends BaseService {
       person: run.person,
     });
     if (issues.length > 0) return refused(issues);
-    await this.writeRestoredEntry(tx, {
+    const written = await this.writeRestoredEntry(tx, {
       entry,
       id,
       collection,
@@ -24100,6 +24110,19 @@ export class CollectionMutationService extends BaseService {
       documents: shaped.documents,
       person: run.person,
     });
+    if (entry.versions === undefined) {
+      await this.recordImportedVersions(tx, {
+        slug,
+        id,
+        collection,
+        fields,
+        tableName,
+        documents: shaped.documents,
+        written,
+        run,
+      });
+      return { restored: true, id };
+    }
     const versions = new VersionsRepository(tx);
     for (const version of entry.versions ?? []) {
       await versions.insertRestoredVersion({
@@ -24116,6 +24139,80 @@ export class CollectionMutationService extends BaseService {
       });
     }
     return { restored: true, id };
+  }
+
+  /**
+   * The versions an entry brought in with no history of its own records: one
+   * in each language it has, since a version's snapshot holds one language,
+   * each made by the person the run is for and marked as imported by the run.
+   * Where the collection keeps no history, none, as for a person's create.
+   */
+  private async recordImportedVersions(
+    tx: TransactionContext,
+    args: {
+      slug: string;
+      id: string;
+      collection: unknown;
+      fields: FieldDefinition[];
+      tableName: string;
+      documents: readonly RestoredDocument[];
+      written: RestoredRows;
+      run: RestoreRun;
+    }
+  ): Promise<void> {
+    const versionsConfig = (args.collection as Record<string, unknown>)
+      .versions as ResolvedVersionsConfig | null | undefined;
+    if (!versionsConfig?.enabled) return;
+    const reach = await this.passwordReach(args.fields, tx.getDrizzle());
+    const manyToManyFields = args.fields.filter(
+      field =>
+        field.type === "relationship" &&
+        field.options?.relationType === "manyToMany"
+    );
+    for (const document of args.documents) {
+      const locale = document.locale;
+      const parentRow = this.readShapeEventDocument(
+        {
+          ...args.written.row,
+          ...(args.written.languageValues.get(locale) ?? {}),
+        },
+        args.fields,
+        args.tableName,
+        reach
+      );
+      const { components, manyToMany } = await this.buildFullSnapshotRelations(
+        tx,
+        args.id,
+        args.slug,
+        args.tableName,
+        args.fields,
+        manyToManyFields,
+        locale ?? undefined
+      );
+      try {
+        await captureInTx(tx, this.versionCapture, {
+          ref: {
+            scopeKind: "collection",
+            scopeSlug: args.slug,
+            entryId: args.id,
+          },
+          contentStatus: document.language?.status ?? args.written.row.status,
+          parts: await this.snapshotPartsFor(
+            { parentRow, components, manyToMany },
+            args.fields,
+            tx
+          ),
+          createdBy: args.run.person.id,
+          importRunId: args.run.runId,
+          locale,
+          changedParts: partsCreated(locale),
+          maxPerDoc: versionsConfig.maxPerDoc,
+          lifecycle: hasLifecycle(args.collection),
+        });
+      } catch (error: unknown) {
+        throw markWriteIntegrityFailure(error);
+      }
+    }
   }
 
   /**
@@ -24259,7 +24356,7 @@ export class CollectionMutationService extends BaseService {
       documents: readonly RestoredDocument[];
       person: UserContext;
     }
-  ): Promise<void> {
+  ): Promise<RestoredRows> {
     const { entry, id, fields, tableName } = args;
     const slug = entry.slug;
     const executor = tx.getDrizzle<RelationshipDbExecutor>();
@@ -24296,7 +24393,12 @@ export class CollectionMutationService extends BaseService {
             true,
             executor
           );
-    await tx.insert(tableName, row, { returning: [] });
+    const stored = await tx.insert<Record<string, unknown>>(tableName, row, {
+      returning: "*",
+    });
+    const languageValues = new Map<string | null, Record<string, unknown>>([
+      [first.locale, firstLanguage?.localizedFieldValues ?? {}],
+    ]);
     if (firstLanguage && first.language) {
       await this.insertRestoredLanguageRow(
         tx,
@@ -24327,8 +24429,12 @@ export class CollectionMutationService extends BaseService {
       );
     }
     for (const document of others) {
-      await this.writeRestoredLanguage(tx, { ...args, document });
+      languageValues.set(
+        document.locale,
+        await this.writeRestoredLanguage(tx, { ...args, document })
+      );
     }
+    return { row: stored, languageValues };
   }
 
   /**
@@ -24346,10 +24452,10 @@ export class CollectionMutationService extends BaseService {
       document: RestoredDocument;
       person: UserContext;
     }
-  ): Promise<void> {
+  ): Promise<Record<string, unknown>> {
     const { document, fields } = args;
     const locale = document.locale;
-    if (locale === null || document.language === null) return;
+    if (locale === null || document.language === null) return {};
     const executor = tx.getDrizzle();
     const data = detachData(document.ownValues);
     const { componentFieldData } = await this.prepareCreateWritePayload(
@@ -24385,6 +24491,7 @@ export class CollectionMutationService extends BaseService {
       locale,
       person: args.person,
     });
+    return language?.localizedFieldValues ?? {};
   }
 
   /**

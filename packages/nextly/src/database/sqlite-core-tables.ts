@@ -418,7 +418,8 @@ export function generateSqliteCoreTableStatements(): string[] {
       "base_draft_revision" INTEGER,
       "field_sources" TEXT,
       "changed_locales" TEXT,
-      "shared_changed" INTEGER
+      "shared_changed" INTEGER,
+      "import_run_id" TEXT
     )`,
     `CREATE UNIQUE INDEX IF NOT EXISTS "nextly_versions_seq_uidx"
       ON "nextly_versions" ("scope_kind", "scope_slug", "entry_id", "version_no")`,

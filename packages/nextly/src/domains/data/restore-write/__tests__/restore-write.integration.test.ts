@@ -1,0 +1,403 @@
+/**
+ * The restore write puts an entry back exactly as it was: its id, dates,
+ * author, status, first-publication time, revision and changer, in every
+ * language, read back unchanged; it refuses an invalid value naming the
+ * entry and the field, writing nothing; and it stores a given version
+ * history as given, recording no version of its own.
+ *
+ * Run on per-language storage, as every installation stores languages.
+ *
+ * @module domains/data/restore-write/__tests__/restore-write.integration.test
+ */
+process.env.NEXTLY_SECRET =
+  process.env.NEXTLY_SECRET ??
+  "test-secret-must-be-at-least-32-characters-long!!";
+
+import { afterEach, describe, expect, it } from "vitest";
+
+import { perLanguageStorageSuite } from "../../../../__tests__/storage-layout";
+import { seedPermissionsAndRolePresets } from "../../../../init/seed-permissions";
+import { seedLiveAuthor } from "../../../releases/__tests__/helpers/live-author";
+import { defineCollection, number, text } from "../../../../config";
+import {
+  createTestNextly,
+  getConfiguredTestDialects,
+  type TestDialect,
+  type TestNextly,
+} from "../../../../plugins/test-nextly";
+import { VERSIONS_TABLE } from "../../../../schemas/versions/types";
+import { collectionTableName } from "../../../collections/services/collection-utils";
+import { restoreEntry } from "../restore-entry";
+import type { RestoredEntry, RestoreRun, RestoreWriteAnswer } from "../types";
+
+perLanguageStorageSuite();
+
+// Integration files share fixed system-table names, so this file keeps its
+// own slugs.
+const POSTS = "rw_posts";
+const LANGUAGES = { locales: ["en", "de"], defaultLocale: "en" };
+
+/** The run, for the site's first person: its super-admin. */
+let run: RestoreRun | undefined;
+
+let current: TestNextly | undefined;
+afterEach(async () => {
+  await current?.destroy();
+  current = undefined;
+  run = undefined;
+});
+
+async function boot(dialect: TestDialect): Promise<TestNextly> {
+  current = await createTestNextly({
+    dialect,
+    localization: LANGUAGES,
+    collections: [
+      defineCollection({
+        slug: POSTS,
+        localized: true,
+        status: true,
+        versions: { drafts: true },
+        fields: [
+          text({
+            name: "title",
+            localized: true,
+            required: true,
+            maxLength: 40,
+          }),
+          number({ name: "rank" }),
+        ],
+      }),
+    ],
+  });
+  await seedPermissionsAndRolePresets();
+  const person = await seedLiveAuthor(current);
+  run = { runId: "run-1", person: { id: person, name: "Sara Malik" } };
+  return current;
+}
+
+/** The run the booted site's restores belong to. */
+function runOf(): RestoreRun {
+  if (!run) throw new Error("boot first");
+  return run;
+}
+
+/** `entry` written by the restore write in a transaction of its own. */
+async function restore(
+  t: TestNextly,
+  entry: RestoredEntry
+): Promise<RestoreWriteAnswer> {
+  return t.adapter.transaction(tx => restoreEntry(tx, entry, runOf()));
+}
+
+/** The table a collection's entries are stored in. */
+async function tableOf(t: TestNextly, slug: string): Promise<string> {
+  const collection = await (
+    t.getService("collectionService" as never) as unknown as {
+      getCollection(slug: string, context: object): Promise<unknown>;
+    }
+  ).getCollection(slug, {});
+  return collectionTableName(collection, slug);
+}
+
+const at = (iso: string) => new Date(iso);
+
+/** An entry as a site in two languages held it. */
+function postInTwoLanguages(id: string): RestoredEntry {
+  return {
+    kind: "collection",
+    slug: POSTS,
+    id,
+    createdAt: at("2023-05-01T08:00:00.000Z"),
+    updatedAt: at("2024-02-03T09:30:00.000Z"),
+    createdBy: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+    status: "published",
+    firstPublishedAt: at("2023-05-02T10:00:00.000Z"),
+    revision: 9,
+    changedAt: at("2024-02-03T09:30:00.000Z"),
+    changedBy: {
+      kind: "user",
+      id: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+      principalKind: null,
+    },
+    values: { slug: "hello", rank: 3 },
+    languages: {
+      en: {
+        values: { title: "Hello" },
+        status: "published",
+        revision: 4,
+        updatedAt: at("2024-01-10T12:00:00.000Z"),
+        changedAt: at("2024-01-10T12:00:00.000Z"),
+        changedBy: {
+          kind: "user",
+          id: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+          principalKind: null,
+        },
+      },
+      de: {
+        values: { title: "Hallo" },
+        status: "draft",
+        revision: 2,
+        updatedAt: at("2024-01-11T13:00:00.000Z"),
+        changedAt: at("2024-01-11T13:00:00.000Z"),
+        changedBy: null,
+      },
+    },
+    versions: [],
+  };
+}
+
+/** A stored timestamp as the moment it holds, however the driver gave it. */
+function moment(value: unknown): number {
+  if (value instanceof Date) return value.getTime();
+  if (typeof value === "number") return value < 1e11 ? value * 1000 : value;
+  return new Date(String(value)).getTime();
+}
+
+/**
+ * Each language row's change time, counter and changer, read as stored: the
+ * translation table's own model does not declare them.
+ */
+async function languageColumns(
+  t: TestNextly,
+  dialect: TestDialect,
+  table: string,
+  id: string
+): Promise<Record<string, Record<string, unknown>>> {
+  const q = dialect === "mysql" ? "`" : '"';
+  const name = (column: string) => `${q}${column}${q}`;
+  const rows = await t.adapter.executeQuery<Record<string, unknown>>(
+    `SELECT ${["_locale", "_updated_at", "_revision", "_changed_by_kind", "_changed_by_id", "_changed_at"].map(name).join(", ")} FROM ${name(table)} WHERE ${name("_parent")} = '${id}'`
+  );
+  return Object.fromEntries(
+    rows.map(row => [
+      String(row._locale),
+      {
+        updatedAt: moment(row._updated_at),
+        revision: Number(row._revision),
+        changedByKind: row._changed_by_kind ?? null,
+        changedById: row._changed_by_id ?? null,
+        changedAt:
+          row._changed_at == null ? undefined : moment(row._changed_at),
+      },
+    ])
+  );
+}
+
+describe.each(getConfiguredTestDialects())("on %s", dialect => {
+  it("puts an entry back in two languages, every system value as given", async () => {
+    const t = await boot(dialect);
+    const id = "3f2e1d0c-9b8a-4c7d-8e6f-5a4b3c2d1e0f";
+    const entry = postInTwoLanguages(id);
+
+    expect(await restore(t, entry)).toEqual({ restored: true, id });
+
+    const table = await tableOf(t, POSTS);
+    const [row] = await t.adapter.select<Record<string, unknown>>(table, {
+      where: { and: [{ column: "id", op: "=", value: id }] },
+    });
+    expect(row).toBeDefined();
+    expect({
+      createdAt: moment(row.created_at ?? row.createdAt),
+      updatedAt: moment(row.updated_at ?? row.updatedAt),
+      firstPublishedAt: moment(row.first_published_at ?? row.firstPublishedAt),
+      changedAt: moment(row._changed_at ?? row._changedAt),
+    }).toEqual({
+      createdAt: entry.createdAt.getTime(),
+      updatedAt: entry.updatedAt.getTime(),
+      firstPublishedAt: entry.firstPublishedAt?.getTime(),
+      changedAt: entry.changedAt?.getTime(),
+    });
+    expect({
+      createdBy: row.created_by ?? row.createdBy,
+      status: row.status,
+      revision: Number(row._revision ?? row.Revision),
+      changedByKind: row._changed_by_kind,
+      changedById: row._changed_by_id,
+    }).toEqual({
+      createdBy: entry.createdBy,
+      status: "published",
+      revision: 9,
+      changedByKind: "user",
+      changedById: entry.changedBy?.id,
+    });
+
+    const languages = await t.adapter.select<Record<string, unknown>>(
+      `${table}_locales`,
+      { where: { and: [{ column: "_parent", op: "=", value: id }] } }
+    );
+    const byLocale = Object.fromEntries(
+      languages.map(language => [String(language._locale), language])
+    );
+    expect(Object.keys(byLocale).sort()).toEqual(["de", "en"]);
+    expect({
+      en: byLocale.en.title,
+      enStatus: byLocale.en._status,
+      de: byLocale.de.title,
+      deStatus: byLocale.de._status,
+    }).toEqual({
+      en: "Hello",
+      enStatus: "published",
+      de: "Hallo",
+      deStatus: "draft",
+    });
+
+    // What each language row keeps beside its values, which its own model
+    // does not declare, so a plain select does not return it.
+    const kept = await languageColumns(t, dialect, `${table}_locales`, id);
+    expect(kept).toEqual({
+      de: {
+        updatedAt: entry.languages.de.updatedAt.getTime(),
+        revision: 2,
+        changedByKind: null,
+        changedById: null,
+        changedAt: entry.languages.de.changedAt?.getTime(),
+      },
+      en: {
+        updatedAt: entry.languages.en.updatedAt.getTime(),
+        revision: 4,
+        changedByKind: "user",
+        changedById: entry.languages.en.changedBy?.id,
+        changedAt: entry.languages.en.changedAt?.getTime(),
+      },
+    });
+
+    const read = await t.nextly.findByID({
+      collection: POSTS,
+      id,
+      locale: "de",
+    });
+    expect(read).toMatchObject({ id, title: "Hallo", rank: 3 });
+
+    const versions = await t.adapter.select<Record<string, unknown>>(
+      VERSIONS_TABLE,
+      { where: { and: [{ column: "entryId", op: "=", value: id }] } }
+    );
+    expect(versions).toEqual([]);
+  });
+
+  it("refuses a value the field refuses, naming the entry and the field, and writes nothing", async () => {
+    const t = await boot(dialect);
+    const id = "4a3b2c1d-0e9f-4a8b-9c7d-6e5f4a3b2c1d";
+    const entry = postInTwoLanguages(id);
+    const tooLong = "x".repeat(41);
+    const invalid: RestoredEntry = {
+      ...entry,
+      languages: {
+        ...entry.languages,
+        de: { ...entry.languages.de, values: { title: tooLong } },
+      },
+    };
+
+    const answer = await restore(t, invalid);
+
+    expect(answer).toMatchObject({
+      restored: false,
+      entry: { kind: "collection", slug: POSTS, id },
+      issues: [{ path: "title", locale: "de" }],
+    });
+    const table = await tableOf(t, POSTS);
+    expect(
+      await t.adapter.select(table, {
+        where: { and: [{ column: "id", op: "=", value: id }] },
+      })
+    ).toEqual([]);
+  });
+
+  it("stores a given history of five versions as given, and records none of its own", async () => {
+    const t = await boot(dialect);
+    const id = "5b4c3d2e-1f0a-4b9c-8d7e-6f5a4b3c2d1e";
+    const author = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+    const history = [1, 2, 3, 4, 5].map(versionNo => ({
+      versionNo,
+      status: versionNo === 5 ? "published" : "draft",
+      locale: versionNo % 2 === 0 ? "de" : "en",
+      snapshot: { title: `v${versionNo}` },
+      label: versionNo === 3 ? "Before the rewrite" : null,
+      sourceVersionNo: versionNo === 4 ? 2 : null,
+      createdBy: author,
+      createdAt: at(`2023-0${versionNo}-01T10:00:00.000Z`),
+      updatedAt: at(`2023-0${versionNo}-01T10:00:00.000Z`),
+    }));
+
+    expect(
+      await restore(t, { ...postInTwoLanguages(id), versions: history })
+    ).toEqual({ restored: true, id });
+
+    const rows = await t.adapter.select<Record<string, unknown>>(
+      VERSIONS_TABLE,
+      { where: { and: [{ column: "entryId", op: "=", value: id }] } }
+    );
+    const read = rows
+      .map(row => ({
+        versionNo: Number(row.versionNo),
+        status: row.status,
+        locale: row.locale,
+        snapshot:
+          typeof row.snapshot === "string"
+            ? JSON.parse(row.snapshot)
+            : row.snapshot,
+        label: row.label,
+        sourceVersionNo:
+          row.sourceVersionNo == null ? null : Number(row.sourceVersionNo),
+        createdBy: row.createdBy,
+        createdAt: moment(row.createdAt),
+        importRunId: row.importRunId ?? null,
+      }))
+      .sort((a, b) => a.versionNo - b.versionNo);
+    expect(read).toEqual(
+      history.map(version => ({
+        versionNo: version.versionNo,
+        status: version.status,
+        locale: version.locale,
+        snapshot: version.snapshot,
+        label: version.label,
+        sourceVersionNo: version.sourceVersionNo,
+        createdBy: version.createdBy,
+        createdAt: version.createdAt.getTime(),
+        importRunId: null,
+      }))
+    );
+  });
+
+  it("records one version in each language for an entry with no history, marked as imported by the run, for the person", async () => {
+    const t = await boot(dialect);
+    const id = "6c5d4e3f-2a1b-4c0d-9e8f-7a6b5c4d3e2f";
+    const { versions: _none, ...withoutHistory } = postInTwoLanguages(id);
+
+    expect(await restore(t, withoutHistory)).toEqual({ restored: true, id });
+
+    const rows = await t.adapter.select<Record<string, unknown>>(
+      VERSIONS_TABLE,
+      { where: { and: [{ column: "entryId", op: "=", value: id }] } }
+    );
+    const read = rows
+      .map(row => {
+        const snapshot = (
+          typeof row.snapshot === "string"
+            ? JSON.parse(row.snapshot)
+            : row.snapshot
+        ) as { title?: unknown };
+        return {
+          locale: row.locale,
+          title: snapshot.title,
+          createdBy: row.createdBy,
+          importRunId: row.importRunId,
+        };
+      })
+      .sort((a, b) => String(a.locale).localeCompare(String(b.locale)));
+    expect(read).toEqual([
+      {
+        locale: "de",
+        title: "Hallo",
+        createdBy: runOf().person.id,
+        importRunId: "run-1",
+      },
+      {
+        locale: "en",
+        title: "Hello",
+        createdBy: runOf().person.id,
+        importRunId: "run-1",
+      },
+    ]);
+  });
+});

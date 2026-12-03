@@ -1375,6 +1375,18 @@ export class CollectionEntryService extends BaseService {
     );
   }
 
+  /**
+   * The restore write's seam, passed through to the mutation service with the
+   * key its caller handed it; see `CollectionMutationService.restoreEntryOnTx`.
+   * Only the restore write holds the key, so the seam refuses any other caller
+   * that reaches it through this facade.
+   */
+  restoreEntryOnTx(
+    ...args: Parameters<CollectionMutationService["restoreEntryOnTx"]>
+  ): ReturnType<CollectionMutationService["restoreEntryOnTx"]> {
+    return this.mutationService.restoreEntryOnTx(...args);
+  }
+
   async updateEntryInTransaction(
     tx: TransactionContext,
     params: Parameters<

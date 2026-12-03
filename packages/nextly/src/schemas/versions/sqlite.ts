@@ -75,6 +75,8 @@ export const nextlyVersionsSqlite = sqliteTable(
     // The parts this version changed, as the PostgreSQL schema says.
     changedLocales: text("changed_locales", { mode: "json" }).$type<string[]>(),
     sharedChanged: integer("shared_changed", { mode: "boolean" }),
+    // The run that imported this version, as the PostgreSQL schema says.
+    importRunId: text("import_run_id"),
   },
   table => [
     // Durable version_no uniqueness per document. A FULL (non-partial) unique

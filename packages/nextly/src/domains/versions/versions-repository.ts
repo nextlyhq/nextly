@@ -327,6 +327,11 @@ export interface InsertVersionInput {
   /** The parts this version changed; see `changed-parts`. Null: unknown. */
   changedParts?: ChangedParts | null;
   createdBy?: string | null;
+  /**
+   * The run that imported this version, on the one version an entry brought
+   * in with no history of its own records. Absent: not imported.
+   */
+  importRunId?: string | null;
 }
 
 /**
@@ -547,6 +552,7 @@ export class VersionsRepository {
           : null,
         ...storedParts(input.changedParts),
         createdBy: input.createdBy ?? null,
+        importRunId: input.importRunId ?? null,
         createdAt: now,
         updatedAt: now,
       },
