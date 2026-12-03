@@ -335,3 +335,44 @@ describe("a move stopped at its deadline", () => {
     });
   });
 });
+
+describe("an original replaced since it was copied", () => {
+  it("is kept with its copy, not deleted, when nothing else needs it", async () => {
+    const { deps, deleteMedia } = fakeMove(
+      [{ id: "0001", media: "m1", file: "f-copy", submission: "s1" }],
+      { answers: { cv: "f-copy" }, copyBytes: Buffer.from("older bytes") }
+    );
+    await expect(moveMediaItem(deps, "m1")).resolves.toBe("kept-in-use");
+    expect(deleteMedia).not.toHaveBeenCalled();
+    expect(deps.logger.error).toHaveBeenCalledWith(
+      expect.stringContaining("changed after it was copied"),
+      expect.objectContaining({ mediaId: "m1", copy: "f-copy" })
+    );
+  });
+});
+
+describe("a file that fails to move", () => {
+  it("is logged and passed over, and the files after it still move", async () => {
+    const holders = [
+      { id: "0001", media: "m1", submission: "s1" },
+      { id: "0002", media: "m2", submission: "s2" },
+    ];
+    const { deps } = fakeMove(holders);
+    vi.mocked(deps.media.readBytes).mockImplementation(async (id: string) => {
+      if (id === "m1") throw new Error("the store refused the read");
+      return PDF;
+    });
+    const ctx = {
+      self: { name: "@nextlyhq/plugin-form-builder", collections: {} },
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+      files: { storageOf: () => ({ type: "s3", local: false }) },
+    } as unknown as Parameters<typeof moveWhereKept>[0];
+    await moveWhereKept(ctx, deps, new Date(Date.now() + 60_000));
+    expect(deps.media.delete).toHaveBeenCalledWith("m2");
+    expect(deps.media.delete).not.toHaveBeenCalledWith("m1");
+    expect(deps.logger.error).toHaveBeenCalledWith(
+      expect.stringContaining("could not be moved this time"),
+      expect.objectContaining({ mediaId: "m1" })
+    );
+  });
+});

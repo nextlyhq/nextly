@@ -798,7 +798,13 @@ export function formBuilder(
           data?: Record<string, unknown>;
           user?: { id?: string };
         };
-        if (ctx.data && ctx.data.data !== undefined) {
+        // A visitor's file moved into private storage changes no answer a
+        // person sees: it is not an edit, and keeps who last edited it.
+        if (
+          ctx.data &&
+          ctx.data.data !== undefined &&
+          submissionMarks(ctx.data)?.fileMove !== true
+        ) {
           ctx.data.editedAt = new Date();
           ctx.data.editedBy = ctx.user?.id ?? null;
         }

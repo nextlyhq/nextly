@@ -437,6 +437,13 @@ describe.each(getConfiguredTestDialects())(
       expect(sha256(adaCv.bytes)).toBe(sha256(ada.bytes));
       expect(adaCv.filename).toBe("ada-cv.pdf");
       expect(await answer(t, ada.submissionId, "name")).toBe("ada");
+      // Not an edit of what Ada sent: nothing says it was edited.
+      const adaRow = (await t.nextly.findByID({
+        collection: "form-submissions",
+        id: ada.submissionId,
+      } as never)) as { editedAt?: unknown; editedBy?: unknown };
+      expect(adaRow.editedAt ?? null).toBe(null);
+      expect(adaRow.editedBy ?? null).toBe(null);
       expect(await mediaExists(ada.mediaId)).toBe(false);
       // Gone from the public media library, read or listed, signed out.
       expect((await publicMedia(ada.mediaId)).status).toBe(404);

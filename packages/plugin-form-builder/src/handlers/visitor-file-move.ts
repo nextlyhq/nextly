@@ -261,10 +261,7 @@ async function verifiedCopy(
     // The original changed after it was copied (its file replaced in the
     // media library). An answer may name the copy already, so neither is
     // deleted: both stay, and the log says so for someone to decide.
-    deps.logger.error(
-      "[form-builder] A visitor's file in the media library changed after it was copied into private storage. Both are kept; the move leaves this file until someone decides which to keep.",
-      { mediaId, copy: earlier }
-    );
+    noteChangedOriginal(deps, mediaId, earlier);
     return "failed";
   }
 
@@ -395,6 +392,39 @@ async function sendPending(
 }
 
 /**
+ * Say that the original changed after it was copied: both are kept, for
+ * someone to decide which, since an answer may name the copy already.
+ */
+function noteChangedOriginal(
+  deps: MoveDeps,
+  mediaId: string,
+  copy: string | undefined
+): void {
+  deps.logger.error(
+    "[form-builder] A visitor's file in the media library changed after it was copied into private storage. Both are kept; the move leaves this file until someone decides which to keep.",
+    { mediaId, copy }
+  );
+}
+
+/**
+ * Whether the original still holds the bytes its copy does, read just
+ * before the original is deleted: one replaced in the media library since
+ * it was copied is kept, with its copy, and the log says so for someone to
+ * decide which to keep.
+ */
+async function stillTheCopy(
+  deps: MoveDeps,
+  mediaId: string,
+  copy: string
+): Promise<boolean> {
+  const original = await readOriginal(deps, mediaId);
+  const same =
+    !("stays" in original) && (await copyMatches(deps, copy, original.hash));
+  if (!same) noteChangedOriginal(deps, mediaId, copy);
+  return same;
+}
+
+/**
  * Step 4: the original deleted once nothing else uses it and no
  * notification waits to send it, then no longer named by the records.
  * Answers whether it was.
@@ -402,11 +432,13 @@ async function sendPending(
 async function freeOriginal(
   deps: MoveDeps,
   mediaId: string,
-  holders: readonly UploadRow[]
+  holders: readonly UploadRow[],
+  fileId: string
 ): Promise<boolean> {
   if ((await mediaItem(deps, mediaId)) !== undefined) {
     if (await sendPending(deps, holders)) return false;
     if (await deps.media.isInUse(mediaId)) return false;
+    if (!(await stillTheCopy(deps, mediaId, fileId))) return false;
     await deps.media.delete(mediaId);
   }
   for (const holder of holders) {
@@ -435,7 +467,9 @@ export async function moveMediaItem(
     fileId = copy.copy;
   }
   await switchToCopy(deps, mediaId, fileId, holders);
-  return (await freeOriginal(deps, mediaId, holders)) ? "moved" : "kept-in-use";
+  return (await freeOriginal(deps, mediaId, holders, fileId))
+    ? "moved"
+    : "kept-in-use";
 }
 
 function pastDeadline(deadline: Date | undefined): boolean {
@@ -498,6 +532,22 @@ async function eachMediaItem(
   }
 }
 
+/**
+ * Move one media item, a failure of its own logged and passed over rather
+ * than stopping the run: the next run tries it again, and the files after
+ * it are reached.
+ */
+async function moveOne(deps: MoveDeps, mediaId: string): Promise<void> {
+  try {
+    noteStaying(deps, mediaId, await moveMediaItem(deps, mediaId));
+  } catch (error) {
+    deps.logger.error(
+      "[form-builder] A visitor's file sent before files were private could not be moved this time; the move tries it again on its next run.",
+      { mediaId, error: error instanceof Error ? error.message : "unknown" }
+    );
+  }
+}
+
 /** Say in the log why a file stays that the admin's report cannot tell. */
 function noteStaying(deps: MoveDeps, mediaId: string, outcome: MoveOutcome) {
   if (typeof outcome === "string") return;
@@ -526,9 +576,7 @@ async function runMove(
   const walked = await eachMediaItem(
     deps,
     { file: { exists: false }, submission: { exists: true } },
-    async mediaId => {
-      noteStaying(deps, mediaId, await moveMediaItem(deps, mediaId));
-    },
+    mediaId => moveOne(deps, mediaId),
     deadline,
     from
   );
@@ -555,9 +603,7 @@ export async function freeMovedOriginals(
     { file: { exists: true } },
     // The whole move again, not only its last step: one stopped while
     // switching its records finishes the switch before the original goes.
-    async mediaId => {
-      noteStaying(deps, mediaId, await moveMediaItem(deps, mediaId));
-    },
+    mediaId => moveOne(deps, mediaId),
     deadline,
     from
   );
