@@ -131,6 +131,26 @@ describe("changesSinceStartedFrom", () => {
     );
   });
 
+  it("judges the copy's language for a collection whose translatable field sits in a group with no name", async () => {
+    // Such a group only lays its fields out: `title` is stored on the row and
+    // kept per language like a top-level one.
+    registry.mockResolvedValue({
+      tableName: "dc_posts",
+      localized: false,
+      fields: [{ type: "group", fields: TITLE }],
+    });
+    await since({ main: 7, languages: { en: 2 } });
+    expect(changesSince).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        at: {
+          table: "dc_posts",
+          languages: { table: "dc_posts_locales", locales: ["en"] },
+        },
+      })
+    );
+  });
+
   it("judges the document's own row alone when the version names no language", async () => {
     await since({ main: 7, languages: {} });
     expect(changesSince).toHaveBeenCalledWith(

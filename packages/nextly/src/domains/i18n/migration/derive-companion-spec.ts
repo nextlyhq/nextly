@@ -1,6 +1,9 @@
 import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 
-import type { ColumnOrigin } from "../../schema/services/field-column-descriptor";
+import {
+  fieldsStoredOnRow,
+  type ColumnOrigin,
+} from "../../schema/services/field-column-descriptor";
 import { resolveCollectionTableName } from "../../schema/utils/resolve-table-name";
 import { isFieldLocalized } from "../classify-fields";
 import { storesPerLanguage } from "../per-language-storage";
@@ -113,7 +116,9 @@ export function hasTranslationsTable(entity: {
   fields?: readonly unknown[] | null;
 }): boolean {
   if (!storesPerLanguage(entity)) return false;
-  return (entity.fields ?? []).some(
+  // The fields stored on the row, those of a group with no name among them: such a group only
+  // lays its fields out, and a translatable one inside it is kept per language like any other.
+  return fieldsStoredOnRow(entity.fields ?? []).some(
     field =>
       isFieldLocalized(field as FieldLike, true) ||
       keepsTranslationsInside(field as StructuredField, true)
