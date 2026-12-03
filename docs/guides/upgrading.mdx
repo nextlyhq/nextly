@@ -76,6 +76,8 @@ npx nextly codemods run checked-server-calls
 The first run changes nothing and lists the calls it would rewrite. The second rewrites them, then
 lists the calls it found but could not rewrite safely. Change those by hand:
 
+- `requireNextly({ overrideAccess: true })` itself, which now throws: take the trust off it and
+  ask for it on each call;
 - a method chosen at run time, or arguments spread into the call;
 - plugin service options held in a variable, or naming a `user` with no `as`, a media read that
   passes none of its arguments (`listMedia()`), and `ctx.services.versions` calls;
