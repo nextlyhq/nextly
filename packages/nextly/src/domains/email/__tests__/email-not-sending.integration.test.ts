@@ -440,6 +440,15 @@ describe.each(getConfiguredTestDialects())(
       expect(await openAlertOf(t, admin)).toBeDefined();
     });
 
+    it("alerts when the SMTP server refuses the site's login on the first email", async () => {
+      const t = await boot(dialect);
+      const { admin } = await people(t);
+
+      behaviour.failures = [smtpFailure(535)];
+      await queueOne(t);
+      expect(await openAlertOf(t, admin)).toBeDefined();
+    });
+
     it("starts a new alert when an email still retrying from a fixed outage fails again", async () => {
       const t = await boot(dialect);
       const { admin } = await people(t);
