@@ -200,6 +200,31 @@ describe("with a system keychain", () => {
     expect(await file.read(signIn.issuer)).toBeNull();
   });
 
+  it.each([
+    ["text that is not JSON", "QQQQ-not-a-sign-in"],
+    ["a sign-in missing its tokens", '{"site":"https://site.example"}'],
+  ])(
+    "refuses a keychain entry holding %s, rather than reading it as no sign-in",
+    async (_case, content) => {
+      const keychain = memoryKeychain();
+      keychain.items.set(`nextly\u0000${signIn.issuer}`, content);
+      const { store } = await openSignInStore({
+        loadBinding: async () => keychain.binding,
+        settingsFolder: home,
+        projectFolder: project,
+      });
+      let refusal: unknown;
+      try {
+        await store.read(signIn.issuer);
+      } catch (error) {
+        refusal = error;
+      }
+      expect(refusal).toMatchObject({ code: "SIGN_IN_KEYCHAIN_DAMAGED" });
+      expect(JSON.stringify(refusal)).not.toContain("QQQQ");
+      expect(String((refusal as Error).message)).not.toContain("QQQQ");
+    }
+  );
+
   it("asks Linux for its Secret Service, never the kernel keyring that forgets at reboot", async () => {
     const keychain = memoryKeychain();
     await openSignInStore({

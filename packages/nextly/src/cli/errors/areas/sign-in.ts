@@ -57,6 +57,10 @@ export const SIGN_IN_CODES = defineCodes({
     cause:
       "The file the command line keeps sign-ins in, where there is no system keychain, is not one it can read: it was edited, or a write to it was cut short.",
   },
+  SIGN_IN_KEYCHAIN_DAMAGED: {
+    cause:
+      "A sign-in the command line kept in the system keychain is not one it can read: it was edited, or kept by a version of the command line that kept it differently.",
+  },
   SIGN_OUT_SITE_UNREACHABLE: {
     cause:
       "`nextly logout` could not reach the site, or the site answered with an error, so the sign-in was removed from this machine but stays live on the site.",
@@ -229,5 +233,17 @@ export function signInFileDamaged(file: string): CliError {
     what: `The sign-in file ${file} is damaged and cannot be read.`,
     why: "It is not as the command line wrote it: it was edited, or a write to it was cut short.",
     next: "Remove the file, then run `nextly login` again for each site.",
+  });
+}
+
+/**
+ * A keychain entry could not be read. Named by its site only: the entry's
+ * content is a sign-in's tokens, so nothing of it is kept or shown.
+ */
+export function signInKeychainDamaged(issuer: string): CliError {
+  return new CliError("SIGN_IN_KEYCHAIN_DAMAGED", {
+    what: `The sign-in kept in the system keychain for ${issuer} is damaged and cannot be read.`,
+    why: "It is not as the command line wrote it: it was edited, or kept by another version of the command line.",
+    next: `Remove the system keychain entry named "nextly" for ${issuer}, then run \`nextly login\` again.`,
   });
 }

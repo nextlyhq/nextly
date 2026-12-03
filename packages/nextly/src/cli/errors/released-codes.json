@@ -247,6 +247,7 @@
   "SIGN_IN_ACCOUNT_REFUSED": "The account that approved the sign-in can no longer sign in to the site: it was deactivated or its sessions were ended.",
   "SIGN_IN_DENIED": "The person denied the sign-in on the site's sign-in page.",
   "SIGN_IN_FILE_DAMAGED": "The file the command line keeps sign-ins in, where there is no system keychain, is not one it can read: it was edited, or a write to it was cut short.",
+  "SIGN_IN_KEYCHAIN_DAMAGED": "A sign-in the command line kept in the system keychain is not one it can read: it was edited, or kept by a version of the command line that kept it differently.",
   "SIGN_IN_NOT_FINISHED": "The site refused to finish an approved sign-in, or handed back something the command line could not keep.",
   "SIGN_IN_NOT_STARTED": "The site would not start a sign-in for the command line, or answered in a way it could not read.",
   "SIGN_IN_PAGE_NOT_ON_SITE": "The site sent a sign-in page or link that is not on the site's own https address, so the command line opened and showed nothing.",

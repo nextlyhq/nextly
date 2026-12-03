@@ -248,6 +248,7 @@
     "sign-in-account-refused",
     "sign-in-denied",
     "sign-in-file-damaged",
+    "sign-in-keychain-damaged",
     "sign-in-not-finished",
     "sign-in-not-started",
     "sign-in-page-not-on-site",

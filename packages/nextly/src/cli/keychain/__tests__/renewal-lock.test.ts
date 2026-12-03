@@ -190,10 +190,11 @@ describe("renewing a sign-in", () => {
     expect(Date.now() - started).toBeLessThan(3_000);
   }, 10_000);
 
-  it("never takes over a lock its holder is still running under, however old", async () => {
+  it("never takes over a lock its holder is still running under while its lease holds", async () => {
     // This test's own process stands for another command still renewing:
-    // the lock's token is not the one this call would write.
-    plantLock(lockOf(process.pid), 10 * 60_000);
+    // the lock's token is not the one this call would write. Five minutes
+    // untouched is inside the ten-minute lease.
+    plantLock(lockOf(process.pid), 5 * 60_000);
     let renewed = false;
     await expect(
       withRenewalLock(
@@ -208,6 +209,37 @@ describe("renewing a sign-in", () => {
       logContext: { reason: "sign-in-renewal-lock-busy" },
     });
     expect(renewed).toBe(false);
+  });
+
+  it("takes over a lock whose holder's process id now names another process, once its lease has lapsed", async () => {
+    // The holder stopped long ago; its id was given to an unrelated process
+    // (after a reboot, say), so the id alone says it runs. The lock has not
+    // been touched for longer than any holder leaves it.
+    plantLock(lockOf(process.pid), 11 * 60_000);
+    expect(await withRenewalLock(folder, site, async () => "renewed")).toBe(
+      "renewed"
+    );
+  });
+
+  it("keeps its lease while it works, so a renewal longer than the lease is never taken over", async () => {
+    let inside = 0;
+    let most = 0;
+    const renew = (ms: number) => async () => {
+      inside++;
+      most = Math.max(most, inside);
+      await new Promise(resolve => setTimeout(resolve, ms));
+      inside--;
+    };
+    const long = withRenewalLock(folder, site, renew(1_200), {
+      leaseMs: 300,
+    });
+    await new Promise(resolve => setTimeout(resolve, 500));
+    const next = withRenewalLock(folder, site, renew(10), {
+      leaseMs: 300,
+      waitMs: 5_000,
+    });
+    await Promise.all([long, next]);
+    expect(most).toBe(1);
   });
 
   it("takes over a lock with no holder written only once it is old", async () => {

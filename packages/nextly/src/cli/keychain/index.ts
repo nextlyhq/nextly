@@ -29,7 +29,10 @@ import {
 } from "node:path";
 
 import { NextlyError } from "../../errors/nextly-error";
-import { signInFileDamaged } from "../errors/areas/sign-in";
+import {
+  signInFileDamaged,
+  signInKeychainDamaged,
+} from "../errors/areas/sign-in";
 import { readPrivateFile, writePrivateFile } from "../local-settings";
 
 import { withSignInFileLock } from "./renewal-lock";
@@ -130,7 +133,13 @@ function keychainStore(binding: KeychainBinding): SignInStore {
     new binding.AsyncEntry(KEYCHAIN_SERVICE, issuer, ENTRY_OPTIONS);
   async function read(issuer: string): Promise<StoredSignIn | null> {
     const value = await entry(issuer).getPassword();
-    return value === null ? null : parseSignIn(value);
+    if (value === null) return null;
+    // An entry that is there but cannot be read is refused, never taken as
+    // no sign-in: that would have logout miss it and login write over it,
+    // leaving its sign-in live with no copy here. Named by its site only.
+    const kept = parseSignIn(value);
+    if (kept === null) throw signInKeychainDamaged(issuer);
+    return kept;
   }
   async function write(signIn: StoredSignIn): Promise<void> {
     await entry(signIn.issuer).setPassword(JSON.stringify(signIn));

@@ -9,6 +9,7 @@ import {
   signInAccountRefused,
   signInDenied,
   signInFileDamaged,
+  signInKeychainDamaged,
   signInNotFinished,
   signInNotStarted,
   signInPageNotOnSite,
@@ -37,5 +38,6 @@ export const SIGN_IN_CASES = {
     signInSiteRedirected(SITE, 308, "https://www.example.com"),
   SIGN_IN_FILE_DAMAGED: () =>
     signInFileDamaged("/home/you/.config/nextly/cli-sign-ins.json"),
+  SIGN_IN_KEYCHAIN_DAMAGED: () => signInKeychainDamaged(SITE),
   SIGN_OUT_SITE_UNREACHABLE: () => signOutSiteUnreachable(SITE),
 } satisfies ErrorCases;

@@ -11,12 +11,16 @@
  * it while it waited.
  *
  * The lock names its holder: its process id and a token of its own. It is
- * taken over only from a holder whose process has stopped, never from one
- * still running, however long its renewal takes, since two renewals at once
- * are exactly what it prevents. A lock with no holder written (its maker
- * stopped between making and writing it) is taken over once it is older
- * than any renewal takes. A holder gives back only its own lock: the file is
- * removed only while it still holds the holder's own token.
+ * taken over only from a holder that has stopped, never from one still
+ * running, however long its renewal takes, since two renewals at once are
+ * exactly what it prevents. A holder keeps a lease on its lock by touching
+ * it while it works, so a lock is taken as stopped when its holder's
+ * process is gone, or when it has gone untouched past the lease even
+ * though its process id runs (the id given to another process since). A
+ * lock with no holder written (its maker stopped between making and writing
+ * it) is taken over once it is older than any renewal takes. A holder gives
+ * back only its own lock: the file is removed only while it still holds
+ * the holder's own token.
  *
  * The file sign-ins are kept in, where there is no keychain, is changed
  * under the same kind of lock, one for the whole file: each change reads
@@ -26,7 +30,7 @@
  * @module cli/keychain/renewal-lock
  */
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, open, readFile, rm, stat } from "node:fs/promises";
+import { mkdir, open, readFile, rm, stat, utimes } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import { NextlyError } from "../../errors/nextly-error";
@@ -36,6 +40,8 @@ export interface RenewalLockOptions {
   waitMs?: number;
   /** How old a lock is before it is taken as left by a stopped process. */
   staleMs?: number;
+  /** How long a lock may go untouched while its holder's process runs. */
+  leaseMs?: number;
   /**
    * How a lock file is removed: the file system's own by default. A test
    * passes its own to hold one command at the moment of removal, where two
@@ -46,6 +52,23 @@ export interface RenewalLockOptions {
 
 const DEFAULT_WAIT_MS = 30_000;
 const DEFAULT_STALE_MS = 60_000;
+
+/**
+ * How long a lock may go untouched before it is taken as abandoned even
+ * though its holder's process id names a running process: that id may have
+ * been given to another process since its holder stopped (after a reboot).
+ * A holder touches its lock several times within this while it works, so a
+ * long renewal is never taken for an abandoned one.
+ */
+const DEFAULT_LEASE_MS = 10 * 60_000;
+
+/** The ages that make a lock abandoned. */
+interface LockAges {
+  /** A lock with no holder written: older than this. */
+  staleMs: number;
+  /** A lock whose holder's process runs: untouched for longer than this. */
+  leaseMs: number;
+}
 
 /** The lock file of one site's sign-in. */
 export function renewalLockPath(
@@ -91,20 +114,23 @@ function isRunning(pid: number): boolean {
 
 /**
  * Whether the lock holding `holder` was left by a holder that stopped: its
- * process is gone, or, with no holder written, it is older than `staleMs`.
+ * process is gone, or it has gone untouched past the lease, or, with no
+ * holder written, it is older than `staleMs`.
  */
 async function isAbandoned(
   path: string,
   holder: string,
-  staleMs: number
+  ages: LockAges
 ): Promise<boolean> {
-  const pid = /^(\d+) [0-9a-f-]{36}$/.exec(holder)?.[1];
-  if (pid !== undefined) return !isRunning(Number(pid));
+  let untouchedMs: number;
   try {
-    return Date.now() - (await stat(path)).mtimeMs > staleMs;
+    untouchedMs = Date.now() - (await stat(path)).mtimeMs;
   } catch {
     return true;
   }
+  const pid = /^(\d+) [0-9a-f-]{36}$/.exec(holder)?.[1];
+  if (pid === undefined) return untouchedMs > ages.staleMs;
+  return !isRunning(Number(pid)) || untouchedMs > ages.leaseMs;
 }
 
 /**
@@ -136,24 +162,21 @@ async function removeIfHeldBy(
  */
 async function takeOverAbandoned(
   path: string,
-  staleMs: number,
+  ages: LockAges,
   remove: (path: string) => Promise<void>
 ): Promise<boolean> {
   const guard = `${path}.takeover`;
   const own = `${process.pid} ${randomUUID()}`;
   if (!(await tryTake(guard, own))) {
     const guardHolder = await holderOf(guard);
-    if (
-      guardHolder !== null &&
-      (await isAbandoned(guard, guardHolder, staleMs))
-    ) {
+    if (guardHolder !== null && (await isAbandoned(guard, guardHolder, ages))) {
       await removeIfHeldBy(guard, guardHolder, remove);
     }
     return false;
   }
   try {
     const holder = await holderOf(path);
-    if (holder !== null && (await isAbandoned(path, holder, staleMs))) {
+    if (holder !== null && (await isAbandoned(path, holder, ages))) {
       await remove(path);
       return true;
     }
@@ -212,14 +235,17 @@ async function withLock<T>(
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   const deadline = Date.now() + (options.waitMs ?? DEFAULT_WAIT_MS);
   const own = `${process.pid} ${randomUUID()}`;
-  const staleMs = options.staleMs ?? DEFAULT_STALE_MS;
+  const ages: LockAges = {
+    staleMs: options.staleMs ?? DEFAULT_STALE_MS,
+    leaseMs: options.leaseMs ?? DEFAULT_LEASE_MS,
+  };
   while (!(await tryTake(path, own))) {
     const holder = await holderOf(path);
     // A lock gone since the try is tried again at once.
     if (holder === null) continue;
     if (
-      (await isAbandoned(path, holder, staleMs)) &&
-      (await takeOverAbandoned(path, staleMs, remove))
+      (await isAbandoned(path, holder, ages)) &&
+      (await takeOverAbandoned(path, ages, remove))
     ) {
       continue;
     }
@@ -235,9 +261,23 @@ async function withLock<T>(
     }
     await pause(25 + Math.floor(Math.random() * 50));
   }
+  // The lease, kept while the work runs: the lock is touched four times
+  // within it, and only while it is still this holder's.
+  const lease = setInterval(
+    () => {
+      void holderOf(path)
+        .then(holder =>
+          holder === own ? utimes(path, new Date(), new Date()) : undefined
+        )
+        .catch(() => undefined);
+    },
+    Math.max(ages.leaseMs / 4, 25)
+  );
+  lease.unref();
   try {
     return await work();
   } finally {
+    clearInterval(lease);
     await removeIfHeldBy(path, own, remove);
   }
 }
