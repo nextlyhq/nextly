@@ -597,7 +597,9 @@ describe("where every field of a type sits in the form", () => {
       sections: [{ id: "row-a", body: {} }, { body: {} }],
     };
 
-    expect(fieldFormPaths("blocks", fields, values)).toEqual([
+    expect(
+      fieldFormPaths("blocks", fields, values).map(({ path }) => path)
+    ).toEqual([
       "content",
       "hero.body",
       "aside",
@@ -619,7 +621,9 @@ describe("where every field of a type sits in the form", () => {
     ];
 
     expect(
-      fieldFormPaths("blocks", fields, { rows: [{ id: "x" }, { id: "y" }] })
+      fieldFormPaths("blocks", fields, {
+        rows: [{ id: "x" }, { id: "y" }],
+      }).map(({ path }) => path)
     ).toEqual(["rows.0.b", "rows.1.b"]);
   });
 

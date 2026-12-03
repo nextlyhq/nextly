@@ -54,11 +54,16 @@ export interface PublishReadinessStoredRequest {
     | { readonly collection: string; readonly id: string }
     | { readonly single: string };
   /**
-   * Its blocks fields, each by its name at top level or its path through
-   * named groups (`hero.body`): read in each language, as the editor's
-   * preview reads them.
+   * Its blocks fields that keep a value per language, each by its name at
+   * top level or its path through named groups (`hero.body`): read in each
+   * language going live.
    */
   readonly fields: readonly string[];
+  /**
+   * Its blocks fields kept once for every language, named as `fields` are:
+   * read once, where the shared fields go live.
+   */
+  readonly sharedFields?: readonly string[];
   /** The languages going live; none where only the shared fields do. */
   readonly locales: readonly string[];
   /** The Layout the page names, when it names one. */

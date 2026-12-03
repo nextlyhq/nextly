@@ -61,10 +61,17 @@ import {
   type PublishSubject,
 } from "./publish-offer-parts";
 
+/** A blocks field a stored read can name, and how it is kept. */
+export interface StorableField {
+  readonly path: string;
+  /** Whether it keeps a value per language rather than one for all. */
+  readonly perLanguage: boolean;
+}
+
 /** What the section asks about, read from the editor when it asks. */
 export interface OfferSectionSource {
   /** The blocks fields a stored read can name. */
-  readonly fields: () => readonly string[];
+  readonly fields: () => readonly StorableField[];
   /** The Layout the page names, or null. */
   readonly layout: string | null;
   /** Whether the page is drawn inside the site's default Layout instead. */
@@ -73,55 +80,78 @@ export interface OfferSectionSource {
 }
 
 /**
- * The paths a stored read can name: those through no repeater's rows, whose
+ * The fields a stored read can name: those through no repeater's rows, whose
  * steps are row numbers. Each once.
  */
-export function storableFieldPaths(paths: readonly string[]): string[] {
-  const outsideRows = paths.filter(
-    path => !path.split(".").some(step => /^\d+$/.test(step))
-  );
-  return [...new Set(outsideRows)];
+export function storableFields(
+  fields: readonly StorableField[]
+): StorableField[] {
+  const byPath = new Map<string, StorableField>();
+  for (const field of fields) {
+    if (field.path.split(".").some(step => /^\d+$/.test(step))) continue;
+    if (!byPath.has(field.path)) {
+      byPath.set(field.path, {
+        path: field.path,
+        perLanguage: field.perLanguage,
+      });
+    }
+  }
+  return [...byPath.values()];
 }
 
 /**
  * The readiness request for a publish of `chosen`, or null when it moves
- * nothing a blocks field stores.
+ * nothing a blocks field stores: the fields kept per language where a
+ * language is chosen, and those kept once for every language, with the
+ * Layout the page names, where the shared fields are.
  */
 export function storedReadinessRequest(
   source: OfferSectionSource,
   document: PublishPartsDocument,
   chosen: PublishPartsChosen
 ): PublishReadinessStoredRequest | null {
-  if (chosen.locales.length === 0 && !chosen.shared) return null;
-  const fields = source.fields();
-  if (fields.length === 0) return null;
+  const storable = source.fields();
+  const fields =
+    chosen.locales.length === 0
+      ? []
+      : storable.filter(field => field.perLanguage).map(field => field.path);
+  const sharedFields = chosen.shared
+    ? storable.filter(field => !field.perLanguage).map(field => field.path)
+    : [];
+  if (fields.length === 0 && sharedFields.length === 0) return null;
   return {
     stored:
       document.kind === "collection"
         ? { collection: document.slug, id: document.id }
         : { single: document.slug },
     fields,
-    locales: chosen.locales,
-    layout: source.layout,
+    ...(sharedFields.length === 0 ? {} : { sharedFields }),
+    // Read only where a field kept per language is.
+    locales: fields.length === 0 ? [] : chosen.locales,
+    // The page's Layout is one of its shared fields, going live with them.
+    layout: chosen.shared ? source.layout : null,
     // Sent only when it applies, so a request names what it asks about.
-    ...(source.siteDefault === true ? { siteDefault: true } : {}),
+    ...(chosen.shared && source.siteDefault === true
+      ? { siteDefault: true }
+      : {}),
   };
 }
 
-/** What the chosen parts use, in the words the section says it in. */
-function usersOf(chosen: PublishPartsChosen): string {
-  if (chosen.locales.length > 1) return "these languages use";
-  if (chosen.locales.length === 1) return "this language uses";
-  return "the shared fields use";
+/** What the parts a request reads use, in the words the section says it in. */
+function usersOf(request: PublishReadinessStoredRequest): string {
+  if (request.fields.length === 0) return "the shared fields use";
+  return request.locales.length > 1
+    ? "these languages use"
+    : "this language uses";
 }
 
 /** The section's heading for what the chosen parts need. */
 export function sectionHeading(
   readiness: PublishReadinessResponse,
-  chosen: PublishPartsChosen,
+  request: PublishReadinessStoredRequest,
   subject: PublishSubject
 ): string {
-  const users = usersOf(chosen);
+  const users = usersOf(request);
   const components = readiness.dependencies.filter(
     entry => entry.kind === "component"
   ).length;
@@ -288,8 +318,8 @@ function OfferSection({
     reportLeftUnpublished(result, now, source.current.subject);
   });
 
-  if (key === null || shownAnswer === null) return null;
-  const users = usersOf({ locales, shared });
+  if (request === null || shownAnswer === null) return null;
+  const users = usersOf(request);
   if (shownAnswer.status === "asking") {
     return (
       <p
@@ -329,7 +359,7 @@ function OfferSection({
           aria-hidden
           className="mt-0.5 size-4 shrink-0 text-warning"
         />
-        <span>{sectionHeading(found, { locales, shared }, subject)}</span>
+        <span>{sectionHeading(found, request, subject)}</span>
       </p>
       {shownAnswer.changed ? (
         <p role="status" className="text-sm text-foreground">
@@ -387,10 +417,7 @@ export function usePublishOfferSection(
   });
   useEffect(() => {
     source.current = {
-      fields: () =>
-        read === null
-          ? []
-          : storableFieldPaths(read().map(field => field.path)),
+      fields: () => (read === null ? [] : storableFields(read())),
       layout: input.layout,
       ...(input.siteDefault === undefined
         ? {}

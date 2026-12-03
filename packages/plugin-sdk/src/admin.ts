@@ -1103,7 +1103,8 @@ export type {
  *   document's content is held. `set(null)` returns a field to automatic.
  *
  * - `useDocumentFieldsOfType(fieldType)`: a read of every field of a type,
- *   its form path and value now, drawn or not: each one outside repeaters,
+ *   its form path and value now, and whether it keeps a value per language
+ *   (`perLanguage`), drawn or not: each one outside repeaters,
  *   and one for each row of a repeater as it stands, saved or not. For a
  *   surface acting for every field of its type at once, such as a question
  *   asked before a publish about all of them.

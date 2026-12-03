@@ -19,10 +19,8 @@ expectTypeOf<{
   ofType: typeof useDocumentFieldsOfType;
   ofTypeShape: DocumentFieldOfType;
 }>().toEqualTypeOf<{
-  ofType: (
-    fieldType: string
-  ) => (() => readonly DocumentFieldOfType[]) | null;
-  ofTypeShape: { path: string; value: unknown };
+  ofType: (fieldType: string) => (() => readonly DocumentFieldOfType[]) | null;
+  ofTypeShape: { path: string; value: unknown; perLanguage: boolean };
 }>();
 
 expectTypeOf<{

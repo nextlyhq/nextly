@@ -440,7 +440,7 @@ export function useStoringGate(scope: string): StoringGate {
         // Run already, unless the action runs them itself.
         const goingLive = defersGoingLive
           ? goingLiveOf(ready.goingLive)
-          : async () => null;
+          : () => Promise.resolve(null);
         const outcome =
           ready.outcome ??
           (currentVisit.current === startedIn

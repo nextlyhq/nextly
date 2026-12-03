@@ -166,6 +166,8 @@ describe.each(getConfiguredTestDialects())(
     let blindAuthor = "";
     /** Publishes pages and Layouts; may not read components at all. */
     let layoutAuthor = "";
+    /** Reads components and Layouts; may not read pages. */
+    let outsider = "";
     let card = "";
     let badge = "";
     let header = "";
@@ -242,6 +244,7 @@ describe.each(getConfiguredTestDialects())(
         `update-${LAYOUTS_SLUG}`,
         `publish-${LAYOUTS_SLUG}`,
       ]);
+      outsider = await keyHolding("outsider", reads);
       siteEditor = await keyHolding("site-editor", [
         ...pageGrants,
         ...reads,
@@ -332,6 +335,54 @@ describe.each(getConfiguredTestDialects())(
       ]);
       const ids = new Set([badge, card, header]);
       expect(answer.dependencies.some(entry => ids.has(entry.id))).toBe(false);
+    });
+
+    /** The readiness of the page as stored, read by the server as `key`. */
+    async function storedReadiness(key: string): Promise<Response> {
+      // The page's content is kept once for every language.
+      return route(PUBLISH_READINESS_ROUTE_PATH, key, {
+        stored: { collection: PAGES_SLUG, id: page },
+        fields: [],
+        sharedFields: ["content"],
+        locales: [],
+        layout: null,
+      });
+    }
+
+    it("answers what the page needs as stored, read as the author, as for the page sent", async () => {
+      const res = await storedReadiness(pageAuthor);
+      expect(res.status, await res.clone().text()).toBe(200);
+      const answer = (await res.json()) as PublishReadinessResponse;
+      expect(answer).toEqual({
+        dependencies: [
+          { kind: "component", id: badge, title: "Badge", mayPublish: false },
+          {
+            kind: "component",
+            id: card,
+            title: "Pricing card",
+            mayPublish: false,
+          },
+        ],
+        missing: 0,
+      });
+    });
+
+    it("refuses an author who may not read the page, naming none of its parts", async () => {
+      const res = await storedReadiness(outsider);
+      expect(res.status).toBe(403);
+      const said = await res.text();
+      expect(said).not.toContain(card);
+      expect(said).not.toContain(badge);
+    });
+
+    it("refuses a stored request naming no field", async () => {
+      const res = await route(PUBLISH_READINESS_ROUTE_PATH, siteEditor, {
+        stored: { collection: PAGES_SLUG, id: page },
+        fields: [],
+        sharedFields: [],
+        locales: [],
+      });
+      expect(res.status).toBe(400);
     });
 
     it("publishes none of it for that author, and still publishes their page", async () => {

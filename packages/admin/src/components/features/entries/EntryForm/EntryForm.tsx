@@ -1409,6 +1409,7 @@ export function EntryForm({
             form={form}
             contentHeld={contentHeld}
             fields={allFields}
+            localized={collection.localized === true}
           >
             <EntryFormProvider
               form={form}
@@ -1617,6 +1618,7 @@ export function EntryForm({
                     form={form}
                     contentHeld={contentHeld}
                     fields={allFields}
+                    localized={collection.localized === true}
                   >
                     <DocumentActionsHost
                       input={documentActionsInput}

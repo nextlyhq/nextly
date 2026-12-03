@@ -33,11 +33,11 @@ import {
   UnsavedWorkProvider,
   useUnsavedWork,
 } from "@admin/components/features/entries/EntryForm/UnsavedWorkContext";
+import { PublishPartsSectionsHost } from "@admin/components/features/entries/publish-parts/publish-parts-sections";
 import {
   pageActions,
   useDocumentPublishing,
 } from "@admin/components/features/entries/publish-parts/useDocumentPublishing";
-import { PublishPartsSectionsHost } from "@admin/components/features/entries/publish-parts/publish-parts-sections";
 import {
   isRemovedFromCode,
   removedEntityHasNoTable,

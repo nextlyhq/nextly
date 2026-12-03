@@ -691,42 +691,58 @@ const READINESS_BODY = z.union([
         z.object({ collection: NAME, id: NAME }).strict(),
         z.object({ single: NAME }).strict(),
       ]),
-      fields: z.array(NAME).min(1).max(MAX_STORED_FIELDS),
+      fields: z.array(NAME).max(MAX_STORED_FIELDS),
+      sharedFields: z.array(NAME).max(MAX_STORED_FIELDS).optional(),
       locales: z
         .array(z.string().trim().min(1).max(64))
         .max(MAX_STORED_LOCALES),
       ...LAYOUT_ASKED,
     })
-    .strict(),
+    .strict()
+    // A request naming no field asks about nothing it stores.
+    .refine(body => body.fields.length + (body.sharedFields?.length ?? 0) > 0),
 ]);
 
 /**
  * The blocks documents a publish of chosen stored parts puts live: each
- * field the request names, in each chosen language (in the default language
- * where only the shared fields are chosen), read as the caller reads the
- * stored form an editor's preview shows. Read as them, so a document or a
- * field they may not read is refused, never answered for. A field kept once
- * for every language reads the same in each, and is judged once. Exported
- * for its tests.
+ * field kept per language in each chosen language, and each field kept once
+ * for every language once, read as the caller reads the stored form an
+ * editor's preview shows. Read as them, so a document or a field they may
+ * not read is refused, never answered for. A document read twice the same
+ * is judged once. Exported for its tests.
  */
 export async function storedDocuments(
   identity: PluginStoredIdentity,
-  body: Pick<PublishReadinessStoredRequest, "stored" | "fields" | "locales">,
+  body: Pick<
+    PublishReadinessStoredRequest,
+    "stored" | "fields" | "sharedFields" | "locales"
+  >,
   read: typeof readStoredFields = readStoredFields
 ): Promise<unknown[]> {
   const languages: (string | undefined)[] =
     body.locales.length === 0 ? [undefined] : [...new Set(body.locales)];
+  const shared = body.sharedFields ?? [];
+  const reads: { fields: readonly string[]; locale?: string }[] = [
+    ...(body.fields.length === 0
+      ? []
+      : languages.map(locale => ({
+          fields: body.fields,
+          ...(locale === undefined ? {} : { locale }),
+        }))),
+    // The same in every language, so read in none.
+    ...(shared.length === 0 ? [] : [{ fields: shared }]),
+  ];
   const seen = new Set<string>();
   const documents: unknown[] = [];
-  for (const locale of languages) {
+  for (const { fields, locale } of reads) {
     const found = await read(identity, {
       ...body.stored,
-      fields: body.fields,
+      fields,
       form: "draft",
       ...(locale === undefined ? {} : { locale }),
     });
     if (found.kind !== "found") continue;
-    for (const field of body.fields) {
+    for (const field of fields) {
       const stored = found.values[field];
       if (stored?.kind !== "value") continue;
       const key = JSON.stringify(stored.value);

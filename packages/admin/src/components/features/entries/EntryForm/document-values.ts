@@ -17,6 +17,7 @@
  *
  * @module components/entries/EntryForm/document-values
  */
+import { isFieldLocalized, type FieldConfig } from "nextly/config";
 import {
   createContext,
   createElement,
@@ -27,7 +28,6 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import type { FieldConfig } from "nextly/config";
 import type { UseFormReturn } from "react-hook-form";
 
 import { fieldFormPaths } from "@admin/lib/plugins/document-view-registry";
@@ -44,6 +44,9 @@ interface DocumentForm {
    * does not say, and then no field is found.
    */
   fields?: readonly FieldConfig[];
+  /** Whether the document is translated: which of its fields keep a value
+   *  per language follows from it. */
+  localized?: boolean;
 }
 
 /**
@@ -62,6 +65,7 @@ export function DocumentFormSource({
   form,
   contentHeld,
   fields,
+  localized = false,
   children,
 }: DocumentForm & { children: ReactNode }): ReactNode {
   // The hold as of this drawing, read by every setter handed out so far, as
@@ -73,9 +77,10 @@ export function DocumentFormSource({
       form,
       contentHeld,
       ...(fields === undefined ? {} : { fields }),
+      localized,
       heldNow: () => held.current,
     }),
-    [form, contentHeld, fields]
+    [form, contentHeld, fields, localized]
   );
   return createElement(DocumentFormContext.Provider, { value }, children);
 }
@@ -228,6 +233,12 @@ export interface DocumentFieldOfType {
   path: string;
   /** What it holds now, as typed. */
   value: unknown;
+  /**
+   * Whether it keeps a value per language, so goes live with a language
+   * rather than with the fields every language shares. False where the
+   * document is not translated.
+   */
+  perLanguage: boolean;
 }
 
 /**
@@ -245,14 +256,22 @@ export function useDocumentFieldsOfType(
   const source = useContext(DocumentFormContext);
   const form = source?.form;
   const fields = source?.fields;
+  const localized = source?.localized === true;
   return useMemo(() => {
     if (form === undefined) return null;
     return () => {
       const values = form.getValues();
-      return fieldFormPaths(fieldType, fields, values).map(path => ({
-        path,
-        value: form.getValues(path),
-      }));
+      return fieldFormPaths(fieldType, fields, values).map(
+        ({ path, field }) => ({
+          path,
+          value: form.getValues(path),
+          // As the server classifies it, from the one rule it stores by.
+          perLanguage: isFieldLocalized(
+            { ...field, name: "name" in field ? (field.name ?? "") : "" },
+            localized
+          ),
+        })
+      );
     };
-  }, [form, fields, fieldType]);
+  }, [form, fields, fieldType, localized]);
 }

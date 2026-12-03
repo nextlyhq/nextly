@@ -1992,6 +1992,7 @@ export function SingleForm({
                     form={form}
                     contentHeld={contentHeld}
                     fields={allFields}
+                    localized={schema.localized === true}
                   >
                     <DocumentActionsHost
                       input={documentActionsInput}

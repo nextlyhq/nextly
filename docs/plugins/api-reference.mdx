@@ -1235,6 +1235,54 @@ export function TitleLength() {
 }
 ```
 
+`useDocumentFieldsOfType(type)` (`@experimental`) answers a function that reads
+every field of that type the document holds now, drawn or not: one in a
+collapsed group, in each repeater row, or beside the field a full-screen view
+draws. Each is `{ path, value, perLanguage }`, by form path (`hero.body`,
+`sections.0.body`); `perLanguage` says whether the field keeps a value per
+language, so goes live with a language rather than with the shared fields. A
+question asked before a publish uses it to judge everything the publish
+stores.
+
+A before-action handler (`useBeforeDocumentAction`) can give a step to run
+right before the work goes live, with `store.beforeGoingLive(step)`
+(`@experimental`). The step is given the same `writesSettled` and
+`checkBeforeWrite` as the handler. It runs before a Publish of the language on
+screen, again only where its check finds the work changed, and not at all where
+**Publish** opens **Choose what to publish…** instead. Throwing an `AbortError`
+calls the publish off.
+
+That dialog takes sections of its own. A component inside the editor registers
+one with `usePublishPartsSection(section)`; the section is drawn under the parts
+with `{ document, locales, shared }` as chosen, and the dialog draws none of its
+words. Inside it, `useBeforePublishParts(step)` runs once the person confirms,
+before the parts go live, with the parts as sent: the confirm waits for it, an
+`AbortError` keeps the dialog open with nothing published, and any other error is
+shown in the dialog. Both are `@experimental`.
+
+```tsx
+import {
+  useBeforePublishParts,
+  usePublishPartsSection,
+  type PublishPartsSectionProps,
+} from "@nextlyhq/plugin-sdk/admin";
+
+function ReviewNote({ locales }: PublishPartsSectionProps) {
+  useBeforePublishParts(async chosen => {
+    await fetch("/api/review-log", {
+      method: "POST",
+      body: JSON.stringify(chosen),
+    });
+  });
+  return <p>{locales.length} languages will be logged for review.</p>;
+}
+
+export function ReviewLog() {
+  usePublishPartsSection(ReviewNote);
+  return null;
+}
+```
+
 The entry list draws blocks around its own header (`toolbar`) and its list
 (`table`); declared columns after the collection's own, a `field` column through
 that field's own cell and a component column one cell at a time, each cell

@@ -44,7 +44,7 @@ const routes = vi.fn();
 const warnings = vi.fn();
 let registered: ComponentType<SectionProps> | null = null;
 let step: ((chosen: Chosen) => Promise<void> | void) | null = null;
-let blocksFields: { path: string; value: unknown }[] = [];
+let blocksFields: { path: string; value: unknown; perLanguage: boolean }[] = [];
 
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   writePluginRoute: (args: { path: string; body: unknown }) =>
@@ -153,9 +153,9 @@ const BOTH: Chosen = { locales: ["en", "es"], shared: false };
 describe("the publish question in the choice of what to publish", () => {
   it("asks about the stored blocks fields of the chosen languages, leaving out those in rows", async () => {
     blocksFields = [
-      { path: "content", value: {} },
-      { path: "hero.body", value: {} },
-      { path: "sections.0.body", value: {} },
+      { path: "content", value: {}, perLanguage: true },
+      { path: "hero.body", value: {}, perLanguage: true },
+      { path: "sections.0.body", value: {}, perLanguage: true },
     ];
     serve(answer([]));
 
@@ -167,14 +167,15 @@ describe("the publish question in the choice of what to publish", () => {
           stored: { collection: "pages", id: "p1" },
           fields: ["content", "hero.body"],
           locales: ["en", "es"],
-          layout: "layout-1",
+          // The Layout goes live with the shared fields, not chosen here.
+          layout: null,
         },
       ])
     );
   });
 
   it("says it is checking, then names what the languages use that isn't published, all chosen", async () => {
-    blocksFields = [{ path: "content", value: {} }];
+    blocksFields = [{ path: "content", value: {}, perLanguage: true }];
     serve(answer([component("a"), component("b"), component("c")]));
 
     openSection(BOTH);
@@ -210,7 +211,10 @@ describe("the publish question in the choice of what to publish", () => {
       "1 component the shared fields use isn't published",
     ],
   ])("names the parts chosen: %o", async (chosen, heading) => {
-    blocksFields = [{ path: "content", value: {} }];
+    blocksFields = [
+      { path: "content", value: {}, perLanguage: true },
+      { path: "aside", value: {}, perLanguage: false },
+    ];
     serve(answer([component("a")]));
 
     openSection(chosen);
@@ -218,8 +222,38 @@ describe("the publish question in the choice of what to publish", () => {
     expect(await screen.findByText(heading)).toBeTruthy();
   });
 
+  it("asks about a field kept for every language only where the shared fields go live, with the Layout", async () => {
+    blocksFields = [
+      { path: "content", value: {}, perLanguage: false },
+      { path: "title-blocks", value: {}, perLanguage: true },
+    ];
+    serve(answer([]));
+
+    openSection({ locales: ["en"], shared: true });
+
+    await waitFor(() =>
+      expect(readinessBodies()).toEqual([
+        {
+          stored: { collection: "pages", id: "p1" },
+          fields: ["title-blocks"],
+          sharedFields: ["content"],
+          locales: ["en"],
+          layout: "layout-1",
+        },
+      ])
+    );
+  });
+
+  it("asks nothing about a field kept for every language when only languages are chosen", () => {
+    blocksFields = [{ path: "content", value: {}, perLanguage: false }];
+
+    openSection(BOTH);
+
+    expect(routes).not.toHaveBeenCalled();
+  });
+
   it("asks nothing where no blocks field is stored outside rows", () => {
-    blocksFields = [{ path: "sections.0.body", value: {} }];
+    blocksFields = [{ path: "sections.0.body", value: {}, perLanguage: true }];
 
     openSection(BOTH);
 
@@ -227,7 +261,7 @@ describe("the publish question in the choice of what to publish", () => {
   });
 
   it("publishes the parts left chosen, after asking again, when the author confirms", async () => {
-    blocksFields = [{ path: "content", value: {} }];
+    blocksFields = [{ path: "content", value: {}, perLanguage: true }];
     serve(answer([component("a"), component("b")]));
     openSection(BOTH);
     await userEvent.click(
@@ -241,7 +275,7 @@ describe("the publish question in the choice of what to publish", () => {
   });
 
   it("publishes none of them once Publish them too is unchecked", async () => {
-    blocksFields = [{ path: "content", value: {} }];
+    blocksFields = [{ path: "content", value: {}, perLanguage: true }];
     serve(answer([component("a")]));
     openSection(BOTH);
     await userEvent.click(
@@ -254,7 +288,7 @@ describe("the publish question in the choice of what to publish", () => {
   });
 
   it("publishes nothing, and shows what changed, when the answer changed at Confirm", async () => {
-    blocksFields = [{ path: "content", value: {} }];
+    blocksFields = [{ path: "content", value: {}, perLanguage: true }];
     serve(answer([component("a")]), answer([component("a"), component("b")]));
     openSection(BOTH);
     await screen.findByText("1 component these languages use isn't published");
@@ -275,7 +309,7 @@ describe("the publish question in the choice of what to publish", () => {
   });
 
   it("says it could not check, and lets the publish go ahead", async () => {
-    blocksFields = [{ path: "content", value: {} }];
+    blocksFields = [{ path: "content", value: {}, perLanguage: true }];
     serve(new Error("The server is down."));
     openSection(BOTH);
 
@@ -289,7 +323,7 @@ describe("the publish question in the choice of what to publish", () => {
   });
 
   it("draws nothing where everything the languages use is published", async () => {
-    blocksFields = [{ path: "content", value: {} }];
+    blocksFields = [{ path: "content", value: {}, perLanguage: true }];
     serve(answer([]));
     openSection(BOTH);
 

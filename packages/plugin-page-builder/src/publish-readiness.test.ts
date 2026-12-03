@@ -727,6 +727,48 @@ describe("the documents a publish of stored parts puts live", () => {
     expect(documents).toEqual([page("shared")]);
   });
 
+  it("reads the fields kept for every language once, in no language, beside those kept per language", async () => {
+    const read = storedAs({
+      en: { content: page("en body") },
+      es: { content: page("es body") },
+      "": { aside: page("shared aside") },
+    });
+
+    const documents = await storedDocuments(
+      caller,
+      {
+        stored: { collection: "pages", id: "p1" },
+        fields: ["content"],
+        sharedFields: ["aside"],
+        locales: ["en", "es"],
+      },
+      read
+    );
+
+    expect(read.mock.calls.map(([, request]) => request)).toEqual([
+      {
+        collection: "pages",
+        id: "p1",
+        fields: ["content"],
+        form: "draft",
+        locale: "en",
+      },
+      {
+        collection: "pages",
+        id: "p1",
+        fields: ["content"],
+        form: "draft",
+        locale: "es",
+      },
+      { collection: "pages", id: "p1", fields: ["aside"], form: "draft" },
+    ]);
+    expect(documents).toEqual([
+      page("en body"),
+      page("es body"),
+      page("shared aside"),
+    ]);
+  });
+
   it("judges a field kept once for every language once", async () => {
     const read = storedAs({
       en: { content: page("same") },
