@@ -547,6 +547,28 @@ describe("LocalStorageAdapter with a previous folder", () => {
     expect(await fileExists(path.join(previous, back.path))).toBe(true);
   });
 
+  it("adds the uploads folder to .gitignore, unless a folder above it is ignored", async () => {
+    resetLocalAdapterState();
+    await fs.writeFile(path.join(root, ".gitignore"), "node_modules/\n");
+    await adapter.upload(Buffer.from("x"), {
+      filename: "a.txt",
+      mimeType: "text/plain",
+    });
+    expect(await fs.readFile(path.join(root, ".gitignore"), "utf8")).toContain(
+      "\n.nextly/uploads/\n"
+    );
+
+    resetLocalAdapterState();
+    await fs.writeFile(path.join(root, ".gitignore"), "/.nextly/\n");
+    await adapter.upload(Buffer.from("x"), {
+      filename: "b.txt",
+      mimeType: "text/plain",
+    });
+    expect(await fs.readFile(path.join(root, ".gitignore"), "utf8")).toBe(
+      "/.nextly/\n"
+    );
+  });
+
   it("never serves the location record", async () => {
     await keep(current, ".location", "moved");
     expect(await adapter.openForServing(".location")).toBeNull();

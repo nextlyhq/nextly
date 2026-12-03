@@ -152,6 +152,27 @@ export interface MediaStorageConfig {
 }
 
 /**
+ * The local disk adapter a collection no storage plugin lists uploads to. An
+ * upload directory given is used as given; the default is outside `public/`,
+ * reading the folder a site used before it until its files are moved.
+ */
+function defaultLocalAdapter(
+  local: MediaStorageConfig["local"]
+): LocalStorageAdapter {
+  const uploadDir = local?.uploadDir;
+  const previousUploadDir =
+    local?.previousUploadDir ??
+    (uploadDir === undefined ? LEGACY_LOCAL_UPLOADS_DIR : undefined);
+  return new LocalStorageAdapter({
+    basePath: uploadDir ?? DEFAULT_LOCAL_UPLOADS_DIR,
+    baseUrl: local?.publicPath ?? "/uploads",
+    ...(previousUploadDir !== undefined
+      ? { previousBasePath: previousUploadDir }
+      : {}),
+  });
+}
+
+/**
  * The adapter's type ("local", "s3"), naming it in the last-failed-write
  * record; "unknown" when the adapter cannot say, so recording a failure never
  * throws in place of the write's own error.
@@ -341,19 +362,7 @@ export class MediaStorage {
    */
   constructor(config?: MediaStorageConfig) {
     // Always create local adapter as the fallback
-    // An upload directory given is used as given; the default is outside
-    // `public/`, reading the folder a site used before it until it moves.
-    const uploadDir = config?.local?.uploadDir;
-    const previousUploadDir =
-      config?.local?.previousUploadDir ??
-      (uploadDir === undefined ? LEGACY_LOCAL_UPLOADS_DIR : undefined);
-    this.localAdapter = new LocalStorageAdapter({
-      basePath: uploadDir ?? DEFAULT_LOCAL_UPLOADS_DIR,
-      baseUrl: config?.local?.publicPath ?? "/uploads",
-      ...(previousUploadDir !== undefined
-        ? { previousBasePath: previousUploadDir }
-        : {}),
-    });
+    this.localAdapter = defaultLocalAdapter(config?.local);
     this.privateCollections = new Set(config?.privateCollections);
     // Links are signed with the install's secret, read on each use, as the
     // session handlers read it, so a rotation applies at once.

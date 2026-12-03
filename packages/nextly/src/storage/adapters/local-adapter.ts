@@ -287,6 +287,34 @@ export function openedFileStream(
   });
 }
 
+/**
+ * Open `realPath` for serving and describe it from that descriptor, or null
+ * when it is missing or not a regular file. A disk that cannot be read
+ * throws, so a caller does not answer "no such file" during an outage.
+ */
+async function openRegularFile(
+  realPath: string
+): Promise<OpenedStoredFile | null> {
+  let handle: fs.FileHandle;
+  try {
+    handle = await fs.open(realPath, OPEN_FOR_SERVING);
+  } catch (error) {
+    if (isAbsentFileError(error)) return null;
+    throw error;
+  }
+  try {
+    const stats = await handle.stat();
+    if (!stats.isFile()) {
+      await handle.close();
+      return null;
+    }
+    return { handle, size: stats.size, modified: stats.mtime };
+  } catch (error) {
+    await handle.close().catch(() => undefined);
+    throw error;
+  }
+}
+
 // ============================================================
 // Adapter Implementation
 // ============================================================
@@ -607,6 +635,19 @@ export class LocalStorageAdapter extends BaseStorageAdapter {
     filePath: string,
     folder: string
   ): Promise<OpenedStoredFile | null> {
+    const realPath = await this.servablePathIn(filePath, folder);
+    return realPath === null ? null : openRegularFile(realPath);
+  }
+
+  /**
+   * The real path {@link openForServing} may open for `filePath` in
+   * `folder`, or null: a path leaving the folder, a name with a segment
+   * starting with `.`, a missing file, or a link resolving outside it.
+   */
+  private async servablePathIn(
+    filePath: string,
+    folder: string
+  ): Promise<string | null> {
     let fullPath: string;
     try {
       fullPath = this.resolveAndValidate(filePath, folder);
@@ -620,36 +661,14 @@ export class LocalStorageAdapter extends BaseStorageAdapter {
     ) {
       return null;
     }
-
-    let realPath: string;
     try {
       const [realBase, realFile] = await Promise.all([
         fs.realpath(folder),
         fs.realpath(fullPath),
       ]);
-      if (!isWithin(realBase, realFile)) return null;
-      realPath = realFile;
+      return isWithin(realBase, realFile) ? realFile : null;
     } catch (error) {
       if (isAbsentFileError(error)) return null;
-      throw error;
-    }
-
-    let handle: fs.FileHandle;
-    try {
-      handle = await fs.open(realPath, OPEN_FOR_SERVING);
-    } catch (error) {
-      if (isAbsentFileError(error)) return null;
-      throw error;
-    }
-    try {
-      const stats = await handle.stat();
-      if (!stats.isFile()) {
-        await handle.close();
-        return null;
-      }
-      return { handle, size: stats.size, modified: stats.mtime };
-    } catch (error) {
-      await handle.close().catch(() => undefined);
       throw error;
     }
   }
@@ -852,11 +871,22 @@ export class LocalStorageAdapter extends BaseStorageAdapter {
         // .gitignore doesn't exist, we'll create it
       }
 
-      // Check if uploads dir is already ignored
-      const uploadsDirRelative = path.relative(projectRoot, this.basePath);
+      // Check if uploads dir is already ignored, itself or by a folder
+      // above it (a new project ignores all of `.nextly/`)
+      const uploadsDirRelative = path
+        .relative(projectRoot, this.basePath)
+        .split(path.sep)
+        .join("/");
       const ignorePattern = uploadsDirRelative + "/";
+      const parts = uploadsDirRelative.split("/");
+      const ignoredAlready = parts.some((_, index) => {
+        const folder = `${parts.slice(0, index + 1).join("/")}/`;
+        return content
+          .split(/\r?\n/)
+          .some(line => line.trim() === folder || line.trim() === `/${folder}`);
+      });
 
-      if (!content.includes(ignorePattern)) {
+      if (!ignoredAlready) {
         const newEntry = `\n# Nextly local uploads (auto-added)\n${ignorePattern}\n`;
         await fs.writeFile(gitignorePath, content + newEntry, "utf-8");
       }

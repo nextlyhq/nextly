@@ -32,7 +32,7 @@ export type UploadsWriteFolder = "current" | "previous";
  * The record in `currentFolder`, or null when there is none or it says
  * something this version does not know (read as no record).
  */
-export async function readUploadsLocation(
+async function readUploadsLocation(
   currentFolder: string
 ): Promise<UploadsLocationRecord | null> {
   const text = await fs
@@ -66,7 +66,7 @@ export async function writeUploadsLocation(
  * to an empty folder or one holding only a `.gitignore`. A folder that is not
  * there holds nothing.
  */
-export async function holdsUploads(folder: string): Promise<boolean> {
+async function holdsUploads(folder: string): Promise<boolean> {
   const entries = await fs
     .readdir(folder)
     .catch((error: NodeJS.ErrnoException) => {
