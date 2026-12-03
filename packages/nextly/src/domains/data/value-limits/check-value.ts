@@ -133,6 +133,7 @@ const FRACTION_WORDS: Record<Limits<"date">["fraction"], string> = {
   kept: "kept whole",
   cut: "cut to the earlier one",
   rounded: "rounded to the nearest",
+  "rounded-from-2000": "rounded to the nearest",
   "rounded-or-cut":
     "rounded to the nearest (or cut, where the server truncates fractions)",
 };
@@ -169,9 +170,21 @@ function storedInstants(ms: number, limits: Limits<"date">): number[] {
       return [cut];
     case "rounded":
       return [rounded];
+    case "rounded-from-2000":
+      return [roundedFrom2000(ms, step)];
     case "rounded-or-cut":
       return [rounded, cut];
   }
+}
+
+/** PostgreSQL's epoch, which its timestamps count from and round a tie away from. */
+const POSTGRES_EPOCH = Date.parse("2000-01-01T00:00:00.000Z");
+
+/** `ms` to the nearest `step`, a tie going away from 2000-01-01, as PostgreSQL rounds. */
+function roundedFrom2000(ms: number, step: number): number {
+  const since = ms - POSTGRES_EPOCH;
+  const magnitude = Math.floor((Math.abs(since) + step / 2) / step) * step;
+  return POSTGRES_EPOCH + Math.sign(since) * magnitude;
 }
 
 function stepName(stepMs: number): string {
@@ -293,7 +306,7 @@ function readBackVerdict(
       rule: "number-precision",
       given: written,
       stored: text,
-      message: `${label} keeps ${String(limits.scale)} decimal places: ${written} is stored as ${text}.`,
+      message: `${label} keeps ${keptPlaces(limits.scale)}: ${written} is stored as ${text}.`,
     };
   }
   const readBack = spelled(decimalDigits(String(asNumber)) ?? stored);
@@ -320,21 +333,65 @@ function digitsOverflow(
   digits: DecimalDigits,
   stored: DecimalDigits
 ): ValueVerdict | null {
+  const label = limits.label;
+  if (limits.unsigned && stored.negative && !isZero(stored)) {
+    return {
+      severity: "error",
+      rule: "number-out-of-range",
+      given: written,
+      message: `${written} is negative, and ${label} holds no negative number.`,
+    };
+  }
   if (limits.precision === null || limits.scale === null) return null;
+  // The column holds numbers under 10^(precision - scale), which PostgreSQL lets go below 1 when
+  // the scale exceeds the precision: `numeric(3,5)` holds up to 0.00999.
   const wholeDigits = limits.precision - limits.scale;
-  if (stored.whole.length <= wholeDigits) return null;
+  if (fitsUnder(stored, wholeDigits)) return null;
+  if (wholeDigits <= 0) {
+    return {
+      severity: "error",
+      rule: "number-out-of-range",
+      given: written,
+      message: `${capitalised(label)} holds numbers under ${spelledPower(wholeDigits)}, and ${written} is not.`,
+    };
+  }
   const carried =
     stored.whole.length > digits.whole.length
-      ? `, once rounded to ${String(limits.scale)} decimal places`
+      ? `, once rounded to ${keptPlaces(limits.scale)}`
       : "";
   return {
     severity: "error",
     rule: "number-out-of-range",
     given: written,
-    message: `${written} needs ${String(stored.whole.length)} digits before the decimal point${carried}; ${limits.label} holds ${String(wholeDigits)}.`,
+    message: `${written} needs ${String(stored.whole.length)} digits before the decimal point${carried}; ${label} holds ${String(wholeDigits)}.`,
   };
 }
 
+/** What a scale keeps, in words: "2 decimal places", or "multiples of 1000" for a negative one. */
+function keptPlaces(scale: number | null): string {
+  if (scale === null || scale >= 0)
+    return `${String(scale ?? 0)} decimal places`;
+  return `multiples of ${spelledPower(-scale)}`;
+}
+
+/** Whether `digits` is under 10^`power` in size. */
+function fitsUnder(digits: DecimalDigits, power: number): boolean {
+  if (digits.whole !== "") return digits.whole.length <= power;
+  if (digits.fraction === "") return true;
+  // Under 1: each zero leading the fraction is one more power of ten below it.
+  const leadingZeros =
+    digits.fraction.length - digits.fraction.replace(/^0+/, "").length;
+  return -leadingZeros <= power;
+}
+
+/** 10^`power` written out: `100`, `1`, `0.01`. */
+function spelledPower(power: number): string {
+  return power >= 0 ? `1${"0".repeat(power)}` : `0.${"0".repeat(-power - 1)}1`;
+}
+
+function isZero(digits: DecimalDigits): boolean {
+  return digits.whole === "" && digits.fraction === "";
+}
 /** A decimal or exponent spelling read into digits, or `null` if it is not a number's. */
 function decimalDigits(written: string): DecimalDigits | null {
   const parts = /^([+-])?(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/.exec(written);
@@ -377,8 +434,18 @@ function placed(
   };
 }
 
-/** `digits` rounded to `scale` places, half away from zero, as PostgreSQL and MySQL round. */
+/**
+ * `digits` rounded to `scale` places, half away from zero, as PostgreSQL and MySQL round. A
+ * negative scale (PostgreSQL) rounds to that power of ten: `numeric(2,-3)` keeps 12345 as 12000.
+ */
 function roundedTo(digits: DecimalDigits, scale: number): DecimalDigits {
+  if (scale < 0) {
+    // Moved `-scale` places left, rounded to a whole number, and moved back.
+    const moved =
+      decimalDigits(`${spelled(digits)}e${String(scale)}`) ?? digits;
+    const whole = roundedTo(moved, 0);
+    return decimalDigits(`${spelled(whole)}e${String(-scale)}`) ?? whole;
+  }
   if (digits.fraction.length <= scale) return digits;
   const kept = (digits.whole + digits.fraction.slice(0, scale)).padStart(
     scale + 1,
@@ -517,7 +584,12 @@ function byteWidthVerdict(
   // No character set spends more than four bytes on one UTF-16 unit, so a short string needs no count.
   if (limits.maxBytes === null || value.length * 4 <= limits.maxBytes)
     return null;
-  const bytes = byteLengthIn(value, limits.characterSet.name);
+  // A set Nextly does not know has let only ASCII through to here (`characterSetVerdict`), which
+  // every MySQL set stores in one byte a character, as `ascii` itself does.
+  const bytes = byteLengthIn(
+    value,
+    limits.characterSet.known ? limits.characterSet.name : "ascii"
+  );
   if (bytes <= limits.maxBytes) return null;
   return {
     severity: "error",

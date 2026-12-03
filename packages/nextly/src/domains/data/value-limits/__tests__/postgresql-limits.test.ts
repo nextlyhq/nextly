@@ -328,11 +328,99 @@ describe("PostgreSQL value limits", () => {
         warning("number-precision", "12345678901234567000")
       );
       // A spelling of 1 with more zeros than the point's bound, and its shortest one.
-      expect(verdictShape(wide, `1${"0".repeat(1200)}e-1200`)).toBeNull();
+      expect(verdictShape(wide, `1${"0".repeat(2200)}e-2200`)).toBeNull();
       expect(verdictShape(wide, "1e0")).toBeNull();
       expect(verdictShape(wide, "1e-1200")).toEqual(
         warning("number-precision", "0")
       );
+    });
+  });
+
+  describe("numeric columns PostgreSQL allows beyond the ordinary", () => {
+    it("holds any number in a numeric declared without digits", () => {
+      const unbounded = pg({ kind: "decimal", dialectType: "numeric" });
+      expect(verdictShape(unbounded, 123_456_789)).toBeNull();
+      expect(verdictShape(unbounded, "123456789.123456")).toBeNull();
+      // Still read back through a JS number.
+      expect(verdictShape(unbounded, "12345678901234567890.12")).toEqual(
+        warning("number-precision", "12345678901234567000")
+      );
+      // With no live type, the descriptor's default digits are all there is to go on.
+      expect(verdictShape(pg({ kind: "decimal" }), 123_456_789)).toEqual(
+        error("number-out-of-range")
+      );
+    });
+
+    it("holds numbers under 1 where the scale exceeds the precision", () => {
+      const small = pg({ kind: "decimal", dialectType: "numeric(3,5)" });
+      expect(verdictShape(small, 0.00999)).toBeNull();
+      expect(verdictShape(small, 0.001)).toBeNull();
+      expect(verdictShape(small, 0)).toBeNull();
+      // Rounds to 0.01000, which needs a fourth digit.
+      expect(verdictShape(small, 0.009995)).toEqual(
+        error("number-out-of-range")
+      );
+      expect(checkValue(small, 0.01)?.message).toBe(
+        "A PostgreSQL numeric(3,5) column holds numbers under 0.01, and 0.01 is not."
+      );
+    });
+
+    it("rounds to a power of ten where the scale is negative", () => {
+      const thousands = pg({ kind: "decimal", dialectType: "numeric(2,-3)" });
+      expect(verdictShape(thousands, 12_345)).toEqual(
+        warning("number-precision", "12000")
+      );
+      expect(verdictShape(thousands, 1_499)).toEqual(
+        warning("number-precision", "1000")
+      );
+      expect(verdictShape(thousands, -1_500)).toEqual(
+        warning("number-precision", "-2000")
+      );
+      expect(verdictShape(thousands, 99_000)).toBeNull();
+      expect(verdictShape(thousands, 99_500)).toEqual(
+        error("number-out-of-range")
+      );
+      expect(checkValue(thousands, 12_345)?.message).toBe(
+        "A PostgreSQL numeric(2,-3) column keeps multiples of 1000: 12345 is stored as 12000."
+      );
+    });
+  });
+
+  describe("a timestamp declared with fewer digits", () => {
+    it("rounds a tie away from 2000-01-01, PostgreSQL's epoch", () => {
+      const seconds = pg({ kind: "timestamp", dialectType: "timestamp(0)" });
+      expect(verdictShape(seconds, "2024-05-01T10:00:00.500Z")).toEqual(
+        warning("date-precision", "2024-05-01T10:00:01.000Z")
+      );
+      expect(verdictShape(seconds, "2024-05-01T10:00:00.499Z")).toEqual(
+        warning("date-precision", "2024-05-01T10:00:00.000Z")
+      );
+      // Before 2000 a tie goes to the earlier second.
+      expect(verdictShape(seconds, "1965-03-01T00:00:00.500Z")).toEqual(
+        warning("date-precision", "1965-03-01T00:00:00.000Z")
+      );
+      expect(verdictShape(seconds, "1965-03-01T00:00:00.501Z")).toEqual(
+        warning("date-precision", "1965-03-01T00:00:01.000Z")
+      );
+      expect(verdictShape(seconds, "1999-12-31T23:59:59.500Z")).toEqual(
+        warning("date-precision", "1999-12-31T23:59:59.000Z")
+      );
+      expect(verdictShape(seconds, "2024-05-01T10:00:00.000Z")).toBeNull();
+    });
+
+    it("keeps the digits it declares, and every ms from three on", () => {
+      expect(
+        verdictShape(
+          pg({ kind: "timestamp", dialectType: "timestamp(1)" }),
+          "2024-05-01T10:00:00.123Z"
+        )
+      ).toEqual(warning("date-precision", "2024-05-01T10:00:00.100Z"));
+      expect(
+        verdictShape(
+          pg({ kind: "timestamp", dialectType: "timestamptz(3)" }),
+          "2024-05-01T10:00:00.123Z"
+        )
+      ).toBeNull();
     });
   });
 

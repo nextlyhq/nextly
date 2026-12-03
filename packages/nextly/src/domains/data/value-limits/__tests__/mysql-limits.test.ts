@@ -332,6 +332,32 @@ describe("MySQL value limits", () => {
       expect(verdictShape(wide, "1234567890123.45")).toBeNull();
     });
 
+    it("refuses a negative number in an unsigned decimal", () => {
+      const unsigned = my({
+        kind: "decimal",
+        dialectType: "decimal(10,2) unsigned",
+      });
+      expect(verdictShape(unsigned, -1.5)).toEqual(
+        error("number-out-of-range")
+      );
+      expect(checkValue(unsigned, -1.5)?.message).toBe(
+        "-1.5 is negative, and a MySQL decimal(10,2) unsigned column holds no negative number."
+      );
+      // Rounded to two places it is zero, which the column holds.
+      expect(verdictShape(unsigned, -0.001)).toEqual(
+        warning("number-precision", "0")
+      );
+      expect(verdictShape(unsigned, 1.5)).toBeNull();
+    });
+
+    it("reads a bare decimal as decimal(10,0), as MySQL does", () => {
+      const bare = my({ kind: "decimal", dialectType: "decimal" });
+      expect(verdictShape(bare, 1.5)).toEqual(warning("number-precision", "2"));
+      expect(verdictShape(bare, 12_345_678_901)).toEqual(
+        error("number-out-of-range")
+      );
+    });
+
     it("is decimal(10,2) when nothing says otherwise", () => {
       expect(checkValue(my({ kind: "decimal" }), 1.005)?.message).toBe(
         "A MySQL decimal(10,2) column keeps 2 decimal places: 1.005 is stored as 1.01."
@@ -446,6 +472,24 @@ describe("MySQL value limits", () => {
       expect(checkValue(utf16, "a".repeat(40_000))?.message).toBe(
         "A MySQL text column (utf16) holds 65535 bytes, and this text is 80000 bytes as utf16."
       );
+    });
+
+    it("counts ASCII at one byte in a character set it does not know", () => {
+      const gbk = my({
+        kind: "longText",
+        dialectType: "tinytext",
+        characterSet: "gbk",
+      });
+      expect(verdictShape(gbk, "a".repeat(255))).toBeNull();
+      expect(verdictShape(gbk, "a".repeat(256))).toEqual(
+        error("text-too-long")
+      );
+      const gbkText = my({
+        kind: "longText",
+        dialectType: "text",
+        characterSet: "gbk",
+      });
+      expect(verdictShape(gbkText, "a".repeat(20_000))).toBeNull();
     });
 
     it("reports text outside ASCII in a character set it does not know", () => {

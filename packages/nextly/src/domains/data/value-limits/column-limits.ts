@@ -56,11 +56,20 @@ export interface TargetColumn {
 }
 
 /**
- * How a column keeps the part of a second finer than it stores. `rounded-or-cut` is a MySQL column
- * whose session may do either: the stored value is reported as rounded, MySQL's default, and the
- * range must hold the value both ways.
+ * How a column keeps the part of a second finer than it stores.
+ *
+ * - `rounded`: half a step goes to the later instant, as MySQL rounds a literal's fraction.
+ * - `rounded-from-2000`: half a step goes away from 2000-01-01, PostgreSQL's own epoch, so a tie
+ *   before 2000 goes to the earlier instant (measured on PostgreSQL 17).
+ * - `rounded-or-cut`: a MySQL column whose session may do either; the stored value is reported as
+ *   rounded, MySQL's default, and the range must hold the value both ways.
  */
-export type FractionHandling = "kept" | "rounded" | "cut" | "rounded-or-cut";
+export type FractionHandling =
+  | "kept"
+  | "rounded"
+  | "rounded-from-2000"
+  | "cut"
+  | "rounded-or-cut";
 
 /** How a whole-number column treats a value with a fraction. */
 export type WholeNumberFraction = "refused" | "rounded";
@@ -89,9 +98,15 @@ export type ColumnLimits =
   | {
       readonly type: "decimal";
       readonly label: string;
-      /** Total and fractional digits; `null` where the column bounds neither (SQLite). */
+      /**
+       * Total and fractional digits; `null` where the column bounds neither (SQLite, or a
+       * PostgreSQL `numeric` declared without them). PostgreSQL's scale may exceed the precision
+       * or be negative.
+       */
       readonly precision: number | null;
       readonly scale: number | null;
+      /** A MySQL `decimal ... unsigned`: no negative number. */
+      readonly unsigned: boolean;
     }
   | {
       readonly type: "text";
@@ -191,15 +206,7 @@ export function limitsOf(column: TargetColumn): ColumnLimits {
 function dateLimits(column: TargetColumn): ColumnLimits {
   switch (column.dialect) {
     case "postgresql":
-      // Microseconds are kept, so a JS date's milliseconds always survive.
-      return {
-        type: "date",
-        label: `a PostgreSQL ${liveType(column) ?? "timestamp"} column`,
-        earliest: POSTGRES_EARLIEST,
-        latest: POSTGRES_LATEST,
-        stepMs: 1,
-        fraction: "kept",
-      };
+      return postgresDate(column);
     case "mysql":
       return mysqlDate(column);
     case "sqlite":
@@ -214,6 +221,26 @@ function dateLimits(column: TargetColumn): ColumnLimits {
         fraction: "cut",
       };
   }
+}
+
+/**
+ * A PostgreSQL date column. Its default precision is microseconds, so a JS date's milliseconds
+ * survive; a column declared `timestamp(n)` with fewer than three digits keeps only those, rounding
+ * a finer fraction away from PostgreSQL's 2000-01-01 epoch.
+ */
+function postgresDate(column: TargetColumn): ColumnLimits {
+  const live = liveType(column);
+  const declared = /^timestamp(?:tz)?\s*\((\d)\)/.exec(live ?? "");
+  const digits = Math.min(Number(declared?.[1] ?? 6), 3);
+  const stepMs = 10 ** (3 - digits);
+  return {
+    type: "date",
+    label: `a PostgreSQL ${live ?? "timestamp"} column`,
+    earliest: POSTGRES_EARLIEST,
+    latest: POSTGRES_LATEST,
+    stepMs,
+    fraction: stepMs === 1 ? "kept" : "rounded-from-2000",
+  };
 }
 
 /**
@@ -259,7 +286,14 @@ function mysqlFraction(
 /** Which number family a column is, and what it says about its size. */
 type NumberFamily =
   | { type: "whole"; word: string; bits: number; unsigned: boolean }
-  | { type: "decimal"; precision?: number; scale?: number }
+  | {
+      type: "decimal";
+      precision?: number;
+      scale?: number;
+      unsigned: boolean;
+      /** Read from the live type, so missing digits mean the database declared none. */
+      fromLive: boolean;
+    }
   | { type: "float" };
 
 /** The bits each whole-number type holds, under every name PostgreSQL and MySQL report. */
@@ -307,16 +341,19 @@ function liveNumberFamily(live: string): NumberFamily | undefined {
 
 function liveDecimalFamily(live: string): NumberFamily | undefined {
   const decimal =
-    /^(?:numeric|decimal)\b(?:\s*\(\s*(\d+)\s*(?:,\s*(\d+)\s*)?\))?/.exec(live);
-  if (decimal) {
-    return {
-      type: "decimal",
-      ...(decimal[1] !== undefined
-        ? { precision: Number(decimal[1]), scale: Number(decimal[2] ?? 0) }
-        : {}),
-    };
-  }
-  return undefined;
+    /^(?:numeric|decimal)\b(?:\s*\(\s*(\d+)\s*(?:,\s*(-?\d+)\s*)?\))?((?:\s+(?:unsigned|zerofill|signed))*)$/.exec(
+      live
+    );
+  if (decimal === null) return undefined;
+  return {
+    type: "decimal",
+    ...(decimal[1] !== undefined
+      ? { precision: Number(decimal[1]), scale: Number(decimal[2] ?? 0) }
+      : {}),
+    // ZEROFILL implies UNSIGNED in MySQL.
+    unsigned: /\b(?:unsigned|zerofill)\b/.test(decimal[3] ?? ""),
+    fromLive: true,
+  };
 }
 
 function liveWholeFamily(live: string): NumberFamily | undefined {
@@ -348,7 +385,7 @@ function kindNumberFamily(kind: ColumnKind): NumberFamily {
     case "bigint":
       return { type: "whole", word: "bigint", bits: 64, unsigned: false };
     case "decimal":
-      return { type: "decimal" };
+      return { type: "decimal", unsigned: false, fromLive: false };
     default:
       return { type: "float" };
   }
@@ -384,26 +421,59 @@ function decimalLimits(
 ): ColumnLimits {
   // SQLite's NUMERIC affinity bounds no digits; what it changes is caught where every decimal's
   // is, on the way back through a JS number (`check-value.ts`).
-  if (column.dialect === "sqlite") {
-    return {
-      type: "decimal",
-      label: "a SQLite numeric column",
-      precision: null,
-      scale: null,
-    };
-  }
-  // The live type's own digits first, then the ones the database reports beside it, then the
-  // descriptor's defaults.
-  const precision =
-    family.precision ?? column.precision ?? DEFAULT_DECIMAL_PRECISION;
-  const scale = family.scale ?? column.scale ?? DEFAULT_DECIMAL_SCALE;
+  if (column.dialect === "sqlite")
+    return unboundedDecimal("a SQLite numeric column");
+  // The live type's own digits first, then the ones the database reports beside it.
+  const precision = family.precision ?? column.precision;
+  if (precision === undefined && family.fromLive)
+    return bareDecimal(column, family.unsigned);
+  // Only the descriptor speaks: its defaults.
+  const scale =
+    family.scale ??
+    column.scale ??
+    (precision === undefined ? DEFAULT_DECIMAL_SCALE : 0);
+  return decimalOf(
+    column,
+    precision ?? DEFAULT_DECIMAL_PRECISION,
+    scale,
+    family.unsigned
+  );
+}
+
+/**
+ * A live column declared with no digits: PostgreSQL's holds any number, and MySQL reads a bare
+ * `decimal` as `decimal(10,0)`.
+ */
+function bareDecimal(column: TargetColumn, unsigned: boolean): ColumnLimits {
+  return column.dialect === "postgresql"
+    ? unboundedDecimal("a PostgreSQL numeric column")
+    : decimalOf(column, 10, 0, unsigned);
+}
+
+function unboundedDecimal(label: string): ColumnLimits {
+  return {
+    type: "decimal",
+    label,
+    precision: null,
+    scale: null,
+    unsigned: false,
+  };
+}
+
+function decimalOf(
+  column: TargetColumn,
+  precision: number,
+  scale: number,
+  unsigned: boolean
+): ColumnLimits {
   const typeWord =
     column.dialect === "postgresql" ? "PostgreSQL numeric" : "MySQL decimal";
   return {
     type: "decimal",
-    label: `a ${typeWord}(${String(precision)},${String(scale)}) column`,
+    label: `a ${typeWord}(${String(precision)},${String(scale)})${unsigned ? " unsigned" : ""} column`,
     precision,
     scale,
+    unsigned,
   };
 }
 

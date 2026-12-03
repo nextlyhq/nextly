@@ -35,7 +35,7 @@ Nextly can now find, before anything is written, the values a target database ca
 - **An error** is a value the database would refuse or store as something else:
   - a date outside the column's range: a MySQL `timestamp` holds 1970-01-01 00:00:01 to 2038-01-19 03:14:07 UTC, and a PostgreSQL `timestamp` gives back as written only the years 0100 to 9999;
   - a whole number outside its column's range, which depends on the column's width and on whether it is unsigned;
-  - a decimal with more whole digits than its column;
+  - a decimal larger than its column's digits allow, or a negative one in an unsigned column;
   - text longer than its column (MySQL's `varchar(255)` and its 65,535-byte `text`);
   - text with a character the column's MySQL character set does not have;
   - half a surrogate pair standing alone in text, which no database stores;
