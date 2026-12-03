@@ -941,6 +941,24 @@ The JSON address, `POST /api/forms/:slug/submit`, is unchanged. The two plugins 
 other only through the page builder's `forms` service and the plugin SDK's form provider
 contract, which is experimental.
 
+### Where a form is used
+
+With the page builder installed, the Forms admin says where each form is placed:
+
+- The form editor's bar shows **Used on 2 pages**. It opens the list: each page's title,
+  whether it is published or a draft, and a link to open it. A page you may not open is
+  counted, never named.
+- The Forms list has a **Pages** column: how many pages place each form, "—" for none.
+- Before you **delete** a form that is on pages, or move a live one to **Draft** or
+  **Closed**, the question names those pages (up to five, then "and N more") and says what
+  they will show: nothing where the form was once it is deleted or while it is a draft, and
+  its closed message once it is closed. It asks; it never stops you.
+
+A page counts when its published version or its working draft places the form, directly or
+inside a component it places. While the page builder is still recording the pages a site
+had before this version, a count reads "at least N", and the list says it may be missing
+some. Without the page builder, none of this is shown, and the column stays empty.
+
 ## Exporting Submissions
 
 Export submissions to CSV or JSON from code or the admin UI. The examples below assume you already have `form` (a `FormDocument`) and `submissions` (a `SubmissionDocument[]`) -- for example, from `ctx.services.collections` in a plugin route or hook.
