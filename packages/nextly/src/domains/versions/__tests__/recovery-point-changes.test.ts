@@ -34,11 +34,17 @@ import { changesSinceStartedFrom } from "../recovery-point-changes";
 const adapter = { dialect: "sqlite" } as never;
 const reader = { user: { id: "u1" } as never, trusted: false };
 const CHANGED = { currentVersion: "8.en:3" };
+/** A translatable field, so the collection has a translations table. */
+const TITLE = [{ name: "title", type: "text" }];
 
 beforeEach(() => {
   vi.clearAllMocks();
   _resetPerLanguageStorage();
-  registry.mockResolvedValue({ tableName: "dc_posts", localized: true });
+  registry.mockResolvedValue({
+    tableName: "dc_posts",
+    localized: true,
+    fields: TITLE,
+  });
   ready.mockResolvedValue(true);
   changesSince.mockResolvedValue(CHANGED);
 });
@@ -73,7 +79,11 @@ describe("changesSinceStartedFrom", () => {
   it("judges the copy's language for a collection not marked translated, whose values are kept per language", async () => {
     // Every installation keeps translatable values per language, so a save
     // of an untranslated post's text moves its default language's row alone.
-    registry.mockResolvedValue({ tableName: "dc_posts", localized: false });
+    registry.mockResolvedValue({
+      tableName: "dc_posts",
+      localized: false,
+      fields: TITLE,
+    });
     await since({ main: 7, languages: { en: 2 } });
     expect(changesSince).toHaveBeenCalledWith(
       expect.anything(),
@@ -88,12 +98,35 @@ describe("changesSinceStartedFrom", () => {
 
   it("judges the own row alone for an untranslated collection laid out as an earlier release kept it", async () => {
     setPerLanguageStorage(false);
-    registry.mockResolvedValue({ tableName: "dc_posts", localized: false });
+    registry.mockResolvedValue({
+      tableName: "dc_posts",
+      localized: false,
+      fields: TITLE,
+    });
     await since({ main: 7, languages: { en: 2 } });
     expect(changesSince).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({
         at: { table: "dc_posts", languages: undefined },
+      })
+    );
+  });
+
+  // An entity with no translatable field never has a translations table: a
+  // save of it moves its own row alone, and nothing asks whether the table is
+  // there, which would cost every read of it a statement.
+  it("judges the own row alone, asking nothing, for a collection with no translatable field", async () => {
+    registry.mockResolvedValue({
+      tableName: "dc_usage",
+      localized: false,
+      fields: [{ name: "count", type: "number" }],
+    });
+    await since({ main: 7, languages: { en: 2 } });
+    expect(ready).not.toHaveBeenCalled();
+    expect(changesSince).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        at: { table: "dc_usage", languages: undefined },
       })
     );
   });
