@@ -142,6 +142,8 @@ describe("a Direct API call that relied on the trusted default", () => {
 
   it("finds the Direct API by every name a site reaches it through", () => {
     const source = [
+      // A site's server file, which imports from Nextly.
+      'import { getNextly, getCachedNextly } from "nextly";',
       "const api = await getNextly({ config });",
       "await api.find({ collection: 'a' });",
       "await (await getCachedNextly()).findByID({ collection: 'a', id });",
@@ -188,6 +190,7 @@ describe("a Direct API call that relied on the trusted default", () => {
 
   it("makes an instance of one's own trusted where it was, and never reads its calls as the shared one's", () => {
     const source = [
+      'import { Nextly } from "nextly";',
       "let trusted: Nextly;",
       "trusted = new Nextly();",
       "const visitor: Nextly = new Nextly({ overrideAccess: false });",
@@ -198,6 +201,7 @@ describe("a Direct API call that relied on the trusted default", () => {
     ].join("\n");
     expect(run(source).output).toBe(
       [
+        'import { Nextly } from "nextly";',
         "let trusted: Nextly;",
         "trusted = new Nextly({ overrideAccess: true });",
         "const visitor: Nextly = new Nextly({ overrideAccess: false });",
@@ -309,7 +313,7 @@ describe("a Direct API call that relied on the trusted default", () => {
   });
 
   it("lists an instance of one's own built from options in a variable", () => {
-    const source = `const api = new Nextly(config);`;
+    const source = `import { Nextly } from "nextly";\nconst api = new Nextly(config);`;
     const { output, unrewritable } = run(source);
     expect(output).toBe(source);
     expect(unrewritable.map(site => site.call)).toEqual(["new Nextly"]);
@@ -541,7 +545,7 @@ describe("access the codemod cannot be sure of", () => {
       `await nextly.find({ collection: "posts", principal: maybe });`,
       `await ctx.services.collections.createEntry(slug, data, { as: role });`,
       `await ctx.services.collections.createEntry(slug, data, { principal: who });`,
-      `const api = new Nextly({ overrideAccess: flag });`,
+      `import { Nextly } from "nextly";\nconst api = new Nextly({ overrideAccess: flag });`,
     ]) {
       const { output, rewritten } = run(source);
       expect(output, source).toBe(source);
@@ -553,7 +557,7 @@ describe("access the codemod cannot be sure of", () => {
     for (const source of [
       `await nextly.find({ collection: "posts", overrideAccess: false });`,
       `await ctx.services.collections.createEntry(slug, data, { as: "user", user });`,
-      `const api = new Nextly({ overrideAccess: true });`,
+      `import { Nextly } from "nextly";\nconst api = new Nextly({ overrideAccess: true });`,
     ]) {
       expect(run(source).output, source).toBe(source);
       expect(reasons(source), source).toEqual([]);
@@ -760,6 +764,44 @@ describe("access the codemod cannot be sure of", () => {
       ).toBe(
         `${line}\nawait ctx.services.users.findById(id, { as: "system" });`
       );
+    }
+  });
+
+  it("lists, rather than rewrites, calls through a getter's name in a file that imports nothing from Nextly", () => {
+    // Another library's `getNextly`, a function of the file's own, or a
+    // client's member of that name: what it returns is not known to be the
+    // Direct API, so its calls' options are not Nextly's to change.
+    for (const source of [
+      `import { getNextly } from "./sdk";\nconst api = await getNextly();\nawait api.find({ collection: "a" });`,
+      `function requireNextly() { return store; }\nawait requireNextly().update({ collection: "a", id, data });`,
+      `await client.getNextly().find({ collection: "a" });`,
+      `const cms = await getCachedNextly();\nconst again = cms;\nawait again.findByID({ collection: "a", id });`,
+    ]) {
+      const { output, rewritten, unrewritable } = run(source);
+      expect(output, source).toBe(source);
+      expect(rewritten, source).toEqual([]);
+      expect(
+        unrewritable.map(site => site.reason),
+        source
+      ).toEqual([expect.stringContaining("imports nothing from Nextly")]);
+    }
+    // The same calls in a file that imports from Nextly are rewritten.
+    expect(
+      run(
+        `import { getNextly } from "nextly";\nconst api = await getNextly();\nawait api.find({ collection: "a" });`
+      ).rewritten.map(site => site.call)
+    ).toEqual(["api.find"]);
+  });
+
+  it("rewrites only a Nextly constructor the file imports from Nextly", () => {
+    // A class of the file's own named `Nextly`, or one used without an
+    // import, is not the Direct API's: its options are left as they are.
+    for (const source of [
+      `class Nextly { constructor(options?: object) {} }\nconst api = new Nextly();`,
+      `const api = new Nextly({ secret });`,
+    ]) {
+      expect(run(source).output, source).toBe(source);
+      expect(run(source).rewritten, source).toEqual([]);
     }
   });
 

@@ -338,9 +338,16 @@ interface Bound {
   getters: Getters;
   /**
    * Whether the file imports from one of Nextly's packages, as a plugin's
-   * does. Only there is a `.services` read as a plugin's `ctx.services`.
+   * does. Only there is a `.services` read as a plugin's `ctx.services`, or
+   * a getter's name (`getNextly`) read as Nextly's getter.
    */
   importsFromNextly: boolean;
+  /**
+   * Names of the shared Direct API given by a getter's call, directly or
+   * through another such name, by the getter: `api` of
+   * `const api = await getNextly()`.
+   */
+  viaGetter: Map<string, string>;
 }
 
 /** Whether `node` is `new Nextly(…)`: an instance whose default its own options set. */
@@ -363,10 +370,11 @@ function isNewNextly(node: unknown, constructors: Constructors): boolean {
 }
 
 /**
- * The names the Nextly class is reached by in a file: `Nextly` itself, unless
- * the file imports a `Nextly` from another module; any alias it imports from
- * `nextly` (`import { Nextly as CMS }`); and the names of `nextly` imported
- * whole (`import * as N`), whose `.Nextly` it is.
+ * The names the Nextly class is reached by in a file: the name it imports it
+ * under from `nextly` (`import { Nextly }`, `import { Nextly as CMS }`), and
+ * the names of `nextly` imported whole (`import * as N`), whose `.Nextly` it
+ * is. A `Nextly` the file declares itself, or uses without importing it, is
+ * not the Direct API's.
  */
 interface Constructors {
   names: ReadonlySet<string>;
@@ -375,19 +383,16 @@ interface Constructors {
 
 /** The {@link Constructors} of the file `root`, read from its imports. */
 function constructorsOf(root: SyntaxNode): Constructors {
-  const names = new Set(["Nextly"]);
+  const names = new Set<string>();
   const modules = new Set<string>();
   walk(root, node => {
     const imports = importedNames(node);
-    if (!imports) return;
+    if (!imports?.fromNextly) return;
     for (const { local, specifier } of imports.names) {
-      const imported = importedName(specifier);
-      if (imports.fromNextly && specifier.type === "ImportNamespaceSpecifier") {
+      if (specifier.type === "ImportNamespaceSpecifier") {
         modules.add(local);
-      } else if (imports.fromNextly && imported === "Nextly") {
+      } else if (importedName(specifier) === "Nextly") {
         names.add(local);
-      } else if (local === "Nextly") {
-        names.delete(local);
       }
     }
   });
@@ -652,6 +657,7 @@ function boundNames(root: SyntaxNode): Bound {
     constructors: constructorsOf(root),
     getters: gettersOf(root),
     importsFromNextly: importsFromNextlyIn(root),
+    viaGetter: new Map(),
   };
   // Every name the file also declares as something else.
   const declaredElsewhere = new Set<string>();
@@ -734,11 +740,21 @@ function bindName(
     plain.type === "Identifier" &&
     bound.nextly.has(plain.name as string);
   if (getter === "shared" || alias || memberName(plain) === "nextly") {
-    bound.nextly.add(name);
+    bindShared(name, plain, bound);
     return true;
   }
   // `let api;` binds nothing yet: a later assignment says what it holds.
   return value === null || value === undefined;
+}
+
+/**
+ * `name` given the shared Direct API by `value`, and which getter gave it,
+ * for a file whose getters are not known to be Nextly's (`sharedEdit`).
+ */
+function bindShared(name: string, value: unknown, bound: Bound): void {
+  bound.nextly.add(name);
+  const via = getterBehind(value, bound);
+  if (via !== undefined) bound.viaGetter.set(name, via);
 }
 
 /** Every node under `root`, depth first. */
@@ -1405,6 +1421,51 @@ function serviceCallDecision(
   return { kind: "list", reason: service.list };
 }
 
+/**
+ * The getter a Direct API handle comes from, by its name: a getter's call,
+ * or a name given one (`api` of `const api = await getNextly()`).
+ */
+function getterBehind(handle: unknown, bound: Bound): string | undefined {
+  const value = unwrapped(handle);
+  if (isNode(value) && value.type === "Identifier") {
+    return bound.viaGetter.get(value.name as string);
+  }
+  const call = callOf(value);
+  return call && getterCall(call, bound.getters) === "shared"
+    ? getterName(call, bound.getters)
+    : undefined;
+}
+
+/**
+ * A rewrite of a call on the shared instance, kept where this file can tell
+ * that is what it is. Listed instead where another file configures that
+ * instance with `requireNextly(config)`, whose default its calls follow, and
+ * where the handle comes from a getter's name in a file that imports nothing
+ * from Nextly: another library's `getNextly`, or a function of the file's own.
+ */
+function sharedEdit(
+  decision: Decision,
+  instance: unknown,
+  bound: Bound
+): Decision {
+  if (decision.kind !== "edit") return decision;
+  if (bound.sharedConfiguredIn !== undefined) {
+    return {
+      kind: "list",
+      reason: `the shared instance is configured with \`requireNextly(config)\` in ${bound.sharedConfiguredIn}, whose default its calls follow: where one must skip the rules, add \`overrideAccess: true\``,
+    };
+  }
+  const getter = bound.importsFromNextly
+    ? undefined
+    : getterBehind(instance, bound);
+  return getter === undefined
+    ? decision
+    : {
+        kind: "list",
+        reason: `it is made on what \`${getter}()\` returns, in a file that imports nothing from Nextly, so it may be another library's: if that is the Direct API, add \`overrideAccess: true\``,
+      };
+}
+
 /** What the codemod does with `call`, or undefined for a call that is not a server call. */
 function decide(
   source: string,
@@ -1442,14 +1503,7 @@ function decide(
   const { top, ofNamespace } = directHandles(owner, method);
   const instance = isNextly(ofNamespace, bound) ? ofNamespace : top;
   if (instance !== undefined && isNextly(instance, bound)) {
-    const decision = directDecision(source, call);
-    // Its default was set where another file configured it, unseen here.
-    return decision.kind === "edit" && bound.sharedConfiguredIn !== undefined
-      ? {
-          kind: "list",
-          reason: `the shared instance is configured with \`requireNextly(config)\` in ${bound.sharedConfiguredIn}, whose default its calls follow: where one must skip the rules, add \`overrideAccess: true\``,
-        }
-      : decision;
+    return sharedEdit(directDecision(source, call), instance, bound);
   }
   // A handle whose instance, or whose default, is not known here.
   const listed = handleListing(call, method, { top, ofNamespace }, bound);

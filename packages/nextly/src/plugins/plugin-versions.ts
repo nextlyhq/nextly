@@ -24,6 +24,8 @@ import {
   assertDocumentUpdatable,
   assertVersionDocumentReadable,
   assertVersionLanguageReadable,
+  historyLanguagesOf,
+  historyListLanguages,
   readableFieldSources,
   readableHistoryLocales,
   redactSnapshotForUser,
@@ -582,6 +584,32 @@ async function readableAmong(
 const noLanguage = (locale: string | null | undefined): boolean =>
   locale === null || locale === undefined || locale === "";
 
+/**
+ * The languages a checked list pages among: the one its options name, or
+ * those they name, or else every language the history can hold, each kept
+ * only where the reader may read the document in it. Asked before the page
+ * is read, as REST's list asks: a page read first and filtered after comes
+ * back short, or empty, while readable history lies further back. `null`
+ * where the options name one language the reader may not read.
+ */
+async function listLanguages(
+  ref: VersionRef & { scopeKind: "collection" | "single" },
+  reader: HistoryReader,
+  resolved: ResolvedOpts,
+  options: VersionListOptions
+): Promise<Pick<VersionListOptions, "locale" | "locales"> | null> {
+  const named = noLanguage(options.locale) ? undefined : options.locale!;
+  const asked =
+    named !== undefined
+      ? [named]
+      : (options.locales ?? [
+          ...(await historyLanguagesOf(ref.scopeKind, ref.scopeSlug)),
+        ]);
+  const readable = await readableAmong(ref, reader, resolved, asked);
+  if (named !== undefined && !readable.has(named)) return null;
+  return historyListLanguages(named, readable);
+}
+
 /** The history reads, checked as {@link PluginVersionReads} says. */
 export function pluginVersionReads(
   versions: () => VersionsService
@@ -593,37 +621,28 @@ export function pluginVersionReads(
     list: (ref, options = {}, opts) =>
       runAsCalled(opts, async resolved => {
         const reader = await checkedReader(ref, resolved, "list");
-        // A checked list never includes recovery points, as REST's history
-        // list never does: they are their authors' own (`getAutosave`).
-        const rows = await versions().list(
-          ref,
-          reader ? { ...options, includeAutosave: false } : options
-        );
-        if (!reader) return rows;
-        // Only the languages the reader may see the document in, as REST's
-        // list answers them.
-        const readable = await readableAmong(
+        if (!reader) return versions().list(ref, options);
+        const languages = await listLanguages(
           checkedRef(ref),
           reader,
           resolved,
-          [
-            ...new Set(
-              rows.flatMap(row => (noLanguage(row.locale) ? [] : [row.locale!]))
-            ),
-          ]
+          options
         );
+        if (languages === null) return [];
+        // A checked list never includes recovery points, as REST's history
+        // list never does: they are their authors' own (`getAutosave`).
+        const rows = await versions().list(ref, {
+          ...options,
+          includeAutosave: false,
+          ...languages,
+        });
         // Each row names only the restored fields this reader may read, as
         // REST's list answers them.
-        return readableFieldSources(
-          rows.filter(
-            row => noLanguage(row.locale) || readable.has(row.locale!)
-          ),
-          {
-            ref,
-            user: reader.user,
-            authenticatedScope: reader.authenticatedScope,
-          }
-        );
+        return readableFieldSources(rows, {
+          ref,
+          user: reader.user,
+          authenticatedScope: reader.authenticatedScope,
+        });
       }),
     get: (ref, versionNo, opts) =>
       runAsCalled(opts, async resolved => {
