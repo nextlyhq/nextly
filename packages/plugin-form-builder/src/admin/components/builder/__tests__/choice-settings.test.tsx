@@ -11,7 +11,7 @@
  */
 import { TooltipProvider } from "@nextlyhq/ui";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   afterEach,
@@ -266,5 +266,110 @@ describe("a radio list's option descriptions", () => {
 
     await save(user);
     expect(saved()[0]).toStrictEqual({ ...PLAN, label: "Pricing" });
+  });
+});
+
+describe("a choice field's pictures, Other choice and layout", () => {
+  it("draws its choices with images, set under each choice, three to a row", async () => {
+    const { user, saved } = view([PLAN]);
+    await open(user, "Plan");
+    const pictures = screen.getByRole("radiogroup", { name: "Pictures" });
+    expect(
+      screen.getByRole("radio", { name: "None" }).getAttribute("aria-checked")
+    ).toBe("true");
+    expect(
+      screen.queryByRole("button", { name: "Add image to Pay by the hour" })
+    ).not.toBeInTheDocument();
+    await user.click(within(pictures).getByRole("radio", { name: "Images" }));
+    // Each choice offers its image where it is edited.
+    expect(
+      screen.getByRole("button", { name: "Add image to Pay by the hour" })
+    ).toBeInTheDocument();
+
+    await save(user);
+    // Images suggest three to a row, until the author lays them out otherwise.
+    expect(saved()[0]).toStrictEqual({
+      ...PLAN,
+      choicePictures: "images",
+      choiceLayout: "3-columns",
+    });
+  });
+
+  it("keeps a choice's image with it when the list is edited", async () => {
+    const pictured = {
+      ...PLAN,
+      choicePictures: "images",
+      options: [
+        { label: "Pay by the hour", value: "hourly", image: "m1" },
+        { label: "Fixed price", value: "fixed" },
+      ],
+    } as AnyFormField;
+    const { user, saved } = view([pictured]);
+    await open(user, "Plan");
+    await user.type(screen.getByDisplayValue("Fixed price"), "!");
+    await save(user);
+    expect((saved()[0] as { options: unknown[] }).options[0]).toStrictEqual({
+      label: "Pay by the hour",
+      value: "hourly",
+      image: "m1",
+    });
+  });
+
+  it("adds an Other choice with its own words, and takes it away", async () => {
+    const { user, saved } = view([PLAN]);
+    await open(user, "Plan");
+    await user.click(
+      screen.getByRole("button", { name: "Add “Other” choice" })
+    );
+    const label = screen.getByRole("textbox", { name: "Other choice's words" });
+    expect(label).toHaveAttribute("placeholder", "Other");
+    expect(
+      screen.getByRole("textbox", { name: "Other box's example text" })
+    ).toHaveAttribute("placeholder", "Please say");
+    await user.type(label, "Something else");
+
+    await save(user);
+    expect(saved()[0]).toStrictEqual({
+      ...PLAN,
+      otherChoice: { label: "Something else" },
+    });
+
+    await user.click(
+      screen.getByRole("button", { name: "Remove the Other choice" })
+    );
+    await save(user);
+    expect(saved()[0]).toStrictEqual(PLAN);
+  });
+
+  it("lays its choices out in columns or in a row, and back to a list", async () => {
+    const { user, saved } = view([PLAN]);
+    await open(user, "Plan");
+    const layout = screen.getByRole("radiogroup", { name: "Layout" });
+    for (const name of ["List", "2 columns", "3 columns", "Inline"]) {
+      expect(within(layout).getByRole("radio", { name })).toBeInTheDocument();
+    }
+    await user.click(within(layout).getByRole("radio", { name: "Inline" }));
+    await save(user);
+    expect(saved()[0]).toStrictEqual({ ...PLAN, choiceLayout: "inline" });
+
+    // A list is the default, stored as nothing.
+    await user.click(within(layout).getByRole("radio", { name: "List" }));
+    await save(user);
+    expect(saved()[0]).toStrictEqual(PLAN);
+  });
+
+  it("offers none of them on a one-choice dropdown", async () => {
+    const { user } = view([LOCATION]);
+    await open(user, "Location");
+    expect(screen.getByDisplayValue("North")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("radiogroup", { name: "Pictures" })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("radiogroup", { name: "Layout" })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Add “Other” choice" })
+    ).not.toBeInTheDocument();
   });
 });

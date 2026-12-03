@@ -501,6 +501,50 @@ export interface FormFieldOption {
    * taking one choice draws none.
    */
   readonly description?: string;
+  /**
+   * A media item drawn above a `radio` or `checkbox` choice's label, by id:
+   * the Form block reads it as an Image block reads its image, so a choice
+   * whose image can't be read draws its label alone. Its label names it, so
+   * the image is drawn as decoration.
+   *
+   * @experimental
+   */
+  readonly image?: string;
+  /**
+   * An icon drawn above a `radio` or `checkbox` choice's label, by id
+   * (`"lucide:star"`), as an Icon block draws one. Drawn as decoration.
+   *
+   * @experimental
+   */
+  readonly icon?: string;
+}
+
+/**
+ * How a `radio` or `checkbox` field's choices sit: one under another
+ * (`list`), in two or three columns, or side by side, wrapping (`inline`).
+ * Columns become one while the form is narrower than 640 px.
+ *
+ * @experimental
+ */
+export type FormChoiceLayout = "list" | "2-columns" | "3-columns" | "inline";
+
+/**
+ * A `radio` or `checkbox` field's "Other" choice: drawn last, sending
+ * `value`, with a text box beside it, always shown, posted under
+ * `textName`. What the visitor typed is the provider's to fold into the
+ * answer.
+ *
+ * @experimental
+ */
+export interface FormOtherChoice {
+  /** The choice's words ("Other"). */
+  readonly label: string;
+  /** Example text in its box ("Please say"). */
+  readonly placeholder?: string;
+  /** What the Other choice sends; none of the field's options sends it. */
+  readonly value: string;
+  /** The name its box is posted under; no field of the form takes it. */
+  readonly textName: string;
 }
 
 /**
@@ -544,6 +588,19 @@ export interface FormFieldDescription {
   readonly startEmpty?: boolean;
   /** The choices of a `select`, `radio` or `checkbox` field. */
   readonly options?: readonly FormFieldOption[];
+  /**
+   * How a `radio` or `checkbox` field's choices sit. One under another where
+   * absent.
+   *
+   * @experimental
+   */
+  readonly layout?: FormChoiceLayout;
+  /**
+   * A `radio` or `checkbox` field's "Other" choice, with its box.
+   *
+   * @experimental
+   */
+  readonly other?: FormOtherChoice;
   /** The file types a `file` field takes, as the `accept` attribute. */
   readonly accept?: string;
   /**

@@ -25,9 +25,15 @@
 .nx-pb-page :where(.nx-bt-core--form > *) { --nx-sized-item: 0 }
 .nx-pb-page :where(.nx-bp-core--form--choice) { align-items: center; display: flex; font-size: 1rem; gap: 0.5rem; min-height: 2.75rem }
 .nx-pb-page :where(.nx-bp-core--form--choice > *) { --nx-sized-item: 1 }
+.nx-pb-page :where(.nx-bp-core--form--choice-card) { align-items: flex-start; background-color: var(--site-color-background); border-color: var(--site-color-border-strong); border-style: solid; border-block-end-width: 1px; border-block-start-width: 1px; border-inline-end-width: 1px; border-inline-start-width: 1px; border-radius: 8px; box-sizing: border-box; color: var(--site-color-text); display: flex; font-size: 1rem; gap: 0.75rem; min-height: 2.75rem; padding-block-end: 0.75rem; padding-block-start: 0.75rem; padding-inline-end: max(0.75rem, var(--nx-contain-inset, 0px)); padding-inline-start: max(0.75rem, var(--nx-contain-inset, 0px)) }
+.nx-pb-page :where(.nx-bp-core--form--choice-card > *) { --nx-sized-item: 1 }
 .nx-pb-page :where(.nx-bp-core--form--choice-description) { color: var(--site-color-muted); font-size: 0.875rem }
 .nx-pb-page :where(.nx-bp-core--form--choice-label) { display: flex; flex-direction: column; gap: 0.125rem }
 .nx-pb-page :where(.nx-bp-core--form--choice-label > *) { --nx-sized-item: 1; --nx-column-flow: 1 }
+.nx-pb-page :where(.nx-bp-core--form--choice-other) { display: grid; gap: 0.375rem }
+.nx-pb-page :where(.nx-bp-core--form--choice-other > *) { --nx-sized-item: 0 }
+.nx-pb-page :where(.nx-bp-core--form--choice-picture) { display: block; font-size: 2rem; line-height: 0; margin-block-end: 0.5rem }
+.nx-pb-page :where(.nx-bp-core--form--choice-picture > *) { --nx-sized-item: 0 }
 .nx-pb-page :where(.nx-bp-core--form--control) { background-color: var(--site-color-background); border-color: var(--site-color-border-strong); border-style: solid; border-block-end-width: 1px; border-block-start-width: 1px; border-inline-end-width: 1px; border-inline-start-width: 1px; border-radius: 6px; box-sizing: border-box; color: var(--site-color-text); font-size: 1rem; min-height: 2.75rem; padding-block-end: 0.5rem; padding-block-start: 0.5rem; padding-inline-end: max(0.75rem, var(--nx-contain-inset, 0px)); padding-inline-start: max(0.75rem, var(--nx-contain-inset, 0px)); width: 100%; --nx-sized-width: 1 }
 .nx-pb-page :where(.nx-bp-core--form--error) { color: var(--site-color-text); font-size: 0.875rem }
 .nx-pb-page :where(.nx-bp-core--form--field) { border-style: none; border-block-end-width: 0; border-block-start-width: 0; border-inline-end-width: 0; border-inline-start-width: 0; display: grid; gap: 0.375rem; margin-block-end: 0; margin-block-start: 0; min-width: 0; padding-block-end: 0; padding-block-start: 0; padding-inline-end: max(0px, var(--nx-contain-inset, 0px)); padding-inline-start: max(0px, var(--nx-contain-inset, 0px)); --nx-fills-row: 0 }

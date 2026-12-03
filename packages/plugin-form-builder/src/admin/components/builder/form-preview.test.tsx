@@ -278,3 +278,48 @@ describe("the preview's fields at their widths", () => {
     expect(role).not.toBeEmptyDOMElement();
   });
 });
+
+describe("the preview's choice extras", () => {
+  const COLOUR = {
+    type: "radio",
+    name: "colour",
+    label: "Colour",
+    required: true,
+    options: [
+      { label: "Red", value: "red" },
+      { label: "Blue", value: "blue" },
+    ],
+    otherChoice: { label: "Something else" },
+    choiceLayout: "2-columns",
+  } as AnyFormField;
+
+  it("lays a radio list's choices out as the page does", () => {
+    view([COLOUR]);
+    const group = screen.getByRole("radiogroup");
+    expect(group.className).toContain("@min-[640px]/form-preview:grid-cols-2");
+  });
+
+  it("keeps what is typed in the Other box as the answer", async () => {
+    const { user } = view([COLOUR]);
+    expect(
+      screen.getByRole("radio", { name: "Something else" })
+    ).toBeInTheDocument();
+    await user.type(
+      screen.getByRole("textbox", { name: "Something else" }),
+      "Green"
+    );
+    // Typing picks Other, as the page counts it.
+    expect(screen.getByRole("radio", { name: "Something else" })).toBeChecked();
+    await user.click(submit());
+    expect(screen.getByText("Thanks, we'll be in touch.")).toBeVisible();
+  });
+
+  it("asks for the Other answer where Other is picked and nothing typed", async () => {
+    const { user } = view([COLOUR]);
+    await user.click(screen.getByRole("radio", { name: "Something else" }));
+    await user.click(submit());
+    expect(
+      screen.getByText("Please say what your other answer is.")
+    ).toBeVisible();
+  });
+});

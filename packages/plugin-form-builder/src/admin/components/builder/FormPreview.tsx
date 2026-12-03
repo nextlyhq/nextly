@@ -13,6 +13,7 @@
  * @module admin/components/builder/FormPreview
  */
 
+import { adminMediaSrc, useMediaItem } from "@nextlyhq/plugin-sdk/admin";
 import {
   Button,
   Checkbox,
@@ -31,8 +32,14 @@ import {
 import { Eye, Monitor, Paperclip, RotateCcw, Smartphone } from "lucide-react";
 import { type CSSProperties, type JSX, useMemo, useState } from "react";
 
-import type { AnyFormField, CustomFormField, FormField } from "../../../types";
+import type {
+  AnyFormField,
+  ChoiceLayout,
+  CustomFormField,
+  FormField,
+} from "../../../types";
 import { isKnownFormField } from "../../../types";
+import { OTHER_VALUE, otherChoiceOf } from "../../../utils/other-choice";
 import { useFormBuilder } from "../../context/FormBuilderContext";
 
 import { hasStoredRedirectPage } from "./FormSettingsTab";
@@ -105,28 +112,10 @@ function PreviewFieldInput({
         </Select>
       );
     }
-    case "radio": {
-      const options = "options" in field ? (field.options ?? []) : [];
+    case "radio":
       return (
-        <RadioGroup
-          value={typeof value === "string" ? value : ""}
-          onValueChange={onChange}
-          className="flex flex-col gap-2"
-        >
-          {options.map(option => (
-            <div key={option.value} className="flex items-center gap-2">
-              <RadioGroupItem
-                value={option.value}
-                id={`${id}-${option.value}`}
-              />
-              <Label htmlFor={`${id}-${option.value}`} className="font-normal">
-                {option.label}
-              </Label>
-            </div>
-          ))}
-        </RadioGroup>
+        <PreviewRadio field={field} id={id} value={value} onChange={onChange} />
       );
-    }
     case "number":
       return (
         <Input
@@ -180,6 +169,103 @@ function PreviewFieldInput({
         />
       );
   }
+}
+
+/** How a radio list's choices sit in the preview, as the page lays them out. */
+const PREVIEW_CHOICE_LAYOUT: Readonly<Record<ChoiceLayout, string>> = {
+  list: "flex flex-col gap-2",
+  "2-columns": "grid grid-cols-1 gap-2 @min-[640px]/form-preview:grid-cols-2",
+  "3-columns": "grid grid-cols-1 gap-2 @min-[640px]/form-preview:grid-cols-3",
+  inline: "flex flex-wrap items-center gap-x-6 gap-y-2",
+};
+
+/**
+ * A radio list as the page draws it: laid out as the form says, each choice
+ * with its image where it has one, and an "Other" choice last with its box.
+ * What is typed in the box is the answer, and typing picks Other, as the page
+ * counts a typed answer; Other picked with nothing typed sends the tick the
+ * submission's own checks refuse.
+ */
+function PreviewRadio({
+  field,
+  id,
+  value,
+  onChange,
+}: {
+  field: Extract<FormField, { type: "radio" }>;
+  id: string;
+  value: unknown;
+  onChange: (value: unknown) => void;
+}): JSX.Element {
+  const options = field.options ?? [];
+  const other = otherChoiceOf(field);
+  const answer = typeof value === "string" ? value : "";
+  const picked = options.some(option => option.value === answer);
+  const otherPicked = other !== undefined && answer !== "" && !picked;
+  const typed = otherPicked && answer !== OTHER_VALUE ? answer : "";
+  const images = field.choicePictures === "images";
+  return (
+    <RadioGroup
+      value={otherPicked ? OTHER_VALUE : answer}
+      onValueChange={next =>
+        onChange(next === OTHER_VALUE && typed !== "" ? typed : next)
+      }
+      className={PREVIEW_CHOICE_LAYOUT[field.choiceLayout ?? "list"]}
+    >
+      {options.map(option => (
+        <div key={option.value} className="flex items-center gap-2">
+          <RadioGroupItem value={option.value} id={`${id}-${option.value}`} />
+          {images && option.image !== undefined ? (
+            <PreviewChoiceImage mediaId={option.image} />
+          ) : null}
+          <Label htmlFor={`${id}-${option.value}`} className="font-normal">
+            {option.label}
+          </Label>
+        </div>
+      ))}
+      {other === undefined ? null : (
+        <div className="flex flex-col gap-1.5">
+          <div className="flex items-center gap-2">
+            <RadioGroupItem value={OTHER_VALUE} id={`${id}-other`} />
+            <Label
+              id={`${id}-other-label`}
+              htmlFor={`${id}-other`}
+              className="font-normal"
+            >
+              {other.label}
+            </Label>
+          </div>
+          <Input
+            aria-labelledby={`${id}-other-label`}
+            value={typed}
+            placeholder={other.placeholder}
+            onChange={event =>
+              onChange(
+                event.target.value === "" ? OTHER_VALUE : event.target.value
+              )
+            }
+          />
+        </div>
+      )}
+    </RadioGroup>
+  );
+}
+
+/** A choice's image, small, beside its words, read as the library reads it. */
+function PreviewChoiceImage({
+  mediaId,
+}: {
+  mediaId: string;
+}): JSX.Element | null {
+  const item = useMediaItem(mediaId);
+  if (item.data === undefined) return null;
+  return (
+    <img
+      src={adminMediaSrc(item.data.url)}
+      alt=""
+      className="h-10 w-10 rounded-sm border border-border object-cover"
+    />
+  );
 }
 
 /**

@@ -17,6 +17,11 @@ import type {
 
 import { FILES_PER_FIELD } from "../handlers/visitor-upload";
 import type { AnyFormField } from "../types";
+import {
+  OTHER_VALUE,
+  otherChoiceOf,
+  otherTextName,
+} from "../utils/other-choice";
 import { uploadLimitOf, type UploadSettings } from "../utils/upload-rules";
 
 /** The control each of the plugin's own field types is drawn as. */
@@ -60,9 +65,15 @@ function optionsOf(
   described: boolean
 ): NonNullable<FormFieldDescription["options"]>[number][] {
   const stored = Array.isArray(field.options) ? field.options : [];
+  // Only the kind of picture the field draws, and only where its choices are
+  // drawn one by one.
+  const pictures = described ? field.choicePictures : undefined;
   return stored.flatMap(option => {
     if (typeof option !== "object" || option === null) return [];
-    const { value, label, description } = option as Record<string, unknown>;
+    const { value, label, description, image, icon } = option as Record<
+      string,
+      unknown
+    >;
     if (typeof value !== "string" || value === "") return [];
     const line = described ? words(description) : undefined;
     return [
@@ -70,9 +81,63 @@ function optionsOf(
         value,
         label: typeof label === "string" ? label : value,
         ...(line === undefined ? {} : { description: line }),
+        ...pictureOf(pictures, image, icon),
       },
     ];
   });
+}
+
+/** A choice's picture of the kind its field draws, or nothing. */
+function pictureOf(
+  pictures: unknown,
+  image: unknown,
+  icon: unknown
+): { image?: string } | { icon?: string } {
+  const id =
+    pictures === "images"
+      ? words(image)
+      : pictures === "icons"
+        ? words(icon)
+        : undefined;
+  if (id === undefined) return {};
+  return pictures === "images" ? { image: id } : { icon: id };
+}
+
+/** The layouts a list's choices may take besides one under another. */
+const CHOICE_LAYOUTS: ReadonlySet<string> = new Set<
+  NonNullable<FormFieldDescription["layout"]>
+>(["2-columns", "3-columns", "inline"]);
+
+/**
+ * What a radio list or a set of checkboxes adds to its choices: its layout,
+ * where it is anything but a list, and its "Other" choice, with the value its
+ * tick sends and the name its box posts under, which a post folds into the
+ * answer (`foldOtherAnswer`). A one-choice dropdown adds neither.
+ */
+function choiceExtrasOf(
+  field: AnyFormField,
+  raw: Record<string, unknown>
+): Pick<FormFieldDescription, "layout" | "other"> {
+  const other = otherChoiceOf(field);
+  const listed =
+    field.type === "radio" ||
+    (field.type === "select" && raw.allowMultiple === true);
+  const layout = raw.choiceLayout;
+  return {
+    ...(listed && typeof layout === "string" && CHOICE_LAYOUTS.has(layout)
+      ? { layout: layout as NonNullable<FormFieldDescription["layout"]> }
+      : {}),
+    ...(other === undefined
+      ? {}
+      : {
+          other: {
+            label: other.label,
+            placeholder: other.placeholder,
+            value: OTHER_VALUE,
+            textName: otherTextName(field.name),
+          },
+        }),
+  };
 }
 
 /** The words a field is labelled with: a consent box's are what it agrees to. */
@@ -227,6 +292,7 @@ export function describeField(
     ...(choices
       ? { options: optionsOf(raw, field.type === "radio" || many) }
       : {}),
+    ...(choices ? choiceExtrasOf(field, raw) : {}),
     ...defaultOf(field, raw, many),
     // Only a single-choice dropdown has an empty first choice to leave out;
     // absent, it starts empty, as every form saved before this setting does.
