@@ -20,7 +20,7 @@ import * as React from "react";
 import { useCanvasInputs } from "../canvas/canvas-inputs";
 import { isHTMLElement } from "../canvas/dom-kind";
 import { ChromeTooltip } from "../shared/chrome-tooltip";
-import { STYLE_GUIDE_WORDS } from "../editor-words";
+import { STYLE_GUIDE_WORDS } from "../glossary/editor-words";
 import { HiddenColours } from "../panels/design/built-in-colours";
 import { useCanvasMode } from "../specimen/canvas-mirror";
 import { SampleFrame } from "../specimen/sample-frame";

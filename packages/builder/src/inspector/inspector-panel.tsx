@@ -51,7 +51,7 @@ import * as React from "react";
 import { CanvasPassageContext } from "../canvas/canvas-passage";
 import { useCanvasReading } from "../canvas/use-canvas-reading";
 import type { EditorState } from "../store/editor-state";
-import { EDITOR_WORDS } from "../editor-words";
+import { EDITOR_WORDS } from "../glossary/editor-words";
 import { FieldsOfDocument } from "../store/field-edit";
 import { TypingCancel } from "../store/live-draft";
 import {

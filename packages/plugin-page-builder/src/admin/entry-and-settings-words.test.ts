@@ -62,7 +62,7 @@ const SCREENS: readonly string[] = [
   "plugin-seo/src/admin/SeoTab.tsx",
   "plugin-seo/src/admin/previews.tsx",
   "plugin-seo/src/tab/contributions.ts",
-  "builder/src/editor-words.ts",
+  "builder/src/glossary/editor-words.ts",
   // The glossary's words, which the ⋯ menu and Page settings read.
   "builder/src/glossary/words.ts",
   "builder/src/inspector/style-inspector/block-style-words.ts",

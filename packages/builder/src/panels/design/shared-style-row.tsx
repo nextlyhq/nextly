@@ -28,7 +28,7 @@ import * as React from "react";
 
 import { usePrefersDark } from "../../canvas/prefers-dark";
 import { ChromeTooltip } from "../../shared/chrome-tooltip";
-import { SHARED_STYLE_MENU_WORDS } from "../../editor-words";
+import { SHARED_STYLE_MENU_WORDS } from "../../glossary/editor-words";
 import {
   sharedStyleTile,
   SHARED_STYLE_DARK_UNREADABLE,

@@ -39,7 +39,7 @@ import * as React from "react";
 
 import { useSiteOrientation } from "../canvas/use-canvas-reading";
 import type { EditorState } from "../store/editor-state";
-import { SHARED_STYLE_EDITOR_WORDS } from "../editor-words";
+import { SHARED_STYLE_EDITOR_WORDS } from "../glossary/editor-words";
 import { blockLabel } from "../panels/add/inserter";
 import {
   isSharedLook,

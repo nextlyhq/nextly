@@ -20,7 +20,7 @@ import {
   type SiteTokenSet,
 } from "@nextlyhq/blocks-engine";
 
-import { FONT_ROLE_WORDS } from "../../editor-words";
+import { FONT_ROLE_WORDS } from "../../glossary/editor-words";
 import { listedWords } from "../../styles/shared-style-library";
 
 import {

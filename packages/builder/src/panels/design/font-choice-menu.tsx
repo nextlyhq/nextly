@@ -34,7 +34,7 @@ import {
   type ChoiceGroup,
   type ListedChoice,
 } from "../../shared/choice-list";
-import { FONT_PICK_WORDS } from "../../editor-words";
+import { FONT_PICK_WORDS } from "../../glossary/editor-words";
 import { useFirstSeen } from "../../shared/miniature-surface";
 
 import { NAMED_WEIGHTS, weightName } from "./font-library";

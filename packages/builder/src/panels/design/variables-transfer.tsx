@@ -57,7 +57,7 @@ import {
   DESIGN_ACTION_WORDS as WORDS,
   EDITOR_WORDS,
   STYLE_GUIDE_WORDS,
-} from "../../editor-words";
+} from "../../glossary/editor-words";
 import { VARIABLE_WORDS } from "../../glossary/words";
 import { useStyleGuide } from "../../style-guide/style-guide-state";
 import type {

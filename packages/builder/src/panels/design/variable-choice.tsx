@@ -53,7 +53,7 @@ import * as React from "react";
 import { useCanvasTokenMode } from "../../canvas/prefers-dark";
 import { ChoiceList } from "../../shared/choice-list";
 import { ChromeTooltip } from "../../shared/chrome-tooltip";
-import { EDITOR_WORDS, SAVED_VALUES_WORDS } from "../../editor-words";
+import { EDITOR_WORDS, SAVED_VALUES_WORDS } from "../../glossary/editor-words";
 import { BuilderPopoverContent } from "../../popups/builder-popover";
 import {
   isContentWidth,

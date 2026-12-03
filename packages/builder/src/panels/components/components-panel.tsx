@@ -38,7 +38,7 @@ import * as React from "react";
 
 import { BlockIconMark, ReuseMark } from "../../shared/block-icon";
 import type { EditorState } from "../../store/editor-state";
-import { EDITOR_WORDS } from "../../editor-words";
+import { EDITOR_WORDS } from "../../glossary/editor-words";
 import { REUSE_FAMILY_WORDS } from "../../glossary/words";
 import {
   beginEntryDrag,

@@ -27,7 +27,7 @@ import {
   COLOUR_PICKER_WORDS,
   CONTRAST_DETAIL_WORDS,
   DARK_MODE_NOTE_WORDS,
-} from "../../editor-words";
+} from "../../glossary/editor-words";
 import { useLiveGesture } from "../../shared/live-gesture";
 import { HiddenColours } from "../../panels/design/built-in-colours";
 import {

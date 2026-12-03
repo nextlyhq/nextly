@@ -50,7 +50,7 @@ import {
   type NestingSource,
 } from "@nextlyhq/blocks-engine";
 
-import { CONVERSION_WORDS } from "../editor-words";
+import { CONVERSION_WORDS } from "../glossary/editor-words";
 import type { Rect } from "../geometry";
 import type { ReuseFamily } from "../glossary/words";
 import { placedComponentId } from "../inspector/instance-inspector";

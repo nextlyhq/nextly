@@ -24,7 +24,7 @@ import { Moon, Sun } from "lucide-react";
 import type * as React from "react";
 
 import { ChromeTooltip } from "../shared/chrome-tooltip";
-import { DARK_PREVIEW_WORDS } from "../editor-words";
+import { DARK_PREVIEW_WORDS } from "../glossary/editor-words";
 
 /** @experimental Settles with the canvas's mode preview. */
 export interface DarkPreviewSwitchProps {

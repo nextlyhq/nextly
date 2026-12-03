@@ -24,7 +24,7 @@ import {
 import * as React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { LIGHT_TEXT_WORDS } from "../editor-words";
+import { LIGHT_TEXT_WORDS } from "../glossary/editor-words";
 import type { Rect } from "../geometry";
 import type { EditorState } from "../store/editor-state";
 import { CANVAS_ROOT_CLASS } from "../shell-state";

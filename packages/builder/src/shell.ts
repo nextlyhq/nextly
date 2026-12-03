@@ -970,8 +970,8 @@ export type {
  * The editor's words, spelled once, for every surface a host draws beside the
  * shell's own: a panel it mounts names its places with these.
  */
-export { DESIGN_SEARCH_WORDS, EDITOR_WORDS } from "./editor-words";
-export type { EditorWord } from "./editor-words";
+export { DESIGN_SEARCH_WORDS, EDITOR_WORDS } from "./glossary/editor-words";
+export type { EditorWord } from "./glossary/editor-words";
 /*
  * The two class surfaces, and the rules both answer from.
  *

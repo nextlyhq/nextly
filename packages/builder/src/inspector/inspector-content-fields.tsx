@@ -33,7 +33,7 @@ import {
   LINK_EFFECT_WORDS,
   LINK_HINT_WORDS,
   LINK_NAME_WORDS,
-} from "../editor-words";
+} from "../glossary/editor-words";
 import { useLiveDraft } from "../store/live-draft";
 import { layerLabel } from "../panels/layers/layers";
 import { keyHint, spokenKeyHint } from "../shell/key-hint";

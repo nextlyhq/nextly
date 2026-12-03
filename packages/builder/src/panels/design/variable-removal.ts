@@ -18,7 +18,7 @@ import {
 import {
   COLOUR_SELECTION_WORDS,
   VARIABLE_LOSS_WORDS,
-} from "../../editor-words";
+} from "../../glossary/editor-words";
 
 import { removeToken, type VariableEntry } from "./tokens-studio";
 import {

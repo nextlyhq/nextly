@@ -31,7 +31,7 @@ import { X } from "lucide-react";
 import * as React from "react";
 
 import { ChromeTooltip } from "../../shared/chrome-tooltip";
-import { IMPORT_COLOR_WORDS as WORDS } from "../../editor-words";
+import { IMPORT_COLOR_WORDS as WORDS } from "../../glossary/editor-words";
 
 import { variableGroups } from "./tokens-studio";
 import { colorsWithoutAGroup, type ImportPlan } from "./tokens-transfer";

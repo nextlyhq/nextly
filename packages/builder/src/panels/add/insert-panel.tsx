@@ -85,7 +85,7 @@ import { BlockIconMark, ReuseMark } from "../../shared/block-icon";
 import { isElement } from "../../canvas/dom-kind";
 import { entryContentRefusal } from "../../canvas/entry-content-rules";
 import { usePreviewedCollection } from "../../canvas/previewed-entry";
-import { EDITOR_WORDS } from "../../editor-words";
+import { EDITOR_WORDS } from "../../glossary/editor-words";
 import { VERB_WORDS } from "../../glossary/words";
 
 import {

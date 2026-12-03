@@ -27,7 +27,7 @@ import {
 import * as React from "react";
 
 import { ChromeTooltip } from "../shared/chrome-tooltip";
-import { EDITOR_WORDS } from "../editor-words";
+import { EDITOR_WORDS } from "../glossary/editor-words";
 import { LEFT_PANELS, RAIL_WIDTH, type LeftPanel } from "../shell-state";
 
 import {

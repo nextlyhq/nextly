@@ -106,7 +106,7 @@ import { useHoveredBlockSetter } from "../../canvas/hovered-block";
 import type { MoveDirection } from "../../canvas/keyboard-move";
 import { revealNode } from "../../canvas/reveal-node";
 import type { EditorState } from "../../store/editor-state";
-import { EDITOR_WORDS } from "../../editor-words";
+import { EDITOR_WORDS } from "../../glossary/editor-words";
 import { FieldsOfDocument, useDraftFieldEdit } from "../../store/field-edit";
 import { HAS_CUSTOM_CSS } from "../../inspector/custom-css";
 import {

@@ -51,7 +51,7 @@ import {
   sameAsDevice,
   TEXT_STYLE_EDITOR_WORDS as WORDS,
   TEXT_STYLE_FROM_BLOCK_WORDS,
-} from "../../editor-words";
+} from "../../glossary/editor-words";
 import { SegmentChoices } from "../../inspector/segment-choices";
 import { propertyVariableLeaf } from "../../inspector/style-inspector/style-value-fields";
 import type { SampleRender } from "../../specimen/sample-document";

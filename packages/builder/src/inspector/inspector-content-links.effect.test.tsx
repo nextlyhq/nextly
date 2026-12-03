@@ -32,7 +32,7 @@ import * as React from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { useEditorState, type EditorState } from "../store/editor-state";
-import { LINK_EFFECT_WORDS, effectShrinksLink } from "../editor-words";
+import { LINK_EFFECT_WORDS, effectShrinksLink } from "../glossary/editor-words";
 
 import { InspectorPanel } from "./inspector-panel";
 

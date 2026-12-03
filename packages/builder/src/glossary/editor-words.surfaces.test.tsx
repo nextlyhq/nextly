@@ -36,16 +36,16 @@ vi.mock("./editor-words", async importOriginal => {
   };
 });
 
-const { panelLabel } = await import("./shell/editor-rail");
-const { inspectorTabLabels } = await import("./inspector/inspector-panel");
-const { InsertPanel } = await import("./panels/add/insert-panel");
-const { LayersPanel } = await import("./panels/layers/layers-panel");
-const { useEditorState } = await import("./store/editor-state");
-const { HelpDialog } = await import("./shell/help-dialog");
-const { FontsPanel } = await import("./panels/design/fonts-panel");
-const { SiteFontRoles } = await import("./panels/design/site-font-roles");
+const { panelLabel } = await import("../shell/editor-rail");
+const { inspectorTabLabels } = await import("../inspector/inspector-panel");
+const { InsertPanel } = await import("../panels/add/insert-panel");
+const { LayersPanel } = await import("../panels/layers/layers-panel");
+const { useEditorState } = await import("../store/editor-state");
+const { HelpDialog } = await import("../shell/help-dialog");
+const { FontsPanel } = await import("../panels/design/fonts-panel");
+const { SiteFontRoles } = await import("../panels/design/site-font-roles");
 const { SharedStylesPanel } = await import(
-  "./panels/design/shared-styles-panel"
+  "../panels/design/shared-styles-panel"
 );
 
 afterEach(cleanup);

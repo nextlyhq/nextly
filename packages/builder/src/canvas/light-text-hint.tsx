@@ -30,7 +30,7 @@ import { toast } from "@nextlyhq/ui";
 import * as React from "react";
 
 import type { EditorState } from "../store/editor-state";
-import { LIGHT_TEXT_WORDS } from "../editor-words";
+import { LIGHT_TEXT_WORDS } from "../glossary/editor-words";
 import type { Rect } from "../geometry";
 import { blockNameOf } from "../panels/layers/layers";
 import { CANVAS_ROOT_CLASS } from "../shell-state";

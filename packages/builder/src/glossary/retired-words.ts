@@ -19,7 +19,7 @@
  *
  * @module glossary/retired-words
  */
-import { EDITOR_WORDS } from "../editor-words";
+import { EDITOR_WORDS } from "./editor-words";
 
 import {
   ADD_PANEL_WORDS,
