@@ -210,8 +210,15 @@ export function backfillGeneration(derivation: {
    * backfill fills the new index on its own.
    */
   tokenIndex: string;
+  /**
+   * The table form-usage rows are written to. Part of the key for the same
+   * reason: a site walked before the form index existed counts as not walked,
+   * and its backfill fills the new index on its own.
+   */
+  formIndex: string;
 }): string {
-  const { limits, classIndex, componentIndex, tokenIndex } = derivation;
+  const { limits, classIndex, componentIndex, tokenIndex, formIndex } =
+    derivation;
   // Spelled out rather than JSON-stringified: key order in a serialisation is
   // not part of the type, so a refactor that reorders the interface would
   // silently invalidate every site's progress. Naming each part means a change
@@ -229,5 +236,6 @@ export function backfillGeneration(derivation: {
     classIndex,
     componentIndex,
     tokenIndex,
+    formIndex,
   ].join("|");
 }

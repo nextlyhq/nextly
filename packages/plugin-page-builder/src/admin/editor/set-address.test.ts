@@ -5,11 +5,9 @@
 import { describe, expect, it } from "vitest";
 
 import { returnFromSearch, returnLabelFromSearch } from "./edit-component";
-import {
-  partFromSearch,
-  setBuilderAddress,
-  setBuilderPath,
-} from "./set-address";
+import { setBuilderPath } from "../../builder-view";
+
+import { partFromSearch, setBuilderAddress } from "./set-address";
 
 describe("a set's address in the builder", () => {
   it("is under the set's own address", () => {

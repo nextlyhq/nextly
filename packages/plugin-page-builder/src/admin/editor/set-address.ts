@@ -11,15 +11,10 @@
  */
 import type { RegionArea } from "@nextlyhq/blocks-engine";
 
-import { SET_BUILDER_VIEW_PATH } from "../../builder-view";
+import { setBuilderPath } from "../../builder-view";
 
 import { addressWithoutSection } from "./builder-address";
 import { addressWithReturn } from "./edit-component";
-
-/** A set's own screen in the builder, with no way back named. */
-export function setBuilderPath(collection: string, id: string): string {
-  return `/admin/collections/${encodeURIComponent(collection)}/${encodeURIComponent(id)}/${SET_BUILDER_VIEW_PATH}`;
-}
 
 /** The query key naming the part a set's screen opens with selected. */
 const PART_PARAM = "part";

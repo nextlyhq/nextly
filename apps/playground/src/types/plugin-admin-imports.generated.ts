@@ -14,6 +14,7 @@ import type * as siteConfig from "../../nextly.config";
 const registered = {
   "./src/dashboard/site-notes#SiteNotesCard": _p0.SiteNotesCard, // widget "playground/site-notes" of the site config
   "@nextlyhq/plugin-form-builder/admin#FormBuilderView": _p1.FormBuilderView,
+  "@nextlyhq/plugin-form-builder/admin#FormPagesCell": _p1.FormPagesCell,
   "@nextlyhq/plugin-form-builder/admin#NewSubmissionsCard": _p1.NewSubmissionsCard, // widget "form-builder/new-submissions" of plugin "@nextlyhq/plugin-form-builder"
   "@nextlyhq/plugin-form-builder/admin#SubmissionPage": _p1.SubmissionPage,
   "@nextlyhq/plugin-form-builder/admin#SubmissionsView": _p1.SubmissionsView,
