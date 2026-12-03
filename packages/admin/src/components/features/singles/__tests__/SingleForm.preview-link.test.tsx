@@ -167,3 +167,101 @@ describe("SingleForm wires the shareable link into its header", () => {
     });
   });
 });
+
+/**
+ * Whether a link names a language is the server's answer, carried on the
+ * schema read (`previewLinkLanguage`), not the Single's `localized` flag: every
+ * installation keeps a translatable field's values per language, so an
+ * untranslated Single with a text field holds one value per language too, and
+ * the mint refuses a link to it that names none. Asked of the flag, the form
+ * minted with no language there and every such link was refused.
+ */
+describe("SingleForm names the language the server says a link needs", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localization.current = { defaultLocale: "en" };
+    reader.current = false;
+  });
+
+  function renderWith(
+    linkLanguage: { required: boolean; defaultLocale: string | null },
+    props: Record<string, unknown> = {}
+  ) {
+    return render(
+      <SingleForm
+        schema={
+          {
+            ...(schema as object),
+            localized: false,
+            previewLinkLanguage: linkLanguage,
+          } as never
+        }
+        document={document}
+        onSubmit={vi.fn()}
+        {...props}
+      />
+    );
+  }
+
+  it("names the default language for an untranslated Single whose text is kept per language", () => {
+    renderWith({ required: true, defaultLocale: "en" });
+
+    expect(lastHeaderProps().isLinkAvailable).toBe(true);
+    expect(lastHeaderProps().shareDocument).toEqual({
+      single: "landing-page",
+      locale: "en",
+    });
+  });
+
+  it("names the language being edited over the default one", () => {
+    renderWith({ required: true, defaultLocale: "en" }, { locale: "es" });
+
+    expect(lastHeaderProps().shareDocument).toEqual({
+      single: "landing-page",
+      locale: "es",
+    });
+  });
+
+  // A site that declares no languages: the admin knows no default code, and
+  // the server's own default is the one its values are kept under.
+  it("names the server's default where the admin knows none", () => {
+    localization.current = { defaultLocale: "" };
+    renderWith({ required: true, defaultLocale: "en" });
+
+    expect(lastHeaderProps().isLinkAvailable).toBe(true);
+    expect(lastHeaderProps().shareDocument).toEqual({
+      single: "landing-page",
+      locale: "en",
+    });
+  });
+
+  it("withholds the link where a language is needed and none can be named", () => {
+    localization.current = { defaultLocale: "" };
+    renderWith({ required: true, defaultLocale: null });
+
+    expect(lastHeaderProps().isLinkAvailable).toBe(false);
+    expect(lastHeaderProps().shareDocument).toBeUndefined();
+  });
+
+  // The negative control: where the server says the Single is the same in
+  // every language, the link names none, whatever the flag says.
+  it("names no language where the server says none is needed", () => {
+    render(
+      <SingleForm
+        schema={
+          {
+            ...(schema as object),
+            localized: true,
+            previewLinkLanguage: { required: false, defaultLocale: null },
+          } as never
+        }
+        document={document}
+        onSubmit={vi.fn()}
+      />
+    );
+
+    expect(lastHeaderProps().shareDocument).toEqual({
+      single: "landing-page",
+    });
+  });
+});
