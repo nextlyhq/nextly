@@ -34,6 +34,11 @@ import { routeConfig } from "@admin/pages/registry";
 import type { ApiSingle } from "@admin/types/entities";
 
 import {
+  BUILDERS_FIND,
+  BUILDERS_PANEL_CLASS,
+  BuildersLoadingLine,
+} from "./BuildersPanelLoading";
+import {
   buildersPanelGroups,
   usedInText,
   type BuildersPanelEntry,
@@ -391,10 +396,10 @@ function BuildersPanelView({
     );
 
   return (
-    <nav aria-label="Builders" className="flex flex-col gap-3.5 px-2 py-3.5">
+    <nav aria-label="Builders" className={BUILDERS_PANEL_CLASS}>
       <SidebarSearch
-        placeholder="Find…"
-        label="Find a collection, Single or field group"
+        placeholder={BUILDERS_FIND.placeholder}
+        label={BUILDERS_FIND.label}
         value={search}
         onChange={setSearch}
       />
@@ -405,11 +410,7 @@ function BuildersPanelView({
           reset={retry}
         />
       )}
-      {loading && !failed && (
-        <p role="status" className="px-2.5 text-xs text-muted-foreground">
-          Loading…
-        </p>
-      )}
+      {loading && !failed && <BuildersLoadingLine />}
       {!loading &&
         groups.map(group => (
           <EntityGroup

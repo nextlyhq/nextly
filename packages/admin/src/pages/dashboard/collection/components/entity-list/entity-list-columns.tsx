@@ -137,19 +137,6 @@ export function createdColumn<Row extends object>(): NextlyColumn<Row> {
   };
 }
 
-/** Whether an entry's label or slug holds the search text. */
-export function matchesSearch(
-  entry: { label?: string; slug: string },
-  search: string
-): boolean {
-  const needle = search.trim().toLowerCase();
-  if (!needle) return true;
-  return (
-    (entry.label ?? "").toLowerCase().includes(needle) ||
-    entry.slug.toLowerCase().includes(needle)
-  );
-}
-
 /**
  * The filter menu's items: any source or one, any schema state or one. Each
  * option is named as the list's cells name it.
