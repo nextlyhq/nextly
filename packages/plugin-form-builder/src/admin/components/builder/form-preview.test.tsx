@@ -356,6 +356,27 @@ describe("the preview's choice extras", () => {
     expect(screen.getByRole("checkbox", { name: "Milk" })).not.toBeChecked();
   });
 
+  it("clears Other's words and tick on Reset", async () => {
+    const { user } = view([COLOUR, EXTRAS]);
+    await user.type(
+      screen.getAllByRole("textbox", { name: "Something else" })[0]!,
+      "Green"
+    );
+    await user.type(screen.getByRole("textbox", { name: "Other" }), "Honey");
+    await user.click(screen.getByRole("button", { name: "Reset" }));
+    expect(
+      screen.getAllByRole("textbox", { name: "Something else" })[0]
+    ).toHaveValue("");
+    expect(
+      screen.getByRole("radio", { name: "Something else" })
+    ).not.toBeChecked();
+    expect(screen.getByRole("textbox", { name: "Other" })).toHaveValue("");
+    expect(screen.getByRole("checkbox", { name: "Other" })).not.toBeChecked();
+    // A pick after the reset brings no cleared Other answer back.
+    await user.click(screen.getByRole("checkbox", { name: "Milk" }));
+    expect(screen.getByRole("checkbox", { name: "Other" })).not.toBeChecked();
+  });
+
   it("draws a choice's icon from the admin's own icon set", async () => {
     view([
       {

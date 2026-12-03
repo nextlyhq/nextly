@@ -732,6 +732,9 @@ export function FormPreview({
 }: FormPreviewProps): JSX.Element {
   const { settings } = useFormBuilder();
   const [values, setValues] = useState<Record<string, unknown>>({});
+  // Each Reset draws the fields anew, so what a control keeps of its own
+  // (an Other choice's tick and words) is cleared with the values.
+  const [resets, setResets] = useState(0);
   const [device, setDevice] = useState<Device>("desktop");
   const [showHidden, setShowHidden] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
@@ -759,6 +762,7 @@ export function FormPreview({
 
   const reset = () => {
     setValues({});
+    setResets(count => count + 1);
     setConfirmed(false);
     setIssues(new Map());
   };
@@ -839,6 +843,7 @@ export function FormPreview({
                     {each =>
                       isDrawn(each) ? (
                         <PreviewFieldRow
+                          key={`${each.field.name}-${String(resets)}`}
                           field={each.field}
                           hidden={each.hidden}
                           value={values[each.field.name]}
