@@ -234,4 +234,54 @@ test.describe("the publish question when choosing what to publish", () => {
     expect(await statusOf(api, card)).toBe("published");
     expect(await statusOf(api, banner)).toBe("published");
   });
+
+  test("names the unpublished header of a page's stored Layout, from the dialog beside the editor", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await gotoAdmin(page, "/");
+    const api = page.request;
+    const s = stamp();
+    const header = await draftComponent(api, `Header ${s}`);
+    const layoutTitle = `Layout ${s}`;
+    const layout = await api.post(`${API}/collections/layouts/entries`, {
+      data: {
+        title: layoutTitle,
+        slug: `layout-${s}`,
+        areas: [{ area: "header", component: header }],
+        status: "draft",
+      },
+    });
+    await ok(layout, "creating the Layout");
+    const layoutId = ((await layout.json()) as { item: { id: string } }).item
+      .id;
+    // A page of the plugin's own pages, drawn inside that Layout, with a
+    // content that places nothing: only its Layout holds what isn't live.
+    const created = await api.post(`${API}/collections/pages/entries`, {
+      data: {
+        title: `Laid out ${s}`,
+        slug: `laid-out-${s}`,
+        content: placing([]),
+        layout: layoutId,
+        status: "draft",
+      },
+    });
+    await ok(created, "creating the page");
+    const id = ((await created.json()) as { item: { id: string } }).item.id;
+
+    await gotoAdmin(page, `/collections/pages/${id}`);
+    await openChoice(page);
+    const dialog = page.getByRole("dialog", { name: "Choose what to publish" });
+    await expect(dialog).toBeVisible();
+
+    await expect(dialog).toContainText(
+      "this page's header & footer aren't published"
+    );
+    await expect(dialog).toContainText(`Header ${s}`);
+    await expect(dialog).toContainText(layoutTitle);
+    // An untranslated page is its shared fields: the dialog's Publish.
+    await dialog.getByRole("button", { name: "Publish", exact: true }).click();
+    await expect(dialog).toBeHidden({ timeout: 15_000 });
+    expect(await statusOf(api, header)).toBe("published");
+  });
 });
