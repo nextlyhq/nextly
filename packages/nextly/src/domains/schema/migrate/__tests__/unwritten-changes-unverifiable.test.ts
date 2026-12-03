@@ -81,7 +81,7 @@ describe("unwrittenChangesOf while the history is unverifiable", () => {
     );
     const changes = await unwrittenChangesOf(asked());
 
-    expect(changes.unverifiable).toEqual(["20261130_101500_000_add_posts"]);
+    expect(changes.unverifiable).toEqual(["20261130_101500_000_add_posts.sql"]);
     expect(changes.tables).toEqual([]);
     expect(changes.beside).toEqual([]);
     expect(changes.settings).toEqual([]);

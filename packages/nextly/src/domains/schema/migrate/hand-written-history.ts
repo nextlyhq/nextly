@@ -80,7 +80,9 @@ async function accountedFor(metaDir: string): Promise<Set<string>> {
 /**
  * The hand-written migrations in `migrationsDir` that change the schema and that no snapshot
  * accounts for, in the order they run: what makes the history unverifiable, empty where it is
- * verifiable.
+ * verifiable. Each is named by the file that runs on `dialect`, the one a developer opens to see
+ * what it makes; the migration's own name, which `accountsFor` lists, is that file's
+ * `migrationNameOf`.
  *
  * A hand-written migration is one with no snapshot of its own whose files carry the blank mark
  * (`blankMigrationNames`), paired as `migrate:check` pairs them; a file with neither is refused
@@ -107,15 +109,19 @@ export async function unaccountedHandWritten(
   const groups = groupMigrationFiles(
     (await entriesOf(migrationsDir)).filter(file => file.endsWith(".sql"))
   );
-  const unaccounted: string[] = [];
+  const unaccounted: Array<{ base: string; runs: string }> = [];
   for (const base of handWritten) {
     if (accounted.has(base)) continue;
     const runs = selectVariant(groups.get(base)?.variants ?? [], dialect);
     if (runs === undefined) continue;
     const content = await readIfPresent(resolve(migrationsDir, runs));
     if (content === undefined) continue;
-    if (handWrittenEffect(content, dialect) === "schema")
-      unaccounted.push(base);
+    if (handWrittenEffect(content, dialect) === "schema") {
+      unaccounted.push({ base, runs });
+    }
   }
-  return unaccounted.sort(compareMigrationBaseNames);
+  // In the order the migrations run, which is their names' order, not their files'.
+  return unaccounted
+    .sort((a, b) => compareMigrationBaseNames(a.base, b.base))
+    .map(each => each.runs);
 }
