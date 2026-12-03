@@ -100,9 +100,10 @@ from Nextly, it lists the call instead of rewriting it. Change those by hand:
 - plugin service options held in a variable, or naming a `user` with no `as`, a media read that
   passes none of its arguments (`listMedia()`), and `ctx.services.versions` calls;
 - a call on `requireNextly(config)`'s instance, or on `new Nextly(options)` whose options are a
-  variable, whose default the codemod cannot see. Where any file in the run calls
+  variable, whose default the codemod cannot see. Where any file in the project calls
   `requireNextly(config)`, every call on the shared instance is listed, since that call sets the
-  default they all follow;
+  default they all follow. The project is searched for that file even when you name paths to
+  rewrite;
 - a call on a name declared as `Nextly`, or on what a function of your own returns, directly or
   through a name holding it (`(await instance()).findSingle(...)`,
   `const api = await getCms(); api.find({ collection: "posts" })`), when its method is one only
@@ -135,8 +136,8 @@ It rewrites calls made on `nextly`, on `getNextly()`, `getCachedNextly()` and `r
 imported from `nextly` or `nextly/runtime` (under any name: `import { requireNextly as loadCms }`,
 or `runtime.requireNextly()` of `import * as runtime`), on `getNextlyInstance()`, the helper
 `nextly init` writes, imported from your own module, on a name your code gives one of those
-(`const cms = nextly`, `import { nextly as cms }`), and on `ctx.services` in a file that imports
-from Nextly, and puts trust on `new Nextly()` where the file imports `Nextly` from `nextly`. It does not follow an instance handed into a
+(`const cms = nextly`, `import { nextly as cms }`), and on `ctx.services` (or a name your code gives it, `const services = ctx.services`) in a file
+that imports from Nextly, and puts trust on `new Nextly()` where the file imports `Nextly` from `nextly`. It does not follow an instance handed into a
 function of your own under another name (`loadSettings({ cms })`), a method taken off the instance
 (`const { find } = nextly`), nor a call on what a function of your own returns whose method another
 API could share and whose options name no collection or Single (`api.find(query)`): search for
