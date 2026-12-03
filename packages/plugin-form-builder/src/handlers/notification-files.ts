@@ -6,11 +6,13 @@
  * media item. The notification model and the `form-builder.beforeEmail`
  * filter name both alike, as `{ mediaId }`: the filter's shape is a promise
  * to site code. Each is told apart here, as the email is queued, by the
- * upload records (`form-uploads`), read in the queueing transaction: an id
- * recorded as a private file is attached as one (`{ file: { collection, id
- * } }`), so the email service reads its bytes from private storage when it
- * sends; any other id stays a media item, as a filter may name one of the
- * site's own.
+ * visitors' files themselves, read in the queueing transaction: an id that is
+ * one of them is attached as a private file (`{ file: { collection, id } }`),
+ * so the email service reads its bytes from private storage when it sends;
+ * any other id stays a media item, as a filter may name one of the site's
+ * own. The files are read rather than the upload records, since one file may
+ * have several records (a trusted write shares it between submissions), and
+ * each file has one entry.
  *
  * @module handlers/notification-files
  */
@@ -42,7 +44,6 @@ type ReadTransaction = Parameters<
 /** What telling the files apart reads with. */
 export interface NotificationFilesDeps {
   own: PluginContext["services"]["ownCollections"];
-  uploadsSlug: string;
   filesSlug: string;
 }
 
@@ -56,8 +57,8 @@ export const asMediaAttachments: AttachmentResolver = files =>
   );
 
 /**
- * A resolver reading the upload records in `tx`, the transaction the emails
- * are queued in, so a file uploaded and claimed in it is seen.
+ * A resolver reading the visitors' files in `tx`, the transaction the emails
+ * are queued in.
  */
 export function privateFileAttachments(
   deps: NotificationFilesDeps,
@@ -68,16 +69,16 @@ export function privateFileAttachments(
     if (ids.length === 0) return [];
     const { data } = await deps.own.listEntriesInTransaction(
       tx,
-      deps.uploadsSlug,
+      deps.filesSlug,
       {
-        where: { file: { in: ids } },
+        where: { id: { in: ids } },
         pagination: { limit: ids.length },
         depth: 0,
       },
       { lock: "none" }
     );
     const privateIds = new Set(
-      (data as Array<{ file?: unknown }>).map(row => String(row.file))
+      (data as Array<{ id?: unknown }>).map(row => String(row.id))
     );
     return files.map(file => {
       const named =

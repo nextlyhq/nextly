@@ -894,7 +894,6 @@ export function formBuilder(
       // visitors' files attached as private files.
       const notificationFiles = {
         own: nextly.services.ownCollections,
-        uploadsSlug,
         filesSlug,
       };
       nextly.hooks.onInTransaction(submissionSlug, write =>
