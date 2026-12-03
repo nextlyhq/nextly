@@ -688,7 +688,7 @@ whose `.env` still says `http://localhost:3000` shows its images on any other po
 - **Every other type** is served to whoever may read the item, as a resized copy is. On the public route that means a visitor gets it while the Public role may read media (`read-media`), which a new site's Public role can. A caller who may not read it gets `404`, the same answer as an item that doesn't exist.
 - **The headers are the uploads route's:** the file's type, `X-Content-Type-Options: nosniff`, and on an SVG the policy that stops it running script or loading anything when opened directly. An SVG is shown, not downloaded.
 - **Local disk** streams the file and answers `Range` requests. **S3, Vercel Blob and UploadThing** have an SVG read through your site, so it gets the same headers. Every other type is redirected to the file's own URL on the storage host.
-- **Caching:** the answer is revalidated on each use (`no-cache`, with an `ETag`), since the address outlives a replaced file. An address that adds the file's current version, `?v=<version>` as a resized copy's address carries it, is kept for a year.
+- **Caching:** the answer is revalidated on each use (`no-cache`, with an `ETag`), since the address outlives a replaced file. An address that adds the file's current version, `?v=<version>` as a resized copy's address carries it, is kept for a year. Fonts are cached the same way, and a published Page Builder page loads each font at its versioned address. `mediaRawAddress({ id, filename })` from `nextly/runtime` builds that address for your own pages, from the item as you read it, so it changes when the file is replaced.
 
 ### An absolute URL, for somewhere outside your app
 
