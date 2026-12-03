@@ -818,7 +818,7 @@ describe("a provider's fields at their widths", () => {
     expect(rowOf(doc, "c")).toBeNull();
   });
 
-  it("keeps a hidden input in its place in a row, taking no column", async () => {
+  it("draws a hidden input after its row, never splitting it or taking a column", async () => {
     const doc = parse(
       await page(
         formsAnswering(() =>
@@ -835,8 +835,45 @@ describe("a provider's fields at their widths", () => {
       )
     );
     const row = rowOf(doc, "first") as HTMLElement | null;
+    expect(row).not.toBeNull();
     expect(rowOf(doc, "last")).toBe(row);
-    expect(rowOf(doc, "source")).toBe(row);
     expect(row?.style.getPropertyValue("--nx-form-row")).toBe("50fr 50fr");
+    // One of the form's own children, just after the row it came in.
+    const source = doc.querySelector('[name="source"]');
+    expect(rowOf(doc, "source")).toBeNull();
+    expect(source?.parentElement?.tagName).toBe("FORM");
+    expect(row?.nextElementSibling).toBe(source);
+  });
+
+  it("leaves what a script draws after a hidden input across the form, not in a row's column", async () => {
+    // Shaped as a bot check comes: the provider's hidden input is last, after
+    // a row the visible fields do not fill, and its script puts a widget
+    // straight after that input.
+    const doc = parse(
+      await page(
+        formsAnswering(() =>
+          Promise.resolve({
+            ...WIDTHS,
+            fields: [
+              { name: "name", label: "Name", kind: "text", width: "75%" },
+              {
+                name: "token",
+                label: "Bot check",
+                kind: "hidden",
+                provider: { challenge: "token" },
+              },
+            ],
+          })
+        ),
+        PICKED
+      )
+    );
+    const row = rowOf(doc, "name") as HTMLElement | null;
+    expect(row?.style.getPropertyValue("--nx-form-row")).toBe("75fr 25fr");
+    const token = doc.querySelector('[name="token"]') as HTMLInputElement;
+    const widget = doc.createElement("div");
+    token.after(widget);
+    expect(widget.closest("[data-nx-form-row]")).toBeNull();
+    expect(widget.parentElement?.tagName).toBe("FORM");
   });
 });

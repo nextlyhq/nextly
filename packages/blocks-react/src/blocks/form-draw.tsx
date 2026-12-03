@@ -178,8 +178,12 @@ export const FORM_ROW_STYLE_KEY = "nx-form-rows";
  * The form's fields, drawn in rows by their widths. A full-width field is
  * drawn alone, as a form drew it before widths; a row of several, or one
  * field at part of the width, is one element holding them. A hidden input
- * takes no room and is drawn in its place. `rows` says whether any such
- * element is drawn, so the form draws the row rules only then.
+ * takes no room: it never splits a row, and is drawn as one of the form's
+ * own children, right after the row it came in. A provider's script may
+ * draw something visible beside its hidden input (a bot check's widget, put
+ * just after it), which would otherwise land in a row's narrow column.
+ * `rows` says whether any row element is drawn, so the form draws the row
+ * rules only then.
  */
 export function drawFieldRows(
   fields: readonly FormFieldDrawing[],
@@ -192,27 +196,29 @@ export function drawFieldRows(
   const drawn = formRows(items, each =>
     takesRoom(each) ? { type: each.field.kind, width: each.field.width } : null
   ).flatMap(row => {
-    const fieldsOf = row.map(({ field, index }) =>
-      drawField(field, { id: `${stem}-field-${index}`, partClass })
-    );
+    const draw = (each: (typeof items)[number]) =>
+      drawField(each.field, { id: `${stem}-field-${each.index}`, partClass });
     const placed = row.filter(takesRoom);
     const shares = placed.map(each =>
       formRowShare({ type: each.field.kind, width: each.field.width })
     );
     // A full-width field alone is drawn as before; a field at part of the
     // width, even alone, takes its share of a row, as every surface draws it.
-    if (placed.length === 0) return fieldsOf;
-    if (placed.length === 1 && shares[0] >= 100) return fieldsOf;
+    if (placed.length === 0) return row.map(draw);
+    if (placed.length === 1 && shares[0] >= 100) return row.map(draw);
     rows = true;
     const columns = formRowColumns(shares);
     return [
       <div
-        key={`${stem}-row-${row[0].index}`}
+        key={`${stem}-row-${placed[0].index}`}
         data-nx-form-row=""
         style={{ "--nx-form-row": columns } as CSSProperties}
       >
-        {fieldsOf}
+        {placed.map(draw)}
       </div>,
+      // Out of the row, so whatever a script draws after one is the form's
+      // own child, across the form, not a grid item in a column.
+      ...row.filter(each => !takesRoom(each)).map(draw),
     ];
   });
   return { drawn, rows };
