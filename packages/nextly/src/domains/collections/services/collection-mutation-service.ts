@@ -3322,6 +3322,12 @@ export class CollectionMutationService extends BaseService {
       actor?: RequestActor;
       /** The locale this create's translatable values were written in, if any. */
       localeTag?: string;
+      /**
+       * `false` for a restore, which records its versions as the source held
+       * them (`restoreEntryOnTx`): the create's events are recorded without
+       * capturing one. Absent for every other create, which captures one.
+       */
+      captureVersion?: false;
     }
   ): Promise<{
     eventRecorded: boolean;
@@ -3370,23 +3376,26 @@ export class CollectionMutationService extends BaseService {
         manyToManyFields: args.manyToManyFields,
         needsRelations: true,
       });
-    const createdVersionNo = await this.captureTxVersion(tx, {
-      lifecycle: hasLifecycle(args.collection),
-      collectionName: args.collectionName,
-      entryId,
-      contentStatus: args.entry.status,
-      createdBy: args.user?.id ?? null,
-      versionsConfig,
-      documentParts: createdParts,
-      fields: args.fields,
-      // See `captureTxVersion`: a create that wrote translatable values put
-      // them in one language, and an untagged snapshot of them reads as
-      // shared.
-      localeTag: args.localeTag,
-      // The language the snapshot is recorded in: the one its translatable
-      // values or its translated components went into.
-      changedParts: partsCreated,
-    });
+    const createdVersionNo =
+      args.captureVersion === false
+        ? null
+        : await this.captureTxVersion(tx, {
+            lifecycle: hasLifecycle(args.collection),
+            collectionName: args.collectionName,
+            entryId,
+            contentStatus: args.entry.status,
+            createdBy: args.user?.id ?? null,
+            versionsConfig,
+            documentParts: createdParts,
+            fields: args.fields,
+            // See `captureTxVersion`: a create that wrote translatable values put
+            // them in one language, and an untagged snapshot of them reads as
+            // shared.
+            localeTag: args.localeTag,
+            // The language the snapshot is recorded in: the one its translatable
+            // values or its translated components went into.
+            changedParts: partsCreated,
+          });
     // Expanded whatever the webhook opt-out: the in-process event names the
     // fields this write changed from it too, and is announced either way.
     const eventFields = await this.webhookFieldTree(
@@ -24079,7 +24088,7 @@ export class CollectionMutationService extends BaseService {
     // Held as every entry write is, against a Builder save changing the
     // collection's fields under it (`holdForEntryWrite`).
     await this.holdForEntryWrite(tx, slug);
-    const { collection, fields, tableName } =
+    const { collection, fields, tableName, storedHooks } =
       await this.readCollectionWriteMeta(slug, executor);
     let id: string;
     try {
@@ -24111,13 +24120,22 @@ export class CollectionMutationService extends BaseService {
     }
     const shaped = restoredDocuments(entry, this.localization, !!companion);
     if ("issues" in shaped) return refused(shaped.issues);
+    // One context for the write's before and after hooks, as a create shares.
+    const sharedContext: Record<string, unknown> = {};
+    const documents = await this.runRestoreBeforeHooks(tx, {
+      slug,
+      storedHooks,
+      documents: shaped.documents,
+      person: run.person,
+      sharedContext,
+    });
     const issues = await this.restoreIssues(tx, {
       slug,
       id,
       fields,
       tableName,
       companion,
-      documents: shaped.documents,
+      documents,
       person: run.person,
     });
     if (issues.length > 0) return refused(issues);
@@ -24127,8 +24145,20 @@ export class CollectionMutationService extends BaseService {
       collection,
       fields,
       tableName,
-      documents: shaped.documents,
+      documents,
       person: run.person,
+    });
+    await this.recordRestoredCreate(tx, {
+      slug,
+      id,
+      collection,
+      fields,
+      tableName,
+      storedHooks,
+      locale: documents[0]?.locale ?? null,
+      written,
+      person: run.person,
+      sharedContext,
     });
     if (entry.versions === undefined) {
       await this.recordImportedVersions(tx, {
@@ -24137,7 +24167,7 @@ export class CollectionMutationService extends BaseService {
         collection,
         fields,
         tableName,
-        documents: shaped.documents,
+        documents,
         written,
         run,
       });
@@ -24149,6 +24179,205 @@ export class CollectionMutationService extends BaseService {
       entry.versions
     );
     return { restored: true, id };
+  }
+
+  /**
+   * The before hooks a person's create runs, run on the restored entry's
+   * default-language document as a create runs them on its own document:
+   * the operation's, the create's, its stored ones, and its fields' before
+   * validation and before the change. What they return is what is validated
+   * and written. Each other language keeps its own values as given, laid over
+   * the shared values the hooks returned.
+   */
+  private async runRestoreBeforeHooks(
+    tx: TransactionContext,
+    args: {
+      slug: string;
+      storedHooks: ReturnType<CollectionHookService["getStoredHooks"]>;
+      documents: readonly RestoredDocument[];
+      person: UserContext;
+      sharedContext: Record<string, unknown>;
+    }
+  ): Promise<RestoredDocument[]> {
+    const [first, ...others] = args.documents;
+    if (!first) return [];
+    const executor = tx.getDrizzle();
+    const req = resolveRequestFacts(undefined);
+    const { slug, person, sharedContext } = args;
+    let data: Record<string, unknown> = detachData(first.values);
+    const beforeOperation =
+      await this.hookService.hookRegistry.executeBeforeOperation({
+        collection: slug,
+        operation: "create",
+        args: { data },
+        user: { id: person.id, email: person.email },
+        context: sharedContext,
+        req,
+        executor,
+      });
+    data =
+      ((beforeOperation as BeforeOperationArgs)?.data as
+        | Record<string, unknown>
+        | undefined) ?? data;
+    data =
+      (await this.hookService.hookRegistry.execute(
+        "beforeCreate",
+        this.hookService.buildHookContext({
+          collection: slug,
+          operation: "create" as const,
+          data,
+          user: person,
+          context: sharedContext,
+          executor,
+          req,
+        })
+      )) ?? data;
+    const stored = await this.hookService.storedHookExecutor.execute(
+      "beforeCreate",
+      args.storedHooks,
+      this.hookService.buildPrebuiltHookContext({
+        collection: slug,
+        operation: "create",
+        data,
+        queryDatabase: this.queryDatabaseFn,
+        user: person,
+        sharedContext,
+        req,
+        executor,
+      })
+    );
+    data = (stored.data ?? data) as Record<string, unknown>;
+    await runFieldHooks({
+      kind: "collection",
+      slug,
+      phase: "beforeValidate",
+      data,
+      operation: "create",
+      user: person,
+    });
+    await this.hookService.runBeforeChange({
+      collection: slug,
+      operation: "create",
+      data,
+      storedHooks: args.storedHooks,
+      queryDatabase: this.queryDatabaseFn,
+      user: person,
+      sharedContext,
+      executor,
+      req,
+    });
+    await runFieldHooks({
+      kind: "collection",
+      slug,
+      phase: "beforeChange",
+      data,
+      operation: "create",
+      user: person,
+    });
+    return [
+      { ...first, values: data },
+      ...others.map(document => ({
+        ...document,
+        values: { ...data, ...document.ownValues },
+      })),
+    ];
+  }
+
+  /**
+   * What a person's create records once its rows are written, recorded for a
+   * restored entry: which media items it uses, its history's "created", its
+   * webhook and status events, its in-transaction handlers, its announcement
+   * at commit and its after hooks. Not the version a create captures: a
+   * restore stores its history as given, or records it as imported.
+   */
+  private async recordRestoredCreate(
+    tx: TransactionContext,
+    args: {
+      slug: string;
+      id: string;
+      collection: unknown;
+      fields: FieldDefinition[];
+      tableName: string;
+      storedHooks: ReturnType<CollectionHookService["getStoredHooks"]>;
+      locale: string | null;
+      written: RestoredRows;
+      person: UserContext;
+      sharedContext: Record<string, unknown>;
+    }
+  ): Promise<void> {
+    const { slug, id, person, sharedContext } = args;
+    const executor = tx.getDrizzle();
+    const req = resolveRequestFacts(undefined);
+    const entry = {
+      ...args.written.row,
+      ...(args.written.languageValues.get(args.locale) ?? {}),
+    };
+    const effects = await this.recordCreateSideEffects(tx, {
+      collectionName: slug,
+      tableName: args.tableName,
+      entry,
+      collection: args.collection,
+      fields: args.fields,
+      manyToManyFields: args.fields.filter(
+        field =>
+          field.type === "relationship" &&
+          field.options?.relationType === "manyToMany"
+      ),
+      // Written already, with the entry's other rows.
+      manyToManyData: {},
+      user: person,
+      ...(args.locale === null ? {} : { localeTag: args.locale }),
+      captureVersion: false,
+    });
+    await this.runInTransactionPhase(tx, this.inTransactionHandlersFor(slug), {
+      collection: slug,
+      operation: "create",
+      id,
+      data: effects.document,
+      user: person,
+      context: sharedContext,
+    });
+    await this.announceAtCommit(
+      "created",
+      slug,
+      entry,
+      person,
+      effects.changedFields
+    );
+    await this.hookService.hookRegistry.execute(
+      "afterCreate",
+      this.hookService.buildHookContext({
+        collection: slug,
+        operation: "create" as const,
+        data: entry,
+        user: person,
+        context: sharedContext,
+        executor,
+        req,
+      })
+    );
+    await this.hookService.storedHookExecutor.execute(
+      "afterCreate",
+      args.storedHooks,
+      this.hookService.buildPrebuiltHookContext({
+        collection: slug,
+        operation: "create",
+        data: entry,
+        queryDatabase: this.queryDatabaseFn,
+        user: person,
+        sharedContext,
+        req,
+        executor,
+      })
+    );
+    await runFieldHooks({
+      kind: "collection",
+      slug,
+      phase: "afterChange",
+      data: entry,
+      operation: "create",
+      user: person,
+    });
   }
 
   /**

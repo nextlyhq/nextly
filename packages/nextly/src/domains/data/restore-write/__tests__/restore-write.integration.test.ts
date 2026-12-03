@@ -32,6 +32,7 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../../../../plugins/test-nextly";
+import { CONTENT_EVENTS_TABLE } from "../../../../schemas/content-events/types";
 import { VERSIONS_TABLE } from "../../../../schemas/versions/types";
 import { collectionTableName } from "../../../collections/services/collection-utils";
 import { prepareRestore, restoreEntry } from "../restore-entry";
@@ -640,5 +641,87 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
         where: { and: [{ column: "id", op: "=", value: id }] },
       })
     ).toEqual([]);
+  });
+
+  it("runs a create's hooks and records a create's events for an entry, and no version of its own", async () => {
+    const t = await boot(dialect);
+    const seen: Record<string, Record<string, unknown>[]> = {
+      beforeCreate: [],
+      afterCreate: [],
+    };
+    for (const phase of ["beforeCreate", "afterCreate"] as const) {
+      t.hooks.register(phase, POSTS, context => {
+        seen[phase].push({ ...(context.data as Record<string, unknown>) });
+        return context.data;
+      });
+    }
+    const id = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
+
+    expect(await restore(t, postInTwoLanguages(id))).toEqual({
+      restored: true,
+      id,
+    });
+
+    expect(seen.beforeCreate).toHaveLength(1);
+    expect(seen.beforeCreate[0]).toMatchObject({ title: "Hello", rank: 3 });
+    expect(seen.afterCreate).toHaveLength(1);
+    expect(seen.afterCreate[0]).toMatchObject({ id });
+    const events = await t.adapter.select<{
+      type: string;
+      resourceId: unknown;
+    }>("nextly_events");
+    expect(
+      events.filter(event => event.resourceId === id).map(event => event.type)
+    ).toContain("entry.created");
+    const history = await t.adapter.select<{
+      kind: string;
+      subjectId: unknown;
+    }>(CONTENT_EVENTS_TABLE);
+    expect(
+      history.filter(event => event.subjectId === id).map(event => event.kind)
+    ).toContain("created");
+    // The history it came with was empty, and recording the create's events
+    // captured none.
+    expect(
+      await t.adapter.select(VERSIONS_TABLE, {
+        where: { and: [{ column: "entryId", op: "=", value: id }] },
+      })
+    ).toEqual([]);
+  });
+
+  it("runs a save's hooks and records a save's events for a Single", async () => {
+    const t = await boot(dialect);
+    const seen: Record<string, number> = { beforeUpdate: 0, afterUpdate: 0 };
+    for (const phase of ["beforeUpdate", "afterUpdate"] as const) {
+      t.hooks.register(phase, `single:${SITE}`, context => {
+        seen[phase] += 1;
+        return context.data;
+      });
+    }
+    const id = "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e";
+    const base = postInTwoLanguages(id);
+    const { createdBy: _author, ...rest } = base;
+
+    expect(
+      await restore(t, {
+        ...rest,
+        kind: "single",
+        slug: SITE,
+        values: { title: "Site", slug: SITE, year: 2024 },
+        languages: {
+          en: { ...base.languages.en, values: { headline: "Welcome" } },
+          de: { ...base.languages.de, values: { headline: "Willkommen" } },
+        },
+      })
+    ).toEqual({ restored: true, id });
+
+    expect(seen).toEqual({ beforeUpdate: 1, afterUpdate: 1 });
+    const events = await t.adapter.select<{
+      type: string;
+      resourceId: unknown;
+    }>("nextly_events");
+    expect(
+      events.filter(event => event.resourceId === id).map(event => event.type)
+    ).toContain("single.updated");
   });
 });

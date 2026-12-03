@@ -102,7 +102,7 @@ describe("who reaches the restore write", () => {
     type PluginCollections = PluginContext["services"]["collections"];
     expectTypeOf<PluginCollections>().not.toHaveProperty("restoreEntryOnTx");
     expectTypeOf<PluginCollections>().not.toHaveProperty("restoreSingleOnTx");
-    // The control: the type is the service, which does have its create.
-    expectTypeOf<PluginCollections>().toHaveProperty("create");
+    // The control: the type is the service, which does have its create door.
+    expectTypeOf<PluginCollections>().toHaveProperty("createEntry");
   });
 });
