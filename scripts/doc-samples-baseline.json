@@ -372,6 +372,10 @@
       "samples": 1,
       "compiled": 1
     },
+    "packages/mcp/README.md": {
+      "samples": 1,
+      "compiled": 1
+    },
     "packages/module-specifiers/README.md": {
       "samples": 1,
       "compiled": 1
@@ -550,6 +554,9 @@
     "docs/plugins/commerce/index.mdx": {
       "uninstalled #0 error TS2307: Cannot find module '@nextlyhq/plugin-commerce' or its corresponding type declarations.": 1,
       "uninstalled #1 error TS2307: Cannot find module '@nextlyhq/plugin-commerce' or its corresponding type declarations.": 1
+    },
+    "packages/mcp/README.md": {
+      "uninstalled #0 error TS2307: Cannot find module '@nextlyhq/mcp' or its corresponding type declarations.": 1
     },
     "packages/nextly/README.md": {
       "uninstalled #1 error TS2307: Cannot find module '@nextly-config' or its corresponding type declarations.": 1
