@@ -100,7 +100,7 @@ import {
 } from "lucide-react";
 import * as React from "react";
 
-import { BlockIconMark } from "../../block-icon";
+import { BlockIconMark } from "../../shared/block-icon";
 import { DRAG_SOURCE_ATTRIBUTE } from "../../canvas/canvas";
 import { useHoveredBlockSetter } from "../../canvas/hovered-block";
 import type { MoveDirection } from "../../canvas/keyboard-move";

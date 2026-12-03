@@ -43,7 +43,7 @@ import { PageRenderer, type PageRendererProps } from "@nextlyhq/blocks-react";
 import * as React from "react";
 import { createPortal } from "react-dom";
 
-import { BlockIconMark } from "../block-icon";
+import { BlockIconMark } from "./block-icon";
 import { siteSurface } from "../canvas/canvas-site-surface";
 import {
   isDetails,

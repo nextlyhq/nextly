@@ -38,7 +38,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 
 import { keyHint } from "../../shell/key-hint";
-import { labelNotInName } from "../../label-in-name.fixture";
+import { labelNotInName } from "../../shared/label-in-name.fixture";
 import { MOVE_KEYS } from "../../shell/keyboard-actions";
 import { LAYERS_DEPTH_PX } from "./layers-drop";
 import { LayersPanel } from "./layers-panel";

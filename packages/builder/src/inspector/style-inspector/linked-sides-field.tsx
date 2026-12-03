@@ -22,7 +22,7 @@ import { TooltipProvider } from "@nextlyhq/ui";
 import { Link2, Link2Off } from "lucide-react";
 import * as React from "react";
 
-import { ChromeTooltip } from "../../chrome-tooltip";
+import { ChromeTooltip } from "../../shared/chrome-tooltip";
 import { SIDE_LINK_WORDS } from "../../editor-words";
 import type { SideOrientation } from "../../styles/side-orientation";
 import {

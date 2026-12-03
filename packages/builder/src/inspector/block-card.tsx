@@ -34,7 +34,7 @@ import {
 } from "@nextlyhq/ui";
 import * as React from "react";
 
-import { BlockIconMark } from "../block-icon";
+import { BlockIconMark } from "../shared/block-icon";
 import { useLightTextWarning } from "../canvas/hovered-block";
 import { useAskedSharedVerbs } from "../canvas/selection-offer";
 import type { ToolbarActionId } from "../canvas/toolbar-actions";

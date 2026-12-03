@@ -39,7 +39,7 @@ import type { EditorState } from "../../store/editor-state";
 import { lockRefusalWording, type LockRefusalFacts } from "../../store/lock-refusal";
 import { refusalAnnouncement } from "../../store/move-refusal";
 import type { BuilderOp } from "../../op-vocabulary";
-import { withArticle } from "../../with-article";
+import { withArticle } from "../../shared/with-article";
 
 import { insertLockAt, type InsertLock } from "./insert-lock";
 import type { InsertPanelProps } from "./insert-panel-types";

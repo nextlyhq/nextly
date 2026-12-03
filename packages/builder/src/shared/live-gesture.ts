@@ -20,8 +20,8 @@
 
 import * as React from "react";
 
-import { TypingCancel } from "./store/live-draft";
-import { joinTyping } from "./store/typing-run";
+import { TypingCancel } from "../store/live-draft";
+import { joinTyping } from "../store/typing-run";
 
 /** A drag's writes, as one step of the editor's history. */
 export interface LiveGesture {

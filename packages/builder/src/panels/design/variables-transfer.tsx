@@ -52,7 +52,7 @@ import {
 import { Ellipsis } from "lucide-react";
 import * as React from "react";
 
-import { ChromeTooltip } from "../../chrome-tooltip";
+import { ChromeTooltip } from "../../shared/chrome-tooltip";
 import {
   DESIGN_ACTION_WORDS as WORDS,
   EDITOR_WORDS,

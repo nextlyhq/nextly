@@ -669,7 +669,7 @@ export type {
  * copy, for the Page Builder plugin's screens, which name the same things as
  * the editor and draw the same mark.
  */
-export { ReuseMark, type ReuseMarkProps } from "./block-icon";
+export { ReuseMark, type ReuseMarkProps } from "./shared/block-icon";
 
 /**
  * @experimental The editor's glossary: the words an author reads for each of

@@ -28,7 +28,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 
 import { ComponentsPanel } from "./components-panel";
-import { labelNotInName } from "../../label-in-name.fixture";
+import { labelNotInName } from "../../shared/label-in-name.fixture";
 import { EditorRail } from "../../shell/editor-rail";
 import type { EditorState } from "../../store/editor-state";
 import { InsertPanel } from "../add/insert-panel";

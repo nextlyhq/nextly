@@ -33,7 +33,7 @@ import {
   sharedStyleDrawsDefault,
 } from "../../glossary/words";
 import { layerLabel } from "../../panels/layers/layers";
-import { radioGroupStep } from "../../roving-radios";
+import { radioGroupStep } from "../../shared/roving-radios";
 import {
   BASE_BREAKPOINT,
   compiledViewportOrder,

@@ -8,7 +8,7 @@ import type { StyleValue } from "@nextlyhq/blocks-engine";
 import { MoreHorizontal } from "lucide-react";
 import * as React from "react";
 
-import { radioGroupStep } from "../../roving-radios";
+import { radioGroupStep } from "../../shared/roving-radios";
 import { declarationsText } from "../code-hints";
 import { CssHint, OptionWrites, useFieldDescription } from "../css-hint";
 

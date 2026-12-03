@@ -11,7 +11,7 @@ import { TooltipProvider } from "@nextlyhq/ui";
 import { BookOpen } from "lucide-react";
 import * as React from "react";
 
-import { ChromeTooltip } from "../chrome-tooltip";
+import { ChromeTooltip } from "../shared/chrome-tooltip";
 import { STYLE_GUIDE_WORDS } from "../editor-words";
 
 import { useStyleGuide } from "./style-guide-state";

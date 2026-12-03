@@ -55,7 +55,7 @@ import * as React from "react";
 
 import { NO_ICON_WORDS } from "../../editor-words";
 import { typedNumber, useLiveDraft } from "../../store/live-draft";
-import { radioGroupStep } from "../../roving-radios";
+import { radioGroupStep } from "../../shared/roving-radios";
 import {
   fitsSideBySide,
   type SideBySideRoom,

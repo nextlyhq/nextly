@@ -22,7 +22,7 @@
 import type { BlockDocument } from "@nextlyhq/blocks-engine";
 import * as React from "react";
 
-import { BlockIconMark } from "../block-icon";
+import { BlockIconMark } from "../shared/block-icon";
 import { useSelectionActions } from "../canvas/selection-actions";
 import type { EditorState } from "../store/editor-state";
 import {

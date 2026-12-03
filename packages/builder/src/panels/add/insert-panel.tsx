@@ -81,7 +81,7 @@ import {
 import { X } from "lucide-react";
 import * as React from "react";
 
-import { BlockIconMark, ReuseMark } from "../../block-icon";
+import { BlockIconMark, ReuseMark } from "../../shared/block-icon";
 import { isElement } from "../../canvas/dom-kind";
 import { entryContentRefusal } from "../../canvas/entry-content-rules";
 import { usePreviewedCollection } from "../../canvas/previewed-entry";

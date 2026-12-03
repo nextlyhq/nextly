@@ -61,7 +61,7 @@ import {
 import { refusalAnnouncement } from "../store/move-refusal";
 import type { BuilderOp, NodePatch } from "../op-vocabulary";
 import type { SavedComponent } from "../panels/add/inserter";
-import { instanceProps, storedComponentId } from "../placement-props";
+import { instanceProps, storedComponentId } from "../shared/placement-props";
 
 import { lockSourceOf, type BlockIdentity, type LockView } from "./inspector";
 import { lookTiles, ownLookName } from "./style-inspector/look-tiles";

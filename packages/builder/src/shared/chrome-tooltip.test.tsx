@@ -30,7 +30,7 @@ import * as React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ChromeTooltip } from "./chrome-tooltip";
-import { TEST_MODULE, collectModules, modulePath } from "./source-modules";
+import { TEST_MODULE, collectModules, modulePath } from "../source-modules";
 
 afterEach(cleanup);
 
@@ -291,7 +291,8 @@ describe("a tooltip that opens on a tap", () => {
  * stuck over the canvas.
  */
 describe("the builder's chrome tooltips", () => {
-  const SRC_DIR = dirname(fileURLToPath(import.meta.url));
+  // The package's source folder, one above this test's own.
+  const SRC_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
   const fromSrc = (file: string): string =>
     modulePath(SRC_DIR, file, relative, sep);
   const PARTS = new Set(["Tooltip", "TooltipTrigger", "TooltipContent"]);
@@ -366,13 +367,13 @@ describe("the builder's chrome tooltips", () => {
     .map(file => fromSrc(file));
 
   it("are drawn by ChromeTooltip alone", () => {
-    expect(importers).toEqual(["chrome-tooltip.tsx"]);
+    expect(importers).toEqual(["shared/chrome-tooltip.tsx"]);
   });
 
   it("reads the files it claims to", () => {
     // The positive control: a scan that read nothing would also find no
     // other importer.
-    expect(importers).toContain("chrome-tooltip.tsx");
+    expect(importers).toContain("shared/chrome-tooltip.tsx");
     expect(files.map(file => fromSrc(file))).toEqual(
       expect.arrayContaining([
         "shell/editor-rail.tsx",

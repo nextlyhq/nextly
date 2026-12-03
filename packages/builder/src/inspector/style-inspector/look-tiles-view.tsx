@@ -23,7 +23,7 @@ import * as React from "react";
 import type { EditorState } from "../../store/editor-state";
 import { CHOICE_WORDS, styleChangedTo } from "../../glossary/words";
 import { siteBaseOf } from "../../panels/design/block-look-rows";
-import { radioGroupStep } from "../../roving-radios";
+import { radioGroupStep } from "../../shared/roving-radios";
 import { useNoticeSink } from "../../shell/builder-notices";
 import {
   ComponentFieldsContext,

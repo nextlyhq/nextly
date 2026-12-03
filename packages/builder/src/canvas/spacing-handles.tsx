@@ -73,7 +73,7 @@ import {
   scrubModifiersOf,
   type ScrubSession,
   type ScrubTravel,
-} from "../scrub-gesture";
+} from "../shared/scrub-gesture";
 import type { SideOrientation } from "../styles/side-orientation";
 import {
   scrubCommitOps,

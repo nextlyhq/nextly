@@ -85,7 +85,7 @@ import {
 } from "lucide-react";
 import * as React from "react";
 
-import { ReuseMark } from "../block-icon";
+import { ReuseMark } from "../shared/block-icon";
 import type { EditorState } from "../store/editor-state";
 import type { Rect } from "../geometry";
 import { REUSE_FAMILY_WORDS } from "../glossary/words";

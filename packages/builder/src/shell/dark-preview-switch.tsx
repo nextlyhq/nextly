@@ -23,7 +23,7 @@ import { cn } from "@nextlyhq/ui/utils";
 import { Moon, Sun } from "lucide-react";
 import type * as React from "react";
 
-import { ChromeTooltip } from "../chrome-tooltip";
+import { ChromeTooltip } from "../shared/chrome-tooltip";
 import { DARK_PREVIEW_WORDS } from "../editor-words";
 
 /** @experimental Settles with the canvas's mode preview. */

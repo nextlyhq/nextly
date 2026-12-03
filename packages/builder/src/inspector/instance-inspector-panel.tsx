@@ -75,7 +75,7 @@ import { unbindOp } from "../bindings/binding-ops";
 import type { UnbindPlanAnswer } from "../bindings/binding-services";
 import { CanvasPassageContext } from "../canvas/canvas-passage";
 import { markExposedParts } from "../canvas/exposed-outline";
-import { ChromeTooltip } from "../chrome-tooltip";
+import { ChromeTooltip } from "../shared/chrome-tooltip";
 import type { EditorState } from "../store/editor-state";
 import {
   CONNECT_WORDS,

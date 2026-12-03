@@ -15,7 +15,7 @@ import * as React from "react";
 
 import type { EditorState } from "../../store/editor-state";
 import { POSITION_WORDS } from "../../glossary/words";
-import { radioGroupStep } from "../../roving-radios";
+import { radioGroupStep } from "../../shared/roving-radios";
 import { batchStyleClearOps } from "../../styles/batch-style";
 import type { SideOrientation } from "../../styles/side-orientation";
 import {

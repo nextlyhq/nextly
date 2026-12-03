@@ -53,7 +53,7 @@ import {
 } from "lucide-react";
 import * as React from "react";
 
-import { ChromeTooltip } from "../chrome-tooltip";
+import { ChromeTooltip } from "../shared/chrome-tooltip";
 import type { EditorState } from "../store/editor-state";
 import {
   letEachPageChange,
