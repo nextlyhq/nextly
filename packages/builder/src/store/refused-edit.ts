@@ -6,7 +6,7 @@
  */
 import type { BlockDocument } from "@nextlyhq/blocks-engine";
 
-import type { BuilderOp } from "./op-vocabulary";
+import type { BuilderOp } from "../op-vocabulary";
 
 /** Apply a group of ops into a history, as the store's `run` does. */
 export type ApplyGroup = (

@@ -27,14 +27,14 @@ import { Button, detectApplePlatform, Input, Label } from "@nextlyhq/ui";
 import * as React from "react";
 
 import { BindableField } from "../bindings/binding-controls";
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import {
   effectShrinksLink,
   LINK_EFFECT_WORDS,
   LINK_HINT_WORDS,
   LINK_NAME_WORDS,
-} from "../editor-words";
-import { useLiveDraft } from "../live-draft";
+} from "../glossary/editor-words";
+import { useLiveDraft } from "../store/live-draft";
 import { layerLabel } from "../panels/layers/layers";
 import { keyHint, spokenKeyHint } from "../shell/key-hint";
 import {

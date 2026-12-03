@@ -15,7 +15,7 @@
 import { TooltipProvider } from "@nextlyhq/ui";
 import * as React from "react";
 
-import { ChromeTooltip } from "../../chrome-tooltip";
+import { ChromeTooltip } from "../../shared/chrome-tooltip";
 
 /** A source in the tag's few words and in full. */
 export interface SourceTagWords {

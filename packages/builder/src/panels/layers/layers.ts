@@ -58,9 +58,9 @@ import { menuLinksOf } from "@nextlyhq/blocks-react";
 
 import { gatedAsDrawn, gatedAsStored } from "../../conditions/condition-gate";
 import { menuLinkCount } from "../../glossary/words";
-import { graphemesOf } from "../../graphemes";
+import { graphemesOf } from "../../shared/graphemes";
 import { holdsCustomCss } from "../../inspector/custom-css";
-import { storedComponentId } from "../../placement-props";
+import { storedComponentId } from "../../shared/placement-props";
 import { blockLabel, type SavedComponent } from "../add/inserter";
 
 /**

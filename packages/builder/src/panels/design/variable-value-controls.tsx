@@ -35,7 +35,7 @@ import {
 import * as React from "react";
 
 import { isInput } from "../../canvas/dom-kind";
-import { customFluidSizes, FLUID_WORDS } from "../../editor-words";
+import { customFluidSizes, FLUID_WORDS } from "../../glossary/editor-words";
 import { SegmentChoices } from "../../inspector/segment-choices";
 import { InheritedValue } from "../../inspector/style-inspector/inherited-value";
 import {

@@ -39,7 +39,11 @@ import { newSubmissionsWidget } from "./dashboard/widget";
 import { asFormDocument, asSubmissionDocument } from "./document-shapes";
 import { submissionAnswers } from "./emails/answers";
 import { formsEmailTemplates } from "./emails/starter-messages";
-import { addressedFormPages, FORM_EDITOR_VIEW } from "./form-pages";
+import {
+  addressedFormPages,
+  FORM_EDITOR_VIEW,
+  FORM_PAGES_CELL,
+} from "./form-pages";
 import { botCheckScriptRoute } from "./form-provider/bot-check-script";
 import { registerFormProvider } from "./form-provider/register";
 import {
@@ -120,6 +124,7 @@ import {
   fileStoreWarning,
 } from "./handlers/visitor-file-store";
 import { uploadsEnabled } from "./handlers/visitor-upload";
+import { formPlacementsRoutes } from "./routes/form-placements";
 import { formUploadRoute } from "./routes/form-upload";
 import { publicFormRoutes } from "./routes/public-forms";
 import { submissionFilesRoutes } from "./routes/submission-files";
@@ -444,6 +449,18 @@ export function formBuilder(
             })),
           },
         },
+        // The Forms list's "Pages" column: how many pages each form is on,
+        // read from the page builder where it is installed; empty without it.
+        contributions: [
+          {
+            id: "nextlyhq-plugin-form-builder.form-pages",
+            kind: "column",
+            place: "collection.list",
+            collections: [resolvedConfig.formOverrides.slug],
+            label: "Pages",
+            component: FORM_PAGES_CELL,
+          },
+        ],
       },
       // The team's and the visitor's starter emails, so a new notification has
       // a message to send from the start; a site edits them in Settings › Email.
@@ -490,6 +507,8 @@ export function formBuilder(
         // The files a submission holds, and whether the site can keep them;
         // see `routes/submission-files`.
         ...submissionFilesRoutes(resolvedConfig),
+        // Where forms are placed, from the page builder when it is installed.
+        ...formPlacementsRoutes(resolvedConfig),
         // What a submissions list shows, as CSV or JSON; see
         // `routes/submissions-export`.
         submissionsExportRoute(resolvedConfig),

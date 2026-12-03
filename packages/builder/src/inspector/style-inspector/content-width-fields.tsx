@@ -10,7 +10,7 @@ import { findNode, type BlockNode } from "@nextlyhq/blocks-engine";
 import * as React from "react";
 
 import { useCanvasTokenMode } from "../../canvas/prefers-dark";
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { blockLabel } from "../../panels/add/inserter-catalog";
 import {
   inspectSelection,

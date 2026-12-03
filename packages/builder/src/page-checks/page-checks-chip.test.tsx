@@ -26,7 +26,7 @@ import type {
 } from "@nextlyhq/blocks-engine";
 
 import { revealNode } from "../canvas/reveal-node";
-import { labelNotInName } from "../label-in-name.fixture";
+import { labelNotInName } from "../shared/label-in-name.fixture";
 import { ShowInspectorContext } from "../shell/show-inspector";
 
 import { IMAGE_ALT_CHECK } from "./image-alt-check";

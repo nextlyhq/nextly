@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { panelLabel } from "./shell/editor-rail";
+import { panelLabel } from "../shell/editor-rail";
 import { DESIGN_ACTION_WORDS, EDITOR_WORDS } from "./editor-words";
-import { inspectorTabLabels } from "./inspector/inspector-panel";
-import { LEFT_PANELS } from "./shell-state";
+import { inspectorTabLabels } from "../inspector/inspector-panel";
+import { LEFT_PANELS } from "../shell-state";
 
 describe("the editor's words", () => {
   it("names its places with the agreed words, spelled once", () => {

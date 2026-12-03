@@ -941,6 +941,33 @@ The JSON address, `POST /api/forms/:slug/submit`, is unchanged. The two plugins 
 other only through the page builder's `forms` service and the plugin SDK's form provider
 contract, which is experimental.
 
+### Where a form is used
+
+With the page builder installed, the Forms admin says where each form is placed:
+
+- The form editor's bar shows **Used on 2 pages**. It opens the list: each page's title,
+  whether it is published or a draft, and a link to open it. A Single that places the form,
+  such as a homepage, is listed by its name and opens the Single. A page you may not open is
+  counted, never named.
+- A form inside a component that a **header & footer** set uses is shown on every page the
+  set wraps. The set is listed apart from the pages ("Used on 2 pages + header & footer"),
+  with a link to edit it, and marked **Site default** when it is the site's default.
+- The Forms list has a **Pages** column: how many pages place each form, "—" for none, and
+  "+ header & footer" where a set places it.
+- Before you **delete** a form that is on pages or in a header & footer, or move a live one
+  to **Draft** or **Closed**, the question names the pages (up to five, then "and N more")
+  and the sets, says when a set is the site default (every page that follows the default
+  shows the form), and says what the pages will show: nothing where the form was once it is
+  deleted or while it is a draft, and its closed message once it is closed. It asks; it
+  never stops you.
+
+A page counts when its published version or its working draft places the form, directly or
+inside a component it places. Pages are named as their collection names its entries. While
+the page builder is still recording the pages a site had before this version, a count reads
+"at least N", and the list says it may be missing some. Each time you open the form or the
+Forms list, the answer is read again. Without the page builder, none of this is shown, and
+the Pages column shows "—".
+
 ## Exporting Submissions
 
 Export submissions to CSV or JSON from code or the admin UI. The examples below assume you already have `form` (a `FormDocument`) and `submissions` (a `SubmissionDocument[]`) -- for example, from `ctx.services.collections` in a plugin route or hook.

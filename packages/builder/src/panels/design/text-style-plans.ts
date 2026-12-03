@@ -23,7 +23,7 @@ import {
   TEXT_STYLE_PROPERTIES,
 } from "@nextlyhq/blocks-engine";
 
-import { TEXT_STYLE_FROM_BLOCK_WORDS } from "../../editor-words";
+import { TEXT_STYLE_FROM_BLOCK_WORDS } from "../../glossary/editor-words";
 import {
   firstCopyName,
   nextOrderIndex,
