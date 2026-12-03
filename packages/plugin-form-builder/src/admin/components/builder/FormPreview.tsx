@@ -299,7 +299,7 @@ export const PREVIEW_FORM_WIDTH_PX: Readonly<Record<Device, number>> = {
 };
 
 /** The page's padding and border around the form (`p-6`, `border`), in px. */
-export const PREVIEW_PAGE_INSET_PX = 2 * 24 + 2 * 1;
+export const PREVIEW_PAGE_INSET_PX: number = 2 * 24 + 2 * 1;
 
 /**
  * One row of the form's fields, each in a column as wide as its share of the
