@@ -65,6 +65,10 @@ until it asks for trust.
 - The shared instance can no longer be trusted as a whole: `requireNextly({ overrideAccess: true })`
   throws `INVALID_INPUT`. Trusted code passes `overrideAccess: true` on each call, or makes an
   instance of its own with `new Nextly({ overrideAccess: true })`.
+- The shared instance can no longer act as one person for everyone: `requireNextly({ user })` and
+  `requireNextly({ actor })` throw `INVALID_INPUT`. Before, every call naming nobody, a hook's
+  `req.nextly` among them, ran with that person's grants. Pass `user` on each call made as the
+  person, or make an instance of your own with `new Nextly({ user })`.
 
 Code that needs to skip the rules says so: `overrideAccess: true` on a Direct API call,
 `as: "system"` on a plugin service call. A seed script, a background job, or a read of settings
