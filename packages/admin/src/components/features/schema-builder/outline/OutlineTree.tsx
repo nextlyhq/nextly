@@ -11,7 +11,7 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import type { FocusEvent, JSX, KeyboardEvent } from "react";
-import { useMemo } from "react";
+import { useId, useMemo } from "react";
 
 import type { BuilderFieldError } from "@admin/lib/builder/field-validators";
 import type { FieldInsertPosition } from "@admin/lib/builder/insert-field";
@@ -25,6 +25,7 @@ import { AddPlace, withAddPlaces, type AddPlaceItem } from "./AddPlace";
 import type { OutlineActions } from "./outline-types";
 import { OutlineRow } from "./OutlineRow";
 import { menuMoveRefusal } from "./OutlineRowMenu";
+import { offersAddBelow } from "./useOutlineActions";
 
 /** Where a pointer's add place puts the new field. */
 function positionOf(place: AddPlaceItem): FieldInsertPosition {
@@ -71,60 +72,76 @@ export function OutlineTree({
   movesDescribedBy: string;
 }): JSX.Element {
   const ids = useMemo(() => rows.map(row => row.node.id), [rows]);
+  // What the keys that add and that open a row's actions do, said once and
+  // named by each row's description beside its move keys.
+  const addKeysId = useId();
+  const menuKeysId = useId();
 
   return (
-    <SortableContext items={ids} strategy={verticalListSortingStrategy}>
-      <div
-        role="tree"
-        aria-label="Fields"
-        onKeyDown={onKeyDown}
-        onFocus={onFocus}
-        // No spacing of the tree's own: each row keeps the board's pitch
-        // (a 40 px row, 46 px from one row's top to the next), and the place
-        // between two rows takes no room.
-      >
-        {withAddPlaces(rows, addable).map(item => {
-          if (item.kind !== "row") {
+    <>
+      <p id={addKeysId} hidden>
+        / adds a field below it.
+      </p>
+      <p id={menuKeysId} hidden>
+        Shift+F10 or the menu key opens its actions.
+      </p>
+      <SortableContext items={ids} strategy={verticalListSortingStrategy}>
+        <div
+          role="tree"
+          aria-label="Fields"
+          onKeyDown={onKeyDown}
+          onFocus={onFocus}
+          // No spacing of the tree's own: each row keeps the board's pitch
+          // (a 40 px row, 46 px from one row's top to the next), and the place
+          // between two rows takes no room.
+        >
+          {withAddPlaces(rows, addable).map(item => {
+            if (item.kind !== "row") {
+              return (
+                <AddPlace
+                  key={item.key}
+                  place={item}
+                  onAdd={place => onAddAt(positionOf(place))}
+                />
+              );
+            }
+            const { node } = item.row;
             return (
-              <AddPlace
-                key={item.key}
-                place={item}
-                onAdd={place => onAddAt(positionOf(place))}
+              <OutlineRow
+                key={node.id}
+                row={item.row}
+                typeName={node.typeName ?? typeLabel(node.field.type)}
+                error={errors.get(node.id)?.message}
+                selected={node.id === selectedId}
+                tabStop={node.id === tabStopId}
+                draggable={
+                  !finding &&
+                  !isPendingDelete(node) &&
+                  // A field group's own field is dragged too, so a person who tries learns why it
+                  // stays: the move rule refuses it for the field group's sake.
+                  ((node.own && node.readOnly === null) ||
+                    isFieldGroupOwnRow(node))
+                }
+                movesDescribedBy={movesDescribedBy}
+                addDescribedBy={offersAddBelow(node) ? addKeysId : undefined}
+                menuDescribedBy={menuKeysId}
+                onSelect={actions.select}
+                onToggle={onToggle}
+                registerRow={registerRow}
+                menuOpen={menuFor === node.id}
+                // Judged here, where each change to what the rule reads redraws the tree: the row
+                // itself is memoized, and its menu would keep what it said when it opened.
+                menuMoveRefusal={
+                  menuFor === node.id
+                    ? menuMoveRefusal(node, actions)
+                    : undefined
+                }
+                actions={actions}
               />
             );
-          }
-          const { node } = item.row;
-          return (
-            <OutlineRow
-              key={node.id}
-              row={item.row}
-              typeName={node.typeName ?? typeLabel(node.field.type)}
-              error={errors.get(node.id)?.message}
-              selected={node.id === selectedId}
-              tabStop={node.id === tabStopId}
-              draggable={
-                !finding &&
-                !isPendingDelete(node) &&
-                // A field group's own field is dragged too, so a person who tries learns why it
-                // stays: the move rule refuses it for the field group's sake.
-                ((node.own && node.readOnly === null) ||
-                  isFieldGroupOwnRow(node))
-              }
-              movesDescribedBy={movesDescribedBy}
-              onSelect={actions.select}
-              onToggle={onToggle}
-              registerRow={registerRow}
-              menuOpen={menuFor === node.id}
-              // Judged here, where each change to what the rule reads redraws the tree: the row
-              // itself is memoized, and its menu would keep what it said when it opened.
-              menuMoveRefusal={
-                menuFor === node.id ? menuMoveRefusal(node, actions) : undefined
-              }
-              actions={actions}
-            />
-          );
-        })}
-      </div>
-    </SortableContext>
+          })}
+        </div>
+      </SortableContext>
+    </>
   );
 }

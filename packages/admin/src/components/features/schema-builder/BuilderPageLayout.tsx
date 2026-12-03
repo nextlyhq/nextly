@@ -462,6 +462,8 @@ function EditedFieldSettings({
       fields={builder.fields}
       fieldId={active.fieldId}
       rename={{ asked: active.renaming !== undefined, namedByHooks }}
+      // Its Label takes focus as it opens on a field just added.
+      focusOnOpen={active.focus}
       savedFieldIds={savedFieldIds}
       readOnly={locked}
       opensAs={placement}

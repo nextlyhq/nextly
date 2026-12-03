@@ -34,7 +34,7 @@ import {
 } from "@nextlyhq/ui";
 import { fieldProducesColumn } from "nextly/config";
 import type { JSX } from "react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   FieldSettingsPanel,
@@ -76,6 +76,7 @@ import { AdvancedTab } from "./builder-field-settings/AdvancedTab";
 import { RenameFieldAction } from "./builder-field-settings/RenameFieldAction";
 import { useOpenChangeType } from "./change-type-context";
 import { FieldErrorNotice } from "./FieldErrorNotice";
+import { focusFieldRow } from "./outline/focus-field-row";
 import type { BuilderField } from "./types";
 
 /** The Builder's Advanced settings for one kind, which its help text names. */
@@ -145,6 +146,8 @@ type Props = {
   onFieldChange: (next: BuilderField) => void;
   onFieldDelete: (fieldId: string) => void;
   onClose: () => void;
+  /** Where focus goes as the drawer opens: its Label, for a field just added. */
+  focusOnOpen?: "label";
   /**
    * Where a field that is not the entity's own sits: a field group's field,
    * shown beneath the field that uses it. Used when `fields` holds no field of
@@ -379,6 +382,7 @@ export function BuilderFieldSettings({
   onFieldChange,
   onFieldDelete,
   onClose,
+  focusOnOpen,
   fallbackPlacement,
   readOnlyReason,
   onOpenFieldGroup,
@@ -398,10 +402,27 @@ export function BuilderFieldSettings({
   // itself asks: then the scroll area starts under that bar and the drawer
   // fills it; otherwise the toolbar is a 4rem row of its own above the list.
   const toolbarInShellBar = useInTopBar();
+  // The drawer as drawn, docked or as a sheet, for placing focus within it.
+  const drawer = useRef<HTMLElement | null>(null);
+  // A field just added opens with focus in its Label, so a keyboard user
+  // names it and goes on. Docked, there is no dialog to place it, so here; a
+  // sheet places it as it opens (`onOpenAutoFocus` below).
+  useEffect(() => {
+    if (focusOnOpen === "label" && opensAs === "docked") {
+      drawer.current?.querySelector<HTMLElement>("#field-label")?.focus();
+    }
+  }, [focusOnOpen, opensAs]);
   const placement = findFieldPlacement(fields, fieldId) ?? fallbackPlacement;
   if (!placement) return null;
 
   const { field, ancestors, siblings } = placement;
+  // Closing the docked drawer returns focus to the field's row, so a keyboard
+  // user goes on from where they were; a sheet does the same as it closes
+  // (`onCloseAutoFocus` below).
+  const closeToRow = () => {
+    onClose();
+    focusFieldRow(field.id);
+  };
   const saved = savedFieldIds.has(field.id);
   const state = panelStateOf(
     placement,
@@ -445,7 +466,13 @@ export function BuilderFieldSettings({
       readOnly={fieldReadOnly}
       onChange={onFieldChange}
       // A phone's sheet closes by its back control instead of a second ✕.
-      onClose={opensAs === "sheet" ? undefined : onClose}
+      onClose={
+        opensAs === "sheet"
+          ? undefined
+          : opensAs === "docked"
+            ? closeToRow
+            : onClose
+      }
       actions={
         <FieldActions
           field={field}
@@ -479,7 +506,21 @@ export function BuilderFieldSettings({
               ? "sticky top-0 flex h-[var(--editor-scrollport,calc(100vh-var(--admin-bar-height)))] shrink-0 flex-col border-l border-border bg-background"
               : "sticky top-16 flex h-[calc(100vh-4rem)] shrink-0 flex-col border-l border-border bg-background"
           }
+          ref={drawer}
           style={{ width: DRAWER_WIDTH_PX }}
+          // Escape closes the docked drawer too, as it closes the sheets. Only
+          // a key pressed within the drawer itself: a menu or dialog it opens
+          // is drawn elsewhere and closes on its own Escape first.
+          onKeyDown={event => {
+            if (
+              event.key === "Escape" &&
+              !event.defaultPrevented &&
+              event.target instanceof Node &&
+              event.currentTarget.contains(event.target)
+            ) {
+              closeToRow();
+            }
+          }}
         >
           {definedAt}
           {panel}
@@ -487,6 +528,24 @@ export function BuilderFieldSettings({
       ) : (
         <Sheet open onOpenChange={open => !open && onClose()}>
           <SheetContent
+            ref={element => {
+              drawer.current = element;
+            }}
+            // A field just added opens with focus in its Label.
+            onOpenAutoFocus={event => {
+              if (focusOnOpen !== "label") return;
+              const label =
+                drawer.current?.querySelector<HTMLElement>("#field-label");
+              if (label) {
+                event.preventDefault();
+                label.focus();
+              }
+            }}
+            // Closed by ✕, Escape, Back or Close, focus returns to the
+            // field's row, where it is still drawn.
+            onCloseAutoFocus={event => {
+              if (focusFieldRow(field.id)) event.preventDefault();
+            }}
             side="right"
             // Over the list: 480px, or the window less 48px, so a strip of the
             // list stays in sight. On a phone: the whole screen. The sheet's

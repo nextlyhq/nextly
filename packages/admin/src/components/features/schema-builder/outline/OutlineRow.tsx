@@ -58,6 +58,10 @@ type Props = {
   draggable: boolean;
   /** The element naming the keys that move a field, for a row that may move. */
   movesDescribedBy?: string;
+  /** The element naming "/", for a row it adds below (`offersAddBelow`). */
+  addDescribedBy?: string;
+  /** The element naming the keys that open a row's actions, for every row. */
+  menuDescribedBy?: string;
   onSelect: (id: string) => void;
   onToggle: (path: string) => void;
   registerRow: (id: string, element: HTMLElement | null) => void;
@@ -313,6 +317,8 @@ function OutlineRowView(props: Props): JSX.Element {
     registerRow,
     draggable,
     movesDescribedBy,
+    addDescribedBy,
+    menuDescribedBy,
     menuOpen,
     menuMoveRefusal,
     actions,
@@ -353,15 +359,24 @@ function OutlineRowView(props: Props): JSX.Element {
           id={`${ROW_ID_PREFIX}${node.id}`}
           data-testid={`field-row-${field.name}`}
           data-path={node.path}
+          // What a control outside the outline focuses the row by (`focusFieldRow`).
+          data-field-id={node.id}
           aria-level={level}
           aria-posinset={row.posinset}
           aria-setsize={row.setsize}
           aria-expanded={expanded}
           aria-selected={selected}
           // The keys that move a field are named only where they move it: a field group's own
-          // field may be dragged, to be told why it stays, but no key moves it.
+          // field may be dragged, to be told why it stays, but no key moves it. Then the key that
+          // adds below it, where it does, and the keys that open its actions, on every row.
           aria-describedby={
-            draggable && node.own ? movesDescribedBy : undefined
+            [
+              draggable && node.own ? movesDescribedBy : undefined,
+              addDescribedBy,
+              menuDescribedBy,
+            ]
+              .filter(Boolean)
+              .join(" ") || undefined
           }
           tabIndex={tabStop ? 0 : -1}
           onClick={() => onSelect(node.id)}

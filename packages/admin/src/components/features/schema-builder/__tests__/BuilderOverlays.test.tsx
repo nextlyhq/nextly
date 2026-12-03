@@ -5,6 +5,8 @@
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { useState } from "react";
+
 import { render, screen } from "@admin/__tests__/utils";
 
 import { BuilderOverlays, type ActiveOverlay } from "../BuilderOverlays";
@@ -194,9 +196,11 @@ describe("BuilderOverlays", () => {
       type: "text",
       validation: {},
     });
+    // The drawer opens on it with focus in its Label.
     expect(onActiveChange).toHaveBeenLastCalledWith({
       kind: "edit",
       fieldId: next[1].id,
+      focus: "label",
     });
   });
 
@@ -402,5 +406,75 @@ describe("BuilderOverlays", () => {
     expect(
       screen.getByRole("option", { name: /Field group/ })
     ).toBeInTheDocument();
+  });
+
+  describe("focus as the picker closes without an add", () => {
+    /** The overlays with their own state, so the picker really closes. */
+    function Host({ initial }: { initial: ActiveOverlay }) {
+      const [active, setActive] = useState(initial);
+      return (
+        <BuilderOverlays
+          active={active}
+          onActiveChange={setActive}
+          config={config}
+          builder={makeBuilder()}
+          settings={settings}
+          onSettingsChange={() => {}}
+          readOnly={false}
+        />
+      );
+    }
+
+    /** A row of the list, as the outline draws one, and what opened the picker. */
+    function page(opener: "hidden-plus" | "toolbar"): {
+      row: HTMLElement;
+      button: HTMLElement;
+    } {
+      const row = document.createElement("div");
+      row.setAttribute("role", "treeitem");
+      row.setAttribute("data-field-id", "field_items");
+      row.tabIndex = -1;
+      document.body.append(row);
+      const wrapper = document.createElement("div");
+      const button = document.createElement("button");
+      if (opener === "hidden-plus") {
+        // The "+" between two rows: for the pointer only.
+        wrapper.setAttribute("aria-hidden", "true");
+        button.tabIndex = -1;
+      }
+      wrapper.append(button);
+      document.body.append(wrapper);
+      button.focus();
+      return { row, button };
+    }
+
+    afterEach(() => {
+      document.body.replaceChildren();
+    });
+
+    it('goes to the row the field would have gone before, from the "+" between rows', async () => {
+      const { row } = page("hidden-plus");
+      const user = userEvent.setup();
+      render(
+        <Host
+          initial={{
+            kind: "picker",
+            position: { beforeFieldId: "field_items" },
+          }}
+        />
+      );
+      await user.keyboard("{Escape}");
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(row).toHaveFocus();
+    });
+
+    it("returns to the toolbar's Add field, which opened it", async () => {
+      const { button } = page("toolbar");
+      const user = userEvent.setup();
+      render(<Host initial={{ kind: "picker", position: {} }} />);
+      await user.keyboard("{Escape}");
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(button).toHaveFocus();
+    });
   });
 });

@@ -152,7 +152,9 @@ export function LevelEnd({
         data-testid={testId}
         title={title}
         onClick={onAdd}
-        className="flex h-9 flex-1 items-center justify-center rounded-lg border border-dashed border-border bg-background text-sm font-medium text-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        // Its dashed edge at the controls' 3:1 boundary colour: it is a
+        // control, and its edge is what shows where it is.
+        className="flex h-9 flex-1 items-center justify-center rounded-lg border border-dashed border-control-border bg-background text-sm font-medium text-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         Add field here
       </button>
@@ -187,7 +189,9 @@ export function AddPlace({
   // its own, so showing it on hover or focus moves no row. It takes the
   // pointer only within the gap between the two rows' items, never over a
   // row, so a click near a row's edge still selects the row; the line and the
-  // "+" drawn beyond that band take no clicks.
+  // "+" drawn beyond that band take no clicks. The "+" itself takes a 24px
+  // square around its dot, the smallest pointer target the admin draws, so it
+  // is not missed; the dot drawn inside it stays the board's size.
   return (
     <div
       role="none"
@@ -202,15 +206,24 @@ export function AddPlace({
         title={`Add a field before ${place.label}`}
         onClick={() => onAdd(place)}
         className={cn(
-          "absolute inset-x-2 -top-0.5 z-10 flex h-1 items-center gap-1 opacity-0",
+          "pointer-events-none absolute inset-x-2 -top-3 z-10 flex h-6 items-center opacity-0",
           "hover:opacity-100 focus-visible:opacity-100"
         )}
       >
-        <span className="pointer-events-none h-px flex-1 bg-primary" />
-        <span className="pointer-events-none flex h-3 w-3 items-center justify-center rounded-full bg-primary text-[10px] leading-none text-primary-foreground">
-          +
+        <span className="pointer-events-auto flex h-1 flex-1 items-center">
+          <span className="h-px w-full bg-primary" />
         </span>
-        <span className="pointer-events-none h-px flex-1 bg-primary" />
+        <span
+          data-testid={`add-before-target-${place.label}`}
+          className="pointer-events-auto flex h-6 w-6 shrink-0 items-center justify-center"
+        >
+          <span className="flex h-3 w-3 items-center justify-center rounded-full bg-primary text-[10px] leading-none text-primary-foreground">
+            +
+          </span>
+        </span>
+        <span className="pointer-events-auto flex h-1 flex-1 items-center">
+          <span className="h-px w-full bg-primary" />
+        </span>
       </button>
     </div>
   );
