@@ -184,16 +184,32 @@ describe("who may read an alert", () => {
     { id: "n-other", subjectId: "key-other", data },
   ];
 
-  /** An adapter whose keys table holds the two keys, owned as named. */
-  function keysTable() {
+  /**
+   * An adapter on `dialect` whose keys table holds the two keys, the first
+   * owned by `ownerSpelling`.
+   */
+  function keysTable(dialect = "postgresql", ownerSpelling = "owner") {
     vi.spyOn(container, "has").mockReturnValue(true);
     vi.spyOn(container, "get").mockReturnValue({
+      dialect,
       select: async () => [
-        { id: "key-own", userId: "owner" },
+        { id: "key-own", userId: ownerSpelling },
         { id: "key-other", userId: "someone-else" },
       ],
     });
   }
+
+  it("on MySQL, shows the owner their key's alert when the key's row spells their id in another case", async () => {
+    keysTable("mysql", "OWNER");
+    const readable = await API_KEY_EXPIRY_NOTICE.readable?.("owner", notices);
+    expect([...(readable?.keys() ?? [])]).toEqual(["n-own"]);
+  });
+
+  it("elsewhere, compares ids exactly, as the database does", async () => {
+    keysTable("postgresql", "OWNER");
+    const readable = await API_KEY_EXPIRY_NOTICE.readable?.("owner", notices);
+    expect(readable?.size).toBe(0);
+  });
 
   it("shows a super admin every alert", async () => {
     keysTable();

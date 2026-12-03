@@ -4,15 +4,21 @@
  *
  * Each run:
  *
- * 1. reads the active keys whose expiry is 14 days away or less, expired ones
+ * 1. closes the open alerts whose key is no longer a problem (revoked, gone,
+ *    without an expiry, or moved past 14 days), by the rule the kind's own
+ *    `resolve` reads, so an alert closes whether or not anyone opens the
+ *    Inbox. First, so a long run of writes never keeps a fixed key's alert
+ *    open.
+ * 2. reads the active keys whose expiry is 14 days away or less, expired ones
  *    included, and records each one's alert for its owner (while their
  *    account is active) and for every super admin, each their own. A person
  *    who has it already at that stage is left alone; reaching the next stage
  *    rewrites it, unread again. A person made super admin since receives it.
- * 2. closes the open alerts whose key is no longer a problem (revoked, gone,
- *    without an expiry, or moved past 14 days), by the rule the kind's own
- *    `resolve` reads, so an alert closes whether or not anyone opens the
- *    Inbox.
+ *
+ * Each closing and each write starts only while the jobs pass has time left,
+ * so a site with many keys near or past their expiry is worked through over
+ * several passes, each picking up where the last stopped, rather than in one
+ * invocation the host may end part way.
  *
  * Revoking a key closes its alert straight after the revoke
  * ({@link closeApiKeyExpiryAlert}); step 2 and the kind's `resolve` close it
@@ -26,9 +32,11 @@ import { container } from "../../di/container";
 import { NOTICES_TABLE } from "../../schemas/notices/table-name";
 import { SUPER_ADMIN_SLUG } from "../../services/access/super-admin";
 import { isSuperAdmin } from "../../services/lib/permissions";
+import { userIdMatchFor } from "../../services/lib/user-id-match";
 import type { Logger } from "../../services/shared";
 import { consoleLogger } from "../../shared/types";
 import { defineJob, type JobDefinition } from "../jobs/job-registry";
+import { remainingPassMs } from "../jobs/remaining-pass";
 import type { NoticesService } from "../notices/notices-service";
 
 import {
@@ -66,6 +74,32 @@ export interface ApiKeyExpiryAlertsResult {
   recorded: number;
   /** Alerts closed, for everyone who held them. */
   closed: number;
+  /** Whether the run got through all of it before its time ran out. */
+  finished: boolean;
+}
+
+/** How a run is bounded: it starts nothing more once `hasTime` says no. */
+export interface ApiKeyExpiryAlertsOptions {
+  hasTime?: () => boolean;
+}
+
+/**
+ * The account among `accounts` that `userId` names, compared as the database
+ * compares user ids: a key's row on MySQL may spell its owner's id in another
+ * case and still be theirs. The exact spelling first, so the comparison runs
+ * only for a key whose owner is not found by it.
+ */
+function accountNamed(
+  accounts: ReadonlySet<string>,
+  userId: string,
+  dialect: string | undefined
+): string | undefined {
+  if (accounts.has(userId)) return userId;
+  const sameUser = userIdMatchFor(dialect);
+  for (const account of accounts) {
+    if (sameUser(userId, account)) return account;
+  }
+  return undefined;
 }
 
 /**
@@ -255,20 +289,36 @@ async function reportedNow(
 }
 
 /**
- * One run of the check at `now`: record the alerts of keys near their expiry,
- * then close those whose key is no longer a problem. Read and written on the
- * pool, one person at a time, as an alert for many people is.
+ * One run of the check at `now`: close the alerts whose key is no longer a
+ * problem, then record the alerts of keys near their expiry. Read and written
+ * on the pool, one person at a time, as an alert for many people is.
  *
  * A person's alert is written only when it is new to them, or its stage or
  * the key's expiry changed: renaming a key alone does not bring its alert
- * back unread, and the new name shows from the next stage.
+ * back unread, and the new name shows from the next stage. So a run stopped
+ * by `hasTime` loses nothing: the next one skips what this one wrote.
  */
 export async function recordApiKeyExpiryAlerts(
   deps: ApiKeyExpiryAlertsDeps,
-  now: Date
+  now: Date,
+  options: ApiKeyExpiryAlertsOptions = {}
 ): Promise<ApiKeyExpiryAlertsResult> {
-  const result: ApiKeyExpiryAlertsResult = { recorded: 0, closed: 0 };
+  const hasTime = options.hasTime ?? (() => true);
+  const result: ApiKeyExpiryAlertsResult = {
+    recorded: 0,
+    closed: 0,
+    finished: false,
+  };
   if (!(await deps.notices.ready())) return result;
+
+  const open = await keysWithOpenAlerts(deps.adapter);
+  for (const keyId of await apiKeysNoLongerExpiring(deps.adapter, open, now)) {
+    if (!hasTime()) return result;
+    result.closed += await deps.notices.resolve({
+      kind: API_KEY_EXPIRY_NOTICE,
+      subjectId: keyId,
+    });
+  }
 
   const keys = await keysNearExpiry(deps.adapter, now);
   if (keys.length > 0) {
@@ -285,10 +335,14 @@ export async function recordApiKeyExpiryAlerts(
       const stage = expiryStage(key.expiresAt, now);
       if (stage === null) continue;
       const people = new Set(admins);
-      if (owners.has(key.userId)) people.add(key.userId);
+      // Recorded under the account's own spelling of its id, the one the
+      // owner's Inbox is read by.
+      const owner = accountNamed(owners, key.userId, deps.adapter.dialect);
+      if (owner !== undefined) people.add(owner);
       const reporting = report(stage, key.expiresAt.toISOString());
       for (const userId of people) {
         if (reported.get(personKey(userId, key.id)) === reporting) continue;
+        if (!hasTime()) return result;
         const written = await deps.notices.record({
           kind: API_KEY_EXPIRY_NOTICE,
           userId,
@@ -306,14 +360,7 @@ export async function recordApiKeyExpiryAlerts(
       }
     }
   }
-
-  const open = await keysWithOpenAlerts(deps.adapter);
-  for (const keyId of await apiKeysNoLongerExpiring(deps.adapter, open, now)) {
-    result.closed += await deps.notices.resolve({
-      kind: API_KEY_EXPIRY_NOTICE,
-      subjectId: keyId,
-    });
-  }
+  result.finished = true;
   return result;
 }
 
@@ -348,7 +395,9 @@ export async function closeApiKeyExpiryAlert(
 /**
  * The check as a job: a sweep, since an expiry mark passes at an instant with
  * no request attached, so a trigger keeps one queued and every jobs run asks
- * it, at the runner's own `now`. The notices service is the one registered
+ * it, at the runner's own `now`. It stops starting work when the pass's time
+ * is spent: the time left is a duration from the runner's own clock, so it
+ * is counted down on this one. The notices service is the one registered
  * when it runs; without one, there is nothing to record into.
  */
 export function createApiKeyExpiryAlertsJob(
@@ -359,12 +408,14 @@ export function createApiKeyExpiryAlertsJob(
     sweep: true,
     handler: async (_input, context) => {
       if (!container.has("noticesService")) return;
+      const stopAt = Date.now() + remainingPassMs(context);
       await recordApiKeyExpiryAlerts(
         {
           adapter,
           notices: container.get<NoticesService>("noticesService"),
         },
-        context.now
+        context.now,
+        { hasTime: () => Date.now() < stopAt }
       );
     },
   });

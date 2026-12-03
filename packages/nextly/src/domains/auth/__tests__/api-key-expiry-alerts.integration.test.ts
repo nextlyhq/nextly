@@ -16,6 +16,12 @@
  * still inside its window keeps its own open, so a check that closed every
  * alert fails.
  *
+ * A run starts nothing once its pass's time is spent, closing before it
+ * writes, and the next run carries on where it stopped. A super admin by a
+ * role built on the super-admin role is told as one holding it directly. On
+ * MySQL, a key whose row spells its owner's id in another case is still the
+ * owner's: they are told, and may read it.
+ *
  * Runs against whichever dialects the integration run configures; CI covers
  * SQLite, PostgreSQL and MySQL.
  */
@@ -25,6 +31,7 @@ process.env.NEXTLY_SECRET =
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { seedPermissions } from "../../../database/seeders";
 import { container } from "../../../di/container";
 import {
   createTestNextly,
@@ -34,7 +41,7 @@ import {
 } from "../../../plugins/test-nextly";
 import { NOTICES_TABLE } from "../../../schemas/notices/table-name";
 import { isSuperAdmin } from "../../../services/lib/permissions";
-import { JobRegistry } from "../../jobs/job-registry";
+import { JobRegistry, type JobContext } from "../../jobs/job-registry";
 import type { NoticesService } from "../../notices/notices-service";
 import { registeredNoticeKind } from "../../notices/notice-kinds";
 import { seedLiveAuthor } from "../../releases/__tests__/helpers/live-author";
@@ -168,11 +175,66 @@ async function alerts(t: TestNextly, keyId: string) {
 }
 
 /** One run of the check at `now`, as the job runs it. */
-async function check(t: TestNextly, now: Date) {
+async function check(t: TestNextly, now: Date, hasTime?: () => boolean) {
   return recordApiKeyExpiryAlerts(
     { adapter: t.adapter, notices: noticesOf() },
-    now
+    now,
+    { hasTime }
   );
+}
+
+/** Time for `starts` more pieces of work, then none. */
+function timeFor(starts: number): () => boolean {
+  let left = starts;
+  return () => {
+    left -= 1;
+    return left >= 0;
+  };
+}
+
+/** The registered job, run once as the runner runs it, with `budgetMs` left. */
+async function runJob(now: Date, budgetMs: number): Promise<void> {
+  const job = container
+    .get<JobRegistry>("jobRegistry")
+    .sweeps()
+    .find(sweep => sweep.slug === API_KEY_EXPIRY_ALERTS_JOB);
+  expect(job).toBeDefined();
+  const context: JobContext = {
+    jobId: "expiry-alerts-test",
+    attempt: 1,
+    user: null,
+    now,
+    // Not read by this job.
+    content: {} as JobContext["content"],
+    deadline: new Date(now.getTime() + budgetMs),
+  };
+  await job?.handler({}, context);
+}
+
+/** The Direct API's role and user writes, as the fixtures use them. */
+function directOf(t: TestNextly) {
+  return t.nextly as unknown as {
+    roles: {
+      create: (args: {
+        data: Record<string, unknown>;
+      }) => Promise<{ item: { id: string } }>;
+    };
+    users: {
+      update: (args: {
+        id: string;
+        data: Record<string, unknown>;
+      }) => Promise<unknown>;
+    };
+  };
+}
+
+/** The super-admin role's id. */
+async function superAdminRoleId(t: TestNextly): Promise<string> {
+  const rows = await t.adapter.select<{ id: unknown }>("roles", {
+    columns: ["id"],
+    where: { and: [{ column: "slug", op: "=", value: "super-admin" }] },
+  });
+  return String(rows[0]?.id);
 }
 
 describe.each(getConfiguredTestDialects())(
@@ -388,20 +450,11 @@ describe.each(getConfiguredTestDialects())(
         [admin, owner].sort()
       );
 
-      const superAdminRole = await t.adapter.select<{ id: unknown }>("roles", {
-        columns: ["id"],
-        where: { and: [{ column: "slug", op: "=", value: "super-admin" }] },
+      const roleId = await superAdminRoleId(t);
+      await directOf(t).users.update({
+        id: editor,
+        data: { roles: [roleId] },
       });
-      const roleId = String(superAdminRole[0]?.id);
-      const users = t.nextly as unknown as {
-        users: {
-          update: (args: {
-            id: string;
-            data: Record<string, unknown>;
-          }) => Promise<unknown>;
-        };
-      };
-      await users.users.update({ id: editor, data: { roles: [roleId] } });
       expect(await isSuperAdmin(editor)).toBe(true);
 
       await check(t, new Date(start.getTime() + DAY));
@@ -409,5 +462,150 @@ describe.each(getConfiguredTestDialects())(
         [admin, editor, owner].sort()
       );
     });
+
+    it("tells a person holding a role built on the super-admin role", async () => {
+      const t = await boot(dialect);
+      const { admin, owner, editor } = await people(t);
+      // A role that inherits super-admin: holding it is super-admin
+      // authority, though the person holds no super-admin role directly. A
+      // role with one role under it needs a permission of its own too.
+      await seedPermissions(t.adapter, { resources: ["users"], silent: true });
+      const permissions = await t.adapter.select<{ id: unknown }>(
+        "permissions",
+        { columns: ["id"] }
+      );
+      expect(permissions.length).toBeGreaterThan(0);
+      const lead = await directOf(t).roles.create({
+        data: {
+          name: "Lead",
+          slug: "lead",
+          permissionIds: [String(permissions[0]?.id)],
+          childRoleIds: [await superAdminRoleId(t)],
+        },
+      });
+      await directOf(t).users.update({
+        id: editor,
+        data: { roles: [lead.item.id] },
+      });
+      expect(await isSuperAdmin(editor)).toBe(true);
+
+      const start = wholeSecond();
+      const key = await keyExpiringAt(
+        t,
+        owner,
+        "Zapier",
+        new Date(start.getTime() + 10 * DAY)
+      );
+      await check(t, start);
+      expect((await alerts(t, key)).map(row => row.userId)).toEqual(
+        [admin, editor, owner].sort()
+      );
+    });
+
+    it("stops when its time is spent, closing before it writes, and the next run carries on", async () => {
+      const t = await boot(dialect);
+      const { admin, owner } = await people(t);
+      const start = wholeSecond();
+      const fixed = await keyExpiringAt(
+        t,
+        owner,
+        "Zapier",
+        new Date(start.getTime() + 10 * DAY)
+      );
+      await check(t, start);
+      await writeColumn(t, API_KEYS_TABLE, fixed, {
+        expiresAt: new Date(start.getTime() + 90 * DAY),
+      });
+      const fresh = await keyExpiringAt(
+        t,
+        owner,
+        "Make",
+        new Date(start.getTime() + 10 * DAY)
+      );
+      const later = new Date(start.getTime() + DAY);
+
+      // Time for one piece of work: the fixed key's alert is closed for
+      // both people, and nothing is written.
+      expect(await check(t, later, timeFor(1))).toEqual({
+        recorded: 0,
+        closed: 2,
+        finished: false,
+      });
+      for (const row of await alerts(t, fixed)) {
+        expect(row.resolvedAt).not.toBeNull();
+      }
+      expect(await alerts(t, fresh)).toEqual([]);
+
+      // Time for one more: one person told of the new key.
+      expect(await check(t, later, timeFor(1))).toEqual({
+        recorded: 1,
+        closed: 0,
+        finished: false,
+      });
+      expect(await alerts(t, fresh)).toHaveLength(1);
+
+      // Time enough: the other person, and nobody twice.
+      expect(await check(t, later)).toEqual({
+        recorded: 1,
+        closed: 0,
+        finished: true,
+      });
+      expect((await alerts(t, fresh)).map(row => row.userId)).toEqual(
+        [admin, owner].sort()
+      );
+    });
+
+    it("as a job, starts nothing when the pass has no time left", async () => {
+      const t = await boot(dialect);
+      const { admin, owner } = await people(t);
+      const start = wholeSecond();
+      const key = await keyExpiringAt(
+        t,
+        owner,
+        "Zapier",
+        new Date(start.getTime() + 10 * DAY)
+      );
+
+      await runJob(start, 0);
+      expect(await alerts(t, key)).toEqual([]);
+
+      // Positive control: with time left, the same job records both.
+      await runJob(start, 60_000);
+      expect((await alerts(t, key)).map(row => row.userId)).toEqual(
+        [admin, owner].sort()
+      );
+    });
+
+    it.runIf(dialect === "mysql")(
+      "on MySQL, tells and shows the owner a key whose row spells their id in another case",
+      async () => {
+        const t = await boot(dialect);
+        const { admin, owner } = await people(t);
+        const start = wholeSecond();
+        const key = await keyExpiringAt(
+          t,
+          owner,
+          "Zapier",
+          new Date(start.getTime() + 10 * DAY)
+        );
+        const spelled = owner.toUpperCase();
+        // Positive control: the id has letters, so the spelling differs.
+        expect(spelled).not.toBe(owner);
+        // MySQL's key to the users table compares ids without regard to
+        // case, so the row is accepted as the owner's.
+        await writeColumn(t, API_KEYS_TABLE, key, { userId: spelled });
+
+        await check(t, start);
+        const rows = await alerts(t, key);
+        expect(rows.map(row => row.userId)).toEqual([admin, owner].sort());
+
+        const own = rows.filter(row => row.userId === owner);
+        const readable = await API_KEY_EXPIRY_NOTICE.readable?.(
+          owner,
+          own.map(row => ({ id: row.id, subjectId: key, data: row.data }))
+        );
+        expect([...(readable?.keys() ?? [])]).toEqual(own.map(row => row.id));
+      }
+    );
   }
 );

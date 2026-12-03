@@ -24,6 +24,7 @@ import { z } from "zod";
 
 import { container } from "../../di/container";
 import { isSuperAdmin } from "../../services/lib/permissions";
+import { userIdMatchFor } from "../../services/lib/user-id-match";
 import { dbTimestampToInstant } from "../../shared/lib/date-formatting";
 import {
   defineNoticeKind,
@@ -97,10 +98,13 @@ function apiKeyAdminPath(id: string): string {
   return `/admin/settings/api-keys/edit/${id}`;
 }
 
+/** The adapter's reads, and the dialect they run on. */
+type KeysReader = Pick<VersionsDbApi, "select"> & { dialect?: string };
+
 /** The adapter's reads, when the install has one. */
-function keysReader(): Pick<VersionsDbApi, "select"> | undefined {
+function keysReader(): KeysReader | undefined {
   return container.has("adapter")
-    ? container.get<Pick<VersionsDbApi, "select">>("adapter")
+    ? container.get<KeysReader>("adapter")
     : undefined;
 }
 
@@ -198,6 +202,9 @@ async function readableByOwnerOrSuperAdmin(
   if (notices.length === 0 || (await isSuperAdmin(userId))) return all;
   const db = keysReader();
   if (db === undefined) return new Map();
+  // A key's row on MySQL may spell its owner's id in another case and still
+  // be theirs, as the database compares ids.
+  const sameUser = userIdMatchFor(db.dialect);
   const owned = new Set<string>();
   for (const run of idChunks([
     ...new Set(notices.map(notice => notice.subjectId)),
@@ -210,7 +217,7 @@ async function readableByOwnerOrSuperAdmin(
       }
     );
     for (const row of rows) {
-      if (String(row.userId) === userId) owned.add(String(row.id));
+      if (sameUser(String(row.userId), userId)) owned.add(String(row.id));
     }
   }
   return new Map(
