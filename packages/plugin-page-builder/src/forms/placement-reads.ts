@@ -106,6 +106,12 @@ async function readableEntries(
         where: { id: { in: [...batch] } },
         limit: batch.length,
         depth: 0,
+        // Only what labels a placement: never a page's whole document.
+        select: {
+          id: true,
+          status: true,
+          ...(titleField === undefined ? {} : { [titleField]: true }),
+        },
         ...readingAs(access),
       }));
     } catch (error) {
