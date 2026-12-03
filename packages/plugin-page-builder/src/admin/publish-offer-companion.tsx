@@ -30,11 +30,11 @@ import { useEffect, useRef, useState, type JSX } from "react";
 import { BLOCKS_TYPE } from "../fields/blocks-type";
 
 import { lazyPart } from "./lazy-part";
-import { loadSection } from "./publish-offer-section-load";
 import type {
   OfferSection as OfferSectionPart,
   OfferSectionInput,
 } from "./publish-offer-section";
+import { loadSection } from "./publish-offer-section-load";
 
 const OfferSection: typeof OfferSectionPart = lazyPart(() =>
   loadSection().then(m => m.OfferSection)

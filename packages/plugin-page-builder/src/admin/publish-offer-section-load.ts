@@ -6,7 +6,8 @@
  * @module admin/publish-offer-section-load
  */
 
+import type * as Section from "./publish-offer-section";
+
 /** The section's module, fetched once. */
-export const loadSection = (): Promise<
-  typeof import("./publish-offer-section")
-> => import("./publish-offer-section");
+export const loadSection = (): Promise<typeof Section> =>
+  import("./publish-offer-section");
