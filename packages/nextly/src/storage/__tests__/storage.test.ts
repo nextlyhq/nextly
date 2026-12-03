@@ -579,3 +579,32 @@ describe("MediaStorage", () => {
     });
   });
 });
+
+describe("two storage plugins of the same kind", () => {
+  it("are both kept, so each answers for its own collections", async () => {
+    // The documented private-files setup: one storage for public media with
+    // client uploads, a second of the same kind (so the same name) for
+    // private files.
+    const media = createMockPlugin(
+      "s3-storage",
+      "s3",
+      { media: { clientUploads: true } },
+      { supportsClientUploads: true }
+    );
+    const privateStore = createMockPlugin("s3-storage", "s3", {
+      contracts: true,
+    });
+    const storage = new MediaStorage({ plugins: [media, privateStore] });
+
+    expect(storage.getPlugins()).toHaveLength(2);
+    expect(storage.supportsClientUploads("media")).toBe(true);
+    const upload = await storage.getClientUploadUrl(
+      "photo.jpg",
+      "image/jpeg",
+      "media",
+      { size: 10 }
+    );
+    expect(upload?.uploadUrl).toBe("https://s3.test/presigned");
+    expect(media.getClientUploadUrl).toHaveBeenCalledTimes(1);
+  });
+});
