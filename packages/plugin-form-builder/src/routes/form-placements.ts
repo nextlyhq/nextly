@@ -33,18 +33,31 @@ const MOST_IDS = 100;
 async function readPlacements(ctx: PluginRouteContext): Promise<Response> {
   const service = placementService(ctx);
   if (service === undefined) return respondDoc({ available: false });
-  // Read as the person: a page they may not open is counted, not named.
-  // A call with no person (an API key acting for nobody) names none.
-  const access: FormAccess =
-    ctx.user === null || ctx.user === undefined
-      ? { as: "public" }
-      : { as: "user", user: ctx.user };
   const placements = await service.placementsOf(
     FORMS_PROVIDER_ID,
     ctx.params.id ?? "",
-    { access }
+    { access: await askerOf(ctx) }
   );
   return respondDoc({ available: true, ...placements });
+}
+
+/**
+ * Whom the placements are read as: the person, as the dispatcher resolves
+ * them (their roles and verified claims, and an API key's own scope), so a
+ * page's title is judged by the same read rules as their own admin reads.
+ * A page they may not open is counted, not named. A call with no person
+ * (an API key acting for nobody) names none.
+ */
+async function askerOf(ctx: PluginRouteContext): Promise<FormAccess> {
+  if (ctx.user === null || ctx.user === undefined) return { as: "public" };
+  const identity = await ctx.caller?.identity();
+  const scope = identity?.authenticatedScope ?? ctx.authenticatedScope;
+  return {
+    as: "user",
+    // The resolved identity's roles and claims, under the person's own id.
+    user: { ...identity?.user, ...ctx.user },
+    ...(scope === undefined ? {} : { authenticatedScope: scope }),
+  };
 }
 
 /** The form ids a count read names, from its `ids` query. */

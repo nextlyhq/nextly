@@ -116,6 +116,22 @@ export function setsPhrase(count: number): string {
   return count === 1 ? "header & footer" : `${count} headers & footers`;
 }
 
+/**
+ * The bar's words where the full ones don't fit beside Save: "On 2 pages +1",
+ * "On 2+ pages", "In header & footer".
+ */
+export function compactUsedOnLabel(placements: FormPlacements): string {
+  const pages = placementCount(placements);
+  const sets = setCount(placements);
+  if (pages === 0) {
+    return sets === 1 ? "In header & footer" : `In ${sets} headers & footers`;
+  }
+  const noun = pages === 1 ? "page" : "pages";
+  const count = placements.complete ? `${pages}` : `${pages}+`;
+  const on = `On ${count} ${noun}`;
+  return sets === 0 ? on : `${on} +${sets}`;
+}
+
 /** The editor bar's words: "Used on 2 pages + header & footer". */
 export function usedOnLabel(placements: FormPlacements): string {
   const pages = placementCount(placements);

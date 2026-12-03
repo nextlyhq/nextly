@@ -234,11 +234,17 @@ describe("the pages a form is on, in the editor", () => {
 
   it("lists a header & footer placing it apart from the pages, the default said", async () => {
     const user = view(IN_A_SET);
-    await user.click(
-      await within(bar()).findByRole("button", {
-        name: "Used on 2 pages + header & footer",
+    const link = await within(bar()).findByRole("button", {
+      name: "Used on 2 pages + header & footer",
+    });
+    // Where the full words don't fit the bar, a compact form keeps Save on it.
+    expect(link.textContent).toContain("On 2 pages +1");
+    await user.click(link);
+    expect(
+      await screen.findByText("Used on 2 pages + header & footer", {
+        selector: "p",
       })
-    );
+    ).toBeTruthy();
     const main = await screen.findByRole("link", { name: /Main/ });
     expect(main).toHaveAttribute(
       "href",

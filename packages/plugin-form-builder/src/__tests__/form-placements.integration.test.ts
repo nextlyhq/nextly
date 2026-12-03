@@ -177,6 +177,10 @@ describe.each(getConfiguredTestDialects())(
         as: "user",
         user: { id: owner.userId },
       });
+      // The caller as the dispatcher resolves them, roles included, so a
+      // title's read rule judges them as their own admin reads do.
+      const asker = asked[0]!.access as { user: { roles?: unknown } };
+      expect(Array.isArray(asker.user.roles)).toBe(true);
 
       const counts = await call("form-placements?ids=a,b", owner.cookie);
       expect(counts.body).toMatchObject({

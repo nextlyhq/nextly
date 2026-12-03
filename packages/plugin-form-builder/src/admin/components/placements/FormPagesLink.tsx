@@ -22,6 +22,7 @@ import type { JSX } from "react";
 import { followWithinAdmin } from "../editor/form-editor-address";
 
 import {
+  compactUsedOnLabel,
   isPlaced,
   usedOnLabel,
   type FormPlacements,
@@ -112,10 +113,13 @@ export function FormPagesLink({
           type="button"
           variant="ghost"
           size="sm"
+          aria-label={label}
           className="hidden gap-1.5 px-2 md:inline-flex"
         >
           <FileText aria-hidden="true" className="size-4" />
-          {label}
+          {/* The full words where they fit; a compact form keeps Save on the bar. */}
+          <span className="xl:hidden">{compactUsedOnLabel(placements)}</span>
+          <span className="hidden xl:inline">{label}</span>
         </Button>
       </PopoverTrigger>
       <PopoverContent align="end" className="w-80 p-0">
