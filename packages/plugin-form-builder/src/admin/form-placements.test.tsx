@@ -232,6 +232,23 @@ describe("the pages a form is on, in the editor", () => {
     ).toBeTruthy();
   });
 
+  it("lists a Single placing it by its label, opening the Single", async () => {
+    const homepage = {
+      collection: "home",
+      id: null,
+      title: "Homepage",
+      published: true,
+      single: true,
+    };
+    const user = view({ ...PLACED, pages: [homepage] });
+    await user.click(
+      await within(bar()).findByRole("button", { name: /Used on 1 page$/ })
+    );
+    const link = await screen.findByRole("link", { name: /Homepage/ });
+    expect(link).toHaveAttribute("href", "/admin/singles/home");
+    expect(link.textContent).toContain("Published");
+  });
+
   it("lists a header & footer placing it apart from the pages, the default said", async () => {
     const user = view(IN_A_SET);
     const link = await within(bar()).findByRole("button", {

@@ -19,6 +19,8 @@ export interface PlacedPage {
   id: string | null;
   title: string;
   published: boolean;
+  /** Set for a Single: `collection` is its slug, and it has no id. */
+  single?: true;
 }
 
 /**

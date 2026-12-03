@@ -30,8 +30,11 @@ import {
   type PlacedSet,
 } from "./form-placements";
 
-/** Where a placed page opens in the admin. */
+/** Where a placed page opens in the admin: an entry, or a Single's editor. */
 function pageHref(page: PlacedPage): string {
+  if (page.single === true) {
+    return `/admin/singles/${encodeURIComponent(page.collection)}`;
+  }
   return `/admin/collections/${encodeURIComponent(page.collection)}/${encodeURIComponent(page.id ?? "")}`;
 }
 
