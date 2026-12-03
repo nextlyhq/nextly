@@ -27,6 +27,7 @@
  */
 import {
   useBeforePublishParts,
+  type useDocumentIdentity,
   type PublishPartsChosen,
   type PublishPartsDocument,
   type PublishPartsSectionProps,
@@ -573,6 +574,11 @@ export interface OfferSectionInput {
   readonly fields: () => readonly StorableField[];
   /** The document's form, whose saved values name the page's Layout. */
   readonly control: Control<FieldValues>;
+  /**
+   * The document, as the editor names it: the section is drawn in a dialog
+   * beside the editor, where it is not in context.
+   */
+  readonly identity: ReturnType<typeof useDocumentIdentity>;
   readonly subject: PublishSubject;
 }
 
@@ -604,7 +610,10 @@ export function OfferSection({
   input: RefObject<OfferSectionInput>;
   onMounted?: () => void;
 }): JSX.Element | null {
-  const layout = useSavedPageLayoutAsk(input.current.control);
+  const layout = useSavedPageLayoutAsk(
+    input.current.control,
+    input.current.identity
+  );
   const current = sourceOf(input.current, layout);
   const source = useRef(current);
   source.current = current;

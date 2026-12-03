@@ -313,8 +313,12 @@ export function useAskChoicesAgain(): () => void {
  * may hold a field of the same name; the picker must not draw there, register
  * a `layout` field, or write that collection's own switch.
  */
-function useIsPageForm(): boolean {
-  const identity = useDocumentIdentity();
+function useIsPageForm(
+  given?: ReturnType<typeof useDocumentIdentity>
+): boolean {
+  const inEditor = useDocumentIdentity();
+  // Told of the document where drawn outside its editor (a dialog beside it).
+  const identity = given === undefined ? inEditor : given;
   const candidate = identity?.kind === "collection";
   const read = useBuilderRoute<PageCollectionResponse>({
     plugin: PAGE_BUILDER_PLUGIN_NAME,
@@ -406,12 +410,14 @@ export function usePageLayoutAsk<T extends FieldValues>(
  * was last loaded or saved with (its default values, which a save resets),
  * not a choice made since and unsaved. For a publish of what is stored, such
  * as the parts chosen in "Choose what to publish…", which a menu opens
- * without saving.
+ * without saving. `document` names the page where this is drawn outside its
+ * editor, as that dialog is.
  */
 export function useSavedPageLayoutAsk<T extends FieldValues>(
-  control: Control<T>
+  control: Control<T>,
+  document?: ReturnType<typeof useDocumentIdentity>
 ): { layout: string | null; siteDefault: boolean } {
-  const isPage = useIsPageForm();
+  const isPage = useIsPageForm(document);
   const { defaultValues } = useFormState({ control });
   const saved = defaultValues as Record<string, unknown> | undefined;
   const layout = saved?.[LAYOUT_FIELD];

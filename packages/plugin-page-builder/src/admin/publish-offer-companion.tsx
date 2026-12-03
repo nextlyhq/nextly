@@ -20,6 +20,7 @@
 import {
   useBeforePublishParts,
   useDocumentFieldsOfType,
+  useDocumentIdentity,
   usePublishPartsSection,
   type FieldTypeCompanionProps,
   type PublishPartsSection,
@@ -70,9 +71,12 @@ export function PublishOfferCompanion({
   control,
 }: FieldTypeCompanionProps): null {
   const read = useDocumentFieldsOfType(BLOCKS_TYPE);
+  // Named here, in the editor: the section is drawn in a dialog beside it.
+  const identity = useDocumentIdentity();
   const input = useRef<OfferSectionInput>({
     fields: () => [],
     control,
+    identity,
     subject: "page",
   });
   useEffect(() => {
@@ -82,6 +86,7 @@ export function PublishOfferCompanion({
     input.current = {
       fields: stored,
       control,
+      identity,
       // A component's own content is a component's document; any other is
       // a page's, as each blocks field says of itself.
       subject: stored().some(field => isComponentDocument(field.value))

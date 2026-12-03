@@ -19,7 +19,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 type Field = { path: string; value: unknown; perLanguage: boolean };
 type Step = () => Promise<void> | void;
 type SectionInput = {
-  current: { fields: () => readonly Field[]; subject: string };
+  current: {
+    fields: () => readonly Field[];
+    subject: string;
+    identity: unknown;
+  };
 };
 
 let typed: Field[] = [];
@@ -30,6 +34,8 @@ const steps: Step[] = [];
 let drawnInput: SectionInput | null = null;
 
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
+  useDocumentIdentity: () =>
+    inDocument ? { kind: "collection", slug: "pages", documentId: "p1" } : null,
   useDocumentFieldsOfType: (type: string) =>
     type === "blocks" && inDocument
       ? (read?: { saved?: boolean }) => (read?.saved === true ? saved : typed)
@@ -124,6 +130,12 @@ describe("the publish question's companion", () => {
       "sections.1.body",
     ]);
     expect(drawnInput?.current.subject).toBe("page");
+    // Named from the editor: the dialog drawing the section has none.
+    expect(drawnInput?.current.identity).toEqual({
+      kind: "collection",
+      slug: "pages",
+      documentId: "p1",
+    });
   });
 
   it("asks of a component for a component's own content", async () => {

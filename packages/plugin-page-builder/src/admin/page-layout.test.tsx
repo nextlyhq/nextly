@@ -1186,6 +1186,24 @@ describe("what a publish of the stored parts asks about the page's Layout", () =
     });
   });
 
+  it("asks about a page's Layout drawn outside its editor, from the page it is told of", async () => {
+    // A dialog beside the editor, where no document is in context.
+    identity.mockImplementation(() => null);
+    const { result } = renderHook(() => {
+      const form = useForm({
+        defaultValues: { layout: "landing", noHeaderFooter: false },
+      });
+      return useSavedPageLayoutAsk(form.control, {
+        kind: "collection",
+        slug: "pages",
+      });
+    });
+
+    await waitFor(() =>
+      expect(result.current).toEqual({ layout: "landing", siteDefault: false })
+    );
+  });
+
   it("asks about the Layout as saved once the form is reset to what was stored", async () => {
     const { result } = renderHook(() => {
       const form = useForm({

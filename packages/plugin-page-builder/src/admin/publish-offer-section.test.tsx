@@ -62,8 +62,12 @@ vi.mock("@nextlyhq/ui", async importOriginal => {
 
 // The page's Layout as stored, which the section asks about where the shared
 // fields go live.
+const layoutAskedOf: unknown[] = [];
 vi.mock("./page-layout", () => ({
-  useSavedPageLayoutAsk: () => ({ layout: "layout-1", siteDefault: false }),
+  useSavedPageLayoutAsk: (_control: unknown, document: unknown) => {
+    layoutAskedOf.push(document);
+    return { layout: "layout-1", siteDefault: false };
+  },
 }));
 
 const { OfferSection } = await import("./publish-offer-section");
@@ -127,8 +131,16 @@ const published = () =>
 const control = {} as Control<FieldValues>;
 
 /** The section, drawn for `chosen`, as the dialog does, over the fields stored. */
+/** The page the companion names: the dialog has no document in context. */
+const PAGE = { kind: "collection" as const, slug: "pages", documentId: "p1" };
+
 const input = {
-  current: { fields: () => blocksFields, control, subject: "page" as const },
+  current: {
+    fields: () => blocksFields,
+    control,
+    identity: PAGE,
+    subject: "page" as const,
+  },
 };
 
 /** The section as drawn for `chosen`. */
@@ -272,6 +284,15 @@ describe("the publish question in the choice of what to publish", () => {
         },
       ])
     );
+  });
+
+  it("asks about the Layout of the page the editor names, drawn outside the editor", () => {
+    blocksFields = [{ path: "content", value: {}, perLanguage: false }];
+    serve(answer([]));
+
+    openSection({ locales: [], shared: true });
+
+    expect(layoutAskedOf.at(-1)).toEqual(PAGE);
   });
 
   it("asks about the Layout alone where only the shared fields go live and no blocks field goes with them", async () => {
