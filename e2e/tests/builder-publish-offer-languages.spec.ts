@@ -1,12 +1,13 @@
 /**
- * Publishing chosen languages of a page whose components are not published:
- * "Choose what to publish…" names the components those languages use, offers
- * to publish them too, ticked, and publishes them before the languages.
+ * Publishing chosen parts of a translated page whose components are not
+ * published: "Choose what to publish…" names the components the chosen parts
+ * use, offers to publish them too, ticked, and publishes them before the
+ * parts.
  *
  * Seeded through the admin API as the dev administrator, who may publish
- * everything. A translated page keeps its blocks per language, so each
- * language places a component of its own, and the dialog names those of the
- * languages chosen.
+ * everything. A builder-first page keeps its sections once for every
+ * language, so they go live with the shared fields, and the dialog names
+ * what they use once the shared fields are chosen.
  *
  * @module tests/builder-publish-offer-languages.spec
  */
@@ -16,7 +17,7 @@ import { gotoAdmin } from "./support/admin";
 import { test } from "./support/test";
 
 const API = "/admin/api";
-const PAGES = `${API}/collections/translated-pages/entries`;
+const PAGES = `${API}/collections/builder-first-pages/entries`;
 
 const stamp = () =>
   `${Date.now().toString(36)}${Math.round(Math.random() * 1e4).toString(36)}`;
@@ -59,38 +60,31 @@ async function draftComponent(
   return ((await created.json()) as { item: { id: string } }).item.id;
 }
 
-const placing = (componentId: string) => ({
+const placing = (ids: readonly string[]) => ({
   formatVersion: 1,
   kind: "page",
-  nodes: [
-    {
-      id: "place-0",
-      type: "nextly/component-instance",
-      version: 1,
-      props: { componentId },
-    },
-  ],
+  nodes: ids.map((componentId, i) => ({
+    id: `place-${String(i)}`,
+    type: "nextly/component-instance",
+    version: 1,
+    props: { componentId },
+  })),
 });
 
-/** A never-published page, in English and Spanish, each placing its own component. */
+/** A never-published page in English and Spanish, its sections placing `places`. */
 async function draftPage(
   api: APIRequestContext,
   title: string,
-  english: string,
-  spanish: string
+  places: readonly string[]
 ): Promise<string> {
   const created = await api.post(`${PAGES}?locale=en`, {
-    data: { title, layout: placing(english) },
+    data: { title, sections: placing(places), status: "draft" },
   });
   await ok(created, "creating the page");
   const id = ((await created.json()) as { item: { id: string } }).item.id;
   await ok(
     await api.patch(`${PAGES}/${id}?locale=es`, {
-      data: {
-        title: `${title} (es)`,
-        layout: placing(spanish),
-        _overwrite: true,
-      },
+      data: { title: `${title} (es)`, _overwrite: true },
     }),
     "saving Spanish"
   );
@@ -109,38 +103,39 @@ async function statusOf(api: APIRequestContext, id: string): Promise<unknown> {
   return body.item?.status ?? body.status;
 }
 
-/** "Choose what to publish…", from the Publish split's arrow. */
+/** "Choose what to publish…", from the Publish split's arrow, with English and the shared fields chosen. */
 async function choose(page: Page, id: string) {
-  await gotoAdmin(page, `/collections/translated-pages/${id}`);
+  await gotoAdmin(page, `/collections/builder-first-pages/${id}`);
   await page.getByRole("button", { name: "More ways to publish" }).click();
   await page.getByRole("menuitem", { name: /Choose what to publish/ }).click();
   const dialog = page.getByRole("dialog", { name: "Choose what to publish" });
   await expect(dialog).toBeVisible();
-  const spanish = dialog.getByRole("checkbox", { name: "Spanish" });
-  if (!(await spanish.isChecked())) await spanish.click();
-  await expect(dialog.getByRole("checkbox", { name: "English" })).toBeChecked();
+  for (const name of ["English", "Shared fields"]) {
+    const part = dialog.getByRole("checkbox", { name });
+    if (!(await part.isChecked())) await part.click();
+  }
   return dialog;
 }
 
 test.describe("the publish question when choosing what to publish", () => {
-  test("names the components the chosen languages use, and publishes them with the languages", async ({
+  test("names the components the shared fields use, and publishes them with the parts chosen", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await gotoAdmin(page, "/");
     const api = page.request;
     const s = stamp();
-    const card = await draftComponent(api, `Card en ${s}`);
-    const banner = await draftComponent(api, `Banner es ${s}`);
-    const id = await draftPage(api, `Offer ${s}`, card, banner);
+    const card = await draftComponent(api, `Card ${s}`);
+    const banner = await draftComponent(api, `Banner ${s}`);
+    const id = await draftPage(api, `Offer ${s}`, [card, banner]);
 
     const dialog = await choose(page, id);
 
     await expect(dialog).toContainText(
-      "2 components these languages use aren't published"
+      "2 components the shared fields use aren't published"
     );
-    await expect(dialog).toContainText(`Card en ${s}`);
-    await expect(dialog).toContainText(`Banner es ${s}`);
+    await expect(dialog).toContainText(`Card ${s}`);
+    await expect(dialog).toContainText(`Banner ${s}`);
     await expect(
       dialog.getByRole("checkbox", { name: "Publish them too" })
     ).toBeChecked();
@@ -158,11 +153,14 @@ test.describe("the publish question when choosing what to publish", () => {
     await gotoAdmin(page, "/");
     const api = page.request;
     const s = stamp();
-    const card = await draftComponent(api, `Card en ${s}`);
-    const banner = await draftComponent(api, `Banner es ${s}`);
-    const id = await draftPage(api, `Offer ${s}`, card, banner);
+    const card = await draftComponent(api, `Card ${s}`);
+    const banner = await draftComponent(api, `Banner ${s}`);
+    const id = await draftPage(api, `Offer ${s}`, [card, banner]);
 
     const dialog = await choose(page, id);
+    await expect(dialog).toContainText(
+      "2 components the shared fields use aren't published"
+    );
     await dialog.getByRole("checkbox", { name: "Publish them too" }).click();
 
     await dialog.getByRole("button", { name: "Publish selected" }).click();
