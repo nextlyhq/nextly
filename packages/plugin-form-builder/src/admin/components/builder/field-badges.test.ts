@@ -144,7 +144,7 @@ describe("fieldBadges", () => {
           },
         },
         labelOf
-      ).map(badge => badge.kind)
+      ).map(badge => badge.key)
     ).toEqual(["required", "width", "condition", "default"]);
   });
 
