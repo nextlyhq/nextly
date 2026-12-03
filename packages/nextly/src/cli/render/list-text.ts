@@ -23,11 +23,23 @@ export interface ListPage {
   truncated: boolean;
 }
 
-/** A cell as text: nothing for an absent value, a value's own text otherwise. */
+/**
+ * A cell as text: nothing for an absent value, a value's own text for a plain value, and JSON for
+ * anything else (an object or a list), which has no text of its own worth showing.
+ */
 function cellText(value: unknown): string {
-  if (value === null || value === undefined) return "";
-  if (typeof value === "object") return JSON.stringify(value);
-  return String(value);
+  switch (typeof value) {
+    case "string":
+      return value;
+    case "number":
+    case "boolean":
+    case "bigint":
+      return String(value);
+    case "undefined":
+      return "";
+    default:
+      return value === null ? "" : (JSON.stringify(value) ?? "");
+  }
 }
 
 /**
