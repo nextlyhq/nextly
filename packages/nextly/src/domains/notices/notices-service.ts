@@ -636,6 +636,12 @@ export class NoticesService {
     const reads = await this.queryFor(query.userId, query, query.kind);
     if (reads === null) return { rows: [], total: 0, page, limit };
     await this.settleIfAlertsShown(query);
+    if (
+      query.group !== undefined &&
+      !(await this.groupGiven(reads.query, query.userId))
+    ) {
+      return { rows: [], total: 0, page, limit };
+    }
     const [rows, total] = await Promise.all([
       reads.query.page((page - 1) * limit, limit),
       reads.query.count(),
@@ -682,16 +688,13 @@ export class NoticesService {
    * @experimental
    */
   async kinds(userId: string): Promise<ReceivableNoticeKind[]> {
-    const kinds: ReceivableNoticeKind[] = [];
-    for (const kind of registeredNoticeKinds()) {
-      if (!(await kindVisibleTo(kind, userId))) continue;
-      kinds.push({
-        key: kind.key,
-        label: kind.label,
-        tab: kind.intent === "operational" ? "alerts" : "for-you",
-      });
-    }
-    return kinds;
+    return (await visibleKinds(userId)).map(kind => ({
+      key: kind.key,
+      label: kind.label,
+      // The tab a kind's items are listed in, as `record` files them by
+      // intent: an alert's in Alerts, everything else in For you.
+      tab: kind.intent === "operational" ? "alerts" : "for-you",
+    }));
   }
 
   /**
@@ -1066,6 +1069,24 @@ export class NoticesService {
   }
 
   /**
+   * Whether the person was given the key of the group a group query names:
+   * the group's newest live item, the row the list shows with that key, is
+   * one whose snapshot they may read. The key is a digest of the snapshot, so
+   * answering for a key never shown to them (a guess at a withheld snapshot's
+   * contents) would say whether the guess was right; it answers as an empty
+   * group instead.
+   */
+  private async groupGiven(
+    query: NoticeQuery,
+    userId: string
+  ): Promise<boolean> {
+    const [head] = await query.page(0, 1);
+    if (head === undefined) return false;
+    const [shown] = await this.viewsOf([head], userId, new Map());
+    return shown?.group !== null && shown?.group !== undefined;
+  }
+
+  /**
    * The kinds this person may see, narrowed to `kind` when one is asked for,
    * and the query for a filter over them. A kind they may not see, or none
    * registered, reads as nothing, the same answer as a kind with no items, so
@@ -1100,7 +1121,7 @@ export class NoticesService {
    */
   private async kindsFor(userId: string): Promise<string[] | null> {
     if (!(await this.tablePresent())) return null;
-    const kinds = await visibleKinds(userId);
+    const kinds = (await visibleKinds(userId)).map(kind => kind.key);
     return kinds.length === 0 ? null : kinds;
   }
 
@@ -1474,11 +1495,15 @@ function idIn(ids: string[]): VersionsWhereCondition {
 /** What a notice that cannot be shown to its person says in its place. */
 const UNSHOWN_NOTICE_TITLE = "This notice can no longer be shown.";
 
-/** The registered kinds a person may see now ({@link kindVisibleTo}). */
-async function visibleKinds(userId: string): Promise<string[]> {
-  const kinds: string[] = [];
+/**
+ * The registered kinds a person may see now ({@link kindVisibleTo}), in the
+ * order they were registered: what every read and mark covers, and what the
+ * kind filter offers.
+ */
+async function visibleKinds(userId: string): Promise<NoticeKind<unknown>[]> {
+  const kinds: NoticeKind<unknown>[] = [];
   for (const kind of registeredNoticeKinds()) {
-    if (await kindVisibleTo(kind, userId)) kinds.push(kind.key);
+    if (await kindVisibleTo(kind, userId)) kinds.push(kind);
   }
   return kinds;
 }

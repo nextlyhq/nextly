@@ -161,7 +161,7 @@ vi.mock("@admin/lib/route-preload", () => ({ preloadRoute: vi.fn() }));
 /** Each group's members, by the group key the list gives the row. */
 const groupMembers: Record<string, string[]> = {};
 
-import { INBOX_RULES, InboxPage } from "../InboxPage";
+import { INBOX_RULES, InboxPage, pageAfterEmptied } from "../InboxPage";
 
 const HOUR = 60 * 60 * 1000;
 
@@ -436,6 +436,50 @@ describe("the Inbox page", () => {
     expect(unreadOnServer()).toBe(2);
   });
 
+  it("asks an opened group for unread items only while Unread only is on, as its row counted them", async () => {
+    server.kinds = SUPER_ADMIN_KINDS;
+    const member = item("m1", "A new submission on Contact", {
+      kind: "forms.submitted",
+    });
+    server.items = [
+      {
+        ...member,
+        title: "2 new submissions on Contact",
+        group: { key: "g1", count: 2 },
+      },
+    ];
+    groupMembers.g1 = ["m1"];
+    renderPage();
+    await list("For you");
+    await userEvent.click(screen.getByRole("switch", { name: "Unread only" }));
+    await userEvent.click(
+      within(await list("For you")).getByRole("button", {
+        name: /^(?!More actions).*2 new submissions on Contact/,
+      })
+    );
+    await waitFor(() =>
+      expect(server.asked).toContain(
+        "GET /notices?tab=for-you&kind=forms.submitted&group=g1&unread=true&page=1&limit=100"
+      )
+    );
+  });
+
+  it("steps back only to an earlier page that exists, never to the one shown", () => {
+    const empty = (total: number, totalPages: number) => ({
+      isPlaceholderData: false,
+      data: {
+        items: [],
+        meta: { total, page: 3, limit: 10, totalPages, hasNext: false },
+      },
+    });
+    // Emptied by marks: back to the last page with items.
+    expect(pageAfterEmptied(empty(21, 3), 4)).toBe(3);
+    // Empty but still in range (read a moment apart from its count): stays.
+    expect(pageAfterEmptied(empty(21, 3), 3)).toBe(null);
+    expect(pageAfterEmptied(empty(0, 0), 3)).toBe(null);
+    expect(pageAfterEmptied(empty(21, 3), 1)).toBe(null);
+  });
+
   it("marks the chosen items Done from the bar, and Done is refused with a reason for an open alert", async () => {
     server.items = [
       item("a", "Spring launch was assigned to you"),
@@ -456,6 +500,11 @@ describe("the Inbox page", () => {
     );
     const bar = screen.getByRole("region", { name: "Selected items" });
     expect(within(bar).getByText("2 selected")).toBeVisible();
+    expect(
+      within(bar)
+        .getAllByRole("button")
+        .map(button => button.textContent)
+    ).toEqual(["Mark read", "Mark unread", "Done", "Clear selection"]);
     await userEvent.click(within(bar).getByRole("button", { name: "Done" }));
     await waitFor(() =>
       expect(
@@ -509,6 +558,10 @@ describe("the Inbox page", () => {
       name: "Move back to Inbox",
     });
     expect(back).toBeVisible();
+    // Read and unread are not offered on a Done item: it is filed away.
+    expect(
+      screen.getAllByRole("menuitem").map(entry => entry.textContent)
+    ).toEqual(["Move back to Inbox"]);
     await userEvent.keyboard("{ArrowDown}{Enter}");
     await waitFor(() =>
       expect(server.items.find(entry => entry.id === "a")?.doneAt).toBe(null)

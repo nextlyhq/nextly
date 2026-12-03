@@ -29,7 +29,7 @@ import {
 } from "@nextlyhq/ui";
 import { Content, List, Root, Trigger } from "@radix-ui/react-tabs";
 import type { JSX } from "react";
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 
 import { Pagination } from "@admin/components/shared/pagination";
 import { PAGINATION } from "@admin/constants/pagination";
@@ -133,7 +133,11 @@ export function InboxPage(): JSX.Element {
 
   const rows = list.data?.items ?? [];
   const steppedBack = pageAfterEmptied(list, page);
-  if (steppedBack !== null) setPage(steppedBack);
+  // After the render that found the page emptied: a step is always to an
+  // earlier page, so it happens once and settles.
+  useEffect(() => {
+    if (steppedBack !== null) setPage(steppedBack);
+  }, [steppedBack]);
   const filtered = kind !== undefined || unreadOnly;
 
   return (
@@ -182,6 +186,7 @@ export function InboxPage(): JSX.Element {
             {each !== view ? null : (
               <ViewBody
                 view={view}
+                unreadOnly={unreadOnly}
                 label={label}
                 empty={filtered ? FILTERED_EMPTY : empty}
                 rows={list.data === undefined ? undefined : rows}
@@ -281,14 +286,17 @@ const FILTERED_EMPTY = "Nothing matches these filters.";
  * emptied by a mark (its last items marked Done, say) steps back to the last
  * page that still has items, rather than saying the view is empty.
  */
-function pageAfterEmptied(
+export function pageAfterEmptied(
   list: { data?: InboxPageResponse; isPlaceholderData: boolean },
   page: number
 ): number | null {
   const data = list.data;
   if (data === undefined || list.isPlaceholderData || page <= 1) return null;
   if (data.items.length > 0 || data.meta.total === 0) return null;
-  return Math.max(1, data.meta.totalPages);
+  // Only ever back, to a page that exists: a page and its count read a
+  // moment apart can answer an empty page that still counts as in range.
+  const last = Math.max(1, data.meta.totalPages);
+  return last < page ? last : null;
 }
 
 /** The kind filter and "Unread only", each starting the view again. */
@@ -344,6 +352,7 @@ function InboxFilters({
 /** A view's rows, or why there are none to show. */
 function ViewBody({
   view,
+  unreadOnly,
   label,
   empty,
   rows,
@@ -352,6 +361,7 @@ function ViewBody({
   onSelect,
 }: {
   view: InboxView;
+  unreadOnly: boolean;
   label: string;
   empty: string;
   /** `undefined` until the first answer is in. */
@@ -381,6 +391,7 @@ function ViewBody({
           <InboxPageRow
             notice={notice}
             view={view}
+            unreadOnly={unreadOnly}
             selected={selected.has(notice.id)}
             onSelect={on => onSelect(notice, on)}
           />
@@ -456,24 +467,30 @@ function SelectionBar({
       <span className="mr-2 text-sm font-medium" aria-live="polite">
         {selected.size} selected
       </span>
-      <Button
-        type="button"
-        size="sm"
-        variant="outline"
-        disabled={busy}
-        onClick={() => markRead.mutate({ ids }, settle)}
-      >
-        Mark read
-      </Button>
-      <Button
-        type="button"
-        size="sm"
-        variant="outline"
-        disabled={busy}
-        onClick={() => markUnread.mutate({ ids }, settle)}
-      >
-        Mark unread
-      </Button>
+      {/* Read and unread belong to the Inbox's views: a Done item is filed
+          away, and is read or unread again once it is moved back. */}
+      {view === "done" ? null : (
+        <>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={busy}
+            onClick={() => markRead.mutate({ ids }, settle)}
+          >
+            Mark read
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={busy}
+            onClick={() => markUnread.mutate({ ids }, settle)}
+          >
+            Mark unread
+          </Button>
+        </>
+      )}
       {view === "done" ? (
         <Button
           type="button"

@@ -11,6 +11,8 @@
  * Runs against whichever dialects the integration run configures; CI covers
  * SQLite, PostgreSQL and MySQL.
  */
+import { createHash } from "node:crypto";
+
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 
@@ -21,6 +23,7 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../../../plugins/test-nextly";
+import { NOTICES_TABLE } from "../../../schemas/notices/table-name";
 import { ServiceContainer } from "../../../services";
 import {
   clearNoticeKindsForTests,
@@ -110,9 +113,22 @@ const postsSubmitted = defineNoticeKind({
   audience: { action: "read", resource: "posts" },
 });
 
+/** Grouped by a title no reader may read, so its group key is never given. */
+const withheld = defineNoticeKind({
+  key: "test.withheld",
+  intent: "activity",
+  label: "Withheld",
+  subjectType: "thing",
+  data: z.object({ title: z.string() }),
+  render: data => ({ title: data.title }),
+  group: data => data.title,
+  readable: async () => new Map(),
+});
+
 beforeEach(() => {
   fixedNow = new Set();
   for (const kind of [
+    withheld,
     assigned,
     mentioned,
     broken,
@@ -358,6 +374,7 @@ describe.each(getConfiguredTestDialects())("Inbox page (%s)", dialect => {
         .map(kind => [kind.key, kind.tab]);
     // The super admin holds every permission, so every kind.
     expect(await keys(people.root!)).toEqual([
+      ["test.withheld", "for-you"],
       ["test.assigned", "for-you"],
       ["test.mentioned", "for-you"],
       ["test.broken", "alerts"],
@@ -366,6 +383,7 @@ describe.each(getConfiguredTestDialects())("Inbox page (%s)", dialect => {
       ["test.posts-submitted", "for-you"],
     ]);
     expect(await keys(alice)).toEqual([
+      ["test.withheld", "for-you"],
       ["test.assigned", "for-you"],
       ["test.mentioned", "for-you"],
       ["test.broken", "alerts"],
@@ -437,6 +455,41 @@ describe.each(getConfiguredTestDialects())("Inbox page (%s)", dialect => {
     expect(
       await notices.markDone({ userId: people.bob!, ids: [one, two] })
     ).toBe(0);
+  });
+
+  it("answers a group whose snapshot the person may not read as empty, so a guessed key confirms nothing", async () => {
+    const { notices, people } = await boot(dialect);
+    const alice = people.alice!;
+    for (let n = 1; n <= 3; n += 1) {
+      await notices.record({
+        kind: withheld,
+        userId: alice,
+        subjectId: `w${n}`,
+        occurrence: "1",
+        data: { title: "Salaries" },
+      });
+    }
+    // The list withholds the group's key from her.
+    const [row] = (await notices.find({ userId: alice, kind: "test.withheld" }))
+      .rows;
+    expect(row?.group).toBe(null);
+    // The key a guess would compute, the digest of the group's value: the
+    // positive control is the stored rows, which carry exactly this key.
+    const guessed = createHash("sha256").update("Salaries").digest("hex");
+    const stored = await current!.adapter.select<{ groupKey: string }>(
+      NOTICES_TABLE,
+      {
+        columns: ["groupKey"],
+        where: { and: [{ column: "kind", op: "=", value: "test.withheld" }] },
+      }
+    );
+    expect(stored.map(r => r.groupKey)).toEqual([guessed, guessed, guessed]);
+    const asked = await notices.find({
+      userId: alice,
+      kind: "test.withheld",
+      group: guessed,
+    });
+    expect([asked.total, asked.rows]).toEqual([0, []]);
   });
 
   it("lists a collapsed row's items, and its read and Done reach each of them", async () => {

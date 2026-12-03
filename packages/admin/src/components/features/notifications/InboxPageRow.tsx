@@ -48,19 +48,27 @@ const OPEN_CLASS =
 export function InboxPageRow({
   notice,
   view,
+  unreadOnly,
   selected,
   onSelect,
 }: {
   notice: Notice;
   view: InboxView;
+  /** The page's "Unread only", which an opened group's items follow too. */
+  unreadOnly: boolean;
   selected: boolean;
   onSelect: (on: boolean) => void;
 }): JSX.Element {
-  const [expanded, setExpanded] = useState(false);
+  // What was opened: the group's items, or the item itself. Kept by which,
+  // so a group that stands apart once read is not shown opened in place.
+  const [opened, setOpened] = useState<"group" | "item" | null>(null);
   const detailId = useId();
   const markRead = useMarkNoticesRead();
   const unread = notice.readAt === null;
   const grouped = notice.group !== null && notice.group.count > 1;
+  const shape = grouped ? "group" : "item";
+  const expanded = opened === shape;
+  const toggle = (): void => setOpened(expanded ? null : shape);
   const link = notice.subject.gone ? null : notice.subject.link;
   const open = isOpenAlert(notice);
 
@@ -96,7 +104,7 @@ export function InboxPageRow({
             aria-expanded={expanded}
             aria-controls={detailId}
             className={OPEN_CLASS}
-            onClick={() => setExpanded(value => !value)}
+            onClick={toggle}
           >
             {content}
             {expanded ? (
@@ -135,7 +143,7 @@ export function InboxPageRow({
             className={OPEN_CLASS}
             onClick={() => {
               if (!expanded) markOpened();
-              setExpanded(value => !value);
+              toggle();
             }}
           >
             {content}
@@ -146,7 +154,7 @@ export function InboxPageRow({
       {expanded ? (
         <div id={detailId} className="pb-3 pl-12 pr-4">
           {grouped ? (
-            <GroupMembers notice={notice} view={view} />
+            <GroupMembers notice={notice} view={view} unreadOnly={unreadOnly} />
           ) : (
             <OpenedInPlace notice={notice} />
           )}
@@ -179,13 +187,22 @@ function OpenedInPlace({ notice }: { notice: Notice }): JSX.Element {
 function GroupMembers({
   notice,
   view,
+  unreadOnly,
 }: {
   notice: Notice;
   view: InboxView;
+  unreadOnly: boolean;
 }): JSX.Element {
   const markRead = useMarkNoticesRead();
+  // Under the page's own filter, so the items listed are the ones its row
+  // counted.
   const members = useInboxGroupMembers(
-    { view, kind: notice.kind, group: notice.group?.key ?? "" },
+    {
+      view,
+      kind: notice.kind,
+      group: notice.group?.key ?? "",
+      ...(unreadOnly ? { unread: true } : {}),
+    },
     notice.group !== null
   );
   if (members.data === undefined) {
@@ -199,36 +216,48 @@ function GroupMembers({
       </p>
     );
   }
+  const shown = members.data.items.length;
+  const total = members.data.meta.total;
   return (
-    <ul
-      aria-label={`Items in ${notice.title}`}
-      className="rounded-md border border-border bg-background"
-    >
-      {members.data.items.map(member => {
-        const unread = member.readAt === null;
-        const link = member.subject.gone ? null : member.subject.link;
-        const opened = (): void => {
-          if (unread) markRead.mutate({ ids: [member.id] });
-        };
-        const content = <InboxRowContent notice={member} unread={unread} />;
-        return (
-          <li
-            key={member.id}
-            className="border-b border-border px-3 last:border-b-0"
-          >
-            {link ? (
-              <Link href={link} className={OPEN_CLASS} onClick={opened}>
-                {content}
-              </Link>
-            ) : (
-              <button type="button" className={OPEN_CLASS} onClick={opened}>
-                {content}
-              </button>
-            )}
-          </li>
-        );
-      })}
-    </ul>
+    <>
+      <ul
+        aria-label={`Items in ${notice.title}`}
+        className="rounded-md border border-border bg-background"
+      >
+        {members.data.items.map(member => {
+          const unread = member.readAt === null;
+          const link = member.subject.gone ? null : member.subject.link;
+          const opened = (): void => {
+            if (unread) markRead.mutate({ ids: [member.id] });
+          };
+          const content = <InboxRowContent notice={member} unread={unread} />;
+          return (
+            <li
+              key={member.id}
+              className="border-b border-border px-3 last:border-b-0"
+            >
+              {link ? (
+                <Link href={link} className={OPEN_CLASS} onClick={opened}>
+                  {content}
+                </Link>
+              ) : (
+                <button type="button" className={OPEN_CLASS} onClick={opened}>
+                  {content}
+                </button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {/* A group larger than one list holds says so, rather than ending as
+        though its last item were its oldest. */}
+      {total > shown ? (
+        <p className="mt-2 text-xs text-muted-foreground">
+          Showing the newest {shown} of {total}. Mark the row Done or read to
+          reach the rest.
+        </p>
+      ) : null}
+    </>
   );
 }
 
@@ -257,7 +286,9 @@ function RowMenu({
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
-        {notice.readAt === null ? (
+        {/* Read and unread belong to the Inbox's views: a Done item is
+            filed away until it is moved back. */}
+        {view === "done" ? null : notice.readAt === null ? (
           <DropdownMenuItem onSelect={() => markRead.mutate({ ids })}>
             Mark as read
           </DropdownMenuItem>

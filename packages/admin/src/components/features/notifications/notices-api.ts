@@ -157,14 +157,17 @@ export const noticesApi = {
     view: InboxView;
     kind: string;
     group: string;
+    /** Only unread ones, as the view's "Unread only" asks. */
+    unread?: boolean;
   }): Promise<InboxPageResponse> => {
     const search = new URLSearchParams({
       tab: query.view,
       kind: query.kind,
       group: query.group,
-      page: "1",
-      limit: String(GROUP_MEMBERS_LIMIT),
     });
+    if (query.unread === true) search.set("unread", "true");
+    search.set("page", "1");
+    search.set("limit", String(GROUP_MEMBERS_LIMIT));
     return protectedApi.get<InboxPageResponse>(`/notices?${search.toString()}`);
   },
   /** The kinds the person may receive: the kind filter's choices. */

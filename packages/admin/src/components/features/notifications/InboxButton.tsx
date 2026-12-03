@@ -55,6 +55,9 @@ export function InboxButton({
   const name = inboxName(shownUnread, unread, critical);
   // The phone width, below which the admin's menu is a drawer.
   const phone = useMediaQuery(PHONE_QUERY);
+  // A popover left open as the window narrows to a phone's width goes with
+  // the button that opened it, so widening again never brings it back unasked.
+  if (phone && open) setOpen(false);
   const buttonClass = cn(
     "relative flex items-center justify-center h-11 w-11 rounded-md transition-all duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary hover-subtle-row group",
     className

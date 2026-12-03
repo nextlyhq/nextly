@@ -148,7 +148,7 @@ function sameQuestion(asked: unknown, query: InboxPageQuery): boolean {
 
 /** The items a collapsed row stands for, asked for only once it is opened. */
 export function useInboxGroupMembers(
-  query: { view: InboxView; kind: string; group: string },
+  query: { view: InboxView; kind: string; group: string; unread?: boolean },
   enabled: boolean
 ): UseQueryResult<InboxPageResponse, Error> {
   return useQuery({
