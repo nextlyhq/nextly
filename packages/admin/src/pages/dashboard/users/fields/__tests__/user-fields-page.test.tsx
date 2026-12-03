@@ -243,6 +243,21 @@ describe("the user fields page", () => {
     ).toBeNull();
   });
 
+  // The choices editor is a component the surface makes: drawn afresh with
+  // each keystroke it would remount, and the typing would stop at a letter.
+  it("keeps a choice's input focused while typing in it", async () => {
+    const user = await openPage();
+    await menu(user, "team", "Edit settings");
+    const [firstLabel] = within(drawer()).getAllByRole("textbox", {
+      name: "Option label",
+    });
+    await user.clear(firstLabel);
+    await user.type(firstLabel, "Wholesale");
+    expect(
+      within(drawer()).getAllByRole("textbox", { name: "Option label" })[0]
+    ).toHaveValue("Wholesale");
+  });
+
   it("offers Change type… before the field is saved, keeping its label", async () => {
     const user = await openPage();
     await user.click(screen.getByRole("button", { name: "Add field" }));

@@ -13,7 +13,7 @@ export const FIELD_DRAWER_WIDE_QUERY = "(min-width: 1280px)";
 /** From this window width the drawer opens over the list; below it, a sheet. */
 export const FIELD_DRAWER_OVER_LIST_QUERY = "(min-width: 640px)";
 /** The narrowest a list may be left beside a docked drawer, and still be read. */
-export const FIELD_DRAWER_MIN_LIST_WIDTH_PX = 480;
+const FIELD_DRAWER_MIN_LIST_WIDTH_PX = 480;
 
 export type FieldDrawerPlacement = "docked" | "over" | "sheet";
 

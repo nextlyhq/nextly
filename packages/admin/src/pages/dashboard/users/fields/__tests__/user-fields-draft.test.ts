@@ -17,7 +17,7 @@ import {
   moveField,
   removeField,
   saveChanges,
-  withoutVanished,
+  rebaseDraft,
   type UserFieldsRoutes,
 } from "../user-fields-draft";
 
@@ -203,19 +203,40 @@ describe("the user fields page's one save", () => {
   });
 });
 
-describe("a field deleted elsewhere while changes wait", () => {
-  it("leaves the draft, named, rather than being saved by sending nothing", () => {
+describe("saved fields that change while changes wait", () => {
+  it("drop a field deleted elsewhere, named, rather than saving it by sending nothing", () => {
     let draft = draftFromSaved(SAVED);
     draft = editField(draft, "phone", { ...draft[1].values, label: "Mobile" });
     const nowSaved = [SAVED[0], SAVED[2]];
-    const kept = withoutVanished(draft, nowSaved);
-    expect(kept.vanished).toEqual(["Mobile"]);
-    expect(kept.draft.map(field => field.key)).toEqual(["company", "team"]);
-    expect(changesOf(kept.draft, nowSaved)).toEqual([]);
+    const rebased = rebaseDraft(draft, SAVED, nowSaved);
+    expect(rebased.vanished).toEqual(["Mobile"]);
+    expect(rebased.draft.map(field => field.key)).toEqual(["company", "team"]);
+    expect(changesOf(rebased.draft, nowSaved)).toEqual([]);
   });
 
-  it("leaves the draft as it is when nothing vanished", () => {
+  // A field saved elsewhere is not one this draft deleted: taken in, it is
+  // never sent as a delete.
+  it("take in a field added elsewhere, so the save never deletes it", () => {
+    let draft = draftFromSaved(SAVED);
+    draft = editField(draft, "company", {
+      ...draft[0].values,
+      label: "Employer",
+    });
+    const nowSaved = [...SAVED, record("office", 3)];
+    const rebased = rebaseDraft(draft, SAVED, nowSaved);
+    expect(rebased.draft.map(field => field.key)).toEqual([
+      "company",
+      "phone",
+      "team",
+      "office",
+    ]);
+    expect(kinds(changesOf(rebased.draft, nowSaved))).toEqual([
+      "update:Employer",
+    ]);
+  });
+
+  it("leave the draft as it is when nothing changed", () => {
     const draft = draftFromSaved(SAVED);
-    expect(withoutVanished(draft, SAVED).draft).toBe(draft);
+    expect(rebaseDraft(draft, SAVED, SAVED).draft).toBe(draft);
   });
 });

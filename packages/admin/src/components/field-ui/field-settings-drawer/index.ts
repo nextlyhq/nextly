@@ -4,7 +4,6 @@
  * @module components/field-ui/field-settings-drawer
  */
 export { FieldSettingsDrawer } from "./FieldSettingsDrawer";
-export type { FieldSettingsDrawerProps } from "./FieldSettingsDrawer";
 export {
   FIELD_DRAWER_OVER_LIST_QUERY,
   FIELD_DRAWER_WIDE_QUERY,

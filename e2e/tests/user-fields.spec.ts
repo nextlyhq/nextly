@@ -12,7 +12,7 @@
  */
 import { expect, type APIRequestContext, type Page } from "@playwright/test";
 
-import { test } from "./support/test";
+import { includingHidden, test } from "./support/test";
 import { gotoAdmin } from "./support/admin";
 import { LOCK } from "./support/locks";
 
@@ -65,9 +65,18 @@ async function fromMenu(page: Page, name: string, item: string) {
   await page.getByRole("menuitem", { name: item }).click();
 }
 
-/** Saves the page and waits until nothing is pending. */
-async function save(page: Page) {
+/**
+ * Saves the page and waits until nothing is pending. A save with deletes
+ * asks first, since each removes a field's values on every account.
+ */
+async function save(page: Page, { confirmDeletes = false } = {}) {
   await page.getByRole("button", { name: "Save", exact: true }).click();
+  if (confirmDeletes) {
+    await page
+      .getByRole("alertdialog")
+      .getByRole("button", { name: "Delete and save" })
+      .click();
+  }
   // Generous: dev mode compiles the routes on first use.
   await expect(page.getByText("No unsaved changes")).toBeVisible({
     timeout: 15_000,
@@ -123,7 +132,7 @@ test("adds, edits, reorders and deletes fields from the list, with one save", as
     .getByRole("textbox", { name: "Label", exact: true })
     .fill("Main office");
   await fromMenu(page, "department", "Delete");
-  await save(page);
+  await save(page, { confirmDeletes: true });
   const after = await listed(request);
   expect(after.map(field => field.name)).not.toContain("department");
   expect(after.find(field => field.name === "office")?.label).toBe(
@@ -133,7 +142,10 @@ test("adds, edits, reorders and deletes fields from the list, with one save", as
   // A reload draws what the server holds.
   await page.reload();
   await expect(row(page, "office")).toContainText("Main office");
-  await expect(row(page, "department")).toHaveCount(0);
+  // Absent altogether, hidden or not.
+  await expect(
+    includingHidden(page).getByTestId("user-field-row-department")
+  ).toHaveCount(0);
 });
 
 test("fixes a saved field's name and type, and says why", async ({ page }) => {

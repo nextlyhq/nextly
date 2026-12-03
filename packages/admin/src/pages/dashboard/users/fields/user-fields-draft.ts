@@ -204,21 +204,30 @@ export interface UserFieldsRoutes {
 }
 
 /**
- * The draft against saved fields that changed under it: a field it still
- * holds that the saved fields no longer have (deleted elsewhere) is taken
- * out, and named, rather than left to be "saved" by sending nothing.
+ * The draft against saved fields that changed under it while its changes
+ * waited: a field it holds that the saved fields no longer have (deleted
+ * elsewhere) is taken out, and named, rather than left to be "saved" by
+ * sending nothing; and a field saved elsewhere since `before` is taken in, at
+ * the end, so it is never read as one this draft deleted.
  */
-export function withoutVanished(
+export function rebaseDraft(
   draft: UserFieldsDraft,
+  before: readonly UserFieldDefinitionRecord[],
   saved: readonly UserFieldDefinitionRecord[]
 ): { draft: UserFieldsDraft; vanished: string[] } {
   const ids = new Set(saved.map(record => record.id));
+  const known = new Set(before.map(record => record.id));
   const vanished = draft.filter(
     field => field.id !== undefined && !ids.has(field.id)
   );
-  if (vanished.length === 0) return { draft, vanished: [] };
+  const added = draftFromSaved(
+    saved.filter(record => !known.has(record.id))
+  ).filter(field => !draft.some(held => held.id === field.id));
+  if (vanished.length === 0 && added.length === 0) {
+    return { draft, vanished: [] };
+  }
   return {
-    draft: draft.filter(field => !vanished.includes(field)),
+    draft: [...draft.filter(field => !vanished.includes(field)), ...added],
     vanished: vanished.map(field => field.values.label || field.values.name),
   };
 }
