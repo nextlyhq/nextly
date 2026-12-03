@@ -9,7 +9,7 @@
 import { NextlyError, type PluginContext } from "@nextlyhq/plugin-sdk";
 import type { FormAccess } from "@nextlyhq/plugin-sdk/blocks";
 
-import { setBuilderPath } from "../admin/editor/set-address";
+import { setBuilderPath } from "../builder-view";
 import { COMPONENTS_SLUG } from "../collections/components";
 import { LAYOUTS_SLUG } from "../collections/layouts";
 import { indexHostFinder } from "../component-hosts";
