@@ -23,6 +23,7 @@ process.env.NEXTLY_SECRET =
   "test-secret-must-be-at-least-32-characters-long!!";
 
 import { createHash } from "node:crypto";
+import { join } from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -43,6 +44,7 @@ import {
   type TestNextly,
 } from "../../../plugins/test-nextly";
 import { createDynamicHandlers } from "../../../routeHandler";
+import { getMediaStorage } from "../../../storage/storage";
 import type { CollectionsHandler } from "../../../services/collections-handler";
 import type { JobRegistry } from "../../jobs/job-registry";
 import { runJobsPass, type JobsPassDatabase } from "../../jobs/jobs-runner";
@@ -797,11 +799,29 @@ describe.each(getConfiguredTestDialects())(
 );
 
 describe("starting an app with a private collection", () => {
-  it("is refused when no storage that keeps files private takes the collection", async () => {
-    // No storage plugin: the collection would fall to the local disk, which
-    // serves every file publicly, so the start is refused rather than served.
+  it("is refused when the storage plugin that takes the collection cannot keep files private", async () => {
+    // A storage with every private call that does not say it keeps files
+    // private (a bucket behind a public URL): the start is refused rather
+    // than served.
+    const publicBucket = new MemoryPrivateStorage();
+    const plugin = publicBucket.plugin([CONTRACTS]);
     await expect(
       createTestNextly({
+        storagePlugins: [
+          {
+            ...plugin,
+            adapter: {
+              ...publicBucket.adapter,
+              getInfo: () => ({
+                type: "s3",
+                name: "PublicBucket",
+                supportsSignedUrls: true,
+                supportsClientUploads: true,
+                supportsPrivateFiles: false,
+              }),
+            },
+          },
+        ],
         collections: [
           defineCollection({ slug: CONTRACTS, files: FILES, fields: [] }),
         ],
@@ -817,5 +837,26 @@ describe("starting an app with a private collection", () => {
       ],
     });
     await started.destroy();
+  });
+
+  it("starts with no storage plugin, keeping the files on the local disk outside public/", async () => {
+    // The local private folder takes the collection; the whole flow on it
+    // is covered by plugin-files.integration.test.ts.
+    const started = await createTestNextly({
+      collections: [
+        defineCollection({ slug: CONTRACTS, files: FILES, fields: [] }),
+      ],
+    });
+    try {
+      const store = getMediaStorage().getLocalPrivateStore();
+      expect(store.getRoot()).toBe(
+        join(started.basePath, ".nextly", "private")
+      );
+      expect(getMediaStorage().getPrivateFiles(CONTRACTS).collection).toBe(
+        CONTRACTS
+      );
+    } finally {
+      await started.destroy();
+    }
   });
 });
