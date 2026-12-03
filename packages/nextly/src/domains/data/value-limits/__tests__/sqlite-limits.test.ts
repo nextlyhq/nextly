@@ -63,6 +63,30 @@ describe("SQLite value limits", () => {
     expect(verdictShape(lite({ kind: "double" }), 0.1)).toBeNull();
   });
 
+  it("warns where a decimal comes back through a JS number", () => {
+    const numeric = lite({ kind: "decimal", dialectType: "numeric" });
+    expect(verdictShape(numeric, "1234567890123456.78")).toEqual(
+      warning("number-precision", "1234567890123456.8")
+    );
+    expect(verdictShape(numeric, "123456789012345678.12")).toEqual(
+      warning("number-precision", "123456789012345680")
+    );
+    expect(verdictShape(numeric, "12.50")).toBeNull();
+    expect(verdictShape(numeric, 0.5)).toBeNull();
+    expect(checkValue(numeric, "1234567890123456.78")?.message).toBe(
+      "A SQLite numeric column is read back as a JS number, which keeps about 15 significant digits: 1234567890123456.78 comes back as 1234567890123456.8."
+    );
+  });
+
+  it("refuses half a surrogate pair in text, and keeps it in JSON", () => {
+    expect(verdictShape(lite({ kind: "text" }), "x\uD800y")).toEqual({
+      severity: "error",
+      rule: "text-unpaired-surrogate",
+    });
+    // A JSON field is serialized before it is written, which spells it as an ASCII escape.
+    expect(verdictShape(lite({ kind: "json" }), { a: "x\uD800" })).toBeNull();
+  });
+
   it("keeps every string, at any length and with a NUL", () => {
     for (const kind of [
       "text",

@@ -3,15 +3,20 @@
  *
  * The answer is nothing (it is stored exactly), an ERROR (the database refuses it, or keeps
  * something else in its place without saying so: a date outside the column's range, a number
- * past it, text longer than its width, a NUL PostgreSQL cannot hold), or a WARNING (it is stored
- * with less precision: milliseconds dropped, decimal places rounded). A warning names what would
- * be stored, so a plan can show the change before anything is written.
+ * past it, text longer than its width or outside its character set, a NUL PostgreSQL cannot
+ * hold), or a WARNING (it is stored with less precision: milliseconds dropped, decimal places
+ * rounded, digits a JS number cannot carry). A warning names what would be stored, so a plan can
+ * show the change before anything is written.
  *
  * Values arrive as an archive holds them: a date as an ISO string or a `Date`, a number as a
- * number (a decimal may also be its digits as a string), text as a string, JSON as its value. A
- * value of another shape is not this check's to judge: entry validation refuses it on every
- * database alike, as it refuses a fraction in a whole-number field.
+ * number (a decimal may also be its digits as a string), text as a string, and a JSON field's
+ * value as that value (an object, a list, a string), never as its serialized text. A value of
+ * another shape is not this check's to judge: entry validation refuses it on every database
+ * alike, as it refuses a fraction in a whole-number field.
  */
+import { isWellFormed } from "../../../plugins/security/well-formed";
+
+import { UTF8 } from "./character-sets";
 import {
   limitsOf,
   type ColumnLimits,
@@ -26,7 +31,9 @@ export type ValueLimitRule =
   | "number-not-whole"
   | "number-precision"
   | "text-too-long"
-  | "text-nul";
+  | "text-nul"
+  | "text-unpaired-surrogate"
+  | "text-charset";
 
 export interface ValueVerdict {
   readonly severity: "error" | "warning";
@@ -77,42 +84,53 @@ function checkDate(
 ): ValueVerdict | null {
   const given = instantOf(value);
   if (given === null) return null;
-  const stored = keptInstant(given, limits);
-  const label = capitalised(limits.label);
   // Judged on what would be stored: rounding up can carry a date that was inside the range past
-  // its end (MySQL rounds 2038-01-19 03:14:07.6 to 03:14:08, one second past a timestamp's last).
-  const whenStored =
-    stored === given ? "" : ` It would be stored as ${iso(stored)}.`;
-  if (limits.earliest !== null && stored < limits.earliest) {
+  // its end (MySQL rounds 2038-01-19 03:14:07.6 to 03:14:08, one second past a timestamp's last),
+  // and where the session may cut instead, both outcomes must fit.
+  const outcomes = storedInstants(given, limits);
+  const tooEarly = outcomes.find(
+    stored => limits.earliest !== null && stored < limits.earliest
+  );
+  if (tooEarly !== undefined && limits.earliest !== null) {
     return {
       severity: "error",
       rule: "date-out-of-range",
       given: iso(given),
-      message: `${iso(given)} is before ${iso(limits.earliest)}, the earliest date ${limits.label} holds.${whenStored}`,
+      message: `${iso(given)} is before ${iso(limits.earliest)}, the earliest date ${limits.label} holds.${storedAs(given, tooEarly)}`,
     };
   }
-  if (limits.latest !== null && stored > limits.latest) {
+  const tooLate = outcomes.find(
+    stored => limits.latest !== null && stored > limits.latest
+  );
+  if (tooLate !== undefined && limits.latest !== null) {
     return {
       severity: "error",
       rule: "date-out-of-range",
       given: iso(given),
-      message: `${iso(given)} is after ${iso(limits.latest)}, the latest date ${limits.label} holds.${whenStored}`,
+      message: `${iso(given)} is after ${iso(limits.latest)}, the latest date ${limits.label} holds.${storedAs(given, tooLate)}`,
     };
   }
-  if (stored !== given) {
-    const how =
-      limits.fraction === "cut"
-        ? "cut to the earlier one"
-        : "rounded to the nearest";
-    return {
-      severity: "warning",
-      rule: "date-precision",
-      given: iso(given),
-      stored: iso(stored),
-      message: `${label} keeps ${stepName(limits.stepMs)}, ${how}: ${iso(given)} is stored as ${iso(stored)}.`,
-    };
-  }
-  return null;
+  const stored = outcomes[0] ?? given;
+  if (stored === given) return null;
+  return {
+    severity: "warning",
+    rule: "date-precision",
+    given: iso(given),
+    stored: iso(stored),
+    message: `${capitalised(limits.label)} keeps ${stepName(limits.stepMs)}, ${FRACTION_WORDS[limits.fraction]}: ${iso(given)} is stored as ${iso(stored)}.`,
+  };
+}
+
+const FRACTION_WORDS: Record<Limits<"date">["fraction"], string> = {
+  kept: "kept whole",
+  cut: "cut to the earlier one",
+  rounded: "rounded to the nearest",
+  "rounded-or-cut":
+    "rounded to the nearest (or cut, where the server truncates fractions)",
+};
+
+function storedAs(given: number, stored: number): string {
+  return stored === given ? "" : ` It would be stored as ${iso(stored)}.`;
 }
 
 /** The instant a date value names, in ms since 1970, or `null` if it names none. */
@@ -126,19 +144,25 @@ function instantOf(value: unknown): number | null {
   return Number.isNaN(ms) ? null : ms;
 }
 
-/** The instant the column keeps for `ms`, after it drops what is finer than its step. */
-function keptInstant(ms: number, limits: Limits<"date">): number {
+/**
+ * The instants the column may keep for `ms`, the one to report first: one, unless the column may
+ * either round or cut.
+ */
+function storedInstants(ms: number, limits: Limits<"date">): number[] {
   const step = limits.stepMs;
-  const base = Math.floor(ms / step) * step;
+  const cut = Math.floor(ms / step) * step;
+  // A half step or more goes up, as MySQL rounds the fraction a date literal spells: on the later
+  // side of the instant, before 1970 as after it.
+  const rounded = ms - cut >= step / 2 ? cut + step : cut;
   switch (limits.fraction) {
     case "kept":
-      return ms;
+      return [ms];
     case "cut":
-      return base;
+      return [cut];
     case "rounded":
-      // A half step or more goes up, as MySQL rounds the fraction a date literal spells: on the
-      // later side of the instant, before 1970 as after it.
-      return ms - base >= step / 2 ? base + step : base;
+      return [rounded];
+    case "rounded-or-cut":
+      return [rounded, cut];
   }
 }
 
@@ -163,23 +187,21 @@ function checkWhole(
 ): ValueVerdict | null {
   if (typeof value !== "number" || !Number.isFinite(value)) return null;
   const given = String(value);
-  const range = `${String(BigInt(limits.min))} to ${String(BigInt(limits.below) - 1n)}`;
-  let stored = value;
-  if (!Number.isInteger(value)) {
-    if (limits.fraction === "refused") {
-      return {
-        severity: "error",
-        rule: "number-not-whole",
-        given,
-        message: `${capitalised(limits.label)} holds whole numbers only, and ${given} has a fraction.`,
-      };
-    }
-    if (limits.fraction === "rounded") {
-      // Half away from zero, as MySQL rounds an exact number into an integer column.
-      stored = Math.sign(value) * Math.round(Math.abs(value));
-    }
+  const label = capitalised(limits.label);
+  if (!Number.isInteger(value) && limits.fraction === "refused") {
+    return {
+      severity: "error",
+      rule: "number-not-whole",
+      given,
+      message: `${label} holds whole numbers only, and ${given} has a fraction.`,
+    };
   }
+  // Half away from zero, as MySQL rounds an exact number into an integer column.
+  const stored = Number.isInteger(value)
+    ? value
+    : Math.sign(value) * Math.round(Math.abs(value));
   if (stored < limits.min || stored >= limits.below) {
+    const range = `${String(BigInt(limits.min))} to ${String(BigInt(limits.below) - 1n)}`;
     return {
       severity: "error",
       rule: "number-out-of-range",
@@ -187,16 +209,14 @@ function checkWhole(
       message: `${given} is outside ${range}, the whole numbers ${limits.label} holds.`,
     };
   }
-  if (stored !== value) {
-    return {
-      severity: "warning",
-      rule: "number-precision",
-      given,
-      stored: String(stored),
-      message: `${capitalised(limits.label)} holds whole numbers, rounding the rest: ${given} is stored as ${String(stored)}.`,
-    };
-  }
-  return null;
+  if (stored === value) return null;
+  return {
+    severity: "warning",
+    rule: "number-precision",
+    given,
+    stored: String(stored),
+    message: `${label} holds whole numbers, rounding the rest: ${given} is stored as ${String(stored)}.`,
+  };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -210,47 +230,92 @@ interface DecimalDigits {
   readonly fraction: string;
 }
 
+/**
+ * Past any number of digits a column declares (PostgreSQL's numeric reaches 1000), so bounding
+ * the decimal point's position here changes no verdict; it only saves building a string of
+ * millions of zeros for a spelling like `1e-99999999`.
+ */
+const POINT_BOUND = 2000;
+
 function checkDecimal(
   limits: Limits<"decimal">,
   value: unknown
 ): ValueVerdict | null {
-  const written =
-    typeof value === "number"
-      ? Number.isFinite(value)
-        ? String(value)
-        : null
-      : typeof value === "string"
-        ? value.trim()
-        : null;
-  if (written === null) return null;
-  const digits = decimalDigits(written);
-  if (digits === null) return null;
+  const written = decimalSpelling(value);
+  const digits = written === null ? null : decimalDigits(written);
+  if (written === null || digits === null) return null;
   // Rounded as the database rounds the text Drizzle binds (the number's shortest spelling), so
   // 1.005 is 1.01 there even though the nearest binary double is a little below 1.005.
-  const stored = roundedTo(digits, limits.scale);
-  const wholeDigits = limits.precision - limits.scale;
-  if (stored.whole.length > wholeDigits) {
-    const carried =
-      stored.whole.length > digits.whole.length
-        ? `, once rounded to ${String(limits.scale)} decimal places`
-        : "";
+  const stored =
+    limits.scale === null ? digits : roundedTo(digits, limits.scale);
+  return (
+    digitsOverflow(limits, written, digits, stored) ??
+    readBackVerdict(limits, written, digits, stored)
+  );
+}
+
+/**
+ * Every decimal column is read back in number mode, so what comes back is the nearest JS number:
+ * a value with more digits than a double carries comes back as another one.
+ */
+function readBackVerdict(
+  limits: Limits<"decimal">,
+  written: string,
+  digits: DecimalDigits,
+  stored: DecimalDigits
+): ValueVerdict | null {
+  const asNumber = Number(spelled(stored));
+  if (!Number.isFinite(asNumber)) {
     return {
       severity: "error",
       rule: "number-out-of-range",
       given: written,
-      message: `${written} needs ${String(stored.whole.length)} digits before the decimal point${carried}; ${limits.label} holds ${String(wholeDigits)}.`,
+      message: `${written} is past the largest number Nextly reads back from ${limits.label}.`,
     };
   }
-  if (stored.fraction !== digits.fraction) {
-    return {
-      severity: "warning",
-      rule: "number-precision",
-      given: written,
-      stored: spelled(stored),
-      message: `${capitalised(limits.label)} keeps ${String(limits.scale)} decimal places: ${written} is stored as ${spelled(stored)}.`,
-    };
-  }
-  return null;
+  const readBack = decimalDigits(String(asNumber)) ?? stored;
+  if (sameDecimal(readBack, digits)) return null;
+  const label = capitalised(limits.label);
+  const message =
+    limits.scale !== null && sameDecimal(readBack, stored)
+      ? `${label} keeps ${String(limits.scale)} decimal places: ${written} is stored as ${spelled(stored)}.`
+      : `${label} is read back as a JS number, which keeps about 15 significant digits: ${written} comes back as ${spelled(readBack)}.`;
+  return {
+    severity: "warning",
+    rule: "number-precision",
+    given: written,
+    stored: spelled(readBack),
+    message,
+  };
+}
+
+/** A decimal value's spelling: a number's shortest one, or the digits a string gives. */
+function decimalSpelling(value: unknown): string | null {
+  if (typeof value === "number")
+    return Number.isFinite(value) ? String(value) : null;
+  return typeof value === "string" ? value.trim() : null;
+}
+
+/** The error for more whole digits than the column declares, once rounded to its scale. */
+function digitsOverflow(
+  limits: Limits<"decimal">,
+  written: string,
+  digits: DecimalDigits,
+  stored: DecimalDigits
+): ValueVerdict | null {
+  if (limits.precision === null || limits.scale === null) return null;
+  const wholeDigits = limits.precision - limits.scale;
+  if (stored.whole.length <= wholeDigits) return null;
+  const carried =
+    stored.whole.length > digits.whole.length
+      ? `, once rounded to ${String(limits.scale)} decimal places`
+      : "";
+  return {
+    severity: "error",
+    rule: "number-out-of-range",
+    given: written,
+    message: `${written} needs ${String(stored.whole.length)} digits before the decimal point${carried}; ${limits.label} holds ${String(wholeDigits)}.`,
+  };
 }
 
 /** A decimal or exponent spelling read into digits, or `null` if it is not a number's. */
@@ -260,20 +325,38 @@ function decimalDigits(written: string): DecimalDigits | null {
   const whole = parts[2] ?? "";
   const fraction = parts[3] ?? "";
   if (whole === "" && fraction === "") return null;
-  // Past any precision either database declares (PostgreSQL's numeric reaches 1000 digits), so a
-  // larger exponent changes no answer and only costs the string it would build.
-  const exponent = Math.max(-1100, Math.min(1100, Number(parts[4] ?? 0)));
-  let all = whole + fraction;
-  let point = whole.length + exponent;
-  if (point < 0) {
-    all = "0".repeat(-point) + all;
-    point = 0;
+  const negative = parts[1] === "-";
+  const all = whole + fraction;
+  const first = all.search(/[1-9]/);
+  if (first === -1) return { negative, whole: "", fraction: "" };
+  const significant = all.slice(first).replace(/0+$/, "");
+  // Where the decimal point sits, counted from the first significant digit: the coefficient and
+  // the exponent are combined before the bound, so `1` followed by 1200 zeros and `e-1200` is 1.
+  const unbounded = whole.length - first + Number(parts[4] ?? 0);
+  const point = Math.max(-POINT_BOUND, Math.min(POINT_BOUND, unbounded));
+  return placed(negative, significant, point);
+}
+
+/** Significant digits with the decimal point `point` places after the first of them. */
+function placed(
+  negative: boolean,
+  significant: string,
+  point: number
+): DecimalDigits {
+  if (point <= 0) {
+    return { negative, whole: "", fraction: "0".repeat(-point) + significant };
   }
-  if (point > all.length) all += "0".repeat(point - all.length);
+  if (point >= significant.length) {
+    return {
+      negative,
+      whole: significant + "0".repeat(point - significant.length),
+      fraction: "",
+    };
+  }
   return {
-    negative: parts[1] === "-",
-    whole: all.slice(0, point).replace(/^0+/, ""),
-    fraction: all.slice(point).replace(/0+$/, ""),
+    negative,
+    whole: significant.slice(0, point),
+    fraction: significant.slice(point),
   };
 }
 
@@ -307,6 +390,10 @@ function incremented(all: string): string {
   return `1${out.join("")}`;
 }
 
+function sameDecimal(a: DecimalDigits, b: DecimalDigits): boolean {
+  return spelled(a) === spelled(b);
+}
+
 function spelled(digits: DecimalDigits): string {
   const zero = digits.whole === "" && digits.fraction === "";
   const sign = digits.negative && !zero ? "-" : "";
@@ -325,15 +412,67 @@ function checkText(
   value: unknown
 ): ValueVerdict | null {
   if (typeof value !== "string") return null;
-  if (!limits.nulAllowed && value.includes(NUL)) {
+  return (
+    nulVerdict(limits, value) ??
+    surrogateVerdict(limits, value) ??
+    characterSetVerdict(limits, value) ??
+    charWidthVerdict(limits, value) ??
+    byteWidthVerdict(limits, value)
+  );
+}
+
+function nulVerdict(
+  limits: Limits<"text">,
+  value: string
+): ValueVerdict | null {
+  if (limits.nulAllowed || !value.includes(NUL)) return null;
+  return {
+    severity: "error",
+    rule: "text-nul",
+    given: describedText(value),
+    message: `${capitalised(limits.label)} cannot hold the NUL character (U+0000), and this text has one.`,
+  };
+}
+
+/**
+ * Text holding half a surrogate pair standing alone (U+D800 to U+DFFF), which JSON can carry as an
+ * escape. No database stores it: the drivers encode text for the wire, where it has no spelling,
+ * and send U+FFFD in its place.
+ */
+function surrogateVerdict(
+  limits: Limits<"text">,
+  value: string
+): ValueVerdict | null {
+  if (isWellFormed(value)) return null;
+  return {
+    severity: "error",
+    rule: "text-unpaired-surrogate",
+    given: describedText(value),
+    message: `${capitalised(limits.label)} cannot hold half a surrogate pair standing alone, and this text has one; it would be stored with U+FFFD in its place.`,
+  };
+}
+
+/** Text with a character the column's character set does not have. */
+function characterSetVerdict(
+  limits: Limits<"text">,
+  value: string
+): ValueVerdict | null {
+  const charset = limits.characterSet;
+  if (charset === UTF8) return null;
+  for (const char of value) {
+    const point = char.codePointAt(0) ?? 0;
+    if (charset.bytesOf(point) !== null) continue;
+    const named = `U+${point.toString(16).toUpperCase().padStart(4, "0")}`;
     return {
       severity: "error",
-      rule: "text-nul",
+      rule: "text-charset",
       given: describedText(value),
-      message: `${capitalised(limits.label)} cannot hold the NUL character (U+0000), and this text has one.`,
+      message: charset.known
+        ? `${capitalised(limits.label)} has no character ${named}, and this text holds it.`
+        : `Nextly cannot tell whether ${limits.label} holds ${named}, which this text holds: it knows only that the column keeps ASCII.`,
     };
   }
-  return charWidthVerdict(limits, value) ?? byteWidthVerdict(limits, value);
+  return null;
 }
 
 /** Text past a width counted in characters. */
@@ -353,21 +492,21 @@ function charWidthVerdict(
   };
 }
 
-/** Text past a width counted in UTF-8 bytes. */
+/** Text past a width counted in bytes of the column's character set. */
 function byteWidthVerdict(
   limits: Limits<"text">,
   value: string
 ): ValueVerdict | null {
-  // A UTF-16 unit is at most three UTF-8 bytes, so a short string needs no count.
-  if (limits.maxBytes === null || value.length <= limits.maxBytes / 3)
+  // No character set spends more than four bytes on one UTF-16 unit, so a short string needs no count.
+  if (limits.maxBytes === null || value.length * 4 <= limits.maxBytes)
     return null;
-  const bytes = utf8Bytes(value);
+  const bytes = bytesIn(value, limits.characterSet);
   if (bytes <= limits.maxBytes) return null;
   return {
     severity: "error",
     rule: "text-too-long",
     given: describedText(value),
-    message: `${capitalised(limits.label)} holds ${String(limits.maxBytes)} bytes, and this text is ${String(bytes)} bytes as UTF-8.`,
+    message: `${capitalised(limits.label)} holds ${String(limits.maxBytes)} bytes, and this text is ${String(bytes)} bytes as ${limits.characterSet === UTF8 ? "UTF-8" : limits.characterSet.name}.`,
   };
 }
 
@@ -375,65 +514,58 @@ function checkJson(
   limits: Limits<"json">,
   value: unknown
 ): ValueVerdict | null {
-  if (limits.nulAllowed || !holdsNul(value)) return null;
-  return {
-    severity: "error",
-    rule: "text-nul",
-    given: "a JSON value",
-    message: `${capitalised(limits.label)} cannot hold the NUL character (U+0000) in a string or a key, and this value has one.`,
-  };
+  const found = unstorableString(value, limits);
+  if (found === null) return null;
+  const label = capitalised(limits.label);
+  return found === "nul"
+    ? {
+        severity: "error",
+        rule: "text-nul",
+        given: "a JSON value",
+        message: `${label} cannot hold the NUL character (U+0000) in a string or a key, and this value has one.`,
+      }
+    : {
+        severity: "error",
+        rule: "text-unpaired-surrogate",
+        given: "a JSON value",
+        message: `${label} cannot hold half a surrogate pair standing alone in a string or a key, and this value has one.`,
+      };
 }
 
 /**
- * Whether a JSON value holds a NUL anywhere: in a string, or in an object's key. A value handed
- * over as its serialized text is read first, since the escape `\u0000` spells the character there.
+ * The first reason a JSON value's strings or keys cannot be stored, walking each object once
+ * however often it is reached. A string value is checked as the string it is.
  */
-function holdsNul(value: unknown): boolean {
-  if (typeof value !== "string") return graphHoldsNul(value);
-  const parsed = parsedJson(value);
-  return parsed.ok ? graphHoldsNul(parsed.value) : value.includes(NUL);
-}
-
-function parsedJson(
-  text: string
-): { ok: true; value: unknown } | { ok: false } {
-  try {
-    return { ok: true, value: JSON.parse(text) as unknown };
-  } catch {
-    return { ok: false };
-  }
-}
-
-/** A walk over a value's strings and keys, each object once however often it is reached. */
-function graphHoldsNul(root: unknown): boolean {
+function unstorableString(
+  root: unknown,
+  limits: Limits<"json">
+): "nul" | "surrogate" | null {
   const seen = new WeakSet<object>();
   const pending: unknown[] = [root];
   while (pending.length > 0) {
     const next = pending.pop();
-    if (
-      typeof next === "string"
-        ? next.includes(NUL)
-        : keysHoldNul(next, seen, pending)
-    ) {
-      return true;
+    const strings =
+      typeof next === "string" ? [next] : keysOf(next, seen, pending);
+    for (const text of strings) {
+      if (!limits.nulAllowed && text.includes(NUL)) return "nul";
+      if (!limits.loneSurrogatesAllowed && !isWellFormed(text))
+        return "surrogate";
     }
   }
-  return false;
+  return null;
 }
 
-/** For an object not yet walked: whether a key holds a NUL. Its values are queued for the walk. */
-function keysHoldNul(
+/** For an object not yet walked, its keys; its values are queued for the walk. */
+function keysOf(
   node: unknown,
   seen: WeakSet<object>,
   pending: unknown[]
-): boolean {
-  if (node === null || typeof node !== "object" || seen.has(node)) return false;
+): string[] {
+  if (node === null || typeof node !== "object" || seen.has(node)) return [];
   seen.add(node);
-  for (const [key, inner] of Object.entries(node)) {
-    if (key.includes(NUL)) return true;
-    pending.push(inner);
-  }
-  return false;
+  const entries = Object.entries(node);
+  for (const [, inner] of entries) pending.push(inner);
+  return entries.map(([key]) => key);
 }
 
 /** The number of characters (code points) in `value`, which is what a column width counts. */
@@ -443,15 +575,14 @@ function codePoints(value: string): number {
   return count;
 }
 
-/**
- * The bytes `value` takes as UTF-8. A lone surrogate counts as the three bytes of U+FFFD, which
- * is what the drivers send in its place.
- */
-function utf8Bytes(value: string): number {
+/** The bytes `value` takes in `charset`; its characters are already known to be in the set. */
+function bytesIn(
+  value: string,
+  charset: Limits<"text">["characterSet"]
+): number {
   let bytes = 0;
   for (const char of value) {
-    const point = char.codePointAt(0) ?? 0;
-    bytes += point < 0x80 ? 1 : point < 0x800 ? 2 : point < 0x10000 ? 3 : 4;
+    bytes += charset.bytesOf(char.codePointAt(0) ?? 0) ?? 0;
   }
   return bytes;
 }

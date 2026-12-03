@@ -12,6 +12,7 @@ const mysqlDate: TargetColumn = {
   dialect: "mysql",
   kind: "timestamp",
   dialectType: "timestamp",
+  truncatesFractionalSeconds: false,
 };
 const mysqlTitle: TargetColumn = { dialect: "mysql", kind: "text" };
 

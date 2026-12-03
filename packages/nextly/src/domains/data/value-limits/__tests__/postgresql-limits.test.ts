@@ -236,17 +236,101 @@ describe("PostgreSQL value limits", () => {
       expect(verdictShape(column, [1, { b: ["ok"] }])).toBeNull();
     });
 
-    it("reads a value handed over as its serialized text", () => {
-      expect(verdictShape(column, JSON.stringify({ a: "x\u0000" }))).toEqual(
-        error("text-nul")
+    it("checks a string value as the string it is, not as serialized JSON", () => {
+      // A JSON string whose text spells an escape holds no NUL, and PostgreSQL stores it.
+      expect(verdictShape(column, JSON.stringify({ a: "x\u0000" }))).toBeNull();
+      expect(verdictShape(column, "x\u0000")).toEqual(error("text-nul"));
+    });
+
+    it("refuses half a surrogate pair in a string or a key", () => {
+      expect(verdictShape(column, { a: "x\uD800" })).toEqual(
+        error("text-unpaired-surrogate")
       );
-      expect(verdictShape(column, JSON.stringify({ a: "x" }))).toBeNull();
+      expect(verdictShape(column, { "k\uDC00": 1 })).toEqual(
+        error("text-unpaired-surrogate")
+      );
     });
 
     it("walks an object reached twice only once", () => {
       const shared = { a: "ok" };
       expect(verdictShape(column, [shared, shared, { b: shared }])).toBeNull();
     });
+  });
+
+  describe("numbers by their live column", () => {
+    it("judges a float field by the decimal(10,2) an older table holds it in", () => {
+      const legacyFloat = pg({
+        kind: "double",
+        dialectType: "numeric",
+        precision: 10,
+        scale: 2,
+      });
+      expect(verdictShape(legacyFloat, 3.14159)).toEqual(
+        warning("number-precision", "3.14")
+      );
+      expect(verdictShape(legacyFloat, 123_456_789.5)).toEqual(
+        error("number-out-of-range")
+      );
+      expect(
+        verdictShape(pg({ kind: "double", dialectType: "float8" }), 3.14159)
+      ).toBeNull();
+    });
+
+    it("reads the integer width from the live type", () => {
+      expect(
+        verdictShape(
+          pg({ kind: "integer", dialectType: "int8" }),
+          3_000_000_000
+        )
+      ).toBeNull();
+      expect(
+        verdictShape(pg({ kind: "integer", dialectType: "int2" }), 40_000)
+      ).toEqual(error("number-out-of-range"));
+      expect(
+        checkValue(pg({ kind: "integer", dialectType: "int4" }), 3_000_000_000)
+          ?.message
+      ).toBe(
+        "3000000000 is outside -2147483648 to 2147483647, the whole numbers a PostgreSQL int4 column holds."
+      );
+    });
+
+    it("prefers the digits the live type spells to the descriptor's", () => {
+      const live = pg({
+        kind: "decimal",
+        dialectType: "numeric(4,1)",
+        precision: 10,
+        scale: 2,
+      });
+      expect(verdictShape(live, 1000)).toEqual(error("number-out-of-range"));
+      expect(verdictShape(live, 999.9)).toBeNull();
+    });
+
+    it("warns where a wide decimal comes back through a JS number", () => {
+      const wide = pg({
+        kind: "decimal",
+        dialectType: "numeric",
+        precision: 22,
+        scale: 2,
+      });
+      expect(verdictShape(wide, "12345678901234567890.12")).toEqual(
+        warning("number-precision", "12345678901234567000")
+      );
+      // A spelling of 1 with more zeros than the point's bound, and its shortest one.
+      expect(verdictShape(wide, `1${"0".repeat(1200)}e-1200`)).toBeNull();
+      expect(verdictShape(wide, "1e0")).toBeNull();
+      expect(verdictShape(wide, "1e-1200")).toEqual(
+        warning("number-precision", "0")
+      );
+    });
+  });
+
+  it("refuses half a surrogate pair in text", () => {
+    expect(verdictShape(pg({ kind: "text" }), "x\uD800y")).toEqual(
+      error("text-unpaired-surrogate")
+    );
+    expect(checkValue(pg({ kind: "text" }), "x\uD800y")?.message).toBe(
+      "A PostgreSQL text column cannot hold half a surrogate pair standing alone, and this text has one; it would be stored with U+FFFD in its place."
+    );
   });
 
   it("finds nothing a boolean or a double column cannot hold", () => {

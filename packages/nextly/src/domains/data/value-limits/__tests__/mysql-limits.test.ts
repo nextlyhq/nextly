@@ -18,7 +18,12 @@ const my = (column: Omit<TargetColumn, "dialect">): TargetColumn => ({
 
 describe("MySQL value limits", () => {
   describe("a date field's timestamp column", () => {
-    const column = my({ kind: "timestamp", dialectType: "timestamp" });
+    // A session known to round, MySQL's default: the unknown and truncating cases are below.
+    const column = my({
+      kind: "timestamp",
+      dialectType: "timestamp",
+      truncatesFractionalSeconds: false,
+    });
 
     it.each([
       ["the first second it holds", "1970-01-01T00:00:01.000Z", null],
@@ -62,6 +67,44 @@ describe("MySQL value limits", () => {
       ["a whole second", "2024-05-01T10:00:00.000Z", null],
     ])("%s", (_name, value, expected) => {
       expect(verdictShape(column, value)).toEqual(expected);
+    });
+
+    it("cuts instead where the session truncates fractions", () => {
+      const cuts = my({
+        kind: "timestamp",
+        dialectType: "timestamp",
+        truncatesFractionalSeconds: true,
+      });
+      expect(verdictShape(cuts, "1970-01-01T00:00:00.999Z")).toEqual(
+        error("date-out-of-range")
+      );
+      expect(verdictShape(cuts, "2038-01-19T03:14:07.999Z")).toEqual(
+        warning("date-precision", "2038-01-19T03:14:07.000Z")
+      );
+      expect(verdictShape(cuts, "2024-05-01T10:00:00.500Z")).toEqual(
+        warning("date-precision", "2024-05-01T10:00:00.000Z")
+      );
+    });
+
+    it("holds a date to both outcomes when the session's mode is not known", () => {
+      const either = my({ kind: "timestamp", dialectType: "timestamp" });
+      // Rounding keeps it in range; cutting would take it to the excluded first second.
+      expect(verdictShape(either, "1970-01-01T00:00:00.999Z")).toEqual(
+        error("date-out-of-range")
+      );
+      // Cutting keeps it in range; rounding would carry it past the last second.
+      expect(verdictShape(either, "2038-01-19T03:14:07.500Z")).toEqual(
+        error("date-out-of-range")
+      );
+      expect(verdictShape(either, "2024-05-01T10:00:00.700Z")).toEqual(
+        warning("date-precision", "2024-05-01T10:00:01.000Z")
+      );
+      expect(checkValue(either, "2024-05-01T10:00:00.700Z")?.message).toBe(
+        "A MySQL timestamp column keeps whole seconds, rounded to the nearest (or cut, where the server truncates fractions): 2024-05-01T10:00:00.700Z is stored as 2024-05-01T10:00:01.000Z."
+      );
+      expect(checkValue(either, "1970-01-01T00:00:00.999Z")?.message).toBe(
+        "1970-01-01T00:00:00.999Z is before 1970-01-01T00:00:01.000Z, the earliest date a MySQL timestamp column holds. It would be stored as 1970-01-01T00:00:00.000Z."
+      );
     });
 
     it("is a timestamp when the live type is not known", () => {
@@ -185,6 +228,45 @@ describe("MySQL value limits", () => {
       );
     });
 
+    it("reads the width and sign from the live type", () => {
+      const unsigned = my({ kind: "integer", dialectType: "int unsigned" });
+      expect(verdictShape(unsigned, -1)).toEqual(error("number-out-of-range"));
+      expect(verdictShape(unsigned, 3_000_000_000)).toBeNull();
+      expect(verdictShape(unsigned, 4_294_967_295)).toBeNull();
+      expect(verdictShape(unsigned, 4_294_967_296)).toEqual(
+        error("number-out-of-range")
+      );
+      // ZEROFILL implies UNSIGNED, whatever the display width says.
+      const zerofill = my({
+        kind: "integer",
+        dialectType: "int(11) unsigned zerofill",
+      });
+      expect(verdictShape(zerofill, -1)).toEqual(error("number-out-of-range"));
+      const bigUnsigned = my({
+        kind: "bigint",
+        dialectType: "bigint unsigned",
+      });
+      expect(verdictShape(bigUnsigned, 2 ** 63)).toBeNull();
+      expect(verdictShape(bigUnsigned, 2 ** 64)).toEqual(
+        error("number-out-of-range")
+      );
+      const medium = my({ kind: "integer", dialectType: "mediumint" });
+      expect(verdictShape(medium, 8_388_607)).toBeNull();
+      expect(verdictShape(medium, 8_388_608)).toEqual(
+        error("number-out-of-range")
+      );
+      // A wider live type than the kind says holds what the kind's default would refuse.
+      expect(
+        verdictShape(
+          my({ kind: "integer", dialectType: "bigint" }),
+          3_000_000_000
+        )
+      ).toBeNull();
+      expect(checkValue(unsigned, -1)?.message).toBe(
+        "-1 is outside 0 to 4294967295, the whole numbers a MySQL int unsigned column holds."
+      );
+    });
+
     it("says what is stored in its message", () => {
       expect(checkValue(column, 1.5)?.message).toBe(
         "A MySQL int column holds whole numbers, rounding the rest: 1.5 is stored as 2."
@@ -210,6 +292,44 @@ describe("MySQL value limits", () => {
       expect(verdictShape(live, 123_456_789.1)).toEqual(
         error("number-out-of-range")
       );
+    });
+
+    it("judges a float field by its live column, which an older table holds as decimal(10,2)", () => {
+      const legacyFloat = my({ kind: "double", dialectType: "decimal(10,2)" });
+      expect(verdictShape(legacyFloat, 3.14159)).toEqual(
+        warning("number-precision", "3.14")
+      );
+      expect(verdictShape(legacyFloat, 123_456_789.5)).toEqual(
+        error("number-out-of-range")
+      );
+      expect(verdictShape(legacyFloat, 0.5)).toBeNull();
+      expect(
+        verdictShape(my({ kind: "double", dialectType: "double" }), 3.14159)
+      ).toBeNull();
+    });
+
+    it("prefers the live type's digits to the descriptor's", () => {
+      const live = my({
+        kind: "decimal",
+        dialectType: "decimal(4,1)",
+        precision: 10,
+        scale: 2,
+      });
+      expect(verdictShape(live, 1000)).toEqual(error("number-out-of-range"));
+      expect(
+        verdictShape(my({ kind: "decimal", dialectType: "decimal(10)" }), 1.5)
+      ).toEqual(warning("number-precision", "2"));
+    });
+
+    it("warns where a wide decimal comes back through a JS number", () => {
+      const wide = my({ kind: "decimal", dialectType: "decimal(22,2)" });
+      expect(verdictShape(wide, "12345678901234567890.12")).toEqual(
+        warning("number-precision", "12345678901234567000")
+      );
+      expect(checkValue(wide, "12345678901234567890.12")?.message).toBe(
+        "A MySQL decimal(22,2) column is read back as a JS number, which keeps about 15 significant digits: 12345678901234567890.12 comes back as 12345678901234567000."
+      );
+      expect(verdictShape(wide, "1234567890123.45")).toBeNull();
     });
 
     it("is decimal(10,2) when nothing says otherwise", () => {
@@ -277,6 +397,80 @@ describe("MySQL value limits", () => {
       expect(verdictShape(my({ kind: "fkSingle" }), "a".repeat(37))).toEqual(
         error("text-too-long")
       );
+    });
+
+    it("refuses a character outside the column's character set", () => {
+      const latin1 = my({
+        kind: "shortText",
+        dialectType: "varchar(10)",
+        characterSet: "latin1",
+      });
+      expect(verdictShape(latin1, "café")).toBeNull();
+      // Windows-1252's euro sign is in MySQL's latin1; U+0100 and an emoji are not.
+      expect(verdictShape(latin1, "5 €")).toBeNull();
+      expect(verdictShape(latin1, "Ā")).toEqual(error("text-charset"));
+      expect(checkValue(latin1, "a😀")?.message).toBe(
+        "A MySQL varchar(10) column (latin1) has no character U+1F600, and this text holds it."
+      );
+      const utf8mb3 = my({
+        kind: "longText",
+        dialectType: "text",
+        characterSet: "utf8",
+      });
+      expect(verdictShape(utf8mb3, "é")).toBeNull();
+      expect(verdictShape(utf8mb3, "😀")).toEqual(error("text-charset"));
+      expect(
+        verdictShape(my({ kind: "longText", characterSet: "utf8mb4" }), "😀")
+      ).toBeNull();
+    });
+
+    it("counts a text column's bytes in its own character set", () => {
+      const latin1 = my({
+        kind: "longText",
+        dialectType: "text",
+        characterSet: "latin1",
+      });
+      // One byte each in latin1, two in UTF-8.
+      expect(verdictShape(latin1, "é".repeat(60_000))).toBeNull();
+      expect(
+        verdictShape(
+          my({ kind: "longText", dialectType: "text" }),
+          "é".repeat(60_000)
+        )
+      ).toEqual(error("text-too-long"));
+      const utf16 = my({
+        kind: "longText",
+        dialectType: "text",
+        characterSet: "utf16",
+      });
+      expect(checkValue(utf16, "a".repeat(40_000))?.message).toBe(
+        "A MySQL text column (utf16) holds 65535 bytes, and this text is 80000 bytes as utf16."
+      );
+    });
+
+    it("reports text outside ASCII in a character set it does not know", () => {
+      const gbk = my({
+        kind: "shortText",
+        dialectType: "varchar(20)",
+        characterSet: "gbk",
+      });
+      expect(verdictShape(gbk, "plain ascii")).toBeNull();
+      expect(checkValue(gbk, "é")?.message).toBe(
+        "Nextly cannot tell whether a MySQL varchar(20) column (gbk) holds U+00E9, which this text holds: it knows only that the column keeps ASCII."
+      );
+    });
+
+    it("refuses half a surrogate pair, in text and in JSON", () => {
+      expect(verdictShape(my({ kind: "longText" }), "x\uD800y")).toEqual(
+        error("text-unpaired-surrogate")
+      );
+      expect(verdictShape(my({ kind: "json" }), { a: "x\uDC00" })).toEqual(
+        error("text-unpaired-surrogate")
+      );
+      // A pair, whole, is one character.
+      expect(
+        verdictShape(my({ kind: "longText" }), "x\uD83D\uDE00y")
+      ).toBeNull();
     });
 
     it("keeps a NUL character, in text and in JSON", () => {

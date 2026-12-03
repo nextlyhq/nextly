@@ -134,9 +134,41 @@ const PROBES: Array<{
     } as unknown as FieldDefinition,
     shape: "number",
     values: [
-      0.1, 12_345_678.99, 123_456_789, 1.005, 1.004, -1.005, 2.675,
-      99_999_999.995, 1e-7,
+      0.1,
+      12_345_678.99,
+      123_456_789,
+      1.005,
+      1.004,
+      -1.005,
+      2.675,
+      99_999_999.995,
+      1e-7,
+      "1234567890123456.78",
+      "123456789012345678.12",
     ],
+  },
+  {
+    // Wider than a double carries, so what is read back through a JS number can differ.
+    field: {
+      name: "amount",
+      type: "number",
+      dbType: "decimal",
+      precision: 22,
+      scale: 2,
+    } as unknown as FieldDefinition,
+    shape: "number",
+    values: ["12345678901234567890.12", "1234567890123.45", 0.5],
+  },
+  {
+    // A float field: the column descriptor says `double`, but the Schema Builder's creator still
+    // renders it `decimal(10,2)` on PostgreSQL and MySQL, as older tables hold it.
+    field: {
+      name: "ratio",
+      type: "number",
+      options: { format: "float" },
+    } as unknown as FieldDefinition,
+    shape: "number",
+    values: [3.14159, 123_456_789.5, 0.5],
   },
   {
     field: {
@@ -152,12 +184,13 @@ const PROBES: Array<{
       "😀".repeat(10),
       "😀".repeat(11),
       "a\u0000b",
+      "x\uD800y",
     ],
   },
   {
     field: { name: "email", type: "email" } as FieldDefinition,
     shape: "text",
-    values: ["a".repeat(255), "a".repeat(256), "a\u0000b"],
+    values: ["a".repeat(255), "a".repeat(256), "a\u0000b", "x\uDC00y"],
   },
   {
     field: { name: "body", type: "textarea" } as FieldDefinition,
@@ -168,18 +201,26 @@ const PROBES: Array<{
       "é".repeat(32_767),
       "é".repeat(32_768),
       "a\u0000b",
+      "x\uD800y",
     ],
   },
   {
     field: { name: "data", type: "json" } as FieldDefinition,
     shape: "json",
-    values: [{ a: "x" }, { a: "x\u0000" }, { "k\u0000": 1 }],
+    values: [
+      { a: "x" },
+      { a: "x\u0000" },
+      { "k\u0000": 1 },
+      { a: "x\uD800" },
+      // A string value whose text spells an escape: it holds no NUL.
+      JSON.stringify({ a: "x\u0000" }),
+    ],
   },
 ];
 
 /** The rules each database's run must reach, so agreement cannot come from an unreached rule. */
 const RULES_REACHED: Record<SupportedDialect, string[]> = {
-  sqlite: ["date-precision"],
+  sqlite: ["date-precision", "number-precision", "text-unpaired-surrogate"],
   postgresql: [
     "date-out-of-range",
     "number-not-whole",
@@ -187,6 +228,7 @@ const RULES_REACHED: Record<SupportedDialect, string[]> = {
     "number-precision",
     "text-nul",
     "text-too-long",
+    "text-unpaired-surrogate",
   ],
   mysql: [
     "date-out-of-range",
@@ -194,31 +236,50 @@ const RULES_REACHED: Record<SupportedDialect, string[]> = {
     "number-out-of-range",
     "number-precision",
     "text-too-long",
+    "text-unpaired-surrogate",
   ],
 };
+
+/** What the import engine reads from a MySQL session and columns beside the column types. */
+interface SessionFacts {
+  truncatesFractionalSeconds?: boolean;
+  characterSets: Map<string, string>;
+}
 
 /** The target column a field reached: the descriptor's kind, and the live type and sizes. */
 function targetColumnOf(
   dialect: SupportedDialect,
   field: FieldDefinition,
-  live: ColumnSpec
+  live: ColumnSpec,
+  session: SessionFacts
 ): TargetColumn {
   const descriptor = getColumnDescriptor(field, dialect, "collection");
   if (descriptor === null) throw new Error(`${field.name} has no column`);
-  const modifier = live.typeModifier ?? "";
-  const sizes = /^(\d+)(?:,(\d+))?$/.exec(modifier);
-  const isDecimal = descriptor.kind === "decimal";
+  const characterSet = session.characterSets.get(live.name);
   return {
     dialect,
     kind: descriptor.kind,
     dialectType: live.type,
-    ...(sizes && !isDecimal ? { length: Number(sizes[1]) } : {}),
-    ...(isDecimal
-      ? {
-          precision: sizes ? Number(sizes[1]) : descriptor.precision,
-          scale: sizes?.[2] !== undefined ? Number(sizes[2]) : descriptor.scale,
-        }
+    ...sizesBeside(live),
+    ...(characterSet !== undefined ? { characterSet } : {}),
+    ...(session.truncatesFractionalSeconds !== undefined
+      ? { truncatesFractionalSeconds: session.truncatesFractionalSeconds }
       : {}),
+  };
+}
+
+/**
+ * The sizes PostgreSQL reports beside a type rather than in it: a varchar's width, or a numeric's
+ * digits. The live type decides which, whatever the field's kind says it is.
+ */
+function sizesBeside(live: ColumnSpec): Partial<TargetColumn> {
+  const sizes = /^(\d+)(?:,(\d+))?$/.exec(live.typeModifier ?? "");
+  if (!sizes) return {};
+  if (!/^(?:numeric|decimal)/.test(live.type))
+    return { length: Number(sizes[1]) };
+  return {
+    precision: Number(sizes[1]),
+    ...(sizes[2] !== undefined ? { scale: Number(sizes[2]) } : {}),
   };
 }
 
@@ -233,6 +294,21 @@ function bound(
   return value;
 }
 
+/**
+ * What was read back, as the field's value: the serialized text `bound` wrote for a JSON field on
+ * SQLite is read into its value again. Only there, since PostgreSQL and MySQL hand the value back
+ * already, and a JSON string value that happens to spell JSON must stay a string.
+ */
+function unbound(
+  dialect: SupportedDialect,
+  shape: Shape,
+  read: unknown
+): unknown {
+  return shape === "json" && dialect === "sqlite" && typeof read === "string"
+    ? (JSON.parse(read) as unknown)
+    : read;
+}
+
 /** Whether what was read back is `expected`, compared as the field's shape reads. */
 function readsAs(shape: Shape, read: unknown, expected: unknown): boolean {
   switch (shape) {
@@ -242,15 +318,32 @@ function readsAs(shape: Shape, read: unknown, expected: unknown): boolean {
         read.getTime() === Date.parse(expected as string)
       );
     case "number":
-      return read !== null && Number(read) === Number(expected);
+      // Compared by their digits: two spellings a JS number rounds alike are still different
+      // values, which is the very change a wide decimal suffers on the way back.
+      return (
+        read !== null &&
+        read !== undefined &&
+        digitsOf(read) === digitsOf(expected)
+      );
     case "text":
       return read === expected;
-    case "json": {
-      const parsed =
-        typeof read === "string" ? (JSON.parse(read) as unknown) : read;
-      return JSON.stringify(parsed) === JSON.stringify(expected);
-    }
+    case "json":
+      return JSON.stringify(read) === JSON.stringify(expected);
   }
+}
+
+/** A number's or a decimal spelling's digits, in one canonical form: sign, digits, exponent. */
+function digitsOf(value: unknown): string {
+  const parts = /^([+-])?(\d*)(?:\.(\d*))?(?:e([+-]?\d+))?$/i.exec(
+    String(value).trim()
+  );
+  if (!parts) return `not a number: ${String(value)}`;
+  const all = `${parts[2] ?? ""}${parts[3] ?? ""}`;
+  const first = all.search(/[1-9]/);
+  if (first === -1) return "0";
+  const significant = all.slice(first).replace(/0+$/, "");
+  const exponent = (parts[2] ?? "").length - first + Number(parts[4] ?? 0);
+  return `${parts[1] === "-" ? "-" : ""}0.${significant}e${String(exponent)}`;
 }
 
 /** A value as a failure names it: long text by its size. */
@@ -262,7 +355,7 @@ function named(value: unknown): string {
   return JSON.stringify(value);
 }
 
-/** What one write did: refused, or kept something that was read back. */
+/** What one write did: refused, or kept something that was read back. A failed read is not either. */
 type Outcome = { refused: true } | { refused: false; read: unknown };
 
 /** Whether what the database did is what the verdict predicted. */
@@ -302,6 +395,7 @@ for (const entry of DIALECTS) {
     let adapter: TestAdapter;
     let db: QueryDb;
     let liveColumns: Map<string, ColumnSpec>;
+    const session: SessionFacts = { characterSets: new Map() };
     // Per-run name, so this can never collide with a real table in a shared database.
     const tableName = `dc_vl${randomBytes(6).toString("hex")}`;
     const quoted =
@@ -333,26 +427,54 @@ for (const entry of DIALECTS) {
       liveColumns = new Map(
         (snapshot.tables[0]?.columns ?? []).map(column => [column.name, column])
       );
+      if (entry.dialect === "mysql") {
+        // What the import engine reads beside the types on MySQL: whether this server cuts
+        // fractional seconds, and each text column's character set.
+        const [mode] = await adapter.executeQuery<{ mode: string }>(
+          "SELECT @@SESSION.sql_mode AS mode"
+        );
+        session.truncatesFractionalSeconds = /TIME_TRUNCATE_FRACTIONAL/.test(
+          mode?.mode ?? ""
+        );
+        const sets = await adapter.executeQuery<{
+          name: string;
+          charset: string | null;
+        }>(
+          "SELECT COLUMN_NAME AS name, CHARACTER_SET_NAME AS charset FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?",
+          [tableName]
+        );
+        for (const row of sets) {
+          if (row.charset) session.characterSets.set(row.name, row.charset);
+        }
+      }
     }, 30000);
 
     /** Writes one row holding `value` in `field`, through the runtime table, and reads it back. */
     async function writeAndRead(
       id: string,
-      field: string,
+      probe: (typeof PROBES)[number],
       value: unknown
     ): Promise<Outcome> {
+      const field = probe.field.name;
       try {
         await db
           .insert(table)
           .values({ id, title: id, slug: id, [field]: value });
-        const rows = await db
-          .select()
-          .from(table)
-          .where(eq(table.id as never, id));
-        return { refused: false, read: rows[0]?.[field] };
       } catch {
         return { refused: true };
       }
+      // Outside the catch: a read that fails is a broken run, never a refusal that would agree
+      // with an error verdict.
+      const rows = await db
+        .select()
+        .from(table)
+        .where(eq(table.id as never, id));
+      if (rows.length !== 1)
+        throw new Error(`${id}: written, but not read back`);
+      return {
+        refused: false,
+        read: unbound(entry.dialect, probe.shape, rows[0]?.[field]),
+      };
     }
 
     afterAll(async () => {
@@ -376,14 +498,19 @@ for (const entry of DIALECTS) {
           disagreements.push(`${probe.field.name}: no live column`);
           continue;
         }
-        const column = targetColumnOf(entry.dialect, probe.field, live);
+        const column = targetColumnOf(
+          entry.dialect,
+          probe.field,
+          live,
+          session
+        );
 
         for (const value of probe.values) {
           const verdict = checkValue(column, value);
           if (verdict) rulesFired.add(verdict.rule);
           const outcome = await writeAndRead(
             `r${String(row++)}`,
-            probe.field.name,
+            probe,
             bound(entry.dialect, probe.shape, value)
           );
           if (!agrees(probe.shape, value, verdict, outcome)) {
