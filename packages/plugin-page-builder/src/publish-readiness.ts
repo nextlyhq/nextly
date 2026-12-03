@@ -703,13 +703,44 @@ const READINESS_BODY = z.union([
     .refine(body => body.fields.length + (body.sharedFields?.length ?? 0) > 0),
 ]);
 
+/** One stored read: the fields it names, in a language or in none. */
+interface StoredRead {
+  readonly fields: readonly string[];
+  readonly locale?: string;
+}
+
 /**
- * The blocks documents a publish of chosen stored parts puts live: each
- * field kept per language in each chosen language, and each field kept once
- * for every language once, read as the caller reads the stored form an
- * editor's preview shows. Read as them, so a document or a field they may
- * not read is refused, never answered for. A document read twice the same
- * is judged once. Exported for its tests.
+ * The reads a publish of chosen stored parts asks for: each field kept per
+ * language in each chosen language, and each field kept once for every
+ * language once, in none, since it is the same in every one.
+ */
+function storedReads(
+  body: Pick<
+    PublishReadinessStoredRequest,
+    "fields" | "sharedFields" | "locales"
+  >
+): StoredRead[] {
+  const languages: (string | undefined)[] =
+    body.locales.length === 0 ? [undefined] : [...new Set(body.locales)];
+  const perLanguage =
+    body.fields.length === 0
+      ? []
+      : languages.map(locale =>
+          locale === undefined
+            ? { fields: body.fields }
+            : { fields: body.fields, locale }
+        );
+  const shared = body.sharedFields ?? [];
+  return shared.length === 0
+    ? perLanguage
+    : [...perLanguage, { fields: shared }];
+}
+
+/**
+ * The blocks documents a publish of chosen stored parts puts live, read as
+ * the caller reads the stored form an editor's preview shows. Read as them,
+ * so a document or a field they may not read is refused, never answered for.
+ * A document read twice the same is judged once. Exported for its tests.
  */
 export async function storedDocuments(
   identity: PluginStoredIdentity,
@@ -719,22 +750,8 @@ export async function storedDocuments(
   >,
   read: typeof readStoredFields = readStoredFields
 ): Promise<unknown[]> {
-  const languages: (string | undefined)[] =
-    body.locales.length === 0 ? [undefined] : [...new Set(body.locales)];
-  const shared = body.sharedFields ?? [];
-  const reads: { fields: readonly string[]; locale?: string }[] = [
-    ...(body.fields.length === 0
-      ? []
-      : languages.map(locale => ({
-          fields: body.fields,
-          ...(locale === undefined ? {} : { locale }),
-        }))),
-    // The same in every language, so read in none.
-    ...(shared.length === 0 ? [] : [{ fields: shared }]),
-  ];
-  const seen = new Set<string>();
-  const documents: unknown[] = [];
-  for (const { fields, locale } of reads) {
+  const documents = new Map<string, unknown>();
+  for (const { fields, locale } of storedReads(body)) {
     const found = await read(identity, {
       ...body.stored,
       fields,
@@ -746,12 +763,10 @@ export async function storedDocuments(
       const stored = found.values[field];
       if (stored?.kind !== "value") continue;
       const key = JSON.stringify(stored.value);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      documents.push(stored.value);
+      if (!documents.has(key)) documents.set(key, stored.value);
     }
   }
-  return documents;
+  return [...documents.values()];
 }
 
 const PUBLISH_BODY = z

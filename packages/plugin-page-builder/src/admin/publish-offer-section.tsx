@@ -17,9 +17,9 @@
  * A stored read names each blocks field at top level or through named groups
  * (`hero.body`), as the server's read does: a field in a repeater's rows is
  * not asked about here, and the server still says afterwards what went live
- * without its parts. Which of the fields go live in the parts chosen is not
- * told apart: each is read in each chosen language, which asks about a field
- * kept once for every language with them, never too little.
+ * without its parts. A field kept per language is read in each language
+ * chosen; one kept once for every language, and the page's Layout, only when
+ * the shared fields go live.
  *
  * @module admin/publish-offer-section
  */
@@ -35,6 +35,7 @@ import {
 import { Checkbox, Spinner } from "@nextlyhq/ui";
 import { TriangleAlert } from "lucide-react";
 import {
+  useCallback,
   useEffect,
   useId,
   useRef,
@@ -58,6 +59,7 @@ import {
   publishChosen,
   reportLeftUnpublished,
   requestReadiness,
+  withheldParts,
   type PublishSubject,
 } from "./publish-offer-parts";
 
@@ -83,9 +85,7 @@ export interface OfferSectionSource {
  * The fields a stored read can name: those through no repeater's rows, whose
  * steps are row numbers. Each once.
  */
-export function storableFields(
-  fields: readonly StorableField[]
-): StorableField[] {
+function storableFields(fields: readonly StorableField[]): StorableField[] {
   const byPath = new Map<string, StorableField>();
   for (const field of fields) {
     if (field.path.split(".").some(step => /^\d+$/.test(step))) continue;
@@ -99,41 +99,65 @@ export function storableFields(
   return [...byPath.values()];
 }
 
+/** The blocks fields a publish of `chosen` puts live, by how they are kept. */
+function fieldsGoingLive(
+  storable: readonly StorableField[],
+  chosen: PublishPartsChosen
+): { fields: string[]; sharedFields: string[] } {
+  const pathsOf = (perLanguage: boolean): string[] =>
+    storable
+      .filter(field => field.perLanguage === perLanguage)
+      .map(field => field.path);
+  return {
+    fields: chosen.locales.length === 0 ? [] : pathsOf(true),
+    sharedFields: chosen.shared ? pathsOf(false) : [],
+  };
+}
+
+/** The stored document a request names. */
+function storedOf(
+  document: PublishPartsDocument
+): PublishReadinessStoredRequest["stored"] {
+  return document.kind === "collection"
+    ? { collection: document.slug, id: document.id }
+    : { single: document.slug };
+}
+
+/**
+ * The page's Layout, one of its shared fields, going live with them; a
+ * default Layout is named only when it applies, so a request names what it
+ * asks about.
+ */
+function layoutAsked(
+  source: OfferSectionSource,
+  shared: boolean
+): Pick<PublishReadinessStoredRequest, "layout" | "siteDefault"> {
+  if (!shared) return { layout: null };
+  return source.siteDefault === true
+    ? { layout: source.layout, siteDefault: true }
+    : { layout: source.layout };
+}
+
 /**
  * The readiness request for a publish of `chosen`, or null when it moves
  * nothing a blocks field stores: the fields kept per language where a
  * language is chosen, and those kept once for every language, with the
  * Layout the page names, where the shared fields are.
  */
-export function storedReadinessRequest(
+function storedReadinessRequest(
   source: OfferSectionSource,
   document: PublishPartsDocument,
   chosen: PublishPartsChosen
 ): PublishReadinessStoredRequest | null {
-  const storable = source.fields();
-  const fields =
-    chosen.locales.length === 0
-      ? []
-      : storable.filter(field => field.perLanguage).map(field => field.path);
-  const sharedFields = chosen.shared
-    ? storable.filter(field => !field.perLanguage).map(field => field.path)
-    : [];
+  const { fields, sharedFields } = fieldsGoingLive(source.fields(), chosen);
   if (fields.length === 0 && sharedFields.length === 0) return null;
   return {
-    stored:
-      document.kind === "collection"
-        ? { collection: document.slug, id: document.id }
-        : { single: document.slug },
+    stored: storedOf(document),
     fields,
     ...(sharedFields.length === 0 ? {} : { sharedFields }),
     // Read only where a field kept per language is.
     locales: fields.length === 0 ? [] : chosen.locales,
-    // The page's Layout is one of its shared fields, going live with them.
-    layout: chosen.shared ? source.layout : null,
-    // Sent only when it applies, so a request names what it asks about.
-    ...(chosen.shared && source.siteDefault === true
-      ? { siteDefault: true }
-      : {}),
+    ...layoutAsked(source, chosen.shared),
   };
 }
 
@@ -146,16 +170,13 @@ function usersOf(request: PublishReadinessStoredRequest): string {
 }
 
 /** The section's heading for what the chosen parts need. */
-export function sectionHeading(
+function sectionHeading(
   readiness: PublishReadinessResponse,
   request: PublishReadinessStoredRequest,
   subject: PublishSubject
 ): string {
   const users = usersOf(request);
-  const components = readiness.dependencies.filter(
-    entry => entry.kind === "component"
-  ).length;
-  const layout = readiness.dependencies.some(entry => entry.kind === "layout");
+  const { components, layout } = withheldParts(readiness);
   if (components === 0 && !layout) {
     return readiness.missing === 1
       ? `A component ${users} no longer exists`
@@ -225,38 +246,23 @@ function chosenParts(
   );
 }
 
-/** The section, drawn with the parts as chosen. */
-function OfferSection({
-  source,
-  document,
-  locales,
-  shared,
-}: PublishPartsSectionProps & {
-  source: RefObject<OfferSectionSource>;
-}): JSX.Element | null {
-  const headingId = useId();
-  const publishId = useId();
-  const request = storedReadinessRequest(source.current, document, {
-    locales,
-    shared,
-  });
-  const key = request === null ? null : JSON.stringify(request);
-  const [drawn, setDrawn] = useState<{
-    key: string;
-    answer: Answer;
-  } | null>(null);
-  const asked = useRef<Asked | null>(null);
-  const [choice, setChoice] = useState<Chosen>({
-    publishThem: true,
-    unchecked: new Set(),
-  });
-  const latestChoice = useRef(choice);
-  useEffect(() => {
-    latestChoice.current = choice;
-  });
+/** Draws `answer` for `key`, kept by the request it answers. */
+type DrawAnswer = (key: string, answer: Answer) => void;
 
-  // Asked again whenever the parts chosen change; an answer about parts no
-  // longer chosen is never drawn.
+/**
+ * The answer for `key`, asked again whenever the parts chosen change, so an
+ * answer about parts no longer chosen is never drawn. `asked` holds the
+ * request last asked about, and the answer on its way, for the Confirm.
+ */
+function useOfferAnswer(key: string | null): {
+  shown: Answer | null;
+  asked: RefObject<Asked | null>;
+  draw: DrawAnswer;
+} {
+  const [drawn, setDrawn] = useState<{ key: string; answer: Answer } | null>(
+    null
+  );
+  const asked = useRef<Asked | null>(null);
   useEffect(() => {
     if (key === null) return undefined;
     let current = true;
@@ -270,81 +276,132 @@ function OfferSection({
       current = false;
     };
   }, [key]);
+  const draw = useCallback<DrawAnswer>((drawnKey, answer) => {
+    asked.current = { key: drawnKey, answer: Promise.resolve(answer) };
+    setDrawn({ key: drawnKey, answer });
+  }, []);
+  return { shown: drawn?.key === key ? drawn.answer : null, asked, draw };
+}
 
-  // A new answer starts with everything the author may publish chosen.
-  const shownAnswer = drawn?.key === key ? drawn.answer : null;
-  const readiness =
-    shownAnswer?.status === "found" ? shownAnswer.readiness : null;
-  useEffect(() => {
-    setChoice({ publishThem: true, unchecked: new Set() });
-  }, [readiness]);
+/** What the Confirm reads, current when it is pressed. */
+interface ConfirmContext {
+  readonly source: RefObject<OfferSectionSource>;
+  readonly document: PublishPartsDocument;
+  readonly asked: RefObject<Asked | null>;
+  readonly draw: DrawAnswer;
+  readonly choice: RefObject<Chosen>;
+}
 
-  useBeforePublishParts(async sent => {
-    const sentRequest = storedReadinessRequest(source.current, document, sent);
-    if (sentRequest === null) return;
-    const sentKey = JSON.stringify(sentRequest);
-    // Waited for while it is on its way: the Confirm is held meanwhile.
-    const before =
-      asked.current?.key === sentKey ? await asked.current.answer : null;
-    // Parts the author never saw an answer about are asked about first.
-    if (before === null) {
-      const found = await answerTo(sentRequest);
-      asked.current = { key: sentKey, answer: Promise.resolve(found) };
-      setDrawn({ key: sentKey, answer: found });
-      if (found.status === "found" && found.readiness.dependencies.length > 0) {
-        throw new DOMException("Check what goes live with it.", "AbortError");
-      }
-      return;
-    }
-    // An answer that could not be had publishes as chosen, as the section
-    // said it would.
-    if (before.status !== "found") return;
-    // Asked again: what is stored may have changed since it was drawn.
-    const again = await answerTo(sentRequest);
-    const now = again.status === "found" ? again.readiness : before.readiness;
-    if (partsOf(now) !== partsOf(before.readiness)) {
-      const changed: Answer = {
-        status: "found",
-        readiness: now,
-        changed: true,
-      };
-      asked.current = { key: sentKey, answer: Promise.resolve(changed) };
-      setDrawn({ key: sentKey, answer: changed });
-      throw new DOMException("What goes live with it changed.", "AbortError");
-    }
-    const parts = chosenParts(now, latestChoice.current);
-    if (parts.length === 0) return;
-    const result = await publishChosen(parts);
-    reportLeftUnpublished(result, now, source.current.subject);
-  });
-
-  if (request === null || shownAnswer === null) return null;
-  const users = usersOf(request);
-  if (shownAnswer.status === "asking") {
-    return (
-      <p
-        role="status"
-        className="flex items-center gap-2 text-sm text-muted-foreground"
-      >
-        <Spinner size="sm" />
-        {`Checking whether the components ${users} are published…`}
-      </p>
-    );
+/**
+ * Before the parts go live: parts the author never saw an answer about are
+ * asked about first, and drawn, with nothing published while any is
+ * missing. An answer that could not be had publishes as chosen, as the
+ * section said it would.
+ */
+async function confirmFirstSeen(
+  context: ConfirmContext,
+  request: PublishReadinessStoredRequest,
+  key: string
+): Promise<void> {
+  const found = await answerTo(request);
+  context.draw(key, found);
+  if (found.status === "found" && found.readiness.dependencies.length > 0) {
+    throw new DOMException("Check what goes live with it.", "AbortError");
   }
-  if (shownAnswer.status === "failed") {
-    return (
-      <p className="flex items-start gap-2 text-sm text-muted-foreground">
-        <TriangleAlert
-          aria-hidden
-          className="mt-0.5 size-4 shrink-0 text-warning"
-        />
-        {`Couldn't check whether the components ${users} are published. You can still publish; any that aren't stay as they are.`}
-      </p>
-    );
+}
+
+/**
+ * Asked again on Confirm, since what is stored may have changed since it was
+ * drawn: a change is put to the author before anything goes live; otherwise
+ * the parts chosen are published.
+ */
+async function confirmDrawn(
+  context: ConfirmContext,
+  request: PublishReadinessStoredRequest,
+  key: string,
+  before: PublishReadinessResponse
+): Promise<void> {
+  const again = await answerTo(request);
+  const now = again.status === "found" ? again.readiness : before;
+  if (partsOf(now) !== partsOf(before)) {
+    context.draw(key, { status: "found", readiness: now, changed: true });
+    throw new DOMException("What goes live with it changed.", "AbortError");
   }
-  const found = shownAnswer.readiness;
-  if (found.dependencies.length === 0 && found.missing === 0) return null;
-  const subject = source.current.subject;
+  const parts = chosenParts(now, context.choice.current);
+  if (parts.length === 0) return;
+  const result = await publishChosen(parts);
+  reportLeftUnpublished(result, now, context.source.current.subject);
+}
+
+/** The step run on Confirm, with the parts as sent. */
+async function confirmOffer(
+  context: ConfirmContext,
+  sent: PublishPartsChosen
+): Promise<void> {
+  const request = storedReadinessRequest(
+    context.source.current,
+    context.document,
+    sent
+  );
+  if (request === null) return;
+  const key = JSON.stringify(request);
+  // Waited for while it is on its way: the Confirm is held meanwhile.
+  const asked = context.asked.current;
+  const before = asked?.key === key ? await asked.answer : null;
+  if (before === null) return confirmFirstSeen(context, request, key);
+  if (before.status !== "found") return;
+  return confirmDrawn(context, request, key, before.readiness);
+}
+
+/** Whether everything the parts use is live, so there is nothing to say. */
+function allLive(readiness: PublishReadinessResponse): boolean {
+  return readiness.dependencies.length === 0 && readiness.missing === 0;
+}
+
+/** Said while the answer is on its way. */
+function AskingLine({ users }: { users: string }): JSX.Element {
+  return (
+    <p
+      role="status"
+      className="flex items-center gap-2 text-sm text-muted-foreground"
+    >
+      <Spinner size="sm" />
+      {`Checking whether the components ${users} are published…`}
+    </p>
+  );
+}
+
+/** Said when no answer could be had: the publish goes on as chosen. */
+function FailedLine({ users }: { users: string }): JSX.Element {
+  return (
+    <p className="flex items-start gap-2 text-sm text-muted-foreground">
+      <TriangleAlert
+        aria-hidden
+        className="mt-0.5 size-4 shrink-0 text-warning"
+      />
+      {`Couldn't check whether the components ${users} are published. You can still publish; any that aren't stay as they are.`}
+    </p>
+  );
+}
+
+/** What the chosen parts use that isn't published, with the offer. */
+function FoundSection({
+  found,
+  changed,
+  request,
+  subject,
+  choice,
+  onChoice,
+}: {
+  found: PublishReadinessResponse;
+  changed: boolean;
+  request: PublishReadinessStoredRequest;
+  subject: PublishSubject;
+  choice: Chosen;
+  onChoice: (change: (previous: Chosen) => Chosen) => void;
+}): JSX.Element {
+  const headingId = useId();
+  const publishId = useId();
   const offered = found.dependencies.filter(entry => entry.mayPublish);
   return (
     <section
@@ -361,7 +418,7 @@ function OfferSection({
         />
         <span>{sectionHeading(found, request, subject)}</span>
       </p>
-      {shownAnswer.changed ? (
+      {changed ? (
         <p role="status" className="text-sm text-foreground">
           This changed since it was shown. Check it, then confirm again.
         </p>
@@ -373,7 +430,7 @@ function OfferSection({
         entries={listedOrder(found.dependencies)}
         unchecked={choice.unchecked}
         onUncheckedChange={change => {
-          setChoice(previous => ({
+          onChoice(previous => ({
             ...previous,
             unchecked: change(previous.unchecked),
           }));
@@ -386,7 +443,7 @@ function OfferSection({
             id={publishId}
             checked={choice.publishThem}
             onCheckedChange={checked => {
-              setChoice(previous => ({
+              onChoice(previous => ({
                 ...previous,
                 publishThem: checked === true,
               }));
@@ -398,6 +455,55 @@ function OfferSection({
         </div>
       )}
     </section>
+  );
+}
+
+/** The section, drawn with the parts as chosen. */
+function OfferSection({
+  source,
+  document,
+  locales,
+  shared,
+}: PublishPartsSectionProps & {
+  source: RefObject<OfferSectionSource>;
+}): JSX.Element | null {
+  const request = storedReadinessRequest(source.current, document, {
+    locales,
+    shared,
+  });
+  const { shown, asked, draw } = useOfferAnswer(
+    request === null ? null : JSON.stringify(request)
+  );
+  const [choice, setChoice] = useState<Chosen>({
+    publishThem: true,
+    unchecked: new Set(),
+  });
+  const latestChoice = useRef(choice);
+  useEffect(() => {
+    latestChoice.current = choice;
+  });
+  // A new answer starts with everything the author may publish chosen.
+  const readiness = shown?.status === "found" ? shown.readiness : null;
+  useEffect(() => {
+    setChoice({ publishThem: true, unchecked: new Set() });
+  }, [readiness]);
+  useBeforePublishParts(sent =>
+    confirmOffer({ source, document, asked, draw, choice: latestChoice }, sent)
+  );
+
+  if (request === null || shown === null) return null;
+  if (shown.status === "asking") return <AskingLine users={usersOf(request)} />;
+  if (shown.status === "failed") return <FailedLine users={usersOf(request)} />;
+  if (allLive(shown.readiness)) return null;
+  return (
+    <FoundSection
+      found={shown.readiness}
+      changed={shown.changed}
+      request={request}
+      subject={source.current.subject}
+      choice={choice}
+      onChoice={setChoice}
+    />
   );
 }
 

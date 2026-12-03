@@ -130,7 +130,7 @@ export function usePublishPartsSection(
 }
 
 /** The sections registered for the dialog, in the order they registered. */
-export function usePublishPartsSections(): readonly PublishPartsSection[] {
+function usePublishPartsSections(): readonly PublishPartsSection[] {
   return useContext(SectionsContext)?.sections ?? [];
 }
 

@@ -388,6 +388,33 @@ function useUnsavedWorkReport(
 }
 
 /**
+ * The publish question the full-screen editor asks, before its own Publish
+ * and in "Choose what to publish…", about every blocks field the form
+ * stores: the form's other blocks fields are stored with this one, drawn or
+ * not, and the editor draws only this one. The form's fields are not drawn
+ * beside it, so the editor is the one that asks in the dialog too.
+ */
+function useHostPublishQuestions<TFieldValues extends FieldValues>(input: {
+  control: Control<TFieldValues>;
+  name: string;
+  storing: () => BlockDocument;
+  subject: "component" | "page";
+}): JSX.Element {
+  const others = useBlocksDocuments();
+  const layoutAsk = usePageLayoutAsk(input.control);
+  usePublishOfferSection({
+    enabled: true,
+    ...layoutAsk,
+    subject: input.subject,
+  });
+  return usePublishOffer({
+    documents: () => [input.storing(), ...(others?.(input.name) ?? [])],
+    ...layoutAsk,
+    subject: input.subject,
+  });
+}
+
+/**
  * Everything the open editor tells the form, in the order it tells it.
  *
  * One hook so the four channels below keep their order relative to one
@@ -511,20 +538,12 @@ export function useHostCommit<TFieldValues extends FieldValues>({
    * that are not live, with the offer to publish them too. Registered after
    * the commit above, so it runs after it and judges the document it stored.
    */
-  // The form's other blocks fields are stored with this one, drawn or not:
-  // the full-screen editor draws only this one.
-  const others = useBlocksDocuments();
-  const layoutAsk = usePageLayoutAsk(control);
-  const subject = editor.document.kind === "component" ? "component" : "page";
-  const publishOffer = usePublishOffer({
-    documents: () => [storing(), ...(others?.(name) ?? [])],
-    ...layoutAsk,
-    subject,
+  const publishOffer = useHostPublishQuestions({
+    control,
+    name,
+    storing,
+    subject: editor.document.kind === "component" ? "component" : "page",
   });
-  // The same question in "Choose what to publish…", for the languages and
-  // shared fields it puts live. The form's fields are not drawn here, so this
-  // editor is the one that asks.
-  usePublishOfferSection({ enabled: true, ...layoutAsk, subject });
   /*
    * A publish removing a component's fields, held at the count the designer
    * confirmed. Registered last, so it runs after the questions above: a

@@ -125,7 +125,7 @@ export function reportLeftUnpublished(
 }
 
 /** A dependency as the dialog names it. */
-export function nameOf(entry: UnpublishedDependency): string {
+function nameOf(entry: UnpublishedDependency): string {
   if (entry.title !== null) return entry.title;
   return entry.kind === "layout"
     ? "A header & footer you can't view"
@@ -139,6 +139,22 @@ function withheldBecause(entry: UnpublishedDependency): string | null {
   return entry.kind === "layout"
     ? "You can't publish headers & footers"
     : "You can't publish components";
+}
+
+/**
+ * What a readiness answer withholds: how many components, and whether the
+ * Layout. Every heading that names them reads it here.
+ */
+export function withheldParts(readiness: PublishReadinessResponse): {
+  readonly components: number;
+  readonly layout: boolean;
+} {
+  return {
+    components: readiness.dependencies.filter(
+      entry => entry.kind === "component"
+    ).length,
+    layout: readiness.dependencies.some(entry => entry.kind === "layout"),
+  };
 }
 
 /** What visitors will see meanwhile. */

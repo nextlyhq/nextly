@@ -447,13 +447,7 @@ export function useStoringGate(scope: string): StoringGate {
             ? await perform(goingLive)
             : moved);
         record(startedIn, action, outcome);
-        // Refused after a move: nothing on screen shows it, so said here.
-        return currentVisit.current === startedIn ||
-          outcome.ok ||
-          outcome.reason === "busy" ||
-          outcome.reason === "cancelled"
-          ? outcome
-          : reportedAfterMove(outcome);
+        return saidOnceDone(outcome, currentVisit.current === startedIn);
       } finally {
         storingNow.current = false;
         setReadying(n => n - 1);
@@ -472,6 +466,21 @@ export function useStoringGate(scope: string): StoringGate {
     writesPending: writes.current.pending.size > 0,
     trackedFailure: firstFailure(writes.current.failed),
   };
+}
+
+/**
+ * What a store answers once done. Refused after a move, nothing on screen
+ * shows it, so it is said here; a busy or cancelled store says nothing.
+ */
+function saidOnceDone(
+  outcome: DocumentActionOutcome,
+  stayed: boolean
+): DocumentActionOutcome {
+  if (stayed || outcome.ok) return outcome;
+  if (outcome.reason === "busy" || outcome.reason === "cancelled") {
+    return outcome;
+  }
+  return reportedAfterMove(outcome);
 }
 
 function firstFailure(

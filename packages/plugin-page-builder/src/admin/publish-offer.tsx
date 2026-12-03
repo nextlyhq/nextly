@@ -63,6 +63,7 @@ import {
   listedOrder,
   publishChosen,
   reportLeftUnpublished,
+  withheldParts,
   type PublishSubject,
 } from "./publish-offer-parts";
 import { usePublishOfferSection } from "./publish-offer-section";
@@ -416,10 +417,7 @@ function headingFor(
   readiness: PublishReadinessResponse,
   subject: PublishSubject
 ): string {
-  const components = readiness.dependencies.filter(
-    entry => entry.kind === "component"
-  ).length;
-  const layout = readiness.dependencies.some(entry => entry.kind === "layout");
+  const { components, layout } = withheldParts(readiness);
   if (components === 0 && !layout) {
     return readiness.missing === 1
       ? `This ${subject} uses a component that no longer exists`
