@@ -90,7 +90,20 @@ The move:
 
 To go back, run `npx nextly media move-uploads --back`. It moves every file back the same checked way, and new uploads go to `public/uploads` again. Do it before you downgrade Nextly to a version that only reads `public/uploads`.
 
-Until a site moves, Next.js still serves the files in `public/uploads` itself. `nextlyUploadHeaders()` from `nextly/next` gives them the same `nosniff` and SVG policy through your `next.config`'s `headers()`; `withNextly()` adds it. If the config already has a `headers()`, add `...nextlyUploadHeaders()` to the list it returns, passing your `baseUrl` if you changed it: `nextlyUploadHeaders({ publicPath: "/media" })`.
+Until a site moves, Next.js still serves the files in `public/uploads` itself. `nextlyUploadHeaders()` from `nextly/next` gives them the same `nosniff` and SVG policy through your `next.config`'s `headers()`; `withNextly()` adds it. A config without `withNextly()` adds it by hand:
+
+```typescript title="next.config.ts"
+import { nextlyUploadHeaders } from "nextly/next";
+
+const nextConfig = {
+  // ...your settings
+  async headers() {
+    return [...nextlyUploadHeaders()];
+  },
+};
+```
+
+If the config already has a `headers()`, add `...nextlyUploadHeaders()` to the list it returns, passing your `baseUrl` if you changed it: `nextlyUploadHeaders({ publicPath: "/media" })`.
 
 To keep uploads in `public/uploads` for good, set the local storage's folder to it (below). Nextly then reads and writes only there, and Next.js serves those files as static files.
 
