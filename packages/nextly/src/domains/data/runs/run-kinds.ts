@@ -43,8 +43,23 @@ import { MAX_PORTABLE_KEY_LENGTH } from "../../jobs/portable-key";
  */
 export type RunJson = { [key: string]: JsonValue };
 
-/** Done and total of each thing a run counts, by name (`entries`, `media`). */
+/**
+ * Done and total of each thing a run counts, by name (`entries`, `media`).
+ *
+ * The order of the names is not kept: PostgreSQL's `jsonb` and MySQL's JSON
+ * hand an object's keys back in an order of their own, shorter first. Read
+ * them through {@link countsByName}, so every dialect shows them alike.
+ */
 export type RunCounts = Record<string, { done: number; total: number | null }>;
+
+/** A run's counts in name order: the same on every dialect. */
+export function countsByName(
+  counts: RunCounts
+): Array<[name: string, count: RunCounts[string]]> {
+  return Object.entries(counts).sort(([a], [b]) =>
+    a < b ? -1 : a > b ? 1 : 0
+  );
+}
 
 /** Where a new run starts, worked out from its input when it is created. */
 export interface RunStart<TPosition extends RunJson> {

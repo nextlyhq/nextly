@@ -20,9 +20,10 @@ import {
   NO_HELD_EFFECTS,
   type RunHeldEffects,
 } from "../domains/data/runs/run-held-effects";
-import type {
-  RunCounts,
-  RunKindRegistry,
+import {
+  countsByName,
+  type RunCounts,
+  type RunKindRegistry,
 } from "../domains/data/runs/run-kinds";
 import { runSteps } from "../domains/data/runs/run-steps";
 import {
@@ -105,7 +106,9 @@ export async function runDataRunLocally(
 }
 
 /** One line of progress: the stage, then each count as done of total. */
-export function progressLine(run: DataRunRow): string {
+export function progressLine(
+  run: Pick<DataRunRow, "stage" | "state" | "counts">
+): string {
   const counts = formatCounts(run.counts);
   return counts === ""
     ? (run.stage ?? run.state)
@@ -115,7 +118,8 @@ export function progressLine(run: DataRunRow): string {
 function formatCounts(counts: RunCounts | null): string {
   if (counts === null) return "";
   const number = (n: number) => n.toLocaleString("en-US");
-  return Object.entries(counts)
+  // In name order: the stored order differs between dialects.
+  return countsByName(counts)
     .map(([name, { done, total }]) =>
       total === null
         ? `${name} ${number(done)}`
