@@ -204,8 +204,25 @@ export type SubjectEventItem = ContentEventRecord & {
   release?: PublishingReleaseView;
 };
 
-/** A page of a subject's events, newest first. */
+/**
+ * A page of a subject's events, newest first, typed as the record alone: the
+ * shape the plugin service publishes. The items are the ones
+ * {@link readSubjectEventItems} answers, so an event a release made still
+ * carries `release` at runtime.
+ */
 export async function readSubjectEvents(
+  subject: ContentEventSubject,
+  query: SubjectEventsQuery,
+  caller: SubjectEventsCaller
+): Promise<{ items: ContentEventRecord[]; meta: PaginationMeta }> {
+  return readSubjectEventItems(subject, query, caller);
+}
+
+/**
+ * A page of a subject's events, newest first, with what a document's history
+ * shows beside an event a release made (`release`).
+ */
+export async function readSubjectEventItems(
   subject: ContentEventSubject,
   query: SubjectEventsQuery,
   caller: SubjectEventsCaller

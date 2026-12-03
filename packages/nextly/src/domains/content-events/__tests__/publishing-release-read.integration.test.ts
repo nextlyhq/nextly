@@ -14,7 +14,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { userWhoMay } from "../../../__tests__/fixtures/permission-holders";
-import type { SubjectEventItem } from "../../../api/subject-events";
 import { defineCollection } from "../../../collections/config/define-collection";
 import { text } from "../../../collections/fields";
 import { container } from "../../../di/container";
@@ -160,10 +159,7 @@ async function publishedAsReadBy(
     overrideAccess: false,
     limit: 100,
   });
-  // The Direct API types its items as the record; the read adds `release`.
-  return (items as SubjectEventItem[]).filter(
-    event => event.kind === "published"
-  );
+  return items.filter(event => event.kind === "published");
 }
 
 describe.each(getConfiguredTestDialects())(

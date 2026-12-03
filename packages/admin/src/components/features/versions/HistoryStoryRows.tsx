@@ -85,7 +85,8 @@ export function StoryNode({ shape }: { shape: StoryShape }): JSX.Element {
 /** A release's page, where its name may link to it. */
 function releaseHref(release: EventRelease | null): string | undefined {
   return release?.link
-    ? buildRoute(ROUTES.RELEASES_DETAIL, { id: release.id })
+    ? // Encoded: the id comes from the record, and is part of a path here.
+      buildRoute(ROUTES.RELEASES_DETAIL, { id: encodeURIComponent(release.id) })
     : undefined;
 }
 
