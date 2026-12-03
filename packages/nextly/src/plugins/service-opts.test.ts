@@ -45,6 +45,22 @@ describe("resolveServiceOpts", () => {
     expect(resolved).toEqual(await resolveServiceOpts({ as: "public" }));
   });
 
+  it("never reads an `as` it does not know as trust: null is none, anything else is refused", async () => {
+    // A forwarded optional `as` may arrive as null: it names nothing, so the
+    // call is checked as one that asks for nothing is.
+    const none = await resolveServiceOpts({
+      as: null,
+    } as unknown as ServiceOpts);
+    expect(none.overrideAccess).toBe(false);
+    expect(none).toEqual(await resolveServiceOpts({}));
+    // A typo, or any other value, is refused rather than trusted.
+    for (const as of ["sytem", "System", "", 1, true]) {
+      await expect(
+        resolveServiceOpts({ as } as unknown as ServiceOpts)
+      ).rejects.toMatchObject({ code: "INVALID_INPUT" });
+    }
+  });
+
   it("as:'system' → overrideAccess, no user", async () => {
     expect(await resolveServiceOpts({ as: "system" })).toEqual({
       overrideAccess: true,

@@ -265,6 +265,9 @@ export async function runAsCalled<T>(
   );
 }
 
+/** The `as` values a plugin service call may name. */
+const KNOWN_AS: ReadonlySet<unknown> = new Set(["system", "user", "public"]);
+
 /**
  * Translate {@link ServiceOpts} into the facade's `{ user, overrideAccess }`.
  *
@@ -302,7 +305,10 @@ export async function resolveServiceOpts(
   fallbackLocale?: string | false;
   actor?: RequestActor;
 }> {
-  const { as, user } = opts;
+  const { user } = opts;
+  // A forwarded optional `as` may arrive as null: it names nothing, as an
+  // absent one does, so the call is checked.
+  const as = opts.as ?? undefined;
   // `?locale=` with nothing after it reaches a route as the empty string, and
   // a route forwarding what it was given hands that on. It is not a language
   // and not a selector: the write path takes any falsy locale as "none named"
@@ -322,6 +328,15 @@ export async function resolveServiceOpts(
         reason: "service-opts-locale-selector",
         locale,
       },
+    });
+  }
+  // Trust is asked for in so many words: an `as` the services do not know (a
+  // typo, a value forwarded from somewhere else) is refused, never read as
+  // trust, as every other branch below would read it.
+  if (as !== undefined && !KNOWN_AS.has(as)) {
+    throw NextlyError.invalidInput({
+      message: 'as must be "system", "user" or "public".',
+      logContext: { reason: "service-opts-unknown-as", as: String(as) },
     });
   }
   // Honoured by one method, which takes it off before resolving the rest
