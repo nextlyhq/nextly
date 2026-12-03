@@ -305,42 +305,81 @@ export async function runLogin(
   const { store, warning } = await deps.openStore();
   const earlier = await store.readEach(site);
   if (options.dryRun) {
-    reportDryRun(deps.logger, {
-      changes: [
-        {
-          action: "run",
-          target: options.device
-            ? `a phone sign-in to ${site}`
-            : `a sign-in to ${site} through the browser, or by phone where no browser opens`,
-        },
-        { action: "write", target: `the sign-in to ${store.location}` },
-        ...(earlier.length === 0
-          ? []
-          : [
-              {
-                action: "run",
-                target: `a revoke of the earlier sign-in on ${site}`,
-              },
-            ]),
-      ],
-    });
+    reportLoginDryRun(site, options, store, earlier.length > 0, deps);
     return;
   }
-  let tokens = options.device ? null : await browserSignIn(site, deps);
-  if (tokens === null) {
-    if (!options.device) {
-      deps.logger.info(
-        "No browser could be opened here, so sign in by phone instead."
-      );
-    }
-    tokens = await phoneSignIn(site, deps);
-  }
+  const tokens = await signInOneWay(site, options, deps);
   const stored = storedFrom(site, tokens);
   if (stored === null) throw signInNotFinished(site, null);
   if (warning) deps.logger.warn(warning);
-  // Kept under the site's own lock, as a renewal is: what it replaces is
-  // read there, at the moment of replacing, so two logins to one site that
-  // overlap each sign out exactly what the other kept before it.
+  const displaced = await keepReplacing(store, stored, deps);
+  for (const each of displaced) await signOutEarlier(each, deps);
+  // Who it is signed in as, so a person signed in to the admin as someone
+  // else notices before the command line acts as them.
+  const email =
+    typeof tokens.email === "string" ? terminalText(tokens.email) : "";
+  deps.logger.success(
+    email !== "" ? `Signed in to ${site} as ${email}.` : `Signed in to ${site}.`
+  );
+}
+
+/** What `--dry-run` says `nextly login` would do, doing none of it. */
+function reportLoginDryRun(
+  site: string,
+  options: LoginOptions,
+  store: SignInStore,
+  replacesEarlier: boolean,
+  deps: LoginDeps
+): void {
+  reportDryRun(deps.logger, {
+    changes: [
+      {
+        action: "run",
+        target: options.device
+          ? `a phone sign-in to ${site}`
+          : `a sign-in to ${site} through the browser, or by phone where no browser opens`,
+      },
+      { action: "write", target: `the sign-in to ${store.location}` },
+      ...(replacesEarlier
+        ? [
+            {
+              action: "run",
+              target: `a revoke of the earlier sign-in on ${site}`,
+            },
+          ]
+        : []),
+    ],
+  });
+}
+
+/** Sign in through the browser, or by phone where none opens or asked to. */
+async function signInOneWay(
+  site: string,
+  options: LoginOptions,
+  deps: LoginDeps
+): Promise<Record<string, unknown>> {
+  const tokens = options.device ? null : await browserSignIn(site, deps);
+  if (tokens !== null) return tokens;
+  if (!options.device) {
+    deps.logger.info(
+      "No browser could be opened here, so sign in by phone instead."
+    );
+  }
+  return phoneSignIn(site, deps);
+}
+
+/**
+ * Keep the new sign-in as the site's only one, and give back what it
+ * displaced, to be signed out. Kept under the site's own lock, as a renewal
+ * is: what it replaces is read there, at the moment of replacing, so two
+ * logins to one site that overlap each sign out exactly what the other kept
+ * before it. A keep that fails is undone (`undoUnkept`), then thrown.
+ */
+async function keepReplacing(
+  store: SignInStore,
+  stored: StoredSignIn,
+  deps: LoginDeps
+): Promise<StoredSignIn[]> {
   const kept = await withRenewalLock(
     deps.settingsFolder,
     stored.issuer,
@@ -362,37 +401,35 @@ export async function runLogin(
       }
     }
   );
+  if (kept.failure === null) return kept.displaced;
   // Signed out outside the lock, which a renewal made to sign out takes.
-  if (kept.failure !== null) {
-    // Nothing here holds the sign-in, so nothing could ever revoke it later:
-    // revoke it now with the access token just issued, then end with why
-    // it could not be kept.
-    await signOutKeptNowhere(stored, deps).catch(() => undefined);
-    // Nor is the revoked sign-in left where a write got far enough to put it.
-    if (await stillHeld(store, stored)) {
-      await store.remove(stored.issuer).catch(() => false);
-    }
-    // A replace can fail after clearing an earlier sign-in (the keychain
-    // took the new one, and the fallback file after it failed): with no
-    // copy of it kept any more, it is signed out on the site too. One the
-    // store still holds is left as it was.
-    for (const displaced of kept.displaced) {
-      if (!(await stillHeld(store, displaced))) {
-        await signOutEarlier(displaced, deps).catch(() => undefined);
-      }
-    }
-    throw kept.failure;
+  await undoUnkept(store, stored, kept.displaced, deps);
+  throw kept.failure;
+}
+
+/**
+ * After a keep failed: nothing here holds the new sign-in, so nothing could
+ * ever revoke it later. Revoke it now with the access token just issued,
+ * and remove it where a write got far enough to put it. A replace can fail
+ * after clearing an earlier sign-in (the keychain took the new one, and the
+ * fallback file after it failed): with no copy of it kept any more, it is
+ * signed out on the site too. One the store still holds is left as it was.
+ */
+async function undoUnkept(
+  store: SignInStore,
+  stored: StoredSignIn,
+  displaced: StoredSignIn[],
+  deps: LoginDeps
+): Promise<void> {
+  await signOutKeptNowhere(stored, deps).catch(() => undefined);
+  if (await stillHeld(store, stored)) {
+    await store.remove(stored.issuer).catch(() => false);
   }
-  for (const displaced of kept.displaced) {
-    await signOutEarlier(displaced, deps);
+  for (const each of displaced) {
+    if (!(await stillHeld(store, each))) {
+      await signOutEarlier(each, deps).catch(() => undefined);
+    }
   }
-  // Who it is signed in as, so a person signed in to the admin as someone
-  // else notices before the command line acts as them.
-  const email =
-    typeof tokens.email === "string" ? terminalText(tokens.email) : "";
-  deps.logger.success(
-    email !== "" ? `Signed in to ${site} as ${email}.` : `Signed in to ${site}.`
-  );
 }
 
 /**

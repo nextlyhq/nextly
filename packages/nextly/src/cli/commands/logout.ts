@@ -108,7 +108,7 @@ async function revokeOnSite(
 export async function signOutOnSite(
   stored: StoredSignIn,
   deps: {
-    store: Pick<SignInStore, "read" | "write">;
+    store: Pick<SignInStore, "readEach" | "write">;
     settingsFolder: string;
     fetch: SiteFetch;
     now: () => number;

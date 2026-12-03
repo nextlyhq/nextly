@@ -233,36 +233,70 @@ async function withLock<T>(
   const remove =
     options.removeLock ?? ((lock: string) => rm(lock, { force: true }));
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  const deadline = Date.now() + (options.waitMs ?? DEFAULT_WAIT_MS);
   const own = `${process.pid} ${randomUUID()}`;
   const ages: LockAges = {
     staleMs: options.staleMs ?? DEFAULT_STALE_MS,
     leaseMs: options.leaseMs ?? DEFAULT_LEASE_MS,
   };
+  await takeLock(path, own, {
+    ages,
+    remove,
+    deadline: Date.now() + (options.waitMs ?? DEFAULT_WAIT_MS),
+    refusal,
+  });
+  const stopLease = keepLease(path, own, ages.leaseMs);
+  try {
+    return await work();
+  } finally {
+    stopLease();
+    await removeIfHeldBy(path, own, remove);
+  }
+}
+
+/**
+ * Take the lock at `path` for `own`, waiting while another holds it and
+ * taking over one left abandoned; refused, with its remedy, at the deadline.
+ */
+async function takeLock(
+  path: string,
+  own: string,
+  how: {
+    ages: LockAges;
+    remove: (path: string) => Promise<void>;
+    deadline: number;
+    refusal: { reason: string; busy: string };
+  }
+): Promise<void> {
   while (!(await tryTake(path, own))) {
     const holder = await holderOf(path);
     // A lock gone since the try is tried again at once.
     if (holder === null) continue;
     if (
-      (await isAbandoned(path, holder, ages)) &&
-      (await takeOverAbandoned(path, ages, remove))
+      (await isAbandoned(path, holder, how.ages)) &&
+      (await takeOverAbandoned(path, how.ages, how.remove))
     ) {
       continue;
     }
     // Every other turn waits, and ends at the deadline: a takeover can be
     // held up by another command's guard, whose holder may be stopped.
-    if (Date.now() > deadline) {
+    if (Date.now() > how.deadline) {
       throw NextlyError.internal({
         logContext: {
-          reason: refusal.reason,
-          remedy: `${refusal.busy} If none is running, remove ${path}, and ${path}.takeover if it is there.`,
+          reason: how.refusal.reason,
+          remedy: `${how.refusal.busy} If none is running, remove ${path}, and ${path}.takeover if it is there.`,
         },
       });
     }
     await pause(25 + Math.floor(Math.random() * 50));
   }
-  // The lease, kept while the work runs: the lock is touched four times
-  // within it, and only while it is still this holder's.
+}
+
+/**
+ * Keep the lease on a lock while its holder works: touch it four times
+ * within the lease, and only while it is still this holder's. Returns what
+ * stops it.
+ */
+function keepLease(path: string, own: string, leaseMs: number): () => void {
   const lease = setInterval(
     () => {
       void holderOf(path)
@@ -271,13 +305,8 @@ async function withLock<T>(
         )
         .catch(() => undefined);
     },
-    Math.max(ages.leaseMs / 4, 25)
+    Math.max(leaseMs / 4, 25)
   );
   lease.unref();
-  try {
-    return await work();
-  } finally {
-    clearInterval(lease);
-    await removeIfHeldBy(path, own, remove);
-  }
+  return () => clearInterval(lease);
 }

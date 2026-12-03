@@ -638,34 +638,51 @@ export async function dispatchCliSignIn(
   return response;
 }
 
+/** The steps about one browser sign-in, named by its request id. */
+const REQUEST_STEPS = [
+  "describeBrowserSignIn",
+  "approveBrowserSignIn",
+  "denyBrowserSignIn",
+  "exchangeBrowserSignIn",
+] as const;
+
+/** The steps that take the request alone. */
+const PLAIN_STEPS = [
+  "startBrowserSignIn",
+  "startPhoneSignIn",
+  "findPhoneSignIn",
+  "approvePhoneSignIn",
+  "denyPhoneSignIn",
+  "pollPhoneSignIn",
+  "signOutCli",
+  "renewCliSignIn",
+  "listCliSignIns",
+] as const;
+
+function isRequestStep(
+  method: string
+): method is (typeof REQUEST_STEPS)[number] {
+  return (REQUEST_STEPS as readonly string[]).includes(method);
+}
+
+function isPlainStep(method: string): method is (typeof PLAIN_STEPS)[number] {
+  return (PLAIN_STEPS as readonly string[]).includes(method);
+}
+
 function answerFor(
   handlers: CliSignInHandlers,
   request: Request,
   method: string,
   routeParams: Record<string, string>
 ): Promise<Response> {
-  const requestId = routeParams.requestId ?? "";
-  switch (method) {
-    case "describeBrowserSignIn":
-    case "approveBrowserSignIn":
-    case "denyBrowserSignIn":
-    case "exchangeBrowserSignIn":
-      return handlers[method](request, requestId);
-    case "revokeCliSignIn":
-      return handlers.revokeCliSignIn(request, routeParams.credentialId ?? "");
-    case "startBrowserSignIn":
-    case "startPhoneSignIn":
-    case "findPhoneSignIn":
-    case "approvePhoneSignIn":
-    case "denyPhoneSignIn":
-    case "pollPhoneSignIn":
-    case "signOutCli":
-    case "renewCliSignIn":
-    case "listCliSignIns":
-      return handlers[method](request);
-    default:
-      throw NextlyError.notFound({
-        logContext: { service: "cliSignIn", method },
-      });
+  if (isRequestStep(method)) {
+    return handlers[method](request, routeParams.requestId ?? "");
   }
+  if (isPlainStep(method)) return handlers[method](request);
+  if (method === "revokeCliSignIn") {
+    return handlers.revokeCliSignIn(request, routeParams.credentialId ?? "");
+  }
+  throw NextlyError.notFound({
+    logContext: { service: "cliSignIn", method },
+  });
 }
