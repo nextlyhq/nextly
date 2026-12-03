@@ -52,12 +52,18 @@ function uploadSize(bytes) {
   return (bytes / 1048576).toFixed(1) + " MB";
 }
 // The reason the route gave, in the error envelope every Nextly route
-// answers a refusal with; none for an answer that is not one.
+// answers a refusal with; none for an answer that is not one. A refusal of
+// the file itself is a validation error, whose message is only "Validation
+// failed.": its reason is the file's entry under \`data.errors\`.
 function uploadReason(request) {
   try {
     const answer = JSON.parse(request.responseText);
-    const message = answer && answer.error && answer.error.message;
-    if (typeof message === "string" && message !== "") return message;
+    const error = answer && answer.error;
+    const listed = error && error.data && Array.isArray(error.data.errors) ? error.data.errors : [];
+    const entry = listed.find(item => item && item.path === "file") || listed[0];
+    for (const message of [entry && entry.message, error && error.message]) {
+      if (typeof message === "string" && message !== "") return message;
+    }
   } catch {}
   return "";
 }

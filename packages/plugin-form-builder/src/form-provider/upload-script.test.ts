@@ -192,10 +192,21 @@ describe("a page form's files, uploaded as they are picked", () => {
     pick(input, [file("a.pdf"), file("b.pdf")]);
     const [first, second] = FakeRequest.made;
     first?.fail();
+    // The upload route's refusal of a file: a validation error, its reason
+    // under `data.errors`.
     second?.answer(400, {
       error: {
         code: "VALIDATION_ERROR",
-        message: "This file type is not allowed.",
+        message: "Validation failed.",
+        data: {
+          errors: [
+            {
+              path: "file",
+              code: "TYPE_NOT_ACCEPTED",
+              message: "This file type is not allowed.",
+            },
+          ],
+        },
       },
     });
 
