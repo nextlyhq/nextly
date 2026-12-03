@@ -116,9 +116,9 @@ const ALLOWED: Readonly<Record<string, readonly string[]>> = {
   // Columns picker's is: never a header & footer set.
   "canvas/collection-list-picker.tsx": ["{…} · choose a starting layout"],
   // The Style tab's Layout section, where a container's Content width is.
-  "core-block-placement.fixture.ts": ["Layout"],
+  "inspector/core-block-placement.fixture.ts": ["Layout"],
   // The Style tab's Layout section, which the standard groups list.
-  "standard-style-groups.fixture.ts": ["Layout"],
+  "inspector/standard-style-groups.fixture.ts": ["Layout"],
   // A Gallery's Layout section, the one its block places "When clicked" in,
   // holding how its pictures sit: Columns and On mobile.
   "inspector/content/gallery-fields.tsx": ["Layout"],

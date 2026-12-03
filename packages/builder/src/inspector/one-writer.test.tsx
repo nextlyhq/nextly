@@ -40,21 +40,21 @@ import {
   vi,
 } from "vitest";
 
-import type { EditorState } from "./store/editor-state";
-import { inspectSelection } from "./inspector/inspector";
+import type { EditorState } from "../store/editor-state";
+import { inspectSelection } from "./inspector";
 import {
   advancedEntries,
   contentEntries,
   styleEntries,
-} from "./inspector/settings-entries";
+} from "./settings-entries";
 import {
   SettingsFilterProvider,
   StyleReportContext,
   type ReportedStyle,
-} from "./inspector/settings-filter";
-import type { SettingEntry } from "./inspector/settings-index";
-import { StyleInspectorPanel } from "./inspector/style-inspector/style-inspector-panel";
-import type { ParentArrangement } from "./styles/plain-layout";
+} from "./settings-filter";
+import type { SettingEntry } from "./settings-index";
+import { StyleInspectorPanel } from "./style-inspector/style-inspector-panel";
+import type { ParentArrangement } from "../styles/plain-layout";
 
 beforeAll(() => {
   const element = window.Element.prototype as unknown as Record<
