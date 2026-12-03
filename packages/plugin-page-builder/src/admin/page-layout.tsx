@@ -398,13 +398,39 @@ export function usePageLayoutAsk<T extends FieldValues>(
   control: Control<T>
 ): { layout: string | null; siteDefault: boolean } {
   const stored = useStoredLayout(control);
-  return useMemo(() => {
-    if (stored === undefined || stored.noHeaderFooter) {
-      return { layout: null, siteDefault: false };
-    }
-    const layout = selectedOf(stored);
-    return { layout, siteDefault: layout === null };
-  }, [stored]);
+  return useMemo(() => layoutAskOf(stored), [stored]);
+}
+
+/**
+ * The same question as the page's stored values answer it: what the form
+ * was last loaded or saved with (its default values, which a save resets),
+ * not a choice made since and unsaved. For a publish of what is stored, such
+ * as the parts chosen in "Choose what to publish…", which a menu opens
+ * without saving.
+ */
+export function useSavedPageLayoutAsk<T extends FieldValues>(
+  control: Control<T>
+): { layout: string | null; siteDefault: boolean } {
+  const isPage = useIsPageForm();
+  const { defaultValues } = useFormState({ control });
+  const saved = defaultValues as Record<string, unknown> | undefined;
+  const layout = saved?.[LAYOUT_FIELD];
+  const noHeaderFooter = saved?.[SWITCH_FIELD] === true;
+  return useMemo(
+    () => layoutAskOf(isPage ? { layout, noHeaderFooter } : undefined),
+    [isPage, layout, noHeaderFooter]
+  );
+}
+
+/** The Layout a publish asks about, for a page's values, or none. */
+function layoutAskOf(
+  stored: { layout: unknown; noHeaderFooter: boolean } | undefined
+): { layout: string | null; siteDefault: boolean } {
+  if (stored === undefined || stored.noHeaderFooter) {
+    return { layout: null, siteDefault: false };
+  }
+  const layout = selectedOf(stored);
+  return { layout, siteDefault: layout === null };
 }
 
 /** The id the stored values select, which the choices are asked about. */

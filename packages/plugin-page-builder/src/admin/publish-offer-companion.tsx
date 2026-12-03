@@ -17,7 +17,7 @@ import {
 
 import { BLOCKS_TYPE } from "../fields/blocks-type";
 
-import { usePageLayoutAsk } from "./page-layout";
+import { useSavedPageLayoutAsk } from "./page-layout";
 import { usePublishOfferSection } from "./publish-offer-section";
 
 /** Whether `value` is a stored component's document, which is no page. */
@@ -42,7 +42,9 @@ export function PublishOfferCompanion({
       : "page";
   usePublishOfferSection({
     enabled: true,
-    ...usePageLayoutAsk(control),
+    // The Layout as stored: the dialog puts stored parts live, and a menu
+    // opens it without saving a choice made since.
+    ...useSavedPageLayoutAsk(control),
     subject,
   });
   return null;

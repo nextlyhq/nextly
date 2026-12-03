@@ -20,7 +20,9 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
     type === "blocks" ? () => blocksFields : null,
 }));
 vi.mock("./page-layout", () => ({
-  usePageLayoutAsk: () => ({ layout: "layout-1", siteDefault: false }),
+  // The live choice, which a publish of stored parts must not ask about.
+  usePageLayoutAsk: () => ({ layout: "unsaved", siteDefault: false }),
+  useSavedPageLayoutAsk: () => ({ layout: "layout-1", siteDefault: false }),
 }));
 vi.mock("./publish-offer-section", () => ({
   usePublishOfferSection: (input: {

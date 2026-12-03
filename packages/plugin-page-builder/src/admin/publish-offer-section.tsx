@@ -136,11 +136,19 @@ function layoutAsked(
     : { layout: source.layout };
 }
 
+/** Whether a request asks about a Layout: one named, or the site's default. */
+function asksLayout(
+  asked: Pick<PublishReadinessStoredRequest, "layout" | "siteDefault">
+): boolean {
+  return typeof asked.layout === "string" || asked.siteDefault === true;
+}
+
 /**
- * The readiness request for a publish of `chosen`, or null when it moves
- * nothing a blocks field stores: the fields kept per language where a
+ * The readiness request for a publish of `chosen`, or null when it puts
+ * nothing live that a page depends on: the fields kept per language where a
  * language is chosen, and those kept once for every language, with the
- * Layout the page names, where the shared fields are.
+ * Layout the page names, where the shared fields are. The Layout is asked
+ * about alone where the shared fields carry no blocks field.
  */
 function storedReadinessRequest(
   source: OfferSectionSource,
@@ -148,14 +156,16 @@ function storedReadinessRequest(
   chosen: PublishPartsChosen
 ): PublishReadinessStoredRequest | null {
   const { fields, sharedFields } = fieldsGoingLive(source.fields(), chosen);
-  if (fields.length === 0 && sharedFields.length === 0) return null;
+  const layout = layoutAsked(source, chosen.shared);
+  if (fields.length === 0 && sharedFields.length === 0 && !asksLayout(layout))
+    return null;
   return {
     stored: storedOf(document),
     fields,
     ...(sharedFields.length === 0 ? {} : { sharedFields }),
     // Read only where a field kept per language is.
     locales: fields.length === 0 ? [] : chosen.locales,
-    ...layoutAsked(source, chosen.shared),
+    ...layout,
   };
 }
 
@@ -204,7 +214,12 @@ type Answer =
 /** An answer's parts, compared to tell whether it changed. */
 function partsOf(readiness: PublishReadinessResponse): string {
   const entries = readiness.dependencies
-    .map(entry => `${keyOf(entry)}:${String(entry.mayPublish)}`)
+    // Whether publishing a part also releases its other changes is part of
+    // the answer the author confirms.
+    .map(
+      entry =>
+        `${keyOf(entry)}:${String(entry.mayPublish)}:${String(entry.newSettings === true)}`
+    )
     .sort();
   return `${entries.join("|")}#${String(readiness.missing)}`;
 }
@@ -310,8 +325,8 @@ async function confirmFirstSeen(
 
 /**
  * Asked again on Confirm, since what is stored may have changed since it was
- * drawn: a change is put to the author before anything goes live; otherwise
- * the parts chosen are published.
+ * drawn: a change, or an answer that cannot be had, is put to the author
+ * before anything goes live; otherwise the parts chosen are published.
  */
 async function confirmDrawn(
   context: ConfirmContext,
@@ -320,7 +335,14 @@ async function confirmDrawn(
   before: PublishReadinessResponse
 ): Promise<void> {
   const again = await answerTo(request);
-  const now = again.status === "found" ? again.readiness : before;
+  // Not checked again: nothing is published on an answer that may be stale.
+  // The section says it couldn't check, and a second confirm publishes the
+  // parts as chosen, as one never checked does.
+  if (again.status !== "found") {
+    context.draw(key, again);
+    throw new DOMException("What goes live with it is unknown.", "AbortError");
+  }
+  const now = again.readiness;
   if (partsOf(now) !== partsOf(before)) {
     context.draw(key, { status: "found", readiness: now, changed: true });
     throw new DOMException("What goes live with it changed.", "AbortError");

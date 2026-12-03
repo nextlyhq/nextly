@@ -165,16 +165,20 @@ async function decidedFrom(args: {
 /**
  * Publishes the language on screen in one click, once the steps run before it goes live let it.
  * `onPublished` is told only where it was published and the language is still on screen: what it
- * is told is about that language.
+ * is told is about that language. A step that stops it after the press saved the work says the
+ * work is saved (`stored`), so the save is not taken for a failed one.
  */
 async function publishOnScreen(
   host: SmartPublishHost,
   stillHere: () => boolean,
   onPublished: () => void,
-  moved: DocumentActionOutcome = submitMoved
+  moved: DocumentActionOutcome = submitMoved,
+  stored = false
 ): Promise<DocumentActionOutcome> {
   const refused = await host.goingLive();
-  if (refused !== null) return refused;
+  if (refused !== null) {
+    return stored && !refused.ok ? { ...refused, stored: true } : refused;
+  }
   // The steps may have asked the author a question: moved meanwhile, nothing is published.
   if (!stillHere()) return moved;
   const outcome = await host.publish();
@@ -268,7 +272,8 @@ export function useSmartPublish({
           host,
           stillHere,
           () => onPublished({ published: [currentLocale] }),
-          moved
+          moved,
+          stored
         );
       }
 

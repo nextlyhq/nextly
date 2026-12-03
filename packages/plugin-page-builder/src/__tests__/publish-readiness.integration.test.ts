@@ -448,7 +448,29 @@ describe.each(getConfiguredTestDialects())(
       });
     });
 
-    it("refuses a stored request naming no field", async () => {
+    it("answers for the Layout alone, where the shared fields carry no blocks field", async () => {
+      const res = await route(PUBLISH_READINESS_ROUTE_PATH, pageAuthor, {
+        stored: { collection: PAGES_SLUG, id: page },
+        fields: [],
+        locales: [],
+        layout: landing,
+      });
+      expect(res.status, await res.clone().text()).toBe(200);
+      expect((await res.json()) as PublishReadinessResponse).toEqual({
+        dependencies: [
+          {
+            kind: "component",
+            id: header,
+            title: "Site header",
+            mayPublish: false,
+          },
+          { kind: "layout", id: landing, title: "Landing", mayPublish: false },
+        ],
+        missing: 0,
+      });
+    });
+
+    it("refuses a stored request naming no field and no Layout", async () => {
       const res = await route(PUBLISH_READINESS_ROUTE_PATH, siteEditor, {
         stored: { collection: PAGES_SLUG, id: page },
         fields: [],

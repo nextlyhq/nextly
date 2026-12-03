@@ -250,6 +250,24 @@ describe("the publish question in the choice of what to publish", () => {
     );
   });
 
+  it("asks about the Layout alone where only the shared fields go live and no blocks field goes with them", async () => {
+    blocksFields = [{ path: "content", value: {}, perLanguage: true }];
+    serve(answer([]));
+
+    openSection({ locales: [], shared: true });
+
+    await waitFor(() =>
+      expect(readinessBodies()).toEqual([
+        {
+          stored: { collection: "pages", id: "p1" },
+          fields: [],
+          locales: [],
+          layout: "layout-1",
+        },
+      ])
+    );
+  });
+
   it("asks nothing about a field kept for every language when only languages are chosen", () => {
     blocksFields = [{ path: "content", value: {}, perLanguage: false }];
 
@@ -291,6 +309,45 @@ describe("the publish question in the choice of what to publish", () => {
     await confirm(BOTH);
 
     expect(published()).toEqual([]);
+  });
+
+  it("publishes none of them when the check at Confirm fails, says so, and lets a second confirm publish the parts alone", async () => {
+    blocksFields = [{ path: "content", value: {}, perLanguage: true }];
+    serve(answer([component("a")]), new Error("offline"));
+    openSection(BOTH);
+    await screen.findByText("1 component these languages use isn't published");
+
+    await expect(confirm(BOTH)).rejects.toMatchObject({ name: "AbortError" });
+
+    expect(published()).toEqual([]);
+    expect(
+      await screen.findByText(/^Couldn't check whether the components/)
+    ).toBeTruthy();
+    // Confirmed again: the parts go live as chosen, and no component with
+    // them.
+    await confirm(BOTH);
+    expect(published()).toEqual([]);
+  });
+
+  it("publishes nothing when only a component's new setting changed at Confirm", async () => {
+    blocksFields = [{ path: "content", value: {}, perLanguage: true }];
+    // The same component, now live, whose working draft holds a setting the
+    // page uses: publishing it also releases its other changes.
+    serve(
+      answer([component("a")]),
+      answer([component("a", { newSettings: true })])
+    );
+    openSection(BOTH);
+    await screen.findByText("1 component these languages use isn't published");
+
+    await expect(confirm(BOTH)).rejects.toMatchObject({ name: "AbortError" });
+
+    expect(published()).toEqual([]);
+    expect(
+      await screen.findByText(
+        "This changed since it was shown. Check it, then confirm again."
+      )
+    ).toBeTruthy();
   });
 
   it("publishes nothing, and shows what changed, when the answer changed at Confirm", async () => {

@@ -21,7 +21,7 @@
  */
 
 import type { JSX } from "react";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState, type RefObject } from "react";
 
 import { AlertTriangle, Loader2 } from "@admin/components/icons";
 import {
@@ -437,6 +437,7 @@ function usePartsMove({
   request,
   moved,
   parts,
+  closings,
 }: Pick<
   PublishPartsDialogProps,
   | "target"
@@ -459,6 +460,8 @@ function usePartsMove({
   request: PartsChoice;
   /** What goes live: what is sent, and the shared fields a first publish takes with it. */
   moved: PartsChoice;
+  /** How many times the dialog has closed: a confirm made before a close sends nothing. */
+  closings: RefObject<number>;
   /** The parts as the server describes them, and so what is sent was made of. */
   parts: DescribedParts;
 }): {
@@ -503,7 +506,11 @@ function usePartsMove({
     }
   };
   const confirm = async (withoutReview?: string): Promise<void> => {
+    const opening = closings.current;
     if (!(await stepsLetPublish())) return;
+    // Closed while the steps ran: the person called it off before anything
+    // was sent.
+    if (closings.current !== opening) return;
     // As they were when the person confirmed them, past a review the server refuses to describe
     // too: it says what it described them from.
     // A server that said neither leaves what publishing every language was described from.
@@ -681,11 +688,24 @@ export function PublishPartsDialog(
   // What goes live, a first publish's shared fields among it: what a section
   // is asked about, though the request leaves them to the server.
   const moved = movedParts(request, { languages, ...parts });
+  // Counted on each close, and when the dialog leaves the page, so a confirm
+  // still waiting on a section's step knows it was called off.
+  const closings = useRef(0);
+  useEffect(() => {
+    if (!open) closings.current += 1;
+  }, [open]);
+  useEffect(
+    () => () => {
+      closings.current += 1;
+    },
+    []
+  );
   const move = usePartsMove({
     ...props,
     choice,
     request,
     moved,
+    closings,
     parts,
     before: sections.before,
     onRefused: () => setReason(null),

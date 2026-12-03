@@ -10,6 +10,7 @@ import {
   render,
   renderHook,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -109,6 +110,7 @@ import {
   usePageLayoutAsk,
   usePageLayoutRegions,
   usePageLayoutSettings,
+  useSavedPageLayoutAsk,
   useUnsavedPageChoice,
 } from "./page-layout";
 import { useComponentFacts } from "./component-facts-client";
@@ -1160,6 +1162,44 @@ describe("what a publish asks about the page's Layout", () => {
       layout: null,
       siteDefault: false,
     });
+  });
+});
+
+describe("what a publish of the stored parts asks about the page's Layout", () => {
+  it("asks about the Layout stored, not one chosen since and unsaved", async () => {
+    const { result } = renderHook(() => {
+      const form = useForm({
+        defaultValues: { layout: "landing", noHeaderFooter: false },
+      });
+      return { form, ask: useSavedPageLayoutAsk(form.control) };
+    });
+    act(() => {
+      result.current.form.setValue("layout", "main", { shouldDirty: true });
+    });
+
+    await waitFor(() =>
+      expect(result.current.form.getValues("layout")).toBe("main")
+    );
+    expect(result.current.ask).toEqual({
+      layout: "landing",
+      siteDefault: false,
+    });
+  });
+
+  it("asks about the Layout as saved once the form is reset to what was stored", async () => {
+    const { result } = renderHook(() => {
+      const form = useForm({
+        defaultValues: { layout: "landing", noHeaderFooter: false },
+      });
+      return { form, ask: useSavedPageLayoutAsk(form.control) };
+    });
+    act(() => {
+      result.current.form.reset({ layout: "main", noHeaderFooter: false });
+    });
+
+    await waitFor(() =>
+      expect(result.current.ask).toEqual({ layout: "main", siteDefault: false })
+    );
   });
 });
 

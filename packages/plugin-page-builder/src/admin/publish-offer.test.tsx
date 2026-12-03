@@ -36,6 +36,8 @@ const routes = vi.fn();
 const warnings = vi.fn();
 /** What the store's tracked writes come to, as the runner reports it. */
 let writesLand = true;
+/** Whether the press opens the choice of what goes live, running no step. */
+let defersGoingLive = false;
 /** The live values of the document's fields, by name, as the form holds them. */
 let liveValues: Record<string, unknown> | null = null;
 /**
@@ -83,6 +85,7 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async () => {
             },
           };
           await latest.current(action, store);
+          if (defersGoingLive) return;
           for (const step of steps) await step(store);
         };
         befores.add(run);
@@ -120,6 +123,7 @@ afterEach(() => {
   cleanup();
   befores.clear();
   writesLand = true;
+  defersGoingLive = false;
   identity = null;
   liveValues = null;
   blocksFields = null;
@@ -782,6 +786,20 @@ describe("a collection template's publish", () => {
     fireEvent.click(screen.getByRole("button", { name: "Publish" }));
     await publishing;
     expect(settled).toBe(true);
+  });
+
+  it("says what it does on a press that opens the choice of what goes live too", async () => {
+    identity = { kind: "collection", slug: "templates", documentId: "t1" };
+    templateServer(REACH);
+    defersGoingLive = true;
+    render(<TemplateHarness />);
+
+    const publishing = publish();
+    expect(
+      await screen.findByText("37 published posts get pages at /journal/…")
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Publish" }));
+    await publishing;
   });
 
   it("asks to save first, with no count, where the form holds an unsaved address", async () => {

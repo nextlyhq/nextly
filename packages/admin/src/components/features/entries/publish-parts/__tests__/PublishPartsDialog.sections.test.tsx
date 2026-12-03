@@ -8,7 +8,7 @@
  * hides why a step failed.
  */
 import userEvent from "@testing-library/user-event";
-import type { ReactElement } from "react";
+import { useState, type ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { render, screen, waitFor } from "@admin/__tests__/utils";
@@ -180,6 +180,45 @@ describe("a plugin's section of the publish dialog", () => {
     await waitFor(() =>
       expect(moves()).toEqual([{ locales: ["en"], shared: false }])
     );
+  });
+
+  it("publishes nothing when the dialog is closed while the step runs", async () => {
+    let answer: () => void = () => {};
+    const step = sectionGiving(
+      () =>
+        new Promise<void>(resolve => {
+          answer = resolve;
+        })
+    );
+    // The dialog as a page holds it: closed by its own Cancel.
+    function Page(): ReactElement {
+      const [open, setOpen] = useState(true);
+      return (
+        <PublishPartsSectionsHost>
+          <Registers section={step} />
+          <PublishPartsDialog
+            open={open}
+            onOpenChange={setOpen}
+            onDone={() => undefined}
+            target={{ kind: "collection", slug: "posts", id: "post-1" }}
+            direction="publish"
+            languages={LANGUAGES}
+            labelOf={labelOf}
+            initialChoice={{ locales: ["en"], shared: false }}
+            currentLocale="en"
+          />
+        </PublishPartsSectionsHost>
+      );
+    }
+    render(<Page />);
+    await screen.findByText("Drawn for collection post-1: en");
+
+    await pressConfirm(confirm());
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    answer();
+
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(moves()).toEqual([]);
   });
 
   it("stays open, publishing nothing and saying nothing, when the step is called off", async () => {

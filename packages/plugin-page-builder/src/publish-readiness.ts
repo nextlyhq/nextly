@@ -699,8 +699,13 @@ const READINESS_BODY = z.union([
       ...LAYOUT_ASKED,
     })
     .strict()
-    // A request naming no field asks about nothing it stores.
-    .refine(body => body.fields.length + (body.sharedFields?.length ?? 0) > 0),
+    // A request naming no field, and no Layout, asks about nothing.
+    .refine(
+      body =>
+        body.fields.length + (body.sharedFields?.length ?? 0) > 0 ||
+        typeof body.layout === "string" ||
+        body.siteDefault === true
+    ),
 ]);
 
 /** One stored read: the fields it names, in a language or in none. */

@@ -131,21 +131,23 @@ export function usePublishOffer(input: PublishOfferInput): JSX.Element {
     latest.current = input;
   });
 
-  useBeforeDocumentAction((action, store) => {
+  useBeforeDocumentAction(async (action, store) => {
     if (!PUBLISHING_ACTIONS.has(action)) return;
     if (latest.current.enabled === false) return;
+    // A template's publish first says what it does to its collection's
+    // entries, from its own dry run, on every press, before anything is
+    // stored: whether the press publishes at once or opens the choice of
+    // what goes live. Called off, nothing is published.
+    const templateId = templateBeingPublished(
+      latest.current.documents(),
+      identity
+    );
+    if (templateId !== null) await template.ask(templateId, "");
     // Asked right before the page goes live, and only then: a Publish that
     // stores the work and opens the choice of what goes live instead asks
     // there (`PublishOfferSection`), so one press asks once.
     store.beforeGoingLive(async live => {
       const { subject } = latest.current;
-      // A template's publish first says what it does to its collection's
-      // entries, from its own dry run; called off, nothing is published.
-      const templateId = templateBeingPublished(
-        latest.current.documents(),
-        identity
-      );
-      if (templateId !== null) await template.ask(templateId, "");
       // The form stays editable while the server answers, and the store
       // writes the draft as it is when it writes: an edit made meanwhile was
       // not asked about, so the draft is asked about again until the answer

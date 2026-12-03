@@ -493,6 +493,28 @@ describe("the steps run right before the language on screen goes live", () => {
     expect(onPublished).not.toHaveBeenCalled();
   });
 
+  it("says the work was saved when a step refuses after the press saved it", async () => {
+    const { result } = smartPublish({ live: true });
+    const refused = {
+      ok: false as const,
+      reason: "cancelled" as const,
+      message: "Publishing was cancelled.",
+      beforeWrite: true as const,
+    };
+    const editor = host({
+      unsaved: () => true,
+      goingLive: () => Promise.resolve(refused),
+    });
+
+    await expect(press(result.current, editor)).resolves.toEqual({
+      ...refused,
+      stored: true,
+    });
+
+    expect(editor.save).toHaveBeenCalled();
+    expect(editor.publish).not.toHaveBeenCalled();
+  });
+
   it("runs none where the press opens the choice instead, which asks of what it publishes", async () => {
     api.publishParts.mockResolvedValue(SPANISH_TOO);
     const { result } = smartPublish();
