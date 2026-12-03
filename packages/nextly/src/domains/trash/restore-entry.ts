@@ -126,10 +126,9 @@ export interface RestoreDeps {
   entityFieldsOf: EntityFieldsOf;
   /**
    * Takes the entry, on the restore's transaction, out of every release not
-   * yet out that would publish it, answering each release changed; none
-   * where releases are not part of this instance.
+   * yet out that would publish it, answering each release changed.
    */
-  withdrawFromReleases?(
+  withdrawFromReleases(
     tx: TransactionContext,
     entry: { collection: string; id: string }
   ): Promise<TakenOutOfRelease[]>;
@@ -1225,11 +1224,10 @@ export async function restoreTrashedEntry(
     }
     // Out of every release that would publish it: it comes back a draft for
     // a person to publish, and each release records the change as its own.
-    const takenOut =
-      (await deps.withdrawFromReleases?.(tx, {
-        collection: record.scopeSlug,
-        id: record.itemId,
-      })) ?? [];
+    const takenOut = await deps.withdrawFromReleases(tx, {
+      collection: record.scopeSlug,
+      id: record.itemId,
+    });
     // Every relation of every row put back whose target is gone since.
     const gone = await goneTargets(tx, record.stored, columns, targetTables);
     const { cleared, clearedOwn } = await putBackEntryRows(
