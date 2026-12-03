@@ -205,7 +205,7 @@ describe("the user fields page", () => {
       })
     ).toHaveValue("mobile_number");
     await user.type(
-      within(drawer()).getByRole("textbox", { name: "Description" }),
+      within(drawer()).getByRole("textbox", { name: "Help text" }),
       "For delivery calls"
     );
     await user.click(

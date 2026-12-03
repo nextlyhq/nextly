@@ -100,7 +100,7 @@ test("adds, edits, reorders and deletes fields from the list, with one save", as
     drawer(page).getByRole("textbox", { name: /^Name in the database and API/ })
   ).toHaveValue("department");
   await drawer(page)
-    .getByRole("textbox", { name: "Description" })
+    .getByRole("textbox", { name: "Help text" })
     .fill("Where they work");
   await expect(page.getByText("2 unsaved changes")).toBeVisible();
   // Nothing reaches the server before the save.
