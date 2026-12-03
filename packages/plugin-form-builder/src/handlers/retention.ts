@@ -110,11 +110,20 @@ export interface RetentionCursor extends UploadSweepCursor {
   spamDone?: boolean;
   afterForm?: string;
   formsDone?: boolean;
+  /** The uploads' sweep is done; what is left is the moved originals. */
+  uploadsDone?: boolean;
+  /** How far through the originals a move kept the pass got. */
+  afterOriginal?: string;
 }
 
 /** The cursor's yes-or-no parts, and its by-id parts. */
-const CURSOR_FLAGS = ["spamDone", "formsDone", "releasedDone"] as const;
-const CURSOR_IDS = ["afterForm", "afterUpload"] as const;
+const CURSOR_FLAGS = [
+  "spamDone",
+  "formsDone",
+  "releasedDone",
+  "uploadsDone",
+] as const;
+const CURSOR_IDS = ["afterForm", "afterUpload", "afterOriginal"] as const;
 
 /** A continuation's cursor, read from its job input; none starts afresh. */
 export function retentionCursorOf(input: unknown): RetentionCursor {
@@ -159,14 +168,29 @@ export async function runRetention(
     }
   }
   if (!deps.uploads) return "done";
-  const swept = await sweepUploads(deps.uploads, now, deadline, cursor);
-  if (swept !== "done") {
-    return continueFrom(deps, { spamDone: true, formsDone: true, ...swept });
+  if (!cursor.uploadsDone) {
+    const swept = await sweepUploads(deps.uploads, now, deadline, cursor);
+    if (swept !== "done") {
+      return continueFrom(deps, { spamDone: true, formsDone: true, ...swept });
+    }
   }
-  // Last, and only once the rest is done: an original nothing uses any more
-  // is deleted; one still used waits for the next night.
+  // Last, and only once the rest is done: an original nothing needs any more
+  // is deleted; one still needed waits for the next night. One stopped at the
+  // deadline carries on where it stopped, so a long list is gone through.
   if (deps.movedOriginals) {
-    await freeMovedOriginals(deps.movedOriginals, deadline);
+    const freed = await freeMovedOriginals(
+      deps.movedOriginals,
+      deadline,
+      cursor.afterOriginal
+    );
+    if (freed !== "done") {
+      return continueFrom(deps, {
+        spamDone: true,
+        formsDone: true,
+        uploadsDone: true,
+        ...freed,
+      });
+    }
   }
   return "done";
 }

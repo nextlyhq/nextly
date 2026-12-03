@@ -12,8 +12,8 @@
  *    earlier run made is found by that mark and used again.
  * 2. Verify: the copy is read back and its SHA-256 compared with the
  *    original's. A copy that differs is deleted, and the item left as it was.
- * 3. Switch: each upload record naming the item names the copy too, then
- *    each submission's answer names the copy instead of the item.
+ * 3. Switch: for each submission, its upload records name the copy too,
+ *    then its answer names the copy instead of the item.
  * 4. The original: deleted once nothing else on the site uses it (a page it
  *    was placed on, an avatar) and no notification still waiting to send
  *    names it, durably, then the records stop naming it. One kept is in the
@@ -248,8 +248,14 @@ async function verifiedCopy(
     if (await copyMatches(deps, earlier, original.hash)) {
       return { copy: earlier };
     }
-    // A copy that is not the original's bytes is no copy: made again below.
-    await deps.files.delete(deps.filesSlug, earlier);
+    // The original changed after it was copied (its file replaced in the
+    // media library). An answer may name the copy already, so neither is
+    // deleted: both stay, and the log says so for someone to decide.
+    deps.logger.error(
+      "[form-builder] A visitor's file in the media library changed after it was copied into private storage. Both are kept; the move leaves this file until someone decides which to keep.",
+      { mediaId, copy: earlier }
+    );
+    return "failed";
   }
 
   const copy = await storeCopy(deps, mediaId, holder, original);
@@ -279,7 +285,9 @@ async function submissionOf(
 /** `answer` with each mention of `from` replaced by `to`. */
 function renamed(answer: unknown, from: string, to: string): unknown {
   if (answer === from) return to;
-  if (Array.isArray(answer)) {
+  // The same list when nothing in it changes, so an unchanged answer is
+  // not written again.
+  if (Array.isArray(answer) && answer.includes(from)) {
     return answer.map(item => (item === from ? to : item));
   }
   return answer;
@@ -316,12 +324,14 @@ async function renameInAnswers(
 }
 
 /**
- * Step 3: every answer, then every holder, names the copy `fileId`.
+ * Step 3: every holder, and every answer, names the copy `fileId`: for each
+ * submission, its records first, then its answer.
  *
- * The answers first, so a switch stopped partway leaves a record still
- * naming only the original, which the sweep's next run picks up (it moves
- * what a record names only in the library); a record naming the copy
- * means every answer does.
+ * In that order, the answer naming the copy is judged held by the
+ * submission's own record, as the original was, rather than recorded as a
+ * new holder of a file another submission holds. A switch stopped between
+ * the two leaves a record naming both, which the nightly pass finishes
+ * before the original goes (`freeMovedOriginals`).
  */
 async function switchToCopy(
   deps: MoveDeps,
@@ -329,21 +339,24 @@ async function switchToCopy(
   fileId: string,
   holders: readonly UploadRow[]
 ): Promise<void> {
-  const submissions = new Set(
-    holders.flatMap(holder => textOf(holder.submission) ?? [])
-  );
-  for (const submissionId of submissions) {
-    await renameInAnswers(deps, submissionId, mediaId, fileId);
-  }
+  const bySubmission = new Map<string, UploadRow[]>();
   for (const holder of holders) {
-    if (textOf(holder.file) === fileId) continue;
-    await deps.collections.updateEntry(
-      deps.uploadsSlug,
-      String(holder.id),
-      // Set alone, on a record only this plugin writes.
-      { file: fileId, _overwrite: true },
-      { as: "system" }
-    );
+    const id = textOf(holder.submission);
+    if (id === undefined) continue;
+    bySubmission.set(id, [...(bySubmission.get(id) ?? []), holder]);
+  }
+  for (const [submissionId, records] of bySubmission) {
+    for (const record of records) {
+      if (textOf(record.file) === fileId) continue;
+      await deps.collections.updateEntry(
+        deps.uploadsSlug,
+        String(record.id),
+        // Set alone, on a record only this plugin writes.
+        { file: fileId, _overwrite: true },
+        { as: "system" }
+      );
+    }
+    await renameInAnswers(deps, submissionId, mediaId, fileId);
   }
 }
 
@@ -439,31 +452,39 @@ async function recordsAfter(
   return data;
 }
 
+/** Where a walk through the records stopped, or that it went through all. */
+type Walked =
+  | { readonly complete: true }
+  | { readonly complete: false; readonly after?: string };
+
 /**
  * Each media item the upload records `where` selects name, once, in the
- * records' id order: `visit` is handed its id and the first record naming it,
- * and answers `false` to stop. Stops at `deadline` too. Answers whether it
- * went through every record.
+ * records' id order from just after the record `from`: `visit` is handed
+ * its id and the first record naming it, and answers `false` to stop. Stops
+ * at `deadline` too, saying after which record, so a later walk carries on.
  */
 async function eachMediaItem(
   deps: MoveDeps,
   where: Record<string, unknown>,
   visit: (mediaId: string, row: UploadRow) => Promise<boolean | void>,
-  deadline?: Date
-): Promise<boolean> {
+  deadline?: Date,
+  from?: string
+): Promise<Walked> {
   const seen = new Set<string>();
-  let after: string | undefined;
+  let after = from;
   for (;;) {
     const rows = await recordsAfter(deps, where, after);
     for (const row of rows) {
-      if (pastDeadline(deadline)) return false;
+      if (pastDeadline(deadline)) return { complete: false, after };
       after = String(row.id);
       const mediaId = textOf(row.media) ?? "";
       if (seen.has(mediaId)) continue;
       seen.add(mediaId);
-      if ((await visit(mediaId, row)) === false) return false;
+      if ((await visit(mediaId, row)) === false) {
+        return { complete: false, after };
+      }
     }
-    if (rows.length < PAGE) return true;
+    if (rows.length < PAGE) return { complete: true };
   }
 }
 
@@ -497,14 +518,16 @@ async function runMove(deps: MoveDeps, deadline: Date): Promise<void> {
 }
 
 /**
- * The nightly part: originals a move kept because something used them,
- * deleted once nothing does. Until `deadline`.
+ * The nightly part: originals a move kept because something needed them,
+ * deleted once nothing does. Until `deadline`, from just after the record
+ * `from`. Answers "done", or after which record to carry on.
  */
 export async function freeMovedOriginals(
   deps: MoveDeps,
-  deadline: Date
-): Promise<void> {
-  await eachMediaItem(
+  deadline: Date,
+  from?: string
+): Promise<"done" | { afterOriginal?: string }> {
+  const walked = await eachMediaItem(
     deps,
     { file: { exists: true } },
     // The whole move again, not only its last step: one stopped while
@@ -512,8 +535,11 @@ export async function freeMovedOriginals(
     async mediaId => {
       noteStaying(deps, mediaId, await moveMediaItem(deps, mediaId));
     },
-    deadline
+    deadline,
+    from
   );
+  if (walked.complete) return "done";
+  return walked.after === undefined ? {} : { afterOriginal: walked.after };
 }
 
 /**
@@ -623,7 +649,7 @@ export async function planMove(deps: MoveDeps): Promise<MovePlan> {
     missing: 0,
   };
   let read = 0;
-  const complete = await eachMediaItem(
+  const walked = await eachMediaItem(
     deps,
     { submission: { exists: true } },
     async (mediaId, row) => {
@@ -638,7 +664,7 @@ export async function planMove(deps: MoveDeps): Promise<MovePlan> {
     willMoveKeepOriginal: counts.willMoveKeepOriginal,
     originalsInUse: counts.originalsInUse,
     stay: { type: counts.type, size: counts.size, missing: counts.missing },
-    complete,
+    complete: walked.complete,
   };
 }
 

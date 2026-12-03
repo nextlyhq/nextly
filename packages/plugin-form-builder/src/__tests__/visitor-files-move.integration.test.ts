@@ -474,7 +474,15 @@ describe.each(getConfiguredTestDialects())(
       const { t, fb, ada } = await seededSite(dialect);
       const deps = moveDepsOf(forms!, fb.config)!;
 
-      // Stopped after copying, before any answer named the copy.
+      // Stopped after copying, before its record or answer named the copy.
+      await expect(
+        moveMediaItem(stoppingAt(deps, deps.uploadsSlug), ada.mediaId)
+      ).rejects.toThrow("the process stopped here");
+      expect(await privateFileCount(t)).toBe(1);
+      expect(await answer(t, ada.submissionId, "cv")).toBe(ada.mediaId);
+      expect(await mediaExists(ada.mediaId)).toBe(true);
+
+      // Stopped again, after its record named the copy, before its answer did.
       await expect(
         moveMediaItem(stoppingAt(deps, "form-submissions"), ada.mediaId)
       ).rejects.toThrow("the process stopped here");
@@ -482,21 +490,19 @@ describe.each(getConfiguredTestDialects())(
       expect(await answer(t, ada.submissionId, "cv")).toBe(ada.mediaId);
       expect(await mediaExists(ada.mediaId)).toBe(true);
 
-      // Stopped again, after the answer named the copy, before its record did.
-      await expect(
-        moveMediaItem(stoppingAt(deps, deps.uploadsSlug), ada.mediaId)
-      ).rejects.toThrow("the process stopped here");
-      const copyId = String(await answer(t, ada.submissionId, "cv"));
-      expect(copyId).not.toBe(ada.mediaId);
-      expect(await mediaExists(ada.mediaId)).toBe(true);
-
-      // The next run finishes it, with the copy the first one made.
+      // The move and the nightly pass finish it, with the first copy.
       await runMove(t);
+      await runNightly(t);
       const adaCv = await privateCv(t, ada.submissionId);
-      expect(adaCv.id).toBe(copyId);
       expect(sha256(adaCv.bytes)).toBe(sha256(ada.bytes));
       expect(await mediaExists(ada.mediaId)).toBe(false);
       expect(await privateFileCount(t)).toBe(3);
+      const copies = (
+        await t.nextly.find({ collection: FORM_FILES_SLUG, limit: 10 } as never)
+      ).items as Array<{ id: string; movedFrom?: string }>;
+      expect(copies.find(copy => copy.movedFrom === ada.mediaId)?.id).toBe(
+        adaCv.id
+      );
     });
 
     it("deletes an original the site used once nothing uses it, on the nightly pass", async () => {
@@ -541,8 +547,8 @@ describe.each(getConfiguredTestDialects())(
     it("finishes a switch the nightly pass finds stopped, before the original goes", async () => {
       const { t, fb, eve, fay } = await seededSite(dialect);
       const deps = moveDepsOf(forms!, fb.config)!;
-      // Stopped after both answers and Eve's record named the copy, before
-      // Fay's record did.
+      // Stopped after Eve's record and answer named the copy, before Fay's
+      // record did.
       await expect(
         moveMediaItem(stoppingAt(deps, deps.uploadsSlug, 1), eve.mediaId)
       ).rejects.toThrow("the process stopped here");
@@ -622,6 +628,36 @@ describe.each(getConfiguredTestDialects())(
       expect(copy).not.toBe(eve.mediaId);
       for (const id of more) expect(await answer(t, id, "cv")).toBe(copy);
       expect(await mediaExists(eve.mediaId)).toBe(false);
+    });
+
+    it("claims a kept original for a later submission by the original, and moves it too", async () => {
+      const { t, ben, submitted } = await seededSite(dialect);
+      await runMove(t);
+      const copy = String(await answer(t, ben.submissionId, "cv"));
+      // A trusted write naming Ben's original, which the library still has.
+      const later = await submitted("gil", "cv", ben.mediaId, false);
+      const records = (
+        await t.nextly.find({ collection: FORM_UPLOADS_SLUG, limit: 50 })
+      ).items as Array<{
+        submission?: string;
+        file?: string | null;
+        media?: string | null;
+      }>;
+      const gil = records.find(row => row.submission === later);
+      expect(gil?.media).toBe(ben.mediaId);
+      expect(gil?.file ?? null).toBe(null);
+
+      const page = (await t.nextly.find({ collection: PAGES.slug, limit: 5 }))
+        .items[0] as { id: string };
+      await t.nextly.update({
+        collection: PAGES.slug,
+        id: page.id,
+        data: { image: null, _overwrite: true },
+      } as never);
+      await runMove(t);
+      await runNightly(t);
+      expect(await answer(t, later, "cv")).toBe(copy);
+      expect(await mediaExists(ben.mediaId)).toBe(false);
     });
   }
 );
