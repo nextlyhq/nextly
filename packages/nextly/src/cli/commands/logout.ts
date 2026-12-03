@@ -25,6 +25,7 @@ import {
   type SignInStore,
   type StoredSignIn,
 } from "../keychain";
+import { withRenewalLock } from "../keychain/renewal-lock";
 import { settingsFolder } from "../local-settings";
 import type { Logger } from "../utils/logger";
 
@@ -191,7 +192,12 @@ export async function runLogout(
       })
     );
   }
-  await store.remove(site);
+  // Each copy it signed out is forgotten, and only those, under the site's
+  // lock, where a login keeps a new sign-in: one kept by a login meanwhile
+  // is never removed with them, which would leave it live with no copy.
+  await withRenewalLock(deps.settingsFolder, site, async () => {
+    for (const stored of held) await store.forget(stored);
+  });
   const unrevoked = outcomes.find(
     (outcome): outcome is Extract<SiteSignOut, { kind: "not-revoked" }> =>
       outcome.kind === "not-revoked"

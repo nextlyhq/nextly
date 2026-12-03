@@ -36,6 +36,7 @@ import {
   openSignInStore,
   type KeychainBinding,
   type SignInStore,
+  type StoredSignIn,
 } from "../../keychain";
 import { renewalLockPath } from "../../keychain/renewal-lock";
 import { runLogin, type LoginDeps } from "../login";
@@ -1034,6 +1035,37 @@ describe("nextly logout", () => {
       ).toMatchObject({ ok: true });
     }
   );
+
+  it("never removes a sign-in a login kept while logout was signing out the one before it", async () => {
+    await runLogin(site, {}, deps());
+    const first = await store.read(site);
+    if (!first) throw new Error("not signed in");
+    // While logout revokes the sign-in it read, another command signs in
+    // to the same site and keeps a new one.
+    let keptMeanwhile: StoredSignIn | null = null;
+    let once = false;
+    const meanwhile: SiteFetch = async (url, init) => {
+      if (
+        !once &&
+        new URL(url).pathname === "/admin/api/cli-sign-in/sign-out"
+      ) {
+        once = true;
+        await runLogin(site, {}, deps());
+        keptMeanwhile = await store.read(site);
+      }
+      return siteFetch(url, init);
+    };
+    await runLogout(site, {}, { ...logoutDepsFor(), fetch: meanwhile });
+    const kept = keptMeanwhile as StoredSignIn | null;
+    if (!kept) throw new Error("no login ran meanwhile");
+    expect(await store.read(site)).toEqual(kept);
+    expect(await credentials.verify(kept.accessToken, "command")).toMatchObject(
+      { ok: true }
+    );
+    expect(
+      await credentials.verify(first.accessToken, "command")
+    ).toMatchObject({ ok: false });
+  });
 
   it("says so when this command line is not signed in", async () => {
     await runLogout(site, {}, logoutDeps());

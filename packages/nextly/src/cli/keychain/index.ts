@@ -72,6 +72,11 @@ export interface SignInStore {
   replace(signIn: StoredSignIn): Promise<void>;
   /** True when there was a sign-in to remove. */
   remove(issuer: string): Promise<boolean>;
+  /**
+   * Remove `signIn`'s copy, and only while it is still kept: a sign-in kept
+   * for the site since (by another login) is left alone.
+   */
+  forget(signIn: StoredSignIn): Promise<void>;
 }
 
 /** The part of the keychain binding this module uses. */
@@ -156,6 +161,11 @@ function keychainStore(binding: KeychainBinding): SignInStore {
     replace: write,
     async remove(issuer) {
       return entry(issuer).deletePassword();
+    },
+    async forget(signIn) {
+      if ((await read(signIn.issuer))?.credentialId === signIn.credentialId) {
+        await entry(signIn.issuer).deletePassword();
+      }
     },
   };
 }
@@ -258,6 +268,14 @@ function fileStore(folder: string): SignInStore {
         return true;
       });
     },
+    async forget(signIn) {
+      await withSignInFileLock(folder, async () => {
+        const all = await readAll();
+        if (all[signIn.issuer]?.credentialId !== signIn.credentialId) return;
+        delete all[signIn.issuer];
+        await writeAll(all);
+      });
+    },
   };
 }
 
@@ -323,6 +341,10 @@ function keychainWithFile(
       const fromKeychain = await keychain.remove(issuer);
       const fromFile = await file.remove(issuer);
       return fromKeychain || fromFile;
+    },
+    async forget(signIn) {
+      await keychain.forget(signIn);
+      await file.forget(signIn);
     },
   };
 }
