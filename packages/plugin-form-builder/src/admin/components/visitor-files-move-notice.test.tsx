@@ -52,7 +52,7 @@ describe("the notice about files sent before files were private", () => {
     const notice = await screen.findByRole("status");
     expect(notice.textContent).toContain("4 files visitors sent");
     expect(notice.textContent).toContain(
-      "1 file will also stay in the media library, because your site uses them"
+      "1 file will also stay in the media library, because your site uses it,"
     );
     expect(notice.textContent).toContain("1 file can't be kept privately");
     expect(notice.textContent).toContain(

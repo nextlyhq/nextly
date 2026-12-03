@@ -88,7 +88,7 @@ function MovingLine({ report }: { report: MoveReport }): JSX.Element | null {
         ? "They are moving into private storage in the background, where only people who can read submissions can open them."
         : "They will move into private storage once your site can keep files privately."}
       {kept > 0
-        ? ` ${files(kept)} will also stay in the media library, because your site uses them, for example on a page.`
+        ? ` ${files(kept)} will also stay in the media library, because your site uses ${pick(kept, "it", "them")}, for example on a page.`
         : ""}
     </li>
   );
