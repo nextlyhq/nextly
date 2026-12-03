@@ -1,0 +1,220 @@
+/**
+ * What a plugin adds to "Choose what to publish…": a section drawn under the parts with the parts
+ * as chosen, and a step it gives that runs once the person confirms, before anything goes live.
+ *
+ * The plausible broken dialogs: one that draws a section with stale parts; one that publishes
+ * before a section's step has its answer, or publishes anyway after it was called off; one that
+ * closes, or says something went wrong, when the person called it off in the section; and one that
+ * hides why a step failed.
+ */
+import userEvent from "@testing-library/user-event";
+import type { ReactElement } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { render, screen, waitFor } from "@admin/__tests__/utils";
+import type {
+  PartsLanguageOutcome,
+  PublishPartsChoice,
+  PublishPartsResult,
+} from "@admin/services/publishParts";
+
+import {
+  PublishPartsSectionsHost,
+  useBeforePublishParts,
+  usePublishPartsSection,
+  type BeforePublishParts,
+  type PublishPartsSection,
+  type PublishPartsSectionProps,
+} from "../publish-parts-sections";
+import { PublishPartsDialog } from "../PublishPartsDialog";
+
+import { pressConfirm } from "./press-confirm";
+
+const api = vi.hoisted(() => ({
+  publishParts: vi.fn(),
+  findByID: vi.fn(),
+}));
+
+vi.mock("@admin/services/entryApi", async importOriginal => {
+  const actual =
+    await importOriginal<typeof import("@admin/services/entryApi")>();
+  return {
+    ...actual,
+    entryApi: {
+      ...actual.entryApi,
+      publishParts: api.publishParts,
+      findByID: api.findByID,
+    },
+  };
+});
+
+const LANGUAGES = ["en", "es"];
+const labelOf = (code: string) =>
+  ({ en: "English", es: "Spanish" })[code] ?? code;
+
+const OUTCOMES: PartsLanguageOutcome[] = [
+  { locale: "en", outcome: "goes-live-with-pending-change" },
+  { locale: "es", outcome: "goes-live-with-pending-change" },
+];
+
+const order: string[] = [];
+
+beforeEach(() => {
+  order.length = 0;
+  api.publishParts.mockReset();
+  api.publishParts.mockImplementation(
+    (_s: string, _i: string, _d: string, choice: PublishPartsChoice) => {
+      if (choice.describe !== true) order.push("publish");
+      const asked = choice.locales === "all" ? LANGUAGES : choice.locales;
+      return Promise.resolve({
+        id: "post-1",
+        languages: OUTCOMES.filter(({ locale }) => asked.includes(locale)),
+        shared: { changes: false, added: false },
+      } satisfies PublishPartsResult);
+    }
+  );
+  api.findByID.mockReset();
+  api.findByID.mockResolvedValue({ id: "post-1", _rev: "7" });
+});
+
+/** The publishes sent, by the parts they moved. */
+const moves = () =>
+  (
+    api.publishParts.mock.calls as [
+      string,
+      string,
+      string,
+      PublishPartsChoice,
+    ][]
+  )
+    .map(([, , , choice]) => choice)
+    .filter(choice => choice.describe !== true)
+    .map(({ locales, shared }) => ({ locales, shared }));
+
+const confirm = () => screen.getByRole("button", { name: "Publish selected" });
+
+/** A section that says what it was drawn with, and gives `step`. */
+function sectionGiving(step: BeforePublishParts): PublishPartsSection {
+  return function Section(props: PublishPartsSectionProps) {
+    useBeforePublishParts(step);
+    return (
+      <p>{`Drawn for ${props.document.kind} ${"id" in props.document ? props.document.id : ""}: ${props.locales.join(", ")}${props.shared ? " and shared" : ""}`}</p>
+    );
+  };
+}
+
+/** Registers `section` from inside the editor, as a plugin field does. */
+function Registers({ section }: { section: PublishPartsSection }): null {
+  usePublishPartsSection(section);
+  return null;
+}
+
+function openWith(
+  section: PublishPartsSection,
+  onDone = vi.fn()
+): { onDone: typeof onDone } {
+  const page = (): ReactElement => (
+    <PublishPartsSectionsHost>
+      <Registers section={section} />
+      <PublishPartsDialog
+        open
+        onOpenChange={() => undefined}
+        onDone={onDone}
+        target={{ kind: "collection", slug: "posts", id: "post-1" }}
+        direction="publish"
+        languages={LANGUAGES}
+        labelOf={labelOf}
+        initialChoice={{ locales: ["en"], shared: false }}
+        currentLocale="en"
+      />
+    </PublishPartsSectionsHost>
+  );
+  render(page());
+  return { onDone };
+}
+
+describe("a plugin's section of the publish dialog", () => {
+  it("is drawn with the document and the parts as chosen, kept current as they change", async () => {
+    openWith(sectionGiving(() => undefined));
+
+    expect(
+      await screen.findByText("Drawn for collection post-1: en")
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("checkbox", { name: "Spanish" }));
+    expect(
+      await screen.findByText("Drawn for collection post-1: en, es")
+    ).toBeInTheDocument();
+  });
+
+  it("runs its step with the parts as sent, before they go live", async () => {
+    const step = vi.fn<BeforePublishParts>(() => {
+      order.push("step");
+    });
+    const { onDone } = openWith(sectionGiving(step));
+    await screen.findByText("Drawn for collection post-1: en");
+
+    await pressConfirm(confirm());
+
+    await waitFor(() => expect(onDone).toHaveBeenCalled());
+    expect(step).toHaveBeenCalledWith({ locales: ["en"], shared: false });
+    expect(order).toEqual(["step", "publish"]);
+  });
+
+  it("holds the confirm until the step has its answer", async () => {
+    let answer: () => void = () => {};
+    openWith(
+      sectionGiving(
+        () =>
+          new Promise<void>(resolve => {
+            answer = resolve;
+          })
+      )
+    );
+    await screen.findByText("Drawn for collection post-1: en");
+
+    await pressConfirm(confirm());
+
+    await waitFor(() => expect(confirm()).toBeDisabled());
+    expect(moves()).toEqual([]);
+    answer();
+    await waitFor(() =>
+      expect(moves()).toEqual([{ locales: ["en"], shared: false }])
+    );
+  });
+
+  it("stays open, publishing nothing and saying nothing, when the step is called off", async () => {
+    const { onDone } = openWith(
+      sectionGiving(() => {
+        throw new DOMException("Look again.", "AbortError");
+      })
+    );
+    await screen.findByText("Drawn for collection post-1: en");
+
+    await pressConfirm(confirm());
+
+    await waitFor(() => expect(confirm()).toBeEnabled());
+    expect(moves()).toEqual([]);
+    expect(onDone).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(
+      screen.getByText("Drawn for collection post-1: en")
+    ).toBeInTheDocument();
+  });
+
+  it("says why the step failed, and publishes nothing", async () => {
+    const { onDone } = openWith(
+      sectionGiving(() => {
+        throw new Error("The components couldn't be published.");
+      })
+    );
+    await screen.findByText("Drawn for collection post-1: en");
+
+    await pressConfirm(confirm());
+
+    expect(
+      await screen.findByText(/The components couldn't be published\./)
+    ).toBeInTheDocument();
+    expect(moves()).toEqual([]);
+    expect(onDone).not.toHaveBeenCalled();
+  });
+});

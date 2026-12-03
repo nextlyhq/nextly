@@ -1,0 +1,309 @@
+// @vitest-environment jsdom
+/**
+ * The publish question, asked in "Choose what to publish…" about what the
+ * chosen languages and shared fields store.
+ *
+ * The SDK's section seam is captured: the test draws the section registered
+ * and runs the step it gives, as the dialog does on Confirm.
+ *
+ * The plausible broken sections: one that asks about what the editor holds
+ * rather than what is stored, or about a field the server cannot read; one
+ * whose words name the wrong parts; one that publishes what the author
+ * unchecked, or publishes anything once "Publish them too" is unchecked; one
+ * that publishes on an answer that changed at Confirm without showing it;
+ * and one that blocks the publish when it could not ask.
+ */
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { ComponentType } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import {
+  PUBLISH_DEPENDENCIES_ROUTE_PATH,
+  PUBLISH_READINESS_ROUTE_PATH,
+  type PublishReadinessResponse,
+  type UnpublishedDependency,
+} from "../publish-readiness-contract";
+
+interface SectionProps {
+  document:
+    | { kind: "collection"; slug: string; id: string }
+    | { kind: "single"; slug: string };
+  locales: readonly string[];
+  shared: boolean;
+}
+type Chosen = { locales: readonly string[]; shared: boolean };
+
+const routes = vi.fn();
+const warnings = vi.fn();
+let registered: ComponentType<SectionProps> | null = null;
+let step: ((chosen: Chosen) => Promise<void> | void) | null = null;
+let blocksFields: { path: string; value: unknown }[] = [];
+
+vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
+  writePluginRoute: (args: { path: string; body: unknown }) =>
+    routes(args.path, args.body),
+  useDocumentFieldsOfType: (type: string) =>
+    type === "blocks" ? () => blocksFields : null,
+  usePublishPartsSection: (section: ComponentType<SectionProps> | null) => {
+    registered = section;
+  },
+  useBeforePublishParts: (given: (chosen: Chosen) => Promise<void> | void) => {
+    step = given;
+  },
+}));
+
+vi.mock("@nextlyhq/ui", async importOriginal => {
+  const real = await importOriginal<Record<string, unknown>>();
+  return {
+    ...real,
+    toast: { ...(real.toast as object), warning: warnings },
+  };
+});
+
+const { usePublishOfferSection } = await import("./publish-offer-section");
+
+afterEach(() => {
+  cleanup();
+  routes.mockReset();
+  warnings.mockReset();
+  registered = null;
+  step = null;
+  blocksFields = [];
+});
+
+const component = (
+  id: string,
+  over: Partial<UnpublishedDependency> = {}
+): UnpublishedDependency => ({
+  kind: "component",
+  id,
+  title: `Card ${id}`,
+  mayPublish: true,
+  ...over,
+});
+
+const answer = (
+  dependencies: UnpublishedDependency[],
+  missing = 0
+): PublishReadinessResponse => ({ dependencies, missing });
+
+/** The readiness route answering `answers` in turn, the last again after. */
+function serve(...answers: (PublishReadinessResponse | Error)[]): void {
+  let asked = 0;
+  routes.mockImplementation((path: string, body: unknown) => {
+    if (path === PUBLISH_DEPENDENCIES_ROUTE_PATH) {
+      const { dependencies } = body as {
+        dependencies: { kind: string; id: string }[];
+      };
+      return Promise.resolve({
+        item: { published: dependencies, refused: [] },
+      });
+    }
+    const next = answers[Math.min(asked, answers.length - 1)];
+    asked++;
+    return next instanceof Error ? Promise.reject(next) : Promise.resolve(next);
+  });
+}
+
+const readinessBodies = () =>
+  routes.mock.calls
+    .filter(([path]) => path === PUBLISH_READINESS_ROUTE_PATH)
+    .map(([, body]) => body as unknown);
+
+const published = () =>
+  routes.mock.calls
+    .filter(([path]) => path === PUBLISH_DEPENDENCIES_ROUTE_PATH)
+    .flatMap(
+      ([, body]) => (body as { dependencies: { id: string }[] }).dependencies
+    )
+    .map(({ id }) => id);
+
+function Editor({ enabled = true }: { enabled?: boolean }): null {
+  usePublishOfferSection({ enabled, layout: "layout-1", subject: "page" });
+  return null;
+}
+
+/** The section the editor registers, drawn for `chosen`, as the dialog does. */
+function openSection(chosen: Chosen): void {
+  render(<Editor />);
+  const Section = registered;
+  if (Section === null) throw new Error("no section was registered");
+  render(
+    <Section
+      document={{ kind: "collection", slug: "pages", id: "p1" }}
+      {...chosen}
+    />
+  );
+}
+
+async function confirm(chosen: Chosen): Promise<void> {
+  if (step === null) throw new Error("the section gave no step");
+  await step(chosen);
+}
+
+const BOTH: Chosen = { locales: ["en", "es"], shared: false };
+
+describe("the publish question in the choice of what to publish", () => {
+  it("asks about the stored blocks fields of the chosen languages, leaving out those in rows", async () => {
+    blocksFields = [
+      { path: "content", value: {} },
+      { path: "hero.body", value: {} },
+      { path: "sections.0.body", value: {} },
+    ];
+    serve(answer([]));
+
+    openSection(BOTH);
+
+    await waitFor(() =>
+      expect(readinessBodies()).toEqual([
+        {
+          stored: { collection: "pages", id: "p1" },
+          fields: ["content", "hero.body"],
+          locales: ["en", "es"],
+          layout: "layout-1",
+        },
+      ])
+    );
+  });
+
+  it("says it is checking, then names what the languages use that isn't published, all chosen", async () => {
+    blocksFields = [{ path: "content", value: {} }];
+    serve(answer([component("a"), component("b"), component("c")]));
+
+    openSection(BOTH);
+
+    expect(
+      screen.getByText(
+        "Checking whether the components these languages use are published…"
+      )
+    ).toBeTruthy();
+    expect(
+      await screen.findByText(
+        "3 components these languages use aren't published"
+      )
+    ).toBeTruthy();
+    const list = screen.getByRole("list", { name: "Not published" });
+    for (const box of within(list).getAllByRole("checkbox")) {
+      expect(box.getAttribute("aria-checked")).toBe("true");
+    }
+    expect(
+      screen
+        .getByRole("checkbox", { name: "Publish them too" })
+        .getAttribute("aria-checked")
+    ).toBe("true");
+  });
+
+  it.each([
+    [
+      { locales: ["en"], shared: false },
+      "1 component this language uses isn't published",
+    ],
+    [
+      { locales: [], shared: true },
+      "1 component the shared fields use isn't published",
+    ],
+  ])("names the parts chosen: %o", async (chosen, heading) => {
+    blocksFields = [{ path: "content", value: {} }];
+    serve(answer([component("a")]));
+
+    openSection(chosen);
+
+    expect(await screen.findByText(heading)).toBeTruthy();
+  });
+
+  it("asks nothing where no blocks field is stored outside rows", () => {
+    blocksFields = [{ path: "sections.0.body", value: {} }];
+
+    openSection(BOTH);
+
+    expect(routes).not.toHaveBeenCalled();
+  });
+
+  it("publishes the parts left chosen, after asking again, when the author confirms", async () => {
+    blocksFields = [{ path: "content", value: {} }];
+    serve(answer([component("a"), component("b")]));
+    openSection(BOTH);
+    await userEvent.click(
+      await screen.findByRole("checkbox", { name: /Card b/ })
+    );
+
+    await confirm(BOTH);
+
+    expect(readinessBodies()).toHaveLength(2);
+    expect(published()).toEqual(["a"]);
+  });
+
+  it("publishes none of them once Publish them too is unchecked", async () => {
+    blocksFields = [{ path: "content", value: {} }];
+    serve(answer([component("a")]));
+    openSection(BOTH);
+    await userEvent.click(
+      await screen.findByRole("checkbox", { name: "Publish them too" })
+    );
+
+    await confirm(BOTH);
+
+    expect(published()).toEqual([]);
+  });
+
+  it("publishes nothing, and shows what changed, when the answer changed at Confirm", async () => {
+    blocksFields = [{ path: "content", value: {} }];
+    serve(answer([component("a")]), answer([component("a"), component("b")]));
+    openSection(BOTH);
+    await screen.findByText("1 component these languages use isn't published");
+
+    await expect(confirm(BOTH)).rejects.toMatchObject({ name: "AbortError" });
+
+    expect(published()).toEqual([]);
+    expect(
+      await screen.findByText(
+        "2 components these languages use aren't published"
+      )
+    ).toBeTruthy();
+    expect(
+      screen.getByText(
+        "This changed since it was shown. Check it, then confirm again."
+      )
+    ).toBeTruthy();
+  });
+
+  it("says it could not check, and lets the publish go ahead", async () => {
+    blocksFields = [{ path: "content", value: {} }];
+    serve(new Error("The server is down."));
+    openSection(BOTH);
+
+    expect(
+      await screen.findByText(
+        "Couldn't check whether the components these languages use are published. You can still publish; any that aren't stay as they are."
+      )
+    ).toBeTruthy();
+    await expect(confirm(BOTH)).resolves.toBeUndefined();
+    expect(published()).toEqual([]);
+  });
+
+  it("draws nothing where everything the languages use is published", async () => {
+    blocksFields = [{ path: "content", value: {} }];
+    serve(answer([]));
+    openSection(BOTH);
+
+    await waitFor(() =>
+      expect(screen.queryByText(/^Checking whether/)).toBeNull()
+    );
+    expect(screen.queryByRole("region")).toBeNull();
+    await confirm(BOTH);
+    expect(published()).toEqual([]);
+  });
+
+  it("is not registered by a field that does not ask for the form", () => {
+    render(<Editor enabled={false} />);
+
+    expect(registered).toBeNull();
+  });
+});

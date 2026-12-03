@@ -18,6 +18,7 @@ import {
   documentViewMissing,
   editViewHasPages,
   editViewPage,
+  fieldFormPaths,
   resolveViewField,
   matchDocumentView,
   registerDocumentViews,
@@ -571,5 +572,69 @@ describe("the pages of a collection's own edit view", () => {
     ]);
     expect(editViewPage("forms", "settings", EDITOR)).toBeUndefined();
     expect(editViewHasPages("forms", EDITOR)).toBe(false);
+  });
+});
+
+describe("where every field of a type sits in the form", () => {
+  it("names each one at the top, through groups, and in each row of a repeater, saved or not", () => {
+    const fields = [
+      { name: "content", type: "blocks" },
+      { name: "title", type: "text" },
+      {
+        name: "hero",
+        type: "group",
+        fields: [{ name: "body", type: "blocks" }],
+      },
+      // A group without a name keeps its fields at the level around it.
+      { type: "group", fields: [{ name: "aside", type: "blocks" }] },
+      {
+        name: "sections",
+        type: "repeater",
+        fields: [{ name: "body", type: "blocks" }],
+      },
+    ];
+    const values = {
+      sections: [{ id: "row-a", body: {} }, { body: {} }],
+    };
+
+    expect(fieldFormPaths("blocks", fields, values)).toEqual([
+      "content",
+      "hero.body",
+      "aside",
+      "sections.0.body",
+      "sections.1.body",
+    ]);
+  });
+
+  it("names rows whose fields declare their own id, which no address reaches", () => {
+    const fields = [
+      {
+        name: "rows",
+        type: "repeater",
+        fields: [
+          { name: "id", type: "text" },
+          { name: "b", type: "blocks" },
+        ],
+      },
+    ];
+
+    expect(
+      fieldFormPaths("blocks", fields, { rows: [{ id: "x" }, { id: "y" }] })
+    ).toEqual(["rows.0.b", "rows.1.b"]);
+  });
+
+  it("names none for a repeater without rows, or a document without the type", () => {
+    const rows = [
+      {
+        name: "rows",
+        type: "repeater",
+        fields: [{ name: "b", type: "blocks" }],
+      },
+    ];
+    expect(fieldFormPaths("blocks", rows, {})).toEqual([]);
+    expect(fieldFormPaths("blocks", [{ name: "t", type: "text" }], {})).toEqual(
+      []
+    );
+    expect(fieldFormPaths("blocks", undefined, undefined)).toEqual([]);
   });
 });

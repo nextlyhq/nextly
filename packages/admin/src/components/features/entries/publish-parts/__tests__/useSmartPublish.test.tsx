@@ -447,3 +447,84 @@ describe("the editor's Publish", () => {
     expect(smartPublish({ target: undefined }).result.current).toBeUndefined();
   });
 });
+
+describe("the steps run right before the language on screen goes live", () => {
+  it("runs them before a one-click publish, after the work is stored", async () => {
+    const { result } = smartPublish();
+    const order: string[] = [];
+    const step = (name: string) => () => {
+      order.push(name);
+      return Promise.resolve(STORED);
+    };
+    api.publishParts.mockImplementation(() => {
+      order.push("describe");
+      return Promise.resolve(ENGLISH_ALONE);
+    });
+
+    await press(
+      result.current,
+      host({
+        unsaved: () => true,
+        save: step("save"),
+        goingLive: () => {
+          order.push("going live");
+          return Promise.resolve(null);
+        },
+        publish: step("publish"),
+      })
+    );
+
+    expect(order).toEqual(["save", "describe", "going live", "publish"]);
+  });
+
+  it("publishes nothing, and says nothing, when a step refuses", async () => {
+    const { result } = smartPublish();
+    const refused = {
+      ok: false as const,
+      reason: "cancelled" as const,
+      message: "Publishing was cancelled.",
+      beforeWrite: true as const,
+    };
+    const editor = host({ goingLive: () => Promise.resolve(refused) });
+
+    await expect(press(result.current, editor)).resolves.toEqual(refused);
+
+    expect(editor.publish).not.toHaveBeenCalled();
+    expect(onPublished).not.toHaveBeenCalled();
+  });
+
+  it("runs none where the press opens the choice instead, which asks of what it publishes", async () => {
+    api.publishParts.mockResolvedValue(SPANISH_TOO);
+    const { result } = smartPublish();
+    const editor = host();
+
+    await press(result.current, editor);
+
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(editor.goingLive).not.toHaveBeenCalled();
+  });
+
+  it("runs them before publishing a document the page has not read yet", async () => {
+    const { result } = smartPublish({ currentLocale: undefined });
+    const order: string[] = [];
+    // Offered while the page reads it: the press publishes as always.
+    const publish = result.current;
+    expect(publish).toBeDefined();
+
+    await press(
+      publish,
+      host({
+        goingLive: () => {
+          order.push("going live");
+          return Promise.resolve(null);
+        },
+        publish: () => {
+          order.push("publish");
+          return Promise.resolve(STORED);
+        },
+      })
+    );
+
+    expect(order).toEqual(["going live", "publish"]);
+  });
+});
