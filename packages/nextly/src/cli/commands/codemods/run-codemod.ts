@@ -167,7 +167,13 @@ async function runOver(
   const { parse } = await import("@babel/parser");
   const reports: FileReport[] = [];
   const unreadable: { path: string; error: string }[] = [];
-  const sharedConfiguredIn = await configuringFile(files, root);
+  // The default the shared instance's calls follow is set wherever in the
+  // project `requireNextly(config)` is called, whichever paths this run
+  // rewrites, so every project file is read for it, skipping the same folders.
+  const sharedConfiguredIn = await configuringFile(
+    await sourceFiles(root),
+    root
+  );
   for (const file of files) {
     const source = await readFile(file, "utf8");
     const path = projectPath(root, file);

@@ -336,6 +336,12 @@ interface Bound {
    */
   defaulted: Set<string>;
   /**
+   * Second names for a plugin's services container (`const s = ctx.services`,
+   * `const { services: s } = ctx`): a service reached off one is read as one
+   * reached off `ctx.services`.
+   */
+  containers: Set<string>;
+  /**
    * Names bound to the Direct API somewhere in the file that also name
    * something else in it (a parameter, another value, another import). The
    * file is read as a whole, not scope by scope, so which one a call reaches
@@ -546,12 +552,38 @@ function importedNames(node: SyntaxNode):
   return { module, fromNextly: module === NEXTLY_PACKAGE, names };
 }
 
-/** The service `init` reads, where it is `<…>.services.<service>`. */
-function serviceMember(init: unknown): string | undefined {
+/** The service `init` reads, where it is `<…>.services.<service>`, or off a second name for the container. */
+function serviceMember(
+  init: unknown,
+  containers: ReadonlySet<string>
+): string | undefined {
   const value = unwrapped(init);
   if (!isNode(value)) return undefined;
   const service = memberName(value);
-  return nameOf(unwrapped(value.object)) === "services" ? service : undefined;
+  return isContainer(value.object, containers) ? service : undefined;
+}
+
+/**
+ * Whether `node` is a plugin's services container: `ctx.services`, any
+ * `.services`, or a second name the file gave one (`Bound.containers`).
+ */
+function isContainer(node: unknown, containers: ReadonlySet<string>): boolean {
+  const value = unwrapped(node);
+  if (nameOf(value) === "services") return true;
+  return (
+    isNode(value) &&
+    value.type === "Identifier" &&
+    containers.has(value.name as string)
+  );
+}
+
+/** The names a pattern gives the services container: `{ services: s }`. */
+function containerNames(id: SyntaxNode): string[] {
+  if (id.type !== "ObjectPattern") return [];
+  return ((id.properties as unknown[]) ?? []).flatMap(property => {
+    const named = renamedProperty(property);
+    return named?.key === "services" ? [named.value] : [];
+  });
 }
 
 /** `{ key: value }` of a destructured property naming both as plain names. */
@@ -566,28 +598,25 @@ function renamedProperty(
 }
 
 /**
- * The names `pattern = init` binds to a plugin service, where `init` is
- * `.services`, and those it binds with a default (`defaulted`).
+ * The names `pattern = init` binds to a plugin service, where `init` is the
+ * services container, those it binds with a default (`Bound.defaulted`), and
+ * those it gives the container itself (`const { services: s } = ctx`).
  */
-function serviceBindings(
-  id: SyntaxNode,
-  init: unknown,
-  into: Map<string, string>,
-  defaulted: Set<string>
-): void {
+function serviceBindings(id: SyntaxNode, init: unknown, bound: Bound): void {
   // `const collections = ctx.services.collections`
   if (id.type === "Identifier") {
-    const service = serviceMember(init);
-    if (service !== undefined) into.set(id.name as string, service);
+    const service = serviceMember(init, bound.containers);
+    if (service !== undefined) bound.services.set(id.name as string, service);
     return;
   }
+  for (const name of containerNames(id)) bound.containers.add(name);
   // `const { collections, media: files } = ctx.services`
-  if (id.type !== "ObjectPattern" || nameOf(unwrapped(init)) !== "services")
+  if (id.type !== "ObjectPattern" || !isContainer(init, bound.containers))
     return;
   for (const property of (id.properties as unknown[]) ?? []) {
     const named = renamedProperty(property);
-    if (named) into.set(named.value, named.key);
-    for (const name of defaultedNames(property)) defaulted.add(name);
+    if (named) bound.services.set(named.value, named.key);
+    for (const name of defaultedNames(property)) bound.defaulted.add(name);
   }
 }
 
@@ -697,17 +726,28 @@ function readAssignment(
   if (!isNode(target) || target.type !== "Identifier") return;
   const name = target.name as string;
   const value = declarator ? node.init : node.right;
-  // `const direct = ctx.services.collections`: a plugin service, which
-  // `serviceBindings` records.
   const plain = unwrapped(value);
-  const service =
-    isNode(plain) && nameOf(unwrapped(plain.object)) === "services";
-  if (bindName(name, value, bound, constructed) || service) return;
+  if (bindName(name, value, bound, constructed)) return;
+  if (bindsServices(name, plain, bound)) return;
   elsewhere.add(name);
   if (bindHeld(name, plain, bound)) return;
   // `const api = await getCms()`: what a function of the file's own returns.
   const source = heldSource(plain, bound);
   if (source !== undefined) bound.unknown.set(name, source);
+}
+
+/**
+ * Whether `name = value` names the services container or a service in it:
+ * `const s = ctx.services` (or a second name for one) is recorded as the
+ * container (`Bound.containers`); `const direct = ctx.services.collections`
+ * is a plugin service, which `serviceBindings` records.
+ */
+function bindsServices(name: string, value: unknown, bound: Bound): boolean {
+  if (isContainer(value, bound.containers)) {
+    bound.containers.add(name);
+    return true;
+  }
+  return isNode(value) && isContainer(value.object, bound.containers);
 }
 
 /**
@@ -770,8 +810,8 @@ function readDestructure(
   elsewhere: Set<string>
 ): void {
   if (node.type !== "VariableDeclarator" || !isNode(node.id)) return;
-  serviceBindings(node.id, node.init, bound.services, bound.defaulted);
-  if (nameOf(unwrapped(node.init)) === "services") return;
+  serviceBindings(node.id, node.init, bound);
+  if (isContainer(node.init, bound.containers)) return;
   // `const [a, b] = …` and `const { a } = …`; a plain name is read by
   // `readAssignment`.
   const names = node.id.type === "Identifier" ? [] : bindingNames(node.id);
@@ -828,6 +868,7 @@ function boundNames(root: SyntaxNode): Bound {
     passed: new Set(),
     services: new Map(),
     defaulted: new Set(),
+    containers: new Set(),
     ambiguous: new Set(),
     unknown: new Map(),
     namespaces: new Set(),
@@ -1278,14 +1319,14 @@ function nameOf(node: unknown): string | undefined {
 function serviceReached(
   owner: unknown,
   method: string,
-  services: ReadonlyMap<string, string>
+  { services, containers }: Pick<Bound, "services" | "containers">
 ): { at: number; service: string } | { list: string; at?: number } | undefined {
   const isIdentifier = isNode(owner) && owner.type === "Identifier";
   const local = isIdentifier ? services.get(owner.name as string) : undefined;
   const parent =
     isNode(owner) && !isIdentifier ? unwrapped(owner.object) : undefined;
   const service =
-    local ?? (nameOf(parent) === "services" ? memberName(owner) : undefined);
+    local ?? (isContainer(parent, containers) ? memberName(owner) : undefined);
   if (service === "versions") {
     return {
       list: 'a versions call with no `as` is checked now; where the plugin acts for itself, add `as: "system"` to its options',
@@ -1588,7 +1629,7 @@ function computedReachesServer(owner: unknown, bound: Bound): boolean {
     (namespace !== undefined &&
       DIRECT_NAMESPACES.has(namespace) &&
       isNextly(parent, bound)) ||
-    nameOf(parent) === "services"
+    isContainer(parent, bound.containers)
   );
 }
 
@@ -1616,7 +1657,7 @@ function serviceCallDecision(
 ): Decision | undefined {
   const listed = serviceOwnerListing(owner, method, bound);
   if (listed) return listed;
-  const service = serviceReached(owner, method, bound.services);
+  const service = serviceReached(owner, method, bound);
   if (!service) return undefined;
   if (!("list" in service)) {
     const ignoredItsCaller =

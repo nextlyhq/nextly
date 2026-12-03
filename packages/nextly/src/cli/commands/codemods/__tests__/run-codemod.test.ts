@@ -42,10 +42,13 @@ async function project(files: Record<string, string>): Promise<void> {
 }
 
 /** Run the codemod, returning what it printed. */
-async function run(options: {
-  dryRun?: boolean;
-  json?: boolean;
-}): Promise<string> {
+async function run(
+  options: {
+    dryRun?: boolean;
+    json?: boolean;
+  },
+  paths: string[] = []
+): Promise<string> {
   const printed: string[] = [];
   vi.spyOn(console, "log").mockImplementation((...parts: unknown[]) => {
     printed.push(parts.map(String).join(" "));
@@ -55,7 +58,7 @@ async function run(options: {
     return true;
   });
   const cmd = { optsWithGlobals: () => ({ cwd: root }) } as unknown as Command;
-  await runCodemodAction("checked-server-calls", [], options, cmd);
+  await runCodemodAction("checked-server-calls", paths, options, cmd);
   return printed.join("\n");
 }
 
@@ -118,6 +121,35 @@ describe("nextly codemods run", () => {
       ]);
     }
   );
+
+  it("finds the file that configures the shared instance anywhere in the project, when only some paths are rewritten", async () => {
+    // A boot file outside the paths named still sets the default the shared
+    // instance's calls follow: trust given to them would make calls that ran
+    // checked trusted. Folders a build writes are still not read: sorted,
+    // `node_modules` comes before `server`, so a scan reading it would name it.
+    await project({
+      "server/boot.ts":
+        "export const boot = () => requireNextly({ overrideAccess: false });\n",
+      "node_modules/lib/index.js":
+        "export const x = () => requireNextly({ overrideAccess: false });\n",
+      "app/page.ts": TRUSTED_READ,
+    });
+    const report = JSON.parse(
+      await run({ dryRun: true, json: true }, ["app"])
+    ) as {
+      files: {
+        path: string;
+        rewritten: unknown[];
+        unrewritable: { reason: string }[];
+      }[];
+    };
+    expect(report.files.map(file => file.path)).toEqual(["app/page.ts"]);
+    const [page] = report.files;
+    expect(page?.rewritten).toEqual([]);
+    expect(page?.unrewritable.map(site => site.reason)).toEqual([
+      expect.stringContaining("server/boot.ts"),
+    ]);
+  });
 
   it("rewrites on a real run, and lists the call it could not", async () => {
     await project({ "src/a.ts": TRUSTED_READ, "src/b.ts": LEFT_FOR_HAND });

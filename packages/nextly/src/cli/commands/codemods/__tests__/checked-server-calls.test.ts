@@ -521,6 +521,42 @@ describe("a plugin service call that relied on the trusted default", () => {
     );
   });
 
+  it("reads a service off a second name for the services container as off ctx.services", () => {
+    // Each pair: the source, and what the same call through `ctx.services`
+    // comes to.
+    for (const [source, expected] of [
+      [
+        "const pluginServices = ctx.services;\nawait pluginServices.media.findById(id, {});",
+        'const pluginServices = ctx.services;\nawait pluginServices.media.findById(id, { as: "system" });',
+      ],
+      [
+        "const { services: s } = ctx;\nawait s.collections.createEntry(slug, data);",
+        'const { services: s } = ctx;\nawait s.collections.createEntry(slug, data, { as: "system" });',
+      ],
+      [
+        "const s = ctx.services;\nconst again = s;\nawait again.users.findById(id, {});",
+        'const s = ctx.services;\nconst again = s;\nawait again.users.findById(id, { as: "system" });',
+      ],
+      [
+        "const s = ctx.services;\nconst { media } = s;\nawait media.findById(id, {});",
+        'const s = ctx.services;\nconst { media } = s;\nawait media.findById(id, { as: "system" });',
+      ],
+      [
+        "const s = ctx.services;\nconst files = s.media;\nawait files.findById(id, {});",
+        'const s = ctx.services;\nconst files = s.media;\nawait files.findById(id, { as: "system" });',
+      ],
+    ]) {
+      expect(runPlugin(source).output, source).toBe(expected);
+    }
+    // In a file importing nothing from Nextly it is listed, as a call
+    // through `.services` there is: it may be another API's.
+    const elsewhere =
+      "const s = client.services;\nawait s.users.findById(id, {});";
+    const { output, unrewritable } = run(elsewhere);
+    expect(output).toBe(elsewhere);
+    expect(unrewritable).toHaveLength(1);
+  });
+
   it("lists calls on a service name bound with a default, which may hold the default", () => {
     for (const source of [
       "const { media = fallback } = ctx.services;\nawait media.findById(id);",
