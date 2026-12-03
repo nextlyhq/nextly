@@ -27,7 +27,10 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
+import type { FieldConfig } from "nextly/config";
 import type { UseFormReturn } from "react-hook-form";
+
+import { fieldFormPaths } from "@admin/lib/plugins/document-view-registry";
 
 /** The document's form, and whether its content may be written now. */
 interface DocumentForm {
@@ -35,6 +38,12 @@ interface DocumentForm {
   /** The document's content is held: a past version on screen, a colleague's
    *  claim, a reader's page, a recovery. Its fields are read-only. */
   contentHeld: boolean;
+  /**
+   * The document's own fields, as its form draws them: what a field of a
+   * type is found among (`useDocumentFieldsOfType`). Absent where the editor
+   * does not say, and then no field is found.
+   */
+  fields?: readonly FieldConfig[];
 }
 
 /**
@@ -52,6 +61,7 @@ const DocumentFormContext = createContext<DocumentFormSourceValue | null>(null);
 export function DocumentFormSource({
   form,
   contentHeld,
+  fields,
   children,
 }: DocumentForm & { children: ReactNode }): ReactNode {
   // The hold as of this drawing, read by every setter handed out so far, as
@@ -59,8 +69,13 @@ export function DocumentFormSource({
   const held = useRef(contentHeld);
   held.current = contentHeld;
   const value = useMemo(
-    () => ({ form, contentHeld, heldNow: () => held.current }),
-    [form, contentHeld]
+    () => ({
+      form,
+      contentHeld,
+      ...(fields === undefined ? {} : { fields }),
+      heldNow: () => held.current,
+    }),
+    [form, contentHeld, fields]
   );
   return createElement(DocumentFormContext.Provider, { value }, children);
 }
@@ -205,4 +220,39 @@ export function useDocumentField(path: string): DocumentField | null {
   );
   if (source === null || values === null) return null;
   return { value: values[path], writable: !source.contentHeld, set };
+}
+
+/** @experimental One field of a type in the document being edited. */
+export interface DocumentFieldOfType {
+  /** Its form path now (`body`, `hero.body`, `sections.1.body`). */
+  path: string;
+  /** What it holds now, as typed. */
+  value: unknown;
+}
+
+/**
+ * @experimental Every field of `fieldType` in the document being edited, read
+ * at the moment of asking: where each sits in the form now and what it holds,
+ * whether or not it is drawn (a collapsed row, a document view drawing one
+ * field). Each one outside repeaters, and inside a repeater, one for each row
+ * as it stands, saved or not. For a surface that acts for every field of its
+ * type at once, such as a question asked before a publish about all of them.
+ * `null` outside a document editor.
+ */
+export function useDocumentFieldsOfType(
+  fieldType: string
+): (() => readonly DocumentFieldOfType[]) | null {
+  const source = useContext(DocumentFormContext);
+  const form = source?.form;
+  const fields = source?.fields;
+  return useMemo(() => {
+    if (form === undefined) return null;
+    return () => {
+      const values = form.getValues();
+      return fieldFormPaths(fieldType, fields, values).map(path => ({
+        path,
+        value: form.getValues(path),
+      }));
+    };
+  }, [form, fields, fieldType]);
 }

@@ -52,8 +52,10 @@ import {
 } from "@nextlyhq/blocks-react";
 import {
   NextlyError,
+  readStoredFields,
   respondMutation,
   type PluginRouteContext,
+  type PluginStoredIdentity,
 } from "@nextlyhq/plugin-sdk";
 import { readableTitleText } from "nextly/config";
 import { requireNextly } from "nextly/runtime";
@@ -81,6 +83,8 @@ import { areaComponentIds, layoutAreasDocument } from "./layout-areas-document";
 import { readingAsUser, type ComponentStore } from "./library-route";
 import {
   MAX_PUBLISHED_DEPENDENCIES,
+  MAX_STORED_FIELDS,
+  MAX_STORED_LOCALES,
   PUBLISH_DEPENDENCIES_ROUTE_PATH,
   PUBLISH_READINESS_ROUTE_PATH,
   type DependencyKind,
@@ -664,14 +668,75 @@ async function holds(
   return true;
 }
 
-const READINESS_BODY = z
-  .object({
-    // Bounded by the work they ask for, not by how many: see `documentsWithin`.
-    documents: z.array(z.unknown()),
-    layout: z.string().trim().min(1).max(256).nullable().optional(),
-    siteDefault: z.boolean().optional(),
-  })
-  .strict();
+const LAYOUT_ASKED = {
+  layout: z.string().trim().min(1).max(256).nullable().optional(),
+  siteDefault: z.boolean().optional(),
+};
+
+const NAME = z.string().trim().min(1).max(256);
+
+const READINESS_BODY = z.union([
+  z
+    .object({
+      // Bounded by the work they ask for, not by how many: see
+      // `documentsWithin`.
+      documents: z.array(z.unknown()),
+      ...LAYOUT_ASKED,
+    })
+    .strict(),
+  z
+    .object({
+      stored: z.union([
+        z.object({ collection: NAME, id: NAME }).strict(),
+        z.object({ single: NAME }).strict(),
+      ]),
+      fields: z.array(NAME).min(1).max(MAX_STORED_FIELDS),
+      locales: z.array(z.string().trim().min(1).max(64)).max(MAX_STORED_LOCALES),
+      ...LAYOUT_ASKED,
+    })
+    .strict(),
+]);
+
+/** A stored request as the route parses it. */
+type StoredBody = Extract<z.infer<typeof READINESS_BODY>, { stored: unknown }>;
+
+/**
+ * The blocks documents a publish of chosen stored parts puts live: each
+ * field the request names, in each chosen language (in the default language
+ * where only the shared fields are chosen), read as the caller reads the
+ * stored form an editor's preview shows. Read as them, so a document or a
+ * field they may not read is refused, never answered for. A field kept once
+ * for every language reads the same in each, and is judged once. Exported
+ * for its tests.
+ */
+export async function storedDocuments(
+  identity: PluginStoredIdentity,
+  body: Pick<StoredBody, "stored" | "fields" | "locales">,
+  read: typeof readStoredFields = readStoredFields
+): Promise<unknown[]> {
+  const languages: (string | undefined)[] =
+    body.locales.length === 0 ? [undefined] : [...new Set(body.locales)];
+  const seen = new Set<string>();
+  const documents: unknown[] = [];
+  for (const locale of languages) {
+    const found = await read(identity, {
+      ...body.stored,
+      fields: body.fields,
+      form: "draft",
+      ...(locale === undefined ? {} : { locale }),
+    });
+    if (found.kind !== "found") continue;
+    for (const field of body.fields) {
+      const stored = found.values[field];
+      if (stored?.kind !== "value") continue;
+      const key = JSON.stringify(stored.value);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      documents.push(stored.value);
+    }
+  }
+  return documents;
+}
 
 const PUBLISH_BODY = z
   .object({
@@ -808,7 +873,15 @@ export function publishReadinessRoute(setup: PublishReadinessSetup): {
         return Response.json(NOTHING);
       }
       const limits = setup.limits();
-      const documents = documentsWithin(body.documents, limits);
+      // What the editor holds, sent; or what is stored, read as the caller.
+      // A stored read is bounded by what the site stores, each document
+      // already within the site's limits.
+      const documents =
+        "stored" in body
+          ? (await storedDocuments(await ctx.caller.identity(), body))
+              .map(asDocument)
+              .filter(document => document !== null)
+          : documentsWithin(body.documents, limits);
       const stores = storesOf(ctx, setup.store);
       const nextly = requireNextly() as unknown as Reader;
       const plan = await planPublishReadiness(

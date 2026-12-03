@@ -82,6 +82,10 @@ import {
   type PartsChoice,
 } from "./publish-parts-choice";
 import {
+  usePartsSections,
+  type PublishPartsChosen,
+} from "./publish-parts-sections";
+import {
   describedPastReview,
   readyProblems,
   refusedForApprovalAlone,
@@ -202,6 +206,15 @@ function answerOf(query: {
   data: PublishPartsResult | undefined;
 }): PublishPartsResult | undefined {
   return query.isError ? undefined : query.data;
+}
+
+/** Whether `error` is an `AbortError`: a step the person called off. */
+function isAbort(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (error as { name?: unknown }).name === "AbortError"
+  );
 }
 
 /** Whether the server refuses to publish a chosen language without the shared fields. */
@@ -433,6 +446,11 @@ function usePartsMove({
   | "onOpenChange"
 > & {
   onRefused: () => void;
+  /**
+   * The steps the dialog's sections give (`useBeforePublishParts`), run with
+   * the parts as sent before a publish moves them.
+   */
+  before: (chosen: PublishPartsChosen) => Promise<void>;
   /** The parts as the person chose them. */
   choice: PartsChoice;
   /** What is sent: the choice, less what is not offered. */
@@ -453,7 +471,35 @@ function usePartsMove({
     choice: PartsChoice;
     marks: PartMarks | undefined;
   } | null>(null);
+  // What a section's step refused the publish with, and whether the steps
+  // are running: the confirm is held while they do.
+  const [stepRefusal, setStepRefusal] = useState<Error | null>(null);
+  const [stepping, setStepping] = useState(false);
+  /**
+   * The sections' steps, before a publish: true to go on. A step called off
+   * keeps the dialog open with nothing published and nothing said, as the
+   * person's own answer; one that fails says why, in the dialog.
+   */
+  const stepsLetPublish = async (): Promise<boolean> => {
+    if (direction !== "publish") return true;
+    setStepRefusal(null);
+    setStepping(true);
+    try {
+      await before({ locales: request.locales, shared: request.shared });
+      return true;
+    } catch (error) {
+      if (!isAbort(error)) {
+        setStepRefusal(
+          error instanceof Error ? error : new Error(String(error))
+        );
+      }
+      return false;
+    } finally {
+      setStepping(false);
+    }
+  };
   const confirm = async (withoutReview?: string): Promise<void> => {
+    if (!(await stepsLetPublish())) return;
     // As they were when the person confirmed them, past a review the server refuses to describe
     // too: it says what it described them from.
     // A server that said neither leaves what publishing every language was described from.
@@ -495,10 +541,13 @@ function usePartsMove({
   const ofThisChoice = refused !== null && sameParts(refused.choice, choice);
   return {
     confirm,
-    pending: move.isPending,
-    error: ofThisChoice ? move.error : null,
+    pending: move.isPending || stepping,
+    error: stepRefusal ?? (ofThisChoice ? move.error : null),
     refusedMarks: ofThisChoice ? refused.marks : undefined,
-    forgetRefusal: () => setRefused(null),
+    forgetRefusal: () => {
+      setRefused(null);
+      setStepRefusal(null);
+    },
   };
 }
 
@@ -622,11 +671,15 @@ export function PublishPartsDialog(
   const { request } = parts;
   const { rows, facts } = useDrawnParts({ ...props, choice, parts });
   const describeAgain = useDescribePartsAgain(props.target);
+  // What plugins add to a publish: drawn under the parts, and asked before
+  // they go live.
+  const sections = usePartsSections();
   const move = usePartsMove({
     ...props,
     choice,
     request,
     parts,
+    before: sections.before,
     onRefused: () => setReason(null),
   });
   // What the server refuses, by part: from the move when it was refused, else from the
@@ -695,6 +748,13 @@ export function PublishPartsDialog(
           />
         </fieldset>
         <Facts facts={facts} />
+        {direction === "publish"
+          ? sections.draw({
+              document: props.target,
+              locales: request.locales,
+              shared: request.shared,
+            })
+          : null}
 
         {review === undefined ? null : (
           <ReadyToPublish

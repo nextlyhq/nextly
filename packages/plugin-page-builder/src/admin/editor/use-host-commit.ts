@@ -44,7 +44,7 @@ import {
 } from "react-hook-form";
 
 import { usePageLayoutAsk } from "../page-layout";
-import { usePublishOffer } from "../publish-offer";
+import { useBlocksDocuments, usePublishOffer } from "../publish-offer";
 import { useRemovalHold } from "../removal-hold-client";
 import { withValueAtPath } from "../snapshot-merge";
 
@@ -510,8 +510,11 @@ export function useHostCommit<TFieldValues extends FieldValues>({
    * that are not live, with the offer to publish them too. Registered after
    * the commit above, so it runs after it and judges the document it stored.
    */
+  // The form's other blocks fields are stored with this one, drawn or not:
+  // the full-screen editor draws only this one.
+  const others = useBlocksDocuments();
   const publishOffer = usePublishOffer({
-    documents: () => [storing()],
+    documents: () => [storing(), ...(others?.(name) ?? [])],
     ...usePageLayoutAsk(control),
     subject: editor.document.kind === "component" ? "component" : "page",
   });

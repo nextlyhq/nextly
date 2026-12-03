@@ -22,6 +22,8 @@ import { MOVED_MESSAGE, submitBusy } from "./submit-outcome";
 import type {
   BeforeDocumentAction,
   DocumentActionOutcome,
+  GoingLive,
+  GoingLiveStep,
   StoreReadiness,
 } from "./useDocumentActionBindings";
 
@@ -55,10 +57,17 @@ export interface StoringGate {
    * document's store.
    */
   settleWrites: () => Promise<TrackedWritesVerdict>;
-  /** Wraps an action that stores the editor's work: it runs once that work is ready. */
+  /**
+   * Wraps an action that stores the editor's work: it runs once that work is
+   * ready. `perform` is handed the going-live steps the handlers gave
+   * (`StoreReadiness.beforeGoingLive`): run already, unless
+   * `defersGoingLive`, where `perform` runs them itself right before it
+   * publishes the language on screen.
+   */
   storing: (
     action: string,
-    perform: () => Promise<DocumentActionOutcome>
+    perform: (goingLive: GoingLive) => Promise<DocumentActionOutcome>,
+    options?: { readonly defersGoingLive?: boolean }
   ) => () => Promise<DocumentActionOutcome>;
   lastStore: LastStore;
   /** Whether a storing action is readying the work or a tracked write is in flight. */
@@ -229,22 +238,16 @@ export function useStoringGate(scope: string): StoringGate {
   };
 
   /**
-   * Readies the editor's work for an action that stores it: every open edit
-   * committed, every tracked write settled and none failed. Answers with the
-   * refusal when it is not ready, or null when it is.
-   *
-   * The handlers run first, so an open edit is committed at once, and the
-   * tracked writes are settled after them. A handler that acts on the server
-   * for the store (publishing what the document needs) waits for them itself,
-   * through `writesSettled`, and does not act when one failed: the store is
-   * then refused, and what it did would stand without it. That refusal is the
-   * store's answer, though the writes have settled by the time it would ask
-   * again: a write retried meanwhile must not let the store go ahead without
-   * what the handler did not do.
+   * Runs `steps` over one store, as an action's handlers and its going-live
+   * steps both run: in order, each awaited, with the store's checks
+   * collected into `checks`. Answers the refusal a step or the tracked
+   * writes gave, or null when they all went through. The one place either
+   * kind is run, so a handler's refusal and a step's are said alike.
    */
-  const readyOnce = async (
-    action: string,
-    checks: (() => boolean)[]
+  const runOver = async (
+    steps: readonly ((store: StoreReadiness) => void | Promise<void>)[],
+    checks: (() => boolean)[],
+    goingLive: GoingLiveStep[]
   ): Promise<DocumentActionOutcome | null> => {
     let refused: DocumentActionOutcome | null = null;
     try {
@@ -257,9 +260,12 @@ export function useStoringGate(scope: string): StoringGate {
         checkBeforeWrite: check => {
           checks.push(check);
         },
+        beforeGoingLive: step => {
+          goingLive.push(step);
+        },
       };
-      for (const before of [...beforeActions.current]) {
-        await before(action, store);
+      for (const step of steps) {
+        await step(store);
       }
     } catch (error) {
       // A handler that asked the author a question and was told no: the
@@ -274,7 +280,43 @@ export function useStoringGate(scope: string): StoringGate {
         beforeWrite: true,
       };
     }
-    return refused ?? writesSettled();
+    return refused;
+  };
+
+  /**
+   * Readies the editor's work for an action that stores it: every open edit
+   * committed, every tracked write settled and none failed. Answers with the
+   * refusal when it is not ready, or null when it is.
+   *
+   * The handlers run first, so an open edit is committed at once, and the
+   * tracked writes are settled after them. A handler that acts on the server
+   * for the store (publishing what the document needs) waits for them itself,
+   * through `writesSettled`, and does not act when one failed: the store is
+   * then refused, and what it did would stand without it. That refusal is the
+   * store's answer, though the writes have settled by the time it would ask
+   * again: a write retried meanwhile must not let the store go ahead without
+   * what the handler did not do.
+   *
+   * The going-live steps the handlers give are run after them, over the same
+   * checks, unless the action defers them; deferred, they are collected into
+   * `goingLive` for the action to run.
+   */
+  const readyOnce = async (
+    action: string,
+    checks: (() => boolean)[],
+    goingLive: GoingLiveStep[],
+    defersGoingLive: boolean
+  ): Promise<DocumentActionOutcome | null> => {
+    const handlers = [...beforeActions.current].map(
+      before => (store: StoreReadiness) => before(action, store)
+    );
+    const refused = await runOver(handlers, checks, goingLive);
+    if (refused !== null) return refused;
+    if (!defersGoingLive && goingLive.length > 0) {
+      const stepRefused = await runOver([...goingLive], checks, []);
+      if (stepRefused !== null) return stepRefused;
+    }
+    return writesSettled();
   };
 
   /**
@@ -284,17 +326,53 @@ export function useStoringGate(scope: string): StoringGate {
    * judged the work, so the work may have changed since. A check that finds
    * it has runs every handler again, so each judges the work as stored. Work
    * still changing after a few rounds is refused rather than chased.
+   *
+   * Answers the going-live steps the last round's handlers gave, for an action
+   * that defers them.
    */
   const readyToStore = async (
-    action: string
-  ): Promise<DocumentActionOutcome | null> => {
+    action: string,
+    defersGoingLive: boolean
+  ): Promise<{
+    outcome: DocumentActionOutcome | null;
+    goingLive: readonly GoingLiveStep[];
+  }> => {
     for (let pass = 0; pass < MAX_READY_PASSES; pass++) {
       const checks: (() => boolean)[] = [];
-      const outcome = await readyOnce(action, checks);
-      if (outcome !== null || checks.every(check => check())) return outcome;
+      const goingLive: GoingLiveStep[] = [];
+      const outcome = await readyOnce(
+        action,
+        checks,
+        goingLive,
+        defersGoingLive
+      );
+      if (outcome !== null || checks.every(check => check())) {
+        return { outcome, goingLive };
+      }
     }
-    return stillWriting;
+    return { outcome: stillWriting, goingLive: [] };
   };
+
+  /**
+   * Runs deferred going-live steps, as a round of readying runs its handlers:
+   * each step's checks made right after, with nothing awaited before the
+   * caller's write, and every step run again where one finds the work
+   * changed, a few rounds at most.
+   */
+  const goingLiveOf =
+    (steps: readonly GoingLiveStep[]): GoingLive =>
+    async () => {
+      if (steps.length === 0) return null;
+      for (let pass = 0; pass < MAX_READY_PASSES; pass++) {
+        const checks: (() => boolean)[] = [];
+        const refused = await runOver(steps, checks, []);
+        if (refused !== null) return refused;
+        const settled = await writesSettled();
+        if (settled !== null) return settled;
+        if (checks.every(check => check())) return null;
+      }
+      return stillWriting;
+    };
 
   /*
    * What the last storing action came to, for the save state. Busy and
@@ -343,8 +421,13 @@ export function useStoringGate(scope: string): StoringGate {
   // it does.
   const storingNow = useRef(false);
   const storing =
-    (action: string, perform: () => Promise<DocumentActionOutcome>) =>
+    (
+      action: string,
+      perform: (goingLive: GoingLive) => Promise<DocumentActionOutcome>,
+      options?: { readonly defersGoingLive?: boolean }
+    ) =>
     async (): Promise<DocumentActionOutcome> => {
+      const defersGoingLive = options?.defersGoingLive === true;
       if (storingNow.current) return storeBusy;
       storingNow.current = true;
       const startedIn = currentVisit.current;
@@ -353,9 +436,16 @@ export function useStoringGate(scope: string): StoringGate {
       try {
         // Readying awaits the editor's work, and the editor can move to
         // another document or language meanwhile: asked once it is ready.
+        const ready = await readyToStore(action, defersGoingLive);
+        // Run already, unless the action runs them itself.
+        const goingLive = defersGoingLive
+          ? goingLiveOf(ready.goingLive)
+          : async () => null;
         const outcome =
-          (await readyToStore(action)) ??
-          (currentVisit.current === startedIn ? await perform() : moved);
+          ready.outcome ??
+          (currentVisit.current === startedIn
+            ? await perform(goingLive)
+            : moved);
         record(startedIn, action, outcome);
         // Refused after a move: nothing on screen shows it, so said here.
         return currentVisit.current === startedIn ||

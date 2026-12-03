@@ -12,8 +12,10 @@
  * and left as it is. Cancel, Esc and a click outside call the publish off,
  * which leaves the save state unchanged.
  *
- * Asked from the action runner's before-action hook, so every way of
- * publishing asks it, from the top bar, the menu or a plugin's `run`. A check
+ * Asked from the action runner's before-action hook, right before the page
+ * goes live (`beforeGoingLive`), so every way of publishing asks it, from the
+ * top bar, the menu or a plugin's `run`, and a Publish that opens the choice
+ * of what goes live instead asks there, once (`PublishOfferSection`). A check
  * that cannot be made publishes as before: the server still says afterwards
  * what went live without its parts. An edit made while the server answers is
  * asked about too, before the publish goes ahead.
@@ -22,6 +24,7 @@
  */
 import {
   useBeforeDocumentAction,
+  useDocumentFieldsOfType,
   useDocumentIdentity,
   writePluginRoute,
 } from "@nextlyhq/plugin-sdk/admin";
@@ -42,12 +45,14 @@ import {
   useCallback,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
   type JSX,
 } from "react";
 
+import { BLOCKS_TYPE } from "../fields/blocks-type";
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 import {
   MAX_PUBLISHED_DEPENDENCIES,
@@ -120,49 +125,54 @@ export function usePublishOffer(input: PublishOfferInput): JSX.Element {
     latest.current = input;
   });
 
-  useBeforeDocumentAction(async (action, store) => {
+  useBeforeDocumentAction((action, store) => {
     if (!PUBLISHING_ACTIONS.has(action)) return;
-    const { subject, enabled } = latest.current;
-    if (enabled === false) return;
-    // A template's publish first says what it does to its collection's
-    // entries, from its own dry run; called off, nothing is published.
-    const templateId = templateBeingPublished(
-      latest.current.documents(),
-      identity
-    );
-    if (templateId !== null) await template.ask(templateId, "");
-    // The form stays editable while the server answers, and the store writes
-    // the draft as it is when it writes: an edit made meanwhile was not asked
-    // about, so the draft is asked about again until the answer is about the
-    // one stored.
-    for (let asked = 0; asked < MAX_ASKS; asked++) {
-      const request = readinessRequest(latest.current);
-      const askedAbout = JSON.stringify(request);
-      const unchanged = () =>
-        JSON.stringify(readinessRequest(latest.current)) === askedAbout;
-      const readiness = await askReadiness(request);
-      // An answer about a draft since edited is not put to the author.
-      if (!unchanged()) continue;
-      const choice = await ask(readiness);
-      // Nothing goes live for a store a failed write will refuse: the page
-      // would stay as it was while its parts went live without it.
-      if (!(await store.writesSettled())) return;
-      // Compared before any part is published, so a draft asked about again,
-      // or refused, has put nothing live without its page.
-      if (!unchanged()) continue;
-      if (choice?.kind === "with" && readiness !== null) {
-        const result = await publishChosen(choice.dependencies);
-        reportLeftUnpublished(result, readiness, subject);
+    if (latest.current.enabled === false) return;
+    // Asked right before the page goes live, and only then: a Publish that
+    // stores the work and opens the choice of what goes live instead asks
+    // there (`PublishOfferSection`), so one press asks once.
+    store.beforeGoingLive(async live => {
+      const { subject } = latest.current;
+      // A template's publish first says what it does to its collection's
+      // entries, from its own dry run; called off, nothing is published.
+      const templateId = templateBeingPublished(
+        latest.current.documents(),
+        identity
+      );
+      if (templateId !== null) await template.ask(templateId, "");
+      // The form stays editable while the server answers, and the store
+      // writes the draft as it is when it writes: an edit made meanwhile was
+      // not asked about, so the draft is asked about again until the answer
+      // is about the one stored.
+      for (let asked = 0; asked < MAX_ASKS; asked++) {
+        const request = readinessRequest(latest.current);
+        const askedAbout = JSON.stringify(request);
+        const unchanged = () =>
+          JSON.stringify(readinessRequest(latest.current)) === askedAbout;
+        const readiness = await askReadiness(request);
+        // An answer about a draft since edited is not put to the author.
+        if (!unchanged()) continue;
+        const choice = await ask(readiness);
+        // Nothing goes live for a store a failed write will refuse: the page
+        // would stay as it was while its parts went live without it.
+        if (!(await live.writesSettled())) return;
+        // Compared before any part is published, so a draft asked about
+        // again, or refused, has put nothing live without its page.
+        if (!unchanged()) continue;
+        if (choice?.kind === "with" && readiness !== null) {
+          const result = await publishChosen(choice.dependencies);
+          reportLeftUnpublished(result, readiness, subject);
+        }
+        // Made again just before the write, after the steps that run after
+        // this one and the writes the store waits for: a change in that time
+        // runs this again, about the draft as it is.
+        live.checkBeforeWrite(unchanged);
+        return;
       }
-      // Made again just before the write, after the handlers that run after
-      // this one and the writes the store waits for: a change in that time
-      // runs this again, about the draft as it is.
-      store.checkBeforeWrite(unchanged);
-      return;
-    }
-    throw new Error(
-      `This ${subject} kept changing while it was checked, so it wasn't published. Publish again once you've finished editing.`
-    );
+      throw new Error(
+        `This ${subject} kept changing while it was checked, so it wasn't published. Publish again once you've finished editing.`
+      );
+    });
   });
 
   return (
@@ -348,8 +358,31 @@ export async function publishChosen(
 }
 
 /**
- * The blocks fields of each form, by name, each with a read of its value, so
- * one Publish asks one question about all of them.
+ * The blocks documents of the document being edited, but the field at
+ * `except`'s: every blocks field the form stores, read from its fields and
+ * values rather than from which fields are drawn. A field in a collapsed row,
+ * or beside the one a full-screen editor draws, is stored by a publish too.
+ * Null outside a document editor.
+ */
+export function useBlocksDocuments(): ((
+  except?: string
+) => unknown[]) | null {
+  const read = useDocumentFieldsOfType(BLOCKS_TYPE);
+  return useMemo(
+    () =>
+      read === null
+        ? null
+        : (except?: string) =>
+            read()
+              .filter(field => field.path !== except)
+              .map(field => field.value),
+    [read]
+  );
+}
+
+/**
+ * The blocks fields of each form, by name, so one Publish asks one question
+ * about all of them, asked by the first registered.
  */
 interface FormFields {
   readonly values: Map<string, () => unknown>;
@@ -371,10 +404,11 @@ function fieldsOf(form: object): FormFields {
  * The publish question for a blocks field on an entry form.
  *
  * A form may hold several blocks fields, and each mounts this. They register
- * with their form, and the first registered asks, once, about all of their
- * documents; the others render nothing and let the publish through. A
- * question per field would show a part once per field, and cancelling a later
- * one could leave parts an earlier one published live beside a draft.
+ * with their form, and the first registered asks, once, about every blocks
+ * field the form stores, drawn or not (`useBlocksDocuments`); the others
+ * render nothing and let the publish through. A question per field would
+ * show a part once per field, and cancelling a later one could leave parts
+ * an earlier one published live beside a draft.
  */
 export function useFormPublishOffer(input: {
   /** The form, the same object for every field on it (its `control`). */
@@ -386,6 +420,7 @@ export function useFormPublishOffer(input: {
   readonly subject: PublishSubject;
 }): JSX.Element {
   const fields = fieldsOf(input.form);
+  const stored = useBlocksDocuments();
   const value = useRef(input.value);
   useEffect(() => {
     value.current = input.value;
@@ -409,7 +444,11 @@ export function useFormPublishOffer(input: {
     () => false
   );
   return usePublishOffer({
-    documents: () => [...fields.values.values()].map(read => read()),
+    // Outside a document editor, which names no fields, the fields drawn.
+    documents: () =>
+      stored === null
+        ? [...fields.values.values()].map(read => read())
+        : stored(),
     layout: input.layout,
     ...(input.siteDefault === undefined
       ? {}

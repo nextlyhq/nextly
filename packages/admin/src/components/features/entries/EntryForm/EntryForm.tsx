@@ -1405,7 +1405,11 @@ export function EntryForm({
             fields in the modal would read the surrounding document's, and a
             field's own save would store that document instead of this one. */}
         <NoDocumentActions>
-          <DocumentFormSource form={form} contentHeld={contentHeld}>
+          <DocumentFormSource
+            form={form}
+            contentHeld={contentHeld}
+            fields={allFields}
+          >
             <EntryFormProvider
               form={form}
               recovering={recovering}
@@ -1609,7 +1613,11 @@ export function EntryForm({
                   {/* The document's live values for every component a plugin
                       draws here: the form body, a document view and a
                       replaced action alike (\`useDocumentValues\`). */}
-                  <DocumentFormSource form={form} contentHeld={contentHeld}>
+                  <DocumentFormSource
+            form={form}
+            contentHeld={contentHeld}
+            fields={allFields}
+          >
                     <DocumentActionsHost
                       input={documentActionsInput}
                       recovery={recoveryPoint}

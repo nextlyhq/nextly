@@ -301,7 +301,13 @@ export { useLeaveWithoutWarning } from "@nextlyhq/admin/kit/document";
  *   `store.checkBeforeWrite(check)` (@experimental) has the store make
  *   `check` immediately before it writes, after every handler and tracked
  *   write: a handler that judged the work checks there that it is unchanged,
- *   and `false` runs every handler again.
+ *   and `false` runs every handler again. `store.beforeGoingLive(step)`
+ *   (@experimental) runs `step` right before the language on screen goes
+ *   live, and only then: after the handlers where the action publishes at
+ *   once, and inside a Publish that first stores the work, right before it
+ *   publishes. A Publish that opens "Choose what to publish…" instead runs no
+ *   step; ask there through `usePublishPartsSection`. The step is handed a
+ *   store of its own run, with `writesSettled` and `checkBeforeWrite`.
  * - `useTrackedWrite()` counts a write the document depends on but does not
  *   contain. Storing actions wait for it and are refused, naming it, while its
  *   latest attempt has failed.
@@ -321,6 +327,7 @@ export {
   type DocumentActionOutcome,
   type DocumentSaveState,
   type BeforeDocumentAction,
+  type GoingLiveStep,
   type StoreReadiness,
   type SubmitRefusal,
 } from "@nextlyhq/admin/kit/document";
@@ -1044,6 +1051,45 @@ export type {
 } from "@nextlyhq/admin/kit/core";
 
 /**
+ * Add to "Choose what to publish…" (@experimental), the dialog that publishes
+ * a document's chosen languages and shared fields as stored, past the
+ * editor's own Publish, so a `useBeforeDocumentAction` question never reaches
+ * it.
+ *
+ * - `usePublishPartsSection(section)` draws `section`, a component made once,
+ *   under the chosen parts while the caller is mounted inside the document
+ *   editor; `null` draws none. It is given the document and the parts as
+ *   chosen (`locales`, `shared`), kept current as the choice changes. The
+ *   dialog draws none of its words: the section owns them.
+ * - `useBeforePublishParts(step)`, called inside the section, runs `step`
+ *   once the person confirms, before the parts go live, with the parts as
+ *   sent. It may wait for an answer still on its way, and act on the server.
+ *   An `AbortError` keeps the dialog open with nothing published; any other
+ *   error is said in the dialog, which stays open too.
+ *
+ * ```tsx
+ * function UsedParts({ document, locales }: PublishPartsSectionProps) {
+ *   useBeforePublishParts(async () => {
+ *     await publishWhatTheyUse(document, locales);
+ *   });
+ *   return <p>Publishing these languages publishes what they use too.</p>;
+ * }
+ * usePublishPartsSection(UsedParts);
+ * ```
+ */
+export {
+  useBeforePublishParts,
+  usePublishPartsSection,
+} from "@nextlyhq/admin/kit/document";
+export type {
+  BeforePublishParts,
+  PublishPartsChosen,
+  PublishPartsDocument,
+  PublishPartsSection,
+  PublishPartsSectionProps,
+} from "@nextlyhq/admin/kit/document";
+
+/**
  * The live values of the document being edited (@experimental), for any
  * component a plugin draws inside the editor: a block, a side panel section
  * or a tab, on an entry, a new one or a Single. A place's `entry` prop is the
@@ -1056,15 +1102,25 @@ export type {
  *   document changed, or writes nothing and answers `false` while the
  *   document's content is held. `set(null)` returns a field to automatic.
  *
- * Both read the editor's own form, never the nearest form context, so a
- * plugin component with a form of its own still reads the document. Both
- * answer `null` outside a document editor.
+ * - `useDocumentFieldsOfType(fieldType)`: a read of every field of a type,
+ *   its form path and value now, drawn or not: each one outside repeaters,
+ *   and one for each row of a repeater as it stands, saved or not. For a
+ *   surface acting for every field of its type at once, such as a question
+ *   asked before a publish about all of them.
+ *
+ * They read the editor's own form, never the nearest form context, so a
+ * plugin component with a form of its own still reads the document. Each
+ * answers `null` outside a document editor.
  */
 export {
   useDocumentField,
+  useDocumentFieldsOfType,
   useDocumentValues,
 } from "@nextlyhq/admin/kit/document";
-export type { DocumentField } from "@nextlyhq/admin/kit/document";
+export type {
+  DocumentField,
+  DocumentFieldOfType,
+} from "@nextlyhq/admin/kit/document";
 
 /**
  * Draw the contributions sent to an admin place (@experimental): blocks with

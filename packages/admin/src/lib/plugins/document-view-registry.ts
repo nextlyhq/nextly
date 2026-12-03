@@ -20,6 +20,7 @@ import type { PluginMetadata } from "@admin/types/branding";
 import {
   addressesIn,
   addressOfFormPath,
+  formPathsIn,
   hasRowStep,
   locationLabel,
   resolveAddress,
@@ -491,6 +492,23 @@ export function viewFieldCandidates<F extends object>(
         : [];
     });
   });
+}
+
+/**
+ * Where every field of `fieldType` sits in the form now, by form path: each
+ * one outside repeaters, and inside a repeater, one for each row as it stands
+ * in `values`, saved or not. Read from the same walk as the fields a view can
+ * edit, for a surface that acts for all of them at once (a publish asking
+ * about every blocks field the document stores), whether drawn or not.
+ */
+export function fieldFormPaths<F extends object>(
+  fieldType: string,
+  fields: readonly F[] | undefined,
+  values: Record<string, unknown> | undefined
+): string[] {
+  return viewableFields(fields).flatMap(entry =>
+    ofType(entry, fieldType) ? formPathsIn(entry.steps, values) : []
+  );
 }
 
 /**

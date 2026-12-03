@@ -68,6 +68,7 @@ import {
   type PageCodeJudgeDeps,
 } from "./page-code-judgement";
 import { newTokenReferenceIssues } from "./token-reference-judgement";
+import { BLOCKS_TYPE } from "./blocks-type";
 
 /** The engine's issue for a child of a contentOnly slot changed besides content. */
 const CONTENT_ONLY_BREAK: IssueCode = "locked-slot-content-only";
@@ -104,8 +105,8 @@ const STORED_MAY_HOLD: ReadonlySet<string> = new Set<string>([
   ...Object.keys(CONDITION_ISSUE_CODES),
 ]);
 
-/** The field type id. Was a built-in token; now this plugin's to own. */
-export const BLOCKS_TYPE = "blocks";
+// The field type id, kept where the admin bundle can read it alone.
+export { BLOCKS_TYPE };
 
 /**
  * The control the entry form renders for a blocks field: a summary of the

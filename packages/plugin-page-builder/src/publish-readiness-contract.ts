@@ -34,6 +34,39 @@ export interface PublishReadinessRequest {
   readonly siteDefault?: boolean;
 }
 
+/**
+ * How many blocks fields, and how many languages, one stored request may name:
+ * more than any form holds, and than any site is translated into, so a
+ * request past either is not one an editor makes.
+ */
+export const MAX_STORED_FIELDS = 32;
+export const MAX_STORED_LOCALES = 64;
+
+/**
+ * What a publish of chosen stored parts of a document is about to put live:
+ * its languages, and its shared fields, as stored, which the server reads
+ * rather than the editor sending them. Asked by "Choose what to publish…",
+ * which publishes what is stored in each chosen language.
+ */
+export interface PublishReadinessStoredRequest {
+  /** The document whose stored parts go live. */
+  readonly stored:
+    | { readonly collection: string; readonly id: string }
+    | { readonly single: string };
+  /**
+   * Its blocks fields, each by its name at top level or its path through
+   * named groups (`hero.body`): read in each language, as the editor's
+   * preview reads them.
+   */
+  readonly fields: readonly string[];
+  /** The languages going live; none where only the shared fields do. */
+  readonly locales: readonly string[];
+  /** The Layout the page names, when it names one. */
+  readonly layout?: string | null;
+  /** As {@link PublishReadinessRequest.siteDefault}. */
+  readonly siteDefault?: boolean;
+}
+
 /** The kinds of document a page depends on. */
 export type DependencyKind = "component" | "layout";
 
