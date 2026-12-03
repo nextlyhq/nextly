@@ -53,6 +53,7 @@ export {
 export { nextlyLimitStore } from "../limit-store/postgres";
 export { nextlyCacheTagExpiries } from "../cache-tag-expiries/postgres";
 export { nextlyCliCredentialsPg as nextlyCliCredentials } from "../cli-credentials/postgres";
+export { nextlyDataRunsPg as nextlyDataRuns } from "../data-runs/postgres";
 export { nextlySpentChallenges } from "../spent-challenges/postgres";
 export { nextlySchemaOwners } from "../schema-owners/postgres";
 export { nextlyWidgetLayout } from "../widget-layout/postgres";
