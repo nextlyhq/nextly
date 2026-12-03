@@ -18,7 +18,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { perLanguageStorageSuite } from "../../../../__tests__/storage-layout";
 import { seedPermissionsAndRolePresets } from "../../../../init/seed-permissions";
 import { seedLiveAuthor } from "../../../releases/__tests__/helpers/live-author";
-import { defineCollection, number, text } from "../../../../config";
+import {
+  defineCollection,
+  defineFieldGroup,
+  fieldGroup,
+  number,
+  text,
+} from "../../../../config";
 import {
   createTestNextly,
   getConfiguredTestDialects,
@@ -37,6 +43,7 @@ perLanguageStorageSuite();
 const POSTS = "rw_posts";
 // A collection made in the Schema Builder, as development makes one.
 const PAGES = "rw_pages";
+const SEO = "rw_seo";
 const LANGUAGES = { locales: ["en", "de"], defaultLocale: "en" };
 
 /** The run, for the site's first person: its super-admin. */
@@ -53,6 +60,13 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
   current = await createTestNextly({
     dialect,
     localization: LANGUAGES,
+    fieldGroups: [
+      defineFieldGroup({
+        slug: SEO,
+        localized: true,
+        fields: [text({ name: "metaTitle", localized: true })],
+      }),
+    ],
     collections: [
       defineCollection({
         slug: POSTS,
@@ -67,6 +81,7 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
             maxLength: 40,
           }),
           number({ name: "rank" }),
+          fieldGroup({ name: "seo", component: SEO }),
         ],
       }),
     ],
@@ -125,7 +140,7 @@ function postInTwoLanguages(id: string): RestoredEntry {
     values: { slug: "hello", rank: 3 },
     languages: {
       en: {
-        values: { title: "Hello" },
+        values: { title: "Hello", seo: { metaTitle: "Hello SEO" } },
         status: "published",
         revision: 4,
         updatedAt: at("2024-01-10T12:00:00.000Z"),
@@ -137,7 +152,7 @@ function postInTwoLanguages(id: string): RestoredEntry {
         },
       },
       de: {
-        values: { title: "Hallo" },
+        values: { title: "Hallo", seo: { metaTitle: "Hallo SEO" } },
         status: "draft",
         revision: 2,
         updatedAt: at("2024-01-11T13:00:00.000Z"),
@@ -264,12 +279,19 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       },
     });
 
-    const read = await t.nextly.findByID({
-      collection: POSTS,
-      id,
-      locale: "de",
-    });
-    expect(read).toMatchObject({ id, title: "Hallo", rank: 3 });
+    for (const [locale, title] of [
+      ["en", "Hello"],
+      ["de", "Hallo"],
+    ] as const) {
+      expect(
+        await t.nextly.findByID({ collection: POSTS, id, locale })
+      ).toMatchObject({
+        id,
+        title,
+        rank: 3,
+        seo: { metaTitle: `${title} SEO` },
+      });
+    }
 
     const versions = await t.adapter.select<Record<string, unknown>>(
       VERSIONS_TABLE,
