@@ -6,6 +6,7 @@
  * resolve them.
  */
 
+import { EMAIL_NOT_SENDING_NOTICE } from "../../domains/email/email-not-sending";
 import { EmailErrorCode } from "../../domains/email/errors";
 import { activeEmailRetention } from "../../domains/email/retention-config";
 import { getAttachmentLimits } from "../../domains/email/services/attachment-limits";
@@ -13,6 +14,7 @@ import { EmailDeliveryService } from "../../domains/email/services/email-deliver
 import type { EmailAttachmentSource } from "../../domains/email/services/email-service";
 import type { JobRegistry } from "../../domains/jobs/job-registry";
 import { runJobNow } from "../../domains/jobs/jobs-runner";
+import { registerNoticeKind } from "../../domains/notices/notice-kinds";
 import { MetaRetentionGate } from "../../domains/retention/gate";
 import {
   buildRetentionRunner,
@@ -87,6 +89,10 @@ export function asAttachmentReadError(
 
 export function registerEmailServices(ctx: RegistrationContext): void {
   const { adapter, logger, config, storage } = ctx;
+
+  // The alert raised while the site's email isn't going out. Registered with
+  // the feature, so no boot can find email stuck without being able to say so.
+  registerNoticeKind(EMAIL_NOT_SENDING_NOTICE);
 
   // EmailDeliveryService — the durable record of what was sent. Registered
   // first because the provider service resolves it for test sends.

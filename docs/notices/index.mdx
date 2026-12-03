@@ -43,8 +43,8 @@ scheduled again, cancelled or published, and an alert whose subject was deleted 
 fixed alert no longer counts toward the Inbox button's number, even if you never read it.
 
 While an alert of a critical kind is open, the Inbox button carries a red mark and says so to screen
-readers ("Inbox, 1 critical alert"), even when nothing is unread. A stopped release and a release
-that missed its time are critical.
+readers ("Inbox, 1 critical alert"), even when nothing is unread. A stopped release, a release
+that missed its time, and email that isn't sending are critical.
 
 ### Who a release alert reaches
 
@@ -70,6 +70,30 @@ Whether a release stopped or is overdue is decided by the same rule as the Relea
 dashboard's Needs attention, so an alert and Needs attention agree. One exception: a release moved back
 to the exact time it already missed is listed in Needs attention again, but its fixed "missed its time"
 alert doesn't reopen. A release that misses any other time gets a new alert as usual.
+
+### Email isn't sending
+
+While the site's email isn't going out, every super admin and every person who may change the email
+settings has one open alert, "Email isn't sending", linked to the email settings and showing when it
+started. Email isn't going out when:
+
+- the newest attempt to send an email failed and nothing has been sent since, for example because
+  the provider refuses the site's key, or can't be reached; or
+- emails are waiting and either no provider can send them, or one has waited more than 15 minutes
+  past its time, which means the site's jobs aren't running (call `/api/jobs/run` every few minutes).
+
+The alert says roughly how many emails haven't been sent: "Emails haven't been sent", then "10 or
+more" and "100 or more". It is shown again, unread, only when the number passes 10 or 100, not with
+every email. The dashboard's Needs attention lists the same problem, by the same rule, with the
+exact number.
+
+The site checks at start-up, whenever an email is queued or attempted, and on every run of its jobs.
+A person given the permission while email is still not going out gets the alert at the next check.
+Once email is going out again (the newest attempt was sent, and no email is left waiting past its
+time or without a provider), the alert is fixed for everyone.
+
+This alert is never emailed, since the email would not arrive, and it can't be turned off in the
+app.
 
 ### Done
 

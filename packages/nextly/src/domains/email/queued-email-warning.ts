@@ -55,13 +55,33 @@ export async function lateQueuedEmails(
 }
 
 /**
- * Warn in the server log when queued email is overdue. Never throws: a
- * warning that cannot be checked must not fail a boot or a send.
+ * Warn in the server log when queued email is overdue, then check whether
+ * email is going out at all, so the "Email isn't sending" alert is raised or
+ * fixed at boot and on each queued send, the two places this runs. Never
+ * throws: a warning or a check that cannot run must not fail a boot or a
+ * send.
  */
 export async function warnAboutLateQueuedEmail(
   adapter: DrizzleAdapter,
   logger: LateQueuedEmailLogger,
   now: Date = new Date()
+): Promise<void> {
+  await warnInLog(adapter, logger, now);
+  // Loaded when it runs: the check reads this module's late count, so a
+  // static import here would make the two modules import each other.
+  try {
+    const { checkEmailSendingQuietly } = await import("./email-not-sending");
+    await checkEmailSendingQuietly(now);
+  } catch {
+    // The check could not be loaded; the next jobs run makes it.
+  }
+}
+
+/** The server log's warning about overdue queued email. Never throws. */
+async function warnInLog(
+  adapter: DrizzleAdapter,
+  logger: LateQueuedEmailLogger,
+  now: Date
 ): Promise<void> {
   let late: number;
   try {

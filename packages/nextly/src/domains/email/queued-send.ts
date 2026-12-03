@@ -61,6 +61,7 @@ import { openSetting, sealSetting } from "../plugins/settings-crypto";
 
 import { deliveriesTableFor } from "./deliveries-table";
 import { recipientDigest, storableError } from "./delivery-record";
+import { checkEmailSendingQuietly } from "./email-not-sending";
 import { type EmailFailure, httpFailure } from "./failure";
 import { pruneQueuedEmails } from "./prune";
 import {
@@ -1154,6 +1155,8 @@ export async function attemptQueuedEmail(
   const told = recipients ? { recipients } : {};
   if (!failure) {
     await settleRow(deps.adapter, row, facts, { state: "sent", ...told });
+    // A send that goes through may be the one that ends an outage.
+    await checkEmailSendingQuietly(context.now);
     return;
   }
   if (!failure.retryable || context.attempt >= QUEUED_EMAIL_MAX_ATTEMPTS) {
@@ -1168,11 +1171,16 @@ export async function attemptQueuedEmail(
         ? { state: "cancelled", failure, ...told, cancel: { by: "request" } }
         : { state: "failed", failure, ...told }
     );
+    // A failure may be the start of an outage, or one going on.
+    await checkEmailSendingQuietly(context.now);
     return;
   }
   if (!(await awaitRetry(deps.adapter, row, facts, { failure, ...told }))) {
     return;
   }
+  // Checked before the retry is handed back: the job queue records it as
+  // this attempt's error, and nothing runs after.
+  await checkEmailSendingQuietly(context.now);
   // To the job queue, which records this as the attempt's error and backs off.
   throw new NextlyError({
     code: "EXTERNAL_SERVICE_ERROR",
