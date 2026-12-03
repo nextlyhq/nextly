@@ -340,6 +340,22 @@ describe("the preview's choice extras", () => {
     expect(screen.getByText("Thanks, we'll be in touch.")).toBeVisible();
   });
 
+  it("keeps Other's words whole, even where they begin with a choice's value", async () => {
+    const { user } = view([COLOUR, EXTRAS]);
+    const colour = screen.getAllByRole("textbox", {
+      name: "Something else",
+    })[0];
+    await user.type(colour!, "redwood");
+    expect(colour).toHaveValue("redwood");
+    expect(screen.getByRole("radio", { name: "Something else" })).toBeChecked();
+    expect(screen.getByRole("radio", { name: "Red" })).not.toBeChecked();
+
+    const extras = screen.getByRole("textbox", { name: "Other" });
+    await user.type(extras, "milky");
+    expect(extras).toHaveValue("milky");
+    expect(screen.getByRole("checkbox", { name: "Milk" })).not.toBeChecked();
+  });
+
   it("draws a choice's icon from the admin's own icon set", async () => {
     view([
       {

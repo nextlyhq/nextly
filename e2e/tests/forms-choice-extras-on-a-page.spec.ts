@@ -11,6 +11,7 @@
  */
 import { expect, type Browser, type Page } from "@playwright/test";
 
+import { gotoAdmin } from "./support/admin";
 import { uploadImage } from "./support/media-upload";
 import { test } from "./support/test";
 
@@ -19,7 +20,9 @@ const API = "/admin/api";
 const stampOf = () => `${Date.now()}-${Math.round(Math.random() * 1e6)}`;
 
 /** The form and the page it is placed on: the form's id and the page's slug. */
-async function seed(page: Page): Promise<{ formId: string; slug: string }> {
+async function seed(
+  page: Page
+): Promise<{ formId: string; slug: string; imageName: string }> {
   const stamp = stampOf();
   const image = await uploadImage(page.request, stamp);
   const form = await page.request.post(`${API}/collections/forms/entries`, {
@@ -70,7 +73,8 @@ async function seed(page: Page): Promise<{ formId: string; slug: string }> {
     },
   });
   expect(created.ok(), `seeding the page: ${created.status()}`).toBe(true);
-  return { formId, slug };
+  // The name `uploadImage` gives the file, as the library lists it.
+  return { formId, slug, imageName: `canvas-${stamp}.png` };
 }
 
 /** A visitor signed in to nothing, in a wide window: JavaScript off, unless asked. */
@@ -232,3 +236,29 @@ for (const colorScheme of ["light", "dark"] as const) {
     }
   });
 }
+
+test("lists the form under its choice image's Used in, and says so before the image is deleted", async ({
+  page,
+}) => {
+  test.slow();
+  const { imageName } = await seed(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await gotoAdmin(page, "/media", "light");
+  await page.getByRole("button", { name: "Grid view" }).click();
+  await page
+    .getByRole("button", { name: new RegExp(`^${imageName}`) })
+    .first()
+    .click();
+  const panel = page.getByRole("complementary", { name: "Media details" });
+  // The form using it, which only its fields' declaration can say, named.
+  await expect(panel.getByRole("heading", { name: /Used in/ })).toHaveText(
+    "Used in 1",
+    { timeout: 30_000 }
+  );
+  await expect(panel.getByText(/can't open/)).toHaveCount(0);
+  await panel.getByRole("button", { name: "Delete" }).click();
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog).toContainText("It's used in 1 place");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+});

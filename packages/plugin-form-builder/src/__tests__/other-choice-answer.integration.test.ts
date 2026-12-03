@@ -181,6 +181,37 @@ describe.each(getConfiguredTestDialects())(
       });
     });
 
+    it("records a choice's image as used by its form, as the media library reads it", async () => {
+      const { formId, nextly } = await boot();
+      // The picture's item, then a save of the form, which records its uses.
+      await current!.adapter.insert("media", {
+        id: "media-red",
+        filename: "2026/12/red.png",
+        originalFilename: "red.png",
+        mimeType: "image/png",
+        size: 1,
+        url: "/uploads/2026/12/red.png",
+        uploadedAt: new Date(),
+        updatedAt: new Date(),
+      });
+      await nextly.update({
+        collection: "forms",
+        id: formId,
+        data: { name: "Survey", _overwrite: true },
+      });
+      // The form's own row, as the record lists the documents using an item.
+      const rows = await current!.adapter.select<Record<string, unknown>>(
+        "nextly_media_usage",
+        { where: { and: [{ column: "mediaId", op: "=", value: "media-red" }] } }
+      );
+      expect(
+        rows.map(row => [
+          row.subjectSlug ?? row.subject_slug,
+          row.documentId ?? row.document_id,
+        ])
+      ).toEqual([["forms", formId]]);
+    });
+
     it("refuses Other ticked with nothing typed, beside its field, keeping nothing", async () => {
       const { nextly, provider, formId } = await boot();
       const refused = await provider.accept(

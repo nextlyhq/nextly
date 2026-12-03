@@ -223,15 +223,24 @@ function PreviewRadio({
   const options = field.options ?? [];
   const other = otherChoiceOf(field);
   const answer = typeof value === "string" ? value : "";
-  const picked = options.some(option => option.value === answer);
-  const otherPicked = other !== undefined && answer !== "" && !picked;
-  const typed = otherPicked && answer !== OTHER_VALUE ? answer : "";
+  // Other's tick and words are kept apart from the answer they make, so words
+  // that begin with a choice's value are never read back as that choice.
+  const [otherOn, setOtherOn] = useState(
+    () =>
+      other !== undefined &&
+      answer !== "" &&
+      !options.some(option => option.value === answer)
+  );
+  const [typed, setTyped] = useState(() =>
+    otherOn && answer !== OTHER_VALUE ? answer : ""
+  );
   return (
     <RadioGroup
-      value={otherPicked ? OTHER_VALUE : answer}
-      onValueChange={next =>
-        onChange(next === OTHER_VALUE && typed !== "" ? typed : next)
-      }
+      value={otherOn ? OTHER_VALUE : answer}
+      onValueChange={next => {
+        setOtherOn(next === OTHER_VALUE);
+        onChange(next === OTHER_VALUE ? typed || OTHER_VALUE : next);
+      }}
       className={PREVIEW_CHOICE_LAYOUT[field.choiceLayout ?? "list"]}
     >
       {options.map(option => (
@@ -244,28 +253,18 @@ function PreviewRadio({
         </div>
       ))}
       {other === undefined ? null : (
-        <div className="flex flex-col gap-1.5">
-          <div className="flex items-center gap-2">
-            <RadioGroupItem value={OTHER_VALUE} id={`${id}-other`} />
-            <Label
-              id={`${id}-other-label`}
-              htmlFor={`${id}-other`}
-              className="font-normal"
-            >
-              {other.label}
-            </Label>
-          </div>
-          <Input
-            aria-labelledby={`${id}-other-label`}
-            value={typed}
-            placeholder={other.placeholder}
-            onChange={event =>
-              onChange(
-                event.target.value === "" ? OTHER_VALUE : event.target.value
-              )
-            }
-          />
-        </div>
+        <PreviewOther
+          id={id}
+          other={other}
+          typed={typed}
+          control={<RadioGroupItem value={OTHER_VALUE} id={`${id}-other`} />}
+          onType={text => {
+            // Typing picks Other, as the page counts typed words.
+            setTyped(text);
+            setOtherOn(true);
+            onChange(text || OTHER_VALUE);
+          }}
+        />
       )}
     </RadioGroup>
   );
@@ -295,11 +294,17 @@ function PreviewCheckboxes({
     : [];
   const isChoice = (each: string) =>
     options.some(option => option.value === each);
-  const picks = answers.filter(isChoice);
-  const otherAnswer =
-    other === undefined ? undefined : answers.find(each => !isChoice(each));
-  const typed =
-    otherAnswer === undefined || otherAnswer === OTHER_VALUE ? "" : otherAnswer;
+  // Other's tick and words are kept apart from the answers they make, last
+  // among them, so words that begin with a choice's value stay Other's.
+  const [otherOn, setOtherOn] = useState(
+    () => other !== undefined && answers.some(each => !isChoice(each))
+  );
+  const [typed, setTyped] = useState(() => {
+    const kept = answers.find(each => !isChoice(each));
+    return kept === undefined || kept === OTHER_VALUE ? "" : kept;
+  });
+  const picks = otherOn ? answers.slice(0, -1) : answers;
+  const otherAnswer = otherOn ? typed || OTHER_VALUE : undefined;
   const withOther = (next: string[], answer: string | undefined) =>
     onChange(answer === undefined ? next : [...next, answer]);
   return (
@@ -329,39 +334,70 @@ function PreviewCheckboxes({
         </div>
       ))}
       {other === undefined ? null : (
-        <div className="flex flex-col gap-1.5">
-          <div className="flex items-center gap-2">
+        <PreviewOther
+          id={id}
+          other={other}
+          typed={typed}
+          control={
             <Checkbox
               id={`${id}-other`}
-              checked={otherAnswer !== undefined}
-              onCheckedChange={checked =>
+              checked={otherOn}
+              onCheckedChange={checked => {
+                setOtherOn(checked === true);
                 withOther(
                   picks,
                   checked === true ? typed || OTHER_VALUE : undefined
-                )
-              }
+                );
+              }}
             />
-            <Label
-              id={`${id}-other-label`}
-              htmlFor={`${id}-other`}
-              className="font-normal"
-            >
-              {other.label}
-            </Label>
-          </div>
-          <Input
-            aria-labelledby={`${id}-other-label`}
-            value={typed}
-            placeholder={other.placeholder}
-            onChange={event =>
-              withOther(
-                picks,
-                event.target.value === "" ? OTHER_VALUE : event.target.value
-              )
-            }
-          />
-        </div>
+          }
+          onType={text => {
+            // Typing ticks Other, as the page counts typed words.
+            setTyped(text);
+            setOtherOn(true);
+            withOther(picks, text || OTHER_VALUE);
+          }}
+        />
       )}
+    </div>
+  );
+}
+
+/**
+ * The "Other" choice as the page draws it: its control and words, and the
+ * box beside it, named by the words.
+ */
+function PreviewOther({
+  id,
+  other,
+  typed,
+  control,
+  onType,
+}: {
+  id: string;
+  other: { label: string; placeholder: string };
+  typed: string;
+  control: JSX.Element;
+  onType: (text: string) => void;
+}): JSX.Element {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-center gap-2">
+        {control}
+        <Label
+          id={`${id}-other-label`}
+          htmlFor={`${id}-other`}
+          className="font-normal"
+        >
+          {other.label}
+        </Label>
+      </div>
+      <Input
+        aria-labelledby={`${id}-other-label`}
+        value={typed}
+        placeholder={other.placeholder}
+        onChange={event => onType(event.target.value)}
+      />
     </div>
   );
 }
