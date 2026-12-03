@@ -210,7 +210,8 @@ describe("the Forms list's Pages column", () => {
     expect(pagesCellText({ count: 2, complete: true })).toBe("2");
     expect(pagesCellText({ count: 0, complete: true })).toBe("—");
     expect(pagesCellText({ count: 4, complete: false })).toBe("at least 4");
-    expect(pagesCellText(null)).toBeNull();
+    // No page builder: the column, declared with the plugin, says none.
+    expect(pagesCellText(null)).toBe("—");
   });
 
   it("reads every row's count in one request", async () => {

@@ -2,7 +2,8 @@
 
 /**
  * The Forms list's "Pages" column: how many pages each form is on, "—" for
- * none, "at least N" while the page builder is still counting the site's
+ * none (and on a site without the page builder, where the column still
+ * shows), "at least N" while the page builder is still counting the site's
  * older pages. Every row's count is asked for in one read: the cells a page
  * of the list draws together are gathered into a single request.
  *
@@ -61,10 +62,13 @@ export interface FormPagesCellProps {
   readonly row: Readonly<Record<string, unknown>>;
 }
 
-/** How many pages a form is on, as the column says it. */
-export function pagesCellText(count: Count): string | null {
-  if (count === null) return null;
-  if (count.count === 0) return "—";
+/**
+ * How many pages a form is on, as the column says it: "—" for none, and on
+ * a site that cannot say (no page builder), where the column, declared with
+ * the plugin, still shows.
+ */
+export function pagesCellText(count: Count): string {
+  if (count === null || count.count === 0) return "—";
   return count.complete ? String(count.count) : `at least ${count.count}`;
 }
 
@@ -79,7 +83,11 @@ export function FormPagesCell({ row }: FormPagesCellProps): JSX.Element | null {
     enabled: id !== "",
     retry: false,
   });
-  const text = pagesCellText(query.data ?? null);
-  if (text === null) return null;
-  return <span className="tabular-nums text-muted-foreground">{text}</span>;
+  // Nothing while the count is on its way.
+  if (query.data === undefined) return null;
+  return (
+    <span className="tabular-nums text-muted-foreground">
+      {pagesCellText(query.data)}
+    </span>
+  );
 }
