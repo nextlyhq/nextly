@@ -11,7 +11,7 @@ import userEvent from "@testing-library/user-event";
 import { useState, type ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { render, screen, waitFor } from "@admin/__tests__/utils";
+import { act, render, screen, waitFor } from "@admin/__tests__/utils";
 import type {
   PartsLanguageOutcome,
   PublishPartsChoice,
@@ -158,6 +158,43 @@ describe("a plugin's section of the publish dialog", () => {
     await waitFor(() => expect(onDone).toHaveBeenCalled());
     expect(step).toHaveBeenCalledWith({ locales: ["en"], shared: false });
     expect(order).toEqual(["step", "publish"]);
+  });
+
+  it("runs a step a section gives while an earlier step waits, before the parts go live", async () => {
+    let arrive: () => void = () => {};
+    const late = vi.fn<BeforePublishParts>(() => {
+      order.push("late step");
+    });
+    // A section whose own code is on its way: its step waits, and the part
+    // drawn once the code arrives gives the step that asks.
+    function Arriving(props: PublishPartsSectionProps): ReactElement {
+      const [here, setHere] = useState(false);
+      useBeforePublishParts(
+        () =>
+          new Promise<void>(resolve => {
+            arrive = () => {
+              setHere(true);
+              resolve();
+            };
+          })
+      );
+      return here ? <Late /> : <p>{`Loading ${props.locales.join(", ")}`}</p>;
+    }
+    function Late(): null {
+      useBeforePublishParts(late);
+      return null;
+    }
+    const { onDone } = openWith(Arriving);
+    await screen.findByText("Loading en");
+
+    await pressConfirm(confirm());
+    act(() => {
+      arrive();
+    });
+
+    await waitFor(() => expect(onDone).toHaveBeenCalled());
+    expect(late).toHaveBeenCalledWith({ locales: ["en"], shared: false });
+    expect(order).toEqual(["late step", "publish"]);
   });
 
   it("holds the confirm until the step has its answer", async () => {

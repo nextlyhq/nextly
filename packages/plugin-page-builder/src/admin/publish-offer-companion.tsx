@@ -8,17 +8,44 @@
  * whose blocks fields are all in a collapsed group, an unopened tab or a
  * repeater row asks as one whose field is on screen does.
  *
+ * Loaded with the admin's first screen, so it imports nothing heavier than
+ * the SDK: the section itself is fetched when first drawn. A confirm pressed
+ * while its code is on its way waits for it, through a step of the section
+ * drawn now. Where it never arrives the section says its components weren't
+ * checked, as it says of a check that failed, and the publish goes ahead as
+ * chosen once that has been shown.
+ *
  * @module admin/publish-offer-companion
  */
 import {
+  useBeforePublishParts,
   useDocumentFieldsOfType,
+  usePublishPartsSection,
   type FieldTypeCompanionProps,
+  type PublishPartsSection,
+  type PublishPartsSectionProps,
 } from "@nextlyhq/plugin-sdk/admin";
+import { useEffect, useRef, useState, type JSX } from "react";
 
 import { BLOCKS_TYPE } from "../fields/blocks-type";
 
-import { useSavedPageLayoutAsk } from "./page-layout";
-import { usePublishOfferSection } from "./publish-offer-section";
+import { lazyPart } from "./lazy-part";
+import { loadSection } from "./publish-offer-section-load";
+import type {
+  OfferSection as OfferSectionPart,
+  OfferSectionInput,
+} from "./publish-offer-section";
+
+const OfferSection: typeof OfferSectionPart = lazyPart(() =>
+  loadSection().then(m => m.OfferSection)
+);
+
+/**
+ * What the section says where its code could not be fetched, as it says of a
+ * check it could not make: the publish goes ahead as chosen.
+ */
+const NOT_LOADED =
+  "Part of this page could not be loaded, so its components weren't checked. You can still publish; any that aren't stay as they are.";
 
 /** Whether `value` is a stored component's document, which is no page. */
 function isComponentDocument(value: unknown): boolean {
@@ -29,23 +56,83 @@ function isComponentDocument(value: unknown): boolean {
   );
 }
 
+/** A promise and the function that settles it. */
+function arrival(): { promise: Promise<void>; resolve: () => void } {
+  let resolve: () => void = () => {};
+  const promise = new Promise<void>(settle => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
+
 /** Asks the question for the document it is drawn in; draws nothing. */
 export function PublishOfferCompanion({
   control,
 }: FieldTypeCompanionProps): null {
   const read = useDocumentFieldsOfType(BLOCKS_TYPE);
-  // A component's own content is a component's document; any other is a
-  // page's, as each blocks field says of itself.
-  const subject =
-    read?.().some(field => isComponentDocument(field.value)) === true
-      ? "component"
-      : "page";
-  usePublishOfferSection({
-    enabled: true,
-    // The Layout as stored: the dialog puts stored parts live, and a menu
-    // opens it without saving a choice made since.
-    ...useSavedPageLayoutAsk(control),
-    subject,
+  const input = useRef<OfferSectionInput>({
+    fields: () => [],
+    control,
+    subject: "page",
   });
+  useEffect(() => {
+    // As stored: the dialog puts stored parts live, rows removed and not
+    // saved among them.
+    const stored = () => (read === null ? [] : read({ saved: true }));
+    input.current = {
+      fields: stored,
+      control,
+      // A component's own content is a component's document; any other is
+      // a page's, as each blocks field says of itself.
+      subject: stored().some(field => isComponentDocument(field.value))
+        ? "component"
+        : "page",
+    };
+  });
+  // Made once, so the dialog draws one section for the editor however often
+  // it renders.
+  const [section] = useState<PublishPartsSection>(
+    () =>
+      function PublishOfferSection(
+        props: PublishPartsSectionProps
+      ): JSX.Element {
+        const [arrived] = useState(arrival);
+        // Whether the code could not be fetched, and whether that was shown
+        // before a confirm: once shown, a confirm publishes as chosen.
+        const [failed, setFailed] = useState(false);
+        const failureShown = useRef(false);
+        useEffect(() => {
+          let current = true;
+          loadSection().catch(() => {
+            if (current) setFailed(true);
+          });
+          return () => {
+            current = false;
+          };
+        }, []);
+        useEffect(() => {
+          failureShown.current = failed;
+        }, [failed]);
+        // Held until the section's code is here and its own step is
+        // registered, which the dialog then runs in its turn.
+        useBeforePublishParts(async () => {
+          try {
+            await loadSection();
+          } catch {
+            if (failureShown.current) return;
+            setFailed(true);
+            throw new DOMException(NOT_LOADED, "AbortError");
+          }
+          await arrived.promise;
+        });
+        if (failed) {
+          return <p className="text-sm text-muted-foreground">{NOT_LOADED}</p>;
+        }
+        return (
+          <OfferSection {...props} input={input} onMounted={arrived.resolve} />
+        );
+      }
+  );
+  usePublishPartsSection(read === null ? null : section);
   return null;
 }

@@ -1129,9 +1129,10 @@ export type {
  * - `useDocumentFieldsOfType(fieldType)`: a read of every field of a type,
  *   its form path and value now, and whether it keeps a value per language
  *   (`perLanguage`), drawn or not: each one outside repeaters,
- *   and one for each row of a repeater as it stands, saved or not. For a
- *   surface acting for every field of its type at once, such as a question
- *   asked before a publish about all of them.
+ *   and one for each row of a repeater as it stands, saved or not; read
+ *   `{ saved: true }`, as last saved, so for what is stored. For a surface
+ *   acting for every field of its type at once, such as a question asked
+ *   before a publish about all of them.
  *
  * They read the editor's own form, never the nearest form context, so a
  * plugin component with a form of its own still reads the document. Each
@@ -1145,6 +1146,7 @@ export {
 export type {
   DocumentField,
   DocumentFieldOfType,
+  DocumentFieldsOfTypeRead,
 } from "@nextlyhq/admin/kit/document";
 
 /**

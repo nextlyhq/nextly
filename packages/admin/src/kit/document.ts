@@ -277,6 +277,7 @@ export {
   useDocumentValues,
   type DocumentField,
   type DocumentFieldOfType,
+  type DocumentFieldsOfTypeRead,
 } from "../components/features/entries/EntryForm/document-values";
 
 /**

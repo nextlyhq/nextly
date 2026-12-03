@@ -171,8 +171,10 @@ export function usePartsSections(): {
 } {
   const sections = usePublishPartsSections();
   const steps = useRef(new Set<{ current: BeforePublishParts }>());
+  // The live set, so a step a section registers while an earlier one waits
+  // (a section whose code arrives meanwhile) runs too, once, in its turn.
   const before = useCallback(async (chosen: PublishPartsChosen) => {
-    for (const step of [...steps.current]) await step.current(chosen);
+    for (const step of steps.current) await step.current(chosen);
   }, []);
   const draw = useCallback(
     (props: PublishPartsSectionProps): ReactNode =>

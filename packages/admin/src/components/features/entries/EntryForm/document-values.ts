@@ -28,7 +28,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import type { UseFormReturn } from "react-hook-form";
+import { get, type UseFormReturn } from "react-hook-form";
 
 import { fieldFormPaths } from "@admin/lib/plugins/document-view-registry";
 
@@ -241,30 +241,47 @@ export interface DocumentFieldOfType {
   perLanguage: boolean;
 }
 
+/** @experimental How {@link useDocumentFieldsOfType}'s read is asked. */
+export interface DocumentFieldsOfTypeRead {
+  /**
+   * Read the document as last loaded or saved (the form's default values,
+   * which a save resets) rather than as typed: its rows as stored, so a row
+   * removed and not yet saved is still among them. For a surface acting for
+   * what is stored, such as a publish of stored parts.
+   */
+  readonly saved?: boolean;
+}
+
 /**
  * @experimental Every field of `fieldType` in the document being edited, read
  * at the moment of asking: where each sits in the form now and what it holds,
  * whether or not it is drawn (a collapsed row, a document view drawing one
  * field). Each one outside repeaters, and inside a repeater, one for each row
- * as it stands, saved or not. For a surface that acts for every field of its
- * type at once, such as a question asked before a publish about all of them.
- * `null` outside a document editor.
+ * as it stands, saved or not; or, read `{ saved: true }`, as last saved. For
+ * a surface that acts for every field of its type at once, such as a question
+ * asked before a publish about all of them. `null` outside a document editor.
  */
 export function useDocumentFieldsOfType(
   fieldType: string
-): (() => readonly DocumentFieldOfType[]) | null {
+): ((read?: DocumentFieldsOfTypeRead) => readonly DocumentFieldOfType[]) | null {
   const source = useContext(DocumentFormContext);
   const form = source?.form;
   const fields = source?.fields;
   const localized = source?.localized === true;
   return useMemo(() => {
     if (form === undefined) return null;
-    return () => {
-      const values = form.getValues();
+    return read => {
+      // As saved: the default values a save resets the form to, walked by
+      // the same rule as the values typed.
+      const saved =
+        read?.saved === true
+          ? ((form.formState.defaultValues ?? {}) as Record<string, unknown>)
+          : undefined;
+      const values = saved ?? form.getValues();
       return fieldFormPaths(fieldType, fields, values).map(
         ({ path, field }) => ({
           path,
-          value: form.getValues(path),
+          value: saved === undefined ? form.getValues(path) : get(saved, path),
           // As the server classifies it, from the one rule it stores by.
           perLanguage: isFieldLocalized(
             { ...field, name: "name" in field ? (field.name ?? "") : "" },

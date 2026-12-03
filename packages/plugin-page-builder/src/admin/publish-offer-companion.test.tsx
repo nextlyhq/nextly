@@ -2,71 +2,132 @@
 /**
  * The companion the editor draws once for a document with a blocks field:
  * it asks the publish question in "Choose what to publish…" whether or not a
- * blocks field is drawn.
+ * blocks field is drawn, about the fields as stored, and holds a confirm
+ * until its section's code has arrived.
  *
- * The plausible broken companions: one that asks only while enabled by a
- * drawn field, and one that calls a component's own content a page, so the
- * section says "page" of a component.
+ * The plausible broken companions: one that asks about the rows as typed,
+ * missing a row removed and not saved, though the dialog publishes what is
+ * stored; one that calls a component's own content a page; one that lets a
+ * confirm pressed while its section's code is on its way publish unchecked;
+ * and one that registers a section outside a document editor.
  */
-import { cleanup, render } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { useEffect, type ComponentType } from "react";
 import type { Control, FieldValues } from "react-hook-form";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-let blocksFields: { path: string; value: unknown; perLanguage: boolean }[] = [];
-let asked: { enabled: boolean; layout: string | null; subject: string }[] = [];
+type Field = { path: string; value: unknown; perLanguage: boolean };
+type Step = () => Promise<void> | void;
+type SectionInput = {
+  current: { fields: () => readonly Field[]; subject: string };
+};
+
+let typed: Field[] = [];
+let saved: Field[] = [];
+let inDocument = true;
+let registered: ComponentType<Record<string, unknown>> | null = null;
+const steps: Step[] = [];
+let drawnInput: SectionInput | null = null;
 
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   useDocumentFieldsOfType: (type: string) =>
-    type === "blocks" ? () => blocksFields : null,
-}));
-vi.mock("./page-layout", () => ({
-  // The live choice, which a publish of stored parts must not ask about.
-  usePageLayoutAsk: () => ({ layout: "unsaved", siteDefault: false }),
-  useSavedPageLayoutAsk: () => ({ layout: "layout-1", siteDefault: false }),
-}));
-vi.mock("./publish-offer-section", () => ({
-  usePublishOfferSection: (input: {
-    enabled: boolean;
-    layout: string | null;
-    subject: string;
-  }) => {
-    asked.push(input);
+    type === "blocks" && inDocument
+      ? (read?: { saved?: boolean }) => (read?.saved === true ? saved : typed)
+      : null,
+  usePublishPartsSection: (
+    section: ComponentType<Record<string, unknown>> | null
+  ) => {
+    registered = section;
   },
+  useBeforePublishParts: (step: Step) => {
+    steps.push(step);
+  },
+}));
+/** Whether the section's code fails to arrive, read as the module loads. */
+const network = vi.hoisted(() => ({
+  offline: false,
+  /** Held until released, as a slow network holds the code. */
+  arrives: Promise.resolve(),
+  /** Held until released: when the drawn section's own step is registered. */
+  registers: Promise.resolve(),
+}));
+
+// The section as drawn: it says it is here once mounted.
+vi.mock("./publish-offer-section", () => {
+  return {
+    OfferSection: (props: { input: SectionInput; onMounted?: () => void }) => {
+      drawnInput = props.input;
+      useEffect(() => {
+        void network.registers.then(() => props.onMounted?.());
+      }, [props]);
+      return null;
+    },
+  };
+});
+
+// The section's code, which fails to arrive while offline.
+vi.mock("./publish-offer-section-load", () => ({
+  loadSection: () =>
+    network.offline
+      ? Promise.reject(new Error("offline"))
+      : network.arrives.then(() => import("./publish-offer-section")),
 }));
 
 const { PublishOfferCompanion } = await import("./publish-offer-companion");
 
 afterEach(() => {
   cleanup();
-  blocksFields = [];
-  asked = [];
+  network.offline = false;
+  network.arrives = Promise.resolve();
+  network.registers = Promise.resolve();
+  typed = [];
+  saved = [];
+  inDocument = true;
+  registered = null;
+  steps.length = 0;
+  drawnInput = null;
 });
 
-/** The form a companion is handed: never read here, the layout is mocked. */
+/** Never read: the section is mocked. */
 const control = {} as Control<FieldValues>;
 
+const page = (path: string): Field => ({
+  path,
+  value: { formatVersion: 1, kind: "page", nodes: [] },
+  perLanguage: false,
+});
+
+/** The companion drawn, then the section it registers, as the dialog draws it. */
+function drawSection(): void {
+  render(<PublishOfferCompanion control={control} />);
+  const Section = registered;
+  if (Section === null) throw new Error("no section was registered");
+  render(
+    <Section
+      document={{ kind: "collection", slug: "pages", id: "p1" }}
+      locales={["en"]}
+      shared
+    />
+  );
+}
+
 describe("the publish question's companion", () => {
-  it("asks for a page's document, with no blocks field drawn", () => {
-    blocksFields = [
-      {
-        path: "group.body",
-        value: { formatVersion: 1, kind: "page", nodes: [] },
-        perLanguage: false,
-      },
-    ];
+  it("asks about the rows as stored, a row removed and not saved among them", async () => {
+    typed = [page("sections.0.body")];
+    saved = [page("sections.0.body"), page("sections.1.body")];
 
-    render(<PublishOfferCompanion control={control} />);
+    drawSection();
 
-    expect(asked.at(-1)).toEqual({
-      enabled: true,
-      layout: "layout-1",
-      siteDefault: false,
-      subject: "page",
-    });
+    await waitFor(() => expect(drawnInput).not.toBeNull());
+    expect(drawnInput?.current.fields().map(field => field.path)).toEqual([
+      "sections.0.body",
+      "sections.1.body",
+    ]);
+    expect(drawnInput?.current.subject).toBe("page");
   });
 
-  it("asks of a component for a component's own content", () => {
-    blocksFields = [
+  it("asks of a component for a component's own content", async () => {
+    saved = [
       {
         path: "content",
         value: { formatVersion: 1, kind: "component", nodes: [] },
@@ -74,8 +135,82 @@ describe("the publish question's companion", () => {
       },
     ];
 
+    drawSection();
+
+    await waitFor(() => expect(drawnInput?.current.subject).toBe("component"));
+  });
+
+  it("holds a confirm pressed before its section is ready, until its own step is registered", async () => {
+    let arrive: () => void = () => {};
+    let register: () => void = () => {};
+    network.arrives = new Promise<void>(resolve => {
+      arrive = resolve;
+    });
+    network.registers = new Promise<void>(resolve => {
+      register = resolve;
+    });
+    saved = [page("content")];
+    drawSection();
+    const hold = steps[0];
+    if (hold === undefined) throw new Error("the section gave no step");
+
+    let letGo = false;
+    const confirming = Promise.resolve(hold()).then(() => {
+      letGo = true;
+    });
+    // The code arrives and the section is drawn; its step is not yet there.
+    await act(async () => {
+      arrive();
+      await new Promise(resolve => setTimeout(resolve, 20));
+    });
+    expect(drawnInput).not.toBeNull();
+    expect(letGo).toBe(false);
+
+    await act(async () => {
+      register();
+      await confirming;
+    });
+    expect(letGo).toBe(true);
+  });
+
+  it("registers no section outside a document editor", () => {
+    inDocument = false;
+
     render(<PublishOfferCompanion control={control} />);
 
-    expect(asked.at(-1)).toMatchObject({ enabled: true, subject: "component" });
+    expect(registered).toBeNull();
+  });
+});
+
+describe("a section whose code never arrives", () => {
+  /** The companion's section, drawn as the dialog draws it, and its step. */
+  function drawnOffline(): Step {
+    network.offline = true;
+    saved = [page("content")];
+    drawSection();
+    const hold = steps[0];
+    if (hold === undefined) throw new Error("the section gave no step");
+    return hold;
+  }
+
+  const UNCHECKED =
+    "Part of this page could not be loaded, so its components weren't checked. You can still publish; any that aren't stay as they are.";
+
+  it("says its components weren't checked at the first confirm, and lets the next one publish as chosen", async () => {
+    const hold = drawnOffline();
+
+    await expect(Promise.resolve(hold())).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    expect(await screen.findByText(UNCHECKED)).toBeTruthy();
+
+    await expect(Promise.resolve(hold())).resolves.toBeUndefined();
+  });
+
+  it("publishes as chosen at the first confirm once it has said so", async () => {
+    const hold = drawnOffline();
+    expect(await screen.findByText(UNCHECKED)).toBeTruthy();
+
+    await expect(Promise.resolve(hold())).resolves.toBeUndefined();
   });
 });

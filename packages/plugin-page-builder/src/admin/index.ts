@@ -75,7 +75,7 @@ import { lazyPart, preloadPart, withEditorStylesheet } from "./lazy-part";
 import type { LayoutListTools as LayoutListToolsPart } from "./make-default-action";
 import type { NewPageCreateDialog as NewPageCreateDialogPart } from "./new-page/new-page-dialog";
 import type { PageBuilderOverview as PageBuilderOverviewPart } from "./overview/PageBuilderOverview";
-import type { PublishOfferCompanion as PublishOfferCompanionPart } from "./publish-offer-companion";
+import { PublishOfferCompanion } from "./publish-offer-companion";
 import { PUBLISHING_ACTIONS } from "./publishing-actions";
 import type { RemoveLayoutToolbarSlot as RemoveLayoutToolbarSlotPart } from "./RemoveLayoutAction";
 import { registerReuseColumnPlace } from "./reuse-column-place";
@@ -308,10 +308,8 @@ const COMPONENTS = {
 registerComponents(COMPONENTS);
 
 // The publish question in "Choose what to publish…", asked once for each
-// document with a blocks field, drawn or not; fetched with the editor.
-const PublishOfferCompanion: typeof PublishOfferCompanionPart = lazyPart(() =>
-  import("./publish-offer-companion").then(m => m.PublishOfferCompanion)
-);
+// document with a blocks field, drawn or not. Light: its section is fetched
+// when first drawn.
 registerFieldTypeCompanion(BLOCKS_TYPE, PublishOfferCompanion);
 // "Export" on the Components, Patterns and Layouts lists.
 registerExportActions();

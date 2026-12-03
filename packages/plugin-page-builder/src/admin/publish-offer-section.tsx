@@ -27,11 +27,8 @@
  */
 import {
   useBeforePublishParts,
-  useDocumentFieldsOfType,
-  usePublishPartsSection,
   type PublishPartsChosen,
   type PublishPartsDocument,
-  type PublishPartsSection,
   type PublishPartsSectionProps,
 } from "@nextlyhq/plugin-sdk/admin";
 import { Checkbox, Spinner } from "@nextlyhq/ui";
@@ -45,14 +42,15 @@ import {
   type JSX,
   type RefObject,
 } from "react";
+import type { Control, FieldValues } from "react-hook-form";
 
-import { BLOCKS_TYPE } from "../fields/blocks-type";
 import type {
   PublishReadinessResponse,
   PublishReadinessStoredRequest,
   UnpublishedDependency,
 } from "../publish-readiness-contract";
 
+import { useSavedPageLayoutAsk } from "./page-layout";
 import {
   consequenceFor,
   DependencyRows,
@@ -479,7 +477,7 @@ function FoundSection({
 }
 
 /** The section, drawn with the parts as chosen. */
-function OfferSection({
+function OfferSectionBody({
   source,
   document,
   locales,
@@ -527,37 +525,51 @@ function OfferSection({
   );
 }
 
-/**
- * Ask the publish question in "Choose what to publish…" while `enabled`,
- * about every blocks field the document stores. One section for the editor,
- * kept for as long as it is mounted, reading what it asks about when it asks.
- */
-export function usePublishOfferSection(
-  input: Omit<OfferSectionSource, "fields"> & { readonly enabled: boolean }
-): void {
-  const read = useDocumentFieldsOfType(BLOCKS_TYPE);
-  const source = useRef<OfferSectionSource>({
-    fields: () => [],
-    layout: input.layout,
+/** What the editor's companion hands the section, read when it asks. */
+export interface OfferSectionInput {
+  /** The blocks fields as stored, by form path, rows as saved among them. */
+  readonly fields: () => readonly StorableField[];
+  /** The document's form, whose saved values name the page's Layout. */
+  readonly control: Control<FieldValues>;
+  readonly subject: PublishSubject;
+}
+
+/** What the section asks about, from the companion's input and the Layout. */
+function sourceOf(
+  input: OfferSectionInput,
+  layout: { layout: string | null; siteDefault: boolean }
+): OfferSectionSource {
+  return {
+    fields: () => storableFields(input.fields()),
+    layout: layout.layout,
+    ...(layout.siteDefault ? { siteDefault: true } : {}),
     subject: input.subject,
-  });
+  };
+}
+
+/**
+ * The publish question's section of "Choose what to publish…", fetched when
+ * first drawn. It asks about the Layout as stored (the form's saved values),
+ * since the dialog puts stored parts live and a menu opens it without saving
+ * a choice made since. `onMounted` is told once its step is registered, so a
+ * confirm pressed while its code was on its way waits for it.
+ */
+export function OfferSection({
+  input,
+  onMounted,
+  ...props
+}: PublishPartsSectionProps & {
+  input: RefObject<OfferSectionInput>;
+  onMounted?: () => void;
+}): JSX.Element | null {
+  const layout = useSavedPageLayoutAsk(input.current.control);
+  const current = sourceOf(input.current, layout);
+  const source = useRef(current);
+  source.current = current;
+  // After the body's own effects, a child's running first: its step is
+  // registered by the time this says it is here.
   useEffect(() => {
-    source.current = {
-      fields: () => (read === null ? [] : storableFields(read())),
-      layout: input.layout,
-      ...(input.siteDefault === undefined
-        ? {}
-        : { siteDefault: input.siteDefault }),
-      subject: input.subject,
-    };
-  });
-  // Made once, so the dialog draws one section for the editor however often
-  // it renders.
-  const [section] = useState<PublishPartsSection>(
-    () =>
-      function PublishOfferSection(props: PublishPartsSectionProps) {
-        return <OfferSection {...props} source={source} />;
-      }
-  );
-  usePublishPartsSection(input.enabled && read !== null ? section : null);
+    onMounted?.();
+  }, [onMounted]);
+  return <OfferSectionBody {...props} source={source} />;
 }

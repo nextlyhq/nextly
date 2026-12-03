@@ -3,8 +3,9 @@
  * The publish question, asked in "Choose what to publish…" about what the
  * chosen languages and shared fields store.
  *
- * The SDK's section seam is captured: the test draws the section registered
- * and runs the step it gives, as the dialog does on Confirm.
+ * The section is drawn as the dialog draws it, over the fields its companion
+ * reads as stored, and the step it gives is run as the dialog runs it on
+ * Confirm.
  *
  * The plausible broken sections: one that asks about what the editor holds
  * rather than what is stored, or about a field the server cannot read; one
@@ -21,7 +22,7 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ComponentType } from "react";
+import type { Control, FieldValues } from "react-hook-form";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -31,29 +32,16 @@ import {
   type UnpublishedDependency,
 } from "../publish-readiness-contract";
 
-interface SectionProps {
-  document:
-    | { kind: "collection"; slug: string; id: string }
-    | { kind: "single"; slug: string };
-  locales: readonly string[];
-  shared: boolean;
-}
 type Chosen = { locales: readonly string[]; shared: boolean };
 
 const routes = vi.fn();
 const warnings = vi.fn();
-let registered: ComponentType<SectionProps> | null = null;
 let step: ((chosen: Chosen) => Promise<void> | void) | null = null;
 let blocksFields: { path: string; value: unknown; perLanguage: boolean }[] = [];
 
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   writePluginRoute: (args: { path: string; body: unknown }) =>
     routes(args.path, args.body),
-  useDocumentFieldsOfType: (type: string) =>
-    type === "blocks" ? () => blocksFields : null,
-  usePublishPartsSection: (section: ComponentType<SectionProps> | null) => {
-    registered = section;
-  },
   useBeforePublishParts: (given: (chosen: Chosen) => Promise<void> | void) => {
     step = given;
   },
@@ -67,13 +55,18 @@ vi.mock("@nextlyhq/ui", async importOriginal => {
   };
 });
 
-const { usePublishOfferSection } = await import("./publish-offer-section");
+// The page's Layout as stored, which the section asks about where the shared
+// fields go live.
+vi.mock("./page-layout", () => ({
+  useSavedPageLayoutAsk: () => ({ layout: "layout-1", siteDefault: false }),
+}));
+
+const { OfferSection } = await import("./publish-offer-section");
 
 afterEach(() => {
   cleanup();
   routes.mockReset();
   warnings.mockReset();
-  registered = null;
   step = null;
   blocksFields = [];
 });
@@ -125,20 +118,18 @@ const published = () =>
     )
     .map(({ id }) => id);
 
-function Editor({ enabled = true }: { enabled?: boolean }): null {
-  usePublishOfferSection({ enabled, layout: "layout-1", subject: "page" });
-  return null;
-}
+/** The form a section is handed: never read here, the Layout is mocked. */
+const control = {} as Control<FieldValues>;
 
-/** The section the editor registers, drawn for `chosen`, as the dialog does. */
+/** The section, drawn for `chosen`, as the dialog does, over the fields stored. */
 function openSection(chosen: Chosen): void {
-  render(<Editor />);
-  const Section = registered;
-  if (Section === null) throw new Error("no section was registered");
   render(
-    <Section
+    <OfferSection
       document={{ kind: "collection", slug: "pages", id: "p1" }}
       {...chosen}
+      input={{
+        current: { fields: () => blocksFields, control, subject: "page" },
+      }}
     />
   );
 }
@@ -396,11 +387,5 @@ describe("the publish question in the choice of what to publish", () => {
     expect(screen.queryByRole("region")).toBeNull();
     await confirm(BOTH);
     expect(published()).toEqual([]);
-  });
-
-  it("is not registered by a field that does not ask for the form", () => {
-    render(<Editor enabled={false} />);
-
-    expect(registered).toBeNull();
   });
 });
