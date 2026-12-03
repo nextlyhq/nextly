@@ -32,6 +32,8 @@ import { nextlyValidationFromZod } from "../../api/zod-to-nextly-error";
 import { runAsPrincipal } from "../../auth/principal-scope";
 import { unwrapServiceResult } from "../../dispatcher/helpers/service-envelope";
 import { NextlyError } from "../../errors/nextly-error";
+import { getNextlyLogger } from "../../observability";
+import type { CollectionsHandler } from "../../services/collections-handler";
 import { detectAndCompareMime } from "../../services/upload-validation/magic-bytes";
 import { resolveClaimedMimeType } from "../../services/upload-validation/mime";
 import { isStorageReadTooLarge } from "../../storage/read-errors";
@@ -162,51 +164,66 @@ export async function storeFile(
   await files.put(key, bytes, { mimeType: claim.mimeType });
 
   const data = parsed.data ?? {};
+  let result: Awaited<ReturnType<CollectionsHandler["createEntry"]>>;
   try {
     // As the system, whatever person's frame the caller is in: trusted code
     // writes the file's own fields, which no caller may.
-    const created = await runAsPrincipal(null, async () =>
-      unwrapServiceResult<{ id: unknown }>(
-        await collections().createEntry(
-          {
-            collectionName: slug,
-            overrideAccess: true,
-            depth: 0,
-            // A private file has no public page whose cache a write expires.
-            disableRevalidate: true,
-          },
-          {
-            ...data,
-            // An entry needs a title and an address of its own. Neither is
-            // the storage key, which no caller ever learns.
-            title: data.title ?? claim.filename,
-            slug: data.slug ?? `file-${randomUUID()}`,
-            // After the caller's data, so none of it stands for the file's.
-            filename: claim.filename,
-            mimeType: claim.mimeType,
-            size: claim.size,
-            sha256,
-            storageKey: key,
-            fileStatus: "ready",
-            uploadedByKind: storer.kind,
-            uploadedById: storer.id,
-          }
-        ),
-        { reason: "stored-file-entry-not-created", collection: slug }
+    result = await runAsPrincipal(null, async () =>
+      collections().createEntry(
+        {
+          collectionName: slug,
+          overrideAccess: true,
+          depth: 0,
+          // A private file has no public page whose cache a write expires.
+          disableRevalidate: true,
+        },
+        {
+          ...data,
+          // An entry needs a title and an address of its own. Neither is
+          // the storage key, which no caller ever learns.
+          title: data.title ?? claim.filename,
+          slug: data.slug ?? `file-${randomUUID()}`,
+          // After the caller's data, so none of it stands for the file's.
+          filename: claim.filename,
+          mimeType: claim.mimeType,
+          size: claim.size,
+          sha256,
+          storageKey: key,
+          fileStatus: "ready",
+          uploadedByKind: storer.kind,
+          uploadedById: storer.id,
+        }
       )
     );
-    return {
-      id: String(created.id),
-      filename: claim.filename,
-      mimeType: claim.mimeType,
-      size: claim.size,
-    };
   } catch (error) {
-    // No entry names the bytes: removed, so none are left behind. The
-    // entry's own failure is what the caller is told.
-    await files.delete(key).catch(() => undefined);
+    // Whether the entry committed is unknown when the write throws, so the
+    // bytes are kept: a stray file costs disk, a deleted one in use loses
+    // the file. The key is logged for whoever clears it.
+    getNextlyLogger().warn({
+      kind: "stored-file-entry-unknown",
+      collection: slug,
+      key,
+    });
     throw error;
   }
+  if (!result.success && result.committed !== true) {
+    // Nothing committed, so no entry names the bytes: removed, so none are
+    // left behind. The entry's own failure is what the caller is told.
+    await files.delete(key).catch(() => undefined);
+  }
+  // A failure that still committed (one met while preparing the answer after
+  // the insert) leaves an entry naming the bytes: they stay, and the failure
+  // is reported.
+  const created = unwrapServiceResult<{ id: unknown }>(result, {
+    reason: "stored-file-entry-not-created",
+    collection: slug,
+  });
+  return {
+    id: String(created.id),
+    filename: claim.filename,
+    mimeType: claim.mimeType,
+    size: claim.size,
+  };
 }
 
 /**

@@ -29,15 +29,17 @@ process.env.NEXTLY_SECRET =
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { grantTo } from "../../../__tests__/fixtures/permission-holders";
 import { buildClaims } from "../../../auth/jwt/claims";
 import { signAccessToken } from "../../../auth/jwt/sign";
 import { resetSessionStandingForTests } from "../../../auth/session/session-standing";
 import { defineCollection, text } from "../../../config";
+import { container } from "../../../di/container";
 import { Nextly } from "../../../direct-api/nextly";
 import { NextlyError } from "../../../errors/nextly-error";
+import type { CollectionsHandler } from "../../../services/collections-handler";
 import { registerHook, unregisterHook } from "../../../hooks";
 import type { HookHandler } from "../../../hooks/types";
 import type {
@@ -462,6 +464,39 @@ describe.each(getConfiguredTestDialects())(
         unregisterHook("beforeCreate", VAULT, refuse);
       }
       expect(await filesBelow(privateRoot())).toEqual(before);
+    });
+
+    // A create that committed its row and then failed (the service reports
+    // `committed: true`, as for a failure while preparing its answer after
+    // the insert) has an entry naming the bytes: they are kept, not lost.
+    it("keeps the stored bytes when the entry was written and the create still failed", async () => {
+      const before = await filesBelow(privateRoot());
+      const entriesBefore = await entriesOf(VAULT);
+      const handler = container.get<CollectionsHandler>("collectionsHandler");
+      const real = handler.createEntry.bind(handler);
+      const spy = vi
+        .spyOn(handler, "createEntry")
+        .mockImplementationOnce(async (...args) => {
+          const done = await real(...args);
+          return {
+            ...done,
+            success: false,
+            statusCode: 500,
+            message: "The answer could not be prepared.",
+            committed: true,
+          };
+        });
+      try {
+        const error = await thrown(() =>
+          files().store(VAULT, { bytes: pdf("committed"), filename: "c.pdf" })
+        );
+        expect(error).toBeDefined();
+      } finally {
+        spy.mockRestore();
+      }
+      expect(await entriesOf(VAULT)).toBe(entriesBefore + 1);
+      const after = await filesBelow(privateRoot());
+      expect(after.length).toBe(before.length + 1);
     });
 
     it("takes a browser upload through the local link, and answers the checked download", async () => {
