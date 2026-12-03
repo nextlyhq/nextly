@@ -10,6 +10,8 @@ import {
   DOCUMENT_FORMAT_VERSION,
   type AnyBlockDefinition,
 } from "@nextlyhq/blocks-engine";
+import { readFileSync } from "node:fs";
+
 import type { ReactElement } from "react";
 import { renderToReadableStream } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -25,6 +27,7 @@ import { PageRenderer } from "../page-renderer";
 import { createBlockResolver } from "../resolver";
 
 import { FORM_REFUSALS, FORM_SENT_MESSAGE, type FormProps } from "./form";
+import { FORM_ROW_CSS } from "./form-draw";
 import { coreBlocks } from "./index";
 
 async function renderToHtml(element: ReactElement): Promise<string> {
@@ -685,5 +688,126 @@ describe("a choice's description", () => {
     );
     expect(ids).toHaveLength(2);
     expect(new Set(ids).size).toBe(2);
+  });
+});
+
+/** The width below which every surface stacks a form's fields, shared. */
+const { stackBelowPx } = JSON.parse(
+  readFileSync(
+    new URL(
+      "../../../admin/src/lib/forms/field-width-cases.json",
+      import.meta.url
+    ),
+    "utf8"
+  )
+) as { stackBelowPx: number };
+
+describe("a provider's fields at their widths", () => {
+  /** Full name and Email at half width, Message across the form. */
+  const WIDTHS: FormDrawing = {
+    ...CONTACT,
+    encoding: "urlencoded",
+    fields: [
+      { name: "full-name", label: "Full name", kind: "text", width: "50%" },
+      { name: "email", label: "Email", kind: "email", width: "50%" },
+      { name: "message", label: "Message", kind: "textarea" },
+    ],
+  };
+  const parse = (out: string) =>
+    new DOMParser().parseFromString(out, "text/html");
+  /** The row element a field's control is drawn in, or null. */
+  const rowOf = (doc: Document, name: string) =>
+    doc.querySelector(`[name="${name}"]`)?.closest("[data-nx-form-row]") ??
+    null;
+
+  it("draws two 50% fields in one row and a full-width field after it", async () => {
+    const doc = parse(
+      await page(
+        formsAnswering(() => Promise.resolve(WIDTHS)),
+        PICKED
+      )
+    );
+    const row = rowOf(doc, "full-name") as HTMLElement | null;
+    expect(row).not.toBeNull();
+    expect(rowOf(doc, "email")).toBe(row);
+    expect(rowOf(doc, "message")).toBeNull();
+    expect(row?.style.getPropertyValue("--nx-form-row")).toBe("50fr 50fr");
+    // The row sits among the form's own parts, so a sent form hides it with
+    // the rest of its fields.
+    expect(row?.parentElement?.tagName).toBe("FORM");
+    expect(doc.querySelector("form")?.hasAttribute("data-nx-form-widths")).toBe(
+      true
+    );
+    // In field order: the row, then Message.
+    const order = [...doc.querySelectorAll("input, textarea")]
+      .map(each => each.getAttribute("name"))
+      .filter(name => ["full-name", "email", "message"].includes(name ?? ""));
+    expect(order).toEqual(["full-name", "email", "message"]);
+  });
+
+  it("carries the row rules: side by side from the shared width of form, stacked below it", async () => {
+    const out = await page(
+      formsAnswering(() => Promise.resolve(WIDTHS)),
+      PICKED
+    );
+    // Hoisted by React as `data-href`, once per page.
+    expect(out).toContain('data-href="nx-form-rows"');
+    expect(FORM_ROW_CSS).toContain(
+      `@container nx-form (min-width:${stackBelowPx}px){[data-nx-form-row]{grid-template-columns:var(--nx-form-row)}}`
+    );
+    // The form is the width its rows read; below it, a row is one column.
+    expect(FORM_ROW_CSS).toContain(
+      "form[data-nx-form-widths]{container:nx-form/inline-size}"
+    );
+    expect(FORM_ROW_CSS).toContain(
+      "[data-nx-form-row]{display:grid;gap:inherit;align-items:start}"
+    );
+  });
+
+  it("draws a form with no widths as before: no row, no row rules", async () => {
+    const out = await page(
+      formsAnswering(() => Promise.resolve(CONTACT)),
+      PICKED
+    );
+    expect(out).not.toContain("data-nx-form-row");
+    expect(out).not.toContain("data-nx-form-widths");
+    expect(out).not.toContain("nx-form-rows");
+    // Full-width fields, or a lone half one, stand alone too.
+    const alone = await page(
+      formsAnswering(() =>
+        Promise.resolve({
+          ...WIDTHS,
+          fields: [
+            { name: "a", label: "A", kind: "text", width: "100%" },
+            { name: "b", label: "B", kind: "text", width: "50%" },
+            { name: "c", label: "C", kind: "text" },
+          ],
+        })
+      ),
+      PICKED
+    );
+    expect(alone).not.toContain("data-nx-form-row");
+  });
+
+  it("keeps a hidden input in its place in a row, taking no column", async () => {
+    const doc = parse(
+      await page(
+        formsAnswering(() =>
+          Promise.resolve({
+            ...WIDTHS,
+            fields: [
+              { name: "first", label: "First", kind: "text", width: "50%" },
+              { name: "source", label: "Source", kind: "hidden" },
+              { name: "last", label: "Last", kind: "text", width: "50%" },
+            ],
+          })
+        ),
+        PICKED
+      )
+    );
+    const row = rowOf(doc, "first") as HTMLElement | null;
+    expect(rowOf(doc, "last")).toBe(row);
+    expect(rowOf(doc, "source")).toBe(row);
+    expect(row?.style.getPropertyValue("--nx-form-row")).toBe("50fr 50fr");
   });
 });

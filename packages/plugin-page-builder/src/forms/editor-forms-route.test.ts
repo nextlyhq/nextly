@@ -167,6 +167,34 @@ describe("describing a picked form for the canvas", () => {
     expect(forms.describe).toHaveBeenCalledWith("7", { access: AS_AUTHOR });
   });
 
+  it("carries each field's width to the canvas, and leaves out one it cannot read", async () => {
+    const widths = {
+      ...QUOTE,
+      fields: [
+        { name: "first", label: "First name", kind: "text", width: "50%" },
+        { name: "last", label: "Last name", kind: "text", width: "half" },
+        { name: "email", label: "Email", kind: "email" },
+      ],
+    } as never;
+    const forms = provider([
+      {
+        listing: { ref: "7", title: "Quote", state: "published" },
+        asAuthor: widths,
+        asVisitor: widths,
+      },
+    ]);
+    const answer = await ask(registered(forms));
+    // A width the canvas cannot read draws that field full width; the form
+    // itself is still drawn.
+    expect(answer).toMatchObject({ state: "published" });
+    const drawn = (answer as { drawing: FormDescription }).drawing.fields;
+    expect(drawn.map(field => field.width)).toEqual([
+      "50%",
+      undefined,
+      undefined,
+    ]);
+  });
+
   it("refuses a description that doesn't read as a form", async () => {
     const broken = { ...QUOTE, fields: [null] } as never;
     const forms = provider([

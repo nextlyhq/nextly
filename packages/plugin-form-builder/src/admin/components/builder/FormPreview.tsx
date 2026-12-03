@@ -29,7 +29,7 @@ import {
   Textarea,
 } from "@nextlyhq/ui";
 import { Eye, Monitor, Paperclip, RotateCcw, Smartphone } from "lucide-react";
-import { type JSX, useMemo, useState } from "react";
+import { type CSSProperties, type JSX, useMemo, useState } from "react";
 
 import type { AnyFormField, CustomFormField, FormField } from "../../../types";
 import { isKnownFormField } from "../../../types";
@@ -39,7 +39,11 @@ import { hasStoredRedirectPage } from "./FormSettingsTab";
 import {
   previewFields,
   previewIssues,
+  rowColumns,
+  rowsOf,
+  shareOfRow,
   type HiddenBecause,
+  type PreviewField,
 } from "./preview-checks";
 
 // ---------------------------------------------------------------------------
@@ -270,13 +274,67 @@ function Confirmation({
   );
 }
 
+/** A size the preview draws the visitor's page at. */
+type Device = "desktop" | "phone";
+
 /** The widths the preview draws the form at. */
-const DEVICES = [
+const DEVICES: ReadonlyArray<{
+  value: Device;
+  label: string;
+  icon: typeof Monitor;
+}> = [
   { value: "desktop", label: "Desktop", icon: Monitor },
   { value: "phone", label: "Phone", icon: Smartphone },
-] as const;
+];
 
-type Device = (typeof DEVICES)[number]["value"];
+/**
+ * How wide the visitor's page is drawn at each size, in CSS px. The form's
+ * fields sit at their widths from 640 px of form width and stack below it,
+ * so the desktop page shows them side by side and the phone's stacks them.
+ */
+export const PREVIEW_WIDTH_PX: Readonly<Record<Device, number>> = {
+  desktop: 672,
+  phone: 380,
+};
+
+/**
+ * One row of the form's fields, each in a column as wide as its share of the
+ * row, from 640 px of form width (the `form-preview` container); narrower,
+ * one under another. A column whose field is not on the page holds its place
+ * while fields sit side by side, as on the site, and takes no room stacked;
+ * a row with no field on the page takes no room, nor a gap, at all.
+ */
+function PreviewRow({
+  row,
+  children,
+}: {
+  row: readonly PreviewField[];
+  children: (each: PreviewField) => JSX.Element | null;
+}): JSX.Element {
+  return (
+    <div
+      data-preview-row=""
+      className="grid grid-cols-1 items-start gap-5 [&:not(:has(>[data-preview-column]:not(:empty)))]:hidden @min-[640px]/form-preview:[grid-template-columns:var(--preview-row-columns)]"
+      style={
+        {
+          "--preview-row-columns": rowColumns(
+            row.map(each => shareOfRow(each.field))
+          ),
+        } as CSSProperties
+      }
+    >
+      {row.map(each => (
+        <div
+          key={each.field.name}
+          data-preview-column={each.field.name}
+          className="min-w-0 empty:hidden @min-[640px]/form-preview:empty:block"
+        >
+          {children(each)}
+        </div>
+      ))}
+    </div>
+  );
+}
 
 /** Desktop or Phone, as a pair of pressed buttons rather than tabs. */
 function DeviceSwitch({
@@ -403,6 +461,18 @@ export function FormPreview({
   const all = useMemo(() => previewFields(fields, values), [fields, values]);
   const onPage = all.filter(each => each.hidden === undefined);
   const drawn = showHidden ? all : onPage;
+  // The rows the fields are laid out in, as on the site: a hidden field is
+  // never on the page, so it takes no place unless shown here on request,
+  // while a field its condition hides keeps its place in the row.
+  const rows = useMemo(
+    () =>
+      rowsOf(
+        showHidden ? all : all.filter(each => each.hidden !== "hidden-field"),
+        each => each.field
+      ),
+    [all, showHidden]
+  );
+  const isDrawn = (each: PreviewField) => drawn.includes(each);
 
   const reset = () => {
     setValues({});
@@ -443,58 +513,72 @@ export function FormPreview({
       {/* The form on a tinted stage, so the sheet inside reads as the
           visitor's page rather than as more of the admin. */}
       <div className="flex justify-center rounded-md border border-border bg-muted/30 p-4 sm:p-6">
+        {/* The page's width is the form's own: the container its rows read
+            is this box, padding-free, so the form is measured at the width
+            it is drawn. */}
         <div
-          data-preview-device={device}
-          className={`w-full space-y-5 rounded-md border border-border bg-background p-6 ${
-            device === "phone" ? "max-w-95" : "max-w-2xl"
-          }`}
+          className="@container/form-preview w-full"
+          style={{ maxWidth: PREVIEW_WIDTH_PX[device] }}
         >
-          <div>
-            <h3 className="text-lg font-semibold text-foreground">
-              {formData?.name || "Untitled form"}
-            </h3>
-            {formData?.description && (
-              <p className="mt-1 text-sm text-muted-foreground">
-                {formData.description}
-              </p>
-            )}
-          </div>
-
-          {confirmed ? (
-            <div className="space-y-4">
-              <Confirmation settings={settings} />
-              <Button type="button" variant="outline" onClick={reset}>
-                Fill again
-              </Button>
-            </div>
-          ) : (
-            <>
-              {onPage.length === 0 && (
-                <p className="text-sm text-muted-foreground">
-                  No fields to show yet. Add them on Builder.
+          <div
+            data-preview-device={device}
+            className="w-full space-y-5 rounded-md border border-border bg-background p-6"
+          >
+            <div>
+              <h3 className="text-lg font-semibold text-foreground">
+                {formData?.name || "Untitled form"}
+              </h3>
+              {formData?.description && (
+                <p className="mt-1 text-sm text-muted-foreground">
+                  {formData.description}
                 </p>
               )}
-              {drawn.map(({ field, hidden }) => (
-                <PreviewFieldRow
-                  key={field.name}
-                  field={field}
-                  hidden={hidden}
-                  value={values[field.name]}
-                  issue={issues.get(field.name)}
-                  onChange={value =>
-                    setValues(prev => ({ ...prev, [field.name]: value }))
-                  }
-                />
-              ))}
-              <Button
-                type="button"
-                onClick={simulateSubmit}
-                disabled={onPage.length === 0}
-              >
-                {settings.submitButtonText || "Submit"}
-              </Button>
-            </>
-          )}
+            </div>
+
+            {confirmed ? (
+              <div className="space-y-4">
+                <Confirmation settings={settings} />
+                <Button type="button" variant="outline" onClick={reset}>
+                  Fill again
+                </Button>
+              </div>
+            ) : (
+              <>
+                {onPage.length === 0 && (
+                  <p className="text-sm text-muted-foreground">
+                    No fields to show yet. Add them on Builder.
+                  </p>
+                )}
+                {rows.map(row => (
+                  <PreviewRow key={row[0].field.name} row={row}>
+                    {each =>
+                      isDrawn(each) ? (
+                        <PreviewFieldRow
+                          field={each.field}
+                          hidden={each.hidden}
+                          value={values[each.field.name]}
+                          issue={issues.get(each.field.name)}
+                          onChange={value =>
+                            setValues(prev => ({
+                              ...prev,
+                              [each.field.name]: value,
+                            }))
+                          }
+                        />
+                      ) : null
+                    }
+                  </PreviewRow>
+                ))}
+                <Button
+                  type="button"
+                  onClick={simulateSubmit}
+                  disabled={onPage.length === 0}
+                >
+                  {settings.submitButtonText || "Submit"}
+                </Button>
+              </>
+            )}
+          </div>
         </div>
       </div>
 

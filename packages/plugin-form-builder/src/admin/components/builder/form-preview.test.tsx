@@ -6,6 +6,8 @@
  * would, hidden fields can be shown, and a submission shows what comes next
  * while saving and sending nothing.
  */
+import { readFileSync } from "node:fs";
+
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -13,7 +15,18 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { AnyFormField } from "../../../types";
 import { FormBuilderProvider } from "../../context/FormBuilderContext";
 
-import { FormPreview } from "./FormPreview";
+import { FormPreview, PREVIEW_WIDTH_PX } from "./FormPreview";
+
+/** The width below which every surface stacks a form's fields, shared. */
+const { stackBelowPx } = JSON.parse(
+  readFileSync(
+    new URL(
+      "../../../../../admin/src/lib/forms/field-width-cases.json",
+      import.meta.url
+    ),
+    "utf8"
+  )
+) as { stackBelowPx: number };
 
 beforeAll(() => {
   Element.prototype.hasPointerCapture = () => false;
@@ -164,5 +177,88 @@ describe("the preview", () => {
     await user.click(screen.getByRole("button", { name: "Reset" }));
     expect(screen.getByRole("textbox", { name: "Company" })).toHaveValue("");
     expect(screen.queryByRole("textbox", { name: "Your role" })).toBeNull();
+  });
+});
+
+describe("the preview's fields at their widths", () => {
+  const FIRST: AnyFormField = {
+    type: "text",
+    name: "first",
+    label: "Full name",
+    admin: { width: "50%" },
+  };
+  const MAIL: AnyFormField = {
+    type: "email",
+    name: "mail",
+    label: "Email",
+    admin: { width: "50%" },
+  };
+  const MESSAGE: AnyFormField = {
+    type: "textarea",
+    name: "message",
+    label: "Message",
+  };
+
+  /** The row element a field's control is drawn in. */
+  const rowOf = (name: string) =>
+    screen.getByRole("textbox", { name }).closest("[data-preview-row]");
+  /** The box the rows read the form's width from. */
+  const page = () =>
+    document
+      .querySelector("[data-preview-device]")
+      ?.closest<HTMLElement>("[class*='@container/form-preview']");
+  const pageWidth = () => Number.parseFloat(page()?.style.maxWidth ?? "");
+
+  it("puts two 50% fields in one row and a full-width field in its own", () => {
+    view([FIRST, MAIL, MESSAGE]);
+    const pair = rowOf("Full name");
+    expect(pair).not.toBeNull();
+    expect(rowOf("Email")).toBe(pair);
+    expect(rowOf("Message")).not.toBe(pair);
+    expect(
+      (pair as HTMLElement).style.getPropertyValue("--preview-row-columns")
+    ).toBe("50fr 50fr");
+    expect(
+      (rowOf("Message") as HTMLElement).style.getPropertyValue(
+        "--preview-row-columns"
+      )
+    ).toBe("100fr");
+    // Side by side only from the shared width of form up, one under another
+    // below it; the class names the same width the shared table does.
+    expect(pair?.className).toContain(
+      `@min-[${stackBelowPx}px]/form-preview:[grid-template-columns:var(--preview-row-columns)]`
+    );
+  });
+
+  it("draws the desktop page wide enough for fields side by side, and the phone's narrow enough to stack them", async () => {
+    const { user } = view([FIRST, MAIL, MESSAGE]);
+    expect(pageWidth()).toBe(PREVIEW_WIDTH_PX.desktop);
+    expect(pageWidth()).toBeGreaterThanOrEqual(stackBelowPx);
+
+    await user.click(screen.getByRole("button", { name: "Phone" }));
+
+    expect(pageWidth()).toBe(PREVIEW_WIDTH_PX.phone);
+    expect(pageWidth()).toBeLessThan(stackBelowPx);
+    // The rows are the same at both sizes: only the page's width decides
+    // whether they sit side by side.
+    expect(rowOf("Email")).toBe(rowOf("Full name"));
+  });
+
+  it("keeps the place of a field its condition hides, as the site does", async () => {
+    const ROLE_HALF: AnyFormField = { ...ROLE, admin: { width: "50%" } };
+    const { user } = view([FIRST, ROLE_HALF, MESSAGE]);
+    const pair = rowOf("Full name") as HTMLElement;
+    const role = pair.querySelector('[data-preview-column="role"]');
+    expect(role).not.toBeNull();
+    expect(role).toBeEmptyDOMElement();
+    expect(pair.style.getPropertyValue("--preview-row-columns")).toBe(
+      "50fr 50fr"
+    );
+
+    // Shown on request, in the place it kept.
+    await user.click(
+      screen.getByRole("switch", { name: "Show hidden fields" })
+    );
+    expect(role).not.toBeEmptyDOMElement();
   });
 });

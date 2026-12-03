@@ -17,9 +17,11 @@
  *
  * @module blocks/form-draw
  */
-import type { ReactElement, ReactNode } from "react";
+import type { CSSProperties, ReactElement, ReactNode } from "react";
 
 import type { FormFieldDrawing } from "../context";
+
+import { formRowColumns, formRows, formRowShare } from "./form-fields";
 
 /** What a send was answered with, as the fragment the visitor comes back to says. */
 const FORM_OUTCOMES = ["sent", "invalid", "closed", "error"] as const;
@@ -69,6 +71,66 @@ export const FORM_RESULT_CSS: string = [
 
 /** The key the result rules are hoisted under, once per page. */
 export const FORM_RESULT_STYLE_KEY = "nx-form-results";
+
+/**
+ * How a row of fields sits: side by side, each column its field's share,
+ * once the form is 640 px wide or more (`nx-form` is the form itself), and
+ * one under another below that. The row takes the form's own gap between
+ * its fields, so a form's Style settings space a row as they space the
+ * form. Drawn only by a form that has a row, so a form whose fields are all
+ * full width is drawn exactly as before.
+ */
+export const FORM_ROW_CSS: string = [
+  "form[data-nx-form-widths]{container:nx-form/inline-size}",
+  "[data-nx-form-row]{display:grid;gap:inherit;align-items:start}",
+  "[data-nx-form-row]>*{min-width:0}",
+  "@container nx-form (min-width:640px){[data-nx-form-row]{grid-template-columns:var(--nx-form-row)}}",
+].join("");
+
+/** The key the row rules are hoisted under, once per page. */
+export const FORM_ROW_STYLE_KEY = "nx-form-rows";
+
+/**
+ * The form's fields, drawn in rows by their widths. A row of one field is
+ * the field alone, as a form drew it before widths; a row of several is one
+ * element holding them. A hidden input takes no room and is drawn in its
+ * place. `rows` says whether any row holds several, so the form draws the
+ * row rules only then.
+ */
+export function drawFieldRows(
+  fields: readonly FormFieldDrawing[],
+  { stem, partClass }: { stem: string; partClass: (part: string) => string }
+): { drawn: ReactElement[]; rows: boolean } {
+  const items = fields.map((field, index) => ({ field, index }));
+  const takesRoom = (each: (typeof items)[number]) =>
+    each.field.kind !== "hidden";
+  let rows = false;
+  const drawn = formRows(items, each =>
+    takesRoom(each) ? { type: each.field.kind, width: each.field.width } : null
+  ).flatMap(row => {
+    const fieldsOf = row.map(({ field, index }) =>
+      drawField(field, { id: `${stem}-field-${index}`, partClass })
+    );
+    const placed = row.filter(takesRoom);
+    if (placed.length <= 1) return fieldsOf;
+    rows = true;
+    const columns = formRowColumns(
+      placed.map(each =>
+        formRowShare({ type: each.field.kind, width: each.field.width })
+      )
+    );
+    return [
+      <div
+        key={`${stem}-row-${row[0].index}`}
+        data-nx-form-row=""
+        style={{ "--nx-form-row": columns } as CSSProperties}
+      >
+        {fieldsOf}
+      </div>,
+    ];
+  });
+  return { drawn, rows };
+}
 
 /** The id of the message for `outcome`, which the receiver's fragment names. */
 function formResultId(anchor: string, outcome: FormOutcome): string {
@@ -375,10 +437,7 @@ function control(field: FormFieldDrawing, args: FieldDrawArgs): ReactElement {
 }
 
 /** One field, drawn for its kind. */
-export function drawField(
-  field: FormFieldDrawing,
-  args: FieldDrawArgs
-): ReactElement {
+function drawField(field: FormFieldDrawing, args: FieldDrawArgs): ReactElement {
   const { id, partClass } = args;
   if (field.kind === "hidden") {
     return (

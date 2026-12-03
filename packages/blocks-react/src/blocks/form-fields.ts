@@ -207,3 +207,86 @@ export function formFieldDrawings(props: {
       : {}),
   }));
 }
+
+/**
+ * The field types a form always draws alone, taking a whole row whatever
+ * width they set. No control the block draws is one of them; they are named
+ * because the one width rule every surface follows names them, and the
+ * block's test runs that rule's shared cases.
+ */
+export const FORM_WHOLE_ROW_TYPES: ReadonlySet<string> = new Set([
+  "group",
+  "repeater",
+  "array",
+  "blocks",
+  "component",
+  "richText",
+]);
+
+/** What the width rule reads of a field: its type and width. */
+type Placed = Readonly<{ type: string; width?: unknown }>;
+
+/**
+ * A field's share of its row, 0-100: its width ("50%"), or 100 where it has
+ * none, it cannot be read, or the field always takes a whole row.
+ */
+export function formRowShare(field: Placed): number {
+  if (FORM_WHOLE_ROW_TYPES.has(field.type)) return 100;
+  const match =
+    typeof field.width === "string"
+      ? /^(\d+(?:\.\d+)?)%$/.exec(field.width.trim())
+      : null;
+  const share = match ? Number(match[1]) : 100;
+  return share > 0 && share <= 100 ? share : 100;
+}
+
+/**
+ * The items in rows, each placed as `placedOf` reads it, by the width rule
+ * every surface that draws a form follows: fields flow in order and share a
+ * row while their shares fit in it; one that would not fit starts the next;
+ * a full-width field and a whole-row type take a row of their own.
+ *
+ * An item `placedOf` reads as `null` takes no room (a hidden input): it
+ * stays in the row being filled, in its place, or stands alone.
+ */
+export function formRows<T>(
+  items: readonly T[],
+  placedOf: (item: T) => Placed | null
+): T[][] {
+  const rows: T[][] = [];
+  let row: T[] = [];
+  let used = 0;
+  const close = () => {
+    if (row.length > 0) rows.push(row);
+    row = [];
+    used = 0;
+  };
+  for (const item of items) {
+    const placed = placedOf(item);
+    if (placed === null) {
+      if (row.length > 0) row.push(item);
+      else rows.push([item]);
+      continue;
+    }
+    const share = formRowShare(placed);
+    if (share >= 100 || used + share > 100) close();
+    if (share >= 100) {
+      rows.push([item]);
+      continue;
+    }
+    row.push(item);
+    used += share;
+  }
+  close();
+  return rows;
+}
+
+/**
+ * A row's columns, each as wide as its field's share; a row that does not
+ * fill the width keeps the rest empty, so a lone 50% field is half wide.
+ */
+export function formRowColumns(shares: readonly number[]): string {
+  const used = shares.reduce((sum, share) => sum + share, 0);
+  const tracks = used < 100 ? [...shares, 100 - used] : shares;
+  return tracks.map(share => `${share}fr`).join(" ");
+}
