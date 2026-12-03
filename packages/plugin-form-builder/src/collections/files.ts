@@ -15,6 +15,10 @@
  * `form-uploads` records which form, field and submission each file is for:
  * this collection holds the bytes, that one the claims.
  *
+ * A file moved here from the media library, sent before visitors' files were
+ * private, names the media item it was copied from (`movedFrom`), so a move
+ * stopped partway finds its copy again rather than making a second.
+ *
  * @module collections/files
  */
 
@@ -108,6 +112,11 @@ export function formFileTypes(allowed: readonly string[]): string[] {
   return [...types];
 }
 
+/** The largest file the collection takes: `uploads.maxFileSize`, held to what a collection of files may record. */
+export function formFilesMaxSize(config: ResolvedFormBuilderConfig): number {
+  return Math.min(Math.max(1, config.uploads.maxFileSize), LARGEST_FILE);
+}
+
 /** Nobody may write here through Nextly's routes; the plugin writes as itself. */
 const nobody = () => false;
 
@@ -129,7 +138,7 @@ export function formFilesCollection(
     files: {
       visibility: "private",
       accept: formFileTypes(config.uploads.allowedMimeTypes),
-      maxSize: Math.min(Math.max(1, config.uploads.maxFileSize), LARGEST_FILE),
+      maxSize: formFilesMaxSize(config),
     },
     access: {
       // Nextly checks this collection's own read permission first; this
@@ -145,6 +154,14 @@ export function formFilesCollection(
       // for every language: they are keys, not words.
       text({ name: "form", localized: false }),
       text({ name: "field", localized: false }),
+      // The media item a file sent before visitors' files were private was
+      // copied from, on its move here; empty on every file sent since.
+      text({ name: "movedFrom", localized: false }),
+    ],
+    indexes: [
+      // One copy per media item: a move run twice, or by two runners at
+      // once, cannot keep two.
+      { fields: ["movedFrom"], unique: true },
     ],
   };
 }

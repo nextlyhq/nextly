@@ -110,6 +110,12 @@ import {
   type UploadCleanupDeps,
 } from "./handlers/upload-cleanup";
 import {
+  moveDepsOf,
+  moveVisitorFilesJob,
+  moveWhereKept,
+  type MoveDeps,
+} from "./handlers/visitor-file-move";
+import {
   fileStoreProblem,
   fileStoreWarning,
 } from "./handlers/visitor-file-store";
@@ -364,6 +370,10 @@ export function formBuilder(
   let rebuildDeps: RebuildDeps | undefined;
   // What the nightly retention pass deletes with, set the same way.
   let retentionDeps: RetentionDeps | undefined;
+  // What moves visitors' files sent before they were private, and the
+  // context it checks the site can keep them in, set the same way.
+  let moveDeps: MoveDeps | undefined;
+  let moveContext: Parameters<typeof moveWhereKept>[0] | undefined;
 
   const plugin = definePlugin({
     name: "@nextlyhq/plugin-form-builder",
@@ -399,6 +409,13 @@ export function formBuilder(
         retentionJob(async (deadline, cursor) => {
           if (retentionDeps) {
             await runRetention(retentionDeps, deadline, cursor);
+          }
+        }),
+        // Moves visitors' files sent before they were private out of the
+        // media library (`handlers/visitor-file-move`).
+        moveVisitorFilesJob(async (deadline, from) => {
+          if (moveContext) {
+            await moveWhereKept(moveContext, moveDeps, deadline, from);
           }
         }),
       ],
@@ -781,7 +798,13 @@ export function formBuilder(
           data?: Record<string, unknown>;
           user?: { id?: string };
         };
-        if (ctx.data && ctx.data.data !== undefined) {
+        // A visitor's file moved into private storage changes no answer a
+        // person sees: it is not an edit, and keeps who last edited it.
+        if (
+          ctx.data &&
+          ctx.data.data !== undefined &&
+          submissionMarks(ctx.data)?.fileMove !== true
+        ) {
           ctx.data.editedAt = new Date();
           ctx.data.editedBy = ctx.user?.id ?? null;
         }
@@ -840,12 +863,15 @@ export function formBuilder(
         if (problem !== undefined)
           nextly.logger.warn(fileStoreWarning(problem));
       }
+      moveContext = nextly;
+      moveDeps = moveDepsOf(nextly, resolvedConfig);
       retentionDeps = {
         collections: nextly.services.collections,
         jobs: nextly.services.jobs,
         formsSlug,
         submissionsSlug: submissionSlug,
         uploads: uploadCleanup,
+        ...(moveDeps ? { movedOriginals: moveDeps } : {}),
       };
       nextly.hooks.on("beforeChange", formsSlug, async (context: unknown) => {
         await stampOneResponseVersion(context, async formId =>
@@ -1421,6 +1447,14 @@ export async function prepareSubmissionForWrite(
   // the uploads its file answers name (`upload-claims`).
   markUploadClaims(ctx);
   if (pluginKeyWrite(ctx.operation, submission, ctx.originalData)) {
+    return submission;
+  }
+  // A visitor's file moved into private storage: the stored answers, one
+  // id replaced, written as they are (`handlers/visitor-file-move`).
+  if (
+    ctx.operation === "update" &&
+    submissionMarks(submission)?.fileMove === true
+  ) {
     return submission;
   }
   // A submission's one-response key is the plugin's to write, never a
