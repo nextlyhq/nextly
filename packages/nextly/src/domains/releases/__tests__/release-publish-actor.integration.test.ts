@@ -101,7 +101,9 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
                   entryId: noteId,
                   overrideAccess: true,
                 },
-                { status: "published" }
+                // Overwriting: a write a hook makes during the run is judged
+                // by version, as any other write is.
+                { status: "published", _overwrite: true }
               );
             },
           ],

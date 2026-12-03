@@ -30,6 +30,10 @@ import { runJobsPass } from "../../jobs/jobs-runner";
 import { RELEASE_SCHEDULABLE_FROM } from "../../../schemas/releases/types";
 import { setActive } from "../../releases/__tests__/helpers/live-author";
 import { ANY_EDITABLE_STATE } from "../../releases/__tests__/helpers/release-writes";
+import {
+  RELEASE_MEMBERS_TABLE,
+  RELEASES_TABLE,
+} from "../../releases/release-tables";
 import { ReleasesRepository } from "../../releases/releases-repository";
 import { ContentEventsRepository } from "../repository";
 
@@ -214,7 +218,13 @@ describe.each(getConfiguredTestDialects())(
       await scheduleAs(t, id, PAST, ali);
       await runScheduledPass(t);
 
-      await new ReleasesRepository(t.adapter).deleteRelease(id);
+      // Releases keeps a release that ran as a record and will not delete it,
+      // so the row is removed here directly: a release gone by any means.
+      const ofIt = { and: [{ column: "releaseId", op: "=", value: id }] };
+      await t.adapter.delete(RELEASE_MEMBERS_TABLE, ofIt);
+      await t.adapter.delete(RELEASES_TABLE, {
+        and: [{ column: "id", op: "=", value: id }],
+      });
 
       const [event] = await publishedAsReadBy(t, post, ali);
       expect(event).toMatchObject({

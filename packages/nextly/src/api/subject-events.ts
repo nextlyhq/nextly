@@ -181,7 +181,6 @@ function optionalString(value: unknown): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
-/** A page of a subject's events, newest first. */
 /**
  * What a document's history shows of a release that published or unpublished
  * it, beside the release named as the event's actor.
@@ -205,6 +204,7 @@ export type SubjectEventItem = ContentEventRecord & {
   release?: PublishingReleaseView;
 };
 
+/** A page of a subject's events, newest first. */
 export async function readSubjectEvents(
   subject: ContentEventSubject,
   query: SubjectEventsQuery,
