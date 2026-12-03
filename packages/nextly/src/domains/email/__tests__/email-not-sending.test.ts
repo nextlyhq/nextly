@@ -12,6 +12,7 @@ import { describe, expect, it } from "vitest";
 import {
   EMAIL_NOT_SENDING_NOTICE,
   EMAIL_SENDING_AUDIENCE,
+  failureIsTheProviders,
   unsentBand,
 } from "../email-not-sending";
 
@@ -35,7 +36,7 @@ describe("the Email isn't sending kind", () => {
 
   it("links to the email settings", async () => {
     const links = await EMAIL_NOT_SENDING_NOTICE.link?.(["email-sending"]);
-    expect(links?.get("email-sending")).toBe("/admin/email/sending");
+    expect(links?.get("email-sending")).toBe("/admin/settings/email/sending");
   });
 
   it("says roughly how many emails haven't been sent, by band", () => {
@@ -70,5 +71,40 @@ describe("the Email isn't sending kind", () => {
     // No email service registered here: an alert is never closed on a guess.
     const fixed = await EMAIL_NOT_SENDING_NOTICE.resolve?.(["email-sending"]);
     expect(fixed?.size).toBe(0);
+  });
+});
+
+describe("whether a failure is the provider's", () => {
+  const stored = (failure: Record<string, unknown>) => JSON.stringify(failure);
+
+  it("counts a failure a retry may fix, or one with no status", () => {
+    expect(
+      failureIsTheProviders(stored({ retryable: true, status: 503 }))
+    ).toBe(true);
+    expect(failureIsTheProviders(stored({ retryable: true }))).toBe(true);
+    expect(failureIsTheProviders(stored({ retryable: false }))).toBe(true);
+  });
+
+  it("counts a refusal of the site's account: a wrong key, a login refused", () => {
+    for (const status of [401, 403, 530, 534, 535]) {
+      expect(failureIsTheProviders(stored({ retryable: false, status }))).toBe(
+        true
+      );
+    }
+  });
+
+  it("does not count a refusal of one email, or a template that failed", () => {
+    for (const status of [550, 553, 400, 422]) {
+      expect(failureIsTheProviders(stored({ retryable: false, status }))).toBe(
+        false
+      );
+    }
+    expect(
+      failureIsTheProviders(stored({ retryable: true, template: true }))
+    ).toBe(false);
+  });
+
+  it("counts a failure it cannot read, as it is not known to be the email's", () => {
+    expect(failureIsTheProviders("not json")).toBe(true);
   });
 });

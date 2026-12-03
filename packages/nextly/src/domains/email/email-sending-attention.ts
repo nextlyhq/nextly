@@ -50,7 +50,7 @@ export function emailSendingReaders(caller: ReadCaller): DigestReader[] {
       label: "Email isn't sending",
       reason: "These emails haven't been sent. Check the email settings.",
       severity: "critical",
-      link: "email/sending",
+      link: "settings/email/sending",
       owner: "core",
       visible: () => (allowed ??= maySeeEmailSending(caller)),
       read: async () => {

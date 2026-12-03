@@ -6,19 +6,23 @@
  *
  * Email is not sending while either holds:
  *
- * - **sending keeps failing**: the newest attempt across the queue failed and
- *   nothing has been sent since. A provider that refuses every email (a wrong
+ * - **sending keeps failing**: the newest attempt across the queue that the
+ *   provider failed ({@link failureIsTheProviders}) came after the newest
+ *   email that was sent. A provider that refuses every email (a wrong
  *   key, a sender it will not take) fails each one for good at once, so this
  *   holds whether or not anything is still waiting;
- * - **emails are waiting that cannot go**: at least one queued email is
- *   waiting or being sent, and either no provider can send it (none is set,
- *   or the one a send would use cannot be built here), or one is more than
+ * - **emails are stuck**: at least one queued email is more than
  *   `LATE_QUEUED_EMAIL_MS` (15 minutes) past due, the queued email warning's
  *   own threshold: the jobs trigger is not running;
  * - **in production, no provider is delivering**: an email was written to the
  *   server log by the log provider, which a send falls back to when no
  *   provider is set up, after the newest email that reached someone. In
  *   development the log provider is the intended setup and counts as sent.
+ *
+ * A site with no provider set up, or whose provider cannot be built here,
+ * has no separate condition: a send that names no provider then falls back
+ * to the log provider (`EmailService.resolveProviderForSend`), which the
+ * third condition reports in production.
  *
  * The emails it counts are those not sent since the outage began: the ones
  * waiting or being sent, and the ones that failed (or, in production, went
@@ -68,9 +72,11 @@ import { loadedDialect } from "../../database/dialect-tables";
 import { container } from "../../di/container";
 import { NOTICES_TABLE } from "../../schemas/notices/table-name";
 import { isProductionRuntime } from "../../shared/builder-refusal";
+import type { Logger } from "../../shared/types";
 import { defineJob, type JobDefinition } from "../jobs/job-registry";
 import { defineNoticeKind, type NoticeAudience } from "../notices/notice-kinds";
 import type { NoticesService } from "../notices/notices-service";
+import { warnQuietly } from "../retention/safe-log";
 
 import { lateQueuedEmails } from "./queued-email-warning";
 import { LOG_PROVIDER_TYPE } from "./services/providers/log-provider";
@@ -92,7 +98,7 @@ export const EMAIL_SENDING_AUDIENCE: NoticeAudience = {
 export const UNSENT_EMAILS_COUNTED = 100;
 
 /** Where the email settings are in the admin. */
-const EMAIL_SETTINGS_PATH = "/admin/email/sending";
+const EMAIL_SETTINGS_PATH = "/admin/settings/email/sending";
 
 /** Whether the site's email is going out, and how many emails are not. */
 export interface EmailSendingState {
@@ -103,18 +109,18 @@ export interface EmailSendingState {
    * {@link UNSENT_EMAILS_COUNTED}: a count above it means more than it.
    */
   unsent: number;
-  /** When the oldest of them was queued, in ms; `null` when there are none. */
-  oldestUnsentAt: number | null;
+  /**
+   * When the outage began, in ms: its first failure, or in production its
+   * first email sent only to the log, after the newest email that reached
+   * someone; for emails that are only stuck, when the oldest of them was
+   * queued. `null` while email is going out.
+   */
+  startedAt: number | null;
 }
 
-/** What the rule reads: the database, and whether a provider can send. */
+/** What the rule reads: the database the queue is in. */
 export interface EmailSendingDeps {
   adapter: DrizzleAdapter;
-  /**
-   * Whether a send without a named provider has one it can use, answered as
-   * the send itself resolves it (`EmailService.isConfigured`).
-   */
-  providerUsable: () => Promise<boolean>;
 }
 
 /** The select chain these reads make, in the form all three dialects share. */
@@ -128,6 +134,49 @@ interface SendingDb {
       };
     };
   };
+}
+
+/** The newest failed attempts judged for whether the provider failed. */
+const FAILURES_JUDGED = 200;
+
+/**
+ * Refusals of the site's account rather than of one email: an HTTP 401 or
+ * 403 (a wrong or revoked key, a sender the provider will not take), and the
+ * SMTP replies for a login refused (530, 534, 535).
+ */
+const ACCOUNT_REFUSALS: ReadonlySet<number> = new Set([
+  401, 403, 530, 534, 535,
+]);
+
+/**
+ * Whether a queued email's stored failure is the provider's, so it counts
+ * toward email not sending: one with no status or one a retry may fix (a
+ * provider that cannot be reached, an HTTP 5xx), or a refusal of the
+ * account. A permanent refusal of one email alone, such as an SMTP 550 for
+ * an address that does not exist, or a template that cannot be rendered,
+ * says nothing about the provider. Judged by status, which is what the queue
+ * keeps: a provider that refuses its account with another status is read as
+ * refusing the email.
+ */
+export function failureIsTheProviders(stored: unknown): boolean {
+  let failure: unknown = stored;
+  if (typeof stored === "string") {
+    try {
+      failure = JSON.parse(stored);
+    } catch {
+      // A failure that cannot be read is not known to be the email's.
+      return true;
+    }
+  }
+  if (typeof failure !== "object" || failure === null) return true;
+  const { retryable, status, template } = failure as {
+    retryable?: unknown;
+    status?: unknown;
+    template?: unknown;
+  };
+  if (template === true) return false;
+  if (retryable !== false || typeof status !== "number") return true;
+  return ACCOUNT_REFUSALS.has(status);
 }
 
 /** A stored instant read back as ms, or `null` for none. */
@@ -179,16 +228,19 @@ export async function readEmailSending(
 
   // An attempt that failed leaves its failure on the row: retrying (waiting
   // with a failure) or failed for good. Its row was last written by that
-  // attempt.
-  const [failed] = await db
-    .select({ at: queue.updatedAt })
+  // attempt. Only a failure of the provider counts; the newest are read and
+  // judged here, as the stored failure is JSON no dialect filters alike.
+  const failures = await db
+    .select({ at: queue.updatedAt, failure: queue.failure })
     .from(queue)
     .where(
       and(isNotNull(queue.failure), inArray(queue.state, ["waiting", "failed"]))
     )
     .orderBy(desc(queue.updatedAt))
-    .limit(1);
-  const newestFailure = instant(failed?.at);
+    .limit(FAILURES_JUDGED);
+  const newestFailure = instant(
+    failures.find(row => failureIsTheProviders(row.failure))?.at
+  );
 
   // Settled after the newest email that reached someone (every one, while
   // none ever did).
@@ -197,7 +249,13 @@ export async function readEmailSending(
   // Not sent since the outage began: still to go, failed, or, in production,
   // written to the log, after the newest email that was sent.
   const unsentRows = await db
-    .select({ state: queue.state, createdAt: queue.createdAt })
+    .select({
+      state: queue.state,
+      failure: queue.failure,
+      createdAt: queue.createdAt,
+      updatedAt: queue.updatedAt,
+      settledAt: queue.settledAt,
+    })
     .from(queue)
     .where(
       or(
@@ -215,8 +273,7 @@ export async function readEmailSending(
     .orderBy(asc(queue.createdAt))
     .limit(UNSENT_EMAILS_COUNTED + 1);
   const unsent = unsentRows.length;
-  const oldestUnsentAt = instant(unsentRows[0]?.createdAt);
-  const pending = unsentRows.some(
+  const pending = unsentRows.filter(
     row => row.state === "waiting" || row.state === "sending"
   );
   // Sent through the log, in production: no provider is delivering.
@@ -225,16 +282,37 @@ export async function readEmailSending(
   const keepsFailing =
     newestFailure !== null &&
     (newestSent === null || newestFailure > newestSent);
-  // Asked only while something waits: with nothing to send, neither a missing
-  // provider nor a stopped trigger is holding an email back.
-  const cannotGo =
-    pending &&
-    (!(await deps.providerUsable()) ||
-      (await lateQueuedEmails(deps.adapter, now)) > 0);
+  // Asked only while something waits: with nothing to send, a stopped trigger
+  // is holding no email back.
+  const stuck =
+    pending.length > 0 && (await lateQueuedEmails(deps.adapter, now)) > 0;
 
   // An outage is about emails: with none unsent there is nothing to report.
-  const notSending = unsent > 0 && (keepsFailing || cannotGo || logged);
-  return { notSending, unsent, oldestUnsentAt };
+  const notSending = unsent > 0 && (keepsFailing || stuck || logged);
+  if (!notSending) return { notSending, unsent, startedAt: null };
+
+  // Dated from what went wrong after the newest email that reached someone,
+  // never from an older email still retrying, so an outage after a fixed one
+  // is a new one.
+  const after = newestSent ?? Number.NEGATIVE_INFINITY;
+  const wentWrong = unsentRows.flatMap(row => {
+    const at =
+      row.state === "sent"
+        ? instant(row.settledAt)
+        : row.failure === null ||
+            row.failure === undefined ||
+            !failureIsTheProviders(row.failure)
+          ? null
+          : row.state === "failed"
+            ? instant(row.settledAt)
+            : instant(row.updatedAt);
+    return at !== null && at > after ? [at] : [];
+  });
+  const startedAt =
+    wentWrong.length > 0
+      ? Math.min(...wentWrong)
+      : (instant(pending[0]?.createdAt) ?? now.getTime());
+  return { notSending, unsent, startedAt };
 }
 
 /** How many emails the alert says, as it says it: a band, not a count. */
@@ -270,14 +348,8 @@ export type EmailNotSendingNoticeData = z.infer<typeof notSendingData>;
  * service is not registered (a test, or a boot that has not reached it).
  */
 export function installedSendingDeps(): EmailSendingDeps | null {
-  if (!container.has("adapter") || !container.has("emailService")) {
-    return null;
-  }
-  const adapter = container.get<DrizzleAdapter>("adapter");
-  const email = container.get<{ isConfigured(): Promise<boolean> }>(
-    "emailService"
-  );
-  return { adapter, providerUsable: () => email.isConfigured() };
+  if (!container.has("adapter")) return null;
+  return { adapter: container.get<DrizzleAdapter>("adapter") };
 }
 
 export const EMAIL_NOT_SENDING_NOTICE =
@@ -320,22 +392,39 @@ export interface EmailSendingCheckDeps extends EmailSendingDeps {
   notices: NoticesService;
 }
 
-/** The open alert's occurrence: when the outage it reports began. */
-async function openOccurrence(
+/** The order of the bands, for keeping the higher of two. */
+const BAND_RANK: Record<UnsentBand, number> = { some: 0, ten: 1, hundred: 2 };
+
+/**
+ * The open alert, as far as a repeat needs it: its occurrence, which is when
+ * the outage it reports began, and the band it last showed.
+ */
+async function openAlert(
   adapter: DrizzleAdapter
-): Promise<string | undefined> {
-  const [row] = await adapter.select<{ occurrence: string }>(NOTICES_TABLE, {
-    columns: ["occurrence"],
-    where: {
-      and: [
-        { column: "kind", op: "=", value: EMAIL_NOT_SENDING_NOTICE.key },
-        { column: "subjectId", op: "=", value: EMAIL_SENDING_SUBJECT },
-        { column: "resolvedAt", op: "IS NULL" },
-      ],
-    },
-    limit: 1,
-  });
-  return row?.occurrence;
+): Promise<{ occurrence: string; band?: UnsentBand } | undefined> {
+  const [row] = await adapter.select<{ occurrence: string; data: unknown }>(
+    NOTICES_TABLE,
+    {
+      columns: ["occurrence", "data"],
+      where: {
+        and: [
+          { column: "kind", op: "=", value: EMAIL_NOT_SENDING_NOTICE.key },
+          { column: "subjectId", op: "=", value: EMAIL_SENDING_SUBJECT },
+          { column: "resolvedAt", op: "IS NULL" },
+        ],
+      },
+      limit: 1,
+    }
+  );
+  if (row === undefined) return undefined;
+  // A JSON column comes back parsed on some dialects and as text on others.
+  const data: unknown =
+    typeof row.data === "string" ? JSON.parse(row.data) : row.data;
+  const parsed = notSendingData.safeParse(data);
+  return {
+    occurrence: row.occurrence,
+    ...(parsed.success ? { band: parsed.data.band } : {}),
+  };
 }
 
 /**
@@ -356,15 +445,23 @@ export async function checkEmailSending(
     return;
   }
   // The outage that is already reported keeps its start; a new one starts
-  // when its oldest unsent email was queued, which every check finds alike.
+  // when it went wrong, which every check finds alike.
+  const open = await openAlert(deps.adapter);
   const since =
-    (await openOccurrence(deps.adapter)) ??
-    new Date(state.oldestUnsentAt ?? now.getTime()).toISOString();
+    open?.occurrence ??
+    new Date(state.startedAt ?? now.getTime()).toISOString();
+  // The band only rises within an outage: a lower count shown again would
+  // make the alert unread for news that is better, not worse.
+  const counted = unsentBand(state.unsent);
+  const band =
+    open?.band !== undefined && BAND_RANK[open.band] > BAND_RANK[counted]
+      ? open.band
+      : counted;
   await deps.notices.recordForAudience({
     kind: EMAIL_NOT_SENDING_NOTICE,
     subjectId: EMAIL_SENDING_SUBJECT,
     occurrence: since,
-    data: { band: unsentBand(state.unsent), since },
+    data: { band, since },
     actor: null,
   });
 }
@@ -382,9 +479,15 @@ export async function checkEmailSendingQuietly(now?: Date): Promise<void> {
       { ...deps, notices: container.get<NoticesService>("noticesService") },
       now
     );
-  } catch {
+  } catch (error) {
     // The queue or notices table not created yet, or a database briefly
-    // unavailable: the next check says it.
+    // unavailable: the next check says it. Logged, so a check that keeps
+    // failing is not a silence.
+    warnQuietly(
+      container.has("logger") ? container.get<Logger>("logger") : undefined,
+      "Whether email is sending could not be checked.",
+      { error: error instanceof Error ? error.message : String(error) }
+    );
   }
 }
 

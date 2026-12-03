@@ -47,6 +47,7 @@ import {
   EMAIL_NOT_SENDING_NOTICE,
   installedSendingDeps,
 } from "../email-not-sending";
+import { type EmailFailure, httpFailure, smtpFailure } from "../failure";
 import { defineEmailProvider } from "../provider-definition";
 import { storeQueuedEmail } from "../queued-send";
 import type { EmailProviderAdapter } from "../types";
@@ -60,7 +61,12 @@ const message = { subject: "Welcome", html: "<p>Hi</p>", to: "ada@x.test" };
 const calls: SentOptions[] = [];
 
 /** What the provider does next. */
-const behaviour = { refusals: 0, unreachable: 0 };
+const behaviour: {
+  refusals: number;
+  unreachable: number;
+  /** Thrown once each, in order, before any other behaviour. */
+  failures: EmailFailure[];
+} = { refusals: 0, unreachable: 0, failures: [] };
 
 let current: TestNextly | undefined;
 
@@ -70,6 +76,7 @@ afterEach(async () => {
   calls.length = 0;
   behaviour.refusals = 0;
   behaviour.unreachable = 0;
+  behaviour.failures = [];
 });
 
 const provider = definePlugin({
@@ -86,6 +93,12 @@ const provider = definePlugin({
         createAdapter: () => ({
           send: async (options: SentOptions) => {
             calls.push(options);
+            const classified = behaviour.failures.shift();
+            if (classified !== undefined) {
+              throw Object.assign(new Error("classified"), {
+                emailFailure: classified,
+              });
+            }
             if (behaviour.refusals > 0) {
               behaviour.refusals -= 1;
               // A wrong key: the provider refuses, and no retry can help.
@@ -195,6 +208,22 @@ async function allFixed(t: TestNextly, userId: string): Promise<boolean> {
 /** One queued email, its first attempt made as the site makes it. */
 async function queueOne(t: TestNextly): Promise<string> {
   return (await t.nextly.email.queue(message)).id;
+}
+
+/** One queued email stored and not attempted, as a stopped trigger leaves it. */
+async function storeOne(t: TestNextly): Promise<void> {
+  const dialect = t.adapter.getCapabilities().dialect;
+  await t.adapter.transaction(ctx =>
+    storeQueuedEmail(ctx, {
+      scope: "site",
+      message: { kind: "message", send: message },
+      person: null,
+      secrets: pluginSettingsSecrets(env),
+      lockServer: rowLockServer(t.adapter, dialect),
+      dialect,
+      now: new Date(),
+    })
+  );
 }
 
 /** One jobs trigger, `ahead` past now: past any backoff when it is long. */
@@ -315,6 +344,9 @@ describe.each(getConfiguredTestDialects())(
       const t = await boot(dialect, false);
       const { admin } = await people(t);
 
+      // Two stored at once, so each attempt's check finds the other waiting.
+      for (let i = 0; i < 2; i++) await storeOne(t);
+      await trigger(t);
       await queueOne(t);
       expect(await alerted(t, admin)).toBe(false);
       expect(await needsAttention(admin)).toBeNull();
@@ -325,17 +357,7 @@ describe.each(getConfiguredTestDialects())(
       const { admin } = await people(t);
 
       // Stored and never attempted, as a site whose trigger never runs.
-      await t.adapter.transaction(ctx =>
-        storeQueuedEmail(ctx, {
-          scope: "site",
-          message: { kind: "message", send: message },
-          person: null,
-          secrets: pluginSettingsSecrets(env),
-          lockServer: rowLockServer(t.adapter, dialect),
-          dialect,
-          now: new Date(),
-        })
-      );
+      await storeOne(t);
       // Waiting, with a provider that works, and not late yet: not an outage.
       await checkAt(new Date(Date.now() + 5 * MINUTE));
       expect(await alerted(t, admin)).toBe(false);
@@ -401,6 +423,61 @@ describe.each(getConfiguredTestDialects())(
       expect(bandOf(eleven)).toBe("ten");
       expect(eleven.readAt).not.toBeNull();
       expect(await needsAttention(admin)).toBe(11);
+    });
+    it("alerts on a wrong key from the first email, and not on one address refused", async () => {
+      const t = await boot(dialect);
+      const { admin } = await people(t);
+
+      // The SMTP server will not take one address: the provider works.
+      behaviour.failures = [smtpFailure(550)];
+      await queueOne(t);
+      expect(await alerted(t, admin)).toBe(false);
+      expect(await needsAttention(admin)).toBeNull();
+
+      // The key is refused: no email will go until it is fixed.
+      behaviour.failures = [httpFailure(401)];
+      await queueOne(t);
+      expect(await openAlertOf(t, admin)).toBeDefined();
+    });
+
+    it("starts a new alert when an email still retrying from a fixed outage fails again", async () => {
+      const t = await boot(dialect);
+      const { admin } = await people(t);
+
+      behaviour.unreachable = 1;
+      await queueOne(t);
+      const first = await openAlertOf(t, admin);
+
+      // Another email goes out: the outage is over, though the first one
+      // still waits for its retry.
+      await queueOne(t);
+      expect(await allFixed(t, admin)).toBe(true);
+
+      // Its retry fails: email is failing again, and that is a new outage.
+      behaviour.unreachable = 1;
+      await trigger(t, 2 * 60 * MINUTE);
+      const second = await openAlertOf(t, admin);
+      expect(second.id).not.toBe(first.id);
+    });
+
+    it("keeps the band it showed when fewer emails are waiting, left read", async () => {
+      const t = await boot(dialect);
+      const { admin } = await people(t);
+      const notices = container.get<NoticesService>("noticesService");
+
+      behaviour.unreachable = 10;
+      const ids: string[] = [];
+      for (let i = 0; i < 10; i++) ids.push(await queueOne(t));
+      const ten = await openAlertOf(t, admin);
+      expect(bandOf(ten)).toBe("ten");
+      await notices.markRead({ userId: admin, ids: [ten.id] });
+
+      await t.nextly.email.cancelQueued({ id: ids[0] });
+      await checkAt(new Date());
+      const nine = await openAlertOf(t, admin);
+      expect(bandOf(nine)).toBe("ten");
+      expect(nine.readAt).not.toBeNull();
+      expect(await needsAttention(admin)).toBe(9);
     });
   }
 );

@@ -442,9 +442,7 @@ export class NoticesService {
    * @returns each person's write, in no particular order
    * @experimental
    */
-  // Public API for a kind that declares an audience. No core kind declares one
-  // yet, so only its tests call it, which the dead-code gate does not count.
-  // fallow-ignore-next-line unused-class-member
+  // Public API for a kind that declares an audience, such as the email check's.
   async recordForAudience<TData>(
     input: RecordForAudienceInput<TData>
   ): Promise<RecordNoticeResult[]> {

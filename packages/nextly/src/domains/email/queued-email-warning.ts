@@ -72,8 +72,11 @@ export async function warnAboutLateQueuedEmail(
   try {
     const { checkEmailSendingQuietly } = await import("./email-not-sending");
     await checkEmailSendingQuietly(now);
-  } catch {
+  } catch (error) {
     // The check could not be loaded; the next jobs run makes it.
+    warnQuietly(logger, "Whether email is sending could not be checked.", {
+      error: error instanceof Error ? error.message : String(error),
+    });
   }
 }
 
