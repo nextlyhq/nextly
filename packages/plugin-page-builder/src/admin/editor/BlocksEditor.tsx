@@ -1066,9 +1066,12 @@ function selectedRegionKeys(
 } {
   const area = region.selection.area;
   if (area === null) return {};
-  // On a set's own screen, the header is the set's to change, not a page's.
+  // On a set's own screen, the header is the set's to change, not a page's;
+  // on a Single, which always shows the default, the list of sets'.
   const refusal =
-    set === undefined ? regionRefusal(area) : setRegionRefusal(area);
+    set === undefined
+      ? regionRefusal(area, { single: region.card?.single === true })
+      : setRegionRefusal(area);
   return { selectedRegion: { refusal } };
 }
 

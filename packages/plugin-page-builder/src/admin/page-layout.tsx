@@ -338,6 +338,36 @@ function useStoredLayout<T extends FieldValues>(
   return isPage ? watched : undefined;
 }
 
+/**
+ * What a Single is drawn with: the site's default, as its route draws it when
+ * given `layouts`. A Single has no picker and no switch, so this never reads
+ * the form: a Single whose fields share the page fields' names chooses
+ * nothing.
+ */
+const SINGLE_FOLLOWS_DEFAULT = { layout: null, noHeaderFooter: false } as const;
+
+/**
+ * The choice the canvas draws regions for: a page's stored values, the
+ * site's default on a Single, or `undefined` on any other form.
+ */
+function useDrawnLayout<T extends FieldValues>(
+  control: Control<T>
+): {
+  readonly stored: { layout: unknown; noHeaderFooter: boolean } | undefined;
+  /** Whether this is a Single's form, which offers nothing to fill. */
+  readonly single: boolean;
+} {
+  const stored = useStoredLayout(control);
+  const single = useDocumentIdentity()?.kind === "single";
+  return useMemo(
+    () =>
+      stored === undefined && single
+        ? { stored: SINGLE_FOLLOWS_DEFAULT, single }
+        : { stored, single: false },
+    [stored, single]
+  );
+}
+
 /** The two values as `control` holds them, whatever form it is. */
 function useWatchedLayout<T extends FieldValues>(
   control: Control<T>
@@ -1077,6 +1107,11 @@ export interface RegionCardFacts {
   readonly isDefault?: boolean;
   readonly starter: boolean;
   readonly note?: string;
+  /**
+   * Shown on a Single, which always shows the site default: a different
+   * header is chosen in the builder's list of sets, not in its settings.
+   */
+  readonly single?: true;
 }
 
 /**
@@ -1123,7 +1158,7 @@ export function usePageLayoutRegions<T extends FieldValues>(
    */
   readonly reread: () => void;
 } {
-  const stored = useStoredLayout(control);
+  const { stored, single } = useDrawnLayout(control);
   const { state, stale, retry } = useLayoutChoices(
     stored !== undefined,
     selectedOf(stored)
@@ -1131,10 +1166,13 @@ export function usePageLayoutRegions<T extends FieldValues>(
   // Nothing new while the answer for a new choice is on its way: the held one
   // lacks the new Layout's definitions, so drawing from it would show its
   // regions as missing components for a moment. The last regions drawn stay.
-  const fresh = useMemo(
-    () => (stale ? undefined : regionsOf(stored, state, canvasRoot)),
-    [stale, stored, state, canvasRoot]
-  );
+  // A Single's cards say so: it always shows the default, so a different
+  // header is chosen in the sets, not in its settings.
+  const fresh = useMemo(() => {
+    if (stale) return undefined;
+    const drawn = regionsOf(stored, state, canvasRoot);
+    return single ? { ...drawn, cards: drawn.cards.map(asSingles) } : drawn;
+  }, [stale, stored, state, canvasRoot, single]);
   const [shown, setShown] = useState(NOTHING_DRAWN);
   useEffect(() => {
     if (fresh !== undefined) setShown(fresh);
@@ -1147,6 +1185,11 @@ export function usePageLayoutRegions<T extends FieldValues>(
     () => ({ ...drawn, reread: () => void retry() }),
     [drawn, retry]
   );
+}
+
+/** A card's facts on a Single, which always shows the site default. */
+function asSingles(card: RegionCardFacts): RegionCardFacts {
+  return { ...card, single: true };
 }
 
 /** What is drawn before any answer has arrived. */
