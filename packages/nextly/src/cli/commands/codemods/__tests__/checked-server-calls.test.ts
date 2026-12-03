@@ -668,6 +668,44 @@ describe("access the codemod cannot be sure of", () => {
     expect(run(elsewhere).output).toBe(elsewhere);
   });
 
+  it("follows a getter imported from Nextly under another name", () => {
+    const imports = [
+      `import { requireNextly as getCms } from "nextly/runtime";`,
+      `import { getNextly as boot, getCachedNextly as cached } from "nextly";`,
+    ];
+    const shared = [
+      ...imports,
+      `await getCms().create({ collection: "a", data });`,
+      `const api = await boot({ config });`,
+      `await api.find({ collection: "a" });`,
+      `await (await cached()).users.find({ limit: 1 });`,
+    ].join("\n");
+    expect(run(shared).rewritten.map(site => site.call)).toEqual([
+      "getCms().create",
+      "api.find",
+      "(await cached()).users.find",
+    ]);
+    // The alias of `requireNextly` keeps what the getter's arguments mean:
+    // `(config)` is an instance whose default is set elsewhere, and asking it
+    // for trust as its default now throws.
+    const configured = [
+      ...imports,
+      `await getCms(config).find({ collection: "a" });`,
+      `const trusted = getCms({ overrideAccess: true });`,
+    ].join("\n");
+    const { output, unrewritable } = run(configured);
+    expect(output).toBe(configured);
+    expect(unrewritable.map(site => site.reason)).toEqual([
+      expect.stringContaining("`requireNextly(config)`'s instance"),
+      expect.stringContaining("INVALID_INPUT"),
+    ]);
+    // The same alias of another module's function is not a getter.
+    const elsewhere = `import { requireNextly as getCms } from "other-library";\nawait getCms().find({ collection: "a" });`;
+    const other = run(elsewhere);
+    expect(other.output).toBe(elsewhere);
+    expect(other.rewritten).toEqual([]);
+  });
+
   it("lists requireNextly asked for trust as its default, which now throws", () => {
     const source = `const api = requireNextly({ overrideAccess: true });\nawait api.find({ collection: "a", overrideAccess: true });`;
     const { output, unrewritable } = run(source);

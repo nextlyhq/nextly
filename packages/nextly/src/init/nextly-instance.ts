@@ -1093,11 +1093,16 @@ export interface Nextly {
    *
    * @example
    * ```typescript
-   * // `userId` is REQUIRED for a member even on a trusted call: the drain
-   * // performs each member as its recorded author, and a member with none can
-   * // never be materialised.
-   * const release = await nextly.releases.create({ title: "Spring launch" });
+   * // Trusted server code: each call asks for trust, since a call naming
+   * // nobody is checked as a visitor. `userId` is REQUIRED for a member even
+   * // on a trusted call: the drain performs each member as its recorded
+   * // author, and a member with none can never be materialised.
+   * const release = await nextly.releases.create({
+   *   overrideAccess: true,
+   *   title: "Spring launch",
+   * });
    * await nextly.releases.addMember({
+   *   overrideAccess: true,
    *   releaseId: release.id,
    *   userId: editor.id,
    *   scopeKind: "collection",
@@ -1107,6 +1112,7 @@ export interface Nextly {
    *   action: "publish",
    * });
    * await nextly.releases.schedule({
+   *   overrideAccess: true,
    *   id: release.id,
    *   at: new Date("2026-09-01T09:00:00Z"),
    *   timezone: "Europe/Berlin",

@@ -239,31 +239,44 @@ function calleeName(call: SyntaxNode): string | undefined {
 }
 
 /**
+ * Which getter `call` calls, if any: a plain name through the file's
+ * {@link Getters}, so an alias imported from Nextly counts; a member
+ * (`site.getNextly`, `runtime.requireNextly`) by its own name.
+ */
+function getterName(call: SyntaxNode, getters: Getters): string | undefined {
+  const callee = unwrapped(call.callee);
+  if (isNode(callee) && callee.type === "Identifier") {
+    return getters.get(callee.name as string);
+  }
+  const name = memberName(callee);
+  return name !== undefined && NEXTLY_GETTERS.has(name) ? name : undefined;
+}
+
+/**
  * Whether `node` calls a function that hands out the Direct API, and how:
  * `shared` for the shared instance as it stands, `configured` for
  * `requireNextly(config)`, whose instance's default is set where it was first
  * built, which this file cannot see.
  */
-function getterCall(node: unknown): "shared" | "configured" | undefined {
+function getterCall(
+  node: unknown,
+  getters: Getters
+): "shared" | "configured" | undefined {
   const call = callOf(node);
-  const name = call ? calleeName(call) : undefined;
-  if (name === undefined || !NEXTLY_GETTERS.has(name)) return undefined;
+  const name = call ? getterName(call, getters) : undefined;
+  if (name === undefined) return undefined;
   const args = (call!.arguments as unknown[]) ?? [];
   return name === "requireNextly" && args.length > 0 ? "configured" : "shared";
 }
 
-/** A call of one of the functions that hand out the shared Direct API. */
-function isGetterCall(node: unknown): boolean {
-  return getterCall(node) === "shared";
-}
-
 /** Whether `node` is the Direct API: a getter's call, a name bound to one, or anything named `nextly`. */
-function isNextly(node: unknown, bound: ReadonlySet<string>): boolean {
+function isNextly(node: unknown, bound: Bound): boolean {
   const value = unwrapped(node);
   if (!isNode(value)) return false;
-  if (value.type === "Identifier") return bound.has(value.name as string);
+  if (value.type === "Identifier")
+    return bound.nextly.has(value.name as string);
   if (memberName(value) === "nextly") return onRequest(value.object);
-  return isGetterCall(value);
+  return getterCall(value, bound.getters) === "shared";
 }
 
 /**
@@ -321,6 +334,8 @@ interface Bound {
   sharedConfiguredIn?: string;
   /** The names the Nextly class is reached by in the file. */
   constructors: Constructors;
+  /** The names the getters are called by in the file. */
+  getters: Getters;
 }
 
 /** Whether `node` is `new Nextly(…)`: an instance whose default its own options set. */
@@ -361,9 +376,7 @@ function constructorsOf(root: SyntaxNode): Constructors {
     const imports = importedNames(node);
     if (!imports) return;
     for (const { local, specifier } of imports.names) {
-      const imported = isNode(specifier.imported)
-        ? (specifier.imported.name as string | undefined)
-        : undefined;
+      const imported = importedName(specifier);
       if (imports.fromNextly && specifier.type === "ImportNamespaceSpecifier") {
         modules.add(local);
       } else if (imports.fromNextly && imported === "Nextly") {
@@ -377,24 +390,56 @@ function constructorsOf(root: SyntaxNode): Constructors {
 }
 
 /**
- * An import declaration's local names, each with its specifier, and whether
- * it imports from Nextly's own package; undefined for any other node.
+ * The names the getters are called by in a file, each with the getter it is:
+ * every getter by its own name, and any alias the file imports one under from
+ * Nextly's own package (`import { requireNextly as getCms } from
+ * "nextly/runtime"`). The same alias of another module's function is not one.
+ */
+type Getters = ReadonlyMap<string, string>;
+
+/** The {@link Getters} of the file `root`, read from its imports. */
+function gettersOf(root: SyntaxNode): Getters {
+  const getters = new Map([...NEXTLY_GETTERS].map(name => [name, name]));
+  walk(root, node => {
+    const imports = importedNames(node);
+    if (!imports || !GETTER_MODULES.has(imports.module)) return;
+    for (const { local, specifier } of imports.names) {
+      const imported = importedName(specifier);
+      if (imported !== undefined && NEXTLY_GETTERS.has(imported)) {
+        getters.set(local, imported);
+      }
+    }
+  });
+  return getters;
+}
+
+/** The name an import specifier brings in (`requireNextly` of `requireNextly as getCms`). */
+function importedName(specifier: SyntaxNode): string | undefined {
+  return isNode(specifier.imported)
+    ? (specifier.imported.name as string | undefined)
+    : undefined;
+}
+
+/**
+ * An import declaration's module, its local names, each with its specifier,
+ * and whether it imports from Nextly's own package; undefined for any other
+ * node.
  */
 function importedNames(node: SyntaxNode):
   | {
+      module: string;
       fromNextly: boolean;
       names: { local: string; specifier: SyntaxNode }[];
     }
   | undefined {
   if (node.type !== "ImportDeclaration") return undefined;
-  const fromNextly =
-    isNode(node.source) && node.source.value === NEXTLY_PACKAGE;
+  const module = isNode(node.source) ? String(node.source.value) : "";
   const names = ((node.specifiers as unknown[]) ?? []).flatMap(specifier =>
     isNode(specifier) && isNode(specifier.local)
       ? [{ local: specifier.local.name as string, specifier }]
       : []
   );
-  return { fromNextly, names };
+  return { module, fromNextly: module === NEXTLY_PACKAGE, names };
 }
 
 /** The service `init` reads, where it is `<…>.services.<service>`. */
@@ -439,6 +484,12 @@ function serviceBindings(
 
 /** The package whose `nextly` export is the Direct API. */
 const NEXTLY_PACKAGE = "nextly";
+
+/** The modules of Nextly's own package that export a getter. */
+const GETTER_MODULES: ReadonlySet<string> = new Set([
+  NEXTLY_PACKAGE,
+  `${NEXTLY_PACKAGE}/runtime`,
+]);
 
 /**
  * The names a parameter, a catch clause, a function or a class declares in
@@ -508,13 +559,13 @@ function readAssignment(
   if (
     namespace !== undefined &&
     DIRECT_NAMESPACES.has(namespace) &&
-    isNextly((plain as SyntaxNode).object, bound.nextly)
+    isNextly((plain as SyntaxNode).object, bound)
   ) {
     bound.namespaces.add(name);
     return;
   }
   // `const api = await getCms()`: what a function of the file's own returns.
-  const source = unknownSource(plain);
+  const source = unknownSource(plain, bound.getters);
   if (source !== undefined) bound.unknown.set(name, source);
 }
 
@@ -533,7 +584,7 @@ function readDestructure(
   if (nameOf(unwrapped(node.init)) === "services") return;
   const names = patternNames(node.id);
   for (const name of names) elsewhere.add(name);
-  if (!isNextly(node.init, bound.nextly)) return;
+  if (!isNextly(node.init, bound)) return;
   for (const name of names) bound.namespaces.add(name);
 }
 
@@ -575,6 +626,7 @@ function boundNames(root: SyntaxNode): Bound {
     unknown: new Map(),
     namespaces: new Set(),
     constructors: constructorsOf(root),
+    getters: gettersOf(root),
   };
   // Every name the file also declares as something else.
   const declaredElsewhere = new Set<string>();
@@ -646,7 +698,7 @@ function bindName(
     constructed.add(name);
     return true;
   }
-  const getter = getterCall(value);
+  const getter = getterCall(value, bound.getters);
   if (getter === "configured") {
     bound.configured.add(name);
     return true;
@@ -1132,16 +1184,16 @@ function isConfiguredHandle(handle: unknown, bound: Bound): boolean {
   if (isNode(value) && value.type === "Identifier") {
     return bound.configured.has(value.name as string);
   }
-  return getterCall(value) === "configured";
+  return getterCall(value, bound.getters) === "configured";
 }
 
 /**
  * The name of a function the codemod does not know, where `handle` is what a
  * call of it returns: `instance` for `(await instance()).findByID(...)`.
  */
-function unknownSource(handle: unknown): string | undefined {
+function unknownSource(handle: unknown, getters: Getters): string | undefined {
   const call = callOf(handle);
-  if (!call || getterCall(call) !== undefined) return undefined;
+  if (!call || getterCall(call, getters) !== undefined) return undefined;
   return calleeName(call);
 }
 
@@ -1206,8 +1258,8 @@ function handleListing(
   }
   // `(await instance()).findByID(...)`, `instance().users.find(...)`.
   const source =
-    unknownSource(ofNamespace) ??
-    (recognisable ? unknownSource(top) : undefined);
+    unknownSource(ofNamespace, bound.getters) ??
+    (recognisable ? unknownSource(top, bound.getters) : undefined);
   if (source === undefined) return undefined;
   return {
     kind: "list",
@@ -1220,8 +1272,11 @@ function handleListing(
  * trust as its default, and throws `INVALID_INPUT` before any call runs. A
  * value other than a literal `false` may be `true`, so it is listed too.
  */
-function trustedSharedDefault(call: SyntaxNode): Decision | undefined {
-  if (calleeName(call) !== "requireNextly") return undefined;
+function trustedSharedDefault(
+  call: SyntaxNode,
+  getters: Getters
+): Decision | undefined {
+  if (getterName(call, getters) !== "requireNextly") return undefined;
   const object = objectLiteral(((call.arguments as SyntaxNode[]) ?? [])[0]);
   if (!object) return undefined;
   const { values } = keysOf(object);
@@ -1249,7 +1304,7 @@ function namesTarget(call: SyntaxNode): boolean {
  * of its namespaces, or a plugin service.
  */
 function computedReachesServer(owner: unknown, bound: Bound): boolean {
-  if (isNextly(owner, bound.nextly)) return true;
+  if (isNextly(owner, bound)) return true;
   const value = unwrapped(owner);
   if (!isNode(value)) return false;
   if (value.type === "Identifier") {
@@ -1261,7 +1316,7 @@ function computedReachesServer(owner: unknown, bound: Bound): boolean {
   return (
     (namespace !== undefined &&
       DIRECT_NAMESPACES.has(namespace) &&
-      isNextly(parent, bound.nextly)) ||
+      isNextly(parent, bound)) ||
     nameOf(parent) === "services"
   );
 }
@@ -1314,7 +1369,7 @@ function decide(
   call: SyntaxNode,
   bound: Bound
 ): Decision | undefined {
-  const refused = trustedSharedDefault(call);
+  const refused = trustedSharedDefault(call, bound.getters);
   if (refused) return refused;
   const member = calledMember(call);
   if (!member) return undefined;
@@ -1343,8 +1398,8 @@ function decide(
   // `nextly.find(...)`, `nextly.users.find(...)`: a namespace's own owner is
   // the instance where it is one; else the owner, for a top-level method.
   const { top, ofNamespace } = directHandles(owner, method);
-  const instance = isNextly(ofNamespace, bound.nextly) ? ofNamespace : top;
-  if (instance !== undefined && isNextly(instance, bound.nextly)) {
+  const instance = isNextly(ofNamespace, bound) ? ofNamespace : top;
+  if (instance !== undefined && isNextly(instance, bound)) {
     const decision = directDecision(source, call);
     // Its default was set where another file configured it, unseen here.
     return decision.kind === "edit" && bound.sharedConfiguredIn !== undefined

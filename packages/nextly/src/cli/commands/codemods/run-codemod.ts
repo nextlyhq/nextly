@@ -137,10 +137,22 @@ async function configuringFile(
 ): Promise<string | undefined> {
   for (const file of files) {
     const source = await readFile(file, "utf8");
-    if (/\brequireNextly\(\s*[^\s)]/.test(source))
-      return projectPath(root, file);
+    if (configuresShared(source)) return projectPath(root, file);
   }
   return undefined;
+}
+
+/**
+ * Whether `source` calls `requireNextly` with an argument, by its own name or
+ * an alias it imports it under (`import { requireNextly as getCms }`), so a
+ * renamed getter configures the shared instance as the plain one does.
+ */
+function configuresShared(source: string): boolean {
+  const aliases = [...source.matchAll(/\brequireNextly\s+as\s+([\w$]+)/g)];
+  const names = ["requireNextly", ...aliases.map(alias => alias[1]!)];
+  return names.some(name =>
+    new RegExp(`\\b${name.replace(/\$/g, "\\$")}\\(\\s*[^\\s)]`).test(source)
+  );
 }
 
 async function runOver(
