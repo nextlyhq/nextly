@@ -712,6 +712,76 @@ describe("nextly login", () => {
     expect(await (await withKeychain()).store.readEach(site)).toEqual([]);
   });
 
+  it("keeps the new sign-in, says so, and still revokes the next earlier copy when one cannot be renewed to be revoked", async () => {
+    // Two earlier copies, kept through a keychain outage: the keychain's,
+    // due for renewal, and the file's. Another command takes the site's lock
+    // the moment the keep gives it back, so the keychain's copy cannot be
+    // renewed to be revoked. The file's copy is still revoked, and the login
+    // succeeds.
+    const keychain = memoryKeychainBinding();
+    const withKeychain = async () =>
+      openSignInStore({
+        settingsFolder: folder,
+        projectFolder: project,
+        loadBinding: async () => keychain,
+      });
+    const withoutKeychain = async () =>
+      openSignInStore({
+        settingsFolder: folder,
+        projectFolder: project,
+        loadBinding: async () => {
+          throw new Error("the keychain did not answer");
+        },
+      });
+    await runLogin(site, {}, deps({ openStore: withKeychain }));
+    const inKeychain = await (await withKeychain()).store.read(site);
+    await runLogin(site, {}, deps({ openStore: withoutKeychain }));
+    const inFile = await (await withoutKeychain()).store.read(site);
+    if (!inKeychain || !inFile) throw new Error("not signed in twice");
+    const { store: both } = await withKeychain();
+    await both.write({
+      ...inKeychain,
+      accessTokenExpiresAt: new Date(0).toISOString(),
+    });
+    const lock = renewalLockPath(folder, site);
+    const takenOnRelease: SignInStore = {
+      ...both,
+      replace: async signIn => {
+        await both.replace(signIn);
+        // Another command's token, which the keep's release leaves where it
+        // is: a release removes only its own.
+        writeFileSync(
+          lock,
+          `${process.pid} 0f1e2d3c-4b5a-4968-8776-655443322110`
+        );
+      },
+    };
+    printed = [];
+    await runLogin(
+      site,
+      {},
+      deps({
+        openStore: async () => ({ store: takenOnRelease, warning: null }),
+        lockWaitMs: 100,
+      })
+    );
+    const kept = await both.read(site);
+    if (!kept) throw new Error("the new sign-in was not kept");
+    expect([inKeychain.credentialId, inFile.credentialId]).not.toContain(
+      kept.credentialId
+    );
+    expect(await credentials.verify(kept.accessToken, "command")).toMatchObject(
+      { ok: true }
+    );
+    expect(
+      await credentials.verify(inFile.accessToken, "command")
+    ).toMatchObject({ ok: false });
+    expect(printed.join("\n")).toMatch(
+      /earlier sign-in to https:\/\/site\.example could not be revoked: it could not be renewed first/
+    );
+    expect(printedSecrets()).toEqual([]);
+  });
+
   it("opens where it keeps sign-ins before starting one, so a refusal there leaves nothing live on the site", async () => {
     writeFileSync(store.location, "{damaged", { mode: 0o600 });
     expect(await failure(runLogin(site, {}, deps()))).toBe(

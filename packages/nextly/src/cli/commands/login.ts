@@ -57,7 +57,7 @@ import {
   type SiteAnswer,
   type SiteFetch,
 } from "./login-site";
-import { inMemory, signOutOnSite } from "./logout";
+import { inMemory, type SiteSignOut, signOutOnSite } from "./logout";
 
 /** How long the command line waits for the person to approve. */
 const APPROVAL_WAIT_MS = 10 * 60_000;
@@ -454,29 +454,38 @@ async function undoUnkept(
  * no copy kept any more, nothing else could ever revoke it. Renewed first
  * when its access token is due, in memory only, so the new sign-in already
  * kept is never written over. A sign-out that fails is said, and the new
- * sign-in stands.
+ * sign-in stands; one that throws fails the same way, so the earlier copies
+ * after it are still signed out.
  */
 async function signOutEarlier(
   earlier: StoredSignIn,
   deps: LoginDeps
 ): Promise<void> {
+  // Only the renewal made first can throw (the site's lock held past its
+  // wait), and then the site was never asked to revoke it.
   const onSite = await signOutOnSite(earlier, {
     store: inMemory(earlier),
     settingsFolder: deps.settingsFolder,
     fetch: deps.fetch,
     now: deps.now,
-  });
-  if (onSite.kind !== "not-revoked") return;
-  const because =
-    onSite.redirect !== null
-      ? "the site answered with a redirect"
-      : onSite.status !== null
-        ? `the site answered ${onSite.status}`
-        : "the site could not be reached";
+    lockWaitMs: deps.lockWaitMs,
+  }).catch(() => null);
+  if (onSite !== null && onSite.kind !== "not-revoked") return;
   deps.logger.warn(
-    `Your earlier sign-in to ${earlier.site} could not be revoked: ${because}. ` +
+    `Your earlier sign-in to ${earlier.site} could not be revoked: ${whyNotRevoked(onSite)}. ` +
       "It ends on its own 90 days after it was made, or after 30 days unused."
   );
+}
+
+/** Why an earlier sign-in was not revoked; null when its renewal threw. */
+function whyNotRevoked(
+  onSite: Extract<SiteSignOut, { kind: "not-revoked" }> | null
+): string {
+  if (onSite === null) return "it could not be renewed first";
+  if (onSite.redirect !== null) return "the site answered with a redirect";
+  return onSite.status !== null
+    ? `the site answered ${onSite.status}`
+    : "the site could not be reached";
 }
 
 /** Whether `store` still holds `signIn`; one it cannot read holds nothing. */

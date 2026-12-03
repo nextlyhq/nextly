@@ -66,32 +66,39 @@ export async function freshSignIn(
     settingsFolder: string;
     fetch: SiteFetch;
     now: () => number;
+    /** How long to wait for the site's lock, for a test; 30 seconds otherwise. */
+    lockWaitMs?: number;
   }
 ): Promise<FreshSignIn> {
   if (stillGood(signIn, deps.now())) return { kind: "fresh", signIn };
-  return withRenewalLock(deps.settingsFolder, signIn.issuer, async () => {
-    // The same sign-in as kept now, renewed meanwhile perhaps: matched by its
-    // credential, as the site may have another kept beside it.
-    const current =
-      (await deps.store.readEach(signIn.issuer)).find(
-        kept => kept.credentialId === signIn.credentialId
-      ) ?? signIn;
-    if (stillGood(current, deps.now()))
-      return { kind: "fresh", signIn: current };
-    const answer = await callSite(
-      deps.fetch,
-      current.site,
-      "/cli-sign-in/renew",
-      {
-        body: { refreshToken: current.refreshToken },
-      }
-    );
-    if (answer === null) return { kind: "unreachable" };
-    if (endedBySite(answer)) return { kind: "ended" };
-    const renewed =
-      answer.status === 200 ? renewedFrom(current, answer.body) : null;
-    if (renewed === null) return { kind: "refused", status: answer.status };
-    await deps.store.write(renewed);
-    return { kind: "fresh", signIn: renewed };
-  });
+  return withRenewalLock(
+    deps.settingsFolder,
+    signIn.issuer,
+    async () => {
+      // The same sign-in as kept now, renewed meanwhile perhaps: matched by its
+      // credential, as the site may have another kept beside it.
+      const current =
+        (await deps.store.readEach(signIn.issuer)).find(
+          kept => kept.credentialId === signIn.credentialId
+        ) ?? signIn;
+      if (stillGood(current, deps.now()))
+        return { kind: "fresh", signIn: current };
+      const answer = await callSite(
+        deps.fetch,
+        current.site,
+        "/cli-sign-in/renew",
+        {
+          body: { refreshToken: current.refreshToken },
+        }
+      );
+      if (answer === null) return { kind: "unreachable" };
+      if (endedBySite(answer)) return { kind: "ended" };
+      const renewed =
+        answer.status === 200 ? renewedFrom(current, answer.body) : null;
+      if (renewed === null) return { kind: "refused", status: answer.status };
+      await deps.store.write(renewed);
+      return { kind: "fresh", signIn: renewed };
+    },
+    deps.lockWaitMs === undefined ? {} : { waitMs: deps.lockWaitMs }
+  );
 }

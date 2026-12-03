@@ -113,6 +113,8 @@ export async function signOutOnSite(
     settingsFolder: string;
     fetch: SiteFetch;
     now: () => number;
+    /** How long a renewal waits for the site's lock, for a test. */
+    lockWaitMs?: number;
   }
 ): Promise<SiteSignOut> {
   try {
