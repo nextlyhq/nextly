@@ -124,6 +124,7 @@ import { resolvePreviewRoute } from "../domains/preview/route-config";
 import { startAddressPhase } from "../domains/public-addresses/address-phase";
 import { assertConfiguredPublicAddresses } from "../domains/public-addresses/distinct-public-addresses";
 import { clearParticipants } from "../domains/public-addresses/participants";
+import { clearSiteRoot } from "../domains/public-addresses/site-root";
 import type { ReleasesService } from "../domains/releases/services/releases-service";
 import { publishRetentionPolicies } from "../domains/retention/published-policies";
 import type { ExtensionSchema } from "../domains/schema/extension/build-extension-schema";
@@ -6349,6 +6350,7 @@ function clearActiveHookRegistry(): void {
   getActiveHookRegistry().clear();
   // Participants were added by the plugins torn down with these hooks.
   clearParticipants();
+  clearSiteRoot();
   setActiveHookRegistry(undefined);
   // Nothing is initialized in a process whose services have been cleared, and a
   // stale list would let the next reload treat a plugin as started.
