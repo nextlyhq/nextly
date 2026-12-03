@@ -8,7 +8,8 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { listText, type ListPage } from "../list-text";
+import type { ListPage } from "../json-document";
+import { listText } from "../list-text";
 
 const ITEMS = [
   { id: "128", title: "Spring menu is here" },

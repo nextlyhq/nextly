@@ -1,10 +1,10 @@
 /**
  * The flags a built command takes, read from its operation's declaration, each with one meaning
- * on every command that takes it: `--dry-run` where a dry run returns the plan, `--no-wait` where
+ * on every command that takes it: `--json` on every one, `--dry-run` where a dry run returns the plan, `--no-wait` where
  * the run goes on in the background, `--fields` on every list and get, `--limit`, `--after` and
  * `--all` on every list, `--locale` where the operation reads or writes content, and `--reveal`
  * where it can print a secret. A command whose operation declares none of these takes none of
- * them, so an unknown flag is refused rather than ignored.
+ * them but `--json`, so an unknown flag is refused rather than ignored.
  *
  * `--sudo`, `--accept <plan>` and `--force` are never among them: a run needing more rights asks
  * for them, a plan is accepted by its approval, and a destructive run takes its own consent.
@@ -25,6 +25,7 @@ export type FlaggedOperation = Pick<
 
 /** The help line each flag carries on every command that takes it. */
 export const FLAG_HELP = Object.freeze({
+  json: "Write one JSON document to standard output, and everything else to standard error",
   noWait:
     "Return the background run's ID at once, without waiting for it to end",
   fields: "Return only these fields, separated by commas",
@@ -50,6 +51,8 @@ export function addOperationFlags(
   operation: FlaggedOperation
 ): void {
   const verb = operation.command.at(-1);
+  // Every command writes the one document when asked (`output-mode.ts`).
+  command.option("--json", FLAG_HELP.json);
   if (operation.dryRun) withDryRun(command);
   if (operation.long) command.option("--no-wait", FLAG_HELP.noWait);
   if (verb === "list" || verb === "get") {

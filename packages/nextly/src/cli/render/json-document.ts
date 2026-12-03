@@ -26,6 +26,18 @@ export interface DocumentProblem {
   docs: string | null;
 }
 
+/** A list's page, as the JSON document's `page` carries it: for lists only, null otherwise. */
+export interface ListPage {
+  /** How many items the whole list holds, where the reader may know; null where it is not counted. */
+  total: number | null;
+  /** The most a page holds. */
+  limit: number;
+  /** The cursor to pass as `--after` for the next page; null on the last page. */
+  next: string | null;
+  /** Whether the byte cap ended this page before `limit` items. */
+  truncated: boolean;
+}
+
 /**
  * What a run reports, for its document and its text: its exit code and result, then what it has
  * of the rest. Errors and warnings are what was thrown or raised, read into the error shape here.
@@ -40,7 +52,7 @@ export interface RunOutcome<Result> {
   plan?: unknown;
   approval?: unknown;
   job?: unknown;
-  page?: unknown;
+  page?: ListPage;
 }
 
 export interface JsonDocument<Result> {
@@ -61,7 +73,7 @@ export interface JsonDocument<Result> {
   plan: unknown;
   approval: unknown;
   job: unknown;
-  page: unknown;
+  page: ListPage | null;
   errors: DocumentProblem[];
   warnings: DocumentProblem[];
 }

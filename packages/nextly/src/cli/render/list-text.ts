@@ -11,17 +11,7 @@
  */
 import pc from "picocolors";
 
-/** A list's page, as the JSON document's `page` carries it. */
-export interface ListPage {
-  /** How many items the whole list holds, where the reader may know; null where it is not counted. */
-  total: number | null;
-  /** The most a page holds. */
-  limit: number;
-  /** The cursor to pass as `--after` for the next page; null on the last page. */
-  next: string | null;
-  /** Whether the byte cap ended this page before `limit` items. */
-  truncated: boolean;
-}
+import type { ListPage } from "./json-document";
 
 /**
  * A cell as text: nothing for an absent value, a value's own text for a plain value, and JSON for

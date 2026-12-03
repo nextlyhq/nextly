@@ -98,6 +98,7 @@ describe("a built command's flags", () => {
   it("are the paging flags and --fields on a list", () => {
     const { program } = built([LIST]);
     expect(flagsOf(at(program, ["widgets", "list"]))).toEqual([
+      "--json",
       "--fields",
       "--limit",
       "--after",
@@ -107,18 +108,27 @@ describe("a built command's flags", () => {
 
   it("are --fields alone on a get", () => {
     const { program } = built([GET]);
-    expect(flagsOf(at(program, ["widgets", "get"]))).toEqual(["--fields"]);
+    expect(flagsOf(at(program, ["widgets", "get"]))).toEqual([
+      "--json",
+      "--fields",
+    ]);
   });
 
-  it("are none on an operation that declares nothing a flag is for", () => {
+  it("are --json alone on an operation that declares nothing a flag is for", () => {
     const { program } = built([PLAIN]);
-    expect(flagsOf(at(program, ["widgets", "sync"]))).toEqual([]);
+    expect(flagsOf(at(program, ["widgets", "sync"]))).toEqual(["--json"]);
   });
 
   it("include --dry-run where a dry run returns the plan, and --no-wait on a long run", () => {
     const { program } = built([PRUNE, IMPORT]);
-    expect(flagsOf(at(program, ["widgets", "prune"]))).toEqual(["--dry-run"]);
-    expect(flagsOf(at(program, ["widgets", "import"]))).toEqual(["--no-wait"]);
+    expect(flagsOf(at(program, ["widgets", "prune"]))).toEqual([
+      "--json",
+      "--dry-run",
+    ]);
+    expect(flagsOf(at(program, ["widgets", "import"]))).toEqual([
+      "--json",
+      "--no-wait",
+    ]);
   });
 
   it("include --locale where the operation declares content", () => {
@@ -129,8 +139,14 @@ describe("a built command's flags", () => {
 
   it("include --reveal where the operation can print a secret, under its old name too", () => {
     const { program } = built([TOKEN]);
-    expect(flagsOf(at(program, ["setup", "token"]))).toEqual(["--reveal"]);
-    expect(flagsOf(at(program, ["setup-token"]))).toEqual(["--reveal"]);
+    expect(flagsOf(at(program, ["setup", "token"]))).toEqual([
+      "--json",
+      "--reveal",
+    ]);
+    expect(flagsOf(at(program, ["setup-token"]))).toEqual([
+      "--json",
+      "--reveal",
+    ]);
   });
 });
 
@@ -195,6 +211,7 @@ describe("the vocabulary over every built command", () => {
     expect(
       Object.fromEntries([...meanings].map(([f, d]) => [f, [...d]]))
     ).toEqual({
+      "--json": [FLAG_HELP.json],
       "--fields": [FLAG_HELP.fields],
       "--limit": [FLAG_HELP.limit],
       "--after": [FLAG_HELP.after],
