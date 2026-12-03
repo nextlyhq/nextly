@@ -15,9 +15,10 @@
  * 3. Switch: each upload record naming the item names the copy too, then
  *    each submission's answer names the copy instead of the item.
  * 4. The original: deleted once nothing else on the site uses it (a page it
- *    was placed on, an avatar), durably, then the records stop naming it.
- *    One in use is kept in the library, and the nightly pass deletes it once
- *    nothing uses it (`freeMovedOriginals`).
+ *    was placed on, an avatar) and no notification still waiting to send
+ *    names it, durably, then the records stop naming it. One kept is in the
+ *    library still, and the nightly pass deletes it once nothing needs it
+ *    (`freeMovedOriginals`), or deleting its submissions does.
  *
  * Nothing is deleted before its copy is verified and every answer names the
  * copy. A file `form-files` cannot take (a type a browser runs, such as SVG,
@@ -41,9 +42,11 @@ import {
 } from "@nextlyhq/plugin-sdk";
 
 import { formFilesMaxSize, formFileTypes } from "../collections/files";
+import { sendsSlugOf } from "../collections/sends";
 import { FORM_UPLOADS_SLUG } from "../collections/uploads";
 import type { ResolvedFormBuilderConfig } from "../types";
 
+import { asPluginSubmission } from "./prepare-submission";
 import { answersOf } from "./upload-claims";
 import { fileStoreProblem, formFilesSlug } from "./visitor-file-store";
 
@@ -52,9 +55,6 @@ export const MOVE_VISITOR_FILES_JOB = "form-builder:move-visitor-files";
 
 /** Upload records read at a time. */
 const PAGE = 50;
-
-/** The most upload records one media item may have: one per holder. */
-const MOST_HOLDERS = 500;
 
 /** The most media items the admin's report reads before it says "about". */
 const PLAN_LIMIT = 1000;
@@ -82,6 +82,8 @@ export interface MoveDeps {
   uploadsSlug: string;
   filesSlug: string;
   submissionsSlug: string;
+  /** The notifications each submission queued, and where each stands. */
+  sendsSlug: string;
   /** The types `form-files` takes. */
   accepted: ReadonlySet<string>;
   /** The largest file `form-files` takes. */
@@ -106,21 +108,31 @@ function sha256(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
-/** The claimed upload records naming media item `mediaId`. */
+/**
+ * Every claimed upload record naming media item `mediaId`, a page at a time:
+ * a file trusted writes shared has a record per submission, with no limit.
+ */
 async function holdersOf(
   deps: MoveDeps,
   mediaId: string
 ): Promise<UploadRow[]> {
-  const { data } = await deps.own.listEntries(deps.uploadsSlug, {
-    where: {
-      media: { equals: mediaId },
-      submission: { exists: true },
-      releasedAt: { exists: false },
-    },
-    pagination: { limit: MOST_HOLDERS },
-    depth: 0,
-  });
-  return data;
+  const holders: UploadRow[] = [];
+  for (;;) {
+    const after = textOf(holders.at(-1)?.id);
+    const { data } = await deps.own.listEntries(deps.uploadsSlug, {
+      where: {
+        media: { equals: mediaId },
+        submission: { exists: true },
+        releasedAt: { exists: false },
+        ...(after === undefined ? {} : { id: { greater_than: after } }),
+      },
+      sort: { field: "id", direction: "asc" },
+      pagination: { limit: PAGE },
+      depth: 0,
+    });
+    holders.push(...(data as UploadRow[]));
+    if (data.length < PAGE) return holders;
+  }
 }
 
 /** The media item's record, or `undefined` when it is gone. */
@@ -295,7 +307,10 @@ async function renameInAnswers(
   await deps.collections.updateEntry(
     deps.submissionsSlug,
     submissionId,
-    { data: next, _rev: submission._rev },
+    asPluginSubmission(
+      { data: next, _rev: submission._rev },
+      { keepAsEvidence: false, fileMove: true }
+    ),
     { as: "system" }
   );
 }
@@ -332,9 +347,34 @@ async function switchToCopy(
   }
 }
 
+/** Where a notification still waits to be sent, or is being sent. */
+const PENDING_SENDS = ["waiting", "retrying", "sending"];
+
 /**
- * Step 4: the original deleted once nothing else uses it, then no longer
- * named by the records. Answers whether it was.
+ * Whether a notification one of `holders`' submissions queued is still to
+ * be sent: it was queued naming the original, and reads it when it sends.
+ */
+async function sendPending(
+  deps: MoveDeps,
+  holders: readonly UploadRow[]
+): Promise<boolean> {
+  const submissions = [
+    ...new Set(holders.flatMap(holder => textOf(holder.submission) ?? [])),
+  ];
+  if (submissions.length === 0) return false;
+  const pending = await deps.own.count(deps.sendsSlug, {
+    where: {
+      submission: { in: submissions },
+      state: { in: PENDING_SENDS },
+    },
+  });
+  return pending > 0;
+}
+
+/**
+ * Step 4: the original deleted once nothing else uses it and no
+ * notification waits to send it, then no longer named by the records.
+ * Answers whether it was.
  */
 async function freeOriginal(
   deps: MoveDeps,
@@ -342,6 +382,7 @@ async function freeOriginal(
   holders: readonly UploadRow[]
 ): Promise<boolean> {
   if ((await mediaItem(deps, mediaId)) !== undefined) {
+    if (await sendPending(deps, holders)) return false;
     if (await deps.media.isInUse(mediaId)) return false;
     await deps.media.delete(mediaId);
   }
@@ -466,8 +507,10 @@ export async function freeMovedOriginals(
   await eachMediaItem(
     deps,
     { file: { exists: true } },
+    // The whole move again, not only its last step: one stopped while
+    // switching its records finishes the switch before the original goes.
     async mediaId => {
-      await freeOriginal(deps, mediaId, await holdersOf(deps, mediaId));
+      noteStaying(deps, mediaId, await moveMediaItem(deps, mediaId));
     },
     deadline
   );
@@ -494,6 +537,7 @@ export function moveDepsOf(
     uploadsSlug: installed(FORM_UPLOADS_SLUG),
     filesSlug: formFilesSlug(ctx),
     submissionsSlug: installed(config.formSubmissionOverrides.slug),
+    sendsSlug: sendsSlugOf(ctx),
     accepted: new Set(formFileTypes(config.uploads.allowedMimeTypes)),
     maxSize: formFilesMaxSize(config),
   };

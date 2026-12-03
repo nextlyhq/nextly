@@ -619,8 +619,8 @@ Before visitors' files were private, each was a file in the media library. After
 
 1. A copy goes into `form-files`, with the same name and type.
 2. The copy is read back and checked against the original, byte for byte (by its SHA-256 hash). A copy that does not match is deleted, and the file stays where it was until the next run.
-3. Each submission's answer, and the plugin's record of the upload, names the copy.
-4. The original is deleted from the media library, unless something else on your site uses it, such as a page it was placed on. That original stays in the media library, and the nightly pass deletes it once nothing uses it.
+3. Each submission's answer, and the plugin's record of the upload, names the copy. Only the file's id changes: the other answers stay as they were sent, even to questions the form no longer asks.
+4. The original is deleted from the media library, unless something else on your site uses it, such as a page it was placed on, or a notification about its submission is still waiting to be sent. That original stays in the media library, and the nightly pass deletes it once nothing needs it; deleting its submission deletes it too, once nothing else uses it.
 
 A move that stops partway, because the server restarted or a run ran out of time, carries on from where it stopped next time, with the copy it already made. Running it again moves nothing twice. Nothing moves while your site cannot keep files privately (see [Where visitors' files are kept](#where-visitors-files-are-kept)); the files stay in the media library until it can.
 

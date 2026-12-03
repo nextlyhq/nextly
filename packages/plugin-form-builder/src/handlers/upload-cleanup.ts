@@ -80,15 +80,15 @@ async function goneIsDone(work: () => Promise<unknown>): Promise<void> {
   }
 }
 
-/** Whether another record that is not released holds the same file. */
+/**
+ * Whether another record that is not released holds the same file: the
+ * private file `named` names, or the media item.
+ */
 async function heldElsewhere(
   deps: UploadCleanupDeps,
-  upload: UploadRow
+  upload: UploadRow,
+  named: { file: { equals: string } } | { media: { equals: string } }
 ): Promise<boolean> {
-  const named =
-    typeof upload.file === "string" && upload.file !== ""
-      ? { file: { equals: upload.file } }
-      : { media: { equals: String(upload.media) } };
   const others = await deps.own.count(deps.uploadsSlug, {
     where: {
       ...named,
@@ -124,16 +124,15 @@ async function freeUpload(
   deps: UploadCleanupDeps,
   upload: UploadRow
 ): Promise<boolean> {
-  const fileId = upload.file;
-  if (typeof fileId === "string" && fileId !== "") {
-    if (!(await heldElsewhere(deps, upload))) {
-      const { files } = deps;
-      // An install without private files keeps the record, for a pass that
-      // can delete the file, rather than drop the only trace of it.
-      if (!files) return false;
-      await goneIsDone(() => files.delete(deps.filesSlug, fileId));
-    }
-  } else if (!(await freeMedia(deps, upload))) {
+  const fileId = textOf(upload.file);
+  if (fileId !== undefined && !(await freeFile(deps, upload, fileId))) {
+    return false;
+  }
+  // A media item from before visitors' files were private; on a record
+  // naming a private file too, the original a move kept while the site used
+  // it, freed here so deleting the submission does not lose track of it.
+  const mediaId = textOf(upload.media);
+  if (mediaId !== undefined && !(await freeMedia(deps, upload, mediaId))) {
     return false;
   }
   await goneIsDone(() =>
@@ -144,18 +143,43 @@ async function freeUpload(
   return true;
 }
 
+function textOf(value: unknown): string | undefined {
+  return typeof value === "string" && value !== "" ? value : undefined;
+}
+
 /**
- * Delete an upload's media item from before visitors' files were private,
- * unless another record holds it or something else uses it. Answers false
- * when it is in use, so its record is kept for the next pass.
+ * Delete an upload's private file unless another record holds it. Answers
+ * false when it cannot be deleted here, so its record is kept.
+ */
+async function freeFile(
+  deps: UploadCleanupDeps,
+  upload: UploadRow,
+  fileId: string
+): Promise<boolean> {
+  if (await heldElsewhere(deps, upload, { file: { equals: fileId } })) {
+    return true;
+  }
+  const { files } = deps;
+  // An install without private files keeps the record, for a pass that
+  // can delete the file, rather than drop the only trace of it.
+  if (!files) return false;
+  await goneIsDone(() => files.delete(deps.filesSlug, fileId));
+  return true;
+}
+
+/**
+ * Delete an upload's media item, unless another record holds it or
+ * something else uses it. Answers false when it is in use, so its record is
+ * kept for the next pass.
  */
 async function freeMedia(
   deps: UploadCleanupDeps,
-  upload: UploadRow
+  upload: UploadRow,
+  mediaId: string
 ): Promise<boolean> {
-  const mediaId = String(upload.media);
   const fileIsOurs =
-    !(await heldElsewhere(deps, upload)) && (await mediaPresent(deps, mediaId));
+    !(await heldElsewhere(deps, upload, { media: { equals: mediaId } })) &&
+    (await mediaPresent(deps, mediaId));
   if (!fileIsOurs) return true;
   if (await deps.media.isInUse(mediaId)) return false;
   await goneIsDone(() => deps.media.delete(mediaId, { as: "system" }));

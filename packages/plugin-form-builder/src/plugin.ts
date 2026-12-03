@@ -1441,6 +1441,14 @@ export async function prepareSubmissionForWrite(
   if (pluginKeyWrite(ctx.operation, submission, ctx.originalData)) {
     return submission;
   }
+  // A visitor's file moved into private storage: the stored answers, one
+  // id replaced, written as they are (`handlers/visitor-file-move`).
+  if (
+    ctx.operation === "update" &&
+    submissionMarks(submission)?.fileMove === true
+  ) {
+    return submission;
+  }
   // A submission's one-response key is the plugin's to write, never a
   // caller's: one posting a key could take a value's place before its owner.
   delete submission.responseKey;

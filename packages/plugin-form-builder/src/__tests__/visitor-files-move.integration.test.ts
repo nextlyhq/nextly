@@ -266,7 +266,20 @@ async function seededSite(dialect: TestDialect) {
   // The instance's first user is its super-admin.
   const owner = await person("owner");
 
-  return { t, fb, owner, person, ada, ben, cy, dee, eve, fay };
+  return {
+    t,
+    fb,
+    formId,
+    owner,
+    person,
+    submitted,
+    ada,
+    ben,
+    cy,
+    dee,
+    eve,
+    fay,
+  };
 }
 
 /** The move, queued as its sweep is kept queued, and one run of the jobs. */
@@ -276,6 +289,28 @@ async function runMove(t: TestNextly) {
     input: null,
   } as never);
   await runJobsPass(t.adapter as never, t.getService("jobRegistry" as never));
+}
+
+/**
+ * `deps`, its `skip + 1`th write of `slug` failing the way a process
+ * stopping there would: nothing after it happens.
+ */
+function stoppingAt(deps: MoveDeps, slug: string, skip = 0): MoveDeps {
+  let writes = 0;
+  const write = deps.collections.updateEntry as (
+    ...a: unknown[]
+  ) => Promise<unknown>;
+  return {
+    ...deps,
+    collections: {
+      updateEntry: (async (...args: unknown[]) => {
+        if (args[0] === slug && writes++ === skip) {
+          throw new Error("the process stopped here");
+        }
+        return write(...args);
+      }) as MoveDeps["collections"]["updateEntry"],
+    },
+  };
 }
 
 /** The nightly retention pass, queued as its schedule queues it, and run. */
@@ -359,6 +394,12 @@ describe.each(getConfiguredTestDialects())(
     it("reports what will move and writes nothing, then moves each verified, keeping what it must", async () => {
       const site = await seededSite(dialect);
       const { t, owner, ada, ben, cy, dee, eve, fay } = site;
+      // The form no longer asks the name: the answers given still keep it.
+      await t.nextly.update({
+        collection: "forms",
+        id: site.formId,
+        data: { fields: FIELDS.slice(1), _overwrite: true },
+      } as never);
 
       const plan = await moveRoute(owner);
       expect(plan.status).toBe(200);
@@ -395,6 +436,7 @@ describe.each(getConfiguredTestDialects())(
       const adaCv = await privateCv(t, ada.submissionId);
       expect(sha256(adaCv.bytes)).toBe(sha256(ada.bytes));
       expect(adaCv.filename).toBe("ada-cv.pdf");
+      expect(await answer(t, ada.submissionId, "name")).toBe("ada");
       expect(await mediaExists(ada.mediaId)).toBe(false);
       // Gone from the public media library, read or listed, signed out.
       expect((await publicMedia(ada.mediaId)).status).toBe(404);
@@ -432,30 +474,9 @@ describe.each(getConfiguredTestDialects())(
       const { t, fb, ada } = await seededSite(dialect);
       const deps = moveDepsOf(forms!, fb.config)!;
 
-      /** The deps, failing the first write of `slug` the way a crash would. */
-      const failingOnce = (slug: string): MoveDeps => {
-        let failed = false;
-        return {
-          ...deps,
-          collections: {
-            updateEntry: (async (...args: unknown[]) => {
-              if (!failed && args[0] === slug) {
-                failed = true;
-                throw new Error("the process stopped here");
-              }
-              return (
-                deps.collections.updateEntry as (
-                  ...a: unknown[]
-                ) => Promise<unknown>
-              )(...args);
-            }) as MoveDeps["collections"]["updateEntry"],
-          },
-        };
-      };
-
       // Stopped after copying, before any answer named the copy.
       await expect(
-        moveMediaItem(failingOnce("form-submissions"), ada.mediaId)
+        moveMediaItem(stoppingAt(deps, "form-submissions"), ada.mediaId)
       ).rejects.toThrow("the process stopped here");
       expect(await privateFileCount(t)).toBe(1);
       expect(await answer(t, ada.submissionId, "cv")).toBe(ada.mediaId);
@@ -463,7 +484,7 @@ describe.each(getConfiguredTestDialects())(
 
       // Stopped again, after the answer named the copy, before its record did.
       await expect(
-        moveMediaItem(failingOnce(deps.uploadsSlug), ada.mediaId)
+        moveMediaItem(stoppingAt(deps, deps.uploadsSlug), ada.mediaId)
       ).rejects.toThrow("the process stopped here");
       const copyId = String(await answer(t, ada.submissionId, "cv"));
       expect(copyId).not.toBe(ada.mediaId);
@@ -515,6 +536,92 @@ describe.each(getConfiguredTestDialects())(
 
       const report = await moveRoute(owner);
       expect(report.body).toMatchObject({ canMove: false, willMove: 2 });
+    });
+
+    it("finishes a switch the nightly pass finds stopped, before the original goes", async () => {
+      const { t, fb, eve, fay } = await seededSite(dialect);
+      const deps = moveDepsOf(forms!, fb.config)!;
+      // Stopped after both answers and Eve's record named the copy, before
+      // Fay's record did.
+      await expect(
+        moveMediaItem(stoppingAt(deps, deps.uploadsSlug, 1), eve.mediaId)
+      ).rejects.toThrow("the process stopped here");
+
+      await runNightly(t);
+      const copy = String(await answer(t, eve.submissionId, "cv"));
+      expect(await answer(t, fay.submissionId, "cv")).toBe(copy);
+      const records = (
+        await t.nextly.find({ collection: FORM_UPLOADS_SLUG, limit: 50 })
+      ).items as Array<{ submission?: string; file?: string | null }>;
+      for (const id of [eve.submissionId, fay.submissionId]) {
+        expect(records.find(row => row.submission === id)?.file).toBe(copy);
+      }
+      expect(await mediaExists(eve.mediaId)).toBe(false);
+    });
+
+    it("keeps track of a kept original when its submission is deleted", async () => {
+      const { t, ben } = await seededSite(dialect);
+      await runMove(t);
+      expect(await mediaExists(ben.mediaId)).toBe(true);
+
+      await t.nextly.delete({
+        collection: "form-submissions",
+        id: ben.submissionId,
+      } as never);
+      // The page still uses it: kept.
+      await runNightly(t);
+      expect(await mediaExists(ben.mediaId)).toBe(true);
+
+      const page = (await t.nextly.find({ collection: PAGES.slug, limit: 5 }))
+        .items[0] as { id: string };
+      await t.nextly.update({
+        collection: PAGES.slug,
+        id: page.id,
+        data: { image: null, _overwrite: true },
+      } as never);
+      await runNightly(t);
+      expect(await mediaExists(ben.mediaId)).toBe(false);
+    });
+
+    it("keeps an original a notification still waits to send, until it is sent", async () => {
+      const { t, ada } = await seededSite(dialect);
+      const send = await t.nextly.create({
+        collection: "form-submission-sends",
+        data: {
+          submission: ada.submissionId,
+          queuedId: "queued-1",
+          sendKey: "key-1",
+          state: "retrying",
+        },
+      });
+      await runMove(t);
+      // Moved, and the original kept for the retry that will read it.
+      expect(String(await answer(t, ada.submissionId, "cv"))).not.toBe(
+        ada.mediaId
+      );
+      expect(await mediaExists(ada.mediaId)).toBe(true);
+
+      await t.nextly.update({
+        collection: "form-submission-sends",
+        id: String(send.item.id),
+        data: { state: "sent", _overwrite: true },
+      } as never);
+      await runNightly(t);
+      expect(await mediaExists(ada.mediaId)).toBe(false);
+    });
+
+    it("moves a file every holder names, however many hold it", async () => {
+      const { t, eve, submitted } = await seededSite(dialect);
+      // More holders than one page of records reads.
+      const more: string[] = [];
+      for (let i = 0; i < 55; i++) {
+        more.push(await submitted(`holder-${i}`, "cv", eve.mediaId, false));
+      }
+      await runMove(t);
+      const copy = String(await answer(t, eve.submissionId, "cv"));
+      expect(copy).not.toBe(eve.mediaId);
+      for (const id of more) expect(await answer(t, id, "cv")).toBe(copy);
+      expect(await mediaExists(eve.mediaId)).toBe(false);
     });
   }
 );
