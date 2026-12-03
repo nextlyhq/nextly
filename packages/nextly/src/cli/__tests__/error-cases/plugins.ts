@@ -22,6 +22,7 @@ import {
   type UninstallInput,
 } from "../../../domains/schema/ownership/uninstall-plan";
 import { NextlyError } from "../../../errors/nextly-error";
+import { PLUGIN_PACKAGE_DECLARATION_FORMAT } from "../../../plugins/declaration/format-version";
 import { actionRouteRefusal } from "../../../plugins/routes/action-route-check";
 import {
   installTargetUnclear,
@@ -153,8 +154,13 @@ export const PLUGIN_CASES = {
     pluginDeclarationMalformed(PLUGIN, [
       "nextly.databases: must name at least one database",
     ]),
+  // One past the newest format this Nextly reads, so the example is always one it refuses.
   PLUGIN_DECLARATION_FORMAT_NEWER: () =>
-    pluginDeclarationFormatNewer(PLUGIN, 2, "^1.0.0"),
+    pluginDeclarationFormatNewer(
+      PLUGIN,
+      PLUGIN_PACKAGE_DECLARATION_FORMAT + 1,
+      "^1.0.0"
+    ),
   PLUGIN_DECLARATION_INVALID: () =>
     pluginDeclarationInvalid(
       PLUGIN,

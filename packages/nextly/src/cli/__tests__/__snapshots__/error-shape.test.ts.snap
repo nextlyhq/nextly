@@ -1550,8 +1550,8 @@ exports[`each code, as a command ends with it > PLUGIN_CONFIG_NOT_EDITABLE 1`] =
 `;
 
 exports[`each code, as a command ends with it > PLUGIN_DECLARATION_FORMAT_NEWER 1`] = `
-"✗ "@acme/seo" declares itself in format 2, which this Nextly cannot read.
-  Why:  The declaration is in format 2, and this Nextly reads formats up to 1: this format needs a newer Nextly, and the plugin says it works with Nextly "^1.0.0". The package may already be installed; your configuration was not changed.
+"✗ "@acme/seo" declares itself in format 3, which this Nextly cannot read.
+  Why:  The declaration is in format 3, and this Nextly reads formats up to 2: this format needs a newer Nextly, and the plugin says it works with Nextly "^1.0.0". The package may already be installed; your configuration was not changed.
   Next: Upgrade Nextly to a release in "^1.0.0" with \`nextly upgrade\`, or add a version of the plugin this Nextly reads.
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-declaration-format-newer  (PLUGIN_DECLARATION_FORMAT_NEWER)"
 `;
