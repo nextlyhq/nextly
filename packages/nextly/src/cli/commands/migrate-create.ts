@@ -12,10 +12,11 @@
  * Does NOT connect to a database — the diff is between the config and
  * the latest snapshot, both file-based.
  *
- * Exit codes (per spec):
- *   0 - File written.
+ * Exit codes, as its help ends with them:
+ *   0 - Files written, or nothing to capture: no pending schema changes, so
+ *       nothing is written. A script that must fail on pending changes runs
+ *       `nextly migrate:check`.
  *   1 - Error (bad config, snapshot unreadable, prompt cancelled).
- *   2 - No changes detected (config matches latest snapshot).
  *
  * @module cli/commands/migrate-create
  * @since 1.0.0
@@ -85,7 +86,7 @@ import {
 import { describeSettingsChange } from "../../domains/schema/migrate-create/entity-settings";
 import {
   formatBlankFile,
-  formatTimestamp,
+  migrationBaseName,
   slugify,
 } from "../../domains/schema/migrate-create/format-file";
 import {
@@ -1261,7 +1262,8 @@ async function runBlankPath(
   const { logger } = context;
 
   const now = new Date();
-  const baseName = `${formatTimestamp(now)}_${slugify(name)}`;
+  // Named as every migration file is (`migrationBaseName`).
+  const baseName = migrationBaseName(now, name);
   const sqlPath = resolve(migrationsDir, `${baseName}.sql`);
 
   // F11 PR 3 review fix #7: pass the slug-only name (not the timestamp-

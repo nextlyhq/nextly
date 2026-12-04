@@ -84,7 +84,7 @@ import {
 import { withCyclicForeignKeysSplit } from "../../domains/schema/migrate-create/cyclic-foreign-keys";
 import {
   formatMigrationFile,
-  formatTimestamp,
+  migrationBaseName,
   slugify,
 } from "../../domains/schema/migrate-create/format-file";
 import {
@@ -914,7 +914,8 @@ async function planAdoption(deps: BaselineCoreDeps): Promise<AdoptionPlan> {
 
   const name = slugify(deps.name ?? DEFAULT_BASELINE_NAME);
   const now = deps.now ?? new Date();
-  const baseName = `${formatTimestamp(now)}_${name}`;
+  // Named as every migration file is (`migrationBaseName`).
+  const baseName = migrationBaseName(now, name);
 
   // The body is what would build this schema from nothing. It is never run
   // against THIS database — it is recorded as applied below — but it is

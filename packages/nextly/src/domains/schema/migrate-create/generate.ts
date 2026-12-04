@@ -212,7 +212,7 @@ import {
   formatFieldGroupTransitionFile,
   formatMigrationFile,
   formatSnapshotRecordFile,
-  formatTimestamp,
+  migrationBaseName,
   slugify,
 } from "./format-file";
 import { withIndexesLiftedForTextWidenings } from "./indexed-text-widening";
@@ -2469,7 +2469,8 @@ async function writeMigrationPair(
   args: Pick<GenerateArgs, "migrationsDir" | "name" | "dryRun">,
   pair: MigrationPair
 ): Promise<{ sqlPath: string; snapshotPath: string }> {
-  const baseName = `${formatTimestamp(pair.now)}_${slugify(args.name)}`;
+  // Named as every migration file is (`migrationBaseName`).
+  const baseName = migrationBaseName(pair.now, args.name);
   const sqlPath = resolve(args.migrationsDir, `${baseName}.sql`);
   // Where `writeSnapshot` puts it, by the writer's own rule.
   const snapshotPath = snapshotPathOf(pair.metaDir, baseName);

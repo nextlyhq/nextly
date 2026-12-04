@@ -250,10 +250,13 @@ describe.each(getConfiguredTestDialects())(
         [
           "Wrote 3 files:",
           "  migrations/20261112_120000_001_create.sql",
+          // A new entity's settings are recorded with its table.
           `    ${DOCS} (collection)`,
           `      + add_table ${DOCS_TABLE}`,
+          `      ~ settings ${DOCS}: added`,
           `    ${NOTES} (collection)`,
           `      + add_table ${NOTES_TABLE}`,
+          `      ~ settings ${NOTES}: added`,
           "  migrations/meta/20261112_120000_001_create.snapshot.json",
           `  migrations/20261112_120000_002_create_localization_mcr_docs.sql`,
           `    ${DOCS} (collection)`,
@@ -291,6 +294,7 @@ describe.each(getConfiguredTestDialects())(
           `      ~ settings ${DOCS}: description`,
           `    ${NOTES} (collection)`,
           `      - drop_column ${NOTES_TABLE}.views`,
+          `      ~ settings ${NOTES}: fields.views (removed)`,
           "  migrations/meta/20261112_120000_002_edit.snapshot.json",
         ].join("\n")
       );
