@@ -61,6 +61,13 @@ describe("what a migration captures", () => {
     operations,
     tableOf,
     moves: [],
+    valueMoves: [
+      {
+        table: "dc_posts",
+        column: "views",
+        reason: "moved into the group stats; its values are copied there first",
+      },
+    ],
     settings,
     permissions,
     entities,
@@ -70,8 +77,10 @@ describe("what a migration captures", () => {
     expect(captures).toEqual([
       {
         heading: "posts (collection)",
+        // Its table changes, then the values a move copies, then its settings.
         lines: [
           "+ add_column dc_posts.summary (text)",
+          "~ values of dc_posts.views: moved into the group stats; its values are copied there first",
           "~ settings posts: description",
         ],
       },
@@ -97,14 +106,18 @@ describe("what a migration captures", () => {
     ]);
   });
 
-  it("says each change in the pending changes' words, and leaves none out", () => {
+  it("says each change in the pending changes' words, the values a move copies besides, and leaves none out", () => {
     const listed = captures.flatMap(group => group.lines).sort();
-    const pending = pendingChangeLines({
-      tables: operations,
-      beside: [],
-      settings,
-      permissions,
-    }).sort();
+    const pending = [
+      ...pendingChangeLines({
+        tables: operations,
+        beside: [],
+        settings,
+        permissions,
+      }),
+      // A move is decided by the run, so the pending changes, read before it, have no line for it.
+      "~ values of dc_posts.views: moved into the group stats; its values are copied there first",
+    ].sort();
     expect(listed).toEqual(pending);
   });
 });

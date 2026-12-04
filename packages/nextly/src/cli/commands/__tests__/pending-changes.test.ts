@@ -21,7 +21,13 @@ import { dirname, join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { defineCollection, defineConfig, number, text } from "../../../config";
+import {
+  defineCollection,
+  defineConfig,
+  group,
+  number,
+  text,
+} from "../../../config";
 import { definePlugin } from "../../../plugins/plugin-context";
 import { parseSqlSections } from "../../../domains/schema/migrate/sql-sections";
 import { isNextlyOwnedDocumentColumn } from "../../../lib/system-columns";
@@ -341,6 +347,51 @@ describe("one list", () => {
     ]);
     expect(settings(reported)).toEqual(settings(checked));
     expect(settings(reported)).not.toHaveLength(0);
+  });
+
+  // An accepted move copies a field's values to its new place before its old column goes: the
+  // report says so under the entity, so a file that keeps values does not read as one that only
+  // drops a column and changes settings.
+  it("an accepted move: the report says the field's values are copied to its new place", async () => {
+    const posts = (grouped: boolean) =>
+      defineConfig({
+        collections: [
+          defineCollection({
+            slug: "posts",
+            fields: [
+              text({ name: "title" }),
+              ...(grouped ? [] : [number({ name: "views" })]),
+              group({
+                name: "stats",
+                fields: [
+                  number({ name: "likes" }),
+                  ...(grouped ? [number({ name: "views" })] : []),
+                ],
+              }),
+            ],
+          }),
+        ],
+        db: { migrationsDir: "./migrations" },
+      });
+    expect((await create(posts(false))).code).toBeUndefined();
+
+    const written = await create(posts(true), {
+      acceptMoves: true,
+      acceptDataLoss: true,
+    });
+    expect(written.code, saidBy(written)).toBeUndefined();
+    const report = written.said.filter(message =>
+      /^Wrote \d+ files?:/.test(message)
+    );
+    expect(report).toHaveLength(1);
+    // Under its entity, after the column the move drops and before its settings: the lines under
+    // the migration's own file, which the report names second, after its count.
+    expect(report[0].split("\n").slice(2, 6)).toEqual([
+      "    posts (collection)",
+      "      - drop_column dc_posts.views",
+      "      ~ values of dc_posts.views: moved into the group stats; its values are copied there first",
+      "      ~ settings posts: fields.stats.fields.views (added), fields.views (removed)",
+    ]);
   });
 
   it("a description change with no column change is pending", async () => {

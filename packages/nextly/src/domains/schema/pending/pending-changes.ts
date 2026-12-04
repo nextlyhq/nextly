@@ -195,6 +195,18 @@ export function tableLine(
   return `${sign} ${describeOp(op)}${note}`;
 }
 
+/**
+ * A field's values copied to its new place before its old column goes, as an accepted move does,
+ * as a line: why the column goes, in the words its migration's header names it with.
+ */
+export function valueMoveLine(move: {
+  table: string;
+  column: string;
+  reason: string;
+}): string {
+  return `~ values of ${move.table}.${move.column}: ${move.reason}`;
+}
+
 /** An entity's settings change as a line. */
 export function settingsLine(change: EntitySettingsChange): string {
   return `~ settings ${describeSettingsChange(change)}`;

@@ -21,6 +21,7 @@ import {
   permissionsLine,
   settingsLine,
   tableLine,
+  valueMoveLine,
 } from "../pending/pending-changes";
 import type { Operation } from "../pipeline/diff/types";
 
@@ -74,10 +75,10 @@ function headingOf(kind: I18nTransitionKind, slug: string): string {
 }
 
 /**
- * What the main migration captures: each declared entity's table and settings changes under it,
- * in the order the run declares them, then an entity's settings named by no declared entity (one
- * the config removed), then the table changes no entity's own table explains, then permissions.
- * A group with no change is left out.
+ * What the main migration captures: each declared entity's table changes, the values its accepted
+ * moves copy and its settings changes under it, in the order the run declares them, then an
+ * entity's settings named by no declared entity (one the config removed), then the changes no
+ * entity's own table explains, then permissions. A group with no change is left out.
  */
 export function mainMigrationCaptures(input: {
   operations: readonly Operation[];
@@ -85,6 +86,11 @@ export function mainMigrationCaptures(input: {
   tableOf: (op: Operation) => string;
   /** Fields moving to their per-language table, so their column drops say so (`tableLine`). */
   moves: readonly PerLanguageMove[];
+  /**
+   * Each column whose values an accepted move copies to the field's new place before it goes
+   * (`valueMoveLine`), listed under the entity whose table it is, after its table changes.
+   */
+  valueMoves: readonly { table: string; column: string; reason: string }[];
   settings: readonly EntitySettingsChange[];
   permissions: readonly PermissionChange[];
   entities: readonly DeclaredEntity[];
@@ -119,6 +125,15 @@ export function mainMigrationCaptures(input: {
         entityKey(entity.kind, entity.slug),
         headingOf(entity.kind, entity.slug)
       ).lines.push(line);
+  }
+  for (const move of input.valueMoves) {
+    const entity = byTable.get(move.table);
+    if (entity === undefined) others.push(valueMoveLine(move));
+    else
+      groupOf(
+        entityKey(entity.kind, entity.slug),
+        headingOf(entity.kind, entity.slug)
+      ).lines.push(valueMoveLine(move));
   }
   for (const change of input.settings) {
     groupOf(

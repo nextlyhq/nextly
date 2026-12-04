@@ -2002,6 +2002,8 @@ export async function generateMigration(
           operations,
           tableOf: operationTableName,
           moves: pendingChangesOf(planned).perLanguageMoves,
+          // The accepted moves', the code's and the caller's alike (`withCodeMoves`).
+          valueMoves: args.valueMoves ?? [],
           settings: changedSettings,
           permissions: changedPermissions,
           entities: [
