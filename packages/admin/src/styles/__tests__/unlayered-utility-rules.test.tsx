@@ -21,7 +21,15 @@ import {
   Textarea,
 } from "@nextlyhq/ui";
 import { cleanup, render } from "@testing-library/react";
-import postcss, { type ChildNode, type Root } from "postcss";
+import postcss, {
+  AtRule,
+  type ChildNode,
+  type Container,
+  type Declaration,
+  type Document,
+  type Root,
+  type Rule,
+} from "postcss";
 import type { ReactElement } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -37,14 +45,19 @@ function builtSheet(): Root {
   return postcss.parse(readFileSync(BUILT_SHEET, "utf8"));
 }
 
+/** The at-rules around a node, innermost first. */
+function enclosingAtRules(node: ChildNode): AtRule[] {
+  const found: AtRule[] = [];
+  for (let p: Container | Document | undefined = node.parent; p; p = p.parent) {
+    if (p instanceof AtRule) found.push(p);
+  }
+  return found;
+}
+
 /** The cascade layer a node sits in, or null when it sits in none. */
 function layerOf(node: ChildNode): string | null {
-  for (let p = node.parent; p && p.type !== "root"; p = p.parent) {
-    if (p.type === "atrule" && (p as postcss.AtRule).name === "layer") {
-      return (p as postcss.AtRule).params.trim();
-    }
-  }
-  return null;
+  const layer = enclosingAtRules(node).find(at => at.name === "layer");
+  return layer ? layer.params.trim() : null;
 }
 
 /** Splits on commas that are not inside parentheses or brackets. */
@@ -157,14 +170,10 @@ interface Candidate {
 }
 
 /** Whether a rule's conditions hold on a 1440px screen with a mouse. */
-function appliesOnDesktop(rule: postcss.Rule): boolean {
-  for (let p = rule.parent; p && p.type !== "root"; p = p.parent) {
-    const at = p as postcss.AtRule;
-    if (p.type === "atrule" && at.name === "media") {
-      if (/prefers-|max-width|width\s*</.test(at.params)) return false;
-    }
-  }
-  return true;
+function appliesOnDesktop(rule: Rule): boolean {
+  return !enclosingAtRules(rule).some(
+    at => at.name === "media" && /prefers-|max-width|width\s*</.test(at.params)
+  );
 }
 
 /**
@@ -174,7 +183,7 @@ function appliesOnDesktop(rule: postcss.Rule): boolean {
  * rather than taken as not matching, so a gap in the engine shows.
  */
 function matchingSelectors(
-  rule: postcss.Rule,
+  rule: Rule,
   target: HTMLElement,
   unreadable: string[]
 ): string[] {
@@ -213,7 +222,7 @@ function winningBorderColor(
   root.walkRules(rule => {
     order++;
     const decls = (rule.nodes ?? []).filter(
-      (n): n is postcss.Declaration =>
+      (n): n is Declaration =>
         n.type === "decl" && SETS_BORDER_COLOR.test(n.prop)
     );
     if (decls.length === 0 || !appliesOnDesktop(rule)) return;
