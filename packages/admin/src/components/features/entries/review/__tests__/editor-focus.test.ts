@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import { editorMainAction } from "../useDialogReturnFocus";
+import { editorMainAction } from "../editor-focus";
 
 /**
  * Where a step dialog's focus goes when what opened it is gone: the editor's main action, and

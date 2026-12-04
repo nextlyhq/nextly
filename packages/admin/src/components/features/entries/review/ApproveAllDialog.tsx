@@ -28,6 +28,7 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { useId, useState, type JSX } from "react";
 
+import { useReturnFocusOnClose } from "@admin/components/features/releases/dialog-opener";
 import { VersionDiffView } from "@admin/components/features/versions/diff/VersionDiffView";
 import {
   AlertTriangle,
@@ -38,10 +39,6 @@ import {
 import { toast } from "@admin/components/ui";
 import { useTakeStep } from "@admin/hooks/queries/useReviewState";
 import { versionKeys } from "@admin/hooks/queries/useVersions";
-import {
-  editorMainAction,
-  useDialogReturnFocus,
-} from "@admin/hooks/useDialogReturnFocus";
 import type { VersionScope } from "@admin/services/versionApi";
 import type { PartReview } from "@admin/types/workflows";
 
@@ -52,6 +49,7 @@ import {
   staleParts,
   type ApproveAll,
 } from "./approve-all";
+import { editorMainAction } from "./editor-focus";
 import {
   partPairWords,
   reviewDocumentOf,
@@ -85,7 +83,7 @@ export function ApproveAllDialog({
   // Opened from state, so focus is handed back by hand when it closes: to
   // "Approve all languages…", or, where the approval has redrawn the page
   // without it, to the editor's main action.
-  const returnFocus = useDialogReturnFocus(open, editorMainAction);
+  const returnFocus = useReturnFocusOnClose(open, editorMainAction);
   const queryClient = useQueryClient();
   const nameOf = usePartName();
   // Inside a sentence the shared part reads in lower case.

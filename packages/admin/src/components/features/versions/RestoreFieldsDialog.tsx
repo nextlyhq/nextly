@@ -31,9 +31,7 @@ import {
   Checkbox,
 } from "@nextlyhq/ui";
 import { Eye, Globe, History, TriangleAlert } from "lucide-react";
-import { useEffect, useRef, useState, type JSX } from "react";
-
-import { useDialogReturnFocus } from "@admin/hooks/useDialogReturnFocus";
+import { useEffect, useLayoutEffect, useRef, useState, type JSX } from "react";
 
 import type { RestoreRow } from "./restore-plan";
 import { restoreValueText } from "./restore-value-text";
@@ -128,9 +126,15 @@ export function RestoreFieldsDialog({
     new Set(rows.map(row => row.name))
   );
   const wasOpen = useRef(false);
-  // The dialog is opened from state, so it has no trigger of its own to hand focus back to:
-  // the control that opened it is read as it opens, and given focus again as it closes.
-  const returnFocus = useDialogReturnFocus(open);
+  // What had focus when the dialog opened: the control that opened it. Read in a layout effect,
+  // before the dialog moves focus into itself. The dialog is opened from state, so it has no
+  // trigger of its own to hand focus back to.
+  const opener = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (open && document.activeElement instanceof HTMLElement) {
+      opener.current = document.activeElement;
+    }
+  }, [open]);
   useEffect(() => {
     if (open && !wasOpen.current) {
       // Each opening starts from the version's own list, not the last choice.
@@ -171,7 +175,14 @@ export function RestoreFieldsDialog({
         className="sm:max-w-xl"
         // Closed by Escape, Cancel or a restore, focus goes back to the control that opened the
         // dialog, where the person left off, as long as it is still on the page.
-        onCloseAutoFocus={returnFocus}
+        onCloseAutoFocus={event => {
+          const back = opener.current;
+          opener.current = null;
+          if (back?.isConnected) {
+            event.preventDefault();
+            back.focus();
+          }
+        }}
       >
         <AlertDialogHeader>
           <AlertDialogTitle>Restore from version {versionNo}?</AlertDialogTitle>

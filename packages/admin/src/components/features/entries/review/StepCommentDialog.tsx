@@ -24,12 +24,10 @@ import {
 } from "@nextlyhq/ui";
 import { useId, useState, type JSX } from "react";
 
+import { useReturnFocusOnClose } from "@admin/components/features/releases/dialog-opener";
 import { Loader2 } from "@admin/components/icons";
-import {
-  editorMainAction,
-  useDialogReturnFocus,
-} from "@admin/hooks/useDialogReturnFocus";
 
+import { editorMainAction } from "./editor-focus";
 import { StepRefusalNote } from "./StepRefusalNote";
 
 /**
@@ -75,7 +73,7 @@ export function StepCommentDialog({
   // Opened from state, so focus is handed back by hand when it closes: to the
   // control that asked, or, where a step taken has redrawn the header without
   // it, to the editor's main action.
-  const returnFocus = useDialogReturnFocus(open, editorMainAction);
+  const returnFocus = useReturnFocusOnClose(open, editorMainAction);
   return (
     <Dialog
       open={open}
