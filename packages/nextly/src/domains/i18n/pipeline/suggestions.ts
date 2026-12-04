@@ -31,9 +31,10 @@ import {
   pruneSources,
   translationSourcesPresent,
 } from "../provenance/source-text";
+import { withComponentShapesOf } from "../runtime/component-shapes";
+import { assembleStoredValue } from "../shared-structure";
 
 import type { SuggestionAcceptance } from "./acceptance";
-import { registeredEntity, translationTableOf } from "./source-review";
 import {
   assertFieldsEditable,
   assertSignedInPerson,
@@ -41,9 +42,8 @@ import {
   type DocumentCaller,
   type TranslatedDocument,
 } from "./document-access";
-import { assembleStoredValue } from "../shared-structure";
-import { withComponentShapesOf } from "../runtime/component-shapes";
 import { readableTexts } from "./document-units";
+import { registeredEntity, translationTableOf } from "./source-review";
 import { translationSuggestionsPresent } from "./suggestion-rows";
 import {
   keepSuggestion,
