@@ -18,6 +18,65 @@
     "dist",
     "README.md"
   ],
+  "nextly": {
+    "format": 1,
+    "core": ">=0.0.2-alpha.84",
+    "databases": [
+      "postgresql",
+      "mysql",
+      "sqlite"
+    ],
+    "plugin": {
+      "export": "ai",
+      "call": true
+    },
+    "tables": [
+      "settings",
+      "keys",
+      "usage",
+      "usage_monthly",
+      "suggestions",
+      "cache"
+    ],
+    "env": [
+      {
+        "name": "OPENAI_API_KEY",
+        "description": "The OpenAI key, read when the site lists a OpenAI provider without an apiKeyEnv of its own.",
+        "required": false,
+        "secret": true
+      },
+      {
+        "name": "ANTHROPIC_API_KEY",
+        "description": "The Anthropic key, read when the site lists a Anthropic provider without an apiKeyEnv of its own.",
+        "required": false,
+        "secret": true
+      },
+      {
+        "name": "GOOGLE_GENERATIVE_AI_API_KEY",
+        "description": "The Google key, read when the site lists a Google provider without an apiKeyEnv of its own.",
+        "required": false,
+        "secret": true
+      },
+      {
+        "name": "MISTRAL_API_KEY",
+        "description": "The Mistral key, read when the site lists a Mistral provider without an apiKeyEnv of its own.",
+        "required": false,
+        "secret": true
+      },
+      {
+        "name": "AZURE_API_KEY",
+        "description": "The Azure OpenAI key, read when the site lists a Azure OpenAI provider without an apiKeyEnv of its own.",
+        "required": false,
+        "secret": true
+      },
+      {
+        "name": "AI_GATEWAY_API_KEY",
+        "description": "The Vercel AI Gateway key, read when the site lists a Vercel AI Gateway provider without an apiKeyEnv of its own.",
+        "required": false,
+        "secret": true
+      }
+    ]
+  },
   "scripts": {
     "build": "tsdown",
     "dev": "tsdown --watch",

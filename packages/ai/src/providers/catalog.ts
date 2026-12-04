@@ -74,6 +74,17 @@ const KINDS: Record<
   "openai-compatible": { defaultAddress: () => "", keyEnv: null },
 };
 
+/**
+ * The usual variable of every kind that has one, read from the same table the
+ * key is, so the package's declaration lists exactly the variables a provider
+ * named without `apiKeyEnv` reads.
+ */
+export function usualKeyVariables(): string[] {
+  return Object.values(KINDS)
+    .map(kind => kind.keyEnv)
+    .filter((name): name is string => name !== null);
+}
+
 /** The address a provider is called at: the owner's, else the kind's usual one. */
 function providerAddress(provider: ResolvedProvider): string {
   return provider.baseURL ?? KINDS[provider.kind].defaultAddress(provider);

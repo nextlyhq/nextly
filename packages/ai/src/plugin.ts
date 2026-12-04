@@ -1,7 +1,13 @@
 import { definePlugin, type PluginDefinition } from "@nextlyhq/plugin-sdk";
 import { AI_CAPABILITY, AI_SERVICE } from "nextly/ai-contract";
 
-import { version as PLUGIN_VERSION } from "../package.json";
+// The Nextly versions the plugin works with are its declaration's: one range,
+// which `nextly plugins add` reads before any code runs and the definition
+// below states, so the two can't differ.
+import {
+  nextly as PLUGIN_DECLARATION,
+  version as PLUGIN_VERSION,
+} from "../package.json";
 
 import { registerAdmin } from "./admin/register";
 import { registerBudgets } from "./budgets/register";
@@ -70,7 +76,7 @@ export function aiPlugin(
   return definePlugin({
     name: AI_PLUGIN_NAME,
     version: PLUGIN_VERSION,
-    nextly: `>=${PLUGIN_VERSION}`,
+    nextly: PLUGIN_DECLARATION.core,
     provides: [AI_CAPABILITY],
     schemaVersion: SCHEMA_VERSION,
     contributes: contributions,
