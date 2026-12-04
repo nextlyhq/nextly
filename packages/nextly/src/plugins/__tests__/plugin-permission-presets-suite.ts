@@ -98,20 +98,29 @@ export function describePluginPermissionPresets(dialect: TestDialect): void {
         expect(await holdersOf(last, UNDECLARED)).toEqual(["admin"]);
       }, 180_000);
 
-      it("reaches them on a site seeded before the plugin was added", async () => {
-        const before = await boot(dialect, []);
-        expect(await holdersOf(before, NAMED)).toEqual([]);
-        // The next start on the same database, now with the plugin: the
-        // seeding an upgrade or a later install runs.
-        clearServices();
-        last = await boot(dialect, [presetPlugin], before.adapter);
-        expect(await holdersOf(last, NAMED)).toEqual([
-          "admin",
-          "editor",
-          "author",
-        ]);
-        expect(await holdersOf(last, UNDECLARED)).toEqual(["admin"]);
-      }, 240_000);
+      // Two starts on one database stand for the upgrade. The test harness
+      // drops a provisioned database when the next start begins, so on
+      // PostgreSQL and MySQL the second start would find the first one's gone:
+      // this case runs on SQLite, where the seeding it exercises is the same
+      // code, and the fresh-site case above runs on every dialect.
+      it.skipIf(dialect !== "sqlite")(
+        "reaches them on a site seeded before the plugin was added",
+        async () => {
+          const before = await boot(dialect, []);
+          expect(await holdersOf(before, NAMED)).toEqual([]);
+          // The next start on the same database, now with the plugin: the
+          // seeding an upgrade or a later install runs.
+          clearServices();
+          last = await boot(dialect, [presetPlugin], before.adapter);
+          expect(await holdersOf(last, NAMED)).toEqual([
+            "admin",
+            "editor",
+            "author",
+          ]);
+          expect(await holdersOf(last, UNDECLARED)).toEqual(["admin"]);
+        },
+        240_000
+      );
     }
   );
 }
