@@ -69,11 +69,16 @@ export interface PluginPermission {
    */
   danger?: boolean;
   /**
-   * The preset roles (`admin`, `editor`, `author`, `viewer`) that may hold
-   * this permission, each still by its own rule (only Admin takes a
-   * plugin's permission, and Viewer its `read`). `[]` keeps it from every
-   * preset, so only a role granted it by name holds it: for a permission
-   * that opens private data. Left out, every preset's own rule decides.
+   * The preset roles (`admin`, `editor`, `author`, `viewer`) this permission
+   * is for. Each one named takes it as its own meaning allows: an Editor or an
+   * Author takes a plugin's permission it is named for, though an Author never
+   * takes `manage` and a Viewer takes only a `read`. On a collection's
+   * resource, a named role takes it only if the site opens that collection to
+   * the role too, so closing the collection closes the permission. Re-applied at every
+   * seeding, so a site that adds the plugin later, or upgrades, gets the same
+   * grants. `[]` keeps it from every preset, so only a role granted it by name
+   * holds it: for a permission that opens private data. Left out, only Admin
+   * takes a plugin's permission, and Viewer its `read`.
    *
    * @experimental
    */
