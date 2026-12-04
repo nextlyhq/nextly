@@ -53,6 +53,7 @@ import {
   type TranslatedDocument,
 } from "@admin/lib/navigation/translation-address";
 import { getSearchParam } from "@admin/lib/search-params";
+import type { TranslationUnit } from "@admin/services/translationUnits";
 
 import { languagesGoingLiveToo, languageStanding } from "./language-standing";
 import {
@@ -77,6 +78,7 @@ import {
   type TranslationFieldSet,
   type ValuesPerLanguage,
 } from "./translation-fields";
+import type { ProvenanceClaim, TextClaim } from "./translation-save";
 import { TranslationActions } from "./TranslationActions";
 import { TranslationCards } from "./TranslationCards";
 import {
@@ -85,6 +87,7 @@ import {
 } from "./TranslationFieldRow";
 import { statusWords, TranslationPanel } from "./TranslationPanel";
 import { TranslationStrip } from "./TranslationStrip";
+import { unitAt, unitsByAddress } from "./units";
 import { useClaimNotice } from "./useClaimNotice";
 import {
   useTranslationDocument,
@@ -232,7 +235,7 @@ function LanguagePage({
   source,
 }: LanguagePageProps): JSX.Element {
   const read = useTranslationDocument(document, target.code);
-  const { schema, live, target: written } = read;
+  const { schema, live, target: written, units } = read;
   useSentToEditor(document, schema !== undefined && !schema.localized);
 
   if (read.error !== null) {
@@ -251,7 +254,8 @@ function LanguagePage({
     read.isLoading ||
     schema === undefined ||
     live === undefined ||
-    written === undefined
+    written === undefined ||
+    units === undefined
   ) {
     return <TranslationOutline />;
   }
@@ -263,6 +267,7 @@ function LanguagePage({
       schema={schema}
       live={live}
       written={written}
+      units={units}
       translations={read.translations}
       reload={read.reload}
     />
@@ -303,31 +308,44 @@ interface TranslationFormProps
   schema: TranslationSchema;
   live: DocumentRow;
   written: DocumentRow;
+  /** The texts the server lists of the language being written. */
+  units: readonly TranslationUnit[];
 }
 
 /** The sources of each field, and of each text inside a container, by path. */
 interface Sources {
+  /** What the server says of the text at a path; undefined where it lists none. */
+  unitAt: (path: string) => TranslationUnit | undefined;
   /** Each language's value at a path. */
   valuesAt: (path: string) => Readonly<Record<string, unknown>>;
+  /** The value of a source, as it is offered. */
+  valueIn: (path: string, code: string) => unknown;
   eligibleFor: (path: string) => string[];
   sourceOf: (path: string) => string | undefined;
   choose: (path: string, code: string) => void;
+  /** What a save says of where the text came from. */
+  claimOf: (path: string) => TextClaim;
+}
+
+/** What the sources are read from. */
+interface SourcesRead {
+  facts: SourceFacts;
+  units: readonly TranslationUnit[];
+  nested: readonly TranslationField[];
+  /** Reads the form's rows, which a text's own row is known by. */
+  readRows: () => Readonly<Record<string, unknown>>;
 }
 
 /**
- * Each field's sources and the one shown, from the languages' standing, the
- * page's source and the translator's own choice for the field. A text inside a
- * container is a field of its own, from the same row of the other language;
- * what is recorded of where it came from is the container's.
+ * The page's own answer, for a text the server says no sources of: from the
+ * languages' standing, and for a text inside a container, from the same row of
+ * the other language; what is recorded of where it came from is the container's.
  */
-function useFieldSources(
-  facts: SourceFacts,
-  pageSource: string | undefined,
-  nested: readonly TranslationField[],
-  /** Reads the form's rows, which a text's own row is known by. */
-  readRows: () => Readonly<Record<string, unknown>>
-): Sources {
-  const [chosen, setChosen] = useState<Readonly<Record<string, string>>>({});
+function pageSources({
+  facts,
+  nested,
+  readRows,
+}: SourcesRead): Pick<Sources, "valuesAt" | "eligibleFor"> {
   const containerAt = (path: string) =>
     nested.find(({ name }) => path.startsWith(`${name}.`));
   const valuesAt: Sources["valuesAt"] = path => {
@@ -350,16 +368,75 @@ function useFieldSources(
           values: { [container.name]: valuesAt(path) },
         });
   };
+  return { valuesAt, eligibleFor };
+}
+
+/**
+ * Where a text came from, by the source it is shown beside: the text as it was
+ * shown, so one changed since is not taken for what it was made from. Nothing is
+ * said where the server didn't say its sources: one was being saved, which is no
+ * reason to call a translation original.
+ */
+function claimFrom(
+  from: string | undefined,
+  unit: TranslationUnit | undefined
+): ProvenanceClaim | undefined {
+  if (from === undefined) {
+    return unit !== undefined && unit.sources === undefined
+      ? undefined
+      : { origin: "original" };
+  }
+  const source = unit?.sources?.find(({ locale }) => locale === from);
+  return source === undefined
+    ? undefined
+    : {
+        origin: "translated",
+        sourceLocale: from,
+        sourceFingerprint: source.fingerprint,
+      };
+}
+
+/**
+ * Each field's sources and the one shown, from the server's list of the texts,
+ * the page's source and the translator's own choice for the field. A text
+ * inside a container is a field of its own.
+ */
+function useFieldSources(
+  read: SourcesRead,
+  pageSource: string | undefined
+): Sources {
+  const { facts, units, readRows } = read;
+  const [chosen, setChosen] = useState<Readonly<Record<string, string>>>({});
+  const listed = useMemo(() => unitsByAddress(units), [units]);
+  const own = pageSources(read);
+  const unitOf: Sources["unitAt"] = path => unitAt(listed, path, readRows());
+  const eligibleFor: Sources["eligibleFor"] = path =>
+    unitOf(path)?.sources?.map(({ locale }) => locale) ?? own.eligibleFor(path);
+  const sourceOf: Sources["sourceOf"] = path =>
+    shownSource(
+      eligibleFor(path),
+      chosen[path] ?? pageSource,
+      facts.defaultLocale
+    );
   return {
-    valuesAt,
+    unitAt: unitOf,
+    valuesAt: own.valuesAt,
+    valueIn: (path, code) => {
+      const sources = unitOf(path)?.sources;
+      return sources === undefined
+        ? own.valuesAt(path)[code]
+        : sources.find(({ locale }) => locale === code)?.value;
+    },
     eligibleFor,
-    sourceOf: path =>
-      shownSource(
-        eligibleFor(path),
-        chosen[path] ?? pageSource,
-        facts.defaultLocale
-      ),
+    sourceOf,
     choose: (path, code) => setChosen(was => ({ ...was, [path]: code })),
+    claimOf: path => {
+      const unit = unitOf(path);
+      return {
+        name: unit?.path,
+        claim: claimFrom(sourceOf(path), unit),
+      };
+    },
   };
 }
 
@@ -373,7 +450,7 @@ function textLevels(
   const shown = form.getValues();
   return new Map(
     nested.flatMap(container => {
-      // Nothing in every language: an empty group is drawn for nothing.
+      // Nothing in every language, and no row or instance to write it in.
       if (heldValue(container.field, written[container.name]) === null) {
         return [];
       }
@@ -490,15 +567,18 @@ function useTranslationView(props: TranslationFormProps) {
     nested: set.nested,
     written,
     // Asked as a save is made, when what reads the form's rows is there too.
-    sourceOf: path => sources.sourceOf(path),
+    claimOf: path => sources.claimOf(path),
     reload: props.reload,
   });
   const { form } = editing;
   const sources = useFieldSources(
-    sourceFacts(props, site),
-    source,
-    set.nested,
-    form.getValues
+    {
+      facts: sourceFacts(props, site),
+      units: props.units,
+      nested: set.nested,
+      readRows: form.getValues,
+    },
+    source
   );
   const levels = textLevels(set.nested, written, form);
   const languageOf = (code: string): TranslationLanguage =>
@@ -550,6 +630,7 @@ function RowAt({
   const { sources, languageOf, labelOf, readOnly } = view;
   const path = translated.name;
   const from = sources.sourceOf(path);
+  const unit = sources.unitAt(path);
   return (
     <TranslationFieldRow
       translated={translated}
@@ -559,14 +640,14 @@ function RowAt({
           ? undefined
           : {
               language: languageOf(from),
-              value: sources.valuesAt(path)[from],
+              value: sources.valueIn(path, from),
               eligible: sources.eligibleFor(path),
             }
       }
       labelOf={labelOf}
       onSourceChange={code => sources.choose(path, code)}
-      outOfDate={outOfDate}
-      readOnly={readOnly}
+      outOfDate={unit === undefined ? outOfDate : unit.outOfDate === true}
+      readOnly={readOnly || unit?.canEdit === false}
       {...inside}
     />
   );
@@ -577,7 +658,7 @@ function FieldAt({
   row,
   ...part
 }: PartProps & { row: TranslationField }): JSX.Element | null {
-  const { levels, set, isOutOfDate } = part.view;
+  const { levels, set, sources, isOutOfDate } = part.view;
   const outOfDate = isOutOfDate(row.name);
   const level = levels.get(row.name);
   if (level !== undefined) {
@@ -585,7 +666,11 @@ function FieldAt({
       <NestedTextLevel
         level={level}
         inherited={OPEN_GATE}
-        outOfDate={outOfDate}
+        // Said of the container only where it is not said of the texts inside.
+        outOfDate={
+          outOfDate &&
+          textsIn(level).every(({ path }) => sources.unitAt(path) === undefined)
+        }
         drawText={(text: NestedText, gate: FieldGate) => (
           <RowAt
             key={text.path}

@@ -190,7 +190,16 @@ function usePublishDialog({
     setConfirmed(described);
     setWorking("publishing");
     try {
-      await onPublished(await move.mutateAsync(request));
+      // The move carries the version its description was made from, so a part
+      // changed since is refused rather than put live as something else.
+      await onPublished(
+        await move.mutateAsync({
+          ...request,
+          ...(described._rev === undefined
+            ? {}
+            : { described: described._rev }),
+        })
+      );
       onOpenChange(false);
     } catch {
       // Said in the dialog, which stays open and is described again.

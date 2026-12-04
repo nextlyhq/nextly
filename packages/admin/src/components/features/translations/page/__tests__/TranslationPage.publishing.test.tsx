@@ -49,6 +49,7 @@ vi.mock("@admin/services/entryApi", async importOriginal => {
       findByID: api.findByID,
       update: api.update,
       publishParts: api.publishParts,
+      translationUnits: () => Promise.resolve([]),
     },
   };
 });
@@ -137,6 +138,12 @@ let stored: {
 /** What a publish of Spanish would do, and what its shared fields do. */
 let outcome: Omit<PartsLanguageOutcome, "locale">;
 let shared: PublishPartsResult["shared"];
+/**
+ * The version a description is answered from, where a test gives one: an
+ * undefined answer is the shape an older server returns, which no move may
+ * name as its description.
+ */
+let describedRev: string | undefined;
 
 const ENTRY = { kind: "collection", slug: "authors", id: "a1" } as const;
 const ADDRESS = "/admin/translations/collections/authors/a1?locale=es";
@@ -204,6 +211,7 @@ beforeEach(() => {
   };
   outcome = { outcome: "goes-live" } as typeof outcome;
   shared = { changes: false, added: false };
+  describedRev = undefined;
   api.findByID.mockImplementation((_s: string, _i: string, read: Read) =>
     Promise.resolve(answer(read))
   );
@@ -226,6 +234,9 @@ beforeEach(() => {
         id: "a1",
         languages: [{ locale: "es", ...outcome }],
         shared,
+        ...(choice.describe === true && describedRev !== undefined
+          ? { _rev: describedRev }
+          : {}),
       });
     }
   );
@@ -296,6 +307,22 @@ describe("publishing the language", () => {
     await waitFor(() =>
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
     );
+  });
+
+  it("publishes the version its description was made from", async () => {
+    // The description answers from a version of its own. The move must name
+    // it, so the server refuses what moved since rather than put it live as
+    // something else; a move with no description behind it would send the
+    // version the document holds now.
+    describedRev = "9.es:9";
+    const user = userEvent.setup();
+    render();
+    const dialog = await openPublish(user);
+    await user.click(
+      within(dialog).getByRole("button", { name: "Publish Spanish" })
+    );
+    await waitFor(() => expect(sent()).toHaveLength(1));
+    expect(sent()[0]?.version).toBe("9.es:9");
   });
 
   it("says before and after that the shared fields, and English, go live with it", async () => {

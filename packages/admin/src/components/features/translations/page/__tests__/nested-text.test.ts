@@ -17,6 +17,7 @@ import {
   writtenContainer,
 } from "../nested-text";
 import type { TranslationField } from "../translation-fields";
+import type { TextClaim } from "../translation-save";
 
 const field = (
   name: string | undefined,
@@ -213,10 +214,27 @@ describe("heldValue", () => {
     expect(heldValue(list, [{ id: "s" }])).toEqual([{ id: "s" }]);
   });
 
-  it("is nothing for nothing, not an empty group", () => {
-    const intro = field("intro", "group", { fields: [field("a", "text")] });
-    expect(heldValue(intro, null)).toBeNull();
-    expect(heldValue(intro, undefined)).toBeNull();
+  it("is a group's texts, empty, where nothing was ever written in it", () => {
+    const intro = field("intro", "group", {
+      fields: [
+        field("lead", "text", { defaultValue: "Declared" }),
+        field("level", "number", { defaultValue: 3 }),
+        field("inner", "group", { fields: [field("note", "text")] }),
+        field(undefined, "group", { fields: [field("laidOut", "text")] }),
+        SLIDES.field,
+      ],
+    });
+    const empty = { lead: null, inner: { note: null }, laidOut: null };
+    expect(heldValue(intro, null)).toEqual(empty);
+    expect(heldValue(intro, undefined)).toEqual(empty);
+  });
+
+  it("is nothing for a list or a component that holds nothing", () => {
+    const seo = field("seo", "fieldGroup", {
+      componentFields: [field("title", "text")],
+    });
+    expect(heldValue(seo, null)).toBeNull();
+    expect(heldValue(SLIDES.field, null)).toBeNull();
   });
 });
 
@@ -256,14 +274,16 @@ describe("writtenContainer", () => {
     expect(value).toBe(STORED);
   });
 
-  it("writes an emptied text as no value, and says whether it wrote any", () => {
+  it("writes an emptied text as no value, and says which texts it wrote", () => {
     const shown = structuredClone(STORED) as Record<string, unknown>[];
     shown[0]!.caption = "";
     const emptied = write(shown);
     expect((emptied.value as Record<string, unknown>[])[0]?.caption).toBeNull();
-    expect(emptied.wrote).toBe(false);
+    expect(emptied.wrote).toEqual([]);
     shown[0]!.caption = "Una";
-    expect(write(shown).wrote).toBe(true);
+    expect(write(shown).wrote.map(text => text.path)).toEqual([
+      "slides.0.caption",
+    ]);
   });
 
   it("takes an empty text for the nothing it was", () => {
@@ -272,6 +292,24 @@ describe("writtenContainer", () => {
     expect(write(shown).changed).toEqual([]);
   });
 });
+
+/** Texts the server does not list, so nothing names them alone. */
+const unlisted =
+  (claimFor: (path: string) => TextClaim["claim"] = () => undefined) =>
+  (path: string): TextClaim => ({ name: undefined, claim: claimFor(path) });
+const ORIGINAL = { origin: "original" } as const;
+const FROM_FRENCH = {
+  origin: "translated",
+  sourceLocale: "fr",
+  sourceFingerprint: "f".repeat(64),
+} as const;
+
+/** The names the server lists the texts of the slides by. */
+const NAMES: Record<string, string> = {
+  "slides.0.caption": "slides#a.caption",
+  "slides.0.points.0.note": "slides#a#p.note",
+  "slides.1.caption": "slides#b.caption",
+};
 
 describe("nestedPayload", () => {
   const LINKS = container(
@@ -288,8 +326,8 @@ describe("nestedPayload", () => {
   };
   const payload = (
     caption: unknown,
-    sourceOf: (path: string) => string | undefined = () => "en"
-  ) => nestedPayload([SLIDES, LINKS], shown(caption), startedFrom, sourceOf);
+    claimOf: (path: string) => TextClaim = unlisted()
+  ) => nestedPayload([SLIDES, LINKS], shown(caption), startedFrom, claimOf);
 
   it("sends only a container whose text changed, whole", () => {
     expect(payload("Dos")).toEqual({
@@ -299,15 +337,37 @@ describe("nestedPayload", () => {
     expect(payload(null)).toEqual({ values: {}, claims: {} });
   });
 
-  it("claims it as original only where none of its text had a source", () => {
-    expect(payload("Dos", () => undefined).claims).toEqual({
-      slides: { origin: "original" },
+  it("claims one whose texts have no names as original only where none had a source", () => {
+    expect(
+      payload(
+        "Dos",
+        unlisted(() => ORIGINAL)
+      ).claims
+    ).toEqual({
+      slides: ORIGINAL,
     });
     // One of its texts has one: the claim would speak for that one too.
     expect(
-      payload("Dos", path => (path === "slides.0.caption" ? "en" : undefined))
-        .claims
+      payload(
+        "Dos",
+        unlisted(path => (path === "slides.0.caption" ? undefined : ORIGINAL))
+      ).claims
     ).toEqual({});
+  });
+
+  it("claims each written text by its own name, and no other", () => {
+    const listed =
+      (claim: TextClaim["claim"]) =>
+      (path: string): TextClaim => ({ name: NAMES[path], claim });
+    expect(payload("Dos", listed(ORIGINAL)).claims).toEqual({
+      "slides#b.caption": ORIGINAL,
+    });
+    expect(payload("Dos", listed(FROM_FRENCH)).claims).toEqual({
+      "slides#b.caption": FROM_FRENCH,
+    });
+    expect(payload("Dos", listed(undefined)).claims).toEqual({});
+    // Spaces are sent as they are, and say nothing of where they came from.
+    expect(payload("  ", listed(ORIGINAL)).claims).toEqual({});
   });
 });
 
@@ -315,10 +375,14 @@ describe("ontoCurrent", () => {
   const shown = {
     slides: [{ ...STORED[0], caption: "Una" }, STORED[1]],
   };
-  const onto = (current: unknown) =>
-    ontoCurrent([SLIDES], { slides: shown.slides, bio: "x" }, shown, {
-      slides: current,
-    });
+  const onto = (current: unknown, values: Record<string, unknown> = {}) =>
+    ontoCurrent(
+      [SLIDES],
+      { slides: shown.slides, bio: "x", ...values },
+      shown,
+      { slides: current },
+      path => ({ name: NAMES[path], claim: undefined })
+    );
 
   it("writes the text onto the rows there are now", () => {
     const added = { id: "c", caption: "Nueva", position: 3, points: [] };
@@ -332,6 +396,26 @@ describe("ontoCurrent", () => {
   it("puts back no row removed since, and no container", () => {
     expect(onto([STORED[1]])).toEqual({ bio: "x", slides: [STORED[1]] });
     expect(onto(null)).toEqual({ bio: "x" });
+  });
+
+  it("claims nothing of a text that is gone since", () => {
+    const _provenance = {
+      bio: ORIGINAL,
+      "slides#a.caption": ORIGINAL,
+      "slides#b.caption": FROM_FRENCH,
+    };
+    expect(onto([STORED[1]], { _provenance })).toEqual({
+      bio: "x",
+      slides: [STORED[1]],
+      _provenance: { bio: ORIGINAL, "slides#b.caption": FROM_FRENCH },
+    });
+    expect(onto(null, { _provenance })).toEqual({
+      bio: "x",
+      _provenance: { bio: ORIGINAL },
+    });
+    expect(onto(null, { _provenance: { slides: ORIGINAL } })).toEqual({
+      bio: "x",
+    });
   });
 });
 

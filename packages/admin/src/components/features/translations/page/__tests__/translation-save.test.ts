@@ -8,7 +8,11 @@ import type { FieldConfig } from "nextly/config";
 import { describe, expect, it } from "vitest";
 
 import type { TranslationField } from "../translation-fields";
-import { changedRows, translationPayload } from "../translation-save";
+import {
+  changedRows,
+  translationPayload,
+  type ProvenanceClaim,
+} from "../translation-save";
 
 const row = (name: string, type = "text"): TranslationField => ({
   field: { name, type } as unknown as FieldConfig,
@@ -18,12 +22,22 @@ const row = (name: string, type = "text"): TranslationField => ({
 
 const ROWS = [row("title"), row("body"), row("related", "relationship")];
 const STARTED = { title: "Hola", body: "", related: ["a"], price: 3 };
-const FROM_ENGLISH = () => "en";
+const UNSAID = () => undefined;
+const ORIGINAL: ProvenanceClaim = { origin: "original" };
+const FROM_FRENCH: ProvenanceClaim = {
+  origin: "translated",
+  sourceLocale: "fr",
+  sourceFingerprint: "f".repeat(64),
+};
 
 const payload = (
   values: Record<string, unknown>,
-  sourceOf: (name: string) => string | undefined = FROM_ENGLISH
-) => translationPayload(ROWS, { ...STARTED, ...values }, STARTED, sourceOf);
+  claimFor: (name: string) => ProvenanceClaim | undefined = UNSAID
+) =>
+  translationPayload(ROWS, { ...STARTED, ...values }, STARTED, name => ({
+    name,
+    claim: claimFor(name),
+  }));
 
 describe("translationPayload", () => {
   it("sends a changed field alone", () => {
@@ -55,7 +69,7 @@ describe("translationPayload", () => {
   it("claims as original only what has no source", () => {
     expect(
       payload({ title: "Buenas", body: "Texto" }, name =>
-        name === "title" ? "en" : undefined
+        name === "title" ? undefined : ORIGINAL
       )
     ).toEqual({
       title: "Buenas",
@@ -64,16 +78,25 @@ describe("translationPayload", () => {
     });
   });
 
-  it("claims nothing for a value from any language's text", () => {
-    // Whose words they are is a person's; the server records the source.
-    expect(payload({ title: "Buenas" }, () => "fr")).toEqual({
+  it("claims the source of a value from another language's text, as it was shown", () => {
+    expect(
+      payload({ title: "Buenas", body: "Texto" }, name =>
+        name === "title" ? FROM_FRENCH : undefined
+      )
+    ).toEqual({
       title: "Buenas",
+      body: "Texto",
+      _provenance: { title: FROM_FRENCH },
     });
   });
 
+  it("claims nothing where nothing is said of where a value came from", () => {
+    expect(payload({ title: "Buenas" })).toEqual({ title: "Buenas" });
+  });
+
   it("claims nothing for a field that was emptied", () => {
-    expect(payload({ title: "  " }, () => undefined)).toEqual({ title: "  " });
-    expect(payload({ title: "" }, () => undefined)).toEqual({ title: null });
+    expect(payload({ title: "  " }, () => ORIGINAL)).toEqual({ title: "  " });
+    expect(payload({ title: "" }, () => FROM_FRENCH)).toEqual({ title: null });
   });
 });
 

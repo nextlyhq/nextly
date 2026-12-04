@@ -1,8 +1,7 @@
 /**
  * What saving one language of a document sends, of its fields of their own
  * (`nested-text` has those inside containers): the translatable fields the
- * translator changed, and which of them were written as original content.
- * Nothing else: a shared field belongs to every language, and a field sent
+ * translator changed, and where each came from. Nothing else: a shared field belongs to every language, and a field sent
  * unchanged would be recorded as made again from its source.
  *
  * @module components/features/translations/page/translation-save
@@ -16,9 +15,25 @@ import type { TranslationField } from "./translation-fields";
 /** The key a save names where its values came from under. */
 export const PROVENANCE_KEY = "_provenance";
 
-/** A value written in its own language rather than made from another. */
-export interface ProvenanceClaim {
-  origin: "original";
+/** Where a text came from: written in its own language, or translated from another. */
+export type ProvenanceClaim =
+  | { origin: "original" }
+  | {
+      origin: "translated";
+      sourceLocale: string;
+      /** The fingerprint of the source as the translator was shown it. */
+      sourceFingerprint: string;
+    };
+
+/** What a save says of one text. */
+export interface TextClaim {
+  /**
+   * What names the text in a claim of its own; undefined for one the server
+   * does not list, which its field's claim speaks for.
+   */
+  name: string | undefined;
+  /** Undefined where nothing is said: recorded as from the default language. */
+  claim: ProvenanceClaim | undefined;
 }
 
 /** The fields among `rows` whose value differs from what the form started from. */
@@ -33,20 +48,12 @@ export function changedRows(
   );
 }
 
-/**
- * The body of the save. `sourceOf` is the language each field's source is
- * shown in, or undefined where it has none; a cleared field claims nothing,
- * since nothing was written.
- *
- * A value translated from a language other than the default is recorded
- * against the default one: the server takes no claim naming another source for
- * a person's own words, so `sourceOf` is read only for its absence.
- */
+/** The body of the save. A cleared field claims nothing: nothing was written. */
 export function translationPayload(
   rows: readonly TranslationField[],
   values: Readonly<Record<string, unknown>>,
   startedFrom: Readonly<Record<string, unknown>>,
-  sourceOf: (name: string) => string | undefined
+  claimOf: (path: string) => TextClaim
 ): Record<string, unknown> {
   const payload: Record<string, unknown> = {};
   const claims: Record<string, ProvenanceClaim> = {};
@@ -54,9 +61,8 @@ export function translationPayload(
     // An emptied text field is stored as no value, as the editor stores it.
     const value = values[name] === "" ? null : values[name];
     payload[name] = value;
-    if (sourceOf(name) === undefined && isFieldTranslated(value)) {
-      claims[name] = { origin: "original" };
-    }
+    const { claim } = claimOf(name);
+    if (claim !== undefined && isFieldTranslated(value)) claims[name] = claim;
   }
   return Object.keys(claims).length === 0
     ? payload
