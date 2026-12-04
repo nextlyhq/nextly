@@ -83,4 +83,42 @@ describe("a plugin's permission on a collection, named for Author", () => {
     };
     expect(holders(config, summarizePosts)).toEqual(["author"]);
   });
+
+  it("follows the collection's opening whatever the case its resource is written in", () => {
+    const config: PresetDeclarationSource = {
+      collections: [{ slug: "posts", grants: { presets: ["editor"] } }],
+      plugins: [
+        {
+          contributes: {
+            permissions: [
+              {
+                action: "summarize",
+                resource: "Posts",
+                presets: ["author" as const],
+              },
+            ],
+          },
+        },
+      ],
+    };
+    expect(
+      holders(config, { ...summarizePosts, resource: "Posts" })
+    ).not.toContain("author");
+  });
+});
+
+describe("a permission the app's own config declares on a collection", () => {
+  it("keeps the presets it names, whatever the collection is opened to", () => {
+    // The collection's opening narrows only a plugin's naming: the app's own
+    // declaration is the app's word, and reaches the presets it names as before.
+    const config: PresetDeclarationSource = {
+      collections: [{ slug: "posts", grants: { presets: ["editor"] } }],
+      permissions: [
+        { action: "export", resource: "posts", presets: ["admin"] },
+      ],
+    };
+    expect(
+      holders(config, { action: "export", resource: "posts", owner: "app" })
+    ).toEqual(["admin"]);
+  });
 });
