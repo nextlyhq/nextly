@@ -47,7 +47,10 @@ import type {
 } from "../types";
 import { fieldsHiddenByCondition } from "../utils/condition-visibility";
 import { formAvailabilityNow } from "../utils/form-closing";
-import { normalizeFormSettings } from "../utils/form-settings";
+import {
+  DEFAULT_FORM_SETTINGS,
+  normalizeFormSettings,
+} from "../utils/form-settings";
 import { transformFormData } from "../utils/generate-schema";
 import { foldOtherAnswer } from "../utils/other-choice";
 import { visitorWordsFor, type VisitorWords } from "../utils/visitor-words";
@@ -119,13 +122,23 @@ function textOf(value: unknown): string | undefined {
 }
 
 /**
- * A setting's words as the form's author stored them, if any: read from the
+ * A setting's words as the form's author wrote them, if any: read from the
  * stored settings, which the normalized ones fill with English defaults.
+ * The Form Builder saves those defaults with every form, so a stored value
+ * that is the English default is read as none written, and the page's own
+ * words stand in.
  */
-function ownSetting(settings: unknown, key: string): string | undefined {
-  return typeof settings === "object" && settings !== null
-    ? textOf((settings as Record<string, unknown>)[key])
-    : undefined;
+function ownSetting(
+  settings: unknown,
+  key: "submitButtonText" | "successMessage" | "confirmationMessage"
+): string | undefined {
+  if (typeof settings !== "object" || settings === null) return undefined;
+  const stored = textOf((settings as Record<string, unknown>)[key]);
+  const english =
+    key === "submitButtonText"
+      ? DEFAULT_FORM_SETTINGS.submitButtonText
+      : DEFAULT_FORM_SETTINGS.successMessage;
+  return stored === english ? undefined : stored;
 }
 
 /**

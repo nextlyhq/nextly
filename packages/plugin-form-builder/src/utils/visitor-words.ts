@@ -16,6 +16,8 @@
  */
 import { z } from "zod";
 
+import { DEFAULT_FORM_SETTINGS } from "../config/defaults";
+
 /** Every word a visitor may read that a form's author did not write. */
 export interface VisitorWords {
   /** The send button, where the author wrote no words for it. */
@@ -82,11 +84,12 @@ export type SiteVisitorWords = Readonly<
 /** The plugin's own words, per language it ships. */
 export const BUILT_IN_VISITOR_WORDS: Readonly<Record<string, VisitorWords>> = {
   en: {
-    submit: "Submit",
+    // The plugin's own defaults, as a form without words of its own stores them.
+    submit: DEFAULT_FORM_SETTINGS.submitButtonText,
     choose: "Choose…",
     required: "required",
     requiredNote: "Required",
-    sent: "Thank you for your submission!",
+    sent: DEFAULT_FORM_SETTINGS.successMessage,
     invalid: "Some answers weren't accepted. Please check them and send again.",
     closed: "This form isn't taking answers right now.",
     error: "Something went wrong. Please try again.",

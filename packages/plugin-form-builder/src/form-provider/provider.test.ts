@@ -312,6 +312,27 @@ describe("the forms plugin as a provider", () => {
       });
     });
 
+    it("reads the English defaults the Form Builder saves as no words of the author's", async () => {
+      // What the builder stores for a form whose author changed neither.
+      const { forms } = provider([
+        {
+          ...UNWORDED,
+          settings: {
+            confirmationType: "message",
+            submitButtonText: "Submit",
+            successMessage: "Thank you for your submission!",
+          },
+        },
+      ]);
+      const described = await forms.describe("f1", { ...PUBLIC, locale: "fr" });
+      if ("unavailable" in described) throw new Error("described as gone");
+      expect(described.submitText).toBe("Envoyer");
+      expect(described.afterSending).toEqual({
+        kind: "message",
+        message: "Merci pour votre envoi !",
+      });
+    });
+
     it("gives a required radio list offering Other no reason of its own", async () => {
       const { forms } = provider([
         {
