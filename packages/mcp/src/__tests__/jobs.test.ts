@@ -570,7 +570,17 @@ describe("the Tasks requests", () => {
       const answer = await session.request(method, taskParams(method, taskId), {
         tasks: false,
       });
-      expect(answer.error?.code, method).toBe(-32601);
+      // Missing Required Client Capability, naming the extension to declare,
+      // as the Tasks extension has a server answer such a request.
+      expect(answer.error?.code, method).toBe(-32021);
+      expect(
+        (answer.error as { data?: unknown } | undefined)?.data,
+        method
+      ).toEqual({
+        requiredCapabilities: {
+          extensions: { "io.modelcontextprotocol/tasks": {} },
+        },
+      });
     }
     expect(runs.runs.get("run-2")?.state).toBe("queued");
     expect(runs.ran).toEqual(["entries.export", "entries.export"]);
@@ -740,7 +750,7 @@ describe("a long tool's call, for an app that follows tasks (the official client
     expect(await task.snapshot()).toMatchObject({ status: "cancelled" });
   });
 
-  it("reports a failed run as a failed task, in the engine's words", async () => {
+  it("reports a failed run as a completed task holding a tool error, in the engine's words", async () => {
     const runs = new FixtureRuns();
     const session = await officialTasksSession(jobTools(runs));
     const execution = await session.callTool("export_entries", {
@@ -753,11 +763,22 @@ describe("a long tool's call, for an app that follows tasks (the official client
         message: "The storage didn't answer.",
       },
     });
+    // A run that failed is a tool error, which the Tasks extension has a
+    // completed task carry; `failed` is for a fault of the protocol itself.
     const outcome = await session.task(startedTask(execution)).result();
-    expect(outcome.status).toBe("failed");
-    expect(outcome.status === "failed" && outcome.error.message).toBe(
-      "The storage didn't answer."
-    );
+    expect(outcome.status).toBe("completed");
+    const result =
+      outcome.status === "completed"
+        ? (outcome.result as {
+            isError?: boolean;
+            structuredContent?: { error?: { code?: string; message?: string } };
+          })
+        : undefined;
+    expect(result?.isError).toBe(true);
+    expect(result?.structuredContent?.error).toMatchObject({
+      code: "STORAGE_READ_TIMEOUT",
+      message: "The storage didn't answer.",
+    });
   });
 
   it("never answers for a run under a tool that didn't start it", async () => {
@@ -1081,14 +1102,19 @@ describe("a failed task's error", () => {
       { taskId },
       { tasks: true }
     );
-    const error = read.result?.error as
-      | { message?: string; data?: { code?: string } }
+    expect(read.result?.status).toBe("completed");
+    const result = read.result?.result as
+      | {
+          isError?: boolean;
+          structuredContent?: { error?: { code?: string; message?: string } };
+        }
       | undefined;
-    expect(read.result?.status).toBe("failed");
+    expect(result?.isError).toBe(true);
+    const error = result?.structuredContent?.error;
     expect(error?.message?.length).toBeGreaterThan(0);
     expect(error?.message?.length).toBeLessThanOrEqual(1_000);
-    expect(error?.data?.code?.length).toBeGreaterThan(0);
-    expect(error?.data?.code?.length).toBeLessThanOrEqual(100);
+    expect(error?.code?.length).toBeGreaterThan(0);
+    expect(error?.code?.length).toBeLessThanOrEqual(100);
   });
 });
 
