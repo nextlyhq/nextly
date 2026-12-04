@@ -42,6 +42,7 @@ import {
 // durable `media.*` event in the same transaction as the row change.
 import { actorForWrite, type RequestActor } from "../auth/request-actor";
 import { contentHashOf } from "../domains/media/hash-backfill/content-hash";
+import { withoutFingerprint } from "../domains/media/hash-backfill/without-fingerprint";
 import {
   lockMediaFolders,
   lockMediaItems,
@@ -138,8 +139,7 @@ type StoredMediaRow = Media & { sizes?: unknown; sha256?: unknown };
  * receives.
  */
 function handedBack(row: StoredMediaRow): Media {
-  const { sha256: _fingerprint, ...rest } = withoutStoredSizes(row);
-  return rest;
+  return withoutFingerprint(withoutStoredSizes(row));
 }
 
 export class MediaService extends BaseService {
@@ -778,7 +778,7 @@ export class MediaService extends BaseService {
         success: true,
         statusCode: 201,
         message: "Media uploaded successfully",
-        data: handedBack(mediaRecord as unknown as StoredMediaRow),
+        data: handedBack(mediaRecord),
       };
     } catch (error) {
       this.logger.error("[MediaService] Upload media error", { error: error });
