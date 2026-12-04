@@ -198,6 +198,8 @@ interface TodayFieldOption {
   image?: string;
   /** Added, optional: an option's icon, where pictures are offered. */
   icon?: string;
+  /** Added, optional: whether a shuffled list keeps the option in place. */
+  keepInPlace?: boolean;
 }
 
 interface TodayFieldOptionsEditorProps {
@@ -218,6 +220,8 @@ interface TodayFieldOptionsEditorProps {
   };
   /** Added, optional and off by default: values behind a "Show values" switch. */
   valuesSwitch?: boolean;
+  /** Added, optional and off by default: a "Keep in place" box per option. */
+  keepInPlace?: boolean;
 }
 
 interface TodayConditionRange {
@@ -397,6 +401,7 @@ type FieldUiVerdicts = {
         description?: string;
         image?: string;
         icon?: string;
+        keepInPlace?: boolean;
       }>,
       idPrefix?: string
     ) => TodayFieldOption[],

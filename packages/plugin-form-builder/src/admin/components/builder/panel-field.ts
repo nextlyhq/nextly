@@ -206,9 +206,10 @@ export function fromPanelField(field: FieldSettingsField): AnyFormField {
 }
 
 /**
- * A choice as the form stores it: its words and value, and its description
- * and picture where it has them. The panel's options carry them through
- * unchanged, though its own type has no place for them.
+ * A choice as the form stores it: its words and value, and its description,
+ * picture and whether it keeps its place where it has them. The panel's
+ * options carry them through unchanged, though its own type has no place for
+ * them.
  */
 function storedOption(option: { label: string; value: string }): {
   label: string;
@@ -216,11 +217,13 @@ function storedOption(option: { label: string; value: string }): {
   description?: string;
   image?: string;
   icon?: string;
+  keepInPlace?: boolean;
 } {
-  const { description, image, icon } = option as {
+  const { description, image, icon, keepInPlace } = option as {
     description?: unknown;
     image?: unknown;
     icon?: unknown;
+    keepInPlace?: unknown;
   };
   return {
     label: option.label,
@@ -228,6 +231,7 @@ function storedOption(option: { label: string; value: string }): {
     ...(typeof description === "string" ? { description } : {}),
     ...(typeof image === "string" ? { image } : {}),
     ...(typeof icon === "string" ? { icon } : {}),
+    ...(typeof keepInPlace === "boolean" ? { keepInPlace } : {}),
   };
 }
 
