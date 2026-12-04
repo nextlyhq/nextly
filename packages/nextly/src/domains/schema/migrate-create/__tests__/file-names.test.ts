@@ -17,6 +17,8 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import type { CompanionMigrationSpec } from "../../../i18n/migration/types";
+import { writeLocalizationMigrationFile } from "../../../i18n/migration/write-migration-file";
 import { migrationBaseName } from "../format-file";
 import { generateMigration, type MinimalConfigEntity } from "../generate";
 import {
@@ -104,6 +106,26 @@ describe("slugs with hyphens, underscores and capitals", () => {
       "meta/20260709_210405_006_add_site_settings.snapshot.json",
     ]);
     for (const path of written) expect(baseOf(path)).toMatch(ONE_STYLE);
+  });
+
+  it("the localization writer's file, for a hyphenated slug", () => {
+    const spec: CompanionMigrationSpec = {
+      dialect: "sqlite",
+      collection: "site-settings",
+      kind: "collection",
+      mainTable: "dc_site_settings",
+      companionTable: "dc_site_settings_locales",
+      defaultLocale: "en",
+      parentIdType: "TEXT",
+      columns: [{ name: "tagline", kind: "text" }],
+    };
+    const path = writeLocalizationMigrationFile(migrationsDir, spec, {
+      direction: "enable",
+      now: NOW,
+    });
+    expect(path.slice(migrationsDir.length + 1)).toBe(
+      `${STAMP}_enable_localization_site_settings.sql`
+    );
   });
 
   it("a plugin's modules, generated and blank", () => {

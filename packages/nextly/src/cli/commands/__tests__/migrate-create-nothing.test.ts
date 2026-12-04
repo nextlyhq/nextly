@@ -8,6 +8,10 @@
  * migrations folder, snapshots and companion files included, is compared
  * before and after the second run, so a run that wrote a snapshot or a stray
  * companion file without a migration is caught too.
+ *
+ * Here too, as the one file that drives the command: a blank migration's file
+ * is named in the one style every migration file is (`file-names.test.ts`),
+ * whatever name it is given.
  */
 import {
   mkdtempSync,
@@ -86,8 +90,12 @@ interface Run {
   said: string[];
 }
 
-/** `migrate:create` over `config`, as `--non-interactive` runs it. */
-async function migrateCreate(config: unknown): Promise<Run> {
+/** `migrate:create <name>` over `config` with `options`, as `--non-interactive` runs it. */
+async function migrateCreate(
+  config: unknown,
+  name = "change",
+  options: { blank?: boolean } = {}
+): Promise<Run> {
   loaded.config = config;
   // A clock a millisecond on per run, so no two runs share a file's timestamp.
   clock += 1;
@@ -105,7 +113,7 @@ async function migrateCreate(config: unknown): Promise<Run> {
   const context = { logger, options: {}, cwd: dir } as CommandContext;
   setNonInteractive(true);
   try {
-    await runMigrateCreate("change", { cwd: dir }, context);
+    await runMigrateCreate(name, { cwd: dir, ...options }, context);
     return { exit: undefined, said };
   } catch (error) {
     const match = /^exit (\d+)$/.exec((error as Error).message);
@@ -188,5 +196,19 @@ describe("migrate:create with no pending schema changes", () => {
     expect(printed.indexOf(sentence)).toBeLessThan(
       printed.indexOf("Exit codes:")
     );
+  });
+});
+
+describe("a blank migration's file", () => {
+  it("is named in the one style, whatever name it is given", async () => {
+    const run = await migrateCreate(project, "Seed Site-Settings", {
+      blank: true,
+    });
+    expect(run.exit).toBeUndefined();
+    // The clock above: 2026-10-28 12:00:00 UTC and this run's millisecond.
+    const stamp = `20261028_120000_${String(clock).padStart(3, "0")}`;
+    expect(Object.keys(migrationsOnDisk())).toEqual([
+      `${stamp}_seed_site_settings.sql`,
+    ]);
   });
 });
