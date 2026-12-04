@@ -28,7 +28,7 @@
  * form. A save the page refused for a field shown here offers "Show me",
  * which opens this dialog on that field's tab with the field focused.
  *
- * @module admin/editor/settings-dialog
+ * @module admin/editor/page-settings/settings-dialog
  */
 import type { DocumentKind } from "@nextlyhq/blocks-engine";
 import { MESSAGE_WORDS, PROPERTY_WORDS } from "@nextlyhq/builder";
@@ -67,24 +67,24 @@ import {
   PAGE_BUILDER_PLUGIN_NAME,
   SITE_SETTINGS_ROUTE_PATH,
   type SiteSettingsRead,
-} from "../../library-contract";
-import { PAGE_BUILDER_SETTINGS_PLACE } from "../../settings-place-contract";
-import { lazyPart } from "../lazy-part";
-
-import { ManageSetsContext } from "./header-footer/manage-sets";
-import { holdsPageCode, pageCodeShown } from "./page-code-shown";
-import type { SettingsAddress } from "./settings-address";
-import type { PageCodeTab as PageCodeTabPart } from "./settings-code";
-import { PageFieldsTab, usePageFields } from "./settings-fields";
-import { DocumentGeneral, PageGeneral } from "./settings-general";
-import type { SettingsPlace } from "./settings-place";
+} from "../../../library-contract";
+import { PAGE_BUILDER_SETTINGS_PLACE } from "../../../settings-place-contract";
+import { lazyPart } from "../../lazy-part";
+import { ManageSetsContext } from "../header-footer/manage-sets";
 import {
   keepEnterFromThePage,
   mayOpenSiteSettings,
   SiteSettingsDialog,
   type SettingsBreakpoints,
   type SiteSettingsQuery,
-} from "./settings-site";
+} from "../settings-site";
+
+import { holdsPageCode, pageCodeShown } from "./page-code-shown";
+import type { SettingsAddress } from "./settings-address";
+import type { PageCodeTab as PageCodeTabPart } from "./settings-code";
+import { PageFieldsTab, usePageFields } from "./settings-fields";
+import { DocumentGeneral, PageGeneral } from "./settings-general";
+import type { SettingsPlace } from "./settings-place";
 import {
   SettingsTabRequestContext,
   type SettingsTabRequest,

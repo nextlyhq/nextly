@@ -7,7 +7,7 @@
  * never a title), then the page's title. Approximate, because the site's own
  * metadata callback decides the published tags in the end.
  *
- * @module admin/editor/share-preview
+ * @module admin/editor/page-settings/share-preview
  */
 import {
   deriveSeoFromDocument,

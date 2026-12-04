@@ -13,7 +13,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { SiteCodeChecked } from "../../library-contract";
+import type { SiteCodeChecked } from "../../../library-contract";
 
 /** Each dry run's body, in order. */
 const writes: Record<string, unknown>[] = [];

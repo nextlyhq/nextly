@@ -10,7 +10,7 @@
  * Another top-level field the builder edits is a line with "Open in
  * builder" for it, never an editor inside the dialog.
  *
- * @module admin/editor/settings-fields
+ * @module admin/editor/page-settings/settings-fields
  */
 import {
   navigateTo,
@@ -22,7 +22,7 @@ import {
 import { Button } from "@nextlyhq/ui";
 import { useMemo, type JSX, type ReactNode } from "react";
 
-import { builderAddress } from "./mount/builder-address";
+import { builderAddress } from "../mount/builder-address";
 
 /** What Fields draws, or null where nothing is left for it. */
 export interface PageFields {

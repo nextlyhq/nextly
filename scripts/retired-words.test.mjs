@@ -267,7 +267,7 @@ const FAILS_IN_PLACE = [
   },
   {
     rule: "fields-tab",
-    file: "packages/plugin-page-builder/src/admin/editor/settings-dialog.tsx",
+    file: "packages/plugin-page-builder/src/admin/editor/page-settings/settings-dialog.tsx",
     texts: ["Fields"],
   },
 ];
@@ -337,7 +337,7 @@ describe("the retired words", () => {
       expect.arrayContaining([
         "packages/builder/src/glossary/editor-words.ts",
         "packages/builder/src/shell/shell-top-bar.tsx",
-        "packages/plugin-page-builder/src/admin/editor/settings-dialog.tsx",
+        "packages/plugin-page-builder/src/admin/editor/page-settings/settings-dialog.tsx",
         "packages/admin/src/components/features/api-keys/CreateApiKeyForm.tsx",
         "packages/blocks-engine/src/style/site-tokens.ts",
       ])

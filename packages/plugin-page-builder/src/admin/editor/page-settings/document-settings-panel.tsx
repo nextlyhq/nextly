@@ -13,7 +13,7 @@
  * result row is what a plugin that edits SEO draws there (`settings-search`),
  * or, where none does, the builder's own summary.
  *
- * @module admin/editor/document-settings-panel
+ * @module admin/editor/page-settings/document-settings-panel
  */
 import type { DocumentKind } from "@nextlyhq/blocks-engine";
 import {
@@ -38,9 +38,9 @@ import {
   HOMEPAGE_BADGE,
   homePageAddressLine,
   OWN_ADDRESS_LABEL,
-} from "../../home-page/words";
-import { useIsHomePage } from "../home-page-client";
-import { PageLayoutPicker } from "../page-layout";
+} from "../../../home-page/words";
+import { useIsHomePage } from "../../home-page-client";
+import { PageLayoutPicker } from "../../page-layout";
 
 import { useSavedAddress, type SettingsAddress } from "./settings-address";
 import type { SettingsPlace } from "./settings-place";

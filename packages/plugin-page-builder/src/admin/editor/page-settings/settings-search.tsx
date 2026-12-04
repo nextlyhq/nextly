@@ -11,7 +11,7 @@
  * The builder never decides whether a plugin edits SEO for the page: that
  * is the plugin's to say, by the same rule its SEO tab is drawn by.
  *
- * @module admin/editor/settings-search
+ * @module admin/editor/page-settings/settings-search
  */
 import {
   TargetSlot,
@@ -21,16 +21,16 @@ import {
 } from "@nextlyhq/plugin-sdk/admin";
 import type { ReactNode } from "react";
 
-import { PAGE_BUILDER_PLUGIN_NAME } from "../../library-contract";
+import { PAGE_BUILDER_PLUGIN_NAME } from "../../../library-contract";
 import {
   loopCollectionsPath,
   type LoopCollectionsResponse,
-} from "../../loop-collections-contract";
+} from "../../../loop-collections-contract";
 import {
   PAGE_BUILDER_SETTINGS_PLACE,
   type PageBuilderSettingsBlockProps,
-} from "../../settings-place-contract";
-import { loopCollectionsOf } from "../loop-collections-client";
+} from "../../../settings-place-contract";
+import { loopCollectionsOf } from "../../loop-collections-client";
 
 import type { SettingsPlace } from "./settings-place";
 

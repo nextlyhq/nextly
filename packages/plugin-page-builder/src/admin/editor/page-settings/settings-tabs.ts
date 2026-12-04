@@ -3,7 +3,7 @@
  * to save, and how the field is found and focused once that tab is shown.
  * Its own module, free of the dialog, so the rule is testable on its own.
  *
- * @module admin/editor/settings-tabs
+ * @module admin/editor/page-settings/settings-tabs
  */
 import type { EntryFieldTab } from "@nextlyhq/plugin-sdk/admin";
 

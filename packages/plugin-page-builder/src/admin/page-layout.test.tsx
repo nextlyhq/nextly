@@ -114,7 +114,7 @@ import {
   useUnsavedPageChoice,
 } from "./page-layout";
 import { useComponentFacts } from "./component-facts-client";
-import { DocumentSettingsPanel } from "./editor/document-settings-panel";
+import { DocumentSettingsPanel } from "./editor/page-settings/document-settings-panel";
 import { withBuilderSets } from "./editor/inspector/editor-inspector";
 import { ManageSetsContext } from "./editor/header-footer/manage-sets";
 

@@ -96,7 +96,6 @@ import {
 } from "./design/site-style-history";
 import { offerableTokens } from "./design/site-style-studios";
 import { UsageHereField } from "./design/usage-here";
-import { useEditorSettings, usePageFacts } from "./editor-settings";
 import type { CardVerbs, EditorView } from "./editor-view";
 import { regionRefusal } from "./header-footer/region-card";
 import {
@@ -135,6 +134,15 @@ import { useOpenAtSection } from "./mount/use-open-at-section";
 import { usePageCheckFacts } from "./page-check-facts";
 import { usePageDataCount } from "./page-read-meter";
 import {
+  useEditorSettings,
+  usePageFacts,
+} from "./page-settings/editor-settings";
+import { useSettingsPlace } from "./page-settings/settings-place";
+import {
+  SettingsTabRequestContext,
+  useSettingsTabRequestState,
+} from "./page-settings/settings-tab-request";
+import {
   EditorInsertPicker,
   editorPanelRenderer,
   useEditorPanels,
@@ -142,11 +150,6 @@ import {
 } from "./panels/editor-panels";
 import { FieldAllowContext, type FieldAllow } from "./panels/field-allow";
 import { useProvidedChecks } from "./provided-checks";
-import { useSettingsPlace } from "./settings-place";
-import {
-  SettingsTabRequestContext,
-  useSettingsTabRequestState,
-} from "./settings-tab-request";
 import {
   TemplatePreviewScope,
   useDrawnTemplate,

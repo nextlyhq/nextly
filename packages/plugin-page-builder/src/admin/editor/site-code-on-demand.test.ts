@@ -26,7 +26,7 @@ vi.mock("./breakpoint-removal-step", async importOriginal => {
 
 // One import for the file: a module imported once is not imported again.
 beforeAll(async () => {
-  await import("./settings-dialog");
+  await import("./page-settings/settings-dialog");
 });
 
 describe("the settings dialog", () => {

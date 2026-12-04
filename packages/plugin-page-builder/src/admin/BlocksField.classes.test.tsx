@@ -189,7 +189,7 @@ vi.mock("@nextlyhq/builder/shell", async importOriginal => {
 
 // Counts the Settings dialog's mounts: its breakpoint section holds its own
 // draft, so a style step undone or redone has to mount it afresh.
-vi.mock("./editor/settings-dialog", () => ({
+vi.mock("./editor/page-settings/settings-dialog", () => ({
   SettingsDialog: (): null => {
     React.useEffect(() => {
       managerMounts += 1;

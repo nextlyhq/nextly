@@ -3,7 +3,7 @@
  * (a page, or a design drawing a collection's entries) and what a tab there
  * may change, the document's own metadata, through one undoable edit.
  *
- * @module admin/editor/settings-place
+ * @module admin/editor/page-settings/settings-place
  */
 import type {
   BlockDocument,
@@ -22,12 +22,11 @@ import type { Control, FieldValues } from "react-hook-form";
 import type {
   PageBuilderSettingsContext,
   PageBuilderSettingsTabProps,
-} from "../../settings-place-contract";
-
+} from "../../../settings-place-contract";
 import {
   useOwnDesignEntry,
   useTemplateCollection,
-} from "./templates/template-preview-strip";
+} from "../templates/template-preview-strip";
 
 /** What the dialog draws the place with. */
 export interface SettingsPlace {

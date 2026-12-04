@@ -4,7 +4,7 @@
  * The one read of a page's saved address, which Settings and the right panel
  * share: asked only for a saved page, and asked again after each save.
  *
- * @module admin/editor/settings-address.test
+ * @module admin/editor/page-settings/settings-address.test
  */
 import { renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";

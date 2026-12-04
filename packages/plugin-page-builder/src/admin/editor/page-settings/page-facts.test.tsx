@@ -6,7 +6,7 @@
  * worked out afresh on every render, so Settings, drawn again only for a
  * value that changed, is not drawn again for a render beside it.
  *
- * @module admin/editor/page-facts.test
+ * @module admin/editor/page-settings/page-facts.test
  */
 import { act, renderHook } from "@testing-library/react";
 import { useForm, type FieldValues } from "react-hook-form";

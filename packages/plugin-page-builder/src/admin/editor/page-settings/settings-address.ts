@@ -3,17 +3,17 @@
  * the one saved. Its own module, free of the dialog, so the editor that
  * gathers these facts does not load the dialog to do it.
  *
- * @module admin/editor/settings-address
+ * @module admin/editor/page-settings/settings-address
  */
 import { usePluginRoute } from "@nextlyhq/plugin-sdk/admin";
 import { useEffect, useRef } from "react";
 
-import { PAGE_BUILDER_PLUGIN_NAME } from "../../library-contract";
+import { PAGE_BUILDER_PLUGIN_NAME } from "../../../library-contract";
 import {
   pageAddressPath,
   type PageAddressResponse,
   type PageReference,
-} from "../../pages-search-contract";
+} from "../../../pages-search-contract";
 
 /**
  * The page whose address Settings shows, and how its slug stands: the address

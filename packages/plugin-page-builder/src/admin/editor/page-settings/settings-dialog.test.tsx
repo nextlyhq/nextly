@@ -38,14 +38,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   compositeOver,
   contrastRatio,
-} from "../../../../ui/src/styles/contrast/color";
+} from "../../../../../ui/src/styles/contrast/color";
 import {
   parseThemeScale,
   parseThemeTokens,
-} from "../../../../ui/src/styles/contrast/parse-theme";
-import { resolveColor } from "../../../../ui/src/styles/contrast/resolve";
-import type { SiteCodeRead, SiteSettingsRead } from "../../library-contract";
-import type { PageAddressResponse } from "../../pages-search-contract";
+} from "../../../../../ui/src/styles/contrast/parse-theme";
+import { resolveColor } from "../../../../../ui/src/styles/contrast/resolve";
+import type { SiteCodeRead, SiteSettingsRead } from "../../../library-contract";
+import type { PageAddressResponse } from "../../../pages-search-contract";
 import {
   settingsAddressOf,
   useSavedRevision,
@@ -106,11 +106,11 @@ const searchAsked: Record<string, unknown>[] = [];
 const navigateTo = vi.fn();
 
 // The Homepage setting reads its own routes; it is tested on its own.
-vi.mock("./settings-homepage", () => ({ HomepageSetting: () => null }));
+vi.mock("../settings-homepage", () => ({ HomepageSetting: () => null }));
 
 /** The site's homepage, as every surface reads it. */
 let homeRead: unknown = { state: "ready", mode: "pages", page: null };
-vi.mock("../home-page-client", () => ({
+vi.mock("../../home-page-client", () => ({
   useHomePage: () => homeRead,
   homePageIdOf: (home: { state: string; page?: { id: string } | null }) =>
     home.state === "ready" ? (home.page?.id ?? null) : null,
@@ -263,7 +263,7 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
 
 // The header & footer menu has tests of its own; here it only takes its
 // place, and says whether it was held.
-vi.mock("../page-layout", () => ({
+vi.mock("../../page-layout", () => ({
   PageLayoutPicker: ({ disabled }: { disabled?: boolean }) => (
     <div
       role="group"
@@ -303,7 +303,7 @@ vi.mock("@nextlyhq/builder/shell", async importOriginal => ({
   ),
 }));
 
-import { ManageSetsContext } from "./header-footer/manage-sets";
+import { ManageSetsContext } from "../header-footer/manage-sets";
 import {
   SettingsTabRequestContext,
   useSettingsTabRequestState,
@@ -1602,7 +1602,7 @@ function lowestRatioUnderIndigo(classes: string[]): {
 } {
   const here = dirname(fileURLToPath(import.meta.url));
   const css = readFileSync(
-    resolve(here, "../../../../ui/src/styles/theme.css"),
+    resolve(here, "../../../../../ui/src/styles/theme.css"),
     "utf8"
   );
   const theme = parseThemeTokens(css);

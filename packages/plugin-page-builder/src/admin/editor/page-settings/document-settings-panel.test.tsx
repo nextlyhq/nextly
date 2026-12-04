@@ -4,7 +4,7 @@
  * The right panel with nothing selected: each document's own settings, and
  * every row writing the entry's own form, as Settings does.
  *
- * @module admin/editor/document-settings-panel.test
+ * @module admin/editor/page-settings/document-settings-panel.test
  */
 import type { DocumentKind } from "@nextlyhq/blocks-engine";
 import {
@@ -94,11 +94,11 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
 // The one header & footer picker, tested where it lives.
 /** Whether the page on screen is the site's homepage. */
 const homepage = vi.hoisted(() => ({ is: false }));
-vi.mock("../home-page-client", () => ({
+vi.mock("../../home-page-client", () => ({
   useIsHomePage: (page: unknown) => page !== undefined && homepage.is,
 }));
 
-vi.mock("../page-layout", () => ({
+vi.mock("../../page-layout", () => ({
   PageLayoutPicker: ({ disabled }: { disabled?: boolean }) => (
     <p>
       {disabled === true

@@ -2,7 +2,7 @@
  * What Page settings show of a page's own code, decided on its own so the
  * rule is testable apart from the dialog.
  *
- * @module admin/editor/page-code-shown
+ * @module admin/editor/page-settings/page-code-shown
  */
 import type { DocumentCode } from "@nextlyhq/blocks-engine";
 

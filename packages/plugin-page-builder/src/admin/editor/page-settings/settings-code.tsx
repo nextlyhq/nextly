@@ -17,7 +17,7 @@
  * server judges every write with, each refused line named and nothing kept,
  * and kept, like the code, as one edit of the page's document.
  *
- * @module admin/editor/settings-code
+ * @module admin/editor/page-settings/settings-code
  */
 import type { DocumentCode } from "@nextlyhq/blocks-engine";
 import { Button } from "@nextlyhq/ui";
@@ -26,13 +26,12 @@ import { useEffect, useRef, useState, type JSX, type RefObject } from "react";
 import {
   checkCustomCss,
   customCssProblemText,
-} from "../../site-code/css-check";
+} from "../../../site-code/css-check";
 import {
   checkSiteCode,
   readLivePolicy,
   type SiteCodeDraft,
-} from "../site-code-client";
-
+} from "../../site-code-client";
 import {
   PLACES,
   PlaceEditor,
@@ -40,7 +39,7 @@ import {
   Review,
   stepAfter,
   type Step,
-} from "./site-code-settings";
+} from "../site-code-settings";
 
 /** The tab's one line about what it is. */
 const PAGE_CODE_INTRO =

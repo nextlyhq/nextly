@@ -22,19 +22,19 @@ import {
   offerableTokens,
   siteStyleStatus,
 } from "../design/site-style-studios";
-import { DocumentSettingsPanel } from "../document-settings-panel";
-import {
-  openBuilderSets,
-  pageAddressOf,
-  type PageFacts,
-} from "../editor-settings";
 import type { CardVerbs, EditorView } from "../editor-view";
 import { ManageSetsContext } from "../header-footer/manage-sets";
 import { SelectedRegionCard } from "../header-footer/region-card";
 import { inspectedVariantsOf } from "../header-footer/region-editing";
 import { SetSettingsPanel } from "../header-footer/set-settings-panel";
 import { PageReadMeter, type PageDataCount } from "../page-read-meter";
-import type { SettingsPlace } from "../settings-place";
+import { DocumentSettingsPanel } from "../page-settings/document-settings-panel";
+import {
+  openBuilderSets,
+  pageAddressOf,
+  type PageFacts,
+} from "../page-settings/editor-settings";
+import type { SettingsPlace } from "../page-settings/settings-place";
 
 import { viewServices, withSettingMaker } from "./editor-services";
 

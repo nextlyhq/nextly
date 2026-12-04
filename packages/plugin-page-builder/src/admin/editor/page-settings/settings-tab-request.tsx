@@ -9,7 +9,7 @@
  * so what depends on the page's settings (the providers' page checks) is
  * asked again once the author leaves them.
  *
- * @module admin/editor/settings-tab-request
+ * @module admin/editor/page-settings/settings-tab-request
  */
 import { createContext, useMemo, useRef, useState } from "react";
 

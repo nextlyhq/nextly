@@ -27,7 +27,7 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   useCurrentUserId: () => who.userId,
   useDocumentIdentity: () => IDENTITY,
 }));
-vi.mock("./templates/template-preview-strip", () => ({
+vi.mock("../templates/template-preview-strip", () => ({
   useTemplateCollection: () => who.drawn,
   useOwnDesignEntry: () => who.own,
 }));

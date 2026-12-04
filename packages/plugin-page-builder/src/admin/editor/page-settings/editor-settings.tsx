@@ -5,7 +5,7 @@
  * share preview built from the page as it is now, and the dialog the shell's
  * rail opens.
  *
- * @module @nextlyhq/plugin-page-builder/admin/editor/editor-settings
+ * @module @nextlyhq/plugin-page-builder/admin/editor/page-settings/editor-settings
  */
 import type { DocumentKind } from "@nextlyhq/blocks-engine";
 import {
@@ -27,12 +27,12 @@ import {
   type Path,
 } from "react-hook-form";
 
-import { usePageChoiceFollowed } from "../page-layout";
+import { usePageChoiceFollowed } from "../../page-layout";
+import { RemountOnStyleReplay } from "../design/site-style-history";
+import { siteStyleStatus } from "../design/site-style-studios";
+import type { EditorView } from "../editor-view";
+import { ManageSetsContext } from "../header-footer/manage-sets";
 
-import { RemountOnStyleReplay } from "./design/site-style-history";
-import { siteStyleStatus } from "./design/site-style-studios";
-import type { EditorView } from "./editor-view";
-import { ManageSetsContext } from "./header-footer/manage-sets";
 import {
   settingsAddressOf,
   useSavedRevision,

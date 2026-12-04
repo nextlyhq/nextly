@@ -12,7 +12,7 @@
  * settings here as they were: its fields as the form draws them, then its
  * search and sharing the same way.
  *
- * @module admin/editor/settings-general
+ * @module admin/editor/page-settings/settings-general
  */
 import {
   adminMediaSrc,
@@ -28,9 +28,9 @@ import {
   homePageAddressLine,
   OWN_ADDRESS_LABEL,
   OWN_ADDRESS_NOTE,
-} from "../../home-page/words";
-import { useIsHomePage } from "../home-page-client";
-import { PageLayoutPicker } from "../page-layout";
+} from "../../../home-page/words";
+import { useIsHomePage } from "../../home-page-client";
+import { PageLayoutPicker } from "../../page-layout";
 
 import { useSavedAddress, type SettingsAddress } from "./settings-address";
 import type { SettingsPlace } from "./settings-place";

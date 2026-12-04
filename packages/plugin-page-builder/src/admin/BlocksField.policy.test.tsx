@@ -242,7 +242,7 @@ vi.mock("@nextlyhq/builder/shell", async importOriginal => {
 
 // What the Settings dialog is told about the breakpoints is what its manager
 // is: recorded from the dialog, which the shell renders on every pass.
-vi.mock("./editor/settings-dialog", () => ({
+vi.mock("./editor/page-settings/settings-dialog", () => ({
   SettingsDialog: (props: { breakpoints: Record<string, unknown> }): null => {
     seen.breakpoints = props.breakpoints;
     return null;

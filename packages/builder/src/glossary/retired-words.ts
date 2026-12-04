@@ -260,7 +260,7 @@ const COMPONENT_FIELDS =
 
 /** The Page settings tab of a page's own extra fields, now "More details". */
 const PAGE_SETTINGS_DIALOG =
-  "packages/plugin-page-builder/src/admin/editor/settings-dialog.tsx";
+  "packages/plugin-page-builder/src/admin/editor/page-settings/settings-dialog.tsx";
 
 /**
  * "bind" and its forms; "Upper bound", "lower bound" and "bound by" are
