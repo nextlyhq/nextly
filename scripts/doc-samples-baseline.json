@@ -8,6 +8,10 @@
       "samples": 5,
       "compiled": 5
     },
+    "docs/ai/index.mdx": {
+      "samples": 1,
+      "compiled": 1
+    },
     "docs/api-reference/block-document-format.mdx": {
       "samples": 3,
       "compiled": 3
@@ -367,6 +371,10 @@
     "packages/admin/README.md": {
       "samples": 2,
       "compiled": 2
+    },
+    "packages/ai/README.md": {
+      "samples": 1,
+      "compiled": 1
     },
     "packages/blocks-react/README.md": {
       "samples": 4,
