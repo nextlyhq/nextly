@@ -15,6 +15,7 @@ import type {
   VariableReach,
   VariablesAccess,
   VariablesTogether,
+  VariablesUncounted,
   VariablesUsage,
   VariableUsesPage,
 } from "@nextlyhq/builder/shell";
@@ -28,6 +29,7 @@ import { useCallback, useMemo } from "react";
 import {
   PAGE_BUILDER_PLUGIN_NAME,
   VARIABLE_CLEAN_UP_ROUTE_PATH,
+  variableUncountedPath,
   variableUsagePath,
   variableWhereUsedPath,
   VARIABLE_USAGE_IDS_MAX,
@@ -35,6 +37,7 @@ import {
   type VariableCleanUpRequest,
   type VariableKept,
   type VariableTaken,
+  type VariablesUncountedResponse,
   type VariablesUsageResponse,
   type VariableUseItem,
 } from "../library-contract";
@@ -149,6 +152,25 @@ export function useVariablesClient(
     []
   );
 
+  // The pages no count covers, read for the Colours clean-up on a site whose
+  // counts stay floors; an answer it cannot read is unchecked, never clear.
+  const uncounted = useCallback(
+    async (
+      ids: readonly string[],
+      signal: AbortSignal
+    ): Promise<VariablesUncounted> => {
+      const body = await readPluginRoute<VariablesUncountedResponse>({
+        plugin: PAGE_BUILDER_PLUGIN_NAME,
+        path: variableUncountedPath(ids),
+        signal,
+      });
+      return body?.checked === true
+        ? { checked: true, used: body.used }
+        : { checked: false };
+    },
+    []
+  );
+
   const usageTogether = useCallback(
     async (groups: readonly (readonly string[])[], signal: AbortSignal) =>
       togetherFromResponse(
@@ -181,12 +203,13 @@ export function useVariablesClient(
       usage,
       usageTogether,
       uses,
+      uncounted,
       // The shared styles' count: one count fills every usage index.
       count: countSiteUsage,
       ...(openSharedStyle === undefined ? {} : { openSharedStyle }),
       ...(openLook === undefined ? {} : { openLook }),
     }),
-    [usage, usageTogether, uses, openSharedStyle, openLook]
+    [usage, usageTogether, uses, uncounted, openSharedStyle, openLook]
   );
 }
 
