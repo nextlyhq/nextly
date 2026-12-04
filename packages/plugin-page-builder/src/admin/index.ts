@@ -61,8 +61,8 @@ import type {
   ComponentStoreDeleteHost as ComponentStoreDeleteHostPart,
   DeleteComponentReplacement as DeleteComponentReplacementPart,
 } from "./DeleteComponentAction";
+import type { SetBuilderView as SetBuilderViewPart } from "./editor/header-footer/set-builder-view";
 import type { PageBuilderView as PageBuilderViewPart } from "./editor/PageBuilderView";
-import type { SetBuilderView as SetBuilderViewPart } from "./editor/set-builder-view";
 import { registerEntryDesignColumn } from "./entry-design-column";
 import type { EntryDesignSection as EntryDesignSectionPart } from "./EntryDesignSection";
 import type { FontsPage as FontsPagePart } from "./fonts/FontsPage";
@@ -158,7 +158,7 @@ const PageBuilderView: typeof PageBuilderViewPart = lazyPart(() =>
   )
 );
 const SetBuilderView: typeof SetBuilderViewPart = lazyPart(() =>
-  withEditorStylesheet(import("./editor/set-builder-view")).then(
+  withEditorStylesheet(import("./editor/header-footer/set-builder-view")).then(
     m => m.SetBuilderView
   )
 );

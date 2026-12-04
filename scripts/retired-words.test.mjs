@@ -236,12 +236,12 @@ const FAILS_IN_PLACE = [
   },
   {
     rule: "header-footer-areas",
-    file: "packages/plugin-page-builder/src/admin/editor/set-settings-panel.tsx",
+    file: "packages/plugin-page-builder/src/admin/editor/header-footer/set-settings-panel.tsx",
     texts: ["Areas", "No areas yet"],
   },
   {
     rule: "header-footer-layouts",
-    file: "packages/plugin-page-builder/src/admin/editor/header-footer-group.tsx",
+    file: "packages/plugin-page-builder/src/admin/editor/header-footer/header-footer-group.tsx",
     texts: ["Layouts", "Delete layout"],
   },
   {

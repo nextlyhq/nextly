@@ -31,7 +31,7 @@ import {
   CANVAS_READY_ATTRIBUTE,
 } from "../../../canvas/attributes";
 import type { SiteHeaderFooter } from "../../../site-header-footer";
-import { readSiteHeaderFooter } from "../double-header-notice";
+import { readSiteHeaderFooter } from "../header-footer/double-header-notice";
 
 /** The mount point, once the site's page has hydrated it. */
 const READY_MOUNT = `[${CANVAS_MOUNT_ATTRIBUTE}][${CANVAS_READY_ATTRIBUTE}]`;

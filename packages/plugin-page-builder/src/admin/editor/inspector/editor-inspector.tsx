@@ -29,11 +29,11 @@ import {
   type PageFacts,
 } from "../editor-settings";
 import type { CardVerbs, EditorView } from "../editor-view";
-import { ManageSetsContext } from "../manage-sets";
+import { ManageSetsContext } from "../header-footer/manage-sets";
+import { SelectedRegionCard } from "../header-footer/region-card";
+import { inspectedVariantsOf } from "../header-footer/region-editing";
+import { SetSettingsPanel } from "../header-footer/set-settings-panel";
 import { PageReadMeter, type PageDataCount } from "../page-read-meter";
-import { SelectedRegionCard } from "../region-card";
-import { inspectedVariantsOf } from "../region-editing";
-import { SetSettingsPanel } from "../set-settings-panel";
 import type { SettingsPlace } from "../settings-place";
 
 import { viewServices, withSettingMaker } from "./editor-services";

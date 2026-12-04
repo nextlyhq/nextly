@@ -32,7 +32,7 @@ import { usePageChoiceFollowed } from "../page-layout";
 import { RemountOnStyleReplay } from "./design/site-style-history";
 import { siteStyleStatus } from "./design/site-style-studios";
 import type { EditorView } from "./editor-view";
-import { ManageSetsContext } from "./manage-sets";
+import { ManageSetsContext } from "./header-footer/manage-sets";
 import {
   settingsAddressOf,
   useSavedRevision,

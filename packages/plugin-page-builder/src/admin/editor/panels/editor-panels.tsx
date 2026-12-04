@@ -97,18 +97,21 @@ import {
   type OpenPage,
 } from "../design/site-style-studios";
 import type { TextStylesTab as TextStylesTabPart } from "../design/site-text-styles-tab";
-import { readSiteHeaderFooter } from "../double-header-notice";
+import { readSiteHeaderFooter } from "../header-footer/double-header-notice";
 import {
   useEmptyRegionBands,
   type EmptyRegionBands,
-} from "../empty-region-bands";
+} from "../header-footer/empty-region-bands";
+import {
+  usePageRegions,
+  type SelectedRegion,
+} from "../header-footer/selected-region";
+import type { SetMode } from "../header-footer/set-regions";
 import {
   checklistStoreFor,
   designFoldsStoreFor,
 } from "../mount/editor-preference-stores";
 import type { EditorMount } from "../mount/use-editor-mount";
-import { usePageRegions, type SelectedRegion } from "../selected-region";
-import type { SetMode } from "../set-regions";
 
 import {
   admitsComponents,

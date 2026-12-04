@@ -52,7 +52,7 @@ import {
 import { ChevronDown, Eye } from "lucide-react";
 import { useId } from "react";
 
-import type { RegionPreview } from "../region-editing";
+import type { RegionPreview } from "../header-footer/region-editing";
 
 /**
  * What every press asks of the preview: the saved drafts of what the page

@@ -67,13 +67,13 @@ import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 
 import { useBuilderRoute } from "./builder-route-read";
 import { askComponentFactsAgain } from "./component-facts-client";
-import { ManageSetsContext } from "./editor/manage-sets";
+import { ManageSetsContext } from "./editor/header-footer/manage-sets";
 import {
   askToEditRegion,
   askToEndRegionEditing,
   forgetRegionEditAsk,
   isEditingRegionOf,
-} from "./editor/region-edit-asks";
+} from "./editor/header-footer/region-edit-asks";
 import { useHeaderFooterInCode } from "./header-footer-in-code";
 import { HeaderFooterMenu, type MenuSearch } from "./header-footer-menu";
 import { useSetPictures } from "./header-footer-pictures";

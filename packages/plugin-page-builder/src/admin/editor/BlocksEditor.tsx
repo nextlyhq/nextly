@@ -98,6 +98,22 @@ import { offerableTokens } from "./design/site-style-studios";
 import { UsageHereField } from "./design/usage-here";
 import { useEditorSettings, usePageFacts } from "./editor-settings";
 import type { CardVerbs, EditorView } from "./editor-view";
+import { regionRefusal } from "./header-footer/region-card";
+import {
+  inspectedBindingsOf,
+  pageInlineOf,
+  useRegionEditing,
+  useRegionsAsEdited,
+  type RegionEditingHost,
+} from "./header-footer/region-editing";
+import type { SelectedRegion } from "./header-footer/selected-region";
+import type { SetMode } from "./header-footer/set-regions";
+import {
+  SET_HAS_NO_PAGE,
+  SET_TRAIL_ROOT,
+  setRegionRefusal,
+} from "./header-footer/set-words";
+import { useTwoRegionsNotice } from "./header-footer/two-regions-notice";
 import { useBlockCustomCss } from "./inspector/block-custom-css";
 import { editorInspector } from "./inspector/editor-inspector";
 import {
@@ -126,17 +142,6 @@ import {
 } from "./panels/editor-panels";
 import { FieldAllowContext, type FieldAllow } from "./panels/field-allow";
 import { useProvidedChecks } from "./provided-checks";
-import { regionRefusal } from "./region-card";
-import {
-  inspectedBindingsOf,
-  pageInlineOf,
-  useRegionEditing,
-  useRegionsAsEdited,
-  type RegionEditingHost,
-} from "./region-editing";
-import type { SelectedRegion } from "./selected-region";
-import type { SetMode } from "./set-regions";
-import { SET_HAS_NO_PAGE, SET_TRAIL_ROOT, setRegionRefusal } from "./set-words";
 import { useSettingsPlace } from "./settings-place";
 import {
   SettingsTabRequestContext,
@@ -150,7 +155,6 @@ import {
 import { useGoToPlaces } from "./top-bar/editor-go-to";
 import { EditorSearch } from "./top-bar/editor-search";
 import { useEditorTopBar } from "./top-bar/editor-top-bar";
-import { useTwoRegionsNotice } from "./two-regions-notice";
 
 /**
  * The onboarding checklist, rendered only while it has somewhere to go:

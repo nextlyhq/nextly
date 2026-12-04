@@ -116,7 +116,7 @@ import {
 import { useComponentFacts } from "./component-facts-client";
 import { DocumentSettingsPanel } from "./editor/document-settings-panel";
 import { withBuilderSets } from "./editor/inspector/editor-inspector";
-import { ManageSetsContext } from "./editor/manage-sets";
+import { ManageSetsContext } from "./editor/header-footer/manage-sets";
 
 const read = vi.mocked(usePluginRoute);
 const identity = vi.mocked(useDocumentIdentity);
@@ -1417,7 +1417,7 @@ describe("the menu on a site with one header & footer", () => {
 
   it("makes the page its own header named after it, chooses it and starts editing its header in place", async () => {
     answering(oneSet(true));
-    const asks = await import("./editor/region-edit-asks");
+    const asks = await import("./editor/header-footer/region-edit-asks");
     renderInBuilder();
     await choose("Use a different header on this page");
     await vi.waitFor(() =>
@@ -1426,7 +1426,9 @@ describe("the menu on a site with one header & footer", () => {
     expect(ownHeaderWrites.makeOwnHeader).toHaveBeenCalledWith("Pricing");
     // The edit waits for the canvas to draw the new header & footer.
     const edited = vi.fn();
-    const { useRegionAsks } = await import("./editor/region-editing");
+    const { useRegionAsks } = await import(
+      "./editor/header-footer/region-editing"
+    );
     renderHook(() =>
       useRegionAsks({
         cards: [
@@ -1580,7 +1582,7 @@ describe("the menu on a site with one header & footer", () => {
     const options = toasts.success.mock.calls[0]?.[1] as {
       action: { onClick: (event: { preventDefault: () => void }) => void };
     };
-    const asks = await import("./editor/region-edit-asks");
+    const asks = await import("./editor/header-footer/region-edit-asks");
     asks.setEditedRegionSet("own");
     const preventDefault = vi.fn();
     await act(async () => {

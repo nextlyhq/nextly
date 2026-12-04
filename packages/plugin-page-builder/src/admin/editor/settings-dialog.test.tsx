@@ -303,7 +303,7 @@ vi.mock("@nextlyhq/builder/shell", async importOriginal => ({
   ),
 }));
 
-import { ManageSetsContext } from "./manage-sets";
+import { ManageSetsContext } from "./header-footer/manage-sets";
 import {
   SettingsTabRequestContext,
   useSettingsTabRequestState,

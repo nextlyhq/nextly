@@ -73,8 +73,8 @@ import {
 } from "../../home-page-client";
 import { useNewPageDialog } from "../../new-page/new-page-dialog";
 import { deletePage, duplicatePage, renamePage } from "../../pages-client";
-import { SITE_HEADER_FOOTER_DOCS_HREF } from "../double-header-notice";
-import { HeaderFooterGroup } from "../header-footer-group";
+import { SITE_HEADER_FOOTER_DOCS_HREF } from "../header-footer/double-header-notice";
+import { HeaderFooterGroup } from "../header-footer/header-footer-group";
 import { builderAddress } from "../mount/builder-address";
 import { pagesFoldsStoreFor } from "../mount/editor-preference-stores";
 import { useGroupFolds } from "../shared/group-folds";

@@ -22,14 +22,14 @@ import type {
 } from "./canvas/use-render-inputs";
 import type { useComponentSettingHold } from "./components/component-setting-hold";
 import type { ComponentView } from "./components/use-component-view";
+import type { RegionEditingHost } from "./header-footer/region-editing";
+import type { SetMode } from "./header-footer/set-regions";
 import type {
   ReadMediaSummary,
   SearchMediaSummaries,
 } from "./inspector/media-summary-reader";
 import type { EditorMount } from "./mount/use-editor-mount";
 import type { EditorPanels } from "./panels/editor-panels";
-import type { RegionEditingHost } from "./region-editing";
-import type { SetMode } from "./set-regions";
 
 /** Everything the shell's slots are filled from. */
 export type EditorView = EditorMount &

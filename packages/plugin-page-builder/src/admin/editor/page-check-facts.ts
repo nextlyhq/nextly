@@ -33,13 +33,13 @@ import { changeSentence, whereBound } from "../bindings-report/words";
 import { askReadiness } from "../publish-offer";
 
 import { findSitePagesIn } from "./canvas/site-pages-client";
-import type { PageDataCount } from "./page-read-meter";
 import {
   pageAsDrawn,
   regionsShownTwice,
   twoRegionsWords,
   type DrawnRegionFacts,
-} from "./two-regions-notice";
+} from "./header-footer/two-regions-notice";
+import type { PageDataCount } from "./page-read-meter";
 import { usePaused } from "./use-paused";
 
 /** How long editing pauses before the publish question is asked again. */

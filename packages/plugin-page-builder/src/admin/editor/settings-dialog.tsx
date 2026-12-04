@@ -71,7 +71,7 @@ import {
 import { PAGE_BUILDER_SETTINGS_PLACE } from "../../settings-place-contract";
 import { lazyPart } from "../lazy-part";
 
-import { ManageSetsContext } from "./manage-sets";
+import { ManageSetsContext } from "./header-footer/manage-sets";
 import { holdsPageCode, pageCodeShown } from "./page-code-shown";
 import type { SettingsAddress } from "./settings-address";
 import type { PageCodeTab as PageCodeTabPart } from "./settings-code";

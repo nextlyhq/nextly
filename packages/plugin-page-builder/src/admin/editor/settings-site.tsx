@@ -58,7 +58,7 @@ import { lazyPart } from "../lazy-part";
 import { RemovalStatusRow, RemovalStepPanel } from "./breakpoint-removal-step";
 import { undoableHint } from "./breakpoint-undo-flow";
 import { UndoStatusRow, UndoStepPanel } from "./breakpoint-undo-step";
-import { ManageSetsContext } from "./manage-sets";
+import { ManageSetsContext } from "./header-footer/manage-sets";
 import { HomepageSetting } from "./settings-homepage";
 import type { SiteCodeSection as SiteCodeSectionPart } from "./site-code-settings";
 import { SiteCssPrefixSetting } from "./site-css-prefix-setting";

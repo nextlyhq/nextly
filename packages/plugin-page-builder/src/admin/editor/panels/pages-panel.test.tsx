@@ -81,7 +81,7 @@ vi.mock("./collection-templates-group", () => ({
 }));
 
 // The Header & footer group reads its own routes; it is tested on its own.
-vi.mock("../header-footer-group", () => ({
+vi.mock("../header-footer/header-footer-group", () => ({
   HeaderFooterGroup: () => (
     <section aria-label="Header & footer">
       <button type="button" aria-label="Header & footer, 2" />
