@@ -29,6 +29,7 @@
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
 import type { RequestActor } from "../auth/request-actor";
+import type { RoleChangeActor } from "../domains/auth/services/user-role-service";
 import type { RetentionRunner } from "../domains/retention/runner";
 import type { WebhookFastDrainScheduler } from "../domains/webhooks/after-drain";
 import type { MinimalUser } from "../types/auth";
@@ -213,9 +214,12 @@ export class UsersService extends BaseService {
       isActive?: boolean;
       sendWelcomeEmail?: boolean;
       [key: string]: unknown;
-    }
+    },
+    by?: RoleChangeActor
   ): Promise<UserMutationResponse> {
-    return this.mutationService.updateUser(userId, changes);
+    // Who is making the change, for the security rows of the roles it gives
+    // or takes.
+    return this.mutationService.updateUser(userId, changes, "app", by);
   }
 
   /**

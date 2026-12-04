@@ -35,6 +35,7 @@ import {
 } from "../../../init/__tests__/retired-auth-tables-fixture";
 import { ActivityLogService } from "../../../services/dashboard/activity-log-service";
 import { allResources } from "../../../services/dashboard/readable-resources";
+import { runReadsInTransaction } from "../../../shared/lib/read-transaction-scope";
 import { buildAuditLogWriter } from "../../audit/audit-log-writer";
 import { eraseActorPersonalData } from "../../audit/erase-actor-personal-data";
 import { UserMutationService } from "../services/user-mutation-service";
@@ -385,7 +386,7 @@ describe.each(getConfiguredTestDialects())(
       ]);
     });
 
-    it("leaves no row for a deletion rolled back", async () => {
+    it("leaves no row for a deletion rolled back, whoever made it", async () => {
       const kept = await users.createLocalUser({
         email: "deletion-rolled-back@test.local",
         name: "Kept",
@@ -393,12 +394,23 @@ describe.each(getConfiguredTestDialects())(
         isActive: true,
       });
 
-      await expect(
-        handle.adapter.transaction(async () => {
-          await users.deleteUser(kept.id, { type: "user", id: "sentinel" });
-          throw new Error("rolled back on purpose");
-        })
-      ).rejects.toThrow("rolled back on purpose");
+      // A person, and trusted server code: a row naming no account is the
+      // one that would otherwise be written on a connection of its own.
+      for (const actor of [
+        { type: "user" as const, id: "sentinel" },
+        undefined,
+      ]) {
+        // Its reads routed to the transaction, as for any service work
+        // nested in a caller's transaction.
+        await expect(
+          handle.adapter.transaction(tx =>
+            runReadsInTransaction(tx, async () => {
+              await users.deleteUser(kept.id, actor);
+              throw new Error("rolled back on purpose");
+            })
+          )
+        ).rejects.toThrow("rolled back on purpose");
+      }
 
       expect(await accountExists(kept.id)).toBe(true);
       expect(await deletionRowsFor(kept.id)).toEqual([]);

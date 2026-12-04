@@ -119,6 +119,10 @@ import {
   type TokenTable,
 } from "../../auth/services/token-account-binding";
 import {
+  recordUserDeleted,
+  type RoleChangeActor,
+} from "../../auth/services/user-role-service";
+import {
   entryStillReferenced,
   referrersHolding,
 } from "../../collections/services/entry-still-referenced";
@@ -1871,11 +1875,14 @@ export class UserMutationService extends BaseService {
    * @throws NextlyError on DB errors via fromDatabaseError.
    *
    * @param caller - Who the write is made for; see {@link UserWriteCaller}.
+   * @param by - Who is making the change, named by the security rows of the
+   *   roles it gives or takes; none for trusted server code.
    */
   async updateUser(
     userId: number | string,
     changes: UpdateUserData,
-    caller: UserWriteCaller = "app"
+    caller: UserWriteCaller = "app",
+    by?: RoleChangeActor
   ): Promise<UserMutationResponse> {
     try {
       // The person's own to set, through their profile: refused here, first,
@@ -2307,7 +2314,8 @@ export class UserMutationService extends BaseService {
               hasRoleUpdates = await services.userRoles.replaceUserRoles(
                 String(currentUser.id),
                 requestedRoleIds,
-                tx
+                tx,
+                by
               );
             }
             if (withCustomFields) await writeCustomFields(txDb);
@@ -3460,6 +3468,10 @@ export class UserMutationService extends BaseService {
               actor: actor ?? null,
             }
           );
+          // The security log's row for the deletion, last in its
+          // transaction: after every erasure above, so it is written once
+          // the person is gone and names them only by the account's id.
+          await recordUserDeleted(txDb, actor, String(preimage.id));
         }
       });
     } catch (err) {

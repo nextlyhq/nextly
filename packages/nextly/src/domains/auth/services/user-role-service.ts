@@ -139,6 +139,58 @@ function securityActorColumns(
   };
 }
 
+/**
+ * The security row for an account deleted, in the deletion's transaction
+ * `tx`, written by the deletion once it has erased the person: it names who
+ * deleted them and the deleted account's id, and nothing that identifies the
+ * person. A key that deleted it is named by its maker, read in `tx`, with the
+ * key's id in the metadata. Never fails the deletion: the writer absorbs its
+ * own failures.
+ */
+export async function recordUserDeleted(
+  tx: unknown,
+  actor: RequestActor | undefined,
+  deletedUserId: string
+): Promise<void> {
+  const metadata: Record<string, unknown> = {};
+  const by = await deletionActor(tx, actor);
+  const event: AuditEvent = {
+    kind: "user-deleted",
+    targetUserId: deletedUserId,
+    ...securityActorColumns(by, metadata),
+  };
+  // A key whose maker is gone is still named, by its id alone.
+  if (!by && actor?.type === "apiKey" && actor.id !== undefined) {
+    event.actorKind = "apiKey";
+    metadata.apiKeyId = actor.id;
+  }
+  if (Object.keys(metadata).length > 0) event.metadata = metadata;
+  await buildAuditLogWriter(getService as (name: string) => unknown).write(
+    event,
+    { tx }
+  );
+}
+
+/**
+ * Who made a deletion, as its row names them: a person, or a key with its
+ * maker's account; none for trusted server code.
+ */
+async function deletionActor(
+  tx: unknown,
+  actor: RequestActor | undefined
+): Promise<RoleChangeActor | undefined> {
+  if (actor?.id === undefined) return undefined;
+  if (actor.type === "user") return { userId: actor.id, actor };
+  if (actor.type !== "apiKey") return undefined;
+  const apiKeys = getApiKeysTable();
+  const [key] = (await (tx as LastSuperAdminTx)
+    .select({ userId: apiKeys.userId })
+    .from(apiKeys)
+    .where(eq(apiKeys.id, actor.id))
+    .limit(1)) as Array<{ userId: unknown }>;
+  return key ? { userId: String(key.userId), actor } : undefined;
+}
+
 export class UserRoleService extends BaseService {
   constructor(adapter: DrizzleAdapter, logger: Logger) {
     super(adapter, logger);

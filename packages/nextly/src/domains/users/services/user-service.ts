@@ -446,7 +446,7 @@ export class UserService {
   async update(
     userId: string,
     input: UpdateUserInput,
-    _context: RequestContext
+    context: RequestContext
   ): Promise<User> {
     this.logger.debug("Updating user", { userId, input });
 
@@ -464,7 +464,15 @@ export class UserService {
           isActive,
           ...customFields,
         },
-        this.caller
+        this.caller,
+        // The caller's user, named by the security rows of any role the
+        // update gives or takes; none for trusted server code.
+        context.user?.id
+          ? {
+              userId: context.user.id,
+              actor: actorForWrite(undefined, context.user),
+            }
+          : undefined
       );
 
       this.logger.info("User updated", { userId });
