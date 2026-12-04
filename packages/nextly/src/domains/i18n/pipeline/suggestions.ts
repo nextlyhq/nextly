@@ -24,15 +24,11 @@ import { DOCUMENT_VERSION_KEY } from "../../../lib/system-columns";
 import { isPlainObject } from "../../../shared/lib/plain-copy";
 import { transactionTableProbe } from "../../dashboard/table-presence";
 import {
-  COMPANION_LOCALE_COLUMN,
-  COMPANION_PARENT_COLUMN,
-} from "../companion-columns";
-import {
   pruneSources,
+  sourceReaderOf,
   translationSourcesPresent,
 } from "../provenance/source-text";
 import { withComponentShapesOf } from "../runtime/component-shapes";
-import { assembleStoredValue } from "../shared-structure";
 
 import type { SuggestionAcceptance } from "./acceptance";
 import {
@@ -42,6 +38,7 @@ import {
   type DocumentCaller,
   type TranslatedDocument,
 } from "./document-access";
+import { restoreStoredTexts } from "./document-texts";
 import { readableTexts } from "./document-units";
 import { registeredEntity, translationTableOf } from "./source-review";
 import { translationSuggestionsPresent } from "./suggestion-rows";
@@ -143,16 +140,9 @@ async function wholeDocument(
   reading: UnitsReading,
   address: UnitAddress
 ): Promise<Readonly<Record<string, unknown>>> {
-  const { document: read, languages } = reading;
+  const { adapter, stored: rows, origin, document: read, languages } = reading;
   if (address.length === 1) return read.written;
-  // The field is written whole, so the rest of the container is taken as it is
-  // stored: read hooks change what a caller is shown, and their output must not
-  // be saved into texts the suggestion never touched.
   const field = unitField(address);
-  const stored = await storedFieldOf(reading, languages.target, field);
-  if (stored !== undefined) {
-    return { ...read.written, [field]: stored };
-  }
   const { request, context } = caller;
   const whole = await readDocumentIn(
     document,
@@ -161,45 +151,42 @@ async function wholeDocument(
     { draft: true }
   );
   if (whole === null) throw documentNotFound(document, languages.target);
-  return whole;
-}
-
-/**
- * The stored value of one field: the structure its main row keeps with the language's own values
- * assembled on it, as a save reads it back. Undefined where the field keeps no structure of its
- * own, so a caller has no trusted read to take the field's whole value from.
- */
-async function storedFieldOf(
-  { adapter, origin, stored, mainTable }: UnitsReading,
-  locale: string,
-  field: string
-): Promise<unknown> {
+  // Read hooks change what a caller is shown, and the field is written whole,
+  // so their output must not be saved into texts the suggestion never touched:
+  // each text the container holds is put back to the value its language stores,
+  // the held draft's included.
   const record = await registeredEntity(origin);
-  const companion = record
-    ? await withComponentShapesOf(await translationTableOf(adapter, record))
-    : null;
-  const ref = companion?.localizedFields.find(each => each.name === field);
-  if (ref?.sharedStructure === undefined) return undefined;
-  const [row] = await adapter.select<Record<string, unknown>>(mainTable, {
-    where: { and: [{ column: "id", op: "=", value: stored.entryId }] },
-  });
-  if (row === undefined) return undefined;
-  const [translation] = await adapter.select<Record<string, unknown>>(
-    `${mainTable}_locales`,
-    {
-      where: {
-        and: [
-          { column: COMPANION_PARENT_COLUMN, op: "=", value: stored.entryId },
-          { column: COMPANION_LOCALE_COLUMN, op: "=", value: locale },
-        ],
-      },
-    }
+  const companion =
+    record === null ? null : await translationTableOf(adapter, record);
+  if (companion === null) return whole;
+  const shaped = await withComponentShapesOf(companion);
+  if (shaped === null) return whole;
+  const shape = shaped.localizedFields.find(
+    each => each.name === field
+  )?.sharedStructure;
+  if (shape === undefined) return whole;
+  const storedValues = await sourceReaderOf({
+    db: adapter.getDrizzle(),
+    companion,
+    readiness: "ready",
+    entryId: rows.entryId,
+    shapes: new Map(
+      shaped.localizedFields.flatMap(each =>
+        each.sharedStructure === undefined
+          ? []
+          : [[each.name, each.sharedStructure] as const]
+      )
+    ),
+  })(languages.target);
+  const texts = new Map(
+    [...storedValues].flatMap(([path, each]) =>
+      each.value === undefined ? [] : [[path, each.value] as const]
+    )
   );
-  return assembleStoredValue(
-    row[ref.column] ?? row[field],
-    translation === undefined ? [] : [translation[ref.column]],
-    ref.sharedStructure
-  );
+  return {
+    ...whole,
+    [field]: restoreStoredTexts(field, whole[field], shape, texts),
+  };
 }
 
 /** Removes, on `tx`, the source text of one text that nothing names any more. */

@@ -60,7 +60,7 @@ import {
   type DocumentCaller,
   type TranslatedDocument,
 } from "./document-access";
-import { shownTextPaths } from "./document-texts";
+import { shownTextPaths, shownTextValues } from "./document-texts";
 import { translationSuggestionsPresent } from "./suggestion-rows";
 
 /** One translated field, as a caller names it. */
@@ -574,21 +574,24 @@ export async function keepCurrent(
       sources,
       now
     );
+    // The source is named as the person read it: a text their read of the
+    // source withheld says nothing to them, so its record is not moved.
+    const shape = store.companion.localizedFields.find(
+      ref => ref.name === input.field
+    )?.sharedStructure;
+    const shown = shownTextPaths(input.field, value, shape);
+    const sourceRead =
+      sourceLocale === undefined
+        ? null
+        : await readDocumentIn(document, caller, sourceLocale);
+    const sourceShown = new Map(
+      [...shownTextValues(input.field, sourceRead?.[input.field], shape)].map(
+        ([path, text]) => [path, valueFingerprint(text)]
+      )
+    );
     await reviewTexts(
       tx,
-      {
-        ...field,
-        heldDraft,
-        sourceLocale,
-        // What the person was shown of the field: their read, held draft
-        // included, carries each text it showed under its own key.
-        shown: shownTextPaths(
-          input.field,
-          value,
-          store.companion.localizedFields.find(ref => ref.name === input.field)
-            ?.sharedStructure
-        ),
-      },
+      { ...field, heldDraft, sourceLocale, shown, sourceShown },
       sources,
       now
     );

@@ -115,6 +115,8 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
             fields: [
               text({ name: "caption" }),
               text({ name: "secret", access: { read: () => false } }),
+              // Read in every language but English, the source of the rest.
+              text({ name: "foreign", access: { read: notEnglish } }),
             ],
           }),
         ],
@@ -909,6 +911,39 @@ describe.each(getConfiguredTestDialects())(
       expect(caption?.sourceFingerprint).toBe(valueFingerprint("Two"));
       // Her read withheld the secret, so its record stays at the source it was made from.
       expect(secret?.sourceFingerprint).toBe(valueFingerprint("s1"));
+    });
+
+    // Broken by naming the source from its stored records alone: a text the caller's read of the
+    // source withheld was never compared by them, and its record was marked against it all the same.
+    it("marks no caption the source's read withheld", async () => {
+      await boot(dialect);
+      const page = await entry("pages", {
+        title: "Hi",
+        sections: [{ caption: "One", secret: "s1", foreign: "f1" }],
+      });
+      await save(page, "es", {
+        sections: [{ caption: "Uno", secret: "s2", foreign: "f2" }],
+        _provenance: { sections: { origin: "machine", engine: "deepl" } },
+      });
+      await save(page, "en", {
+        sections: [{ caption: "Two", secret: "t1", foreign: "g1" }],
+      });
+
+      // Ann's Spanish read hides the secret; her English read hides the foreign text.
+      await keepShown(page, ANN, "sections");
+      const texts = (
+        await t!.adapter.select<
+          RecordRow & { fieldPath: string; partState: string }
+        >("nextly_translation_provenance")
+      ).filter(
+        row => row.locale === "es" && row.fieldPath.startsWith("sections#")
+      );
+      const byLeaf = (leaf: string) =>
+        texts.find(row => row.fieldPath.endsWith("." + leaf))
+          ?.sourceFingerprint;
+      expect(byLeaf("caption")).toBe(valueFingerprint("Two"));
+      expect(byLeaf("foreign")).toBe(valueFingerprint("g1"));
+      expect(byLeaf("secret")).toBe(valueFingerprint("s1"));
     });
 
     // Broken by taking the live record where the reviewed draft cleared the text: the caption was

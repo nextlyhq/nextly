@@ -96,7 +96,11 @@ export async function reviewTexts(
   field: Pick<
     FieldReview,
     "document" | "locale" | "fieldPath" | "sourceLocale" | "heldDraft"
-  > & { shown: ReadonlySet<string> },
+  > & {
+    shown: ReadonlySet<string>;
+    /** Each shown source text's own fingerprint, as the caller read it. */
+    sourceShown?: ReadonlyMap<string, string>;
+  },
   sources: WriteSources,
   now: Date
 ): Promise<void> {
@@ -118,6 +122,14 @@ export async function reviewTexts(
   )) {
     const fingerprint = present.get(record.fieldPath);
     if (fingerprint === undefined || record.sourceLocale !== sourceLocale) {
+      continue;
+    }
+    // The source is marked as the caller read it: a text their read of the
+    // source withheld was never compared by them, and stays out of date.
+    if (
+      field.sourceShown !== undefined &&
+      field.sourceShown.get(record.fieldPath) !== fingerprint
+    ) {
       continue;
     }
     if (record.sourceFingerprint !== fingerprint) {

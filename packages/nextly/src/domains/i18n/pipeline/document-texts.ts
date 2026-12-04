@@ -138,6 +138,117 @@ export function shownTextPaths(
   return shown;
 }
 
+/**
+ * `container` with each text whose provenance path `stored` names put back to the value it names:
+ * read hooks change what a read shows, and a container is written whole, so a save of one text
+ * inside one takes the others as they are stored rather than as a hook left them. A text `stored`
+ * does not name is left as the read shows it.
+ */
+export function restoreStoredTexts(
+  fieldPath: string,
+  container: unknown,
+  shape: SharedStructureShape | undefined,
+  stored: ReadonlyMap<string, unknown>
+): unknown {
+  if (shape === undefined || container === null || container === undefined) {
+    return container;
+  }
+  const level = (
+    prefix: UnitAddress,
+    at: unknown,
+    atShape: SharedStructureShape
+  ): unknown => {
+    if (atShape.kind === "group") {
+      if (!isPlainObject(at)) return at;
+      return walkLevel(prefix, at, shapeOfRow(at, atShape));
+    }
+    if (!Array.isArray(at)) return at;
+    const keys = rowKeys(at);
+    return at.map((row: unknown, index) => {
+      const id = keys[index];
+      return id !== undefined && isPlainObject(row)
+        ? walkLevel([...prefix, { row: id }], row, shapeOfRow(row, atShape))
+        : row;
+    });
+  };
+  const walkLevel = (
+    prefix: UnitAddress,
+    at: Record<string, unknown>,
+    atShape: SharedStructureShape
+  ): Record<string, unknown> => {
+    const out = { ...at };
+    for (const field of atShape.texts) {
+      if (Object.hasOwn(out, field)) {
+        const path = unitProvenancePath([...prefix, { field }]);
+        if (stored.has(path)) out[field] = stored.get(path);
+      }
+    }
+    for (const [field, inner] of Object.entries(atShape.inner)) {
+      if (Object.hasOwn(out, field)) {
+        out[field] = level([...prefix, { field }], out[field], inner);
+      }
+    }
+    return out;
+  };
+  return level([{ field: fieldPath }], container, shape);
+}
+
+/**
+ * The texts `value` holds as it was shown, by their provenance path and the value each path held:
+ * what a review compares its records against, since a read that withheld a text, or a draft that
+ * cleared one, says so by the path's absence.
+ */
+export function shownTextValues(
+  fieldPath: string,
+  value: unknown,
+  shape: SharedStructureShape | undefined
+): Map<string, unknown> {
+  const shown = new Map<string, unknown>();
+  if (shape === undefined || value === null || value === undefined) {
+    return shown;
+  }
+  const level = (
+    prefix: UnitAddress,
+    at: unknown,
+    atShape: SharedStructureShape
+  ): void => {
+    if (atShape.kind === "group") {
+      if (!isPlainObject(at)) return;
+      walkLevel(prefix, at, shapeOfRow(at, atShape));
+      return;
+    }
+    if (!Array.isArray(at)) return;
+    const keys = rowKeys(at);
+    at.forEach((row: unknown, index) => {
+      const id = keys[index];
+      if (id !== undefined && isPlainObject(row)) {
+        walkLevel([...prefix, { row: id }], row, shapeOfRow(row, atShape));
+      }
+    });
+  };
+  const walkLevel = (
+    prefix: UnitAddress,
+    at: Record<string, unknown>,
+    atShape: SharedStructureShape
+  ): void => {
+    for (const field of atShape.texts) {
+      if (Object.hasOwn(at, field)) {
+        shown.set(
+          unitProvenancePath([...prefix, { field }]),
+          parsedValue(at[field])
+        );
+      }
+    }
+    for (const [field, inner] of Object.entries(atShape.inner)) {
+      if (Object.hasOwn(at, field)) {
+        level([...prefix, { field }], at[field], inner);
+      }
+    }
+  };
+  level([{ field: fieldPath }], value, shape);
+  return shown;
+}
+
 /** Which texts of a level are listed: every one its shape has, or those it was given with. */
 type Listed = "every" | "given";
 
