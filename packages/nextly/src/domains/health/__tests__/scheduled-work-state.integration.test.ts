@@ -327,6 +327,11 @@ describe.each(getConfiguredTestDialects())(
         expect((await readScheduledWorkState(t.adapter, { now })).level).toBe(
           "not-running"
         );
+        // Nor is a test run, or a server started without the flag, `next dev`.
+        vi.stubEnv("NODE_ENV", "test");
+        expect((await readScheduledWorkState(t.adapter, { now })).level).toBe(
+          "not-running"
+        );
       });
     });
   }
