@@ -447,6 +447,21 @@ describe("a choice field's shuffle and number of picks", () => {
     expect(described?.refusal).toBe("Please choose 2 to 3.");
   });
 
+  it("leaves a conditional field's count to the server, which knows if it shows", () => {
+    const described = days({
+      choiceLimits: { min: 2 },
+      conditionalLogic: {
+        enabled: true,
+        action: "show",
+        logic: "and",
+        conditions: [{ field: "other", operator: "equals", value: "x" }],
+      },
+    });
+    // The hint still says the rule; the browser is given no count to hold.
+    expect(described?.help).toBe("When you're free. Choose at least 2.");
+    expect(described?.provider).not.toHaveProperty("forms-picks-message");
+  });
+
   it("gives an upper bound alone no reason of its own where none picked is refused too", () => {
     const described = days({ choiceLimits: { max: 2 }, required: true });
     expect(described?.help).toBe("When you're free. Choose up to 2.");

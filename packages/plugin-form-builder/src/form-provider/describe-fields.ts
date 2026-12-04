@@ -426,8 +426,12 @@ function picksOf(
 ): { hint?: string; data?: Record<string, string> } {
   const limits = pickLimitsOf(field);
   if (limits === undefined) return {};
+  const hint = pickRuleWords(limits, "hint", words);
+  // A conditional field's count is the server's to hold, as its requirement
+  // is: the browser can't tell whether it shows.
+  if (conditional(field as unknown as Record<string, unknown>)) return { hint };
   return {
-    hint: pickRuleWords(limits, "hint", words),
+    hint,
     data: {
       ...(limits.min === undefined
         ? {}

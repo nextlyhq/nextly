@@ -62,6 +62,18 @@ describe("the number of picks a set of checkboxes asks for", () => {
     );
   });
 
+  it("counts every answer that is none of its choices as one Other", () => {
+    const field = {
+      ...toppings({ min: 2 }),
+      otherChoice: {},
+    } as FormFieldConfig;
+    // One box offers Other, so two typed answers are still one pick.
+    expect(refusal(field, ["unlisted-a", "unlisted-b"])).toBe(
+      "Please choose at least 2."
+    );
+    expect(refusal(field, ["ham", "something else"])).toBeUndefined();
+  });
+
   it("lets an optional field be left with no picks, but holds any picks to the rule", () => {
     const field = toppings({ min: 2, max: 3 }, false);
     expect(refusal(field, [])).toBeUndefined();

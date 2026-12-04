@@ -433,9 +433,15 @@ function withPickLimits<T extends z.ZodType<unknown[]>>(
 ): z.ZodType<unknown[]> {
   const limits = pickLimitsOf(field);
   if (limits === undefined) return schema;
+  const choices = new Set(field.options.map(option => option.value));
   return schema.superRefine((picked, context) => {
-    // Each choice once: a post can repeat a value a checkbox sends once.
-    const refusal = pickCountRefusal(new Set(picked).size, limits);
+    // Each choice once, as a post can repeat a value a box sends once; and
+    // every answer that is none of the choices as one, the single Other box.
+    const listed = new Set(
+      picked.filter(answer => choices.has(String(answer)))
+    );
+    const other = picked.some(answer => !choices.has(String(answer)));
+    const refusal = pickCountRefusal(listed.size + (other ? 1 : 0), limits);
     if (refusal !== undefined) {
       context.addIssue({ code: "custom", message: refusal });
     }
