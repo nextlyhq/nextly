@@ -144,3 +144,28 @@ export function restoredDocuments(
     }),
   };
 }
+
+/**
+ * The documents once the before hooks returned `hooked` for the first, the
+ * default language's: it holds what they returned, and each other language
+ * lays its own values over the shared values they returned. Never over the
+ * default language's own values, which would be judged and written as that
+ * language's.
+ */
+export function documentsAfterHooks(
+  documents: readonly RestoredDocument[],
+  hooked: Record<string, unknown>
+): RestoredDocument[] {
+  const [first, ...others] = documents;
+  if (!first) return [];
+  const shared = Object.fromEntries(
+    Object.entries(hooked).filter(([key]) => !(key in first.ownValues))
+  );
+  return [
+    { ...first, values: hooked },
+    ...others.map(document => ({
+      ...document,
+      values: { ...shared, ...document.ownValues },
+    })),
+  ];
+}

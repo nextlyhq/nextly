@@ -232,6 +232,7 @@ import {
   uniqueIssues,
 } from "../../data/restore-write/restored-columns";
 import {
+  documentsAfterHooks,
   restoredDocuments,
   type RestoredDocument,
 } from "../../data/restore-write/restored-documents";
@@ -24339,7 +24340,7 @@ export class CollectionMutationService extends BaseService {
       sharedContext: Record<string, unknown>;
     }
   ): Promise<RestoredDocument[]> {
-    const [first, ...others] = args.documents;
+    const [first] = args.documents;
     if (!first) return [];
     const executor = tx.getDrizzle();
     const req = resolveRequestFacts(undefined);
@@ -24414,19 +24415,7 @@ export class CollectionMutationService extends BaseService {
       operation: "create",
       user: person,
     });
-    // Each other language lays its own values over the shared values the
-    // hooks returned: never over the default language's own, which would be
-    // judged and written as that language's.
-    const shared = Object.fromEntries(
-      Object.entries(data).filter(([key]) => !(key in first.ownValues))
-    );
-    return [
-      { ...first, values: data },
-      ...others.map(document => ({
-        ...document,
-        values: { ...shared, ...document.ownValues },
-      })),
-    ];
+    return documentsAfterHooks(args.documents, data);
   }
 
   /**
