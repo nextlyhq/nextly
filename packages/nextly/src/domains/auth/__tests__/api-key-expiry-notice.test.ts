@@ -24,6 +24,7 @@ import {
   apiKeysNoLongerExpiring,
   expiryStage,
 } from "../api-key-expiry-notice";
+import type { VersionsSelectOptions } from "../../versions/db-api";
 
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = new Date("2026-12-03T12:00:00.000Z");
@@ -248,9 +249,14 @@ describe("which keys' alerts are over", () => {
     const db = {
       select: async <T>(
         _table: string,
-        options?: { where?: { and: { value?: unknown }[] } }
+        options?: VersionsSelectOptions
       ): Promise<T[]> => {
-        const run = options?.where?.and[0]?.value as string[];
+        // The ids of this statement: its first condition's list.
+        const first = options?.where?.and?.[0];
+        const run =
+          first !== undefined && "value" in first && Array.isArray(first.value)
+            ? first.value
+            : [];
         sizes.push(run.length);
         // Every key gone, so every alert is over.
         return [];

@@ -43,7 +43,11 @@ import {
 } from "../../../plugins/test-nextly";
 import { NOTICES_TABLE } from "../../../schemas/notices/table-name";
 import { isSuperAdmin } from "../../../services/lib/permissions";
-import { JobRegistry, type JobContext } from "../../jobs/job-registry";
+import {
+  JobRegistry,
+  type AnyJobDefinition,
+  type JobContext,
+} from "../../jobs/job-registry";
 import type { NoticesService } from "../../notices/notices-service";
 import { registeredNoticeKind } from "../../notices/notice-kinds";
 import { seedLiveAuthor } from "../../releases/__tests__/helpers/live-author";
@@ -196,7 +200,8 @@ function timeFor(starts: number): () => boolean {
 
 /** The registered job, run once as the runner runs it, with `budgetMs` left. */
 async function runJob(now: Date, budgetMs: number): Promise<void> {
-  const job = container
+  // A listed job, as the runner holds it: its handler takes a stored input.
+  const job: AnyJobDefinition | undefined = container
     .get<JobRegistry>("jobRegistry")
     .sweeps()
     .find(sweep => sweep.slug === API_KEY_EXPIRY_ALERTS_JOB);
