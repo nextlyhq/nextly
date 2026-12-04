@@ -286,7 +286,7 @@ function Host(): React.JSX.Element {
 async function openEditor(): Promise<void> {
   render(<Host />);
   await act(async () => {
-    await import("./editor/site-style-fonts");
+    await import("./editor/design/site-style-fonts");
   });
 }
 
