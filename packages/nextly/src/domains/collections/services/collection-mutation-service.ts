@@ -224,12 +224,9 @@ import {
 } from "../../content-events/write-event";
 import { dashboardPinsPresent } from "../../dashboard/dashboard-pins";
 import { transactionTableProbe } from "../../dashboard/table-presence";
+import { openRestoreSeam } from "../../data/restore-write/open-seam";
+import type { RestoreWriteKey } from "../../data/restore-write/restore-write-key";
 import {
-  assertRestoreWriteKey,
-  type RestoreWriteKey,
-} from "../../data/restore-write/restore-write-key";
-import {
-  refusalOf,
   restoredChangerColumns,
   restoreIssuesOf,
   uniqueIssues,
@@ -24082,11 +24079,12 @@ export class CollectionMutationService extends BaseService {
     run: RestoreRun,
     key: RestoreWriteKey
   ): Promise<RestoreWriteAnswer> {
-    assertRestoreWriteKey(key);
-    const slug = entry.slug;
-    const executor = tx.getDrizzle();
-    const refused = refusalOf("collection", slug, entry.id);
-    await refuseWriteIfRemovedFromCode("collection", slug, { executor });
+    const { slug, executor, refused } = await openRestoreSeam(
+      tx,
+      "collection",
+      entry,
+      key
+    );
     // Held as every entry write is, against a Builder save changing the
     // collection's fields under it (`holdForEntryWrite`).
     await this.holdForEntryWrite(tx, slug);

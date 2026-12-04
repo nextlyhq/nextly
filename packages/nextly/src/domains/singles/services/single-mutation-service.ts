@@ -150,12 +150,9 @@ import {
   recordTransitionEvents,
   recordWriteEvent,
 } from "../../content-events/write-event";
+import { openRestoreSeam } from "../../data/restore-write/open-seam";
+import type { RestoreWriteKey } from "../../data/restore-write/restore-write-key";
 import {
-  assertRestoreWriteKey,
-  type RestoreWriteKey,
-} from "../../data/restore-write/restore-write-key";
-import {
-  refusalOf,
   restoredChangerColumns,
   restoreIssuesOf,
 } from "../../data/restore-write/restored-columns";
@@ -7214,11 +7211,12 @@ export class SingleMutationService extends BaseService {
     run: RestoreRun,
     key: RestoreWriteKey
   ): Promise<RestoreWriteAnswer> {
-    assertRestoreWriteKey(key);
-    const slug = entry.slug;
-    const executor = tx.getDrizzle();
-    const refused = refusalOf("single", slug, entry.id);
-    await refuseWriteIfRemovedFromCode("single", slug, { executor });
+    const { slug, executor, refused } = await openRestoreSeam(
+      tx,
+      "single",
+      entry,
+      key
+    );
     const singleMeta = await this.singleRegistryService.getSingleBySlug(
       slug,
       executor

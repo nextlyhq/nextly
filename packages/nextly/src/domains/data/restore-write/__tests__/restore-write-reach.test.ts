@@ -66,10 +66,15 @@ describe("who reaches the restore write", () => {
     expect(filesMatching(/data\/restore-write\/restore-entry["']/)).toEqual([]);
   });
 
-  it("CONTROL: the scan reads the seams, which import its key check", () => {
+  it("only the seams' opener checks the key, and the seams open through it", () => {
     expect(filesMatching(/\bassertRestoreWriteKey\b/)).toEqual([
-      "domains/collections/services/collection-mutation-service.ts",
+      "domains/data/restore-write/open-seam.ts",
       "domains/data/restore-write/restore-write-key.ts",
+    ]);
+    // The control: the scan reads the seams themselves.
+    expect(filesMatching(/\bopenRestoreSeam\b/)).toEqual([
+      "domains/collections/services/collection-mutation-service.ts",
+      "domains/data/restore-write/open-seam.ts",
       "domains/singles/services/single-mutation-service.ts",
     ]);
   });
