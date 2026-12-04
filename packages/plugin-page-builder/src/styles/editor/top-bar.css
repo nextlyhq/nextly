@@ -67,6 +67,15 @@
   color: var(--nx-builder-text-muted);
 }
 
+/*
+ * The document's status pill, a word the crowded bar sets aside: a flex box,
+ * so the pill sits in the row as it does on its own.
+ */
+.nx-pb-top-bar__status {
+  display: flex;
+  flex-shrink: 0;
+}
+
 /* A square button holding only its icon. */
 .nx-pb-top-bar__icon-button {
   width: var(--nx-builder-control-height);

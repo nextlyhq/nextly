@@ -30,4 +30,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-In the page editor, the header & footer and collection template rows in the Pages panel now show a ground when pointed at or open, the title switcher and undo and redo show a ring on keyboard focus, and a set's header or footer picker draws its "+ Create" tile's edge.
+In the page editor, the Pages panel's header & footer and collection template rows, and their "+ New" rows, now show a ground when pointed at or open, the page title switcher, Undo and Redo show a ring on keyboard focus, and at 1280px with unsaved work and earlier changes on offer, the page status steps aside so Undo and Redo are no longer drawn under the screen sizes.

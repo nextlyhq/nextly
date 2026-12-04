@@ -17,6 +17,11 @@
  *   keeps Preview's name; nothing else shortens or overlaps. A Preview that
  *   drops its word at a fixed width drops it while the short title is still
  *   whole.
+ * - At 1280, 1366 and 1440 with the bar at its fullest (a published page, an
+ *   unsaved change, and the last visit's changes on offer beside Save), no
+ *   two controls overlap, each is what a pointer at its centre lands on, and
+ *   Undo and Redo act on a real click. A bar whose start column cannot shrink
+ *   enough spills Undo and Redo under the screen sizes beside it.
  * - At 1280×800 on an empty page, the canvas is at least 480px wide and the
  *   start area is wholly inside it; the picker opened from "＋ Add a block"
  *   is wholly inside it too; and the line naming where a highlighted block
@@ -31,13 +36,17 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 
 import {
+  created,
   createPage,
   longTitle,
   openBuilder,
   openWithMeter,
+  PAGES,
   readingLists,
+  stamp,
   topBar,
 } from "./support/builder-chrome";
+import { canvasFrame } from "./support/canvas-frame";
 import { ownSeat, test } from "./support/test";
 
 const HEADING = "00000000-0000-4000-8000-0000001980a1";
@@ -338,7 +347,114 @@ test.describe("the top bar on a laptop", () => {
     // Both steps happened on at least one title, so the order was seen.
     expect(ordered, seen.join("\n")).toBeGreaterThan(0);
   });
+
+  test("keeps undo, redo and every other control reachable at 1280 with an unsaved change and earlier changes on offer", async ({
+    page,
+  }) => {
+    // The bar at its fullest: a published page (its pill and "Publish
+    // changes" at their widest), an unsaved change, and the last visit's
+    // changes still on offer beside Save.
+    const t = stamp();
+    const id = await created(page.request, PAGES, {
+      title: `Spring sale ${t}`,
+      slug: `chrome-crowded-${t}`,
+      status: "published",
+      noHeaderFooter: true,
+      content: { formatVersion: 1, kind: "page", nodes: CONTENT },
+    });
+    await openBuilder(page, id, { width: 1440 });
+    await openLeftPanel(page);
+
+    // One change, stored as the author's recovery point; the page opened
+    // again offers it, and that offer is put aside.
+    const recorded = page.waitForRequest(
+      request =>
+        request.method() === "PUT" &&
+        new URL(request.url()).pathname.endsWith("/autosave")
+    );
+    await canvasBlock(page, TEXT).click();
+    await page.keyboard.press("Delete");
+    await expect(canvasBlock(page, TEXT)).toHaveCount(0);
+    await recorded;
+    await page.reload();
+    await expect(canvasBlock(page, TEXT)).toBeVisible({ timeout: 90_000 });
+    const offer = page.getByRole("dialog");
+    await expect(
+      offer.getByText("Changes from your last visit aren't saved yet.")
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(offer).toHaveCount(0);
+
+    // A second change: unsaved work, with the earlier changes beside Save.
+    await canvasBlock(page, HEADING).click();
+    await page.keyboard.press("Delete");
+    await expect(canvasBlock(page, HEADING)).toHaveCount(0);
+    await expect(
+      topBar(page).getByRole("button", { name: /^Earlier changes/ })
+    ).toBeVisible();
+    const undo = topBar(page).getByRole("button", {
+      name: "Undo",
+      exact: true,
+    });
+    const redo = topBar(page).getByRole("button", {
+      name: "Redo",
+      exact: true,
+    });
+    await expect(undo).toBeEnabled();
+
+    for (const width of [1440, 1366, 1280]) {
+      await windowWidth(page, width);
+      const measured = await measureBar(topBar(page));
+      expect(measured.controls.length, `controls at ${width}`).toBeGreaterThan(
+        10
+      );
+      expect(outside(measured), `off the row at ${width}`).toEqual([]);
+      expect(overlaps(measured), `overlapping at ${width}`).toEqual([]);
+      // Each control is what a pointer at its centre lands on: the trial
+      // click runs the hit test a real click does, pressing nothing.
+      const controls = topBar(page).locator(
+        "button, [role=button], input, a[href]"
+      );
+      const unreachable: string[] = [];
+      for (let index = 0; index < (await controls.count()); index += 1) {
+        const control = controls.nth(index);
+        const box = await control.boundingBox();
+        if (box === null || box.width === 0 || box.height === 0) continue;
+        if (await control.isDisabled()) continue;
+        const reached = await control
+          .click({ trial: true, timeout: 2_000 })
+          .then(
+            () => true,
+            () => false
+          );
+        if (!reached) {
+          unreachable.push(
+            (await control.getAttribute("aria-label")) ??
+              (await control.textContent()) ??
+              `control ${index}`
+          );
+        }
+      }
+      expect(unreachable, `not reachable by pointer at ${width}`).toEqual([]);
+    }
+
+    // At 1280, Undo and Redo take real clicks and act on the page.
+    await undo.click();
+    await expect(canvasBlock(page, HEADING)).toBeVisible();
+    await expect(redo).toBeEnabled();
+    await redo.click();
+    await expect(canvasBlock(page, HEADING)).toHaveCount(0);
+    // The page's status keeps its name for a screen reader, drawn or not.
+    await expect(topBar(page).locator("[data-status]")).toContainText(
+      "Page status: Published"
+    );
+  });
 });
+
+/** A block on the canvas, by its id. */
+function canvasBlock(page: Page, id: string): Locator {
+  return canvasFrame(page).locator(`.nx-canvas [data-nx-node="${id}"]`).first();
+}
 
 /** Open the left panel on Add, as an author working on the page has it. */
 async function openLeftPanel(page: Page): Promise<void> {
