@@ -7256,8 +7256,19 @@ export class SingleMutationService extends BaseService {
       entry.versions
     );
     if (historyTaken.length > 0) return refused(historyTaken);
+    // Who may set each value is a precondition: judged on the documents as
+    // given, before any hook runs, so a value refused runs none.
+    const refusedAsGiven = await this.restoreSingleIssues(tx, {
+      singleMeta,
+      id,
+      companion,
+      documents: shaped.documents,
+      person: run.person,
+      accessOnly: true,
+    });
+    if (refusedAsGiven.length > 0) return refused(refusedAsGiven);
     // The document the Single holds, locked, which the restore replaces: its
-    // save hooks are handed it as the document before the save.
+    // save hooks are handed it as a save reads it, in the default language.
     const held = await readSingleForCreation<Record<string, unknown>>(
       tx,
       singleMeta
@@ -7266,7 +7277,15 @@ export class SingleMutationService extends BaseService {
     const hookCall: SingleBeforeHookCall = {
       slug,
       id: held ? String(held.id) : id,
-      originalData: held ?? {},
+      originalData: held
+        ? await this.restoredSingleDocument(
+            tx,
+            singleMeta,
+            companion,
+            String(held.id),
+            this.localization?.defaultLocale
+          )
+        : {},
       user: run.person,
       context: sharedContext,
       req: resolveRequestFacts(undefined),
@@ -7348,6 +7367,11 @@ export class SingleMutationService extends BaseService {
       companion: CompanionSchema | null;
       documents: readonly RestoredDocument[];
       person: UserContext;
+      /**
+       * Only who may set each value: what is asked of the documents as given,
+       * before any hook runs.
+       */
+      accessOnly?: boolean;
     }
   ): Promise<RestoreIssue[]> {
     const { singleMeta, person } = args;
@@ -7381,13 +7405,20 @@ export class SingleMutationService extends BaseService {
     const issues: RestoreIssue[] = [];
     for (const document of args.documents) {
       issues.push(
-        ...(await silentChangeIssues(
-          document.values,
-          document.locale,
-          passes,
-          "Single"
-        )),
-        ...(await this.restoredSingleValueIssues(tx, args, document))
+        ...(await withRuleLanguage(
+          writeLanguagesFor(this.localization, document.locale ?? undefined),
+          async () => [
+            ...(await silentChangeIssues(
+              document.values,
+              document.locale,
+              passes,
+              "Single"
+            )),
+            ...(args.accessOnly
+              ? []
+              : await this.restoredSingleValueIssues(tx, args, document)),
+          ]
+        ))
       );
     }
     return issues;
@@ -7417,7 +7448,9 @@ export class SingleMutationService extends BaseService {
       relationshipValidationView(detachData(document.values), fieldConfigs),
       attachFieldValidators("single", singleMeta.slug, fieldConfigs),
       {
-        mode: "update",
+        // A restore replaces the whole document, so it is judged as a
+        // document is made: a required value it lacks is refused.
+        mode: "create",
         req: { user: person },
         componentFields: await containedComponentResolver(
           fieldConfigs,
@@ -7707,18 +7740,23 @@ export class SingleMutationService extends BaseService {
     locale: string | null,
     groups: Record<string, unknown>
   ): Promise<void> {
-    if (!this.fieldGroupDataService) return;
+    const fieldGroups = this.fieldGroupDataService;
+    if (!fieldGroups) return;
     if (Object.keys(groups).length === 0) return;
-    await this.fieldGroupDataService.saveComponentDataInTransaction(tx, {
-      parentId: args.id,
-      parentTable: args.singleMeta.tableName,
-      fields: args.singleMeta.fields,
-      data: groups,
-      locale: locale ?? undefined,
-      req: { user: args.person },
-      access: this.restoredSingleAccess(args.person),
-      write: this.restoredSingleWrite(tx, args.singleMeta.slug, locale),
-    });
+    await withRuleLanguage(
+      writeLanguagesFor(this.localization, locale ?? undefined),
+      () =>
+        fieldGroups.saveComponentDataInTransaction(tx, {
+          parentId: args.id,
+          parentTable: args.singleMeta.tableName,
+          fields: args.singleMeta.fields,
+          data: groups,
+          locale: locale ?? undefined,
+          req: { user: args.person },
+          access: this.restoredSingleAccess(args.person),
+          write: this.restoredSingleWrite(tx, args.singleMeta.slug, locale),
+        })
+    );
   }
 
   /**
@@ -7869,6 +7907,29 @@ export class SingleMutationService extends BaseService {
   }
 
   /**
+   * A Single's document in one language as its save's hooks and events see
+   * it: read back on the transaction and assembled, its field groups tagged.
+   */
+  private async restoredSingleDocument(
+    tx: TransactionContext,
+    singleMeta: DynamicSingleRecord,
+    companion: CompanionSchema | null,
+    id: string,
+    locale: string | undefined
+  ): Promise<Record<string, unknown>> {
+    const { parentRow, components, resolve } =
+      await this.readRestoredSingleParts(tx, singleMeta, companion, id, locale);
+    return assembleDocument({
+      parentRow: tagNestedComponentTypes(
+        parentRow,
+        singleMeta.fields,
+        resolve
+      ) as Record<string, unknown>,
+      components: tagComponentTypes(components, singleMeta.fields, resolve),
+    });
+  }
+
+  /**
    * What a person's save of a Single records once it is written, recorded
    * for a restored one: its history's "created" for the document it now
    * holds, the activity trail's save, its webhook event and its after hooks.
@@ -7908,22 +7969,13 @@ export class SingleMutationService extends BaseService {
       locale: args.locale,
       actor,
     });
-    const { parentRow, components, resolve } =
-      await this.readRestoredSingleParts(
-        tx,
-        singleMeta,
-        args.companion,
-        id,
-        args.locale ?? undefined
-      );
-    const document = assembleDocument({
-      parentRow: tagNestedComponentTypes(
-        parentRow,
-        singleMeta.fields,
-        resolve
-      ) as Record<string, unknown>,
-      components: tagComponentTypes(components, singleMeta.fields, resolve),
-    });
+    const document = await this.restoredSingleDocument(
+      tx,
+      singleMeta,
+      args.companion,
+      id,
+      args.locale ?? undefined
+    );
     if (isOutboxRecordingActive("single", slug)) {
       await recordMutationEvent(tx, {
         type: "single.updated",
@@ -8002,7 +8054,8 @@ export class SingleMutationService extends BaseService {
         importRunId: args.run.runId,
         locale: document.locale,
         changedParts: partsCreated(document.locale),
-        maxPerDoc: singleMeta.versions.maxPerDoc,
+        // No retention here: each language's imported version is kept, as on
+        // a collection entry.
       });
     }
   }

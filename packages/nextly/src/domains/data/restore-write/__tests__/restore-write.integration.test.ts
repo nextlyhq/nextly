@@ -75,10 +75,12 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
         slug: SITE,
         localized: true,
         status: true,
-        versions: { drafts: true },
+        // One durable version kept per document, so an imported version per
+        // language is only all there if the restore prunes none of them.
+        versions: { drafts: true, maxPerDoc: 1 },
         fields: [
           text({ name: "headline", localized: true }),
-          number({ name: "year" }),
+          number({ name: "year", required: true }),
         ],
       }),
     ],
@@ -876,5 +878,81 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     });
     expect(await versionsOf(first)).toEqual([1, 2]);
     expect(await versionsOf(second)).toEqual([1, 2]);
+  });
+
+  it("refuses a Single missing a required value, since it replaces the whole document", async () => {
+    const t = await boot(dialect);
+    const base = postInTwoLanguages("2c3d4e5f-6a7b-4c8d-9e0f-1a2b3c4d5e6f");
+    const { createdBy: _author, versions: _none, ...rest } = base;
+
+    expect(
+      await restore(t, {
+        ...rest,
+        kind: "single",
+        slug: SITE,
+        values: { title: "Site", slug: SITE },
+        languages: {
+          en: { ...base.languages.en, values: { headline: "Welcome" } },
+        },
+      })
+    ).toMatchObject({
+      restored: false,
+      issues: [{ path: "year", code: "REQUIRED", locale: "en" }],
+    });
+  });
+
+  it("hands a Single's save hooks the document it replaces as a save reads it", async () => {
+    const t = await boot(dialect);
+    const base = postInTwoLanguages("3d4e5f6a-7b8c-4d9e-8f0a-1b2c3d4e5f6a");
+    const { createdBy: _author, versions: _none, ...rest } = base;
+    const single = (id: string, headline: string): RestoredEntry => ({
+      ...rest,
+      id,
+      kind: "single",
+      slug: SITE,
+      values: { title: "Site", slug: SITE, year: 2024 },
+      languages: { en: { ...base.languages.en, values: { headline } } },
+    });
+    expect(
+      await restore(t, single("3d4e5f6a-7b8c-4d9e-8f0a-1b2c3d4e5f6a", "First"))
+    ).toMatchObject({ restored: true });
+    const original: unknown[] = [];
+    t.hooks.register("beforeUpdate", `single:${SITE}`, context => {
+      original.push(context.originalData);
+      return context.data;
+    });
+
+    expect(
+      await restore(t, single("4e5f6a7b-8c9d-4e0f-9a1b-2c3d4e5f6a7b", "Second"))
+    ).toMatchObject({ restored: true });
+    expect(original).toEqual([
+      expect.objectContaining({ headline: "First", year: 2024 }),
+    ]);
+  });
+
+  it("refuses a given version whose source version is in no history", async () => {
+    const t = await boot(dialect);
+    const id = "5f6a7b8c-9d0e-4f1a-8b2c-3d4e5f6a7b8c";
+    const version = (versionNo: number, sourceVersionNo: number | null) => ({
+      versionNo,
+      status: "draft",
+      locale: "en",
+      snapshot: { title: `v${versionNo}` },
+      label: null,
+      sourceVersionNo,
+      createdBy: null,
+      createdAt: at("2023-01-01T10:00:00.000Z"),
+      updatedAt: at("2023-01-01T10:00:00.000Z"),
+    });
+
+    expect(
+      await restore(t, {
+        ...postInTwoLanguages(id),
+        versions: [version(1, null), version(2, 9)],
+      })
+    ).toMatchObject({
+      restored: false,
+      issues: [{ path: "versions.1.sourceVersionNo", code: "NOT_FOUND" }],
+    });
   });
 });

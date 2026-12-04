@@ -24133,6 +24133,15 @@ export class CollectionMutationService extends BaseService {
     if (clashes.length > 0 || historyTaken.length > 0) {
       return refused([...clashes, ...historyTaken]);
     }
+    // Who may set each value is a precondition: judged on the documents as
+    // given, before any hook runs, so a value refused runs none.
+    const refusedAsGiven = await this.restoreAccessIssues(tx, {
+      slug,
+      fields,
+      documents: shaped.documents,
+      person: run.person,
+    });
+    if (refusedAsGiven.length > 0) return refused(refusedAsGiven);
     // One context for the write's before and after hooks, as a create shares.
     const sharedContext: Record<string, unknown> = {};
     const documents = await this.runRestoreBeforeHooks(tx, {
@@ -24144,6 +24153,12 @@ export class CollectionMutationService extends BaseService {
     });
     const issues = uniqueIssues([
       ...this.restoredSlugAndTitleIssues(slug, documents),
+      ...(await this.restoreAccessIssues(tx, {
+        slug,
+        fields,
+        documents,
+        person: run.person,
+      })),
       ...(await this.restoreIssues(tx, {
         slug,
         id,
@@ -24552,7 +24567,8 @@ export class CollectionMutationService extends BaseService {
           importRunId: args.run.runId,
           locale,
           changedParts: partsCreated(locale),
-          maxPerDoc: versionsConfig.maxPerDoc,
+          // No retention here: each language's imported version is kept, the
+          // first not pruned by the next. The next save prunes as it always does.
           lifecycle: hasLifecycle(args.collection),
         });
       } catch (error: unknown) {
@@ -24562,18 +24578,17 @@ export class CollectionMutationService extends BaseService {
   }
 
   /**
-   * Every refusal a restored entry earns, in each of its languages: what a
-   * person's create in that language would refuse, and every value a
-   * person's create would change in silence (see `restoreEntryOnTx`).
+   * The values of a restored entry's documents a person's create would change
+   * in silence (see `restoreEntryOnTx`), each judged in its own language, as a
+   * person's write in it judges its rules. Asked of the documents as given,
+   * before any hook runs, so a refused value runs no hook; and again of what
+   * the hooks returned.
    */
-  private async restoreIssues(
+  private async restoreAccessIssues(
     tx: TransactionContext,
     args: {
       slug: string;
-      id: string;
       fields: FieldDefinition[];
-      tableName: string;
-      companion: CompanionSchema | null;
       documents: readonly RestoredDocument[];
       person: UserContext;
     }
@@ -24596,10 +24611,66 @@ export class CollectionMutationService extends BaseService {
     };
     const issues: RestoreIssue[] = [];
     for (const document of args.documents) {
-      const locale = document.locale;
       issues.push(
-        ...(await silentChangeIssues(document.values, locale, passes, "entry"))
+        ...(await withRuleLanguage(
+          writeLanguagesFor(this.localization, document.locale ?? undefined),
+          () =>
+            silentChangeIssues(
+              document.values,
+              document.locale,
+              passes,
+              "entry"
+            )
+        ))
       );
+    }
+    return issues;
+  }
+
+  /**
+   * What a person's create in each of a restored entry's languages would
+   * refuse of its values: the collection's validation and its field groups'
+   * own pass, each judged in that language.
+   */
+  private async restoreIssues(
+    tx: TransactionContext,
+    args: {
+      slug: string;
+      id: string;
+      fields: FieldDefinition[];
+      tableName: string;
+      companion: CompanionSchema | null;
+      documents: readonly RestoredDocument[];
+      person: UserContext;
+    }
+  ): Promise<RestoreIssue[]> {
+    const issues: RestoreIssue[] = [];
+    for (const document of args.documents) {
+      issues.push(
+        ...(await withRuleLanguage(
+          writeLanguagesFor(this.localization, document.locale ?? undefined),
+          () => this.restoredValueIssues(tx, args, document)
+        ))
+      );
+    }
+    return issues;
+  }
+
+  /** {@link restoreIssues} for one language of the entry. */
+  private async restoredValueIssues(
+    tx: TransactionContext,
+    args: {
+      slug: string;
+      id: string;
+      fields: FieldDefinition[];
+      tableName: string;
+      companion: CompanionSchema | null;
+      person: UserContext;
+    },
+    document: RestoredDocument
+  ): Promise<RestoreIssue[]> {
+    const locale = document.locale;
+    {
       const localeCtx =
         locale === null
           ? undefined
@@ -24623,17 +24694,16 @@ export class CollectionMutationService extends BaseService {
           ? {}
           : { writeLocale: locale, readLocale: locale, localeCtx }),
       });
-      issues.push(
+      return [
         ...found.map(issue => ({
           path: issue.path,
           code: issue.code,
           message: issue.message,
           locale,
-        }))
-      );
-      issues.push(...(await this.restoredFieldGroupIssues(tx, args, document)));
+        })),
+        ...(await this.restoredFieldGroupIssues(tx, args, document)),
+      ];
     }
-    return issues;
   }
 
   /**
@@ -24853,26 +24923,29 @@ export class CollectionMutationService extends BaseService {
     if (!this.fieldGroupDataService) return;
     if (Object.keys(args.data).length === 0) return;
     const locale = args.locale ?? undefined;
+    const fieldGroups = this.fieldGroupDataService;
     try {
-      await this.fieldGroupDataService.saveComponentDataInTransaction(tx, {
-        parentId: args.id,
-        parentTable: args.tableName,
-        fields: args.fields as unknown as FieldConfig[],
-        data: args.data,
-        locale,
-        req: { user: args.person },
-        access: this.fieldGroupAccess({
-          user: args.person,
-          overrideAccess: false,
-        }),
-        write: this.validationWrite(
-          args.slug,
-          args.id,
-          tx,
+      await withRuleLanguage(writeLanguagesFor(this.localization, locale), () =>
+        fieldGroups.saveComponentDataInTransaction(tx, {
+          parentId: args.id,
+          parentTable: args.tableName,
+          fields: args.fields as unknown as FieldConfig[],
+          data: args.data,
           locale,
-          args.values
-        ),
-      });
+          req: { user: args.person },
+          access: this.fieldGroupAccess({
+            user: args.person,
+            overrideAccess: false,
+          }),
+          write: this.validationWrite(
+            args.slug,
+            args.id,
+            tx,
+            locale,
+            args.values
+          ),
+        })
+      );
     } catch (error: unknown) {
       throw markWriteIntegrityFailure(error);
     }

@@ -111,8 +111,11 @@ export async function historyClashes(
   if (!versions || versions.length === 0) return [];
   const held = await new VersionsRepository(tx).listDurableForPrune(ref);
   const taken = new Set(held.map(version => Number(version.versionNo)));
-  return versions.flatMap((version, index) =>
-    taken.has(version.versionNo)
+  // A source a version names must be a version some history holds: retention
+  // and the history views read it as one, as a capture refuses a source gone.
+  const known = new Set([...taken, ...versions.map(v => v.versionNo)]);
+  return versions.flatMap((version, index) => [
+    ...(taken.has(version.versionNo)
       ? [
           {
             path: `versions.${index}`,
@@ -121,8 +124,18 @@ export async function historyClashes(
             locale: version.locale,
           },
         ]
-      : []
-  );
+      : []),
+    ...(version.sourceVersionNo !== null && !known.has(version.sourceVersionNo)
+      ? [
+          {
+            path: `versions.${index}.sourceVersionNo`,
+            code: "NOT_FOUND",
+            message: `Version ${version.sourceVersionNo}, which this version was restored from, is in no history of this document.`,
+            locale: version.locale,
+          },
+        ]
+      : []),
+  ]);
 }
 
 /** The entry's version history, each version stored as it was recorded. */
