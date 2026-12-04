@@ -44,12 +44,14 @@ const CSRF = "c".repeat(64);
 const PLUGIN = "@nextlyhq/plugin-seo";
 
 /**
- * Where the media library keeps uploads in a test, as it serves them: the
- * `public` folder below the instance's base path, the default local storage.
+ * The folder an upload's address is read from in a test, as the site serves
+ * it: the default local storage keeps `/uploads/…` in `.nextly/uploads`, below
+ * the instance's base path and outside `public/`, so an address's path names
+ * its file below `.nextly`.
  */
 function uploadsDir(): string {
   if (current === undefined) throw new Error("no instance is running");
-  return path.join(current.basePath, "public");
+  return path.join(current.basePath, ".nextly");
 }
 
 let current: TestNextly | undefined;
