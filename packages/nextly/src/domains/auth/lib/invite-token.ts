@@ -64,6 +64,17 @@ export function generateInviteTokenValue(): InviteTokenValue {
 }
 
 /**
+ * The address an invite link will name, resolved as outbound email links are
+ * (`getBaseUrl`): `NEXT_PUBLIC_APP_URL`, else the request's known address.
+ * Throws the refusal that names the setting when there is none, so a caller
+ * can ask before it writes the account the link is for, and hand the answer
+ * to {@link buildAcceptInviteLink}.
+ */
+export function inviteLinkOrigin(): string {
+  return getBaseUrl();
+}
+
+/**
  * Build the copyable set-password link from a raw token. The base URL follows
  * the same resolution as outbound email links (`getBaseUrl`), so a configured
  * `NEXT_PUBLIC_APP_URL` produces an absolute link in every environment.

@@ -106,6 +106,7 @@ import { beginStaffUserDeletion } from "../../audit/erase-principal";
 import {
   buildAcceptInviteLink,
   generateInviteTokenValue,
+  inviteLinkOrigin,
 } from "../../auth/lib/invite-token";
 import { refuseLinkingPublicRole } from "../../auth/services/public-role";
 import {
@@ -1498,6 +1499,10 @@ export class UserMutationService extends BaseService {
       // hash, atomically with the user, guarantees the two never diverge:
       // either the user and their live link both exist, or neither does.
       const inviteValue = isInvite ? generateInviteTokenValue() : null;
+      // The address the link will name, settled before the account is
+      // written: a refusal found after the insert would leave an account
+      // behind with no link to reach it.
+      const inviteOrigin = isInvite ? inviteLinkOrigin() : null;
 
       // Extract custom field values before the transaction
       const hasExt = this.hasCustomFields();
@@ -1823,7 +1828,7 @@ export class UserMutationService extends BaseService {
       // choice; the artifact is the link itself.
       const invite = inviteValue
         ? {
-            link: buildAcceptInviteLink(inviteValue.token),
+            link: buildAcceptInviteLink(inviteValue.token, inviteOrigin),
             expiresAt: inviteValue.expiresAt,
           }
         : undefined;

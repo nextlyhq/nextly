@@ -620,6 +620,12 @@ export class AuthService extends BaseService {
     // Normalize email to ensure consistent matching with verifyCredentials
     const normalizedEmail = email.trim().toLowerCase();
 
+    // The address the link will name, before any account is looked up. A
+    // refusal found only while building the email would come only for an
+    // account that exists, and the answer would tell a stranger which
+    // addresses have accounts; asked here, every address gets the same one.
+    if (!disableEmail) this.emailService?.linkOrigin();
+
     try {
       const rawToken = randomBytes(32).toString("hex");
       const tokenHash = createHash("sha256").update(rawToken).digest("hex");
@@ -881,6 +887,10 @@ export class AuthService extends BaseService {
     // account a lookup names, and any future change to how legacy rows are
     // resolved lands in one place.
     const queryService = new UserQueryService(this.adapter, this.logger);
+
+    // Before the lookup, as for a reset link: a refusal that only an existing
+    // account reached would reveal it.
+    if (!options?.disableEmail) this.emailService?.linkOrigin();
 
     try {
       const user = await queryService.findByEmail(email);

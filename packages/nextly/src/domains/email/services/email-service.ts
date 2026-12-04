@@ -2919,10 +2919,20 @@ export class EmailService extends BaseService {
   // ============================================================
 
   /**
+   * The address this service's links will name, or the refusal that says
+   * which setting to add. Public so a flow that must not reveal anything by
+   * failing late (a password reset answers the same whether or not an
+   * account exists) can ask first, before it looks anyone up.
+   */
+  linkOrigin(): string {
+    return this.getBaseUrl();
+  }
+
+  /**
    * Get the base URL for email links. Delegates to the shared `getBaseUrl`
    * helper so email templates and absolutized media URLs resolve through
-   * the same priority chain (emailConfig.baseUrl > NEXT_PUBLIC_APP_URL >
-   * localhost).
+   * the same priority chain (emailConfig.baseUrl > NEXT_PUBLIC_APP_URL > the
+   * request's known address), and refuses rather than guess a host.
    */
   private getBaseUrl(): string {
     return getBaseUrl(this.emailConfig?.baseUrl);
