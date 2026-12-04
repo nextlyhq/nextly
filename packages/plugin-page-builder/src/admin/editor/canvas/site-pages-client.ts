@@ -9,12 +9,12 @@
  * and answers only what they may open, so a page it leaves out reads as
  * gone, whatever the reason.
  *
- * @module admin/editor/site-pages-client
+ * @module admin/editor/canvas/site-pages-client
  */
 import { readPickedPages, type PickedPages } from "@nextlyhq/builder/shell";
 import { readPluginRoute } from "@nextlyhq/plugin-sdk/admin";
 
-import { PAGE_BUILDER_PLUGIN_NAME } from "../../library-contract";
+import { PAGE_BUILDER_PLUGIN_NAME } from "../../../library-contract";
 // The CONTRACT, not the route: the route reaches the Direct API through
 // `nextly/runtime`, which is server-only.
 import {
@@ -22,7 +22,7 @@ import {
   pagesSearchPath,
   type PageItem,
   type PagesSearchResponse,
-} from "../../pages-search-contract";
+} from "../../../pages-search-contract";
 
 /** Said when the route answered with something that is not a list of pages. */
 const UNEXPLAINED = "Pages could not be listed. Try again.";

@@ -19,7 +19,7 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
 }));
 
 const { canvasSourcesChanged, onCanvasSourcesChanged } = await import(
-  "../canvas-sources"
+  "../../canvas-sources"
 );
 const {
   SOURCE_CHECK_EVERY_MS,

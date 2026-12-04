@@ -14,7 +14,7 @@ import type { ComponentProps } from "react";
 
 import { siteTimeZoneFor } from "../canvas-bindings-client";
 
-import { canvasListSample } from "./canvas-page-context";
+import { canvasListSample } from "./canvas/canvas-page-context";
 
 /** The editor's content services, as the inspector takes them. */
 type ContentServices = NonNullable<

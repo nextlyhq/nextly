@@ -10,7 +10,7 @@
  * leaving would drop it without asking. So a store ends the step first: the
  * row is stored as it was added, and its layout is changed from Content.
  *
- * @module @nextlyhq/plugin-page-builder/admin/editor/canvas-first-add-choosers
+ * @module @nextlyhq/plugin-page-builder/admin/editor/canvas/canvas-first-add-choosers
  */
 import {
   FirstAddChoosers,

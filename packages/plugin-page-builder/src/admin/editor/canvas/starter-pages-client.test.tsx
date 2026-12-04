@@ -16,7 +16,7 @@ import {
 import type { JSX } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { NewPageStarter } from "../../pages-write-contract";
+import type { NewPageStarter } from "../../../pages-write-contract";
 
 let listed: readonly NewPageStarter[] = [];
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
@@ -49,7 +49,7 @@ vi.mock("@nextlyhq/builder/shell", () => ({
   },
 }));
 
-vi.mock("./section-pictures", () => ({
+vi.mock("../section-pictures", () => ({
   usePictureRender: () => () => null,
 }));
 

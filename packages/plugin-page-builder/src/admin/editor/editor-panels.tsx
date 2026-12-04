@@ -59,11 +59,12 @@ import {
   type LibraryReadState,
 } from "../pattern-library-client";
 
-import { usePictureContext } from "./canvas-page-context";
+import { usePictureContext } from "./canvas/canvas-page-context";
 import {
   useCanvasPreviewMode,
   type CanvasPreviewMode,
-} from "./canvas-preview-mode";
+} from "./canvas/canvas-preview-mode";
+import type { CanvasInputs, SiteStyleInputs } from "./canvas/use-render-inputs";
 import {
   DesignFonts,
   DesignPanel,
@@ -117,7 +118,6 @@ import {
 } from "./site-style-studios";
 import type { TextStylesTab as TextStylesTabPart } from "./site-text-styles-tab";
 import type { ComponentView } from "./use-component-view";
-import type { CanvasInputs, SiteStyleInputs } from "./use-render-inputs";
 
 /**
  * The Fonts screen, fetched when it first opens over the Design panel rather

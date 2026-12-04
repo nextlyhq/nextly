@@ -8,7 +8,7 @@
  * and the live breakpoints, and never the device an edit goes to. It is
  * session state: a device choice or a device change clears it.
  *
- * @module admin/editor/use-render-inputs.viewport.test
+ * @module admin/editor/canvas/use-render-inputs.viewport.test
  */
 import type { BreakpointSet } from "@nextlyhq/blocks-engine";
 import { act, renderHook } from "@testing-library/react";

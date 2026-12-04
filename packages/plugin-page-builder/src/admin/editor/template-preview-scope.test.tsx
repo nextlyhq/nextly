@@ -48,8 +48,8 @@ vi.mock("../template-preview-client", () => ({
 const writePluginRoute = vi.hoisted(() => vi.fn());
 // The change check has its own tests; here it would share the mocked route
 // with the read under test.
-vi.mock("./canvas-source-check", async importOriginal => ({
-  ...(await importOriginal<typeof import("./canvas-source-check")>()),
+vi.mock("./canvas/canvas-source-check", async importOriginal => ({
+  ...(await importOriginal<typeof import("./canvas/canvas-source-check")>()),
   useCanvasSourceCheck: () => undefined,
 }));
 // The Pages panel's templates read, which the bar's count comes from.

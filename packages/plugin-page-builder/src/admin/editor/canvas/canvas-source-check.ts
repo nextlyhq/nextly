@@ -27,7 +27,7 @@
  * out, or the sources the canvas reads changing drops it, so no answer read
  * before the marks were taken is ever compared with them.
  *
- * @module admin/editor/canvas-source-check
+ * @module admin/editor/canvas/canvas-source-check
  */
 import {
   useDocumentActions,
@@ -39,12 +39,12 @@ import {
   CANVAS_SOURCES_CHANGED_ROUTE_PATH,
   type CanvasSourcesChangedRequest,
   type CanvasSourcesChangedResponse,
-} from "../../canvas-bindings-contract";
-import { PAGE_BUILDER_PLUGIN_NAME } from "../../library-contract";
+} from "../../../canvas-bindings-contract";
+import { PAGE_BUILDER_PLUGIN_NAME } from "../../../library-contract";
 import {
   canvasSourcesChanged,
   onCanvasSourcesChanged,
-} from "../canvas-sources";
+} from "../../canvas-sources";
 
 /** The longest the canvas goes without asking while its tab is visible. */
 export const SOURCE_CHECK_EVERY_MS = 60_000;

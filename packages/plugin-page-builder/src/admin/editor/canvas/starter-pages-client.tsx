@@ -13,7 +13,7 @@
  * The copy is the builder's (`applyStarterPage`): the engine's fresh-id copy
  * through `applyAll`, so a single Undo empties the page again.
  *
- * @module @nextlyhq/plugin-page-builder/admin/editor/starter-pages-client
+ * @module @nextlyhq/plugin-page-builder/admin/editor/canvas/starter-pages-client
  */
 import {
   applyStarterPage,
@@ -25,16 +25,15 @@ import {
 import { readPluginRoute } from "@nextlyhq/plugin-sdk/admin";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
-import { PAGE_BUILDER_PLUGIN_NAME } from "../../library-contract";
-import type { NewPageStarter } from "../../pages-write-contract";
+import { PAGE_BUILDER_PLUGIN_NAME } from "../../../library-contract";
+import type { NewPageStarter } from "../../../pages-write-contract";
 import {
   STARTER_PAGES_ROUTE_PATH,
   starterUnavailableSentence,
   type StarterPagesResponse,
-} from "../../starter-pages/starter-pages-contract";
-
-import type { EditorView } from "./editor-view";
-import { usePictureRender } from "./section-pictures";
+} from "../../../starter-pages/starter-pages-contract";
+import type { EditorView } from "../editor-view";
+import { usePictureRender } from "../section-pictures";
 
 /** The icon a starter's tile shows when its picture can't be drawn. */
 const STARTER_ICON = "section";

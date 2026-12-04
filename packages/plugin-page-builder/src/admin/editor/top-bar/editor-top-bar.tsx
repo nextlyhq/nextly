@@ -22,7 +22,7 @@ import * as React from "react";
 import { BindingsToFixChip } from "../../bindings-report/BindingsToFixChip";
 import { DocumentStatusPill } from "../../DocumentStatusPill";
 import { OwnDesignsChip } from "../../TemplateOwnDesigns";
-import { CanvasModeSwitch } from "../canvas-preview-mode";
+import { CanvasModeSwitch } from "../canvas/canvas-preview-mode";
 import type { EditorView } from "../editor-view";
 import { PageReadMeter, type PageDataCount } from "../page-read-meter";
 import { RegionSaveAndPublish } from "../region-done-dialog";

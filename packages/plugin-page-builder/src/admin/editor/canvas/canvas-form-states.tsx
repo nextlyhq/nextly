@@ -5,13 +5,13 @@
  * it: each picked form's state and the forms "Pick another form" offers,
  * read as the person editing through the editor's own form routes.
  *
- * @module @nextlyhq/plugin-page-builder/admin/editor/canvas-form-states
+ * @module @nextlyhq/plugin-page-builder/admin/editor/canvas/canvas-form-states
  */
 import { FormStates, type FormStatesProps } from "@nextlyhq/builder/shell";
 import { useCurrentUserId } from "@nextlyhq/plugin-sdk/admin";
 import { useMemo } from "react";
 
-import { readEditorForm, readEditorForms } from "../editor-forms-client";
+import { readEditorForm, readEditorForms } from "../../editor-forms-client";
 
 type Services = NonNullable<FormStatesProps["services"]>;
 

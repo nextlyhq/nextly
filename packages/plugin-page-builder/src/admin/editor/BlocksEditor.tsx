@@ -55,9 +55,22 @@ import {
 import { valueAtPath } from "../snapshot-merge";
 
 import { useBlockCustomCss } from "./block-custom-css";
-import { useCanvasEntryIdentity } from "./canvas-entry";
-import { listEntryCollectionOf } from "./canvas-page-context";
-import { useDropKeptReadsOnSave } from "./canvas-source-check";
+import { useCanvasEntryIdentity } from "./canvas/canvas-entry";
+import { listEntryCollectionOf } from "./canvas/canvas-page-context";
+import { useDropKeptReadsOnSave } from "./canvas/canvas-source-check";
+import { editorCanvasRegion } from "./canvas/editor-canvas-region";
+import { useReveal } from "./canvas/reveal-hidden";
+import {
+  useBoundCanvasRender,
+  useCanvasInputs,
+  useSiteStyleInputs,
+} from "./canvas/use-render-inputs";
+import {
+  drawnNodesOf,
+  useFollowApplied,
+  useItemsJudgedRender,
+  useListsAsVisitor,
+} from "./canvas/visitor-lists";
 import { EditorColourSaving } from "./colour-saving";
 import {
   useHeldComponentSettings,
@@ -65,7 +78,6 @@ import {
 } from "./component-setting-hold";
 import { useConditionedPage } from "./conditioned-page";
 import { useCopySource } from "./copy-source";
-import { editorCanvasRegion } from "./editor-canvas-region";
 import {
   editorStrip,
   pageConditionsSourceOf,
@@ -111,7 +123,6 @@ import {
   useRegionsAsEdited,
   type RegionEditingHost,
 } from "./region-editing";
-import { useReveal } from "./reveal-hidden";
 import type { SelectedRegion } from "./selected-region";
 import type { SetMode } from "./set-regions";
 import { SET_HAS_NO_PAGE, SET_TRAIL_ROOT, setRegionRefusal } from "./set-words";
@@ -137,17 +148,6 @@ import { useEditorTopBar } from "./top-bar/editor-top-bar";
 import { useTwoRegionsNotice } from "./two-regions-notice";
 import { UsageHereField } from "./usage-here";
 import { useComponentView, type ComponentView } from "./use-component-view";
-import {
-  useBoundCanvasRender,
-  useCanvasInputs,
-  useSiteStyleInputs,
-} from "./use-render-inputs";
-import {
-  drawnNodesOf,
-  useFollowApplied,
-  useItemsJudgedRender,
-  useListsAsVisitor,
-} from "./visitor-lists";
 
 /**
  * The onboarding checklist, rendered only while it has somewhere to go:

@@ -11,7 +11,7 @@
  * or off. Here the ask is read off the tree, as the canvas's request reads
  * it (`bindingDemand`).
  *
- * @module admin/editor/asked-page-tree.test
+ * @module admin/editor/canvas/asked-page-tree.test
  */
 import {
   bindingDemand,

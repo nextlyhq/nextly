@@ -14,6 +14,12 @@ import type {
 import type { DocumentIdentity } from "@nextlyhq/plugin-sdk/admin";
 import type { ComponentProps } from "react";
 
+import type { Reveal } from "./canvas/reveal-hidden";
+import type {
+  CanvasInputs,
+  SiteStyleInputs,
+  useBoundCanvasRender,
+} from "./canvas/use-render-inputs";
 import type { useComponentSettingHold } from "./component-setting-hold";
 import type { EditorPanels } from "./editor-panels";
 import type {
@@ -22,14 +28,8 @@ import type {
 } from "./media-summary-reader";
 import type { EditorMount } from "./mount/use-editor-mount";
 import type { RegionEditingHost } from "./region-editing";
-import type { Reveal } from "./reveal-hidden";
 import type { SetMode } from "./set-regions";
 import type { ComponentView } from "./use-component-view";
-import type {
-  CanvasInputs,
-  SiteStyleInputs,
-  useBoundCanvasRender,
-} from "./use-render-inputs";
 
 /** Everything the shell's slots are filled from. */
 export type EditorView = EditorMount &

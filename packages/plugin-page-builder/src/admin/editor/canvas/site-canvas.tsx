@@ -14,7 +14,7 @@
  * stylesheets and can differ from the published one, and offers to try the
  * route again.
  *
- * @module admin/editor/site-canvas
+ * @module admin/editor/canvas/site-canvas
  */
 import {
   CANVAS_ROUTE_DOCS_HREF,
@@ -29,10 +29,9 @@ import { useCallback, useMemo, useState, type JSX } from "react";
 import {
   CANVAS_MOUNT_ATTRIBUTE,
   CANVAS_READY_ATTRIBUTE,
-} from "../../canvas/attributes";
-import type { SiteHeaderFooter } from "../../site-header-footer";
-
-import { readSiteHeaderFooter } from "./double-header-notice";
+} from "../../../canvas/attributes";
+import type { SiteHeaderFooter } from "../../../site-header-footer";
+import { readSiteHeaderFooter } from "../double-header-notice";
 
 /** The mount point, once the site's page has hydrated it. */
 const READY_MOUNT = `[${CANVAS_MOUNT_ATTRIBUTE}][${CANVAS_READY_ATTRIBUTE}]`;

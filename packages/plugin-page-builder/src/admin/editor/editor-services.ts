@@ -24,6 +24,7 @@ import {
 } from "../loop-collections-client";
 import { canvasNamedQueriesIn } from "../named-queries-client";
 
+import { findSitePagesIn } from "./canvas/site-pages-client";
 import type { EditorView } from "./editor-view";
 import type {
   ReadMediaSummary,
@@ -32,7 +33,6 @@ import type {
 import { bindingSourcePath } from "./mount/builder-address";
 import { pickerPreviewServices } from "./picker-previews";
 import { recentIconsStore } from "./recent-icons-store";
-import { findSitePagesIn } from "./site-pages-client";
 
 export type ContentServices = NonNullable<
   ComponentProps<typeof InspectorPanel>["contentServices"]

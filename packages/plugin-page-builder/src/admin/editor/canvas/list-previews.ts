@@ -9,7 +9,7 @@
  * own previews are the ones drawn, a list in it previewed empty from Layers
  * or the inspector drawn so, and the page's own choices return at Done.
  *
- * @module admin/editor/list-previews
+ * @module admin/editor/canvas/list-previews
  */
 import type { EditorState } from "@nextlyhq/builder/shell";
 

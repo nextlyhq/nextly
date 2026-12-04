@@ -17,7 +17,7 @@
  * Only the network is replaced: the stored site style read, and the admin
  * hooks the site style client asks for its writes, which no case here makes.
  *
- * @module admin/editor/use-render-inputs.looks.test
+ * @module admin/editor/canvas/use-render-inputs.looks.test
  */
 import {
   clearBlocks,
@@ -29,13 +29,13 @@ import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
 import { renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { SiteStyleData } from "../../site-style";
-import type { SiteStyleReader } from "../../site-style-storage";
+import type { SiteStyleData } from "../../../site-style";
+import type { SiteStyleReader } from "../../../site-style-storage";
 
 /** What the stored site style read answers for the case in hand. */
 let stored: unknown;
 
-vi.mock("../site-style-read", () => ({
+vi.mock("../../site-style-read", () => ({
   useStoredSiteStyle: () => ({
     data: stored,
     isPending: false,
@@ -59,9 +59,9 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
   }),
 }));
 
-const { withRegisteredLooks } = await import("../../core-looks");
-const { resolveSiteStyle } = await import("../../site-style");
-const { loadSiteStyle } = await import("../../site-style-load");
+const { withRegisteredLooks } = await import("../../../core-looks");
+const { resolveSiteStyle } = await import("../../../site-style");
+const { loadSiteStyle } = await import("../../../site-style-load");
 const { useSiteStyleInputs } = await import("./use-render-inputs");
 
 /** A block another plugin declares, with one look of its own. */

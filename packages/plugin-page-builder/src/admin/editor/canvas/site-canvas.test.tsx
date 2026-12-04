@@ -8,7 +8,7 @@
  * serves: the two sides agree on attribute names by construction, and this
  * holds them to it.
  *
- * @module admin/editor/site-canvas.test
+ * @module admin/editor/canvas/site-canvas.test
  */
 import {
   act,
@@ -25,7 +25,7 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   useDocumentLocale: () => locale,
 }));
 
-const { PageBuilderCanvas } = await import("../../canvas");
+const { PageBuilderCanvas } = await import("../../../canvas");
 const { CanvasFrame } = await import("@nextlyhq/builder/shell");
 const {
   CanvasLoading,

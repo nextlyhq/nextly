@@ -36,7 +36,7 @@ import {
   readPreviewEntry,
 } from "../template-preview-client";
 
-import type { CanvasEntryRead } from "./canvas-entry";
+import type { CanvasEntryRead } from "./canvas/canvas-entry";
 import {
   rememberedEntry,
   rememberEntry,

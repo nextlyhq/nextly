@@ -35,9 +35,9 @@ import {
 import { useDocumentIdentity } from "@nextlyhq/plugin-sdk/admin";
 import { useEffect, useMemo, useState } from "react";
 
-import type { ListEntriesVisitor } from "../../list-entries-contract";
-import { listConditionsFor } from "../canvas-bindings-client";
-import type { PageRenderInputs } from "../page-render-inputs";
+import type { ListEntriesVisitor } from "../../../list-entries-contract";
+import { listConditionsFor } from "../../canvas-bindings-client";
+import type { PageRenderInputs } from "../../page-render-inputs";
 
 import type { VisitorLists } from "./canvas-page-context";
 

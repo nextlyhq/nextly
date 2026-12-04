@@ -48,10 +48,10 @@ import { listShownCount, readList } from "@nextlyhq/blocks-react/blocks";
 import { useCurrentUserId, useMediaResolver } from "@nextlyhq/plugin-sdk/admin";
 import { useDeferredValue, useEffect, useMemo, useState } from "react";
 
-import { rowPreviews } from "../../binding-preview";
-import type { ListEntriesVisitor } from "../../list-entries-contract";
-import { canvasListReadsIn } from "../list-entries-client";
-import { canvasNamedQueriesIn } from "../named-queries-client";
+import { rowPreviews } from "../../../binding-preview";
+import type { ListEntriesVisitor } from "../../../list-entries-contract";
+import { canvasListReadsIn } from "../../list-entries-client";
+import { canvasNamedQueriesIn } from "../../named-queries-client";
 
 import { useCanvasEntryIdentity } from "./canvas-entry";
 import { canvasForms } from "./canvas-forms";

@@ -11,7 +11,7 @@
  * definitions the editor read as the author: a placement whose component the
  * author can't read draws nothing, so nothing in it is drawn again.
  *
- * @module admin/editor/use-render-inputs.forms.test
+ * @module admin/editor/canvas/use-render-inputs.forms.test
  */
 import {
   clearBlocks,
@@ -34,7 +34,7 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async importOriginal => ({
   writePluginRoute: vi.fn(async () => undefined),
 }));
 
-const { pageRenderInputs } = await import("../page-render-inputs");
+const { pageRenderInputs } = await import("../../page-render-inputs");
 const { useBoundCanvasRender } = await import("./use-render-inputs");
 
 /** A Form picking form 7 from the Forms provider. */

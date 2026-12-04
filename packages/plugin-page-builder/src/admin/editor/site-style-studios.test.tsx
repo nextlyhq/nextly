@@ -56,7 +56,7 @@ import {
   CanvasModeSwitch,
   previewedCanvas,
   useCanvasPreviewMode,
-} from "./canvas-preview-mode";
+} from "./canvas/canvas-preview-mode";
 import { DesignPanel } from "./design-panel";
 import { SiteFontsScreen } from "./site-style-fonts";
 import { TokensStudio, VariablesTab } from "./site-style-studios";

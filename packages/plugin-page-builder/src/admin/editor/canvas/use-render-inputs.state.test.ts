@@ -3,7 +3,7 @@
  * Disabled, chosen on a Button, shows as Normal on a Box, so nothing is
  * written there that saving refuses, and comes back on the Button.
  *
- * @module admin/editor/use-render-inputs.state.test
+ * @module admin/editor/canvas/use-render-inputs.state.test
  */
 import {
   clearBlocks,

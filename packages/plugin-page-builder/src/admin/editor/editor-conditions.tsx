@@ -17,7 +17,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { loopCollectionsIn } from "../loop-collections-client";
 
-import type { useCanvasEntryIdentity } from "./canvas-entry";
+import type { useCanvasEntryIdentity } from "./canvas/canvas-entry";
 import type { ConditionedPage } from "./conditioned-page";
 import {
   VisitorStrip,

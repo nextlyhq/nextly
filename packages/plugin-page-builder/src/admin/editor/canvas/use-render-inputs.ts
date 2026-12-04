@@ -6,7 +6,7 @@
  * Every reading here is derived from one context the canvas is compiled
  * under, never assembled a second time beside it.
  *
- * @module @nextlyhq/plugin-page-builder/admin/editor/use-render-inputs
+ * @module @nextlyhq/plugin-page-builder/admin/editor/canvas/use-render-inputs
  */
 import {
   allBlocks,
@@ -69,21 +69,31 @@ import {
   type Dispatch,
 } from "react";
 
-import { classUsageOf } from "../../class-usage";
-import { withRegisteredLooks } from "../../core-looks";
+import { classUsageOf } from "../../../class-usage";
+import { withRegisteredLooks } from "../../../core-looks";
 import {
   hostFetchPolicy,
   readRemotePatterns,
   type HostFetchPolicy,
-} from "../../host-policy";
-import { readPageDataLimit } from "../../page-allowance";
-import { siteSheet, type SiteStyleData } from "../../site-style";
-import { readSiteStyleRecord } from "../../site-style-record";
-import { useCanvasBindings } from "../canvas-bindings-client";
-import { pageRenderInputs, type PageRenderInputs } from "../page-render-inputs";
-import { useDrawnSiteCss } from "../site-css-read";
-import { useSiteStyle } from "../site-style-client";
-import { useStoredSiteStyle } from "../site-style-read";
+} from "../../../host-policy";
+import { readPageDataLimit } from "../../../page-allowance";
+import { siteSheet, type SiteStyleData } from "../../../site-style";
+import { readSiteStyleRecord } from "../../../site-style-record";
+import { useCanvasBindings } from "../../canvas-bindings-client";
+import {
+  pageRenderInputs,
+  type PageRenderInputs,
+} from "../../page-render-inputs";
+import { useDrawnSiteCss } from "../../site-css-read";
+import { useSiteStyle } from "../../site-style-client";
+import { useStoredSiteStyle } from "../../site-style-read";
+import type { EditorMount } from "../mount/use-editor-mount";
+import { useSharedStyleVerb, type SharedStyleVerb } from "../shared-style-verb";
+import {
+  useBreakpointWriter,
+  useClassSurface,
+  type ClassSurface,
+} from "../site-style-studios";
 
 import {
   useCanvasPageContext,
@@ -92,14 +102,7 @@ import {
   type VisitorLists,
 } from "./canvas-page-context";
 import { listPreviewsOf } from "./list-previews";
-import type { EditorMount } from "./mount/use-editor-mount";
-import { useSharedStyleVerb, type SharedStyleVerb } from "./shared-style-verb";
 import { useSiteCanvas, type SiteCanvas } from "./site-canvas";
-import {
-  useBreakpointWriter,
-  useClassSurface,
-  type ClassSurface,
-} from "./site-style-studios";
 import { canvasConditionsFor } from "./visitor-lists";
 
 /**

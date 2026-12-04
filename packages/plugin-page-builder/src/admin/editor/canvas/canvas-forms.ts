@@ -9,7 +9,7 @@
  * stops every submit before the browser acts on it (`canvas-link-guard`),
  * so the address a form there carries is never used.
  *
- * @module admin/editor/canvas-forms
+ * @module admin/editor/canvas/canvas-forms
  */
 import type {
   FormDrawing,
@@ -17,8 +17,8 @@ import type {
   PageForms,
 } from "@nextlyhq/blocks-react";
 
-import type { EditorFormResponse } from "../../forms/editor-forms-contract";
-import { readEditorForm } from "../editor-forms-client";
+import type { EditorFormResponse } from "../../../forms/editor-forms-contract";
+import { readEditorForm } from "../../editor-forms-client";
 
 /** What a canvas form carries as its address: one that sends nothing. */
 const CANVAS_FORM_ACTION = "#";

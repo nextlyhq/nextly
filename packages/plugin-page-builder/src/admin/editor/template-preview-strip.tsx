@@ -114,7 +114,10 @@ import { inSentence } from "../entry-designs-client";
 import { StatusPill } from "../status-pill";
 import { listPreviewEntries } from "../template-preview-client";
 
-import { CanvasEntryProvider, type CanvasEntryRead } from "./canvas-entry";
+import {
+  CanvasEntryProvider,
+  type CanvasEntryRead,
+} from "./canvas/canvas-entry";
 import { entryCreatePath, entryEditPath } from "./mount/builder-address";
 import { repeatedTextHintStoreFor } from "./mount/editor-preference-stores";
 import {

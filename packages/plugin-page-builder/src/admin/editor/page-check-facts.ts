@@ -32,8 +32,8 @@ import { usePageBindingsToFix } from "../bindings-report/page-rows";
 import { changeSentence, whereBound } from "../bindings-report/words";
 import { askReadiness } from "../publish-offer";
 
+import { findSitePagesIn } from "./canvas/site-pages-client";
 import type { PageDataCount } from "./page-read-meter";
-import { findSitePagesIn } from "./site-pages-client";
 import {
   pageAsDrawn,
   regionsShownTwice,

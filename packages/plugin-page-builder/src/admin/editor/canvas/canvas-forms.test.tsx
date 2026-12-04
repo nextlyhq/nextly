@@ -22,7 +22,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const read = vi.hoisted(() => vi.fn());
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({ readPluginRoute: read }));
 
-import { forgetEditorForms } from "../editor-forms-client";
+import { forgetEditorForms } from "../../editor-forms-client";
 
 import { canvasForms } from "./canvas-forms";
 

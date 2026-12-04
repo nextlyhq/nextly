@@ -6,7 +6,7 @@
  * its checks (the types and size the site accepts, and the author's right to
  * upload), and its picker.
  *
- * @module @nextlyhq/plugin-page-builder/admin/editor/canvas-image-states
+ * @module @nextlyhq/plugin-page-builder/admin/editor/canvas/canvas-image-states
  */
 import { ImageStates, type ImageStatesProps } from "@nextlyhq/builder/shell";
 import { MediaPickerDialog, useUploadMedia } from "@nextlyhq/plugin-sdk/admin";

@@ -61,7 +61,7 @@ const {
   useRenewedForForms,
   visitorListWords,
 } = await import("./canvas-page-context");
-const { canvasListReadsIn } = await import("../list-entries-client");
+const { canvasListReadsIn } = await import("../../list-entries-client");
 
 describe("the collection a document's lists read the entry of", () => {
   it("is a collection entry's collection, none on a Single, and not known without a document", () => {

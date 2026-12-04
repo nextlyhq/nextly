@@ -5,7 +5,7 @@
  * asked, each page with whether visitors can read it; and the facts Page
  * checks reads of a page's menus, from one read for the page.
  *
- * @module admin/editor/site-pages-client.test
+ * @module admin/editor/canvas/site-pages-client.test
  */
 import {
   COMPONENT_INSTANCE_TYPE,
@@ -19,8 +19,8 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({ readPluginRoute }));
 
 import { SITE_PAGES_MAX } from "@nextlyhq/builder/shell";
 
-import { PAGES_SEARCH_LIMIT_MAX } from "../../pages-search-contract";
-import { menuPicksOf, useLinkedPages } from "./page-check-facts";
+import { PAGES_SEARCH_LIMIT_MAX } from "../../../pages-search-contract";
+import { menuPicksOf, useLinkedPages } from "../page-check-facts";
 import { findSitePages, findSitePagesIn } from "./site-pages-client";
 
 beforeEach(() => {

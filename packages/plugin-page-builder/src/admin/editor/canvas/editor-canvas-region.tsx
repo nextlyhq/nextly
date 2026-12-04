@@ -5,7 +5,7 @@
  * controls over it, or what stands in its place while a read the canvas needs
  * is still coming or has failed.
  *
- * @module @nextlyhq/plugin-page-builder/admin/editor/editor-canvas-region
+ * @module @nextlyhq/plugin-page-builder/admin/editor/canvas/editor-canvas-region
  */
 import type { RegionArea } from "@nextlyhq/blocks-engine";
 import { blockNameOf } from "@nextlyhq/builder";
@@ -33,24 +33,24 @@ import {
 } from "@nextlyhq/builder/shell";
 import { Button } from "@nextlyhq/ui";
 
-import { siteSheet } from "../../site-style";
-import { loopCollectionsIn } from "../loop-collections-client";
-import { canvasNamedQueriesIn } from "../named-queries-client";
-import type { LibraryReadState } from "../pattern-library-client";
+import { siteSheet } from "../../../site-style";
+import { loopCollectionsIn } from "../../loop-collections-client";
+import { canvasNamedQueriesIn } from "../../named-queries-client";
+import type { LibraryReadState } from "../../pattern-library-client";
+import { DoubleHeaderNotice } from "../double-header-notice";
+import { viewServices } from "../editor-services";
+import type { EditorView } from "../editor-view";
+import { EmptyRegionBandsOverlay } from "../empty-region-bands";
+import { PAGE_PLACEHOLDER_WORDS } from "../set-words";
+import { TemplateTextHint, typedValueOf } from "../template-preview-strip";
 
 import { CanvasFirstAddChoosers } from "./canvas-first-add-choosers";
 import { CanvasFormStates } from "./canvas-form-states";
 import { CanvasImageStates } from "./canvas-image-states";
 import { previewedCanvas } from "./canvas-preview-mode";
-import { DoubleHeaderNotice } from "./double-header-notice";
-import { viewServices } from "./editor-services";
-import type { EditorView } from "./editor-view";
-import { EmptyRegionBandsOverlay } from "./empty-region-bands";
-import { PAGE_PLACEHOLDER_WORDS } from "./set-words";
 import { CanvasLoading, SiteLayoutNote } from "./site-canvas";
 import { findSitePagesIn } from "./site-pages-client";
 import { EditorPageInserters } from "./starter-pages-client";
-import { TemplateTextHint, typedValueOf } from "./template-preview-strip";
 
 /**
  * What stands where the canvas will be, while a read it cannot draw without is
