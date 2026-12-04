@@ -14,11 +14,13 @@
  * person is told so rather than shown chips that misstate what the card is
  * filtering on.
  */
+// The operators from their own module, not the field-ui barrel: every card's
+// filter reads them, and the barrel would load the field settings editor too.
+import type { ConditionValue } from "@admin/components/field-ui";
 import {
   operatorsForType,
   type ConditionOperatorName,
-  type ConditionValue,
-} from "@admin/components/field-ui";
+} from "@admin/components/field-ui/condition-operators";
 
 /**
  * The operators a widget query can carry, each as the query writes it. A
