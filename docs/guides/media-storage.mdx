@@ -741,7 +741,8 @@ const imageUrl = toPublicMediaUrl(media.url, { baseUrl: "https://example.com" })
 
 It leaves an absolute URL as it is. A relative one is resolved against the
 `baseUrl` you pass (an email's settings, or your site's own origin), else
-`NEXT_PUBLIC_APP_URL`. It never guesses a host: with neither set, in development
+`NEXT_PUBLIC_APP_URL`, else the address the request came in on when your site
+has said it is its own. It never guesses a host: with none of those, in development
 it returns the path and logs a warning naming both, and in production it logs an
 error and returns `null`, so leave that image out rather than send a path that
 cannot resolve. `toPublicMediaUrl` is experimental: its shape may still change

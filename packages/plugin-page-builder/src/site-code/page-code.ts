@@ -63,9 +63,19 @@ export function samePageCode(
  * write, as the request's origin stands for them in the editor's check.
  */
 export function appOrigin(address: string | undefined): string {
+  if (address === undefined) return UNSERVED_ORIGIN;
   try {
-    return new URL(address ?? "http://localhost").origin;
+    return new URL(address).origin;
   } catch {
-    return "http://localhost";
+    return UNSERVED_ORIGIN;
   }
 }
+
+/**
+ * The site's own origin when no address is configured: one nothing can be
+ * served from (RFC 2606 reserves `.invalid`). A relative URL resolves to it
+ * and so counts as the site's own; any absolute URL, `http://localhost`
+ * included, is from elsewhere. A site can be served on any address, so
+ * none can be assumed to be its own.
+ */
+const UNSERVED_ORIGIN = "http://site.invalid";

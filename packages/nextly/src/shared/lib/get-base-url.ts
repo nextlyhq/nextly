@@ -3,7 +3,6 @@ import {
   requestAddress,
   type AddressSources,
 } from "../../auth/csrf/known-address";
-import { container } from "../../di/container";
 import { NextlyError } from "../../errors/nextly-error";
 import { currentRequest } from "../../hooks/request-scope";
 
@@ -54,7 +53,7 @@ export function resolveOutboundOrigin(
   if (request !== undefined) {
     const address = requestAddress(
       request,
-      options.sources ?? addressSources(registeredConfig)
+      options.sources ?? addressSources()
     );
     return address.known
       ? { origin: address.origin }
@@ -111,11 +110,6 @@ export function outboundAddressMissing(example: string | null): NextlyError {
  * server, never baked into a build.
  */
 const VERCEL_PRODUCTION_ADDRESS_ENV = "VERCEL_PROJECT_PRODUCTION_URL";
-
-/** The registered config, or undefined before the container has one. */
-function registeredConfig(): unknown {
-  return container.has("config") ? container.get("config") : undefined;
-}
 
 /** `https://<host>` for a Vercel variable, which holds a bare hostname. */
 function vercelOrigin(host: string): string | null {

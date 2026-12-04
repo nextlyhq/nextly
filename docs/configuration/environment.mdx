@@ -217,7 +217,7 @@ reason.
 
 | Variable              | Required         | Default                     | Description                                                                                                                         |
 | --------------------- | ---------------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `NEXT_PUBLIC_APP_URL` | Yes (production) | —                           | Public-facing app URL. Used in client-side code and as the fallback for email-link `baseUrl`. Production startup throws if missing. |
+| `NEXT_PUBLIC_APP_URL` | No               | —                           | Public-facing app URL. Set, it is the address of every outbound link and the fallback for email-link `baseUrl`. Unset, a link uses the address the request came in on when it is your site's own (listed in `NEXTLY_ALLOWED_ORIGINS`, Vercel's own addresses, or `localhost` under `next dev`); otherwise the send is refused with the value to set. |
 | `API_BASE_URL`        | No               | `http://localhost:3000/api` | Base URL for API routes. Validated as a URL.                                                                                        |
 
 ---

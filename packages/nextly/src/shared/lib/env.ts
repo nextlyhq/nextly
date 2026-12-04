@@ -206,13 +206,10 @@ const _envObject = z
             "In production, NEXTLY_SECRET of at least 32 characters is required.",
         });
       }
-      if (!val.NEXT_PUBLIC_APP_URL) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ["NEXT_PUBLIC_APP_URL"],
-          message: "In production, NEXT_PUBLIC_APP_URL is required.",
-        });
-      }
+      // NEXT_PUBLIC_APP_URL is not required: a site works on whatever
+      // address it is served on. A link that has to leave the browser takes
+      // the request's address when the site has said it is its own, and is
+      // refused with this setting named when not (shared/lib/get-base-url).
 
       // In production, only require full SMTP configuration if any SMTP variable is provided
       const anySmtpProvided = Boolean(

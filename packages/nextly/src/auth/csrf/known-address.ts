@@ -27,6 +27,7 @@
  * @module auth/csrf/known-address
  */
 
+import { container } from "../../di/container";
 import { env } from "../../lib/env";
 import { readProxyTrustSettings } from "../../utils/proxy-trust";
 
@@ -88,7 +89,9 @@ export function requestAddress(
  * use, so the two never disagree about a header), the allowed origins, the
  * Vercel variables and the mode.
  */
-export function addressSources(getConfig: () => unknown): AddressSources {
+export function addressSources(
+  getConfig: () => unknown = registeredConfig
+): AddressSources {
   return {
     trustProxy: readProxyTrustSettings(getConfig).trustProxy,
     allowedOrigins: env.NEXTLY_ALLOWED_ORIGINS_PARSED ?? [],
@@ -97,6 +100,11 @@ export function addressSources(getConfig: () => unknown): AddressSources {
     ).filter((host): host is string => Boolean(host)),
     development: process.env.NODE_ENV === "development",
   };
+}
+
+/** The registered config, or undefined before the container has one. */
+function registeredConfig(): unknown {
+  return container.has("config") ? container.get("config") : undefined;
 }
 
 /** The address the request names, as a URL holding nothing but an origin. */

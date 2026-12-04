@@ -659,7 +659,8 @@ An email that fails for good shows as a failed background job; every send is in 
 
 The email gives what happened and the time the release was scheduled for, written in the zone it
 was scheduled in and named, since an email has no reader's zone. It links to the release only
-when `NEXT_PUBLIC_APP_URL` is set, rather than to a guessed host. With no email set up, the notice
+when Nextly knows your site's address, from `NEXT_PUBLIC_APP_URL` or, on Vercel, the production
+address, rather than to a guessed host. With no email set up, the notice
 alone is given, and nothing fails.
 
 ## Checks before the moment

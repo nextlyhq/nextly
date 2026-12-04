@@ -20,13 +20,13 @@ Before you ship, set the following:
 | `DB_DIALECT` | yes | `postgresql`, `mysql`, or `sqlite`. PostgreSQL recommended. |
 | `DATABASE_URL` | yes (Postgres / MySQL) | Database connection string. |
 | `NEXTLY_SECRET` | yes | JWT signing secret, **at least 32 characters**. Generate with `openssl rand -base64 32`. |
-| `NEXT_PUBLIC_APP_URL` | yes | The public URL of your deployment (used in client code and email links). |
+| `NEXT_PUBLIC_APP_URL` | no | The public URL of your deployment. Set, every outbound link (emails, invites, preview links) uses it. Unset, a link uses the address the request came in on when it is one your site has said is its own: an origin in `NEXTLY_ALLOWED_ORIGINS`, or Vercel's own addresses. Otherwise the send is refused with the exact value to set. |
 | `NEXTLY_SETUP_TOKEN` | no | The token that opens `/admin/setup` in production, at least 43 characters with at least 16 distinct ones. Unset, Nextly generates one and prints it to the server's output. See [The first administrator](#the-first-administrator). |
 | `NEXTLY_ALLOWED_ORIGINS` | self-hosted | Comma-separated additional CSRF origins: the origin browsers use whenever it differs from the address a self-hosted server listens on -- behind a proxy, by IP or hostname, or in a container (the origin check otherwise sees only that address, and refuses sign-in and plugin-route writes with `CSRF_FAILED`), plus any other origin such as a separate frontend domain. |
 
 Plus storage env vars if you're using cloud storage (see [Media & Storage](/docs/guides/media-storage)) and email env vars if you're using a real provider (see [Email](/docs/guides/email)).
 
-> **Note:** Boot-time validation refuses to start in production unless `NEXTLY_SECRET` is at least 32 characters and `NEXT_PUBLIC_APP_URL` is set.
+> **Note:** Boot-time validation refuses to start in production unless `NEXTLY_SECRET` is at least 32 characters. A site starts without `NEXT_PUBLIC_APP_URL` and works on whatever address it is served on.
 
 ## Deploy to Vercel
 
@@ -308,7 +308,7 @@ Before going live, verify:
 - [ ] `NODE_ENV=production`.
 - [ ] `NEXTLY_SECRET` is at least 32 characters (generated with `openssl rand -base64 32`).
 - [ ] `DATABASE_URL` points to your production database, not one on your own machine. SQLite is great on your own machine and on a single server; on Vercel, choose PostgreSQL.
-- [ ] `NEXT_PUBLIC_APP_URL` is the public URL of your deployment.
+- [ ] Emails, invites and preview links can name your site: `NEXT_PUBLIC_APP_URL` is its public URL, or the address browsers use is listed in `NEXTLY_ALLOWED_ORIGINS` (on Vercel, the deployment's own addresses count already).
 - [ ] `NEXTLY_ALLOWED_ORIGINS` lists the origin browsers use whenever it differs from the address the self-hosted server listens on (behind a proxy, by IP or hostname, or in a container), and any additional CSRF origins (separate frontend domain, mobile bundle, etc.).
 - [ ] Storage adapter is configured for non-ephemeral filesystems (no local disk on serverless). On local disk, `.nextly/` is on a persistent volume and in your backups.
 - [ ] An email provider is configured (Resend, SMTP, or SendLayer) -- without one, password-reset and verification tokens are returned in the API response as a development fallback.
