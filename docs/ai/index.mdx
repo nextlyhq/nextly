@@ -9,6 +9,8 @@ description: Add AI to a site with the @nextlyhq/ai package, choose the provider
 
 A Nextly site has no AI until you add the `@nextlyhq/ai` package. The package holds the providers your site may call, which of their models serves each kind of work, and the permissions that decide who may use AI. Plugins that offer AI features, such as alt text or a summary, declare [AI tasks](/docs/plugins/ai-tasks) and leave the calling to this package, so your keys and your spending stay in one place.
 
+In this version, the package can't run an AI task yet: a task's run is refused, saying the task pipeline isn't in place, and no model is asked. The pipeline that gives a model the task's instructions and handles its result comes in a later version.
+
 ## Add the package
 
 ```bash
@@ -59,6 +61,8 @@ Run `nextly migrate` to create the package's tables. Only one package may provid
 A provider's `id` defaults to its `kind`. Two providers of the same kind need different ids, so give at least one of them its own `id`.
 
 Your site's requests go only to the providers you list. Every provider calls out through a guard that refuses any other address, and refuses redirects.
+
+A `baseURL` you give a cloud provider (every kind but `openai-compatible`) must be `https`, since the provider's key goes with every request. Plain `http` is accepted only for an `openai-compatible` service, which is how you reach a model you run yourself, on the same machine or your network.
 
 ## Roles
 

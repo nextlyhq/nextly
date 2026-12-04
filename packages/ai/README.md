@@ -49,7 +49,12 @@ any service speaking OpenAI's API at an address you give
 Several providers can serve one site, each role (`fast`, `writer`, `vision`,
 `embedding`, `image`) mapped to one provider's model. Requests go only to the
 providers listed: every provider calls out through a guard that refuses any
-other address, and refuses redirects.
+other address, and refuses redirects. A cloud provider's `baseURL` must be
+`https`; plain `http` is accepted only for `openai-compatible`, for a model you
+run yourself.
+
+In this version a plugin's AI task can't run yet: its run is refused, saying
+the task pipeline isn't in place, and no model is asked.
 
 ## Keys
 
