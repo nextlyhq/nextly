@@ -868,20 +868,23 @@ function ShowValuesSwitch({
 }): JSX.Element | null {
   if (offered !== true || count === 0) return null;
   return (
-    <div className="flex items-center gap-2 px-2">
-      <Switch
-        id={id}
-        checked={values.shown}
-        disabled={disabled || values.needed}
-        onCheckedChange={checked => values.ask(checked === true)}
-      />
-      <Label htmlFor={id} className="text-xs font-normal">
-        Show values
-      </Label>
+    <div className="space-y-1 px-2">
+      <div className="flex items-center gap-2">
+        <Switch
+          id={id}
+          checked={values.shown}
+          disabled={disabled || values.needed}
+          onCheckedChange={checked => values.ask(checked === true)}
+        />
+        <Label htmlFor={id} className="whitespace-nowrap text-xs font-normal">
+          Show values
+        </Label>
+      </div>
+      {/* On a line of its own, so the switch's words never wrap beside it. */}
       {values.needed ? (
-        <span className="text-xs text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           A value differs from its label, so values stay shown.
-        </span>
+        </p>
       ) : null}
     </div>
   );
