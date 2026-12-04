@@ -84,6 +84,17 @@ export interface CollectionServiceResult<T = unknown> {
    * rather than from `data.id`.
    */
   resolvedEntryId?: string;
+  /**
+   * @experimental Set on the answer to an update's dry run, which made the
+   * update and rolled it back: `data` is what it would store, and nothing
+   * was stored.
+   */
+  dryRun?: true;
+  /**
+   * @experimental What a dry run's `within` answered inside its transaction,
+   * where it named one.
+   */
+  judged?: unknown;
 }
 
 /**
