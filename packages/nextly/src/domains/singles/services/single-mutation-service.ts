@@ -197,8 +197,8 @@ import {
   assertCopySources,
   provenanceClaimsOf,
   type ProvenanceClaims,
-} from "../../i18n/provenance/provenance-claims";
 import { forgetRemovedRowsSuggestions } from "../../i18n/pipeline/suggestion-rows";
+} from "../../i18n/provenance/provenance-claims";
 import { discardDraftProvenance } from "../../i18n/provenance/record-provenance";
 import {
   assertSourcesEligible,
