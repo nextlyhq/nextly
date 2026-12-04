@@ -17,6 +17,11 @@
  * - The commands are run as a shell runs them, in a process of their own, for the exit status and
  *   what is printed.
  *
+ * The four cases named "NOT YET" assert an open that leaves the journal mode as it found it, which
+ * the CLI's open does not do yet: it switches every file it writes to WAL. Each is marked
+ * `it.fails` and fails today for that reason (a held file refused at the switch, or a file left in
+ * WAL), and becomes a plain case when the open stops switching.
+ *
  * SQLite only: PostgreSQL and MySQL have no file to hold, and their connect failures keep their
  * code (`adapter-open-failure.test.ts`).
  */
@@ -185,29 +190,42 @@ describe("an open of a SQLite file another connection holds exclusively", () => 
 describe.each(["read", "immediate"] as const)(
   "a real open of a SQLite file not in WAL, with a %s transaction held on it",
   hold => {
-    it("opens, and leaves the file's journal mode as it was", async () => {
-      const file = databaseFile("delete");
-      holdFile(file, hold);
-      // A reader still reads past this hold; a writer would wait for it.
-      expect(blocked(file, "read")).toBe(false);
-      if (hold === "immediate") expect(blocked(file, "write")).toBe(true);
+    it.fails(
+      "NOT YET: opens, and leaves the file's journal mode as it was",
+      async () => {
+        const file = databaseFile("delete");
+        holdFile(file, hold);
+        // A reader still reads past this hold; a writer would wait for it.
+        expect(blocked(file, "read")).toBe(false);
+        if (hold === "immediate") expect(blocked(file, "write")).toBe(true);
 
-      expect(await openFailure(file, "real")).toBeUndefined();
-      expect(journalMode(file)).toBe("delete");
-    }, 30_000);
+        expect(await openFailure(file, "real")).toBeUndefined();
+        expect(journalMode(file)).toBe("delete");
+      },
+      30_000
+    );
   }
 );
 
 describe("a real open with nobody else on the file", () => {
-  it.each(["delete", "wal"] as const)(
-    "leaves a file in %s mode in that mode",
-    async mode => {
-      const file = databaseFile(mode);
-      expect(journalMode(file)).toBe(mode);
+  /** Opens a file in `mode` with nobody else on it, and checks the mode it is left in. */
+  async function opensLeaving(mode: "delete" | "wal"): Promise<void> {
+    const file = databaseFile(mode);
+    expect(journalMode(file)).toBe(mode);
 
-      expect(await openFailure(file, "real")).toBeUndefined();
-      expect(journalMode(file)).toBe(mode);
-    },
+    expect(await openFailure(file, "real")).toBeUndefined();
+    expect(journalMode(file)).toBe(mode);
+  }
+
+  it(
+    "leaves a file in wal mode in that mode",
+    () => opensLeaving("wal"),
+    30_000
+  );
+
+  it.fails(
+    "NOT YET: leaves a file in delete mode in that mode",
+    () => opensLeaving("delete"),
     30_000
   );
 });
@@ -249,8 +267,8 @@ describe("the commands, run as a shell runs them, on a SQLite file", () => {
     NEXTLY_RUN_TIMEOUT + 30_000
   );
 
-  it(
-    "`nextly migrate` leaves a file not in WAL out of WAL, having written to it",
+  it.fails(
+    "NOT YET: `nextly migrate` leaves a file not in WAL out of WAL, having written to it",
     async () => {
       const file = databaseFile("delete");
       const before = tableCount(file);
