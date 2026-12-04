@@ -43,8 +43,10 @@ import {
   waitingForWords,
 } from "./review-words";
 import { approves, useSharedApprovalHold } from "./shared-hold";
+import { StageGlyph, stageShapeOf } from "./StageShape";
+import { useAnnouncedStepTaker } from "./step-announcement";
 import { StepRefusalNote } from "./StepRefusalNote";
-import { useStepTaker, type StepTaker } from "./useStepTaker";
+import type { StepTaker } from "./useStepTaker";
 
 export interface ReviewSectionProps {
   document: ReleaseDocumentRef;
@@ -65,7 +67,8 @@ export function ReviewSection({
 }: ReviewSectionProps): JSX.Element | null {
   const { data } = useReviewState(document);
   const { defaultLocale, getLocale } = useLocalization();
-  const taker = useStepTaker(document);
+  // Each step said to assistive technology as well as in a toast.
+  const taker = useAnnouncedStepTaker(document);
   // Held where the shared fields' version under review is hidden from this
   // person: see `shared-hold`.
   const sharedHeld = useSharedApprovalHold(
@@ -93,7 +96,9 @@ export function ReviewSection({
   const headerOffers = (step: ReviewStep): boolean =>
     takeableOnEvery(step, onScreen);
   return (
-    <PanelSection title="Review">
+    // Focusable as a whole, so a step that leaves the person no action of their own (one who may
+    // only read and approve has approved) hands focus back here rather than to the page's body.
+    <PanelSection title="Review" focusTarget="data-review-focus">
       <div className="space-y-4">
         {parts.map(part => (
           <PartBlock
@@ -175,6 +180,9 @@ function PartBlock({
 function PartFacts({ part }: { part: PartReview }): JSX.Element {
   const { formatDate } = useAdminDateFormatter();
   const waiting = waitingForWords(part.waitingFor);
+  // The stage's kind as a shape in place of its colour dot, so it never
+  // rests on colour alone.
+  const shape = stageShapeOf(part);
   const rows: { term: string; value: React.ReactNode }[] = [
     {
       term: "Stage",
@@ -182,6 +190,7 @@ function PartFacts({ part }: { part: PartReview }): JSX.Element {
         <StagePill
           label={part.stageLabel ?? part.stage ?? ""}
           colour={part.stageColour}
+          mark={shape === null ? undefined : <StageGlyph shape={shape} />}
         />
       ),
     },
