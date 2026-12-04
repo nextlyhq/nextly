@@ -33,6 +33,7 @@ import {
 
 import { exportTargets } from "../packages/admin/scripts/check-published-build.mjs";
 
+import { isAILibrary } from "./check-core-ai-libraries.mjs";
 import { isCliEntry } from "./cli-entry.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -92,34 +93,25 @@ export const TEST_ENTRIES = [
 ];
 
 /**
- * The AI libraries stay in the one package that brings them.
+ * The AI and MCP libraries stay out of what a site without `@nextlyhq/ai` builds.
  *
- * The AI SDK (`ai`) and its providers (`@ai-sdk/...`) are `@nextlyhq/ai`'s alone: a site gets AI by
- * adding that package, so a site without it builds no AI library into its server output. That
- * holds when:
- *
- * - no published package but `owner` declares one, as a dependency of any kind;
- * - the packages every site is built from, `siteRoots` and the workspace packages they depend on
- *   as their manifests say, do not include `owner`;
- * - no chunk or declaration file those packages build carries one or `owner`: imports it (by
- *   `import`, `export`, `import()` or `require`), or holds the SDK bundled in, found by `marker`.
+ * `check-core-ai-libraries.mjs` keeps every library on its list out of core's resolved dependency
+ * tree. This reads the other side, the built output: no chunk or declaration file of the packages
+ * every site is built from (`siteRoots` and the workspace packages they install, as their manifests
+ * say) imports one of those libraries or `owner` (by `import`, `export`, `import()` or `require`),
+ * or holds the AI SDK bundled in, found by `marker`. Code bundled in is what a dependency tree
+ * cannot show.
  *
  * `marker` is the tag every error of the SDK carries. It is checked against `sdk` as installed for
- * `owner`, and `owner`'s manifest must declare the SDK, so a rename upstream fails this rule rather
- * than leaving it matching nothing. The admin's source closure is held to the same names by
- * `packages/admin/src/client-bundle-boundary.test.ts`.
+ * `owner`, which must declare it, so a rename upstream fails this rule rather than leaving it
+ * matching nothing.
  */
-export const AI_LIBRARIES = {
+export const AI_OUTPUT = {
   owner: "packages/ai",
   sdk: "ai",
   marker: "vercel.ai.error",
   siteRoots: ["packages/nextly", "packages/admin"],
 };
-
-/** Whether a module specifier names an AI library: `ai` or an `@ai-sdk/` package, any subpath. */
-export function isAILibrary(specifier) {
-  return names(specifier, "ai") || /^@ai-sdk\/[^/]+/.test(specifier);
-}
 
 /** Dependency fields a published manifest can install a package through. */
 const INSTALLING_FIELDS = [
@@ -177,9 +169,13 @@ function builtSpecifiersOf(code, fileName) {
   return found;
 }
 
-/** A quoted string that could be an AI library's specifier, so a file without one is not parsed. */
-const MAY_NAME_AI =
-  /["'`](?:ai(?:\/[^"'`]*)?|@ai-sdk\/[^"'`]+|@nextlyhq\/ai(?:\/[^"'`]*)?)["'`]/;
+/** The package a bare specifier names: `@scope/name` or `name`, without its subpath. */
+function packageOf(specifier) {
+  const segments = specifier.split("/");
+  return specifier.startsWith("@")
+    ? segments.slice(0, 2).join("/")
+    : segments[0];
+}
 
 /** What a built file of a site's package carries of the AI libraries, one line per problem. */
 function aiCarriedBy(file, base, rule, ownerName) {
@@ -188,19 +184,18 @@ function aiCarriedBy(file, base, rule, ownerName) {
   const problems = [];
   if (text.includes(rule.marker))
     problems.push(`${rel} holds the AI SDK bundled in ("${rule.marker}")`);
-  if (!MAY_NAME_AI.test(text)) return problems;
   for (const source of builtSpecifiersOf(text, file)) {
-    if (isAILibrary(source) || names(source, ownerName))
+    if (isAILibrary(packageOf(source)) || names(source, ownerName))
       problems.push(`${rel} imports ${source}`);
   }
   return problems;
 }
 
 /**
- * What is wrong with the AI libraries' boundary in the checkout at `base`, one line per problem;
- * empty when it holds.
+ * What is wrong with the AI libraries' boundary in the built output of the checkout at `base`, one
+ * line per problem; empty when it holds.
  */
-export function aiLibraryProblems(base = root, rule = AI_LIBRARIES) {
+export function aiOutputProblems(base = root, rule = AI_OUTPUT) {
   const workspace = workspacePackages(base);
   const ownerEntry = [...workspace].find(([, pkg]) => pkg.dir === rule.owner);
   if (ownerEntry === undefined) return [`${rule.owner} holds no package`];
@@ -234,18 +229,6 @@ export function aiLibraryProblems(base = root, rule = AI_LIBRARIES) {
       problems.push(
         `${rule.sdk} as installed for ${rule.owner} does not hold "${rule.marker}": is it still the SDK's marker?`
       );
-  }
-
-  for (const [name, pkg] of workspace) {
-    if (pkg.dir === rule.owner || pkg.manifest.private === true) continue;
-    for (const field of INSTALLING_FIELDS) {
-      for (const dependency of Object.keys(pkg.manifest[field] ?? {})) {
-        if (isAILibrary(dependency))
-          problems.push(
-            `${pkg.dir} (${name}) declares ${dependency} in ${field}`
-          );
-      }
-    }
   }
 
   const packageDirs = new Set([...workspace.values()].map(pkg => pkg.dir));
@@ -530,10 +513,10 @@ export function main(
   base = root,
   boundaries = BOUNDARIES,
   testEntries = TEST_ENTRIES,
-  aiRule = AI_LIBRARIES
+  aiRule = AI_OUTPUT
 ) {
   let failed = 0;
-  const aiProblems = aiLibraryProblems(base, aiRule);
+  const aiProblems = aiOutputProblems(base, aiRule);
   if (aiProblems.length === 0) {
     console.log(
       "bundle-boundaries: OK — the AI libraries stay in @nextlyhq/ai, out of every site built without it"

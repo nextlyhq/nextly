@@ -401,23 +401,41 @@ export function packageNameOf(specifier: string): string {
     : segments[0];
 }
 
+/** Whether a package name is an AI or MCP library, as core's list says. */
+type AILibraryTest = (name: string) => boolean;
+
 /**
- * Whether a bare specifier names an AI library: the AI SDK (`ai`) or one of its providers
- * (`@ai-sdk/...`), any subpath. `@nextlyhq/ai` is the one package that depends on them, and a site
- * adds it to have AI at all, so the admin's browser bundle carries none of them on any site, with
- * that package or without it. Matched by package name, so `ai-utils` or `aim` is not one.
+ * The list core may never hold: the AI SDK and its providers, other AI and agent libraries, and the
+ * MCP SDK, from the root's `scripts/check-core-ai-libraries.mjs`, which holds core's dependency
+ * tree to it. Read from there rather than listed here, so the admin's browser bundle and core's
+ * tree are held to one list. That script is plain JavaScript outside this project, so it is loaded
+ * when the suite runs and given its one function's type.
  */
-export function isAILibrary(specifier: string): boolean {
-  const name = packageNameOf(specifier);
-  return name === "ai" || name.startsWith("@ai-sdk/");
+export async function loadAILibraryTest(): Promise<AILibraryTest> {
+  // A path from the repository root: this suite's `import.meta.url` is the
+  // browser environment's address, not the file's.
+  const script = join(REPO_ROOT, "scripts/check-core-ai-libraries.mjs");
+  const { isAILibrary } = (await import(script)) as {
+    isAILibrary: AILibraryTest;
+  };
+  return isAILibrary;
 }
 
-/** The AI libraries a walk reached, each as `specifier@version`, sorted. */
-export function aiLibrariesReached(result: ClosureResult): string[] {
+/**
+ * The AI and MCP libraries a walk reached, each as `specifier@version`, sorted. `@nextlyhq/ai` is
+ * the one package that depends on them, and a site adds it to have AI at all, so the admin's browser
+ * bundle carries none of them on any site, with that package or without it.
+ */
+export function aiLibrariesReached(
+  result: ClosureResult,
+  isAILibrary: AILibraryTest
+): string[] {
   // `packages` holds `specifier@version`; the version is everything after the last `@`, which for
   // a scoped specifier is never its leading one.
   return [...result.packages]
-    .filter(entry => isAILibrary(entry.slice(0, entry.lastIndexOf("@"))))
+    .filter(entry =>
+      isAILibrary(packageNameOf(entry.slice(0, entry.lastIndexOf("@"))))
+    )
     .sort();
 }
 
@@ -624,10 +642,10 @@ describe("what a browser bundle can reach", () => {
     expect(describeViolations(result)).toEqual([]);
   });
 
-  it("reaches no AI library", () => {
-    // The walk stops at each third-party package and records it, so an AI library anywhere in the
-    // closure, or in a workspace package the closure crosses into, is listed here.
-    expect(aiLibrariesReached(result)).toEqual([]);
+  it("reaches no AI or MCP library", async () => {
+    // The walk stops at each third-party package and records it, so a library on core's list
+    // anywhere in the closure, or in a workspace package the closure crosses into, is listed here.
+    expect(aiLibrariesReached(result, await loadAILibraryTest())).toEqual([]);
   });
 });
 
@@ -1071,7 +1089,7 @@ describe("the rule can fail", () => {
     expect(packageNameOf("pkg/deep")).toBe("pkg");
   });
 
-  it("names the AI libraries a component reaches, however far past the directive", () => {
+  it("names the AI libraries a component reaches, however far past the directive", async () => {
     // A provider two hops out and the SDK's subpath one hop out are both AI libraries; a package
     // whose name only starts with "ai" is not one.
     const { io, resolve } = build({
@@ -1090,12 +1108,10 @@ describe("the rule can fail", () => {
       io
     );
     expect(result.violations).toEqual([]);
-    expect(aiLibrariesReached(result)).toEqual([
+    expect(aiLibrariesReached(result, await loadAILibraryTest())).toEqual([
       "@ai-sdk/openai@4.0.0",
       "ai/rsc@7.0.0",
     ]);
-    expect(isAILibrary("@ai-sdk/provider-utils")).toBe(true);
-    expect(isAILibrary("ai-utils")).toBe(false);
   });
 
   it("passes an entry whose closure is all import-free leaves", () => {

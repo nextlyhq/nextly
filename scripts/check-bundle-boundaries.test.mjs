@@ -10,13 +10,12 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
-  AI_LIBRARIES,
-  aiLibraryProblems,
+  AI_OUTPUT,
+  aiOutputProblems,
   BOUNDARIES,
   boundaryProblems,
   eagerChunks,
   chunkGraph,
-  isAILibrary,
   publishedEntries,
   siteBuiltFrom,
   specifiersOf,
@@ -300,7 +299,7 @@ describe("a package's test entries", () => {
   });
 });
 
-describe("the AI libraries", () => {
+describe("the AI and MCP libraries in what a site builds", () => {
   const write = (path, text) => {
     mkdirSync(dirname(join(base, path)), { recursive: true });
     writeFileSync(join(base, path), text);
@@ -309,8 +308,8 @@ describe("the AI libraries", () => {
     write(`${dir}/package.json`, JSON.stringify(body));
 
   /**
-   * A checkout where core installs one adapter, the admin stands alone, a plugin no site is built
-   * from declares nothing, and `@nextlyhq/ai` declares the SDK, installed with its marker.
+   * A checkout where core installs one adapter, the admin stands alone, a plugin is built into no
+   * site, and `@nextlyhq/ai` declares the SDK, installed with its marker.
    */
   function checkout() {
     manifest("packages/ai", {
@@ -340,7 +339,7 @@ describe("the AI libraries", () => {
 
   it('holds on a checkout that keeps them in @nextlyhq/ai, a string "ai" in core included', () => {
     checkout();
-    expect(aiLibraryProblems(base)).toEqual([]);
+    expect(aiOutputProblems(base)).toEqual([]);
   });
 
   it("reads what a site is built from out of the manifests: the roots and what they install", () => {
@@ -367,7 +366,7 @@ describe("the AI libraries", () => {
       "packages/adapter-x/dist/index.cjs",
       'const { openai } = require("@ai-sdk/openai");\nmodule.exports = { openai };\n'
     );
-    expect(aiLibraryProblems(base)).toEqual([
+    expect(aiOutputProblems(base)).toEqual([
       "packages/adapter-x/dist/index.cjs imports @ai-sdk/openai",
     ]);
   });
@@ -398,7 +397,7 @@ describe("the AI libraries", () => {
     (_, code, problem) => {
       checkout();
       write("packages/admin/dist/chunk.mjs", code);
-      expect(aiLibraryProblems(base)).toEqual([
+      expect(aiOutputProblems(base)).toEqual([
         `packages/admin/dist/chunk.mjs ${problem}`,
       ]);
     }
@@ -410,25 +409,29 @@ describe("the AI libraries", () => {
       "packages/nextly/dist/index.d.mts",
       'export declare const m: import("@ai-sdk/provider").LanguageModelV3;\n'
     );
-    expect(aiLibraryProblems(base)).toEqual([
+    expect(aiOutputProblems(base)).toEqual([
       "packages/nextly/dist/index.d.mts imports @ai-sdk/provider",
     ]);
   });
 
-  it("fails when another published package declares one, built or not, and passes a private one", () => {
+  it("names a library from the core list beyond the AI SDK, an MCP server's SDK among them", () => {
+    // The names are check-core-ai-libraries.mjs's, so the built output is held to the same list
+    // as core's dependency tree.
     checkout();
-    manifest("packages/plugin-x", {
-      name: "@nextlyhq/plugin-x",
-      peerDependencies: { ai: "7.0.0" },
-    });
-    manifest("packages/private-x", {
-      name: "@nextlyhq/private-x",
-      private: true,
-      dependencies: { ai: "7.0.0" },
-    });
-    expect(aiLibraryProblems(base)).toEqual([
-      "packages/plugin-x (@nextlyhq/plugin-x) declares ai in peerDependencies",
+    write(
+      "packages/nextly/dist/mcp.mjs",
+      'import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";\nimport OpenAI from "openai";\nexport { McpServer, OpenAI };\n'
+    );
+    expect(aiOutputProblems(base)).toEqual([
+      "packages/nextly/dist/mcp.mjs imports @modelcontextprotocol/sdk/server/mcp.js",
+      "packages/nextly/dist/mcp.mjs imports openai",
     ]);
+  });
+
+  it("reads only what a site is built from: a plugin a site may leave out is not its concern", () => {
+    checkout();
+    write("packages/plugin-x/dist/index.mjs", 'import "ai";\n');
+    expect(aiOutputProblems(base)).toEqual([]);
   });
 
   it("fails when core installs @nextlyhq/ai, so every site would be built from it", () => {
@@ -440,7 +443,7 @@ describe("the AI libraries", () => {
         "@nextlyhq/ai": "workspace:*",
       },
     });
-    expect(aiLibraryProblems(base)).toEqual([
+    expect(aiOutputProblems(base)).toEqual([
       "every site is built from packages/ai: packages/nextly or packages/admin installs it",
     ]);
   });
@@ -448,7 +451,7 @@ describe("the AI libraries", () => {
   it("fails on an unbuilt package a site is built from, rather than finding nothing wrong", () => {
     checkout();
     rmSync(join(base, "packages/adapter-x/dist"), { recursive: true });
-    expect(aiLibraryProblems(base)).toEqual([
+    expect(aiOutputProblems(base)).toEqual([
       "packages/adapter-x is not built: its dist holds no file to read",
     ]);
   });
@@ -456,28 +459,17 @@ describe("the AI libraries", () => {
   it("fails when its names or marker no longer match the SDK, rather than matching nothing", () => {
     checkout();
     write("packages/ai/node_modules/ai/dist/index.mjs", "export {};\n");
-    expect(aiLibraryProblems(base)).toEqual([
+    expect(aiOutputProblems(base)).toEqual([
       'ai as installed for packages/ai does not hold "vercel.ai.error": is it still the SDK\'s marker?',
     ]);
     manifest("packages/ai", { name: "@nextlyhq/ai", dependencies: {} });
-    expect(aiLibraryProblems(base)).toEqual([
+    expect(aiOutputProblems(base)).toEqual([
       "packages/ai does not declare ai: is it still the AI SDK's name?",
     ]);
   });
 
-  it("names the SDK and its providers at any subpath, and no package that only starts with ai", () => {
-    expect(
-      ["ai", "ai/rsc", "@ai-sdk/openai", "@ai-sdk/provider-utils"].map(
-        isAILibrary
-      )
-    ).toEqual([true, true, true, true]);
-    expect(
-      ["ai-utils", "aim", "@ai-sdkx/a", "@nextlyhq/ai"].map(isAILibrary)
-    ).toEqual([false, false, false, false]);
-  });
-
   it("keeps them in packages/ai, out of what core and the admin build every site from", () => {
-    expect(AI_LIBRARIES).toEqual(
+    expect(AI_OUTPUT).toEqual(
       expect.objectContaining({
         owner: "packages/ai",
         sdk: "ai",
