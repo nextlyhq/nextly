@@ -170,12 +170,20 @@ function answering(status: number): DeliverTransport {
   return async () => new Response("answer", { status });
 }
 
-/** One pass of the delivery engine. */
-async function deliver(t: TestNextly, transport: DeliverTransport) {
+/**
+ * One pass of the delivery engine, `laterMs` past now: two failures of one
+ * delivery are then told apart by when they happened, never by luck.
+ */
+async function deliver(
+  t: TestNextly,
+  transport: DeliverTransport,
+  laterMs = 0
+) {
   return deliverDueDeliveries({
     db: t.adapter as never,
     decryptSecret: ciphertext => decryptWebhookSecret(ciphertext),
     transport,
+    now: () => new Date(Date.now() + laterMs),
   });
 }
 
@@ -189,10 +197,11 @@ async function stored(t: TestNextly) {
   const rows = await t.adapter.select<{
     userId: unknown;
     subjectId: unknown;
+    occurrence: unknown;
     data: unknown;
     resolvedAt: unknown;
   }>(NOTICES_TABLE, {
-    columns: ["userId", "subjectId", "data", "resolvedAt"],
+    columns: ["userId", "subjectId", "occurrence", "data", "resolvedAt"],
     where: {
       and: [
         { column: "kind", op: "=", value: WEBHOOK_DELIVERY_FAILED_NOTICE.key },
@@ -202,6 +211,7 @@ async function stored(t: TestNextly) {
   return rows.map(row => ({
     userId: String(row.userId),
     webhookId: String(row.subjectId),
+    deliveryId: String(row.occurrence).split("@")[0],
     data: parsed(row.data) as {
       host: string;
       problem: string;
@@ -209,6 +219,17 @@ async function stored(t: TestNextly) {
     },
     open: row.resolvedAt === null || row.resolvedAt === undefined,
   }));
+}
+
+/** How many open items one person holds about this delivery. */
+async function openItemsOf(
+  t: TestNextly,
+  userId: string,
+  deliveryId: string
+): Promise<number> {
+  return (await stored(t)).filter(
+    row => row.userId === userId && row.deliveryId === deliveryId && row.open
+  ).length;
 }
 
 /** Who holds an open alert about this webhook. */
@@ -363,6 +384,43 @@ describe.each(getConfiguredTestDialects())(
       await noticesOf().find({ userId: keeper });
 
       expect(await openFor(t, hook)).toEqual([]);
+    });
+
+    it("raises a redelivered delivery's failure again after its alert was fixed", async () => {
+      const t = await boot(dialect);
+      const { admin, keeper } = await people(t);
+      const hook = await webhook(t);
+      const delivery = await queueDelivery(t, hook);
+      await deliver(t, answering(410), 1_000);
+      // Fixed by a later delivery that arrived.
+      await queueDelivery(t, hook);
+      await deliver(t, answering(200), 2_000);
+      expect(await openFor(t, hook)).toEqual([]);
+
+      await endpointsOf(t).redeliverDelivery(hook, delivery);
+      await deliver(t, answering(410), 3_000);
+
+      expect(await openFor(t, hook)).toEqual([admin, keeper].sort());
+      expect(await openItemsOf(t, keeper, delivery)).toBe(1);
+    });
+
+    it("fixes a delivery's open alert when it is redelivered, so a new failure is its one open item", async () => {
+      const t = await boot(dialect);
+      const { keeper } = await people(t);
+      const hook = await webhook(t);
+      const other = await queueDelivery(t, hook);
+      const delivery = await queueDelivery(t, hook);
+      await deliver(t, answering(410), 1_000);
+      expect(await openItemsOf(t, keeper, delivery)).toBe(1);
+
+      await endpointsOf(t).redeliverDelivery(hook, delivery);
+
+      expect(await openItemsOf(t, keeper, delivery)).toBe(0);
+      // The control: another delivery's failure to the same webhook stays.
+      expect(await openItemsOf(t, keeper, other)).toBe(1);
+
+      await deliver(t, answering(410), 2_000);
+      expect(await openItemsOf(t, keeper, delivery)).toBe(1);
     });
   }
 );

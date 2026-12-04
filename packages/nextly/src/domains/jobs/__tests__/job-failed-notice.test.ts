@@ -250,3 +250,17 @@ describe("what the runner's calls record", () => {
     expect(JSON.stringify(warn.mock.calls)).not.toContain("pw@");
   });
 });
+
+describe("a notices service the container cannot build", () => {
+  it("is logged, never thrown into the runner", async () => {
+    container.register("noticesService", () => {
+      throw new Error("noticesService needs the adapter");
+    });
+    const warn = vi.fn();
+    const alerts = jobFailureAlerts({ warn });
+    const job = { id: "j1", slug: "email:send", dedupeKey: "k" };
+    await expect(alerts.failed(job, "boom")).resolves.toBeUndefined();
+    await expect(alerts.finished(job)).resolves.toBeUndefined();
+    expect(warn).toHaveBeenCalledTimes(2);
+  });
+});

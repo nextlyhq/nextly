@@ -278,5 +278,21 @@ describe.each(getConfiguredTestDialects())(
 
       expect(await openFor(t, job)).toEqual([]);
     });
+
+    it("keeps leading to the kind's failed jobs once it is fixed", async () => {
+      const t = await boot(dialect);
+      const { keeper } = await people(t);
+      const { registry, failing } = sendRegistry();
+      await queueAndRun(t, registry, "order-1");
+      failing.now = false;
+      await queueAndRun(t, registry, "order-1");
+
+      const page = await noticesOf().find({ userId: keeper });
+      expect(page.rows).toHaveLength(1);
+      // The control: the alert is fixed, so what is asserted is a fixed one.
+      expect(page.rows[0]?.resolvedAt).not.toBeNull();
+      expect(page.rows[0]?.subject.link).toBe(failedJobsPath(SLUG));
+      expect(page.rows[0]?.subject.gone).toBe(false);
+    });
   }
 );

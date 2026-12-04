@@ -941,6 +941,9 @@ export class WebhookEndpointService extends BaseService {
         logContext: { entity: "webhook-endpoint", id: webhookId },
       });
     }
+    // Re-sent, its failure is being acted on: its open alert is fixed, after
+    // the re-arm commits and never failing it.
+    await deliveryFailureAlerts(this.logger).redelivered(webhookId, deliveryId);
   }
 
   private notFound(id: string): NextlyError {

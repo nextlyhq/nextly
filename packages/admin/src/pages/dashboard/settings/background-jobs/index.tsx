@@ -106,6 +106,26 @@ export function jobsFilterFromUrl(params: SearchParams): {
 }
 
 /**
+ * The status filter: the one the URL asks for, taken again whenever the URL
+ * asks for another, and the select's choice in between. Taken from the URL
+ * only when the screen first draws, a link followed while the screen is
+ * already open would narrow it to its kind but not its status.
+ */
+function useStatusFollowingUrl(
+  fromUrl: JobDisplayStatus | undefined
+): [JobDisplayStatus | undefined, (status?: JobDisplayStatus) => void] {
+  const [status, setStatus] = useState(fromUrl);
+  const [asked, setAsked] = useState(fromUrl);
+  if (fromUrl !== asked) {
+    // Adjusted while drawing rather than in an effect, so the screen never
+    // draws, or asks the server, with the status the URL just replaced.
+    setAsked(fromUrl);
+    setStatus(fromUrl);
+  }
+  return [status, setStatus];
+}
+
+/**
  * The line saying the screen shows one kind of job, with the way back to
  * every kind. Nothing when no kind is named.
  */
@@ -169,12 +189,10 @@ export const BackgroundJobsContent: React.FC = () => {
   const canRead = useCan("manage-background-jobs");
   const fromUrl = jobsFilterFromUrl(useSearchParams());
   // The kind is the URL's alone, so the way back to every kind is a link. The
-  // status starts as the URL asks and is then the select's to change.
+  // status follows the URL when it changes and is the select's otherwise.
   const slug = fromUrl.slug;
   const [windowSize, setWindowSize] = useState<JobWindowSize>(DEFAULT_WINDOW);
-  const [status, setStatus] = useState<JobDisplayStatus | undefined>(
-    fromUrl.status
-  );
+  const [status, setStatus] = useStatusFollowingUrl(fromUrl.status);
 
   /*
    * The status filter is sent to the SERVER, not only applied to what came

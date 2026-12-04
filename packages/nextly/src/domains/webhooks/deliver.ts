@@ -28,8 +28,10 @@ import {
 
 import {
   deliveryFailureAlerts,
+  stillDelivering,
   type DeliveryFailureAlerts,
   type DeliveryProblem,
+  type FailedDelivery,
 } from "./delivery-failed-notice";
 import {
   classifyResponse,
@@ -631,7 +633,7 @@ async function finalizeFailedForGood(
   row: DeliveryRow,
   at: Date,
   update: Record<string, unknown>,
-  failure: { url: string; problem: DeliveryProblem; status?: number }
+  failure: Pick<FailedDelivery, "url" | "problem" | "status">
 ): Promise<OutcomeBucket> {
   const landed = await finalizeDelivery(deps, row, at, {
     ...update,
@@ -642,6 +644,7 @@ async function finalizeFailedForGood(
       id: row.id,
       webhookId: row.webhookId,
       ...failure,
+      failedAt: at,
     });
   }
   return finalized(landed, "failed");
@@ -744,7 +747,7 @@ async function recoverUnexpectedFailure(
   // so the recovery is never reported as a retry/failure that never landed.
   if (!landed) return "abandoned";
   if (decision.status === "retrying") return "retried";
-  await alertExhausted(deps, row);
+  await alertExhausted(deps, row, at);
   return "failed";
 }
 
@@ -756,19 +759,18 @@ async function recoverUnexpectedFailure(
  */
 async function alertExhausted(
   deps: DeliverDeps,
-  row: DeliveryRow
+  row: DeliveryRow,
+  failedAt: Date
 ): Promise<void> {
-  let webhook: Pick<WebhookRow, "url" | "enabled"> | undefined;
+  type Webhook = Pick<WebhookRow, "url" | "enabled"> & { deletedAt: unknown };
+  let webhook: Webhook | undefined;
   try {
     webhook = (
-      await deps.db.select<Pick<WebhookRow, "url" | "enabled">>(
-        "nextly_webhooks",
-        {
-          columns: ["url", "enabled"],
-          where: { and: [{ column: "id", op: "=", value: row.webhookId }] },
-          limit: 1,
-        }
-      )
+      await deps.db.select<Webhook>("nextly_webhooks", {
+        columns: ["url", "enabled", "deletedAt"],
+        where: { and: [{ column: "id", op: "=", value: row.webhookId }] },
+        limit: 1,
+      })
     )[0];
   } catch (err) {
     deps.logger?.warn(
@@ -777,12 +779,15 @@ async function alertExhausted(
     );
     return;
   }
-  if (webhook === undefined || !webhook.enabled) return;
+  // A webhook turned off or deleted is not failing on its own account; the
+  // same answer the alert's own check gives.
+  if (webhook === undefined || !stillDelivering(webhook)) return;
   await alertsOf(deps).failed({
     id: row.id,
     webhookId: row.webhookId,
     url: webhook.url,
     problem: "exhausted",
+    failedAt,
   });
 }
 

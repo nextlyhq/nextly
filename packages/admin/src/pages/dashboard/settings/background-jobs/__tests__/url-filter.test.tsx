@@ -9,7 +9,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { render, screen } from "@admin/__tests__/utils";
+import { act, render, screen } from "@admin/__tests__/utils";
 import { ROUTES } from "@admin/constants/routes";
 import { storedStatesFor, type JobListItem } from "@admin/types/jobs";
 
@@ -58,6 +58,14 @@ function at(search: string): void {
  */
 function tableQuery(): unknown {
   return useJobs.mock.calls[0]?.[0];
+}
+
+/**
+ * What the table asked the server for last: each draw asks the screen's
+ * query, then the summary's.
+ */
+function latestTableQuery(): unknown {
+  return useJobs.mock.calls.at(-2)?.[0];
 }
 
 /** What the failure summary asked the server for. */
@@ -139,5 +147,24 @@ describe("the jobs screen opened from a failed job's alert", () => {
     expect(tableQuery()).toEqual({ limit: 50 });
     expect(summaryQuery()).not.toHaveProperty("slug");
     expect(screen.queryByText(/Showing only/)).toBeNull();
+  });
+
+  it("follows a link opened while the screen is already showing", async () => {
+    // An Inbox link followed from the open screen changes the URL without a
+    // new screen: its kind AND its status apply.
+    at("");
+    render(<BackgroundJobsContent />);
+    expect(tableQuery()).toEqual({ limit: 50 });
+
+    act(() => {
+      at("?slug=email%3Asend&status=failed");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+
+    expect(latestTableQuery()).toEqual({
+      limit: 50,
+      states: storedStatesFor("failed"),
+      slug: "email:send",
+    });
   });
 });

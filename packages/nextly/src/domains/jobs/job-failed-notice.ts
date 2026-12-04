@@ -132,12 +132,14 @@ function chunks<T>(ids: readonly T[]): T[][] {
 }
 
 /**
- * The open items of these subjects, each with its job and its snapshot: read
- * through the notices' subject index, a statement per 500 subjects.
+ * The items of these subjects, each with its job and its snapshot: the open
+ * ones, or every one with `{ open: false }`. Read through the notices'
+ * subject index, a statement per 500 subjects.
  */
-async function openItems(
+async function itemsOf(
   db: Pick<VersionsDbApi, "select">,
-  subjects: readonly string[]
+  subjects: readonly string[],
+  { open }: { open: boolean } = { open: true }
 ): Promise<{ subjectId: string; jobId: string; data: unknown }[]> {
   const items: { subjectId: string; jobId: string; data: unknown }[] = [];
   for (const run of chunks([...new Set(subjects)])) {
@@ -152,7 +154,7 @@ async function openItems(
           { column: "subjectType", op: "=", value: "job" },
           { column: "subjectId", op: "IN", value: run },
           { column: "kind", op: "=", value: JOB_FAILED_KIND_KEY },
-          { column: "resolvedAt", op: "IS NULL" },
+          ...(open ? [{ column: "resolvedAt", op: "IS NULL" } as const] : []),
         ],
       },
     });
@@ -183,7 +185,8 @@ function storedSlug(value: unknown): string | null {
 
 /**
  * Where each subject's failed jobs are on the jobs screen: filtered to its
- * kind. A subject with no open item has no link.
+ * kind. Read from every item, so a fixed alert still leads there; a subject
+ * with no item has no link.
  */
 async function failedWorkLinks(
   subjects: readonly string[]
@@ -191,7 +194,7 @@ async function failedWorkLinks(
   const db = reader();
   if (subjects.length === 0 || db === undefined) return new Map();
   const links = new Map<string, string>();
-  for (const item of await openItems(db, subjects)) {
+  for (const item of await itemsOf(db, subjects, { open: false })) {
     if (links.has(item.subjectId)) continue;
     const slug = storedSlug(item.data);
     if (slug !== null) links.set(item.subjectId, failedJobsPath(slug));
@@ -208,7 +211,7 @@ export async function failedWorkGone(
   db: Pick<VersionsDbApi, "select">,
   subjects: readonly string[]
 ): Promise<Set<string>> {
-  const items = await openItems(db, subjects);
+  const items = await itemsOf(db, subjects);
   const remaining = new Set<string>();
   for (const run of chunks([...new Set(items.map(item => item.jobId))])) {
     const rows = await db.select<{ id: unknown }>(JOBS_TABLE, {
@@ -285,9 +288,11 @@ export function jobFailureAlerts(
 ): JobFailureAlerts {
   return {
     async failed(job, lastError) {
-      const service = notices();
-      if (service === undefined) return;
       try {
+        // Inside the guard: a container that cannot build the service is a
+        // failure to log like any other, never one thrown at the caller.
+        const service = notices();
+        if (service === undefined) return;
         await service.recordForAudience({
           kind: JOB_FAILED_NOTICE,
           subjectId: failedWorkSubject(job),
@@ -307,9 +312,11 @@ export function jobFailureAlerts(
     async finished(job) {
       // Only work with a key has earlier jobs; a job of its own has none.
       if (job.dedupeKey === null) return;
-      const service = notices();
-      if (service === undefined) return;
       try {
+        // Inside the guard: a container that cannot build the service is a
+        // failure to log like any other, never one thrown at the caller.
+        const service = notices();
+        if (service === undefined) return;
         await service.resolve({
           kind: JOB_FAILED_NOTICE,
           subjectId: failedWorkSubject(job),

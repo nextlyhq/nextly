@@ -28,6 +28,7 @@
 import { z } from "zod";
 
 import { container } from "../../di/container";
+import { NOTICES_TABLE } from "../../schemas/notices/table-name";
 import type { Logger } from "../../services/shared";
 import { errorForLog } from "../media/remove-stored-files";
 import {
@@ -153,8 +154,13 @@ async function webhooksNamed(
   return rows;
 }
 
-/** A webhook still delivering: present, not deleted, and turned on. */
-function stillDelivering(row: WebhookState): boolean {
+/**
+ * A webhook still delivering: present, not deleted, and turned on. The one
+ * answer to it, asked by the delivery engine too before it raises an alert.
+ */
+export function stillDelivering(
+  row: Pick<WebhookState, "enabled" | "deletedAt">
+): boolean {
   const deleted = row.deletedAt !== null && row.deletedAt !== undefined;
   return !deleted && (row.enabled === true || row.enabled === 1);
 }
@@ -233,6 +239,54 @@ export interface FailedDelivery {
   url: string;
   problem: DeliveryProblem;
   status?: number;
+  /** When the failure was recorded. */
+  failedAt: Date;
+}
+
+/**
+ * One failure of a delivery, as the alert's occurrence. A redelivery runs the
+ * same delivery again, so the delivery alone would name its second failure as
+ * the first, and an alert already fixed would stay fixed: each failure is its
+ * own item, named by the delivery and when it failed.
+ */
+export function deliveryFailureOccurrence(
+  delivery: Pick<FailedDelivery, "id" | "failedAt">
+): string {
+  return `${delivery.id}@${delivery.failedAt.toISOString()}`;
+}
+
+/**
+ * The open failure items of one delivery of this webhook: read through the
+ * notices' subject index, since an item is named by when it failed too.
+ */
+async function openFailuresOf(
+  db: Pick<VersionsDbApi, "select">,
+  webhookId: string,
+  deliveryId: string
+): Promise<string[]> {
+  const rows = await db.select<{ occurrence: unknown }>(NOTICES_TABLE, {
+    columns: ["occurrence"],
+    where: {
+      and: [
+        { column: "subjectType", op: "=", value: "webhook" },
+        { column: "subjectId", op: "=", value: webhookId },
+        {
+          column: "kind",
+          op: "=",
+          value: WEBHOOK_DELIVERY_FAILED_NOTICE.key,
+        },
+        { column: "resolvedAt", op: "IS NULL" },
+      ],
+    },
+  });
+  const prefix = `${deliveryId}@`;
+  return [
+    ...new Set(
+      rows
+        .map(row => String(row.occurrence))
+        .filter(occurrence => occurrence.startsWith(prefix))
+    ),
+  ];
 }
 
 /**
@@ -244,6 +298,11 @@ export interface DeliveryFailureAlerts {
   failed(delivery: FailedDelivery): Promise<void>;
   /** A delivery to this webhook succeeded, or it was turned off or deleted. */
   fixed(webhookId: string): Promise<void>;
+  /**
+   * A person asked for this delivery to be sent again: acting on its alert,
+   * so its open failure is fixed, and a new failure is a new alert.
+   */
+  redelivered(webhookId: string, deliveryId: string): Promise<void>;
 }
 
 /**
@@ -255,13 +314,15 @@ export function deliveryFailureAlerts(
 ): DeliveryFailureAlerts {
   return {
     async failed(delivery) {
-      const service = notices();
-      if (service === undefined) return;
       try {
+        // Inside the guard: a container that cannot build the service is a
+        // failure to log like any other, never one thrown at the caller.
+        const service = notices();
+        if (service === undefined) return;
         await service.recordForAudience({
           kind: WEBHOOK_DELIVERY_FAILED_NOTICE,
           subjectId: delivery.webhookId,
-          occurrence: delivery.id,
+          occurrence: deliveryFailureOccurrence(delivery),
           data: {
             host: webhookHost(delivery.url),
             problem: delivery.problem,
@@ -284,9 +345,11 @@ export function deliveryFailureAlerts(
       }
     },
     async fixed(webhookId) {
-      const service = notices();
-      if (service === undefined) return;
       try {
+        // Inside the guard: a container that cannot build the service is a
+        // failure to log like any other, never one thrown at the caller.
+        const service = notices();
+        if (service === undefined) return;
         await service.resolve({
           kind: WEBHOOK_DELIVERY_FAILED_NOTICE,
           subjectId: webhookId,
@@ -298,6 +361,29 @@ export function deliveryFailureAlerts(
             webhookId,
             error: errorForLog(error),
           }
+        );
+      }
+    },
+    async redelivered(webhookId, deliveryId) {
+      try {
+        const service = notices();
+        const db = reader();
+        if (service === undefined || db === undefined) return;
+        for (const occurrence of await openFailuresOf(
+          db,
+          webhookId,
+          deliveryId
+        )) {
+          await service.resolve({
+            kind: WEBHOOK_DELIVERY_FAILED_NOTICE,
+            subjectId: webhookId,
+            occurrence,
+          });
+        }
+      } catch (error) {
+        logger?.warn(
+          "A redelivered delivery's failure alert could not be closed",
+          { webhookId, deliveryId, error: errorForLog(error) }
         );
       }
     },

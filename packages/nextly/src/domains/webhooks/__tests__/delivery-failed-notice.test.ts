@@ -16,12 +16,16 @@ import {
 import {
   WEBHOOK_DELIVERY_FAILED_NOTICE,
   deliveryFailureAlerts,
+  deliveryFailureOccurrence,
   failedDeliveryWords,
   webhookDeliveriesPath,
   webhookHost,
   webhooksNoLongerDelivering,
 } from "../delivery-failed-notice";
 import type { VersionsSelectOptions } from "../../versions/db-api";
+
+/** When a delivery in these cases failed. */
+const FAILED_AT = new Date("2026-12-04T10:00:00.000Z");
 
 afterEach(() => {
   clearNoticeKindsForTests();
@@ -211,11 +215,12 @@ describe("what the delivery engine's calls record", () => {
       url: "https://hooks.example.com/in/s3cret?token=abc",
       problem: "rejected",
       status: 403,
+      failedAt: FAILED_AT,
     });
     expect(service.recordForAudience).toHaveBeenCalledWith({
       kind: WEBHOOK_DELIVERY_FAILED_NOTICE,
       subjectId: "w1",
-      occurrence: "d1",
+      occurrence: "d1@2026-12-04T10:00:00.000Z",
       data: { host: "hooks.example.com", problem: "rejected", status: 403 },
       actor: null,
     });
@@ -231,6 +236,7 @@ describe("what the delivery engine's calls record", () => {
       webhookId: "w1",
       url: "https://hooks.example.com/in",
       problem: "no-signing-secret",
+      failedAt: FAILED_AT,
     });
     expect(service.recordForAudience).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -256,6 +262,7 @@ describe("what the delivery engine's calls record", () => {
         webhookId: "w1",
         url: "https://h/",
         problem: "exhausted",
+        failedAt: FAILED_AT,
       })
     ).resolves.toBeUndefined();
     await expect(alerts.fixed("w1")).resolves.toBeUndefined();
@@ -278,10 +285,97 @@ describe("what the delivery engine's calls record", () => {
         webhookId: "w1",
         url: "https://h/",
         problem: "exhausted",
+        failedAt: FAILED_AT,
       })
     ).resolves.toBeUndefined();
     await expect(alerts.fixed("w1")).resolves.toBeUndefined();
     expect(warn).toHaveBeenCalledTimes(2);
     expect(JSON.stringify(warn.mock.calls)).not.toContain("pw@");
+  });
+});
+
+describe("a notices service the container cannot build", () => {
+  it("is logged, never thrown into the delivery or the endpoint service", async () => {
+    container.register("noticesService", () => {
+      throw new Error("noticesService needs the adapter");
+    });
+    const warn = vi.fn();
+    const alerts = deliveryFailureAlerts({ warn });
+    await expect(
+      alerts.failed({
+        id: "d1",
+        webhookId: "w1",
+        url: "https://h/",
+        problem: "exhausted",
+        failedAt: FAILED_AT,
+      })
+    ).resolves.toBeUndefined();
+    await expect(alerts.fixed("w1")).resolves.toBeUndefined();
+    expect(warn).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("each failure of a delivery", () => {
+  it("is its own item, named by the delivery and when it failed", () => {
+    const first = deliveryFailureOccurrence({ id: "d1", failedAt: FAILED_AT });
+    const again = deliveryFailureOccurrence({
+      id: "d1",
+      failedAt: new Date(FAILED_AT.getTime() + 60_000),
+    });
+    expect(first).toBe("d1@2026-12-04T10:00:00.000Z");
+    // A redelivery that fails again is a new item, so an alert already fixed
+    // is raised again rather than kept closed.
+    expect(again).not.toBe(first);
+  });
+});
+
+describe("a redelivery", () => {
+  /** A database whose notices table holds these open items of webhook w1. */
+  function adapterWith(occurrences: string[]) {
+    const select = vi.fn(async () =>
+      occurrences.map(occurrence => ({ occurrence }))
+    );
+    container.register("adapter", () => ({ select }));
+    return select;
+  }
+
+  it("closes the redelivered delivery's open failure, and no other delivery's", async () => {
+    const service = fakeNotices();
+    adapterWith([
+      "d1@2026-12-04T10:00:00.000Z",
+      "d10@2026-12-04T11:00:00.000Z",
+    ]);
+    await deliveryFailureAlerts(undefined).redelivered("w1", "d1");
+    // "d10" starts with "d1" too: the delivery is matched whole.
+    expect(service.resolve.mock.calls).toEqual([
+      [
+        {
+          kind: WEBHOOK_DELIVERY_FAILED_NOTICE,
+          subjectId: "w1",
+          occurrence: "d1@2026-12-04T10:00:00.000Z",
+        },
+      ],
+    ]);
+  });
+
+  it("closes nothing when the delivery has no open failure", async () => {
+    const service = fakeNotices();
+    adapterWith([]);
+    await deliveryFailureAlerts(undefined).redelivered("w1", "d1");
+    expect(service.resolve).not.toHaveBeenCalled();
+  });
+
+  it("logs a read that fails instead of throwing it into the redelivery", async () => {
+    fakeNotices();
+    container.register("adapter", () => ({
+      select: vi.fn(async () => {
+        throw new Error("db gone");
+      }),
+    }));
+    const warn = vi.fn();
+    await expect(
+      deliveryFailureAlerts({ warn }).redelivered("w1", "d1")
+    ).resolves.toBeUndefined();
+    expect(warn).toHaveBeenCalledTimes(1);
   });
 });
