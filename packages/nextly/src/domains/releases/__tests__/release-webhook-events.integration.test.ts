@@ -9,8 +9,8 @@
  *   and by Publish now (the person who asked), beside each document's own
  *   `entry.published`;
  * - stopped, by the drain (a release with a problem of its own, and one that
- *   shares a document with it) and by the early stop before its time, each
- *   with its reason;
+ *   shares a document with it) and by the early stop, before its time and
+ *   once due with the release sharing its document, each with its reason;
  * - cancelled.
  *
  * A publish whose transaction rolls back after its event was written keeps
@@ -364,14 +364,22 @@ describe.each(getConfiguredTestDialects())(
           .map(envelope => (envelope.resource as { id?: string }).id)
           .sort()
       ).toEqual([a, b].sort());
-      // And both kinds reach the endpoint.
-      const sent = (await delivered()).get("https://example.test/all") ?? [];
-      expect(
-        sent.filter(body => body.type === "release.published")
-      ).toHaveLength(1);
-      expect(sent.filter(body => body.type === "entry.published")).toHaveLength(
-        2
+      // And both kinds are fanned out to the endpoint: the jobs pass that ran
+      // the release also ran the webhook drain, which made their deliveries.
+      const deliveries = await app().adapter.select<{ eventId: string }>(
+        "nextly_webhook_deliveries",
+        {
+          columns: ["eventId"],
+          where: { and: [{ column: "webhookId", op: "=", value: "all" }] },
+        }
       );
+      const delivering = new Set(deliveries.map(row => row.eventId));
+      expect(
+        published.filter(event => delivering.has(event.id as string))
+      ).toHaveLength(1);
+      expect(
+        entryPublished.filter(event => delivering.has(event.id as string))
+      ).toHaveLength(2);
     });
 
     it("records release.published for Publish now, naming the person who asked", async () => {
@@ -420,8 +428,15 @@ describe.each(getConfiguredTestDialects())(
         { collection: "posts", id: shared },
       ]);
       const repo = new ReleasesRepository(app().adapter);
-      await scheduleAsItStands(repo, broken, PAST, "UTC");
+      // The later instant wins the shared document, so the broken release's
+      // own action is the one the run tries, and fails.
       await scheduleAsItStands(repo, neighbour, PAST, "UTC");
+      await scheduleAsItStands(
+        repo,
+        broken,
+        new Date(PAST.getTime() + DAY),
+        "UTC"
+      );
 
       await runScheduledPass();
 
@@ -478,6 +493,38 @@ describe.each(getConfiguredTestDialects())(
         state: "blocked",
         reason: { code: "document-problem" },
       });
+    });
+
+    it("records release.stopped for a due release a deletion stops, and for the release sharing its document", async () => {
+      await boot(dialect);
+      const [shared, gone] = [await draft(), await draft()];
+      const failing = await releaseOf("Failing", [
+        { collection: "posts", id: shared },
+        { collection: "posts", id: gone },
+      ]);
+      const sharing = await releaseOf("Sharing", [
+        { collection: "posts", id: shared },
+      ]);
+      // Both due, and no run yet: the deletion's early stop finds them so.
+      const repo = new ReleasesRepository(app().adapter);
+      await scheduleAsItStands(repo, failing, PAST, "UTC");
+      await scheduleAsItStands(repo, sharing, PAST, "UTC");
+      await subscribe("all");
+
+      await app().nextly.delete({ collection: "posts" as never, id: gone });
+
+      const stopped = (await releaseEvents()).filter(
+        event => event.type === "release.stopped"
+      );
+      const codeOf = (id: string) =>
+        (
+          stopped.find(event => event.data.id === id)?.data.reason as
+            | { code?: string }
+            | undefined
+        )?.code;
+      expect(stopped).toHaveLength(2);
+      expect(codeOf(failing)).toBe("document-problem");
+      expect(codeOf(sharing)).toBe("shares-documents");
     });
 
     it("keeps no event of a publish whose transaction rolls back after writing it", async () => {
