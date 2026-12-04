@@ -21,6 +21,7 @@
  *   node scripts/check-bundle-boundaries.mjs [--root <dir>]
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { dirname, join, posix, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -89,6 +90,187 @@ export const TEST_ENTRIES = [
     sources: ["src/testing.ts", "src/testing/admin.ts"],
   },
 ];
+
+/**
+ * The AI libraries stay in the one package that brings them.
+ *
+ * The AI SDK (`ai`) and its providers (`@ai-sdk/...`) are `@nextlyhq/ai`'s alone: a site gets AI by
+ * adding that package, so a site without it builds no AI library into its server output. That
+ * holds when:
+ *
+ * - no published package but `owner` declares one, as a dependency of any kind;
+ * - the packages every site is built from, `siteRoots` and the workspace packages they depend on
+ *   as their manifests say, do not include `owner`;
+ * - no chunk or declaration file those packages build carries one or `owner`: imports it (by
+ *   `import`, `export`, `import()` or `require`), or holds the SDK bundled in, found by `marker`.
+ *
+ * `marker` is the tag every error of the SDK carries. It is checked against `sdk` as installed for
+ * `owner`, and `owner`'s manifest must declare the SDK, so a rename upstream fails this rule rather
+ * than leaving it matching nothing. The admin's source closure is held to the same names by
+ * `packages/admin/src/client-bundle-boundary.test.ts`.
+ */
+export const AI_LIBRARIES = {
+  owner: "packages/ai",
+  sdk: "ai",
+  marker: "vercel.ai.error",
+  siteRoots: ["packages/nextly", "packages/admin"],
+};
+
+/** Whether a module specifier names an AI library: `ai` or an `@ai-sdk/` package, any subpath. */
+export function isAILibrary(specifier) {
+  return names(specifier, "ai") || /^@ai-sdk\/[^/]+/.test(specifier);
+}
+
+/** Dependency fields a published manifest can install a package through. */
+const INSTALLING_FIELDS = [
+  "dependencies",
+  "peerDependencies",
+  "optionalDependencies",
+];
+
+/** Every package under `base/packages`, by name: its directory from `base` and its manifest. */
+function workspacePackages(base) {
+  const found = new Map();
+  for (const entry of readdirSync(join(base, "packages"), {
+    withFileTypes: true,
+  })) {
+    const manifestPath = join(base, "packages", entry.name, "package.json");
+    if (!entry.isDirectory() || !existsSync(manifestPath)) continue;
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+    found.set(manifest.name, { dir: `packages/${entry.name}`, manifest });
+  }
+  return found;
+}
+
+/** The directories of `roots` and every workspace package they install, sorted. */
+export function siteBuiltFrom(workspace, roots) {
+  const byDir = new Map([...workspace].map(([name, pkg]) => [pkg.dir, name]));
+  const seen = new Set();
+  const queue = roots.map(dir => byDir.get(dir) ?? dir);
+  while (queue.length > 0) {
+    const name = queue.shift();
+    const pkg = workspace.get(name);
+    if (pkg === undefined || seen.has(pkg.dir)) continue;
+    seen.add(pkg.dir);
+    for (const field of INSTALLING_FIELDS)
+      queue.push(...Object.keys(pkg.manifest[field] ?? {}));
+  }
+  return [...seen].sort();
+}
+
+/**
+ * The module specifiers a built file names: those `specifiersOf` reads, and every `require` of a
+ * literal, which a CommonJS chunk loads its dependencies by.
+ */
+function builtSpecifiersOf(code, fileName) {
+  const found = specifiersOf(code, fileName);
+  walk(parseSource(code, fileName).program, node => {
+    if (
+      node.type === "CallExpression" &&
+      node.callee?.type === "Identifier" &&
+      node.callee.name === "require"
+    ) {
+      const source = literalText(node.arguments?.[0]);
+      if (source) found.add(source);
+    }
+  });
+  return found;
+}
+
+/** A quoted string that could be an AI library's specifier, so a file without one is not parsed. */
+const MAY_NAME_AI =
+  /["'`](?:ai(?:\/[^"'`]*)?|@ai-sdk\/[^"'`]+|@nextlyhq\/ai(?:\/[^"'`]*)?)["'`]/;
+
+/** What a built file of a site's package carries of the AI libraries, one line per problem. */
+function aiCarriedBy(file, base, rule, ownerName) {
+  const text = readFileSync(file, "utf8");
+  const rel = relative(base, file).split("\\").join("/");
+  const problems = [];
+  if (text.includes(rule.marker))
+    problems.push(`${rel} holds the AI SDK bundled in ("${rule.marker}")`);
+  if (!MAY_NAME_AI.test(text)) return problems;
+  for (const source of builtSpecifiersOf(text, file)) {
+    if (isAILibrary(source) || names(source, ownerName))
+      problems.push(`${rel} imports ${source}`);
+  }
+  return problems;
+}
+
+/**
+ * What is wrong with the AI libraries' boundary in the checkout at `base`, one line per problem;
+ * empty when it holds.
+ */
+export function aiLibraryProblems(base = root, rule = AI_LIBRARIES) {
+  const workspace = workspacePackages(base);
+  const ownerEntry = [...workspace].find(([, pkg]) => pkg.dir === rule.owner);
+  if (ownerEntry === undefined) return [`${rule.owner} holds no package`];
+  const [ownerName, owner] = ownerEntry;
+  const problems = [];
+
+  // The control: the owner declares the SDK, and the SDK as installed for it holds the marker.
+  if (!INSTALLING_FIELDS.some(field => owner.manifest[field]?.[rule.sdk])) {
+    problems.push(
+      `${rule.owner} does not declare ${rule.sdk}: is it still the AI SDK's name?`
+    );
+  } else {
+    let sdkDir;
+    try {
+      sdkDir = dirname(
+        createRequire(join(base, rule.owner, "package.json")).resolve(
+          `${rule.sdk}/package.json`
+        )
+      );
+    } catch {
+      problems.push(
+        `${rule.sdk} is not installed for ${rule.owner}: run pnpm install`
+      );
+    }
+    const holdsMarker =
+      sdkDir !== undefined &&
+      filesUnder(join(sdkDir, "dist"), name => /\.[cm]?js$/.test(name)).some(
+        file => readFileSync(file, "utf8").includes(rule.marker)
+      );
+    if (sdkDir !== undefined && !holdsMarker)
+      problems.push(
+        `${rule.sdk} as installed for ${rule.owner} does not hold "${rule.marker}": is it still the SDK's marker?`
+      );
+  }
+
+  for (const [name, pkg] of workspace) {
+    if (pkg.dir === rule.owner || pkg.manifest.private === true) continue;
+    for (const field of INSTALLING_FIELDS) {
+      for (const dependency of Object.keys(pkg.manifest[field] ?? {})) {
+        if (isAILibrary(dependency))
+          problems.push(
+            `${pkg.dir} (${name}) declares ${dependency} in ${field}`
+          );
+      }
+    }
+  }
+
+  const packageDirs = new Set([...workspace.values()].map(pkg => pkg.dir));
+  for (const dir of rule.siteRoots.filter(dir => !packageDirs.has(dir)))
+    problems.push(
+      `${dir} holds no package, so what a site is built from is not read`
+    );
+  const site = siteBuiltFrom(workspace, rule.siteRoots);
+  if (site.includes(rule.owner))
+    problems.push(
+      `every site is built from ${rule.owner}: ${rule.siteRoots.join(" or ")} installs it`
+    );
+  for (const dir of site.filter(dir => dir !== rule.owner)) {
+    const files = filesUnder(join(base, dir, "dist"), name =>
+      /\.(?:[cm]?js|d\.[cm]?ts)$/.test(name)
+    );
+    if (files.length === 0) {
+      problems.push(`${dir} is not built: its dist holds no file to read`);
+      continue;
+    }
+    for (const file of files.sort())
+      problems.push(...aiCarriedBy(file, base, rule, ownerName));
+  }
+  return problems;
+}
 
 /** Every file under `dir` whose name passes `keep`, as absolute paths. */
 export function filesUnder(dir, keep) {
@@ -347,9 +529,22 @@ export function testEntryProblems(spec, base = root) {
 export function main(
   base = root,
   boundaries = BOUNDARIES,
-  testEntries = TEST_ENTRIES
+  testEntries = TEST_ENTRIES,
+  aiRule = AI_LIBRARIES
 ) {
   let failed = 0;
+  const aiProblems = aiLibraryProblems(base, aiRule);
+  if (aiProblems.length === 0) {
+    console.log(
+      "bundle-boundaries: OK — the AI libraries stay in @nextlyhq/ai, out of every site built without it"
+    );
+  } else {
+    failed += 1;
+    console.error(
+      "bundle-boundaries: an AI library reaches a site that did not add @nextlyhq/ai:"
+    );
+    for (const problem of aiProblems) console.error(`  ${problem}`);
+  }
   for (const spec of testEntries) {
     const problems = testEntryProblems(spec, base);
     if (problems.length === 0) {
