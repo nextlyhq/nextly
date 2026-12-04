@@ -116,15 +116,19 @@ export function UseAComponent({
           aria-expanded={open}
           aria-controls={open ? listId : undefined}
           disabled={busy}
-          className="gap-1"
+          className="nx-pb-use-component__button"
         >
           Use a component
-          <ChevronDown aria-hidden="true" className="size-3.5 opacity-60" />
+          <ChevronDown
+            aria-hidden="true"
+            className="nx-pb-use-component__chevron"
+          />
         </Button>
       </PopoverTrigger>
       <BuilderPopoverContent
         align="start"
-        className="w-72 p-0"
+        // The builder's tokens: the list's notes read them.
+        className="nx-builder-tokens nx-pb-use-component__popover"
         onOpenAutoFocus={event => {
           // Into the list, so the arrow keys move through it at once.
           event.preventDefault();
@@ -181,12 +185,12 @@ export function AreaComponentList({
       shouldFilter={false}
       label={`Components to use as the ${area}`}
       {...(current === null ? {} : { defaultValue: current })}
-      className="rounded-md"
+      className="nx-pb-hf-choices"
     >
       <CommandList
         id={listId}
         label={`Components to use as the ${area}`}
-        className="max-h-80 p-1"
+        className="nx-pb-hf-choices__list"
       >
         {items.map(item => {
           const regions: LayoutRegion[] = [{ area, componentId: item.id }];
@@ -206,9 +210,7 @@ export function AreaComponentList({
         })}
       </CommandList>
       {answer === undefined ? (
-        <p className="px-3 py-2 text-xs text-muted-foreground">
-          Loading the components…
-        </p>
+        <p className="nx-pb-hf-choices__note">Loading the components…</p>
       ) : (
         <MenuNote
           area={area}
@@ -242,6 +244,8 @@ function MenuNote({
       : null;
   if (note === null) return null;
   return (
-    <p className="border-t px-3 py-2 text-xs text-muted-foreground">{note}</p>
+    <p className="nx-pb-hf-choices__note nx-pb-hf-choices__note--below">
+      {note}
+    </p>
   );
 }
