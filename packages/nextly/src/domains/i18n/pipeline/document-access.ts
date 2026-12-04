@@ -305,7 +305,7 @@ export async function readablePaths(
   fields: TranslatableFields,
   paths: readonly FieldPath[]
 ): Promise<{ judged: FieldPath[]; readable: FieldPath[] }> {
-  if (caller.overrideAccess === true) {
+  if (caller.overrideAccess === true && caller.enforceFieldAccess !== true) {
     return { judged: [...paths], readable: [...paths] };
   }
   const data = laidOutUnwrittenGroups({ ...written }, fields);
