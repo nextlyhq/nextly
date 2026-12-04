@@ -636,6 +636,8 @@
       "JsonObject",
       "JsonValue",
       "Label",
+      "LeaveGuard",
+      "LeaveGuardProps",
       "ListColumnsControl",
       "ListColumnsMenu",
       "ListEmpty",
