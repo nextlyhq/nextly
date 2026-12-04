@@ -27,7 +27,10 @@ import { ManageSetsContext } from "../header-footer/manage-sets";
 import { SelectedRegionCard } from "../header-footer/region-card";
 import { inspectedVariantsOf } from "../header-footer/region-editing";
 import { SetSettingsPanel } from "../header-footer/set-settings-panel";
-import { PageReadMeter, type PageDataCount } from "../page-read-meter";
+import {
+  PageReadMeter,
+  type PageDataCount,
+} from "../page-checks/page-read-meter";
 import { DocumentSettingsPanel } from "../page-settings/document-settings-panel";
 import {
   openBuilderSets,

@@ -7,7 +7,7 @@
  * notice points out. Each is the same answer its own surface gives, handed
  * to the builder's checks as a fact, so no question is asked twice.
  *
- * @module admin/editor/page-check-facts
+ * @module admin/editor/page-checks/page-check-facts
  */
 import {
   resolveComponentInstances,
@@ -27,18 +27,18 @@ import { readPickedPages, type PickedRef } from "@nextlyhq/builder/shell";
 import { useDocumentActions } from "@nextlyhq/plugin-sdk/admin";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import type { LayoutArea } from "../../collections/areas";
-import { usePageBindingsToFix } from "../bindings-report/page-rows";
-import { changeSentence, whereBound } from "../bindings-report/words";
-import { askReadiness } from "../publish-offer";
-
-import { findSitePagesIn } from "./canvas/site-pages-client";
+import type { LayoutArea } from "../../../collections/areas";
+import { usePageBindingsToFix } from "../../bindings-report/page-rows";
+import { changeSentence, whereBound } from "../../bindings-report/words";
+import { askReadiness } from "../../publish-offer";
+import { findSitePagesIn } from "../canvas/site-pages-client";
 import {
   pageAsDrawn,
   regionsShownTwice,
   twoRegionsWords,
   type DrawnRegionFacts,
-} from "./header-footer/two-regions-notice";
+} from "../header-footer/two-regions-notice";
+
 import type { PageDataCount } from "./page-read-meter";
 import { usePaused } from "./use-paused";
 

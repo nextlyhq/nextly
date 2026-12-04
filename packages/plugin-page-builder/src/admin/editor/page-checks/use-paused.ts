@@ -4,7 +4,7 @@
  * editor's asks of the server wait on, so a page is asked about once per
  * pause in editing, never once per keystroke.
  *
- * @module admin/editor/use-paused
+ * @module admin/editor/page-checks/use-paused
  */
 import { useEffect, useRef, useState } from "react";
 

@@ -11,7 +11,7 @@
  * settings closes, where its fixes usually are. A provider that didn't
  * run is listed as not run, as a built-in check that throws is.
  *
- * @module admin/editor/provided-checks
+ * @module admin/editor/page-checks/provided-checks
  */
 import {
   CORE_PAGE_CHECKS,
@@ -25,13 +25,13 @@ import {
 import type { PageCheckFinding } from "@nextlyhq/plugin-sdk/blocks";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { PAGE_BUILDER_PLUGIN_NAME } from "../../library-contract";
+import { PAGE_BUILDER_PLUGIN_NAME } from "../../../library-contract";
 // The CONTRACT, not the route: the route reads the server's registry.
 import {
   PROVIDED_CHECKS_ROUTE_PATH,
   type ProvidedChecksItem,
   type ProvidedChecksRequest,
-} from "../../page-checks-provided-contract";
+} from "../../../page-checks-provided-contract";
 
 import { usePaused } from "./use-paused";
 

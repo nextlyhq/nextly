@@ -10,7 +10,7 @@ import { CORE_PAGE_CHECKS, runPageChecks } from "@nextlyhq/builder";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { ProvidedChecksItem } from "../../page-checks-provided-contract";
+import type { ProvidedChecksItem } from "../../../page-checks-provided-contract";
 
 import {
   providedCheck,

@@ -14,7 +14,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PageReadReport } from "@nextlyhq/blocks-react";
 
 const asked = vi.fn();
-vi.mock("../publish-offer", () => ({
+vi.mock("../../publish-offer", () => ({
   askReadiness: async (request: unknown) => {
     asked(request);
     return {
@@ -39,10 +39,10 @@ const BINDINGS = {
   item: { collectionLabel: "Posts" },
   rows: [{ nodeId: "h1", prop: "text" }],
 };
-vi.mock("../bindings-report/page-rows", () => ({
+vi.mock("../../bindings-report/page-rows", () => ({
   usePageBindingsToFix: () => BINDINGS,
 }));
-vi.mock("../bindings-report/words", () => ({
+vi.mock("../../bindings-report/words", () => ({
   whereBound: () => "Heading · Text",
   changeSentence: () => "The field is gone. Visitors see the fallback.",
 }));

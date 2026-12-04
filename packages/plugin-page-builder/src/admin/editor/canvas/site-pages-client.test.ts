@@ -20,7 +20,7 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({ readPluginRoute }));
 import { SITE_PAGES_MAX } from "@nextlyhq/builder/shell";
 
 import { PAGES_SEARCH_LIMIT_MAX } from "../../../pages-search-contract";
-import { menuPicksOf, useLinkedPages } from "../page-check-facts";
+import { menuPicksOf, useLinkedPages } from "../page-checks/page-check-facts";
 import { findSitePages, findSitePagesIn } from "./site-pages-client";
 
 beforeEach(() => {

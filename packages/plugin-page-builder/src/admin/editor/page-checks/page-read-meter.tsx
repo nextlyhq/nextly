@@ -73,9 +73,8 @@ import {
   bindingReadsOf,
   canvasBindingsFor,
   canvasBindingsRequest,
-} from "../canvas-bindings-client";
-
-import { useCanvasEntryIdentity } from "./canvas/canvas-entry";
+} from "../../canvas-bindings-client";
+import { useCanvasEntryIdentity } from "../canvas/canvas-entry";
 
 /**
  * How long the page must stay unchanged before it is counted again. A count

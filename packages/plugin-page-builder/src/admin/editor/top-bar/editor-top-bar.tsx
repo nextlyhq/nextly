@@ -26,7 +26,10 @@ import { CanvasModeSwitch } from "../canvas/canvas-preview-mode";
 import { siteStyleStatus } from "../design/site-style-studios";
 import type { EditorView } from "../editor-view";
 import { RegionSaveAndPublish } from "../header-footer/region-done-dialog";
-import { PageReadMeter, type PageDataCount } from "../page-read-meter";
+import {
+  PageReadMeter,
+  type PageDataCount,
+} from "../page-checks/page-read-meter";
 
 import { EditorMoreMenu } from "./editor-more-menu";
 import { SearchButton } from "./editor-search";

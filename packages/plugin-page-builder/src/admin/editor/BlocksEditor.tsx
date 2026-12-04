@@ -131,8 +131,9 @@ import {
   useSavePoint,
 } from "./mount/use-host-commit";
 import { useOpenAtSection } from "./mount/use-open-at-section";
-import { usePageCheckFacts } from "./page-check-facts";
-import { usePageDataCount } from "./page-read-meter";
+import { usePageCheckFacts } from "./page-checks/page-check-facts";
+import { usePageDataCount } from "./page-checks/page-read-meter";
+import { useProvidedChecks } from "./page-checks/provided-checks";
 import {
   useEditorSettings,
   usePageFacts,
@@ -149,7 +150,6 @@ import {
   type EditorPanels,
 } from "./panels/editor-panels";
 import { FieldAllowContext, type FieldAllow } from "./panels/field-allow";
-import { useProvidedChecks } from "./provided-checks";
 import {
   TemplatePreviewScope,
   useDrawnTemplate,
