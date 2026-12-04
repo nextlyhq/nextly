@@ -192,10 +192,10 @@ export function restoreStoredTexts(
   ): Record<string, unknown> => {
     const out = { ...at };
     for (const field of atShape.texts) {
-      if (Object.hasOwn(out, field)) {
-        const path = unitProvenancePath([...prefix, { field }]);
-        if (stored.has(path)) out[field] = stored.get(path);
-      }
+      const path = unitProvenancePath([...prefix, { field }]);
+      // A hook may have taken the key out of the read as well as changed it;
+      // a text storage names is put back either way.
+      if (stored.has(path)) out[field] = stored.get(path);
     }
     for (const [field, inner] of Object.entries(atShape.inner)) {
       if (Object.hasOwn(out, field)) {

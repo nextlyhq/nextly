@@ -23,6 +23,7 @@ import { errorFromServiceEnvelope } from "../../../errors/from-service-envelope"
 import { DOCUMENT_VERSION_KEY } from "../../../lib/system-columns";
 import { isPlainObject } from "../../../shared/lib/plain-copy";
 import { transactionTableProbe } from "../../dashboard/table-presence";
+import { TRANSLATION_PROVENANCE_TABLE } from "../../../schemas/translation-provenance";
 import {
   pruneSources,
   sourceReaderOf,
@@ -178,9 +179,32 @@ async function wholeDocument(
       )
     ),
   })(languages.target);
+  // A text whose language holds a pending change keeps that change: storage
+  // names the live value alone, and putting it back would take the draft's
+  // neighbour back to live.
+  const draftPaths = new Set(
+    (
+      await adapter.select<{ fieldPath: string }>(
+        TRANSLATION_PROVENANCE_TABLE,
+        {
+          where: {
+            and: [
+              { column: "scopeKind", op: "=", value: rows.scopeKind },
+              { column: "scopeSlug", op: "=", value: rows.scopeSlug },
+              { column: "entryId", op: "=", value: rows.entryId },
+              { column: "locale", op: "=", value: languages.target },
+              { column: "partState", op: "=", value: "draft" },
+            ],
+          },
+        }
+      )
+    ).map(row => row.fieldPath)
+  );
   const texts = new Map(
     [...storedValues].flatMap(([path, each]) =>
-      each.value === undefined ? [] : [[path, each.value] as const]
+      each.value === undefined || draftPaths.has(path)
+        ? []
+        : [[path, each.value] as const]
     )
   );
   return {
