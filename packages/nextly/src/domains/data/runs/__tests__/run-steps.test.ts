@@ -396,6 +396,31 @@ describe("runSteps", () => {
     });
   });
 
+  it("leaves a run that moved meanwhile as it is when a step then throws", async () => {
+    const time = clock();
+    const memory = memoryStore(row({ input: { total: 10 } }));
+    // Another runner saves this step first, then this runner's step throws:
+    // the run is not this runner's to fail any more.
+    const kinds = countingKinds(time, 10, context => {
+      if (context.step === 2) {
+        memory.change({ step: 3, position: { i: 3 } });
+        throw new Error("the source went away");
+      }
+    });
+
+    const result = await runSteps(
+      { store: memory.store, kinds, heldEffects: heldEffects(), now: time.now },
+      { runId: "run-1", deadline: null }
+    );
+
+    expect(result).toEqual({ outcome: "lost", steps: 2 });
+    expect(memory.read()).toMatchObject({
+      state: "running",
+      error: null,
+      step: 3,
+    });
+  });
+
   it("does nothing for a run that is paused, waiting, over or gone", async () => {
     const time = clock();
     for (const state of [
