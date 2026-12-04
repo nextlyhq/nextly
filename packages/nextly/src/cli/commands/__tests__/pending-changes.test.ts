@@ -248,7 +248,7 @@ describe("one list", () => {
       ([, line]) => line
     );
 
-  it("migrate:check and migrate:create report the same list", async () => {
+  it("with no operation decided, migrate:create's report lists what migrate:check lists, in its words", async () => {
     expect((await create(site(false))).code).toBeUndefined();
     const before = sqlFiles();
 
@@ -295,8 +295,9 @@ describe("one list", () => {
     ]);
     expect(written.said).toContain(`Operations: ${String(tables)}`);
     // Its report of the files it wrote lists each change in the check's own words, the one beside
-    // the migration under its own file: the same lines, none missing and none added. The report
-    // alone, since the deletions it asked consent for are listed before it.
+    // the migration under its own file. With no operation decided (no rename accepted), the same
+    // lines, none missing and none added. The report alone, since the deletions it asked consent
+    // for are listed before it.
     const report = written.said.filter(message =>
       /^Wrote \d+ files?:/.test(message)
     );
@@ -305,6 +306,41 @@ describe("one list", () => {
     expect(added).toHaveLength(1 + beside.length);
 
     expect((await check(site(true))).code).toBeUndefined();
+  });
+
+  // The check lists the plan before any operation is decided; the report lists what the file
+  // does. An accepted rename is the plain case: the check lists the drop and the add a rename
+  // could replace, and the report the rename the file holds, every other line alike.
+  it("an accepted rename: the check lists the drop and the add, the report the rename the file does", async () => {
+    const posts = (field: string) =>
+      defineConfig({
+        collections: [
+          defineCollection({ slug: "posts", fields: [text({ name: field })] }),
+        ],
+        db: { migrationsDir: "./migrations" },
+      });
+    expect((await create(posts("summary"))).code).toBeUndefined();
+
+    const checked = listed(await check(posts("teaser")));
+    const written = await create(posts("teaser"), { acceptRenames: true });
+    expect(written.code, saidBy(written)).toBeUndefined();
+    const report = written.said.filter(message =>
+      /^Wrote \d+ files?:/.test(message)
+    );
+    expect(report).toHaveLength(1);
+
+    const settings = (lines: string[]) =>
+      lines.filter(line => line.startsWith("~ settings "));
+    const reported = listed({ said: report });
+    expect(checked.filter(line => !line.startsWith("~ settings "))).toEqual([
+      "- drop_column dc_posts.summary",
+      "+ add_column dc_posts.teaser (text)",
+    ]);
+    expect(reported.filter(line => !line.startsWith("~ settings "))).toEqual([
+      "~ rename_column dc_posts.summary -> teaser",
+    ]);
+    expect(settings(reported)).toEqual(settings(checked));
+    expect(settings(reported)).not.toHaveLength(0);
   });
 
   it("a description change with no column change is pending", async () => {
