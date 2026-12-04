@@ -5,7 +5,7 @@
  * start, the devices and the light and dark preview in the centre, and
  * search, Preview, the document's actions and its ⋯ menu at the end.
  *
- * @module @nextlyhq/plugin-page-builder/admin/editor/editor-top-bar
+ * @module @nextlyhq/plugin-page-builder/admin/editor/top-bar/editor-top-bar
  */
 import type { PageCheck, PageFacts } from "@nextlyhq/builder";
 import {
@@ -19,20 +19,20 @@ import {
 import { DocumentSaveAndPublish } from "@nextlyhq/plugin-sdk/admin";
 import * as React from "react";
 
-import { BindingsToFixChip } from "../bindings-report/BindingsToFixChip";
-import { DocumentStatusPill } from "../DocumentStatusPill";
-import { OwnDesignsChip } from "../TemplateOwnDesigns";
+import { BindingsToFixChip } from "../../bindings-report/BindingsToFixChip";
+import { DocumentStatusPill } from "../../DocumentStatusPill";
+import { OwnDesignsChip } from "../../TemplateOwnDesigns";
+import { CanvasModeSwitch } from "../canvas-preview-mode";
+import type { EditorView } from "../editor-view";
+import { PageReadMeter, type PageDataCount } from "../page-read-meter";
+import { RegionSaveAndPublish } from "../region-done-dialog";
+import { siteStyleStatus } from "../site-style-studios";
 
-import { CanvasModeSwitch } from "./canvas-preview-mode";
 import { EditorMoreMenu } from "./editor-more-menu";
 import { SearchButton } from "./editor-search";
-import type { EditorView } from "./editor-view";
 import { HistoryButtons } from "./history-buttons";
-import { PageReadMeter, type PageDataCount } from "./page-read-meter";
 import { PageTitleSwitcher } from "./page-title-switcher";
 import { PreviewButton, type VisitorPreview } from "./preview-button";
-import { RegionSaveAndPublish } from "./region-done-dialog";
-import { siteStyleStatus } from "./site-style-studios";
 
 /**
  * Which field of the page the editor is open on, beside the page's title, for

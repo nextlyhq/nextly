@@ -15,7 +15,7 @@
  *
  * Nothing is drawn where neither is offered.
  *
- * @module admin/editor/editor-more-menu
+ * @module admin/editor/top-bar/editor-more-menu
  */
 import { MESSAGE_WORDS } from "@nextlyhq/builder";
 import {

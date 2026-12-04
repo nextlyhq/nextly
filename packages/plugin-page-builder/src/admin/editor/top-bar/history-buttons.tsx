@@ -16,7 +16,7 @@
  *   has nothing left to repeat, because a new step ends the branch it would
  *   have replayed, as in every editor once the author types.
  *
- * @module admin/editor/history-buttons
+ * @module admin/editor/top-bar/history-buttons
  */
 import type { InlineEditOutcome } from "@nextlyhq/builder/shell";
 import { detectApplePlatform } from "@nextlyhq/ui";

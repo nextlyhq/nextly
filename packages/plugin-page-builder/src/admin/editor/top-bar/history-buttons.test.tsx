@@ -3,7 +3,7 @@
  * The top bar's undo and redo: one step of the document's history each, after
  * any open inline edit has been committed into it.
  *
- * @module admin/editor/history-buttons.test
+ * @module admin/editor/top-bar/history-buttons.test
  */
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { renderToString } from "react-dom/server";

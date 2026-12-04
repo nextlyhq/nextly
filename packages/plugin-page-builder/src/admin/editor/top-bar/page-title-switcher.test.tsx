@@ -11,9 +11,9 @@ import userEvent from "@testing-library/user-event";
 import { useState, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { NewPageFacts } from "../../pages-write-contract";
-import type { NewPageAsk } from "../new-page/new-page-facts";
-import type { PageOnScreen } from "../new-page/new-page-dialog";
+import type { NewPageFacts } from "../../../pages-write-contract";
+import type { NewPageAsk } from "../../new-page/new-page-facts";
+import type { PageOnScreen } from "../../new-page/new-page-dialog";
 
 const navigateTo = vi.fn();
 vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
@@ -30,7 +30,7 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
 /** The collections the dialog's read says the author may make a page in. */
 let creatable: string[] = ["pages"];
 const asked: NewPageAsk[] = [];
-vi.mock("../new-page/new-page-facts", () => ({
+vi.mock("../../new-page/new-page-facts", () => ({
   useNewPageFacts: (ask: NewPageAsk) => {
     asked.push(ask);
     return {
@@ -48,7 +48,7 @@ vi.mock("../new-page/new-page-facts", () => ({
 
 /** The dialog, as far as the menu is concerned: opened for a collection. */
 const opened: { collection: string; onScreen: PageOnScreen }[] = [];
-vi.mock("../new-page/new-page-dialog", () => ({
+vi.mock("../../new-page/new-page-dialog", () => ({
   useNewPageDialog: (onScreen: PageOnScreen) => {
     const [collection, setCollection] = useState<string | null>(null);
     const dialog: ReactNode =

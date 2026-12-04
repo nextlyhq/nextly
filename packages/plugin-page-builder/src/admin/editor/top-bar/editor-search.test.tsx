@@ -13,7 +13,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { PagesSearchResponse } from "../../pages-search-contract";
+import type { PagesSearchResponse } from "../../../pages-search-contract";
 
 const reads: Array<{ path: string; signal?: AbortSignal }> = [];
 let answer: () => Promise<PagesSearchResponse> = async () => ({

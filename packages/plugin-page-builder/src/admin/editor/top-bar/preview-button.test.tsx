@@ -5,7 +5,7 @@
  * menu holding "Preview this version" and "Preview as visitor", the author's
  * own view of the page as a visitor gets it.
  *
- * @module admin/editor/preview-button.test
+ * @module admin/editor/top-bar/preview-button.test
  */
 import {
   act,

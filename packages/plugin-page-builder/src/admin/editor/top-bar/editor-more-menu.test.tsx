@@ -4,7 +4,7 @@
  * through the document's actions so its words, toast and Undo are the entry
  * page's.
  *
- * @module admin/editor/editor-more-menu.test
+ * @module admin/editor/top-bar/editor-more-menu.test
  */
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";

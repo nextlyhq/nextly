@@ -224,7 +224,7 @@ const FAILS = {
 const FAILS_IN_PLACE = [
   {
     rule: "header-footer-set",
-    file: "packages/plugin-page-builder/src/admin/editor/editor-top-bar.tsx",
+    file: "packages/plugin-page-builder/src/admin/editor/top-bar/editor-top-bar.tsx",
     texts: [
       "Untitled set",
       "Make another set the default before deleting it.",

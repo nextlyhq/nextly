@@ -17,7 +17,7 @@
  * A place whose panel this editor doesn't offer (a header & footer set's
  * own screen offers fewer) gets no row.
  *
- * @module admin/editor/editor-go-to
+ * @module admin/editor/top-bar/editor-go-to
  */
 import type { LeftPanel } from "@nextlyhq/builder";
 import { SCREEN_SIZE_WORDS } from "@nextlyhq/builder";
@@ -29,13 +29,12 @@ import {
   PAGE_BUILDER_PLUGIN_NAME,
   SITE_SETTINGS_ROUTE_PATH,
   type SiteSettingsRead,
-} from "../../library-contract";
+} from "../../../library-contract";
 import {
   TEMPLATES_PANEL_ROUTE_PATH,
   type TemplatesPanelResponse,
-} from "../../templates/templates-panel-contract";
-
-import { whenDrawn } from "./shared/when-drawn";
+} from "../../../templates/templates-panel-contract";
+import { whenDrawn } from "../shared/when-drawn";
 
 /** What the places are opened through: the editor's own requests. */
 export interface GoToView {

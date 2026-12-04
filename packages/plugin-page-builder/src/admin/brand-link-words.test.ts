@@ -164,7 +164,7 @@ describe("the Page Builder's small links", () => {
 describe("the title switcher's New page item", () => {
   it("reads under an indigo brand", () => {
     const source = readFileSync(
-      resolve(here, "./editor/page-title-switcher.tsx"),
+      resolve(here, "./editor/top-bar/page-title-switcher.tsx"),
       "utf8"
     );
     const item =

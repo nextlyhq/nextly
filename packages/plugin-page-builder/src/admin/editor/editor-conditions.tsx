@@ -29,11 +29,14 @@ import {
   usePageConditionsRead,
   type PageConditionsSource,
 } from "./page-conditions-read";
-import { focusPreviewMenu, type VisitorPreview } from "./preview-button";
 import {
   TemplatePreviewStrip,
   type useTemplatePreviewState,
 } from "./template-preview-strip";
+import {
+  focusPreviewMenu,
+  type VisitorPreview,
+} from "./top-bar/preview-button";
 
 /**
  * What the canvas's condition badges judge with: the inspector's own read of

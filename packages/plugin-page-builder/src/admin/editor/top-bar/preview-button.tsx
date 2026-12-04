@@ -33,7 +33,7 @@
  * unsaved changes. While the header or footer is edited, the page's own save
  * waits for Done, so the press saves the header's draft first instead.
  *
- * @module admin/editor/preview-button
+ * @module admin/editor/top-bar/preview-button
  */
 import {
   type DocumentActions,
@@ -52,7 +52,7 @@ import {
 import { ChevronDown, Eye } from "lucide-react";
 import { useId } from "react";
 
-import type { RegionPreview } from "./region-editing";
+import type { RegionPreview } from "../region-editing";
 
 /**
  * What every press asks of the preview: the saved drafts of what the page

@@ -7,7 +7,7 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { SiteSettingsRead } from "../../library-contract";
+import type { SiteSettingsRead } from "../../../library-contract";
 
 /** What each read answers, and what was asked of it. */
 let siteRead: Partial<SiteSettingsRead> | undefined;

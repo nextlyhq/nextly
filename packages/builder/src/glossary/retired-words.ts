@@ -20,7 +20,6 @@
  * @module glossary/retired-words
  */
 import { EDITOR_WORDS } from "./editor-words";
-
 import {
   ADD_PANEL_WORDS,
   CONNECT_WORDS,
@@ -153,7 +152,7 @@ const HEADER_FOOTER_PLACES = [
   "packages/plugin-page-builder/src/admin/editor/new-set-dialog.tsx",
   "packages/plugin-page-builder/src/admin/editor/region-card.tsx",
   "packages/plugin-page-builder/src/admin/editor/header-footer-group.tsx",
-  "packages/plugin-page-builder/src/admin/editor/editor-top-bar.tsx",
+  "packages/plugin-page-builder/src/admin/editor/top-bar/editor-top-bar.tsx",
   "packages/plugin-page-builder/src/admin/layout-area-client.ts",
   "packages/plugin-page-builder/src/admin/layout-writes-client.ts",
   "packages/plugin-page-builder/src/layout-writes-route.ts",

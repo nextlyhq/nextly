@@ -26,15 +26,14 @@ import { Button, detectApplePlatform } from "@nextlyhq/ui";
 import { FileText, Search } from "lucide-react";
 import * as React from "react";
 
-import { PAGE_BUILDER_PLUGIN_NAME } from "../../library-contract";
+import { PAGE_BUILDER_PLUGIN_NAME } from "../../../library-contract";
 import {
   pagesSearchPath,
   type PageItem,
   type PageReference,
   type PagesSearchResponse,
-} from "../../pages-search-contract";
-
-import { builderAddress } from "./mount/builder-address";
+} from "../../../pages-search-contract";
+import { builderAddress } from "../mount/builder-address";
 
 /** What the palette takes as a host's own results. */
 type EditorSearchResults = NonNullable<

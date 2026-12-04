@@ -72,7 +72,6 @@ import {
   useAppliedConditionsSwitch,
   useConditionServices,
 } from "./editor-conditions";
-import { useGoToPlaces } from "./editor-go-to";
 import { editorInspector } from "./editor-inspector";
 import {
   EditorInsertPicker,
@@ -80,9 +79,7 @@ import {
   useEditorPanels,
   type EditorPanels,
 } from "./editor-panels";
-import { EditorSearch } from "./editor-search";
 import { useEditorSettings, usePageFacts } from "./editor-settings";
-import { useEditorTopBar } from "./editor-top-bar";
 import type { CardVerbs, EditorView } from "./editor-view";
 import { FieldAllowContext, type FieldAllow } from "./field-allow";
 import { EditorHiddenColours } from "./hidden-colours";
@@ -134,6 +131,9 @@ import {
   useDrawnTemplate,
   useTemplatePreviewState,
 } from "./template-preview-strip";
+import { useGoToPlaces } from "./top-bar/editor-go-to";
+import { EditorSearch } from "./top-bar/editor-search";
+import { useEditorTopBar } from "./top-bar/editor-top-bar";
 import { useTwoRegionsNotice } from "./two-regions-notice";
 import { UsageHereField } from "./usage-here";
 import { useComponentView, type ComponentView } from "./use-component-view";

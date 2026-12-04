@@ -28,14 +28,14 @@ import {
 import { Check, ChevronDown, FileText } from "lucide-react";
 import * as React from "react";
 
-import type { NewPageFacts } from "../../pages-write-contract";
+import type { NewPageFacts } from "../../../pages-write-contract";
 import {
   useNewPageDialog,
   type PageOnScreen,
-} from "../new-page/new-page-dialog";
-import { useNewPageFacts } from "../new-page/new-page-facts";
+} from "../../new-page/new-page-dialog";
+import { useNewPageFacts } from "../../new-page/new-page-facts";
+import { builderAddress } from "../mount/builder-address";
 
-import { builderAddress } from "./mount/builder-address";
 import {
   readRecentPages,
   recentPagesStore,
