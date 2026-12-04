@@ -94,8 +94,9 @@ The first run changes nothing and lists the calls it would rewrite. The second r
 lists the calls it found but could not rewrite safely. When the codemod can't prove a name comes
 from Nextly, it lists the call instead of rewriting it. Change those by hand:
 
-- `requireNextly({ overrideAccess: true })` itself, which now throws: take the trust off it and
-  ask for it on each call;
+- `requireNextly(...)` itself where its defaults set `overrideAccess: true`, a `user` or an
+  `actor`, or can't be read (held in a name, built by an expression, or spreading a value in),
+  since those now throw: take them off it, and ask for trust or name the person on each call;
 - a method chosen at run time, or arguments spread into the call;
 - plugin service options held in a variable, or naming a `user` with no `as`, a media read that
   passes none of its arguments (`listMedia()`), and `ctx.services.versions` calls;
@@ -118,7 +119,9 @@ from Nextly, it lists the call instead of rewriting it. Change those by hand:
 - a name the file also uses for something else;
 - `collections.<method>` called outside `.services`;
 - a `.services` call in a file that imports nothing from Nextly (`nextly`, a `nextly/...` subpath
-  or an `@nextlyhq` package), since it may be another API's;
+  or an `@nextlyhq` package), or on anything the file doesn't tie to a plugin's own context, since
+  it may be another API's: the context is a `ctx` typed `PluginContext`, a hook's parameter inside
+  `definePlugin(...)`, or a name your code gives either;
 - a call on what a function named `getNextly`, `getCachedNextly` or `requireNextly` returns when
   the file doesn't import it from `nextly` or `nextly/runtime`: a function of your own, another
   library's, or another object's (`client.getNextly()`), when its method is one only the Direct
@@ -136,8 +139,8 @@ It rewrites calls made on `nextly`, on `getNextly()`, `getCachedNextly()` and `r
 imported from `nextly` or `nextly/runtime` (under any name: `import { requireNextly as loadCms }`,
 or `runtime.requireNextly()` of `import * as runtime`), on `getNextlyInstance()`, the helper
 `nextly init` writes, imported from your own module, on a name your code gives one of those
-(`const cms = nextly`, `import { nextly as cms }`), and on `ctx.services` (or a name your code gives it, `const services = ctx.services`) in a file
-that imports from Nextly, and puts trust on `new Nextly()` where the file imports `Nextly` from `nextly`. It does not follow an instance handed into a
+(`const cms = nextly`, `import { nextly as cms }`), and on a plugin's own `ctx.services` (or a name your code gives it, `const services =
+ctx.services`) in a file that imports from Nextly, and puts trust on `new Nextly()` where the file imports `Nextly` from `nextly`. It does not follow an instance handed into a
 function of your own under another name (`loadSettings({ cms })`), a method taken off the instance
 (`const { find } = nextly`), nor a call on what a function of your own returns whose method another
 API could share and whose options name no collection or Single (`api.find(query)`): search for
