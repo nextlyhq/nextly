@@ -23,9 +23,9 @@ import { resolveOptions } from "./options";
 import { AI_PERMISSIONS } from "./permissions";
 import { registerPipeline } from "./pipeline/register";
 import { gatherContributions, type FolderRegister } from "./plugin-builder";
-import { createAIProvider, directRunner } from "./provider";
+import { createAIProvider, pipelinePendingRunner } from "./provider";
 import { registerRoles } from "./roles/register";
-import { createAIRuntime } from "./runtime";
+import { createAIRuntime, type AIRunner, type AIRuntime } from "./runtime";
 import { aiSchema } from "./schema/definition";
 import { SCHEMA_VERSION } from "./schema/tables";
 import { registerSuggestions } from "./suggestions/register";
@@ -63,10 +63,14 @@ const FOLDERS: readonly FolderRegister[] = [
  */
 export function aiPlugin(
   options: unknown,
-  transport: FetchFunction
+  transport: FetchFunction,
+  // The runner a run starts with: the pipeline-pending one, which refuses a
+  // task until the pipeline replaces it. The package's own tests pass the
+  // direct runner here to reach a provider through core's run.
+  initialRunner: (runtime: AIRuntime) => AIRunner = pipelinePendingRunner
 ): PluginDefinition {
   const resolved = resolveOptions(options);
-  const runtime = createAIRuntime(resolved, transport, directRunner);
+  const runtime = createAIRuntime(resolved, transport, initialRunner);
   const provider = createAIProvider(runtime);
   const { contributions, initHooks } = gatherContributions(FOLDERS, runtime, {
     services: { [AI_SERVICE]: () => provider },

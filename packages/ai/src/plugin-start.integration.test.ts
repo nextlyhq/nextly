@@ -25,6 +25,8 @@ import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
 import { ai, type AIOptions } from "./index";
+import { aiPlugin } from "./plugin";
+import { directRunner } from "./provider";
 import { keys, settings } from "./schema/tables";
 import {
   installNetworkGuard,
@@ -226,32 +228,87 @@ describe.each(getConfiguredTestDialects())("@nextlyhq/ai on %s", dialect => {
   );
 
   it(
+    "refuses a declared task's run and stream, naming the missing pipeline, and asks no model",
+    async () => {
+      const server = await startStubModelServer({ alt: "unused" });
+      const guard = installNetworkGuard([server.baseURL]);
+      const site = await boot(dialect, [
+        mediaTasks(),
+        ai(oneStubProvider(server.baseURL)),
+      ]);
+      try {
+        const task = { owner: "@test/media", name: "alt-text" };
+        for (const start of [
+          () =>
+            site.nextly.ai.run({
+              ...trusted,
+              task,
+              input: { image: "red-bicycle.jpg" },
+            }),
+          () =>
+            site.nextly.ai.stream({
+              ...trusted,
+              task,
+              input: { image: "red-bicycle.jpg" },
+            }),
+        ]) {
+          const refused = await start().then(
+            () => undefined,
+            (error: unknown) => error
+          );
+          expect(NextlyError.is(refused)).toBe(true);
+          expect(
+            NextlyError.is(refused) ? refused.logContext : undefined
+          ).toMatchObject({
+            reason: "ai-task-pipeline-missing",
+            task: "@test/media/alt-text",
+          });
+        }
+        expect(server.requests).toEqual([]);
+        expect(guard.requested).toEqual([]);
+      } finally {
+        guard.restore();
+        await site.destroy();
+        await server.close();
+      }
+    },
+    SLOW
+  );
+
+  it(
     "runs each role on its own provider, added by configuration, reaching no other address",
     async () => {
       const fast = await startStubModelServer({ alt: "A red bicycle." });
       const writer = await startStubModelServer({
         caption: "Red, and ready to ride.",
       });
+      // Through the direct runner, standing in for the run pipeline the
+      // shipped package doesn't have yet: this checks providers, roles and the
+      // guard, which a pipeline runs on unchanged.
       const site = await boot(dialect, [
         mediaTasks(),
-        ai({
-          providers: [
-            {
-              kind: "openai-compatible",
-              id: "fast-box",
-              baseURL: fast.baseURL,
+        aiPlugin(
+          {
+            providers: [
+              {
+                kind: "openai-compatible",
+                id: "fast-box",
+                baseURL: fast.baseURL,
+              },
+              {
+                kind: "openai-compatible",
+                id: "writer-box",
+                baseURL: writer.baseURL,
+              },
+            ],
+            roles: {
+              fast: { provider: "fast-box", model: "small" },
+              writer: { provider: "writer-box", model: "large" },
             },
-            {
-              kind: "openai-compatible",
-              id: "writer-box",
-              baseURL: writer.baseURL,
-            },
-          ],
-          roles: {
-            fast: { provider: "fast-box", model: "small" },
-            writer: { provider: "writer-box", model: "large" },
           },
-        }),
+          (input, init) => globalThis.fetch(input, init),
+          directRunner
+        ),
       ]);
       // Every request the process makes while the tasks run passes through here,
       // and any address but the two configured ones fails.

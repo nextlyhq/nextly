@@ -1,7 +1,9 @@
+import { NextlyError } from "@nextlyhq/plugin-sdk";
 import { embedMany, generateText, streamText } from "ai";
 import {
   AI_MODEL_ROLES,
   type AIProvider,
+  type AIProviderRunRequest,
   type AIProviderStatus,
   type AIRunUsage,
 } from "nextly/ai-contract";
@@ -42,10 +44,11 @@ function answerOf(text: string): unknown {
 }
 
 /**
- * The runner the package starts with: it sends a run's input, as JSON, to the
- * model the task's role is mapped to, and hands back the answer and its usage.
- * The full request, with the task's instructions and declared fields only, is
- * the run pipeline's, which replaces this through `useRunner`.
+ * The model call a run pipeline builds on: it sends a run's input, as JSON, to
+ * the model the task's role is mapped to, and hands back the answer and its
+ * usage. It knows nothing of the task's instructions, abilities or where its
+ * result goes, so the package never runs a declared task through it: the
+ * package's own tests use it to check providers, roles and the guard.
  */
 export function directRunner(runtime: AIRuntime): AIRunner {
   return {
@@ -95,6 +98,32 @@ export function directRunner(runtime: AIRuntime): AIRunner {
         },
       };
     },
+  };
+}
+
+/** The refusal a task's run or stream gets until the run pipeline is in place. */
+function pipelineMissing(request: AIProviderRunRequest): NextlyError {
+  const task = `${request.task.owner}/${request.task.name}`;
+  return NextlyError.serviceUnavailable({
+    publicMessage:
+      "AI tasks can't run yet: this version of @nextlyhq/ai has no task pipeline.",
+    logMessage: `@nextlyhq/ai: the task "${task}" was refused, since no run pipeline is in place to give the model its instructions and handle its result.`,
+    logContext: { reason: "ai-task-pipeline-missing", task },
+  });
+}
+
+/**
+ * The runner the package starts with. A declared task needs its instructions,
+ * abilities and result handling, which the run pipeline supplies through
+ * `useRunner`; until it does, a task's run or stream is refused, naming the
+ * missing pipeline, and no model is asked. Embedding runs no task, so it goes
+ * straight to the embedding role's model.
+ */
+export function pipelinePendingRunner(runtime: AIRuntime): AIRunner {
+  return {
+    run: request => Promise.reject(pipelineMissing(request)),
+    stream: request => Promise.reject(pipelineMissing(request)),
+    embed: request => directRunner(runtime).embed(request),
   };
 }
 
