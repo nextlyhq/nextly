@@ -1113,6 +1113,20 @@ exports[`each code, as a command ends with it > MEDIA_THUMBNAILS_NOT_REMOVED 1`]
   Docs: https://nextlyhq.com/docs/cli/errors/media-thumbnails-not-removed  (MEDIA_THUMBNAILS_NOT_REMOVED)"
 `;
 
+exports[`each code, as a command ends with it > MEDIA_UPLOADS_MOVE_REFUSED 1`] = `
+"✗ Nothing was moved: the move cannot start as things stand.
+  Why:  public/uploads is a mounted disk of its own. Files moved off it are no longer on that disk. Mount it at .nextly/uploads instead (or copy its files there), or keep this folder by setting the local storage's basePath to it.
+  Next: Fix what the Why line names, check with \`nextly media move-uploads --dry-run\`, then run \`nextly media move-uploads\`.
+  Docs: https://nextlyhq.com/docs/cli/errors/media-uploads-move-refused  (MEDIA_UPLOADS_MOVE_REFUSED)"
+`;
+
+exports[`each code, as a command ends with it > MEDIA_UPLOADS_MOVE_UNFINISHED 1`] = `
+"✗ 1 file(s) were not moved; both copies of each are kept.
+  Why:  2025/02/two-versions.pdf: a different file has that name in .nextly/uploads, or it changed while it was copied.
+  Next: Keep the copy you want of each file, delete the other, and run \`nextly media move-uploads\` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/media-uploads-move-unfinished  (MEDIA_UPLOADS_MOVE_UNFINISHED)"
+`;
+
 exports[`each code, as a command ends with it > MIGRATE_BACKUP_DECLINED 1`] = `
 "✗ The migration records of an earlier Nextly release were not moved: the backup question was answered no.
   Why:  \`nextly migrate\` moves those records into \`nextly_schema_events\` and drops the tables that held them, so it asks for a backup first, and the answer was no. Nothing was changed.

@@ -123,7 +123,7 @@ const LINK_FILES: Record<string, number> = {
   "./RemoveLayoutMove.tsx": 1,
   "./DeleteComponentDialog.tsx": 1,
   "./TemplateDesignDetails.tsx": 1,
-  "./editor/breakpoint-undo-step.tsx": 1,
+  "./editor/site-settings/breakpoint-undo-step.tsx": 1,
 };
 
 /**
@@ -164,7 +164,7 @@ describe("the Page Builder's small links", () => {
 describe("the title switcher's New page item", () => {
   it("reads under an indigo brand", () => {
     const source = readFileSync(
-      resolve(here, "./editor/page-title-switcher.tsx"),
+      resolve(here, "./editor/top-bar/page-title-switcher.tsx"),
       "utf8"
     );
     const item =

@@ -35,20 +35,36 @@ import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 
 import { homePageIdOf, useHomePage, useSetHomePage } from "./home-page-client";
 
-/** What a declared column's cell receives: the row as the list read it. */
-interface CellProps {
+/**
+ * What {@link HomepageBadgeCell} receives, as a declared column's cell: the
+ * row as the list read it. Exported so an app's generated component map,
+ * which holds the registered cell, can name its props.
+ *
+ * @experimental New public surface: its shape may change before it is marked
+ * stable.
+ */
+export interface HomepageBadgeCellProps {
   readonly row: Readonly<Record<string, unknown>>;
 }
 
 /** The "Homepage" badge on the homepage's row, and nothing on any other. */
-export function HomepageBadgeCell({ row }: CellProps): JSX.Element | null {
+export function HomepageBadgeCell({
+  row,
+}: HomepageBadgeCellProps): JSX.Element | null {
   const home = useHomePage();
   if (homePageIdOf(home) !== String(row.id)) return null;
   return <Badge variant="outline">{HOMEPAGE_BADGE}</Badge>;
 }
 
-/** What a declared row action's component receives. */
-interface RowActionProps {
+/**
+ * What {@link SetHomepageRowAction} receives, as a declared row action's
+ * component. Exported so an app's generated component map, which holds the
+ * registered action, can name its props.
+ *
+ * @experimental New public surface: its shape may change before it is marked
+ * stable.
+ */
+export interface SetHomepageRowActionProps {
   readonly rows: readonly {
     readonly collection: string;
     readonly id: string;
@@ -64,7 +80,7 @@ interface RowActionProps {
 export function SetHomepageRowAction({
   rows,
   onClose,
-}: RowActionProps): JSX.Element {
+}: SetHomepageRowActionProps): JSX.Element {
   const id = rows[0]?.id;
   const asked = useCandidate(id);
   const [busy, setBusy] = useState(false);

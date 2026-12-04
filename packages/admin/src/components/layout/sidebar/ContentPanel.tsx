@@ -64,6 +64,24 @@ interface ContentPanelProps {
   isActive: (href?: string, exact?: boolean) => boolean;
 }
 
+/**
+ * The panel's headings as the server arranges them, and whether it leads with
+ * "Waiting for my review", known together. The review scope is read beside the
+ * arrangement so the panel draws the link and the headings in one go: a link
+ * arriving after the headings pushed every one of them down. `arranging` holds
+ * while either answer is on its way.
+ */
+function usePanelArrangement() {
+  const groups = useContentMenuGroups();
+  const waitingScope = useWaitingScope();
+  return {
+    groups,
+    arranging:
+      (groups.isPending && !groups.isError) || waitingScope.isPending === true,
+    leadsWithReviews: waitingScope.data?.reviews === true,
+  };
+}
+
 export function ContentPanel({
   search,
   onSearchChange,
@@ -75,7 +93,7 @@ export function ContentPanel({
   // Singles are listed beside collections, so their pages are walked
   // whenever the reader may read any.
   const singles = useSidebarSingleList({ enabled: hasSingles });
-  const groups = useContentMenuGroups();
+  const { groups, arranging, leadsWithReviews } = usePanelArrangement();
   const folds = useContentFolds();
 
   // Counts come from the same search the lists draw with, so a heading's
@@ -119,35 +137,39 @@ export function ContentPanel({
       <ContentReadFailure lists={[collections, singles]} />
 
       <nav aria-label="Content" className="space-y-4">
-        <WaitingForReviewLink isActive={isActive} />
-        {groups.isPending && !groups.isError ? (
+        {arranging ? (
           // Neutral rows where the headings will be, while the arrangement
-          // is on its way.
+          // or the review scope is on its way.
           <PanelGhostRows />
         ) : (
-          <ContentCollections
-            groups={groups.data ?? []}
-            listed={{
-              collections: collections.items,
-              singles: singles.items,
-              plugin: pluginTotals,
-            }}
-            matched={{
-              collections: matchedCollections,
-              singles: matchedSingles,
-              plugin: pluginMatches,
-            }}
-            available={{ collections: hasCollections, singles: hasSingles }}
-            // Complete, not merely loaded: counts are drawn only once every
-            // page of a kind has arrived.
-            complete={{
-              collections: collections.isComplete,
-              singles: singles.isComplete,
-            }}
-            search={search}
-            isActive={isActive}
-            folds={folds}
-          />
+          <>
+            {leadsWithReviews ? (
+              <WaitingForReviewLink isActive={isActive} />
+            ) : null}
+            <ContentCollections
+              groups={groups.data ?? []}
+              listed={{
+                collections: collections.items,
+                singles: singles.items,
+                plugin: pluginTotals,
+              }}
+              matched={{
+                collections: matchedCollections,
+                singles: matchedSingles,
+                plugin: pluginMatches,
+              }}
+              available={{ collections: hasCollections, singles: hasSingles }}
+              // Complete, not merely loaded: counts are drawn only once every
+              // page of a kind has arrived.
+              complete={{
+                collections: collections.isComplete,
+                singles: singles.isComplete,
+              }}
+              search={search}
+              isActive={isActive}
+              folds={folds}
+            />
+          </>
         )}
       </nav>
 
@@ -169,15 +191,14 @@ export function ContentPanel({
  * The panel's lead link, "Waiting for my review", drawn where anything can
  * ever wait for the reader's review: any stage, of any collection or Single,
  * whose next step they may take. It opens what waits for them, in the lists
- * they already use.
+ * they already use. The panel decides whether to draw it, from the review
+ * scope it reads beside the arrangement.
  */
 function WaitingForReviewLink({
   isActive,
 }: {
   isActive: (href?: string, exact?: boolean) => boolean;
-}): JSX.Element | null {
-  const waitingScope = useWaitingScope();
-  if (waitingScope.data?.reviews !== true) return null;
+}): JSX.Element {
   return (
     <Link
       href={ROUTES.CONTENT_WAITING}

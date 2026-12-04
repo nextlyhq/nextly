@@ -18,7 +18,7 @@ import {
 import { Laptop, Smartphone } from "lucide-react";
 import * as React from "react";
 
-import { FLUID_WORDS, fluidExampleParts } from "../../editor-words";
+import { FLUID_WORDS, fluidExampleParts } from "../../glossary/editor-words";
 import {
   fluidRange,
   nearestFluidSizes,

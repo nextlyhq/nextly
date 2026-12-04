@@ -147,7 +147,7 @@ describe("breaches", () => {
             "site-code section": {
               gzippedBytes: 1,
               sources: [
-                "packages/plugin-page-builder/src/admin/editor/site-code-settings.tsx",
+                "packages/plugin-page-builder/src/admin/editor/site-settings/site-code-settings.tsx",
               ],
             },
           }),
@@ -155,7 +155,7 @@ describe("breaches", () => {
         []
       )
     ).toEqual([
-      "builder: holds the site-code section before it opens (packages/plugin-page-builder/src/admin/editor/site-code-settings.tsx)",
+      "builder: holds the site-code section before it opens (packages/plugin-page-builder/src/admin/editor/site-settings/site-code-settings.tsx)",
     ]);
   });
 

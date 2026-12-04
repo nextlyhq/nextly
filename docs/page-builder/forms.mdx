@@ -66,12 +66,27 @@ go", opening **Send to** when you pick it.
 
 When the server refuses a send, the visitor comes back to the form with one message above
 it: "Some answers weren't accepted. Please check them and send again.", "This form isn't
-taking answers right now." or "Something went wrong. Please try again."
+taking answers right now." or "Something went wrong. Please try again." Where the refusal
+names a field the form draws, the visitor comes back to that field instead, with why it
+was refused beside it, read with the field's label: the field's own reason where its
+provider gives one (`refusal`), "Please check this answer." otherwise. Focus lands on it.
+Only the first refused field is named, in the order the fields are drawn, and what the
+visitor typed is not kept: the page that comes back is the cached page.
+
+A provider's form may give the words the block writes itself in the page's language
+(`FormDescription.words`, experimental): the empty first choice of a dropdown, the
+required marks, and these messages. Each one it leaves out is drawn in English.
+
+A provider may ask for a radio list's or a set of checkboxes' choices in a new order for each
+visitor (`FormFieldDescription.shuffle`, experimental), which its own page script puts them
+in. The block draws them in the order given, out of sight until the script has ordered them,
+and in sight, in that order, where the page runs no script. A choice marked
+`keepInPlace` (experimental) stays at its place in the order given while the others move.
 
 The page stays cacheable: nothing in its HTML depends on a send. The block draws each
 message hidden, with an id the route's answer names in the address's fragment
-(`#form-<id>-sent`, `-invalid`, `-closed`, `-error`), and a CSS `:target` rule shows the one
-named. A browser without `:has()` shows the sent message above the fields rather than in
+(`#form-<id>-sent`, `-invalid`, `-closed`, `-error`, or `-invalid-<n>` for the field at
+position `n`), and a CSS `:target` rule shows the one named. A browser without `:has()` shows the sent message above the fields rather than in
 their place.
 
 ### Known limits
@@ -103,7 +118,9 @@ Beside the visitor's answers, a post carries these hidden fields:
 | `_hp`     | The spam trap. The Form block draws it hidden; a person leaves it empty                                                                                                                                                                                            |
 
 The route answers with a `303` back to `_return`, with the outcome in the fragment:
-`#form-<id>-sent`, `#form-<id>-invalid`, `#form-<id>-closed` or `#form-<id>-error`. A form
+`#form-<id>-sent`, `#form-<id>-invalid`, `#form-<id>-closed` or `#form-<id>-error`. A
+refusal that names a field the form draws comes back to `#form-<id>-invalid-<n>`, `n` being
+the first refused field's position among the form's fields, from 0. A form
 repeated in a list adds its `_item` to the id (`#form-<id>-<item>-sent`), so the message
 shows in the copy that was sent. A field name starting with `_` is the route's own: a
 provider's form naming a field with one is not drawn.
@@ -255,6 +272,35 @@ browser sent them: the provider judges each one's type, size and number, and sto
 
 Give each `file` field a `maxSize` (bytes) and, where it takes several files, a
 `maxFiles`: the page builder reads a post only up to what they add up to.
+
+### Where a provider's form is placed
+
+The `forms` service also says which pages place one of a provider's forms, so the provider
+can show "Used on N pages" and name the pages before its form is deleted or unpublished
+(both `@experimental`):
+
+```ts
+const placed = await forms.placementsOf("acme", formId, {
+  access: { as: "user", user: ctx.user },
+});
+// placed.pages: [{ collection, id, title, published }], read as that user, drafts too
+// placed.layouts: header & footer sets placing it, with siteDefault and editHref
+// placed.hidden, placed.hiddenLayouts: how many more they may not open, never named
+// placed.complete: false while the page builder is still recording older pages
+
+const counts = await forms.countPlacements("acme", formIds);
+// counts.get(formId): { count, layouts, complete }, for a list of forms in one read
+```
+
+A page places a form when its published version or its working draft has a Form block
+picking it, directly or inside a component the page places. The page builder records this
+when a page is saved, and for the pages a site had before, in the background; until that is
+done each answer has `complete: false`, and the numbers are a floor ("at least").
+
+A header & footer set names its components in a relationship rather than in blocks, so the
+sets are read as they are asked about. A set whose header or footer places the form, through
+a component, is in `layouts`, apart from `pages`: it shows the form on every page it wraps.
+`published` is false where only a draft of the set, or an unpublished edit, places it.
 
 ### When a provider's form changes
 

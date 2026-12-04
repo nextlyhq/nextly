@@ -443,6 +443,25 @@ export type {
 } from "nextly";
 
 /**
+ * Private files in a plugin's own collections.
+ * @experimental `CollectionFilesConfig`, the `files` option a plugin's
+ *   collection may declare as an app's may (`visibility: "private"`,
+ *   `accept`, `maxSize`, ...); `PluginFilesApi` (`ctx.files`), present when
+ *   the plugin declares such a collection, with `StoreFileInput`,
+ *   `StoredFileInfo`, `StoredFileContent` and `PrivateFileStorageInfo`
+ *   (what `ctx.files.storageOf` answers). Held experimental until the
+ *   private files feature is complete (see STABILITY.md).
+ */
+export type {
+  CollectionFilesConfig,
+  PluginFilesApi,
+  StoreFileInput,
+  StoredFileInfo,
+  StoredFileContent,
+  PrivateFileStorageInfo,
+} from "nextly";
+
+/**
  * Kinds of signed-in person a plugin defines: a shop's customers, a site's
  * members, anyone who signs in without being staff.
  * @experimental `PrincipalKindDefinition` and `PrincipalKindContribution`

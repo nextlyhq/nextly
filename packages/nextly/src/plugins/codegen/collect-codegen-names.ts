@@ -57,16 +57,23 @@ const SINGLE_ACTIONS = ["read", "update", "publish", "unpublish"] as const;
  * Derive the permission-slug + event-name unions for codegen from the merged
  * config and resolved plugins. Pure. Reuses the single shared permission
  * collector so generated types match what boot actually seeds.
+ *
+ * `entities` are the collections and Singles the site serves, whose CRUD
+ * permissions and collection events boot seeds and emits: the config's by
+ * default, and with the Schema Builder's beside them where a caller types
+ * those too. The custom permissions are still judged against `config`, as
+ * boot judges them.
  */
 export function collectCodegenNames(
   config: PermissionConfigSource,
-  plugins: PluginDefinition[]
+  plugins: PluginDefinition[],
+  entities: Pick<PermissionConfigSource, "collections" | "singles"> = config
 ): CodegenNames {
   const permissionSlugs = new Set<string>();
   const eventNames = new Set<string>();
 
-  const collections = config.collections ?? [];
-  const singles = config.singles ?? [];
+  const collections = entities.collections ?? [];
+  const singles = entities.singles ?? [];
 
   // CRUD plus the publish lifecycle, auto-seeded per collection, and the
   // per-collection domain events.

@@ -39,6 +39,7 @@ export type {
   FormFieldKind,
   FormReference,
   FormUnavailableDrawing,
+  FormWordsDrawing,
   ListBaseReader,
   NamedQueryFailure,
   NamedQueryFailureCode,

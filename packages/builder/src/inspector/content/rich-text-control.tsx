@@ -20,8 +20,8 @@ import { Button } from "@nextlyhq/ui";
 import * as React from "react";
 
 import { richTextChanged } from "../../canvas/inline-rich-text";
-import { TypingCancel } from "../../live-draft";
-import { joinTyping } from "../../typing-run";
+import { TypingCancel } from "../../store/live-draft";
+import { joinTyping } from "../../store/typing-run";
 import { propLabel } from "../inspector";
 
 import type { ContentControlProps, ContentServices } from "./content-services";

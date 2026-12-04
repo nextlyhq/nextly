@@ -17,6 +17,7 @@
  *
  * @module components/entries/EntryForm/document-values
  */
+import { isFieldLocalized, type FieldConfig } from "nextly/config";
 import {
   createContext,
   createElement,
@@ -27,7 +28,9 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import type { UseFormReturn } from "react-hook-form";
+import { get, type UseFormReturn } from "react-hook-form";
+
+import { fieldFormPaths } from "@admin/lib/plugins/document-view-registry";
 
 /** The document's form, and whether its content may be written now. */
 interface DocumentForm {
@@ -35,6 +38,15 @@ interface DocumentForm {
   /** The document's content is held: a past version on screen, a colleague's
    *  claim, a reader's page, a recovery. Its fields are read-only. */
   contentHeld: boolean;
+  /**
+   * The document's own fields, as its form draws them: what a field of a
+   * type is found among (`useDocumentFieldsOfType`). Absent where the editor
+   * does not say, and then no field is found.
+   */
+  fields?: readonly FieldConfig[];
+  /** Whether the document is translated: which of its fields keep a value
+   *  per language follows from it. */
+  localized?: boolean;
 }
 
 /**
@@ -52,6 +64,8 @@ const DocumentFormContext = createContext<DocumentFormSourceValue | null>(null);
 export function DocumentFormSource({
   form,
   contentHeld,
+  fields,
+  localized = false,
   children,
 }: DocumentForm & { children: ReactNode }): ReactNode {
   // The hold as of this drawing, read by every setter handed out so far, as
@@ -59,8 +73,14 @@ export function DocumentFormSource({
   const held = useRef(contentHeld);
   held.current = contentHeld;
   const value = useMemo(
-    () => ({ form, contentHeld, heldNow: () => held.current }),
-    [form, contentHeld]
+    () => ({
+      form,
+      contentHeld,
+      ...(fields === undefined ? {} : { fields }),
+      localized,
+      heldNow: () => held.current,
+    }),
+    [form, contentHeld, fields, localized]
   );
   return createElement(DocumentFormContext.Provider, { value }, children);
 }
@@ -205,4 +225,70 @@ export function useDocumentField(path: string): DocumentField | null {
   );
   if (source === null || values === null) return null;
   return { value: values[path], writable: !source.contentHeld, set };
+}
+
+/** @experimental One field of a type in the document being edited. */
+export interface DocumentFieldOfType {
+  /** Its form path now (`body`, `hero.body`, `sections.1.body`). */
+  path: string;
+  /** What it holds now, as typed. */
+  value: unknown;
+  /**
+   * Whether it keeps a value per language, so goes live with a language
+   * rather than with the fields every language shares. False where the
+   * document is not translated.
+   */
+  perLanguage: boolean;
+}
+
+/** @experimental How {@link useDocumentFieldsOfType}'s read is asked. */
+export interface DocumentFieldsOfTypeRead {
+  /**
+   * Read the document as last loaded or saved (the form's default values,
+   * which a save resets) rather than as typed: its rows as stored, so a row
+   * removed and not yet saved is still among them. For a surface acting for
+   * what is stored, such as a publish of stored parts.
+   */
+  readonly saved?: boolean;
+}
+
+/**
+ * @experimental Every field of `fieldType` in the document being edited, read
+ * at the moment of asking: where each sits in the form now and what it holds,
+ * whether or not it is drawn (a collapsed row, a document view drawing one
+ * field). Each one outside repeaters, and inside a repeater, one for each row
+ * as it stands, saved or not; or, read `{ saved: true }`, as last saved. For
+ * a surface that acts for every field of its type at once, such as a question
+ * asked before a publish about all of them. `null` outside a document editor.
+ */
+export function useDocumentFieldsOfType(
+  fieldType: string
+): ((read?: DocumentFieldsOfTypeRead) => readonly DocumentFieldOfType[]) | null {
+  const source = useContext(DocumentFormContext);
+  const form = source?.form;
+  const fields = source?.fields;
+  const localized = source?.localized === true;
+  return useMemo(() => {
+    if (form === undefined) return null;
+    return read => {
+      // As saved: the default values a save resets the form to, walked by
+      // the same rule as the values typed.
+      const saved =
+        read?.saved === true
+          ? ((form.formState.defaultValues ?? {}) as Record<string, unknown>)
+          : undefined;
+      const values = saved ?? form.getValues();
+      return fieldFormPaths(fieldType, fields, values).map(
+        ({ path, field }) => ({
+          path,
+          value: saved === undefined ? form.getValues(path) : get(saved, path),
+          // As the server classifies it, from the one rule it stores by.
+          perLanguage: isFieldLocalized(
+            { ...field, name: "name" in field ? (field.name ?? "") : "" },
+            localized
+          ),
+        })
+      );
+    };
+  }, [form, fields, fieldType, localized]);
 }

@@ -38,9 +38,9 @@ import {
   lockedBlockWording,
   lockRefusalWording,
   type LockRefusalFacts,
-} from "../lock-refusal";
-import { lockBlockingDelete } from "../locking";
-import { refusalAnnouncement } from "../move-refusal";
+} from "../store/lock-refusal";
+import { lockBlockingDelete } from "../store/locking";
+import { refusalAnnouncement } from "../store/move-refusal";
 import { blockLabel } from "../panels/add/inserter-catalog";
 
 import { placementWording } from "./drag-refusal";

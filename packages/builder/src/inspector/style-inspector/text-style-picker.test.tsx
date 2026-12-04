@@ -28,7 +28,7 @@ import {
 import * as React from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import type { DesignTab } from "../../panels/design/tokens-studio";
 import { SAVE_AS_DRAWN_WAIT_MS } from "../../panels/design/shared-style-save-dialog";
 import type { ClassListEdit } from "../../styles/block-style-actions";
