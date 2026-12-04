@@ -7244,33 +7244,12 @@ export class SingleMutationService extends BaseService {
       return refused(restoreIssuesOf(error, null));
     }
     const companion = this.translationsOf(singleMeta);
-    // As for a collection entry: inside the transaction only a readiness
-    // resolved before it opened can be read (`prepareRestore`).
-    if (
-      companion &&
-      cachedCompanionReadiness(this.adapter, companion.companionTableName) !==
-        "ready"
-    ) {
-      throw NextlyError.conflict({
-        reason: "state",
-        message: companionNotReadyMessage("single"),
-        logContext: {
-          cause: "restore-without-ready-translations",
-          single: slug,
-          companionTable: companion.companionTableName,
-        },
-      });
-    }
-    // Kept per language through its translation table, or through field
-    // groups that keep their own values per language where it has none.
-    const groupsService = this.fieldGroupDataService;
-    const translated =
-      !!companion ||
-      (!!this.localization &&
-        groupsService !== undefined &&
-        (await reachesLocalizedFieldGroup(singleMeta.fields, componentSlug =>
-          groupsService.getComponentDefinition(componentSlug, executor)
-        )));
+    this.refuseUnpreparedTranslations(slug, companion);
+    const translated = await this.restoredSingleTranslated(
+      singleMeta,
+      companion,
+      executor
+    );
     const shaped = restoredDocuments(
       entry,
       this.localization,
@@ -7387,6 +7366,51 @@ export class SingleMutationService extends BaseService {
       );
     }
     return { restored: true, id };
+  }
+
+  /**
+   * Refuse a restore of a Single whose translation table was not made ready
+   * before the transaction (`prepareRestore`): inside it only a readiness
+   * resolved before it opened can be read, as for a collection entry.
+   */
+  private refuseUnpreparedTranslations(
+    slug: string,
+    companion: CompanionSchema | null
+  ): void {
+    if (
+      !companion ||
+      cachedCompanionReadiness(this.adapter, companion.companionTableName) ===
+        "ready"
+    ) {
+      return;
+    }
+    throw NextlyError.conflict({
+      reason: "state",
+      message: companionNotReadyMessage("single"),
+      logContext: {
+        cause: "restore-without-ready-translations",
+        single: slug,
+        companionTable: companion.companionTableName,
+      },
+    });
+  }
+
+  /**
+   * Whether a restored Single keeps its values per language: through its
+   * translation table, or through field groups that keep their own values per
+   * language where it has none.
+   */
+  private async restoredSingleTranslated(
+    singleMeta: DynamicSingleRecord,
+    companion: CompanionSchema | null,
+    executor: unknown
+  ): Promise<boolean> {
+    if (companion) return true;
+    const groupsService = this.fieldGroupDataService;
+    if (!this.localization || groupsService === undefined) return false;
+    return reachesLocalizedFieldGroup(singleMeta.fields, componentSlug =>
+      groupsService.getComponentDefinition(componentSlug, executor)
+    );
   }
 
   /**
