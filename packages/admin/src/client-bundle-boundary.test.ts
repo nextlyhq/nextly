@@ -402,6 +402,26 @@ export function packageNameOf(specifier: string): string {
 }
 
 /**
+ * Whether a bare specifier names an AI library: the AI SDK (`ai`) or one of its providers
+ * (`@ai-sdk/...`), any subpath. `@nextlyhq/ai` is the one package that depends on them, and a site
+ * adds it to have AI at all, so the admin's browser bundle carries none of them on any site, with
+ * that package or without it. Matched by package name, so `ai-utils` or `aim` is not one.
+ */
+export function isAILibrary(specifier: string): boolean {
+  const name = packageNameOf(specifier);
+  return name === "ai" || name.startsWith("@ai-sdk/");
+}
+
+/** The AI libraries a walk reached, each as `specifier@version`, sorted. */
+export function aiLibrariesReached(result: ClosureResult): string[] {
+  // `packages` holds `specifier@version`; the version is everything after the last `@`, which for
+  // a scoped specifier is never its leading one.
+  return [...result.packages]
+    .filter(entry => isAILibrary(entry.slice(0, entry.lastIndexOf("@"))))
+    .sort();
+}
+
+/**
  * Whether a resolved file is where every widget declaration is made.
  *
  * 🔴 A declaration holds server code (a data function, a query written from
@@ -602,6 +622,12 @@ describe("what a browser bundle can reach", () => {
 
   it("reaches no server-only code", () => {
     expect(describeViolations(result)).toEqual([]);
+  });
+
+  it("reaches no AI library", () => {
+    // The walk stops at each third-party package and records it, so an AI library anywhere in the
+    // closure, or in a workspace package the closure crosses into, is listed here.
+    expect(aiLibrariesReached(result)).toEqual([]);
   });
 });
 
@@ -1043,6 +1069,33 @@ describe("the rule can fail", () => {
   it("names a scoped package without its subpath", () => {
     expect(packageNameOf("@scope/pkg/deep/path")).toBe("@scope/pkg");
     expect(packageNameOf("pkg/deep")).toBe("pkg");
+  });
+
+  it("names the AI libraries a component reaches, however far past the directive", () => {
+    // A provider two hops out and the SDK's subpath one hop out are both AI libraries; a package
+    // whose name only starts with "ai" is not one.
+    const { io, resolve } = build({
+      "/repo/packages/admin/src/Panel.tsx":
+        '"use client";\nimport { stream } from "ai/rsc";\nimport { model } from "./model";\nimport { pick } from "aim";\nexport { stream, model, pick };',
+      "/repo/packages/admin/src/model.ts":
+        'import { openai } from "@ai-sdk/openai";\nexport const model = openai;',
+      "/repo/node_modules/ai/package.json": '{ "version": "7.0.0" }',
+      "/repo/node_modules/@ai-sdk/openai/package.json":
+        '{ "version": "4.0.0" }',
+      "/repo/node_modules/aim/package.json": '{ "version": "1.0.0" }',
+    });
+    const result = walkClientClosure(
+      ["/repo/packages/admin/src/Panel.tsx"],
+      resolve,
+      io
+    );
+    expect(result.violations).toEqual([]);
+    expect(aiLibrariesReached(result)).toEqual([
+      "@ai-sdk/openai@4.0.0",
+      "ai/rsc@7.0.0",
+    ]);
+    expect(isAILibrary("@ai-sdk/provider-utils")).toBe(true);
+    expect(isAILibrary("ai-utils")).toBe(false);
   });
 
   it("passes an entry whose closure is all import-free leaves", () => {
