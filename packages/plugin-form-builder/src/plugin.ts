@@ -388,11 +388,10 @@ export function formBuilder(
     version: PLUGIN_VERSION,
     nextly: ">=0.0.2-alpha.21",
     ...(outbound.length > 0 ? { capabilities: { net: { outbound } } } : {}),
-    // Said while notifications are on, so the dashboard's "Set up email" step
-    // tells the site's owner why; with them off the plugin sends no email.
-    ...(resolvedConfig.notifications.enabled
-      ? { sendsEmail: { reason: "form notifications need it" } }
-      : {}),
+    // Said whether or not notifications are on, so the dashboard's "Set up
+    // email" step tells the site's owner why: with them off, a submission's
+    // Resend still sends one.
+    sendsEmail: { reason: "your forms send email" },
     // Identity metadata for the admin plugins page, mirroring package.json.
     author: "Nextly",
     homepage: "https://nextlyhq.com",
