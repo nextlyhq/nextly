@@ -373,3 +373,74 @@ describe("a choice field's pictures, Other choice and layout", () => {
     ).not.toBeInTheDocument();
   });
 });
+
+describe("a choice field's default, marked on its row", () => {
+  it("makes one choice of a dropdown the default, and saves it", async () => {
+    const { user, saved } = view([LOCATION]);
+    await open(user, "Location");
+    // One place sets it: the panel's own Default value is not drawn.
+    expect(screen.queryByText("Default value")).not.toBeInTheDocument();
+    await user.click(
+      screen.getByRole("radio", { name: "Make South the default" })
+    );
+    await save(user);
+    expect(saved()[0]).toMatchObject({ defaultValue: "south" });
+
+    await user.click(screen.getByRole("button", { name: "Clear default" }));
+    await save(user);
+    expect(saved()[0]).not.toHaveProperty("defaultValue");
+  });
+
+  it("ticks several defaults once the dropdown takes several, and keeps the first if it stops", async () => {
+    const { user, saved } = view([{ ...LOCATION, defaultValue: "north" }]);
+    await open(user, "Location");
+    await user.click(
+      screen.getByRole("checkbox", { name: "Allow several choices" })
+    );
+    // The one default carries over as the first of several.
+    expect(
+      screen.getByRole("checkbox", { name: "Make North a default" })
+    ).toBeChecked();
+    await user.click(
+      screen.getByRole("checkbox", { name: "Make South a default" })
+    );
+    await save(user);
+    expect(saved()[0]).toMatchObject({
+      allowMultiple: true,
+      defaultValue: ["north", "south"],
+    });
+
+    await user.click(
+      screen.getByRole("checkbox", { name: "Allow several choices" })
+    );
+    await save(user);
+    expect(saved()[0]).toMatchObject({ defaultValue: "north" });
+  });
+
+  it("marks a radio list's default on its row", async () => {
+    const { user, saved } = view([
+      { ...PLAN, defaultValue: "fixed" } as AnyFormField,
+    ]);
+    await open(user, "Plan");
+    expect(
+      screen.getByRole("radio", { name: "Make Fixed price the default" })
+    ).toBeChecked();
+    await user.click(
+      screen.getByRole("radio", { name: "Make Pay by the hour the default" })
+    );
+    await save(user);
+    expect(saved()[0]).toMatchObject({ defaultValue: "hourly" });
+  });
+});
+
+describe("a choice field's values", () => {
+  it("keeps them out of sight until Show values is on", async () => {
+    const { user } = view([LOCATION]);
+    await open(user, "Location");
+    // Must-be-found: the labels are drawn.
+    expect(screen.getByDisplayValue("North")).toBeInTheDocument();
+    expect(screen.queryByDisplayValue("north")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("switch", { name: "Show values" }));
+    expect(screen.getByDisplayValue("north")).toBeInTheDocument();
+  });
+});

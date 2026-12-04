@@ -256,6 +256,22 @@ describe("an Other choice", () => {
     textName: "colour:other",
   };
 
+  it("holds its box to the most a provider takes, so the browser stops a longer answer", async () => {
+    const out = await drawn([
+      {
+        name: "colour",
+        label: "Colour",
+        kind: "radio",
+        options: OPTIONS,
+        other: { ...OTHER, maxLength: 200 },
+      },
+    ]);
+    const box = /<input[^>]*name="colour:other"[^>]*>/.exec(out)?.[0] ?? "";
+    // Must-be-found: the box is drawn.
+    expect(box).toContain('type="text"');
+    expect(box).toContain('maxLength="200"');
+  });
+
   it("is the last choice, with its box beside it, always shown", async () => {
     const out = await drawn([
       {

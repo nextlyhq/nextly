@@ -483,6 +483,7 @@ exports[`plugin-sdk public export surface > \`./blocks\` surface is unchanged 1`
   "FormProvider (type)",
   "FormProviderService (type)",
   "FormUnavailable (type)",
+  "FormWords (type)",
   "InferBlockProps (type)",
   "NamedQueryChoice (type)",
   "NamedQueryDeclaration (type)",

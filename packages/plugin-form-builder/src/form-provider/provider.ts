@@ -47,9 +47,13 @@ import type {
 } from "../types";
 import { fieldsHiddenByCondition } from "../utils/condition-visibility";
 import { formAvailabilityNow } from "../utils/form-closing";
-import { normalizeFormSettings } from "../utils/form-settings";
+import {
+  DEFAULT_FORM_SETTINGS,
+  normalizeFormSettings,
+} from "../utils/form-settings";
 import { transformFormData } from "../utils/generate-schema";
 import { foldOtherAnswer } from "../utils/other-choice";
+import { visitorWordsFor, type VisitorWords } from "../utils/visitor-words";
 
 import { BOT_CHECK_SCRIPT_PATH } from "./bot-check-script";
 import { describeField } from "./describe-fields";
@@ -59,9 +63,6 @@ export const FORMS_PROVIDER_ID = "forms";
 
 /** What authors read: "Fields … come from Forms." */
 const FORMS_PROVIDER_LABEL = "Forms";
-
-/** The words a form's button says when its author wrote none. */
-const DEFAULT_SUBMIT_TEXT = "Submit";
 
 /** Where Nextly's handler is mounted in a scaffolded project. */
 const API_MOUNT = "/admin/api";
@@ -118,6 +119,41 @@ function installedConfig(parts: FormsProviderParts): ResolvedFormBuilderConfig {
 /** Text, or `undefined` where there is none. */
 function textOf(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() !== "" ? value : undefined;
+}
+
+/**
+ * The site's default language, which a page in it names no language for:
+ * one chosen in Settings included, `"en"` on a site with no languages, and
+ * English where it can't be read, as the words fall back to it anyway.
+ */
+async function defaultLanguageOf(
+  parts: FormsProviderParts
+): Promise<string | undefined> {
+  try {
+    return await parts.context().publicAddresses.defaultLanguage();
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * A setting's words as the form's author wrote them, if any: read from the
+ * stored settings, which the normalized ones fill with English defaults.
+ * The Form Builder saves those defaults with every form, so a stored value
+ * that is the English default is read as none written, and the page's own
+ * words stand in.
+ */
+function ownSetting(
+  settings: unknown,
+  key: "submitButtonText" | "successMessage" | "confirmationMessage"
+): string | undefined {
+  if (typeof settings !== "object" || settings === null) return undefined;
+  const stored = textOf((settings as Record<string, unknown>)[key]);
+  const english =
+    key === "submitButtonText"
+      ? DEFAULT_FORM_SETTINGS.submitButtonText
+      : DEFAULT_FORM_SETTINGS.successMessage;
+  return stored === english ? undefined : stored;
 }
 
 /**
@@ -183,7 +219,11 @@ async function availabilityOf(parts: FormsProviderParts, row: FormRow) {
 }
 
 /** What the form shows once a send is accepted, by its own setting. */
-function afterSendingOf(settings: FormSettings): FormAfterSending {
+function afterSendingOf(
+  settings: FormSettings,
+  stored: unknown,
+  sent: string
+): FormAfterSending {
   if (settings.confirmationType === "redirect") {
     const href = textOf(settings.redirectUrl);
     if (href !== undefined) return { kind: "page", href };
@@ -193,12 +233,13 @@ function afterSendingOf(settings: FormSettings): FormAfterSending {
   if (settings.confirmationType === "relationship") {
     return { kind: "page", href: "" };
   }
-  return {
-    kind: "message",
-    message:
-      plainWords(textOf(settings.successMessage)) ??
-      "Thank you for your submission!",
-  };
+  // The author's own message, under either spelling it was stored with;
+  // otherwise the plugin's in the page's language, rather than the English
+  // default the normalized settings carry.
+  const own =
+    ownSetting(stored, "successMessage") ??
+    ownSetting(stored, "confirmationMessage");
+  return { kind: "message", message: plainWords(own) ?? sent };
 }
 
 /**
@@ -227,14 +268,15 @@ function uploadAddressOf(
  */
 function describedFields(
   parts: FormsProviderParts,
-  row: FormRow
+  row: FormRow,
+  words: VisitorWords
 ): { fields: FormFieldDescription[]; script: boolean } {
   const stored = Array.isArray(row.fields)
     ? (row.fields as AnyFormField[])
     : [];
   const upload = uploadAddressOf(parts, row);
   const fields = stored.flatMap(field => {
-    const described = describeField(field, parts.config.uploads);
+    const described = describeField(field, parts.config.uploads, words);
     if (described === undefined) return [];
     // Read by the script alone: without it the file is posted with the form.
     // The field's limits too, so a file larger than it takes, or one too
@@ -531,6 +573,12 @@ export function formsProvider(parts: FormsProviderParts): FormProvider {
     options: { readonly access: FormAccess; readonly locale?: string }
   ): Promise<FormDescription | FormUnavailable> => {
     const row = await formById(parts, ref, options.access, options.locale);
+    // The words its author did not write, in the language it is read in: a
+    // page in the site's default language names none, so that is asked.
+    const words = visitorWordsFor(
+      options.locale ?? (await defaultLanguageOf(parts)),
+      parts.config.words
+    );
     // A draft reaches the public as no form at all, as at the JSON address.
     const byStatus = formAvailability(row);
     if (row === undefined) return { unavailable: "missing" };
@@ -538,21 +586,26 @@ export function formsProvider(parts: FormsProviderParts): FormProvider {
       if (byStatus.kind === "absent") return { unavailable: "missing" };
       const availability = await availabilityOf(parts, row);
       if (availability.kind === "closed") {
-        const message = plainWords(textOf(availability.message));
+        // The author's own message where they wrote one; otherwise the
+        // plugin's words for a closed form, in the page's language, rather
+        // than the generic English sentence the availability carries.
         return {
           unavailable: "closed",
-          ...(message === undefined ? {} : { message }),
+          message: plainWords(textOf(row.closedMessage)) ?? words.closed,
         };
       }
     }
     const settings = normalizeFormSettings(row.settings);
-    const { fields, script } = describedFields(parts, row);
+    const { fields, script } = describedFields(parts, row, words);
     return {
       ref,
       title: textOf(row.name) ?? textOf(row.slug) ?? ref,
       fields,
-      submitText: textOf(settings.submitButtonText) ?? DEFAULT_SUBMIT_TEXT,
-      afterSending: afterSendingOf(settings),
+      // Read from the stored settings, not the normalized ones, which fill
+      // in an English default: words the author did not write follow the
+      // page's language.
+      submitText: ownSetting(row.settings, "submitButtonText") ?? words.submit,
+      afterSending: afterSendingOf(settings, row.settings, words.sent),
       encoding: fields.some(field => field.kind === "file")
         ? "multipart"
         : "urlencoded",
@@ -565,6 +618,16 @@ export function formsProvider(parts: FormsProviderParts): FormProvider {
             },
           }
         : {}),
+      words: {
+        choose: words.choose,
+        required: words.required,
+        requiredNote: words.requiredNote,
+        sent: words.sent,
+        invalid: words.invalid,
+        closed: words.closed,
+        error: words.error,
+        refused: words.refused,
+      },
     };
   };
 
