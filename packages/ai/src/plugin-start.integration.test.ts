@@ -20,7 +20,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { createSqliteAdapter } from "@nextlyhq/adapter-sqlite";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
 import { ai, type AIOptions } from "./index";
@@ -264,6 +264,10 @@ describe.each(getConfiguredTestDialects())("@nextlyhq/ai on %s", dialect => {
       // removed-plugin path, which core tests on every dialect.
       const dir = mkdtempSync(join(tmpdir(), "nextly-ai-removal-"));
       const url = `file:${join(dir, "site.db")}`;
+      // A start handed its own adapter provisions nothing, so the environment
+      // it validates names the database here, as a deployment's does.
+      vi.stubEnv("DB_DIALECT", "sqlite");
+      vi.stubEnv("DATABASE_URL", url);
       const server = await startStubModelServer({ alt: "unused" });
       try {
         let ctx: PluginContext | undefined;
@@ -305,6 +309,7 @@ describe.each(getConfiguredTestDialects())("@nextlyhq/ai on %s", dialect => {
         }
       } finally {
         await server.close();
+        vi.unstubAllEnvs();
         rmSync(dir, { recursive: true, force: true });
       }
     },
