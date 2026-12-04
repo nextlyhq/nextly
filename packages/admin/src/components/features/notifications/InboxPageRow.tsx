@@ -99,60 +99,15 @@ export function InboxPageRow({
             aria-label={`Select ${notice.title}`}
           />
         </div>
-        {grouped ? (
-          // A collapsed row opens to the items it holds; opening the list
-          // marks none of them read, each is read as it is opened.
-          <button
-            type="button"
-            data-inbox-open=""
-            aria-expanded={expanded}
-            aria-controls={detailId}
-            className={OPEN_CLASS}
-            onClick={toggle}
-          >
-            {content}
-            {expanded ? (
-              <ChevronDown
-                aria-hidden="true"
-                className="ml-auto mt-0.5 h-4 w-4 shrink-0 text-muted-foreground"
-              />
-            ) : (
-              <ChevronRight
-                aria-hidden="true"
-                className="ml-auto mt-0.5 h-4 w-4 shrink-0 text-muted-foreground"
-              />
-            )}
-          </button>
-        ) : link ? (
-          <Link
-            href={link}
-            data-inbox-open=""
-            className={OPEN_CLASS}
-            onClick={markOpened}
-            // A middle click opens it in a new browser tab: it is opened, so
-            // it is read, though this page stays.
-            onAuxClick={event => {
-              if (event.button === 1) markOpened();
-            }}
-          >
-            {content}
-          </Link>
-        ) : (
-          // No link: it opens in place, below, and is read as it opens.
-          <button
-            type="button"
-            data-inbox-open=""
-            aria-expanded={expanded}
-            aria-controls={detailId}
-            className={OPEN_CLASS}
-            onClick={() => {
-              if (!expanded) markOpened();
-              toggle();
-            }}
-          >
-            {content}
-          </button>
-        )}
+        <RowOpener
+          content={content}
+          shape={shape}
+          link={link}
+          expanded={expanded}
+          detailId={detailId}
+          onToggle={toggle}
+          onOpened={markOpened}
+        />
         <RowMenu notice={notice} view={view} />
       </div>
       {expanded ? (
@@ -165,6 +120,84 @@ export function InboxPageRow({
         </div>
       ) : null}
     </div>
+  );
+}
+
+/**
+ * The row's opening control: a group's opens to its items, an item with a
+ * link follows it (read as it is opened), and one without opens in place
+ * (read as it opens).
+ */
+function RowOpener({
+  content,
+  shape,
+  link,
+  expanded,
+  detailId,
+  onToggle,
+  onOpened,
+}: {
+  content: JSX.Element;
+  shape: "group" | "item";
+  link: string | null;
+  expanded: boolean;
+  detailId: string;
+  onToggle: () => void;
+  onOpened: () => void;
+}): JSX.Element {
+  if (shape === "group") {
+    // A collapsed row opens to the items it holds; opening the list marks
+    // none of them read, each is read as it is opened.
+    const Chevron = expanded ? ChevronDown : ChevronRight;
+    return (
+      <button
+        type="button"
+        data-inbox-open=""
+        aria-expanded={expanded}
+        aria-controls={detailId}
+        className={OPEN_CLASS}
+        onClick={onToggle}
+      >
+        {content}
+        <Chevron
+          aria-hidden="true"
+          className="ml-auto mt-0.5 h-4 w-4 shrink-0 text-muted-foreground"
+        />
+      </button>
+    );
+  }
+  if (link) {
+    return (
+      <Link
+        href={link}
+        data-inbox-open=""
+        className={OPEN_CLASS}
+        onClick={onOpened}
+        // A middle click opens it in a new browser tab: it is opened, so it
+        // is read, though this page stays.
+        onAuxClick={event => {
+          if (event.button === 1) onOpened();
+        }}
+      >
+        {content}
+      </Link>
+    );
+  }
+  // No link: it opens in place, below, and is read as it opens.
+  return (
+    <button
+      type="button"
+      data-inbox-open=""
+      aria-expanded={expanded}
+      aria-controls={detailId}
+      className={OPEN_CLASS}
+      onClick={() => {
+        if (!expanded) onOpened();
+        onToggle();
+      }}
+    >
+      {content}
+    </button>
   );
 }
 

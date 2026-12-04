@@ -86,7 +86,7 @@ function isInboxView(value: string): value is InboxView {
  * The kinds a view's filter offers: those listed in its tab, or every kind
  * for Done, which holds items of both tabs.
  */
-export function kindsForView(
+function kindsForView(
   kinds: readonly ReceivableKind[],
   view: InboxView
 ): ReceivableKind[] {
@@ -426,8 +426,7 @@ function ViewCount({
 
 /**
  * The bar for what is chosen: how many, and what may be done to them all at
- * once. Done is offered only when every chosen item may be Done; an open
- * alert among them says why it is not.
+ * once in the view shown. Clearing the choice is always offered.
  */
 function SelectionBar({
   view,
@@ -442,21 +441,7 @@ function SelectionBar({
   /** Called once an action on the chosen items has finished. */
   onDone: () => void;
 }): JSX.Element | null {
-  const markRead = useMarkNoticesRead();
-  const markUnread = useMarkNoticesUnread();
-  const markDone = useMarkNoticesDone();
-  const markUndone = useMarkNoticesUndone();
   if (selected.size === 0) return null;
-  const ids = [...selected.keys()];
-  const busy =
-    markRead.isPending ||
-    markUnread.isPending ||
-    markDone.isPending ||
-    markUndone.isPending;
-  const settle = { onSettled: onDone };
-  const openAlertChosen = [...selected.values()].some(
-    notice => !canBeDone(notice) && notice.doneAt === null
-  );
   return (
     <div
       role="region"
@@ -469,74 +454,102 @@ function SelectionBar({
       </span>
       {/* Read and unread belong to the Inbox's views: a Done item is filed
           away, and is read or unread again once it is moved back. */}
-      {view === "done" ? null : (
-        <>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={busy}
-            onClick={() => markRead.mutate({ ids }, settle)}
-          >
-            Mark read
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={busy}
-            onClick={() => markUnread.mutate({ ids }, settle)}
-          >
-            Mark unread
-          </Button>
-        </>
-      )}
       {view === "done" ? (
-        <Button
-          type="button"
-          size="sm"
-          disabled={busy}
-          onClick={() => markUndone.mutate({ ids }, settle)}
-        >
-          Move back to Inbox
-        </Button>
+        <DoneViewMarks selected={selected} onDone={onDone} />
       ) : (
-        <>
-          <Button
-            type="button"
-            size="sm"
-            // Unavailable rather than disabled, so the reason beside it is
-            // reached from it and focus is never lost.
-            aria-disabled={busy || openAlertChosen}
-            aria-describedby={
-              openAlertChosen ? "inbox-done-refused" : undefined
-            }
-            className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
-            onClick={() => {
-              if (!busy && !openAlertChosen) markDone.mutate({ ids }, settle);
-            }}
-          >
-            Done
-          </Button>
-          {openAlertChosen ? (
-            <span
-              id="inbox-done-refused"
-              className="text-xs text-muted-foreground"
-            >
-              An open alert can be marked Done once it is fixed.
-            </span>
-          ) : null}
-        </>
+        <InboxViewMarks selected={selected} onDone={onDone} />
       )}
-      <Button
-        type="button"
-        size="sm"
-        variant="ghost"
-        disabled={busy}
-        onClick={onDone}
-      >
+      <Button type="button" size="sm" variant="ghost" onClick={onDone}>
         Clear selection
       </Button>
     </div>
+  );
+}
+
+/**
+ * The marks for items chosen in For you or Alerts: read, unread and Done.
+ * Done is offered only when every chosen item may be Done; an open alert
+ * among them says why it is not.
+ */
+function InboxViewMarks({
+  selected,
+  onDone,
+}: {
+  selected: ReadonlyMap<string, Notice>;
+  onDone: () => void;
+}): JSX.Element {
+  const markRead = useMarkNoticesRead();
+  const markUnread = useMarkNoticesUnread();
+  const markDone = useMarkNoticesDone();
+  const ids = [...selected.keys()];
+  const busy = markRead.isPending || markUnread.isPending || markDone.isPending;
+  const settle = { onSettled: onDone };
+  const openAlertChosen = [...selected.values()].some(
+    notice => !canBeDone(notice)
+  );
+  const refused = busy || openAlertChosen;
+  return (
+    <>
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        disabled={busy}
+        onClick={() => markRead.mutate({ ids }, settle)}
+      >
+        Mark read
+      </Button>
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        disabled={busy}
+        onClick={() => markUnread.mutate({ ids }, settle)}
+      >
+        Mark unread
+      </Button>
+      <Button
+        type="button"
+        size="sm"
+        // Unavailable rather than disabled, so the reason beside it is
+        // reached from it and focus is never lost.
+        aria-disabled={refused}
+        aria-describedby={openAlertChosen ? "inbox-done-refused" : undefined}
+        className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+        onClick={() => {
+          if (!refused) markDone.mutate({ ids }, settle);
+        }}
+      >
+        Done
+      </Button>
+      {openAlertChosen ? (
+        <span id="inbox-done-refused" className="text-xs text-muted-foreground">
+          An open alert can be marked Done once it is fixed.
+        </span>
+      ) : null}
+    </>
+  );
+}
+
+/** The mark for items chosen in Done: back to their tab. */
+function DoneViewMarks({
+  selected,
+  onDone,
+}: {
+  selected: ReadonlyMap<string, Notice>;
+  onDone: () => void;
+}): JSX.Element {
+  const markUndone = useMarkNoticesUndone();
+  return (
+    <Button
+      type="button"
+      size="sm"
+      disabled={markUndone.isPending}
+      onClick={() =>
+        markUndone.mutate({ ids: [...selected.keys()] }, { onSettled: onDone })
+      }
+    >
+      Move back to Inbox
+    </Button>
   );
 }
