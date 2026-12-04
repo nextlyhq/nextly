@@ -100,14 +100,11 @@ import {
 } from "lucide-react";
 import * as React from "react";
 
-import { BlockIconMark } from "../../shared/block-icon";
 import { DRAG_SOURCE_ATTRIBUTE } from "../../canvas/canvas";
 import { useHoveredBlockSetter } from "../../canvas/hovered-block";
 import type { MoveDirection } from "../../canvas/keyboard-move";
 import { revealNode } from "../../canvas/reveal-node";
-import type { EditorState } from "../../store/editor-state";
 import { EDITOR_WORDS } from "../../glossary/editor-words";
-import { FieldsOfDocument, useDraftFieldEdit } from "../../store/field-edit";
 import { HAS_CUSTOM_CSS } from "../../inspector/custom-css";
 import {
   layersLockChangeable,
@@ -116,12 +113,15 @@ import {
   lockViewOf,
   renameOp,
 } from "../../inspector/inspector";
-import { lockRefusalWording } from "../../store/lock-refusal";
-import { refusalAnnouncement } from "../../store/move-refusal";
 import type { BuilderOp } from "../../op-vocabulary";
+import { BlockIconMark } from "../../shared/block-icon";
 import { deviceLabel } from "../../shell/breakpoint-switcher";
 import { keyHint } from "../../shell/key-hint";
 import { MOVE_KEYS, type SharedBlockVerbs } from "../../shell/keyboard-actions";
+import type { EditorState } from "../../store/editor-state";
+import { FieldsOfDocument, useDraftFieldEdit } from "../../store/field-edit";
+import { lockRefusalWording } from "../../store/lock-refusal";
+import { refusalAnnouncement } from "../../store/move-refusal";
 
 import {
   EntryContentRowFact,

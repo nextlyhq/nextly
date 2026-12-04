@@ -30,7 +30,6 @@ import { Info, Link2 } from "lucide-react";
 import * as React from "react";
 
 import { BindingPicker, pickOp } from "../bindings/binding-picker";
-import type { EditorState } from "../store/editor-state";
 import type { Rect } from "../geometry";
 import { CONNECT_WORDS } from "../glossary/words";
 import type { ContentServices } from "../inspector/content/content-controls";
@@ -38,6 +37,7 @@ import { inspectSelection, type EditableProp } from "../inspector/inspector";
 import { blockNameOf } from "../panels/layers/layers";
 import { useModalKeyboardHold } from "../shell/modal-keyboard-hold";
 import { CANVAS_ROOT_CLASS, type PreferenceStore } from "../shell-state";
+import type { EditorState } from "../store/editor-state";
 
 import { shownRectOf } from "./block-shown-rect";
 import { CHROME_ATTRIBUTE } from "./canvas-chrome";

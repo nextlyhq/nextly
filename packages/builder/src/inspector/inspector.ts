@@ -37,13 +37,13 @@ import {
 
 import { COLUMNS_ROW } from "../canvas/columns-layout";
 import type { RefusalWording } from "../canvas/drag-refusal";
+import type { BuilderOp, NodePatch } from "../op-vocabulary";
+import { blockLabel, insertionPropSets } from "../panels/add/inserter";
+import { layerLabel } from "../panels/layers/layers";
 import type { EditorState } from "../store/editor-state";
 import { lockRefusalWording } from "../store/lock-refusal";
 import { isLocked, lockBlockingEdit, lockedAncestorOf } from "../store/locking";
 import { refusalAnnouncement } from "../store/move-refusal";
-import type { BuilderOp, NodePatch } from "../op-vocabulary";
-import { blockLabel, insertionPropSets } from "../panels/add/inserter";
-import { layerLabel } from "../panels/layers/layers";
 
 import { offersFoldIcon } from "./content/accordion-icon";
 import {

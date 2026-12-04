@@ -37,8 +37,8 @@ import {
 } from "@nextlyhq/blocks-engine";
 
 import { setOverrideOp } from "../inspector/instance-inspector";
-import { lockBlockingEdit } from "../store/locking";
 import type { BuilderOp } from "../op-vocabulary";
+import { lockBlockingEdit } from "../store/locking";
 
 import { composedHolds } from "./component-holds";
 import { inlinePropKind } from "./inline-prop-kind";

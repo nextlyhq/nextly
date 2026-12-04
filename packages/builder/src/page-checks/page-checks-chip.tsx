@@ -26,9 +26,9 @@ import {
 import * as React from "react";
 
 import { revealNode } from "../canvas/reveal-node";
-import type { EditorState } from "../store/editor-state";
 import { BuilderPopoverContent } from "../popups/builder-popover";
 import { ShowInspectorContext } from "../shell/show-inspector";
+import type { EditorState } from "../store/editor-state";
 
 import { CORE_PAGE_CHECKS } from "./core-checks";
 import {

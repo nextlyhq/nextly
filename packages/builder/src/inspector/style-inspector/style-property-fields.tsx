@@ -13,9 +13,9 @@ import {
 } from "@nextlyhq/blocks-engine";
 import * as React from "react";
 
-import type { EditorState } from "../../store/editor-state";
 import { POSITION_WORDS } from "../../glossary/words";
 import { radioGroupStep } from "../../shared/roving-radios";
+import type { EditorState } from "../../store/editor-state";
 import { batchStyleClearOps } from "../../styles/batch-style";
 import type { SideOrientation } from "../../styles/side-orientation";
 import {

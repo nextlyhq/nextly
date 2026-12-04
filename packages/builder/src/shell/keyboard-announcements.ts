@@ -7,10 +7,10 @@
  */
 
 import type { MoveDirection, MoveEffect } from "../canvas/keyboard-move";
+import type { BuilderOp } from "../op-vocabulary";
 import type { EditorState } from "../store/editor-state";
 import { lockRefusalWording } from "../store/lock-refusal";
 import { refusalAnnouncement } from "../store/move-refusal";
-import type { BuilderOp } from "../op-vocabulary";
 
 /**
  * The bindings, and why these keys.
