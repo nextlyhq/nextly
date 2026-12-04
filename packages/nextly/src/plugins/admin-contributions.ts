@@ -58,7 +58,8 @@ export type HeaderButtonId = "github" | "discord" | "docs" | "notifications";
  *
  * - `"bar"`, the top bar's right end, on every page (the default);
  * - `"rail-foot"`, the icon rail's foot, just above the Inbox;
- * - `"menu"`, the person's menu, under "Help and community".
+ * - `"menu"`, the person's menu: the first two plugins' items under their
+ *   own divider, and any more in the rail's Help menu and the command palette.
  *
  * The bar and the rail's foot take a component and keep it mounted for as long
  * as the bar is, so it may draw nothing and only register what a page needs.
@@ -128,7 +129,10 @@ export interface PluginHeaderSlotContributions extends PluginHeaderHideOptions {
 export interface PluginHeaderUserMenuContributions
   extends PluginHeaderHideOptions {
   place: "menu";
-  /** The entry drawn under "Help and community" while the menu is open. */
+  /**
+   * The entry drawn while the person's menu is open, or, past the menu's two,
+   * in the rail's Help menu and the command palette.
+   */
   item: PluginUserMenuItem;
   slot?: never;
 }
@@ -402,6 +406,17 @@ export interface PluginCollectionView {
    */
   documentActions?: PluginDocumentActionOverrides;
   /**
+   * @experimental Where the admin asks, for entries of this collection, why
+   * a built-in action can't run on one of them now, or what the admin's
+   * question before it should say: a route of the plugin's own (see
+   * `PluginActionHoldsDeclaration`). The admin asks it once for the entries
+   * a list shows and once for a document on screen, and draws each held
+   * action disabled with the reason. Where the route fails, the admin draws
+   * the actions as it does without one: the write's own checks stay the
+   * guard. One plugin per collection; a second is refused at boot.
+   */
+  actionHolds?: PluginActionHoldsDeclaration;
+  /**
    * @experimental Sections added to this collection's document panel, after
    * Details, in the order given: see `PluginPanelSection`.
    */
@@ -416,6 +431,42 @@ export interface PluginCollectionView {
    * nothing moves when the screen arrives.
    */
   foldedPanel?: boolean;
+}
+
+/**
+ * @experimental The route a collection's action holds are read from
+ * (`views[slug].actionHolds`): a GET of the plugin's own, asked with the
+ * entries' ids in {@link ACTION_HOLDS_IDS_PARAM} (comma-separated), which
+ * answers {@link PluginActionHoldsAnswer}.
+ */
+export interface PluginActionHoldsDeclaration {
+  /** The route's path within its mount, starting with `/`. */
+  path: string;
+  /** Where the route answers: its plugin's namespace (the default) or the root. */
+  mount?: PluginRouteMount;
+}
+
+/** @experimental The query parameter an action holds read names the ids in. */
+export const ACTION_HOLDS_IDS_PARAM = "ids";
+
+/**
+ * @experimental One entry's hold on one built-in action: for `"delete"`, the
+ * reason it can't run, which the admin shows beside the disabled action; for
+ * `"unpublish"`, the title and text of the question the admin asks before
+ * it, in place of its own.
+ */
+export type PluginActionHold =
+  | { readonly id: string; readonly action: "delete"; readonly reason: string }
+  | {
+      readonly id: string;
+      readonly action: "unpublish";
+      readonly title: string;
+      readonly text: string;
+    };
+
+/** @experimental What an action holds route answers. */
+export interface PluginActionHoldsAnswer {
+  readonly items: readonly PluginActionHold[];
 }
 
 /**
@@ -752,8 +803,18 @@ export type AdminColumnContribution = AdminContributionBase & {
   kind: "column";
   label: string;
 } & (
-    | { field: string; component?: never }
-    | { component: ComponentPath; field?: never }
+    | { field: string; component?: never; beside?: never }
+    | {
+        component: ComponentPath;
+        field?: never;
+        /**
+         * @experimental `"title"` draws the cell beside each row's title, in
+         * the list's title column, rather than as a column of its own: a
+         * mark that belongs to the row's name, such as a badge. `label` then
+         * names it nowhere on screen.
+         */
+        beside?: "title";
+      }
   );
 
 /** @experimental An action on one row of a collection's entry list. */

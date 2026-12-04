@@ -8,6 +8,7 @@
     "test:e2e": "playwright test",
     "test:e2e:prod": "playwright test --config playwright.production.config.ts",
     "test:admin-speed": "node admin-speed/measure.mjs --build",
+    "test:media-timing": "node admin-speed/media-timing.mjs --build",
     "test:builder-speed": "node builder-speed/measure.mjs --build",
     "test:builder-long-session": "node builder-speed/long-session.mjs --build",
     "test:e2e:dev-reload": "playwright test --config playwright.dev-reload.config.ts",

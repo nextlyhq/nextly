@@ -1,5 +1,6 @@
 /**
- * Notices about work the builder started and could not finish.
+ * Notices about work the builder started and could not finish, and about a
+ * change the keyboard made that an author may not have meant, with its Undo.
  *
  * A control that reports its own failure beside itself is the better surface,
  * and every control here does that where it can. This exists for the case it
@@ -73,16 +74,43 @@ import * as React from "react";
 
 import { useShellIsActive } from "./shell-active";
 
-/** One thing that failed, in the words an author reads. */
+/** A way to act on what a notice says, offered beside Dismiss: "Undo". */
+export interface NoticeAction {
+  /** The button's words. */
+  readonly label: string;
+  /** What it does. The notice goes once it has run. */
+  readonly run: () => void;
+}
+
+/** What a notice may carry besides its sentence. */
+export interface NoticeOptions {
+  readonly action?: NoticeAction | undefined;
+  /**
+   * The kind of news, where a newer one makes the older stale: a notice
+   * raised with the key of one on screen takes its place, so stepping
+   * through choices leaves one notice, whose action answers the last step.
+   */
+  readonly key?: string | undefined;
+  /**
+   * Withdraws the notice when it aborts: for news whose action reads state
+   * only its raiser holds, so the notice goes when the raiser does rather
+   * than offering an action that would act on what it last saw.
+   */
+  readonly signal?: AbortSignal | undefined;
+}
+
+/** One thing that failed or changed, in the words an author reads. */
 export interface BuilderNotice {
   /** Identity for the list, and what dismissing addresses. */
   readonly id: string;
   /** The sentence shown. Already written for an author, not a log line. */
   readonly message: string;
+  readonly action?: NoticeAction | undefined;
+  readonly key?: string | undefined;
 }
 
 /** Raise a notice. Returns nothing: nobody waits on a report. */
-export type RaiseNotice = (message: string) => void;
+export type RaiseNotice = (message: string, options?: NoticeOptions) => void;
 
 /**
  * The sink, or nothing when no shell is above.
@@ -215,17 +243,35 @@ export function useNoticeQueue(): NoticeQueue {
   const [notices, setNotices] = React.useState<readonly BuilderNotice[]>([]);
   const nextId = React.useRef(0);
 
-  const raise = React.useCallback((message: string) => {
-    nextId.current += 1;
-    const id = `notice-${nextId.current}`;
-    setNotices(current => {
-      // The same sentence already on screen is the same news. Repeating it
-      // stacks identical rows for one retried action and pushes the rest of
-      // the shell down for no added information.
-      if (current.some(notice => notice.message === message)) return current;
-      return [...current, { id, message }];
-    });
-  }, []);
+  const raise = React.useCallback(
+    (message: string, options: NoticeOptions = {}) => {
+      const { action, key, signal } = options;
+      if (signal?.aborted === true) return;
+      nextId.current += 1;
+      const id = `notice-${nextId.current}`;
+      signal?.addEventListener(
+        "abort",
+        () => setNotices(current => current.filter(each => each.id !== id)),
+        { once: true }
+      );
+      setNotices(current => {
+        // A newer notice of the same kind replaces the older, whose action
+        // would now answer a step that is no longer the last.
+        if (key !== undefined) {
+          return [
+            ...current.filter(notice => notice.key !== key),
+            { id, message, action, key },
+          ];
+        }
+        // The same sentence already on screen is the same news. Repeating it
+        // stacks identical rows for one retried action and pushes the rest of
+        // the shell down for no added information.
+        if (current.some(notice => notice.message === message)) return current;
+        return [...current, { id, message, action }];
+      });
+    },
+    []
+  );
 
   const dismiss = React.useCallback((id: string) => {
     setNotices(current => current.filter(notice => notice.id !== id));
@@ -270,7 +316,28 @@ export function BuilderNoticeRegion({
     >
       {notices.map(notice => (
         <div className="nx-notices__item" key={notice.id}>
-          <p className="nx-notices__text">{notice.message}</p>
+          <p className="nx-notices__text">
+            {notice.message}
+            {/* "Style changed to Hero · Undo": the dot joins the sentence to
+                its action for the eye, and is not read. */}
+            {notice.action === undefined ? null : (
+              <span aria-hidden="true"> ·</span>
+            )}
+          </p>
+          {notice.action === undefined ? null : (
+            <Button
+              className="nx-notices__action"
+              onClick={() => {
+                notice.action?.run();
+                onDismiss(notice.id);
+              }}
+              size="sm"
+              type="button"
+              variant="ghost"
+            >
+              {notice.action.label}
+            </Button>
+          )}
           <Button
             className="nx-notices__dismiss"
             onClick={() => onDismiss(notice.id)}

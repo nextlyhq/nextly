@@ -498,6 +498,47 @@ async function frameFocused(page: Page): Promise<boolean> {
   );
 }
 
+/** How many Tab stops the canvas frame's own document holds. */
+async function frameStops(page: Page): Promise<number> {
+  return page.evaluate(selector => {
+    const frame = document.querySelector<HTMLIFrameElement>(selector);
+    const inner = frame?.contentDocument;
+    if (inner === null || inner === undefined) return 0;
+    return [...inner.querySelectorAll<HTMLElement>("*")].filter(
+      element =>
+        element.tabIndex >= 0 &&
+        element.closest("[inert]") === null &&
+        element.checkVisibility()
+    ).length;
+  }, CANVAS_FRAME);
+}
+
+/**
+ * Press `key` until focus leaves the canvas frame, at most `bound` times:
+ * "outside" once it has left, or else the stop inside the frame it ended on,
+ * named so a failure says where focus stayed.
+ */
+async function tabUntilOutside(
+  page: Page,
+  key: "Tab" | "Shift+Tab",
+  bound: number
+): Promise<string> {
+  for (let press = 0; press < bound; press += 1) {
+    await page.keyboard.press(key);
+    if (!(await frameFocused(page))) return "outside";
+  }
+  return page.evaluate(selector => {
+    const frame = document.querySelector<HTMLIFrameElement>(selector);
+    const focused = frame?.contentDocument?.activeElement;
+    if (focused === null || focused === undefined) return "the frame itself";
+    const name =
+      focused.getAttribute("aria-label") ??
+      focused.textContent?.trim().slice(0, 60) ??
+      "";
+    return `inside the frame, on <${focused.tagName.toLowerCase()}> "${name}"`;
+  }, CANVAS_FRAME);
+}
+
 test.describe("focus and keys across the frame's edge", () => {
   test.describe.configure({ timeout: 180_000 });
 
@@ -528,14 +569,16 @@ test.describe("focus and keys across the frame's edge", () => {
     expect(await frameFocused(page)).toBe(false);
 
     // Shift+Tab out of the frame does not land on a stop that sends it back.
+    // The frame holds stops of its own, the site header's and footer's (each
+    // selected by Enter), so Tab walks through those first: each walk is
+    // bounded by the frame's stops, plus the one step that leaves it.
+    const bound = (await frameStops(page)) + 1;
     await frame.focus();
     expect(await frameFocused(page)).toBe(true);
-    await page.keyboard.press("Shift+Tab");
-    expect(await frameFocused(page)).toBe(false);
+    expect(await tabUntilOutside(page, "Shift+Tab", bound)).toBe("outside");
     await page.keyboard.press("Tab");
     expect(await frameFocused(page)).toBe(true);
-    await page.keyboard.press("Tab");
-    expect(await frameFocused(page)).toBe(false);
+    expect(await tabUntilOutside(page, "Tab", bound)).toBe("outside");
   });
 
   test("Escape, Mod+S and Mod+Z work with focus in the frame, and Escape never leaves", async ({
@@ -771,7 +814,7 @@ test.describe("chrome drawn over the frame stays on the block", () => {
     })
   );
 
-  test("the toolbar takes the pointer on its buttons only, and fades over another block", async ({
+  test("the toolbar takes the pointer while shown, fades over another block, and is reached from its own", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -782,7 +825,8 @@ test.describe("chrome drawn over the frame stays on the block", () => {
     await expect(buttons.nth(1)).toBeVisible();
 
     // Between the first two buttons, and on one: what the page answers for a
-    // pointer there. The gap is the bar's, so it reaches what is under it.
+    // pointer there. While the bar is shown, all of it is the bar's, its gaps
+    // included, so a pointer coming up from the selected block reaches it.
     const first = await box(buttons.nth(0));
     const second = await box(buttons.nth(1));
     const at = (x: number, y: number) =>
@@ -794,16 +838,24 @@ test.describe("chrome drawn over the frame stays on the block", () => {
       );
     const gapX = (first.x + first.width + second.x) / 2;
     const midY = first.y + first.height / 2;
-    expect(await at(gapX, midY), "the gap between two buttons").toBe(false);
+    expect(await at(gapX, midY), "the gap between two buttons").toBe(true);
     expect(await at(first.x + first.width / 2, midY), "a button's middle").toBe(
       true
     );
 
-    // Over another block the bar fades; on a button it is back.
+    // Over another block the bar fades. (That a press over a block the bar
+    // covers reaches the block is held by the badge case in
+    // `toolbar-inside-and-unlock.spec.ts`; here hovering block-0 scrolls the
+    // frame, which moves the bar off the points measured above.)
     const opacity = () =>
       toolbar.evaluate(element => getComputedStyle(element).opacity);
     await canvasBlock(page, "block-0").hover();
     await expect.poll(opacity).toBe("0");
+
+    // Back on the selected block the bar returns, and from there its buttons
+    // are reached.
+    await canvasBlock(page, "block-2").hover();
+    await expect.poll(opacity).toBe("1");
     await buttons.nth(0).hover();
     await expect.poll(opacity).toBe("1");
   });

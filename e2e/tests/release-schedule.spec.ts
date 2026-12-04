@@ -1,7 +1,7 @@
 /**
  * Scheduling a release from its own page, in a real browser: Schedule… opens a
  * dialog that takes focus and gives it back on Escape; a date, a time and a
- * zone go in, and the release is Scheduled, listed under Upcoming with the
+ * zone chosen from the searchable list go in, and the release is Scheduled, listed under Upcoming with the
  * time it was given. The dialog is checked with axe.
  */
 import { expect } from "@playwright/test";
@@ -11,9 +11,10 @@ import { expectNoAxeViolations } from "./support/axe";
 import { cancel, post, readRelease, release } from "./support/releases-api";
 import { test } from "./support/test";
 
-/** `YYYY-MM-DDTHH:MM` in UTC, as a datetime-local field takes it. */
-function wallClockUtc(at: Date): string {
-  return at.toISOString().slice(0, 16);
+/** The date and time `at` reads in UTC, as the date and time fields take them. */
+function wallClockUtc(at: Date): { date: string; time: string } {
+  const wall = at.toISOString();
+  return { date: wall.slice(0, 10), time: wall.slice(11, 16) };
 }
 
 test("schedules a release from its page for a time in a named zone", async ({
@@ -33,7 +34,7 @@ test("schedules a release from its page for a time in a named zone", async ({
 
     const dialog = page.getByRole("dialog", { name: "Schedule this release" });
     await expect(dialog).toBeVisible();
-    await expect(dialog.getByLabel("Date and time")).toBeFocused();
+    await expect(dialog.getByLabel("Date", { exact: true })).toBeFocused();
     await expectNoAxeViolations(page, { include: '[role="dialog"]' });
 
     await page.keyboard.press("Escape");
@@ -41,8 +42,15 @@ test("schedules a release from its page for a time in a named zone", async ({
     await expect(opener).toBeFocused();
 
     await page.keyboard.press("Enter");
-    await dialog.getByLabel("Date and time").fill(wallClockUtc(at));
-    await dialog.getByLabel("Timezone").fill("UTC");
+    const wall = wallClockUtc(at);
+    await dialog.getByLabel("Date", { exact: true }).fill(wall.date);
+    await dialog.getByLabel("Time", { exact: true }).fill(wall.time);
+    await dialog.getByRole("button", { name: /^Time zone/ }).click();
+    await page.getByPlaceholder("Search time zones").fill("UTC");
+    await page
+      .getByRole("option", { name: /^UTC\b/ })
+      .first()
+      .click();
     await dialog.getByRole("button", { name: "Schedule release" }).click();
     await expect(dialog).toHaveCount(0);
 

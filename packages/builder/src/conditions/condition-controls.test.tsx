@@ -20,7 +20,7 @@ import type {
   ContentServices,
   LoopCollection,
 } from "../inspector/content/content-controls";
-import { useEditorState, type EditorState } from "../editor-state";
+import { useEditorState, type EditorState } from "../store/editor-state";
 import type { CustomSource } from "../inspector/content/named-query-model";
 
 afterEach(cleanup);

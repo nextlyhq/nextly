@@ -23,7 +23,7 @@
           "type": "object",
           "propertyNames": {
             "type": "string",
-            "enum": ["base", "hover", "focus", "active"]
+            "enum": ["base", "hover", "focus", "active", "disabled"]
           },
           "additionalProperties": {
             "type": "object",
@@ -936,7 +936,7 @@
           "type": "object",
           "propertyNames": {
             "type": "string",
-            "enum": ["base", "hover", "focus", "active"]
+            "enum": ["base", "hover", "focus", "active", "disabled"]
           },
           "additionalProperties": {
             "type": "object",

@@ -18,9 +18,13 @@ import type {
   TokenMode,
 } from "@nextlyhq/blocks-engine";
 
-import { typeScaleProperty } from "../panels/design/tokens-studio";
+import { FLUID_WORDS, STARTER_VALUE_WORDS } from "../glossary/editor-words";
+import {
+  lengthFamilyOf,
+  typeScaleProperty,
+} from "../panels/design/tokens-studio";
 
-import { lengthInPx } from "./fluid-size";
+import { fluidReading, lengthInPx } from "./fluid-size";
 import { variableLabel, variablesFor, type SiteVariable } from "./style-colour";
 
 /**
@@ -76,6 +80,50 @@ export function tokenForTypedName(
 // the fluid-size maths, which reads lengths too and imports nothing else.
 export { lengthInPx };
 
+/** What a spacing variable is named for: the space between blocks, or inside one. */
+type SpacingUse = "gap" | "padding";
+
+/**
+ * Each use by the words its variables' code names carry: `space.stack` and
+ * `space.columns` are gaps, `space.section-y`, `space.gutter` and
+ * `space.card` paddings, and a site's own `gap.*` or `*-padding` names say
+ * theirs. A name saying neither (a scale step, `space.md`) suits no field
+ * above another.
+ */
+const SPACING_USES: readonly (readonly [RegExp, SpacingUse])[] = [
+  [/(^|[.-])(gap|stack|columns)($|[.-])/, "gap"],
+  [/(^|[.-])(padding|section-y|gutter|card)($|[.-])/, "padding"],
+];
+
+/** The use a field's property is for, by the property it writes. */
+function fieldUseOf(cssProperty: string): SpacingUse | undefined {
+  if (/(^|-)gap$/.test(cssProperty)) return "gap";
+  // A padding wherever the property names one, as the field's offer reads
+  // it: a block's own padding written as a custom property is one too.
+  return /(^|-)padding(-|$)/.test(cssProperty) ? "padding" : undefined;
+}
+
+/**
+ * Whether a spacing variable is named for what this field is for, so it is
+ * listed before the rest of the spacing: a gap's values on a gap, a padding's
+ * on a padding. A field with no use of its own (a margin) has none suiting it
+ * first.
+ */
+export function suitsField(
+  variable: Pick<SiteVariable, "identity" | "name">,
+  cssProperty: string
+): boolean {
+  const use = fieldUseOf(cssProperty);
+  if (use === undefined) return false;
+  // By its identity too, which a rename leaves alone: a renamed
+  // `space.card` is still the card's padding.
+  return SPACING_USES.some(
+    ([words, named]) =>
+      named === use &&
+      (words.test(variable.identity) || words.test(variable.name))
+  );
+}
+
 /**
  * Whether a variable is ONE length that changes with the page: `clamp()`,
  * `min()`, `max()` or `calc()` over the viewport, a container or a
@@ -96,15 +144,53 @@ function isFluidLength(variable: ValueOfKind): boolean {
  * {@link SiteVariable}, so the Variables tab, which lists the site's tokens
  * rather than picker records, words its rows through the same rule.
  */
-export type ValueOfKind = Pick<SiteVariable, "kind" | "value">;
+export type ValueOfKind = Pick<SiteVariable, "kind" | "value"> & {
+  /** The code name, which says a radius from another length. */
+  readonly name?: string;
+};
 
 /**
- * A variable's value in words short enough for a row: the value itself, or
- * "Fluid" for a length that changes with the page, whose whole text crowded
- * the name out of a list row. The whole value stays in the row's tooltip.
+ * The smallest corner that rounds any block into a pill, as the starter
+ * "Round" is stored.
+ */
+const PILL_RADIUS_PX = 9999;
+
+/** Whether a variable is a radius large enough to round any block. */
+function isPillRadius(variable: ValueOfKind): boolean {
+  if (variable.name === undefined || variable.kind !== "dimension") {
+    return false;
+  }
+  if (
+    lengthFamilyOf({ name: variable.name, kind: variable.kind }) !== "radius"
+  ) {
+    return false;
+  }
+  return (lengthInPx(variable.value) ?? 0) >= PILL_RADIUS_PX;
+}
+
+/**
+ * A variable's value in words short enough for a row: the value itself; a
+ * length that changes with the page by its two ends ("32 → 48 px"), whose
+ * whole text crowded the name out of a list row, or "Fluid" where its ends
+ * can't be read; or "pill" for a radius large enough to round any block.
+ * The whole value stays in the row's tooltip ({@link variableValueTitle}).
  */
 export function variableValueText(variable: ValueOfKind): string {
-  return isFluidLength(variable) ? "Fluid" : variable.value;
+  if (isPillRadius(variable)) return STARTER_VALUE_WORDS.pill;
+  if (!isFluidLength(variable)) return variable.value;
+  return fluidReading(variable.value)?.short ?? FLUID_WORDS.fluid;
+}
+
+/**
+ * A variable's value in full, for the tooltip of a row showing it in brief:
+ * a fluid length as the sentence ("32 px on small screens, growing to 48 px
+ * on large ones"), anything else as written.
+ */
+export function variableValueTitle(variable: ValueOfKind): string {
+  const fluid = isFluidLength(variable)
+    ? fluidReading(variable.value)
+    : undefined;
+  return fluid?.full ?? variable.value;
 }
 
 /** What a list draws beside a variable's name to show its value. */

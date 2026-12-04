@@ -301,7 +301,13 @@ export { useLeaveWithoutWarning } from "@nextlyhq/admin/kit/document";
  *   `store.checkBeforeWrite(check)` (@experimental) has the store make
  *   `check` immediately before it writes, after every handler and tracked
  *   write: a handler that judged the work checks there that it is unchanged,
- *   and `false` runs every handler again.
+ *   and `false` runs every handler again. `store.beforeGoingLive(step)`
+ *   (@experimental) runs `step` right before the language on screen goes
+ *   live, and only then: after the handlers where the action publishes at
+ *   once, and inside a Publish that first stores the work, right before it
+ *   publishes. A Publish that opens "Choose what to publish…" instead runs no
+ *   step; ask there through `usePublishPartsSection`. The step is handed a
+ *   store of its own run, with `writesSettled` and `checkBeforeWrite`.
  * - `useTrackedWrite()` counts a write the document depends on but does not
  *   contain. Storing actions wait for it and are refused, naming it, while its
  *   latest attempt has failed.
@@ -321,6 +327,7 @@ export {
   type DocumentActionOutcome,
   type DocumentSaveState,
   type BeforeDocumentAction,
+  type GoingLiveStep,
   type StoreReadiness,
   type SubmitRefusal,
 } from "@nextlyhq/admin/kit/document";
@@ -404,6 +411,32 @@ export {
 } from "@nextlyhq/admin/kit/document";
 
 /**
+ * The rules `<DocumentSaveAndPublish />` reads its Save and Publish by
+ * (@experimental), for a Save and Publish that store something other than
+ * the document, so their states can't drift from the document's:
+ *
+ * - `saveButtonView`: "Save", "Saving…", "Retry save" with the reason, or a
+ *   quiet "Saved" with when in its tooltip, first match wins.
+ * - `publishButtonView`: "Publishing…", "Scheduled", "Publish", "Publish
+ *   changes" or a quiet "Published", first match wins, decided from a
+ *   `DocumentLifecycle` (whether it has ever been live, is live now, and has
+ *   saved changes beside the live version).
+ *
+ * Experimental while editing a second document in place settles: an input
+ * may gain fields as the document's own Save and Publish do, and a view may
+ * gain a state.
+ */
+export {
+  publishButtonView,
+  saveButtonView,
+  type DocumentLifecycle,
+  type PublishButtonInput,
+  type PublishButtonView,
+  type SaveButtonInput,
+  type SaveButtonView,
+} from "@nextlyhq/admin/kit/document";
+
+/**
  * How a document view restores its own field from a recovery point
  * (@experimental).
  *
@@ -469,6 +502,8 @@ export {
  * entry header draws it), `group: "content"` everything else; and
  * `leaveOut` names top-level fields the surface draws its own way, such as
  * another editor of its kind. A left-out field keeps its value in the form.
+ * `addressLabel` names the dialog's address otherwise than "Address", where
+ * the surface draws another address of the entry above it.
  * `null` answers the same question for what is asked: nothing left to draw.
  *
  * ```tsx
@@ -1016,6 +1051,74 @@ export type {
 } from "@nextlyhq/admin/kit/core";
 
 /**
+ * Add to "Choose what to publish…" (@experimental), the dialog that publishes
+ * a document's chosen languages and shared fields as stored, past the
+ * editor's own Publish, so a `useBeforeDocumentAction` question never reaches
+ * it.
+ *
+ * - `usePublishPartsSection(section)` draws `section`, a component made once,
+ *   under the chosen parts while the caller is mounted inside the document
+ *   editor; `null` draws none. It is given the document and the parts as
+ *   chosen (`locales`, `shared`), kept current as the choice changes. The
+ *   dialog draws none of its words: the section owns them.
+ * - `useBeforePublishParts(step)`, called inside the section, runs `step`
+ *   once the person confirms, before the parts go live, with the parts as
+ *   sent, and a `signal` that aborts where the person closes the dialog
+ *   meanwhile: checked before acting on the server. It may wait for an
+ *   answer still on its way. An `AbortError` keeps the dialog open with
+ *   nothing published; any other error is said in the dialog, which stays
+ *   open too. A step registered while an earlier one waits runs in its turn.
+ *
+ * ```tsx
+ * function UsedParts({ document, locales }: PublishPartsSectionProps) {
+ *   useBeforePublishParts(async (_chosen, signal) => {
+ *     if (!signal.aborted) await publishWhatTheyUse(document, locales);
+ *   });
+ *   return <p>Publishing these languages publishes what they use too.</p>;
+ * }
+ * function AskBeforePublish(): null {
+ *   usePublishPartsSection(UsedParts);
+ *   return null;
+ * }
+ * ```
+ */
+export {
+  useBeforePublishParts,
+  usePublishPartsSection,
+} from "@nextlyhq/admin/kit/document";
+export type {
+  BeforePublishParts,
+  PublishPartsChosen,
+  PublishPartsDocument,
+  PublishPartsSection,
+  PublishPartsSectionProps,
+} from "@nextlyhq/admin/kit/document";
+
+/**
+ * A component drawn once in each document editor whose fields include a field
+ * of a type the plugin owns (@experimental), at any depth and whether that
+ * field is drawn or not: a field in a collapsed group or a repeater row not
+ * shown has no component of its own on screen. For what a plugin does for
+ * every such field at once, such as asking about all of them before a
+ * publish (`usePublishPartsSection` with `useDocumentFieldsOfType`). Drawn in
+ * the document's own editor only, never in a nested form, and given the
+ * document's form (`control`).
+ *
+ * ```tsx
+ * function AskBeforePublish(): null {
+ *   usePublishPartsSection(UsedParts);
+ *   return null;
+ * }
+ * registerFieldTypeCompanion("my-field", AskBeforePublish);
+ * ```
+ */
+export { registerFieldTypeCompanion } from "@nextlyhq/admin/kit/document";
+export type {
+  FieldTypeCompanion,
+  FieldTypeCompanionProps,
+} from "@nextlyhq/admin/kit/document";
+
+/**
  * The live values of the document being edited (@experimental), for any
  * component a plugin draws inside the editor: a block, a side panel section
  * or a tab, on an entry, a new one or a Single. A place's `entry` prop is the
@@ -1028,15 +1131,28 @@ export type {
  *   document changed, or writes nothing and answers `false` while the
  *   document's content is held. `set(null)` returns a field to automatic.
  *
- * Both read the editor's own form, never the nearest form context, so a
- * plugin component with a form of its own still reads the document. Both
- * answer `null` outside a document editor.
+ * - `useDocumentFieldsOfType(fieldType)`: a read of every field of a type,
+ *   its form path and value now, and whether it keeps a value per language
+ *   (`perLanguage`), drawn or not: each one outside repeaters,
+ *   and one for each row of a repeater as it stands, saved or not; read
+ *   `{ saved: true }`, as last saved, so for what is stored. For a surface
+ *   acting for every field of its type at once, such as a question asked
+ *   before a publish about all of them.
+ *
+ * They read the editor's own form, never the nearest form context, so a
+ * plugin component with a form of its own still reads the document. Each
+ * answers `null` outside a document editor.
  */
 export {
   useDocumentField,
+  useDocumentFieldsOfType,
   useDocumentValues,
 } from "@nextlyhq/admin/kit/document";
-export type { DocumentField } from "@nextlyhq/admin/kit/document";
+export type {
+  DocumentField,
+  DocumentFieldOfType,
+  DocumentFieldsOfTypeRead,
+} from "@nextlyhq/admin/kit/document";
 
 /**
  * Draw the contributions sent to an admin place (@experimental): blocks with
@@ -1435,6 +1551,34 @@ export type {
   FixedFieldSetting,
 } from "@nextlyhq/admin/kit/field-ui";
 /**
+ * One field's row in a list of fields, drawn as the Schema Builder's list
+ * draws it, so a plugin's field list reads like every other:
+ * - `FieldListRow` is the row: a type box with the type's short mark, the
+ *   label, the plain type name and the field's name, and its badges as pills.
+ *   Before and after the row's text, `leading` and `trailing` hold a drag
+ *   handle and the row's actions; `renderItem` draws the element the text
+ *   sits in (a button that selects the field, say); `selected` marks it.
+ * - `FieldListRowBadge` is one badge: its text, what a screen reader says in
+ *   place of a short text, and a title for its detail.
+ * - `widthBadge` is the badge for a field below full width ("50%", said as
+ *   "half width"), or `null` for a full-width one.
+ * - `FieldTypeMark` is the type box alone, and `FieldListBadge` one badge alone.
+ * Experimental until every built-in field list uses them.
+ *
+ * @experimental
+ */
+export {
+  FieldListBadge,
+  FieldListRow,
+  FieldTypeMark,
+  widthBadge,
+} from "@nextlyhq/admin/kit/field-ui";
+export type {
+  FieldListRowBadge,
+  FieldListRowProps,
+  WidthBadge,
+} from "@nextlyhq/admin/kit/field-ui";
+/**
  * Whether a numeric validation bound can be kept as it stands — the rule the
  * field settings panel says under each bound. A surface that saves what the
  * panel edited asks this of every bound before it persists, so a bound the
@@ -1490,6 +1634,27 @@ export { useMediaResolver } from "@nextlyhq/admin/kit/core";
  * @experimental
  */
 export { useMediaSearcher } from "@nextlyhq/admin/kit/core";
+/**
+ * The address to draw a stored media file from in the admin: an image on
+ * this site's local disk (`/uploads/...`) is drawn through the admin's own
+ * media route, which the signed-in session reaches and which checks it may
+ * read media; an address on another host is drawn as it is. Use it for every
+ * `<img>` a plugin's admin screen draws from a media item's `url` or
+ * `thumbnailUrl`, and keep storing the item's own address.
+ *
+ * @experimental
+ */
+export { adminMediaSrc } from "@nextlyhq/admin/kit/core";
+
+/**
+ * Loads the icon set the admin's icon fields offer (`lucide:<name>` ids), on
+ * demand: the same chunk the admin's own icon picker loads, loaded once. Hand
+ * it to `@nextlyhq/ui`'s `IconField` as `loadIcons`, or resolve an icon by id
+ * from the source it returns and draw it with `IconGlyph`.
+ *
+ * @experimental
+ */
+export { loadLucideIcons } from "@nextlyhq/admin/kit/core";
 
 /**
  * @experimental The media library as a dialog a plugin can open: browse,

@@ -72,7 +72,10 @@ import {
 } from "../entry-reads";
 import { pageStateOf } from "../pages-search-route";
 
-import { entryBlocksFieldsOf } from "./entry-content-fields";
+import {
+  entryBlocksFieldsOf,
+  entryRichTextFieldsOf,
+} from "./entry-content-fields";
 import {
   templateCollectionProblem,
   type TemplateGuardSetup,
@@ -406,6 +409,9 @@ export async function readPreviewEntries(
       labels: labelsOf(record, collection),
       // What the template's Entry content block may draw, for its Field menu.
       blocksFields: entryBlocksFieldsOf(record),
+      // What a Rich text block in Entry content's place may be connected
+      // to, for the note on a collection with no blocks field.
+      richTextFields: entryRichTextFieldsOf(record),
     },
   };
 }

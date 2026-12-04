@@ -34,9 +34,12 @@ import {
   type NamedClass,
   type SiteToken,
   type SiteTokenSet,
+  tokenDisplayLabel,
+  tokenIdentity,
 } from "@nextlyhq/blocks-engine";
 import { describe, expect, it } from "vitest";
 
+import { colourGroups } from "./colour-groups";
 import {
   applyImport,
   exportDtcgWithTheme,
@@ -436,5 +439,64 @@ describe("a fluid text style exported and imported into another site", () => {
     // A range change leaves the typed size alone.
     const after = classesAcrossFluidRange(classes, SITE_RANGE, LATER);
     expect(sizesOf(after).base).toBe("2.5rem");
+  });
+});
+
+describe("a kit from another tool, its colors in groups", () => {
+  /** Names with spaces and capitals, string colors, one with no group. */
+  const KIT = JSON.stringify({
+    Brand: {
+      "Yellow 50": { $type: "color", $value: "#FFFBE0" },
+      "Deep Blue": { $type: "color", $value: "rgb(30 64 175)" },
+    },
+    Neutrals: { "Neutral 0": { $type: "color", $value: "#FFFFFF" } },
+    "Accent Pink": { $type: "color", $value: "hsl(330 80% 60%)" },
+  });
+
+  /** A file's variables imported into `into`, colors without a group put in `group`. */
+  function imported(
+    text: string,
+    into: SiteTokenSet,
+    group: string
+  ): SiteTokenSet {
+    const plan = planImport([{ name: "kit.tokens.json", text }], into);
+    if (!plan.ok) throw new Error(plan.error);
+    const applied = applyImport(plan, into, new Map(), {
+      ungroupedInto: group,
+    });
+    if (!applied.ok) throw new Error(applied.error);
+    return applied.tokens;
+  }
+
+  /** Each group, and its colors by the names they show. */
+  const listed = (set: SiteTokenSet) =>
+    colourGroups(set).map(group => [
+      group.name,
+      group.identities.map(identity =>
+        tokenDisplayLabel(
+          set.tokens.find(token => tokenIdentity(token) === identity) ?? {
+            name: identity,
+          }
+        )
+      ),
+    ]);
+
+  it("lands each color in its file's group, names as written, and the rest where chosen", () => {
+    // Brand, not the group listed last, which a color with none would join.
+    const tokens = imported(KIT, { tokens: [] }, "Brand");
+    expect(listed(tokens)).toEqual([
+      ["Brand", ["Yellow 50", "Deep Blue", "Accent Pink"]],
+      ["Neutrals", ["Neutral 0"]],
+    ]);
+  });
+
+  it("comes back the same, groups and names, once exported and imported again", () => {
+    const first = imported(KIT, { tokens: [] }, "Brand");
+    const [file] = exportDtcgWithTheme(first, []);
+    if (file === undefined) throw new Error("Nothing was exported.");
+    // Every color now states its group, so the choice has nothing to place.
+    const again = imported(file.text, { tokens: [] }, "Neutrals");
+    expect(listed(again)).toEqual(listed(first));
+    expect(again.tokens).toEqual(first.tokens);
   });
 });

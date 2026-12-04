@@ -230,7 +230,11 @@ describe("what moved out of the toolbar", () => {
     const groups = menuGroups(
       documentActions(state({ status: "published", isDirty: true }))
     );
-    expect(groups.document.map(a => a.id)).toEqual(["duplicate", "view-api"]);
+    expect(groups.document.map(a => a.id)).toEqual([
+      "duplicate",
+      "copy-id",
+      "view-api",
+    ]);
     expect(groups.danger.every(a => a.destructive === true)).toBe(true);
     // The control: a split that put everything on one side would satisfy the
     // assertion above about `danger` while telling us nothing.
@@ -288,7 +292,9 @@ describe("why an action cannot be used", () => {
      * names the way out rather than only refusing.
      */
     const actions = documentActions(state({ readingHistory: true }));
-    const mutations = actions.filter(a => a.id !== "view-api");
+    const mutations = actions.filter(
+      a => a.id !== "view-api" && a.id !== "copy-id"
+    );
     // Population: an empty list would satisfy the loop by never entering it.
     expect(mutations.length).toBeGreaterThan(0);
     for (const action of mutations) {
@@ -298,7 +304,7 @@ describe("why an action cannot be used", () => {
     }
   });
 
-  it("leaves the one READ available there, because it writes nothing", () => {
+  it("leaves the READS available there, because they write nothing", () => {
     /*
      * The discriminating half, and the reason the case above is not simply
      * "every action". Viewing the API response changes nothing and is most
@@ -310,6 +316,21 @@ describe("why an action cannot be used", () => {
     const viewApi = actions.find(a => a.id === "view-api");
     expect(viewApi).toBeDefined();
     expect(viewApi?.disabledReason).toBeUndefined();
+    const copyId = actions.find(a => a.id === "copy-id");
+    expect(copyId).toBeDefined();
+    expect(copyId?.disabledReason).toBeUndefined();
+  });
+
+  it('offers "Copy ID" in the title\'s menu once the document exists', () => {
+    const copyId = documentActions(state({})).find(a => a.id === "copy-id");
+    expect(copyId).toMatchObject({
+      label: "Copy ID",
+      placement: "menu",
+      group: "document",
+    });
+    expect(
+      documentActions(state({ mode: "create" })).map(a => a.id)
+    ).not.toContain("copy-id");
   });
 });
 
@@ -460,7 +481,7 @@ describe("a user who may read the document but not change it", () => {
         status: "published",
         hasWorkingDraft: true,
       })
-    ).toEqual(["view-api", "unpublish", "delete"]);
+    ).toEqual(["copy-id", "view-api", "unpublish", "delete"]);
     // POPULATION CONTROL: the same document for a user who may change it
     // offers each edit, so their absence above is the permission.
     expect(

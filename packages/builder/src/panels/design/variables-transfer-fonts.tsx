@@ -10,7 +10,7 @@
 import { Button } from "@nextlyhq/ui";
 import * as React from "react";
 
-import { DESIGN_ACTION_WORDS as WORDS } from "../../editor-words";
+import { DESIGN_ACTION_WORDS as WORDS } from "../../glossary/editor-words";
 
 import type { CatalogueFamilyView, FontCatalogue } from "./font-catalogue-view";
 

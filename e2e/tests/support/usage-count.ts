@@ -12,6 +12,13 @@
  * spec has counted: it failed when run alone, and on its first attempt in a
  * full run.
  *
+ * "Whole" is not the only finished answer. A site whose blocks fields sit
+ * where the index cannot address them (a blocks field in a group inside a
+ * repeater; the e2e playground registers one) keeps the index a floor for
+ * good, and a removal there reads the pages the index does not cover
+ * directly. So the count is done once a run has happened and it has nothing
+ * left to walk: whole, or no longer counting.
+ *
  * @module e2e/tests/support/usage-count
  */
 import { expect, type APIRequestContext } from "@playwright/test";
@@ -30,24 +37,41 @@ export async function writeHeaders(
 }
 
 /**
- * Count every page into the usage index, so a removal answers on whole counts:
- * "free" or "in use", never "not counted yet". A count stops at its time
- * budget, so it is asked again until the index says it is whole.
+ * Count every page into the usage index, so a removal answers on finished
+ * counts: "free" or "in use", never "not counted yet". A count stops at its
+ * time budget, so it is asked again until a run has left nothing to walk.
  */
 export async function countEveryPage(api: APIRequestContext): Promise<void> {
   const headers = await writeHeaders(api);
-  await expect
-    .poll(
-      async () => {
-        const counted = await api.post(`${PLUGIN}/shared-styles/count`, {
-          headers,
-          data: {},
-        });
-        expect(counted.ok(), await counted.text()).toBe(true);
-        const body = (await counted.json()) as { item: { whole: boolean } };
-        return body.item.whole;
-      },
-      { timeout: 60_000 }
-    )
-    .toBe(true);
+  // Each answer as it came, so a count that never finishes says why: a run
+  // that never started (`ran` false), or one still walking (`counting`).
+  const answers: string[] = [];
+  try {
+    await expect
+      .poll(
+        async () => {
+          const counted = await api.post(`${PLUGIN}/shared-styles/count`, {
+            headers,
+            data: {},
+          });
+          expect(counted.ok(), await counted.text()).toBe(true);
+          const { item } = (await counted.json()) as {
+            item: { ran: boolean; whole: boolean; counting: boolean };
+          };
+          answers.push(
+            `ran ${String(item.ran)}, whole ${String(item.whole)}, counting ${String(item.counting)}`
+          );
+          // A run that happened and left nothing to walk; a count that never
+          // runs, or stays counting, still fails the wait.
+          return item.ran && (item.whole || !item.counting);
+        },
+        { timeout: 60_000 }
+      )
+      .toBe(true);
+  } catch (error) {
+    throw new Error(
+      `The pages were never counted through; each answer: ${answers.join("; ")}`,
+      { cause: error }
+    );
+  }
 }

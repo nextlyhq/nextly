@@ -24,7 +24,10 @@ import type { DynamicFieldGroupRecord } from "../../../schemas/dynamic-field-gro
 import { STORAGE_FORMAT } from "../../../schemas/storage-format";
 import type { FieldGroupRegistryService } from "../../../services/field-groups/field-group-registry-service";
 import { BaseService } from "../../../shared/base-service";
-import { keepDeniedAtStored } from "../../../shared/lib/denied-change";
+import {
+  keepDeniedAtStored,
+  type UnreadValues,
+} from "../../../shared/lib/denied-change";
 import {
   validateEntryData,
   type EntryWriteContext,
@@ -64,6 +67,10 @@ import {
   COMPANION_LOCALE_COLUMN,
   COMPANION_PARENT_COLUMN,
 } from "../../i18n/companion-columns";
+import {
+  fillCompanionFields,
+  type LocalizedFieldRef,
+} from "../../i18n/companion-join";
 import type { SanitizedLocalizationConfig } from "../../i18n/config/types";
 import {
   type LocalizationSource,
@@ -77,6 +84,7 @@ import {
   type SharedStructureWritten,
   splitLocalizedWrite,
   upsertCompanionRow,
+  withStructuresBefore,
 } from "../../i18n/runtime/companion-io";
 import {
   cachedCompanionReadiness,
@@ -92,7 +100,14 @@ import {
 import {
   applyInlineFieldGroupWriteAccess,
   directFieldGroupFields,
+  unreadBy,
 } from "../field-group-write-access";
+import type { FieldGroupFieldsSource } from "../live-read-access";
+import {
+  raiseIfMoved,
+  refusalAfterFollowing,
+  refusingMovedStorage,
+} from "../migration/moved-storage";
 import {
   isFieldGroupFieldType,
   withResolvedFieldGroupReferences,
@@ -343,6 +358,29 @@ function storedContainers(
   return Object.keys(found).length > 0 ? found : undefined;
 }
 
+/**
+ * Every value an instance's own row holds of `fields`, by field name: a container opened from its
+ * JSON column, any other value as stored, a null as null, as a read of it serves them.
+ */
+function storedFieldValues(
+  row: Record<string, unknown> | undefined,
+  fields: readonly FieldConfig[]
+): Record<string, unknown> {
+  const found: Record<string, unknown> = {};
+  if (!row) return found;
+  for (const field of fieldsStoredOnRow(fields)) {
+    const name = (field as { name?: unknown }).name;
+    if (typeof name !== "string") continue;
+    const column = row[toSnakeCase(name)];
+    const value =
+      column === null || containerName(field) === undefined
+        ? column
+        : parsedColumn(column);
+    if (value !== undefined) found[name] = value;
+  }
+  return found;
+}
+
 /** A field's name where it is a group or repeater, which holds fields. */
 function containerName(field: FieldConfig): string | undefined {
   const { name, fields } = field as { name?: unknown; fields?: unknown };
@@ -374,17 +412,20 @@ function reachOf(nested: ComponentFieldResolver | undefined): FieldGroupReach {
  * Judge `instance` with its container columns' denied children kept at their
  * stored values, in place: a container column is written whole, so a denied
  * child removed from the update would be erased from the row, where a denied
- * top-level field keeps its value by not being written.
+ * top-level field keeps its value by not being written. A child the writer may
+ * not read, and sends none of, keeps its stored value too.
  */
 async function keepContainersAtStored(
   instance: Record<string, unknown>,
   stored: Record<string, unknown>,
-  judge: (data: Record<string, unknown>) => Promise<void>
+  judge: (data: Record<string, unknown>) => Promise<void>,
+  unread: UnreadValues | undefined
 ): Promise<void> {
   const { kept } = await keepDeniedAtStored({
     update: instance,
     stored,
     applyRules: judge,
+    unread,
   });
   for (const key of Object.keys(instance)) delete instance[key];
   Object.assign(instance, kept);
@@ -560,6 +601,7 @@ export class FieldGroupMutationService extends BaseService {
     private readonly localizationSource?: LocalizationSource
   ) {
     super(adapter, logger);
+    // Its lookups follow a registry the storage migration moved under this process.
     this.registryService = registryService;
   }
 
@@ -768,12 +810,17 @@ export class FieldGroupMutationService extends BaseService {
     overlays?: {
       /** The structures the write put on the instance's row. */
       written: readonly SharedStructureWritten[];
+      /** The instance's row before the write, which tells an instance inside that changed type. */
+      before?: Readonly<Record<string, unknown>>;
       /** The write's transaction; left out, the pool. */
       tx?: TransactionContext;
     }
   ): Promise<void> {
-    if (Object.keys(companionData).length > 0) {
-      const writeLocale = resolveRequestedLocale(this.localization!, locale);
+    const writeLocale =
+      Object.keys(companionData).length > 0
+        ? resolveRequestedLocale(this.localization!, locale)
+        : undefined;
+    if (writeLocale !== undefined) {
       await upsertCompanionRow(
         writeAdapter,
         schema.companionTableName,
@@ -796,7 +843,8 @@ export class FieldGroupMutationService extends BaseService {
           companionTable: schema.table,
           companionTableName: schema.companionTableName,
           parentId: instanceId,
-          written: overlays.written,
+          written: withStructuresBefore(overlays.written, overlays.before),
+          writtenLocales: writeLocale === undefined ? [] : [writeLocale],
         }
       );
     }
@@ -1071,7 +1119,13 @@ export class FieldGroupMutationService extends BaseService {
     };
     await writeScope.run(
       newWriteScope(tx.getDrizzle(), params.access, connection),
-      () => this.writeFieldGroupsInTx(tx, params, validateOnly)
+      () =>
+        refusingMovedStorage({
+          adapter: this.adapter,
+          rows: this.registryService,
+          executor: tx.getDrizzle(),
+          work: () => this.writeFieldGroupsInTx(tx, params, validateOnly),
+        })
     );
   }
 
@@ -1196,15 +1250,22 @@ export class FieldGroupMutationService extends BaseService {
     const { parentId, parentTable, fields } = params;
 
     // Same fields, resolved the same way, as the pooled delete path above.
-    for (const f of this.storedFieldGroupFields(fields)) {
-      await this.deleteFieldComponentDataInTx(
-        tx,
-        parentId,
-        parentTable,
-        f.name,
-        f
-      );
-    }
+    await refusingMovedStorage({
+      adapter: this.adapter,
+      rows: this.registryService,
+      executor: tx.getDrizzle(),
+      work: async () => {
+        for (const f of this.storedFieldGroupFields(fields)) {
+          await this.deleteFieldComponentDataInTx(
+            tx,
+            parentId,
+            parentTable,
+            f.name,
+            f
+          );
+        }
+      },
+    });
   }
 
   private async saveSingleComponent(params: {
@@ -1314,7 +1375,7 @@ export class FieldGroupMutationService extends BaseService {
           companion,
           locale,
           this.adapter,
-          { written: sharedStructures }
+          { written: sharedStructures, before: existing[0] }
         );
       }
       // The field groups placed directly in it, as rows whose parent is this one.
@@ -1323,12 +1384,7 @@ export class FieldGroupMutationService extends BaseService {
         { locale, req, write: params.write, assembledFromStorage }
       );
     } catch (error) {
-      // Rethrow already-mapped NextlyErrors (and ServiceError shims, which
-      // share the cross-realm brand) so factory-thrown errors aren't
-      // double-wrapped. Anything else is treated as a raw DB error. Normalise
-      // raw driver errors via toDbError(dialect) first so the kind is preserved.
-      if (NextlyError.is(error)) throw error;
-      throw NextlyError.fromDatabaseError(toDbError(this.dialect, error));
+      throw await this.saveFailure(error);
     }
   }
 
@@ -1449,7 +1505,7 @@ export class FieldGroupMutationService extends BaseService {
           companion,
           locale,
           this.txWriteAdapter(tx),
-          { written: sharedStructures, tx }
+          { written: sharedStructures, before: existing[0], tx }
         );
       }
       // The field groups placed directly in it, as rows whose parent is this one.
@@ -1460,11 +1516,7 @@ export class FieldGroupMutationService extends BaseService {
         false
       );
     } catch (error) {
-      // See saveSingleComponent — preserve already-mapped NextlyErrors and
-      // map raw DB errors via fromDatabaseError. Normalise raw driver errors
-      // first so the kind is preserved instead of collapsing to INTERNAL_ERROR.
-      if (NextlyError.is(error)) throw error;
-      throw NextlyError.fromDatabaseError(toDbError(this.dialect, error));
+      throw this.mappedFailure(error);
     }
   }
 
@@ -1577,11 +1629,7 @@ export class FieldGroupMutationService extends BaseService {
         count: instances.length,
       });
     } catch (error) {
-      // See saveSingleComponent — preserve already-mapped NextlyErrors and
-      // map raw DB errors via fromDatabaseError. Normalise raw driver errors
-      // first so the kind is preserved instead of collapsing to INTERNAL_ERROR.
-      if (NextlyError.is(error)) throw error;
-      throw NextlyError.fromDatabaseError(toDbError(this.dialect, error));
+      throw await this.saveFailure(error);
     }
   }
 
@@ -1739,11 +1787,7 @@ export class FieldGroupMutationService extends BaseService {
         incomingIds
       );
     } catch (error) {
-      // See saveSingleComponent — preserve already-mapped NextlyErrors and
-      // map raw DB errors via fromDatabaseError. Normalise raw driver errors
-      // first so the kind is preserved instead of collapsing to INTERNAL_ERROR.
-      if (NextlyError.is(error)) throw error;
-      throw NextlyError.fromDatabaseError(toDbError(this.dialect, error));
+      throw this.mappedFailure(error);
     }
   }
 
@@ -1907,11 +1951,7 @@ export class FieldGroupMutationService extends BaseService {
         count: instances.length,
       });
     } catch (error) {
-      // See saveSingleComponent — preserve already-mapped NextlyErrors and
-      // map raw DB errors via fromDatabaseError. Normalise raw driver errors
-      // first so the kind is preserved instead of collapsing to INTERNAL_ERROR.
-      if (NextlyError.is(error)) throw error;
-      throw NextlyError.fromDatabaseError(toDbError(this.dialect, error));
+      throw await this.saveFailure(error);
     }
   }
 
@@ -1980,6 +2020,11 @@ export class FieldGroupMutationService extends BaseService {
           // As in `getExistingInstancesInTx`: an unregistered table is never
           // taken for one holding no instances.
           if (isUnregisteredTable(error)) throw error;
+          await raiseIfMoved({
+            adapter: this.adapter,
+            error,
+            executor: tx.getDrizzle(),
+          });
           this.logger.debug(
             "Could not load component for multi-component field",
             {
@@ -2093,11 +2138,7 @@ export class FieldGroupMutationService extends BaseService {
         incomingIds
       );
     } catch (error) {
-      // See saveSingleComponent — preserve already-mapped NextlyErrors and
-      // map raw DB errors via fromDatabaseError. Normalise raw driver errors
-      // first so the kind is preserved instead of collapsing to INTERNAL_ERROR.
-      if (NextlyError.is(error)) throw error;
-      throw NextlyError.fromDatabaseError(toDbError(this.dialect, error));
+      throw this.mappedFailure(error);
     }
   }
 
@@ -2130,6 +2171,13 @@ export class FieldGroupMutationService extends BaseService {
         );
         await this.adapter.delete(meta.tableName, where);
       } catch (error) {
+        // As in the transaction's delete: rows under a moved table are not gone.
+        const refusal = await refusalAfterFollowing({
+          adapter: this.adapter,
+          rows: this.registryService,
+          error,
+        });
+        if (refusal !== undefined) throw refusal;
         this.logger.debug("Could not delete component data for field", {
           slug,
           fieldName,
@@ -2175,6 +2223,12 @@ export class FieldGroupMutationService extends BaseService {
         );
         await tx.delete(meta.tableName, where);
       } catch (error) {
+        // Rows under a moved table are not gone: the delete is refused rather than skipping them.
+        await raiseIfMoved({
+          adapter: this.adapter,
+          error,
+          executor: tx.getDrizzle(),
+        });
         this.logger.debug("Could not delete component data for field in tx", {
           slug,
           fieldName,
@@ -2182,6 +2236,31 @@ export class FieldGroupMutationService extends BaseService {
         });
       }
     }
+  }
+
+  /**
+   * What a failed save off any transaction is raised with: the storage-moving refusal when it met
+   * field-group storage the migration moved under this process, the process then addressing it
+   * under its current names, so the same save succeeds when retried. Otherwise as `mappedFailure`;
+   * storage no migration has made yet is not a move.
+   */
+  private async saveFailure(error: unknown): Promise<NextlyError> {
+    const refusal = await refusalAfterFollowing({
+      adapter: this.adapter,
+      rows: this.registryService,
+      error,
+    });
+    return refusal ?? this.mappedFailure(error);
+  }
+
+  /**
+   * A failure as a save raises it: an already-mapped NextlyError (and ServiceError shims, which
+   * share the cross-realm brand) as it is, so a factory-thrown error is not wrapped twice, and
+   * anything else as a raw database error, normalised first (toDbError) so its kind survives.
+   */
+  private mappedFailure(error: unknown): NextlyError {
+    if (NextlyError.is(error)) return error;
+    return NextlyError.fromDatabaseError(toDbError(this.dialect, error));
   }
 
   private async getExistingInstances(
@@ -2198,6 +2277,8 @@ export class FieldGroupMutationService extends BaseService {
         })
       );
     } catch (error) {
+      // As on a transaction: a moved table still holds its instances.
+      await raiseIfMoved({ adapter: this.adapter, error });
       this.logger.debug("Could not query component table", {
         tableName,
         error: error instanceof Error ? error.message : String(error),
@@ -2225,6 +2306,12 @@ export class FieldGroupMutationService extends BaseService {
       // read as empty: taken for empty, the save judges an update a create
       // and writes a second instance beside the one it could not see.
       if (isUnregisteredTable(error)) throw error;
+      // A moved table still holds its instances: the save is refused rather than judged a create.
+      await raiseIfMoved({
+        adapter: this.adapter,
+        error,
+        executor: tx.getDrizzle(),
+      });
       this.logger.debug("Could not query component table in tx", {
         tableName,
         error: error instanceof Error ? error.message : String(error),
@@ -2239,7 +2326,7 @@ export class FieldGroupMutationService extends BaseService {
    * Returns the row it was written as, which the field groups placed in it name as their parent.
    */
   private async writeInstanceRow(
-    store: Pick<TransactionContext, "insert" | "update">,
+    store: Pick<TransactionContext, "insert" | "update" | "selectOne">,
     // The transaction's companion writer; omitted, the pooled adapter writes the companion row.
     companionWriter:
       | ReturnType<FieldGroupMutationService["txWriteAdapter"]>
@@ -2265,6 +2352,16 @@ export class FieldGroupMutationService extends BaseService {
   ): Promise<{ id: string; tableName: string }> {
     const { existing, split, componentFields, order, componentType } = params;
     let written: { id: string; tableName: string };
+    // The structures the stored row holds before this write, of its containers: what a prune
+    // tells a component instance that changed type by. Read only for a row a container is
+    // written to.
+    const before =
+      existing && split.sharedStructures.length > 0
+        ? ((await store.selectOne<Record<string, unknown>>(existing.tableName, {
+            where: this.whereEq("id", existing.id),
+            columns: split.sharedStructures.map(written => written.column),
+          })) ?? undefined)
+        : undefined;
     if (existing) {
       const updateData = this.serializeComponentRow(
         split.main,
@@ -2304,6 +2401,7 @@ export class FieldGroupMutationService extends BaseService {
         companionWriter,
         {
           written: split.sharedStructures,
+          before,
           ...(params.tx ? { tx: params.tx } : {}),
         }
       );
@@ -2656,11 +2754,23 @@ export class FieldGroupMutationService extends BaseService {
       mode === "update" && storedId !== undefined
         ? await this.storedContainerValues(slug, storedId, componentFields)
         : undefined;
-    if (!stored) {
+    if (!stored || storedId === undefined) {
       await judge(instance);
       return new Set();
     }
-    await keepContainersAtStored(instance, stored, judge);
+    const instanceId = storedId;
+    const unread = await unreadBy({
+      entity: { kind: "fieldGroup", slug },
+      id: instanceId,
+      // The whole instance, as a read of it is judged: a rule on a container
+      // reads its plain siblings too.
+      stored: () => this.storedInstance(slug, instanceId, componentFields),
+      fields: componentFields,
+      source: this.nestedFieldsSource(),
+      access,
+      executor: writeScope.getStore()?.executor,
+    });
+    await keepContainersAtStored(instance, stored, judge, unread);
     // The stored hashes the write may put back, so the hashing pass leaves
     // them as they are: at every depth, as the hashing pass reaches them.
     return storedPasswordValues(
@@ -2694,16 +2804,75 @@ export class FieldGroupMutationService extends BaseService {
   }
 
   /**
+   * Every value a stored instance holds, by field name, as a read of it in the
+   * write's language serves it: its own row, with each translated field put
+   * together from its companion row in that language as a read puts it
+   * (`fillCompanionFields`), a container's structure with that language's text
+   * laid over it.
+   */
+  private async storedInstance(
+    slug: string,
+    instanceId: string,
+    componentFields: readonly FieldConfig[]
+  ): Promise<Record<string, unknown>> {
+    const instance = {
+      ...storedFieldValues(
+        writeScope.getStore()?.stored.get(instanceId),
+        componentFields
+      ),
+      id: instanceId,
+    };
+    const translated = await this.translatedRow(
+      slug,
+      instanceId,
+      componentFields
+    );
+    if (translated) {
+      fillCompanionFields({
+        rows: [instance],
+        companionRows: translated.row ? [translated.row] : [],
+        localizedFields: translated.localizedFields,
+        localeChain: [translated.locale],
+      });
+    }
+    return instance;
+  }
+
+  /**
    * The translated containers a localized field group's stored instance holds
    * on its companion row in the write's language, or nothing where it has
-   * none. Read on the write's own connection; a failed read fails the write
-   * rather than leaving a denied child unrestored.
+   * none.
    */
   private async translatedContainers(
     slug: string,
     instanceId: string,
     componentFields: readonly FieldConfig[]
   ): Promise<Record<string, unknown> | undefined> {
+    return storedContainers(
+      (await this.translatedRow(slug, instanceId, componentFields))?.row,
+      componentFields
+    );
+  }
+
+  /**
+   * A localized field group's stored instance's companion row in the write's
+   * language (`row`, absent where it has none), where its containers are
+   * translated, with the fields that row translates and the language. Read on
+   * the write's own connection; a failed read fails the write rather than
+   * leaving a denied child unrestored.
+   */
+  private async translatedRow(
+    slug: string,
+    instanceId: string,
+    componentFields: readonly FieldConfig[]
+  ): Promise<
+    | {
+        row: Record<string, unknown> | undefined;
+        localizedFields: LocalizedFieldRef[];
+        locale: string;
+      }
+    | undefined
+  > {
     const scope = writeScope.getStore();
     if (!scope || !this.localization) return undefined;
     if (
@@ -2737,16 +2906,31 @@ export class FieldGroupMutationService extends BaseService {
           })
         : cachedCompanionReadiness(this.adapter, schema.companionTableName);
     if (readiness !== "ready") return undefined;
+    const locale = resolveRequestedLocale(this.localization, scope.locale);
     const rows = await scope.select(schema.companionTableName, {
       where: this.whereAnd({
         [COMPANION_PARENT_COLUMN]: instanceId,
-        [COMPANION_LOCALE_COLUMN]: resolveRequestedLocale(
-          this.localization,
-          scope.locale
-        ),
+        [COMPANION_LOCALE_COLUMN]: locale,
       }),
     });
-    return storedContainers(rows[0], componentFields);
+    return {
+      row: rows[0],
+      // With the shapes of the field groups its containers hold, as a read lays text over them.
+      localizedFields: await withComponentShapes(
+        schema.localizedFields,
+        scope.executor
+      ),
+      locale,
+    };
+  }
+
+  /** Where the fields of a field group placed in an instance are read from. */
+  private nestedFieldsSource(): FieldGroupFieldsSource {
+    return {
+      getComponentFields: async (slug, executor) =>
+        (await this.registryService.getComponentBySlug(slug, executor))
+          ?.fields ?? null,
+    };
   }
 
   /**
@@ -2762,11 +2946,7 @@ export class FieldGroupMutationService extends BaseService {
     await applyInlineFieldGroupWriteAccess({
       data: instance,
       fields: componentFields,
-      source: {
-        getComponentFields: async (nestedSlug, executor) =>
-          (await this.registryService.getComponentBySlug(nestedSlug, executor))
-            ?.fields ?? null,
-      },
+      source: this.nestedFieldsSource(),
       operation: "create",
       access: scope.access,
       executor: scope.executor,

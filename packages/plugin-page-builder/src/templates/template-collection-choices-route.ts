@@ -104,6 +104,7 @@ export async function readTemplateCollectionChoices(
       .map(async ({ slug, record }) => ({
         slug,
         label: pluralLabelOf(record).pluralLabel ?? labelOf(record, slug),
+        singular: labelOf(record, slug),
         problem: await templateCollectionProblem(
           slug,
           reads.guard.readCollection,
@@ -113,7 +114,7 @@ export async function readTemplateCollectionChoices(
   );
   return judged
     .filter(choice => choice.problem === null)
-    .map(({ slug, label }) => ({ slug, label }))
+    .map(({ slug, label, singular }) => ({ slug, label, singular }))
     .sort(
       (a, b) => a.label.localeCompare(b.label) || a.slug.localeCompare(b.slug)
     );

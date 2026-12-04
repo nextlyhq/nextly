@@ -16,9 +16,11 @@ import { coreBlocks } from "./index";
 const CONTENT: Record<string, readonly string[]> = {
   "core/heading": ["text", "href", "entryCollection", "entryId"],
   // A whole-block link is content: where the block leads is what an editor
-  // changes, as on Heading and Button.
-  "core/box": ["link", "entryCollection", "entryId"],
-  "core/card": ["link", "entryCollection", "entryId"],
+  // changes, as on Heading and Button, and so is what a screen reader calls
+  // it (its "Screen reader label").
+  "core/box": ["link", "entryCollection", "entryId", "linkLabel"],
+  "core/card": ["link", "entryCollection", "entryId", "linkLabel"],
+  "core/column": ["link", "entryCollection", "entryId", "linkLabel"],
   "core/text": ["text"],
   "core/rich-text": ["content"],
   "core/table-of-contents": ["title"],
@@ -33,7 +35,14 @@ const CONTENT: Record<string, readonly string[]> = {
     // Whether a click follows the link: chosen where the link is.
     "whenClicked",
   ],
-  "core/button": ["label", "href", "entryCollection", "entryId", "ariaLabel"],
+  "core/button": [
+    "label",
+    "href",
+    "entryCollection",
+    "entryId",
+    "ariaLabel",
+    "icon",
+  ],
   "core/icon": ["icon", "label", "href", "entryCollection", "entryId"],
   "core/quote": [
     "text",

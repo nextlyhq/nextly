@@ -32,6 +32,7 @@ import {
   TEMPLATE_ADDRESS_FIELD_COMPONENT,
   TEMPLATE_COLLECTION_FIELD_COMPONENT,
 } from "../collections/templates";
+import { BLOCKS_TYPE } from "../fields/blocks-type";
 import { BLOCKS_FIELD_COMPONENT } from "../fields/blocksField";
 import { PAGE_BUILDER_PAGES } from "../overview/admin-panel";
 
@@ -40,11 +41,16 @@ import { PAGE_BUILDER_PAGES } from "../overview/admin-panel";
 // literal would keep passing after the real call stopped happening — which is
 // precisely the defect this file exists to catch.
 const registered: Record<string, unknown> = {};
+const companions: { fieldType: string; companion: unknown }[] = [];
 vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
   // The host's font table, which the real entry re-exports from core.
   WEB_FONT_FORMATS: (await import("nextly/config")).WEB_FONT_FORMATS,
   registerComponents: (map: Record<string, unknown>) => {
     Object.assign(registered, map);
+  },
+  // The companions the entry registers, by field type, captured as drawn.
+  registerFieldTypeCompanion: (fieldType: string, companion: unknown) => {
+    companions.push({ fieldType, companion });
   },
   // The list actions and the import bar the entry also registers; their own
   // behaviour is tested beside them.
@@ -68,6 +74,20 @@ describe("the admin entry's component registration", () => {
   // explicitly, so a loaded runner reads as a loaded runner rather than as this
   // registration breaking.
   const IMPORT_GRAPH_BUDGET_MS = 30_000;
+
+  it(
+    "draws the publish question's companion for every document with a blocks field",
+    async () => {
+      await import("./index");
+
+      // Registered for the blocks type alone, once: drawn by the editor for
+      // every document holding a blocks field, whether the field is drawn.
+      expect(companions.map(({ fieldType }) => fieldType)).toEqual([
+        BLOCKS_TYPE,
+      ]);
+    },
+    IMPORT_GRAPH_BUDGET_MS
+  );
 
   it(
     "registers the exact specifier the blocks field declares",
@@ -113,6 +133,28 @@ describe("the admin entry's component registration", () => {
       expect(paths.length).toBeGreaterThan(1);
       for (const path of paths) {
         expect(registered[path], path).toBeTypeOf("function");
+      }
+    },
+    IMPORT_GRAPH_BUDGET_MS
+  );
+
+  it(
+    "registers the cell of every column the plugin declares on a list",
+    async () => {
+      await import("./index");
+      // Read from the plugin's own contributions, so a column declared
+      // without its cell registered here fails: its cells would draw the
+      // fallback on every row.
+      const { pageBuilder } = await import("../plugin");
+      const cells = (pageBuilder().contributes?.admin?.contributions ?? [])
+        .filter(contribution => contribution.kind === "column")
+        .map(contribution =>
+          "component" in contribution ? contribution.component : undefined
+        );
+      // The libraries' two Reuse cells and the Pages list's homepage badge.
+      expect(cells.length).toBe(3);
+      for (const path of cells) {
+        expect(registered[path ?? ""], path).toBeTypeOf("function");
       }
     },
     IMPORT_GRAPH_BUDGET_MS

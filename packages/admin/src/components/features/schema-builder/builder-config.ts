@@ -2,6 +2,7 @@
 // three kinds (collection / single / component). Each builder page constructs
 // its own config and passes it down — shared components never branch on `kind`.
 
+import type { FieldSettingsWords } from "@admin/components/field-ui/settings-panel/types";
 import type { FieldTypeId } from "@admin/types/collection";
 
 export type BuilderKind = "collection" | "single" | "field-group";
@@ -18,6 +19,18 @@ export const BUILDER_KIND_NOUN: Record<BuilderKind, string> = {
   collection: "collection",
   single: "Single",
   "field-group": "field group",
+};
+
+/**
+ * The field settings' words on the Schema Builder, where editors fill fields
+ * in, in entries (`FieldSettingsWords`).
+ */
+export const BUILDER_FIELD_WORDS: FieldSettingsWords = {
+  labelHelp:
+    "What editors see above the field in an entry. Left blank, the name is shown.",
+  requiredHelp: "Editors can't save without it",
+  defaultValueHelp: "Filled in when a new entry is created without a value.",
+  hiddenHelp: "Not shown in the entry form.",
 };
 
 export type BasicsField =

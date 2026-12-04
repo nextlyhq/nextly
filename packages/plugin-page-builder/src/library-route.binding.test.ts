@@ -318,3 +318,35 @@ describe("the component route reads AS THE USER", () => {
     });
   });
 });
+
+describe("the component route's usage counts", () => {
+  beforeEach(() => {
+    nextly.find.mockReset();
+    nextly.findByID.mockReset();
+    nextly.find.mockResolvedValue(listed("header"));
+    nextly.findByID.mockResolvedValue({
+      id: "header",
+      title: "Component header",
+      content: { formatVersion: 1, kind: "component", nodes: [] },
+    });
+  });
+
+  it("answers each component with the pages the lookup it was built with counts", async () => {
+    const usageOf = vi.fn(
+      async (ids: readonly string[]) =>
+        new Map(ids.map(id => [id, { count: 3, complete: true }]))
+    );
+    const response = await componentLibraryRoute(undefined, usageOf).handler(
+      request,
+      contextAs({ id: "u1", email: "u1@example.test" } as never)
+    );
+    const body = (await response.json()) as {
+      items: { id: string; usedOn?: number }[];
+    };
+    // With the route's collections, so the count knows which hold pages.
+    expect(usageOf).toHaveBeenCalledWith(["header"], expect.any(Object));
+    expect(body.items).toEqual([
+      expect.objectContaining({ id: "header", usedOn: 3 }),
+    ]);
+  });
+});

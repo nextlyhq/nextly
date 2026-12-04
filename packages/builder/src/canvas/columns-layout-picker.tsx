@@ -16,7 +16,7 @@ import { findNode } from "@nextlyhq/blocks-engine";
 import { Button } from "@nextlyhq/ui";
 import * as React from "react";
 
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import {
   ColumnsLayoutGlyph,
   ROW_OWN,

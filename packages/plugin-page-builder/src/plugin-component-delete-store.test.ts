@@ -19,6 +19,7 @@ import {
 } from "./builder-view";
 import { COMPONENTS_SLUG } from "./collections/components";
 import { LAYOUTS_SLUG } from "./collections/layouts";
+import { PAGES_SLUG } from "./collections/pages";
 import { PATTERNS_SLUG } from "./collections/patterns";
 import { TEMPLATES_SLUG } from "./collections/templates";
 import { pageBuilder } from "./plugin";
@@ -42,9 +43,9 @@ const REPLACED = {
 };
 
 /**
- * The views the plugin replaces, the Templates collection's and the header &
- * footer sets' aside: their own actions, panels and views are their wiring,
- * not the component store's.
+ * The views the plugin replaces, the Templates collection's, the header &
+ * footer sets' and the Pages' aside: their own actions, panels, holds and
+ * views are their wiring, not the component store's.
  */
 function componentViews(
   plugin: ReturnType<typeof pageBuilder>
@@ -52,6 +53,7 @@ function componentViews(
   const {
     [TEMPLATES_SLUG]: _templates,
     [LAYOUTS_SLUG]: _sets,
+    [PAGES_SLUG]: _pages,
     ...others
   } = plugin.contributes?.admin?.views ?? {};
   return others;

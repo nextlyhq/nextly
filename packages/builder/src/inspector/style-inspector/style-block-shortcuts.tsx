@@ -20,7 +20,7 @@ import { SegmentChoices } from "../segment-choices";
 
 import {
   BlockShortcutsControl,
-  MinHeightPresets,
+  FullScreenToggle,
 } from "./block-shortcuts-field";
 import {
   identityOfKey,
@@ -37,31 +37,27 @@ import {
 } from "./style-field-surroundings";
 
 /**
- * A Section's Height and a Button's Size and Full width, at the top of its
- * Size section. Only for the block itself: a shared style's values are not
- * the block's to size.
+ * A Button's Size and Full width, and an Icon's Size, at the top of its Size
+ * section. Only for the block itself: a shared style's values are not the
+ * block's to size.
  */
 export function BlockShortcutsFields({
   surroundings,
-  minHeightDrawn,
 }: {
   surroundings: StyleFieldSurroundings;
-  /** Whether the Min height field is drawn, which then carries its presets. */
-  minHeightDrawn: boolean;
 }): React.JSX.Element | null {
   const target = React.useContext(StyleTargetContext);
   const tokenPrefix = React.useContext(TokenPrefixContext);
   if (target.kind !== "block") return null;
-  const where = shortcutWhere(surroundings, tokenPrefix);
   return (
-    <>
-      <BlockShortcutsControl {...where} />
-      {minHeightDrawn ? null : <MinHeightPresets {...where} over={false} />}
-    </>
+    <BlockShortcutsControl
+      {...shortcutWhere(surroundings, tokenPrefix)}
+      surroundings={surroundings}
+    />
   );
 }
 
-/** A Section's Min height presets, over the Min height field it presets. */
+/** A Section's Full screen, over the Min height field it presets. */
 export function BlockPresetsOver({
   surroundings,
 }: {
@@ -70,9 +66,7 @@ export function BlockPresetsOver({
   const target = React.useContext(StyleTargetContext);
   const tokenPrefix = React.useContext(TokenPrefixContext);
   if (target.kind !== "block") return null;
-  return (
-    <MinHeightPresets {...shortcutWhere(surroundings, tokenPrefix)} over />
-  );
+  return <FullScreenToggle {...shortcutWhere(surroundings, tokenPrefix)} />;
 }
 
 /**

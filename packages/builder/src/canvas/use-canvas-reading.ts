@@ -31,8 +31,8 @@
  */
 import * as React from "react";
 
-import type { EditorState } from "../editor-state";
-import { RENDERED_TEXT_SIZES } from "../inspector/style-inspector/rendered-lengths";
+import type { EditorState } from "../store/editor-state";
+import { RENDERED_LENGTHS } from "../inspector/style-inspector/rendered-lengths";
 import {
   orientationOfElement,
   siteOrientationOf,
@@ -40,6 +40,7 @@ import {
 } from "../styles/side-orientation";
 import { markedElementOf } from "../styles/style-subject";
 
+import { layoutParentOf } from "./geometry-dom";
 import { observeRenderedTree } from "./rendered-tree";
 
 /**
@@ -105,23 +106,27 @@ export interface CanvasReading {
    */
   readonly words?: string | undefined;
   /**
-   * The text sizes the node is drawn at, computed: `font-size` and
-   * `line-height`, at the device the canvas is sized to. What a size reaching
-   * a field as a variable (Site text's) comes to, which the inspector cannot
-   * read from the stored styles. `undefined` when the node isn't drawn.
+   * The sizes the node is drawn at, computed: `font-size`, `line-height`
+   * and `width`, at the device the canvas is sized to. What a size reaching
+   * a field as a variable (Site text's) comes to, and the width a Fixed
+   * width starts from, which the inspector cannot read from the stored
+   * styles. `undefined` when the node isn't drawn.
    */
   readonly lengths?: Readonly<Record<string, string>> | undefined;
 }
 
-/** The node's computed text sizes, or `undefined` when it isn't drawn. */
-function lengthsOf(
+/**
+ * The node's computed sizes, or `undefined` when it isn't drawn. Read for a
+ * style's sample block too, which a style's editor shows its sizes from.
+ */
+export function lengthsOf(
   element: Element | undefined | null
 ): Readonly<Record<string, string>> | undefined {
   if (element == null) return undefined;
   const computed = element.ownerDocument.defaultView?.getComputedStyle(element);
   if (computed === undefined) return undefined;
   const lengths: Record<string, string> = {};
-  for (const [property, name] of Object.entries(RENDERED_TEXT_SIZES)) {
+  for (const [property, name] of Object.entries(RENDERED_LENGTHS)) {
     // Read by name, as the axes are: a declaration missing one gives none.
     const value: unknown = computed[name];
     if (typeof value === "string" && value !== "") lengths[property] = value;
@@ -129,12 +134,12 @@ function lengthsOf(
   return lengths;
 }
 
-/** Whether two readings of the text sizes agree. */
-function sameLengths(
+/** Whether two readings of the drawn sizes agree. */
+export function sameLengths(
   a: Readonly<Record<string, string>> | undefined,
   b: Readonly<Record<string, string>> | undefined
 ): boolean {
-  return Object.keys(RENDERED_TEXT_SIZES).every(
+  return Object.keys(RENDERED_LENGTHS).every(
     property => a?.[property] === b?.[property]
   );
 }
@@ -226,13 +231,22 @@ function same(a: CanvasReading, b: CanvasReading): boolean {
     a.picturePosition === b.picturePosition &&
     a.words === b.words &&
     sameLengths(a.lengths, b.lengths) &&
-    a.orientation?.writingMode === b.orientation?.writingMode &&
-    a.orientation?.direction === b.orientation?.direction &&
-    // The layout too: alignment icons follow it, and it can change alone.
-    a.orientation?.display === b.orientation?.display &&
-    a.orientation?.flexDirection === b.orientation?.flexDirection
+    ORIENTATION_KEYS.every(key => a.orientation?.[key] === b.orientation?.[key])
   );
 }
+
+/**
+ * What an orientation says, each of which can change alone: the axes, the
+ * layout (alignment icons follow it), and the parent's direction (Align's
+ * Left and Right resolve by it).
+ */
+const ORIENTATION_KEYS: readonly (keyof SideOrientation)[] = [
+  "writingMode",
+  "direction",
+  "display",
+  "flexDirection",
+  "parentDirection",
+];
 
 /**
  * The selected node's reading, measured once: found by its id, then asked
@@ -247,12 +261,28 @@ function readSelected(
   const image = ownImage(element);
   return {
     tag: element?.tagName.toLowerCase(),
-    orientation: orientationOfElement(element),
+    orientation: withParentDirection(orientationOfElement(element), element),
     picture: addressOf(image),
     picturePosition: positionOf(image),
     words: quotationOf(element),
     lengths: lengthsOf(element),
   };
+}
+
+/**
+ * The element's orientation with the direction of the box that lays it out,
+ * which its self-alignment keywords resolve against. Left as measured where
+ * either can't be read: an unread parent says nothing, not left to right.
+ */
+function withParentDirection(
+  orientation: SideOrientation | undefined,
+  element: Element | undefined | null
+): SideOrientation | undefined {
+  if (orientation === undefined || element == null) return orientation;
+  const parent = orientationOfElement(layoutParentOf(element));
+  return parent === undefined
+    ? orientation
+    : { ...orientation, parentDirection: parent.direction };
 }
 
 /**

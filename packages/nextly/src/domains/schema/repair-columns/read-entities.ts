@@ -17,18 +17,35 @@ import { resolve } from "node:path";
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 
+import {
+  readableMigrationFiles,
+  type DeclaredNames,
+} from "../../../cli/utils/migration-discovery";
 import { STORAGE_FORMAT } from "../../../schemas/storage-format";
 import type { UserFieldDefinitionRecord } from "../../../schemas/user-field-definitions/types";
 import type { Logger } from "../../../shared/types";
 import { CollectionRegistryService } from "../../collections/services/collection-registry-service";
 import { MIGRATION_TARGET } from "../../field-groups/migration/target";
 import { FieldGroupRegistryService } from "../../field-groups/services/field-group-registry-service";
+import { recordedFieldGroupTable } from "../../field-groups/services/field-group-storage-names";
+import { LOCALIZATION_MIGRATION_MARKER } from "../../i18n/migration/write-migration-file";
 import { SingleRegistryService } from "../../singles/services/single-registry-service";
 import { UserExtSchemaService } from "../../users/services/user-ext-schema-service";
 import { UserFieldDefinitionService } from "../../users/services/user-field-definition-service";
+import { ledgerFilename } from "../events/ledger-scope";
 import { removedOnPurpose } from "../events/migration-state";
-import { appliedFilenames } from "../events/newest-event";
-import { SchemaEventsRepository } from "../events/schema-events-repository";
+import {
+  SchemaEventsRepository,
+  type SchemaEventRow,
+} from "../events/schema-events-repository";
+import { blankMigrationNames } from "../migrate/history-line";
+import { GENERATED_FILE_LINE } from "../migrate/history-line-names";
+import { compareMigrationRecency } from "../migrate/migration-order";
+import { readOldBuilderLedger } from "../migrate/old-builder-ledger";
+import {
+  readRegistryRecord,
+  type RegistryBaseline,
+} from "../migrate/registry-record";
 import {
   DEFAULT_TABLE_NAME_RESOLVERS,
   resolveDeclaredSchema,
@@ -45,6 +62,7 @@ import {
 } from "../migrate-create/entity-settings";
 import { recordedSnapshotNames } from "../migrate-create/snapshot-io";
 import { isCodeOwned } from "../pipeline/registered-collections";
+import { appliedAppMigrations } from "../schema-version";
 import { readUiSchema } from "../ui-schema/loader";
 
 import {
@@ -58,11 +76,14 @@ import {
 import {
   appliedMigrationFileMissingError,
   appliedSnapshotInvalidError,
+  appliedSnapshotsLostError,
+  appliedSnapshotsMissingError,
   rowsDivergedError,
   rowsWithoutTableError,
   snapshotFileUnreadableError,
   snapshotFolderUnreadableError,
   snapshotReadFailedOnceError,
+  snapshotWithoutEntitiesError,
   type StoppingRow,
 } from "./stop-errors";
 import type { TableWaits } from "./table-wait";
@@ -178,6 +199,13 @@ function codeFirstEntities(
   ];
 }
 
+/** The configured side: its entities, whether a manifest is checked out, and the names declared. */
+interface Configuration {
+  entities: ConfiguredEntity[];
+  hasManifest: boolean;
+  declared: DeclaredNames;
+}
+
 /** Where the manifest lists each kind of entity. */
 const MANIFEST_LISTS = {
   collection: "collections",
@@ -202,7 +230,7 @@ const MANIFEST_LISTS = {
 async function builderEntities(
   args: ConfigurationArgs,
   ownerOf: (kind: RecordedKind, slug: string) => string | undefined
-): Promise<{ entities: ConfiguredEntity[]; hasManifest: boolean }> {
+): Promise<Configuration> {
   const { manifest, exists } = await readUiSchema({
     projectRoot: args.projectRoot,
     uiSchemaFile: args.config.db.uiSchemaFile,
@@ -236,7 +264,14 @@ async function builderEntities(
         ...(plugin !== undefined ? { plugin } : {}),
       };
     });
-  return { entities, hasManifest: exists };
+  return {
+    entities,
+    hasManifest: exists,
+    declared: {
+      junctions: declared.junctionsByEntity,
+      tables: declared.declaredTables,
+    },
+  };
 }
 
 /** What the configured side is read from. */
@@ -254,14 +289,14 @@ interface ConfigurationArgs {
  */
 async function configuredEntities(
   args: ConfigurationArgs
-): Promise<{ entities: ConfiguredEntity[]; hasManifest: boolean }> {
+): Promise<Configuration> {
   const owners = pluginOwners(args.config.plugins);
   const ownerOf = (kind: RecordedKind, slug: string) =>
     owners.get(entityKey(kind, slug));
   const builder = await builderEntities(args, ownerOf);
   return {
+    ...builder,
     entities: [...codeFirstEntities(args.config, ownerOf), ...builder.entities],
-    hasManifest: builder.hasManifest,
   };
 }
 
@@ -400,10 +435,13 @@ function snapshotEntityOf(
   const settings: Record<string, unknown> = entry.settings;
   const dbName =
     typeof settings.dbName === "string" ? settings.dbName : undefined;
-  const table = tableFor[kind]({
-    slug,
-    ...(dbName !== undefined ? { dbName } : {}),
-  });
+  const table =
+    kind === "fieldGroup"
+      ? recordedFieldGroupTable(slug, name => tables.has(name))
+      : tableFor[kind]({
+          slug,
+          ...(dbName !== undefined ? { dbName } : {}),
+        });
   const columnTypes = tables.get(table);
   return {
     kind,
@@ -499,6 +537,10 @@ async function snapshotsWithMigration(metaDir: string): Promise<string[]> {
   }
 }
 
+/** The migration a snapshot file is of, by base name. */
+const migrationOf = (snapshotFile: string) =>
+  snapshotFile.replace(/\.snapshot\.json$/, "");
+
 /** A snapshot file's text; one that cannot be opened stops the run. */
 async function snapshotText(metaDir: string, file: string): Promise<string> {
   try {
@@ -558,10 +600,7 @@ async function refuseUnreadSnapshot(
   const text = await snapshotText(metaDir, file);
   const recorded = await snapshotsWithMigration(metaDir);
   if (!recorded.includes(file)) {
-    throw appliedMigrationFileMissingError(
-      file,
-      file.replace(/\.snapshot\.json$/, "")
-    );
+    throw appliedMigrationFileMissingError(file, migrationOf(file));
   }
   parsedSnapshot(file, text);
   throw snapshotReadFailedOnceError(file);
@@ -588,14 +627,20 @@ async function assertAppliedSnapshotsRead(
 /**
  * The entity record of the newest applied snapshot that has one, or undefined where none does.
  *
- * A snapshot whose migration has not been applied is skipped, and so is one written before
- * snapshots recorded entities: its silence says nothing about what was applied. One that has an
- * entity record this version cannot read stops the run rather than be passed over for an older one.
+ * Its file is named beside it. A snapshot whose migration has not been applied is skipped, and so
+ * is one written before snapshots recorded entities: its silence says nothing about what was
+ * applied. One that has an entity record this version cannot read stops the run rather than be
+ * passed over for an older one, and so does a silent one newer than the record found: its
+ * migration changed the tables after that record, which would convert them back.
  */
 function newestAppliedRecord(
   loaded: readonly LoadedSnapshot[]
-): { record: EntitySettingsRecord; snapshot: object } | undefined {
-  // Lexicographic order is migration order, so the newest is the last one that qualifies.
+):
+  | { file: string; record: EntitySettingsRecord; snapshot: object }
+  | undefined {
+  // The newest applied snapshot that records nothing, passed over on the way to a record.
+  let silentNewer: string | undefined;
+  // Ordered by recency, so the newest is the last one that qualifies.
   for (const { file, snapshot, applied } of [...loaded].reverse()) {
     if (!applied) continue;
     const parsed: unknown = snapshot;
@@ -606,15 +651,177 @@ function newestAppliedRecord(
     ) {
       throw appliedSnapshotInvalidError(file, "It is not a snapshot.");
     }
-    if (!Object.hasOwn(parsed, "entities")) continue;
+    if (!Object.hasOwn(parsed, "entities")) {
+      silentNewer ??= file;
+      continue;
+    }
     const record = (parsed as { entities?: unknown }).entities;
-    if (isEntitySettingsRecord(record)) return { record, snapshot: parsed };
+    if (isEntitySettingsRecord(record)) {
+      if (silentNewer !== undefined) {
+        throw snapshotWithoutEntitiesError(
+          migrationOf(silentNewer),
+          migrationOf(file)
+        );
+      }
+      return { file, record, snapshot: parsed };
+    }
     throw appliedSnapshotInvalidError(
       file,
       "It records its entities in a shape that cannot be read."
     );
   }
   return undefined;
+}
+
+/** What the snapshots are read from, and the app's history check made among the reads. */
+interface SnapshotArgs {
+  adapter: DrizzleAdapter;
+  dialect: SupportedDialect;
+  migrationsDir: string;
+  /** What the configuration and the manifest declare, of the one read of them. */
+  declared: () => Promise<DeclaredNames>;
+  checkHistory?: (declared: DeclaredNames) => Promise<void>;
+  /** Told, once per read, where registry rows stand in for applied snapshots nothing records. */
+  notice?: (line: string) => void;
+}
+
+/**
+ * What the folder's migration files say of themselves, by name, as the file this dialect runs
+ * says (another dialect's variant says nothing of it): which are localization migrations, and
+ * which `migrate:create` wrote (`GENERATED_FILE_LINE`), as opposed to SQL written by hand.
+ */
+async function folderMarks(
+  { migrationsDir, dialect }: Pick<SnapshotArgs, "migrationsDir" | "dialect">,
+  declared: DeclaredNames
+): Promise<{
+  localization: ReadonlySet<string>;
+  generated: ReadonlySet<string>;
+}> {
+  const files = await readableMigrationFiles(migrationsDir, dialect, declared);
+  const named = (holds: (content: string) => boolean) =>
+    new Set(files.filter(f => holds(f.content)).map(f => f.baseName));
+  return {
+    localization: named(content =>
+      content.includes(LOCALIZATION_MIGRATION_MARKER)
+    ),
+    generated: named(content =>
+      content.split(/\r?\n/).some(line => line.startsWith(GENERATED_FILE_LINE))
+    ),
+  };
+}
+
+/** The ledger as one read of it holds it, beside the migrations that have a snapshot. */
+interface LedgerRead {
+  events: SchemaEventsRepository;
+  rows: readonly SchemaEventRow[];
+  withSnapshot: ReadonlySet<string>;
+}
+
+/**
+ * Those of `candidates`, applied migrations with no snapshot, that should have one: neither a blank
+ * migration nor a localization migration, which have none by design, as `migrate:check` judges
+ * them, nor an earlier Schema Builder's file, which is no app migration for any check. With
+ * `generatedOnly`, only those `migrate:create` wrote: a file written by hand is owed none either.
+ */
+async function migrationsOwingSnapshot(
+  args: SnapshotArgs,
+  read: LedgerRead,
+  candidates: readonly string[],
+  generatedOnly = false
+): Promise<string[]> {
+  if (candidates.length === 0) return [];
+  const { migrationsDir, dialect } = args;
+  const declared = await args.declared();
+  const [blank, oldBuilder] = await Promise.all([
+    blankMigrationNames(migrationsDir, read.withSnapshot),
+    readOldBuilderLedger(
+      { migrationsDir, dialect, declared },
+      read.events,
+      read.rows
+    ),
+  ]);
+  const marks = await folderMarks(args, {
+    ...declared,
+    ...(oldBuilder.marked !== undefined ? { marks: oldBuilder.marked } : {}),
+  });
+  return candidates.filter(
+    name =>
+      !blank.has(name) &&
+      !marks.localization.has(name) &&
+      !oldBuilder.ignoredRows.has(ledgerFilename(name)) &&
+      (!generatedOnly || marks.generated.has(name))
+  );
+}
+
+/**
+ * Stop where an applied migration newer than `newest`, the one whose snapshot was read, has no
+ * snapshot: the older one would stand in for it. A blank migration and a localization migration
+ * have none by design, as `migrate:check` judges them, and an earlier Schema Builder's file is no
+ * app migration, for any check. An older one says nothing here: the snapshot read records everything up to itself.
+ */
+async function assertNewestHasSnapshot(
+  args: SnapshotArgs,
+  read: LedgerRead & { newest: string; applied: ReadonlySet<string> }
+): Promise<void> {
+  const { newest, withSnapshot } = read;
+  const without = [...read.applied]
+    .filter(
+      name =>
+        compareMigrationRecency(name, newest) > 0 && !withSnapshot.has(name)
+    )
+    .sort(compareMigrationRecency);
+  const missing = await migrationsOwingSnapshot(args, read, without);
+  if (missing.length > 0) throw appliedSnapshotsMissingError(missing, newest);
+}
+
+/** What a run says where registry rows stand in and nothing can tell a rewritten one. */
+export const REGISTRY_STANDS_IN_NOTICE =
+  "⚠ No applied migration's snapshot records the entities, and the database has no registry record yet, so what each entity last had applied is read from its registry row, which a start may have rewritten. Run `nextly migrate` first, which records the registry.";
+
+/**
+ * Where no applied snapshot records entities, what the database's registry record says in their
+ * place (`registry-record.ts`), written by the first `nextly migrate` of a release that keeps one.
+ *
+ * Its point is the newest applied migration then. A record that keeps no baseline was taken where
+ * an applied snapshot recorded the entities, at or before the point (a blank migration may be the
+ * point itself): with none read now, it was lost, and the run stops rather than judge by a
+ * registry row a start may have rewritten since. A record that keeps a baseline was taken where
+ * none did, and every migration `migrate:create` wrote after its point has one: an applied one
+ * with none was lost. Otherwise the baseline, the rows as they stood at the point, is what the
+ * rows are checked against. With no record at all, nothing can tell a rewritten row: the rows
+ * stand in, and the run says so.
+ */
+async function silentHistory(
+  args: SnapshotArgs,
+  read: LedgerRead & { applied: ReadonlySet<string> }
+): Promise<{ baseline?: RegistryBaseline }> {
+  if (read.applied.size === 0) return {};
+  const { adapter, dialect } = args;
+  const record = (await adapter.tableExists("nextly_meta"))
+    ? await readRegistryRecord(adapter.getDrizzle(), dialect)
+    : undefined;
+  if (record === undefined) {
+    args.notice?.(REGISTRY_STANDS_IN_NOTICE);
+    return {};
+  }
+  const { point, baseline } = record;
+  const without = [...read.applied]
+    .filter(name => !read.withSnapshot.has(name))
+    .sort(compareMigrationRecency);
+  if (baseline === undefined) {
+    // A history rolled back past the record's point holds no migration it speaks of: the rows are
+    // what `migrate:down` wrote from the snapshots it rolled back to.
+    if (point === null || !read.applied.has(point)) return {};
+    const lost = await migrationsOwingSnapshot(args, read, without, true);
+    // Named by what `migrate:create` wrote where it can be, else by the record's own point.
+    throw appliedSnapshotsLostError(lost.length > 0 ? lost : [point]);
+  }
+  const owed = without.filter(
+    name => point === null || compareMigrationRecency(name, point) > 0
+  );
+  const lost = await migrationsOwingSnapshot(args, read, owed, true);
+  if (lost.length > 0) throw appliedSnapshotsLostError(lost);
+  return { baseline };
 }
 
 /**
@@ -625,18 +832,23 @@ function newestAppliedRecord(
  * record had been removed by then, and an older snapshot's record of it is out of date, so it has
  * no snapshot record at all.
  */
-async function snapshotEntities(
-  adapter: DrizzleAdapter,
-  dialect: SupportedDialect,
-  migrationsDir: string
-): Promise<SnapshotEntity[]> {
+async function snapshotEntities(args: SnapshotArgs): Promise<{
+  snapshots: SnapshotEntity[];
+  /** The registry rows as the registry record keeps them, where no snapshot speaks. */
+  baseline?: RegistryBaseline;
+}> {
+  const { adapter, dialect, migrationsDir } = args;
   // With no ledger nothing has been applied, so no snapshot speaks for the database.
-  if (!(await adapter.tableExists("nextly_schema_events"))) return [];
+  if (!(await adapter.tableExists("nextly_schema_events"))) {
+    return { snapshots: [] };
+  }
   const events = new SchemaEventsRepository(adapter.getDrizzle(), dialect);
-  // The ledger read once for every snapshot. A file is applied where its newest event is, which is
-  // what `isFileApplied` asks of each file in turn.
+  // The ledger read once for every snapshot. A migration is applied where its latest outcome says
+  // so, which is what `isFileApplied` asks of each file in turn: an attempt recorded after it that
+  // failed, stopped or was cleared leaves it applied, and its snapshot the newest.
   const rows = await events.listFileApplies();
-  const applied = appliedFilenames(rows);
+  const migrations = appliedAppMigrations(rows);
+  const applied = new Set([...migrations].map(ledgerFilename));
   const removed = removedOnPurpose(rows, await events.listFileRemovals());
   const metaDir = resolve(migrationsDir, "meta");
   const [listed, withFile] = await Promise.all([
@@ -651,12 +863,33 @@ async function snapshotEntities(
   const loaded = [
     ...withFile,
     ...(await removedSnapshots(metaDir, unread, removed)),
-  ].sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
+  ].sort((a, b) =>
+    compareMigrationRecency(migrationOf(a.file), migrationOf(b.file))
+  );
   await assertAppliedSnapshotsRead(metaDir, listed, loaded, applied);
   const newest = newestAppliedRecord(loaded);
-  return newest === undefined
-    ? []
-    : recordedEntities(newest.record, recordedColumnTypes(newest.snapshot));
+  // Asked here, so a snapshot that is there is judged as what it is first, and every migration
+  // judged below is one the folder holds or whose removal is recorded.
+  await args.checkHistory?.(await args.declared());
+  const ledger: LedgerRead & { applied: ReadonlySet<string> } = {
+    events,
+    rows,
+    withSnapshot: new Set(listed.map(migrationOf)),
+    applied: migrations,
+  };
+  if (newest === undefined) {
+    return { snapshots: [], ...(await silentHistory(args, ledger)) };
+  }
+  await assertNewestHasSnapshot(args, {
+    ...ledger,
+    newest: migrationOf(newest.file),
+  });
+  return {
+    snapshots: recordedEntities(
+      newest.record,
+      recordedColumnTypes(newest.snapshot)
+    ),
+  };
 }
 
 /**
@@ -707,6 +940,22 @@ async function userFieldSources(
   return { stored, configured: [...codeFields, ...adminFields] };
 }
 
+/**
+ * A configured field group at the table the registry stores it in, which is `fg_<slug>` on a site
+ * on the current names: no configuration names a field group's table, so none of its migrations
+ * moves it. Every other entity as configured.
+ */
+function atStoredTable(
+  entity: ConfiguredEntity,
+  registry: readonly RegistryEntity[]
+): ConfiguredEntity {
+  if (entity.kind !== "fieldGroup") return entity;
+  const table = registry.find(
+    row => row.kind === "fieldGroup" && row.slug === entity.slug
+  )?.tableName;
+  return table === undefined ? entity : { ...entity, table };
+}
+
 /** Every entity the comparison covers, with the definitions each is judged against. */
 export async function readRepairEntities(args: {
   adapter: DrizzleAdapter;
@@ -727,18 +976,36 @@ export async function readRepairEntities(args: {
   waits?: TableWaits;
   /** The app's column overrides, as the configuration declares them. */
   overrides?: RepairOverrides;
+  /**
+   * Refuses where the app's history does not hold: the folder lacks a migration the database has
+   * applied, or an attempt at one may have stopped part-way. The caller has the checks. It is
+   * handed the names the configuration and the manifest declare, which tell an old Schema Builder
+   * file.
+   */
+  checkHistory?: (declared: DeclaredNames) => Promise<void>;
+  /**
+   * Told where registry rows stand in for what was applied and nothing can tell one a start
+   * rewrote: migrations are applied, none of their snapshots records entities, and the database
+   * has no registry record yet. A line for standard error.
+   */
+  notice?: (line: string) => void;
 }): Promise<RepairEntity[]> {
   const { adapter, dialect, logger } = args;
   const codeFields = args.config.users?.fields ?? [];
   // Independent reads, so none waits on another.
+  // Read once: the entities compared and the names the checks are made with are of one read.
+  const configuration = configuredEntities(args);
   const fromDatabase = () =>
     Promise.all([
       registryEntities(adapter, logger),
-      snapshotEntities(adapter, dialect, args.migrationsDir),
+      snapshotEntities({
+        ...args,
+        declared: async () => (await configuration).declared,
+      }),
       userFieldSources(adapter, dialect, logger, codeFields),
     ]);
   const [{ entities: configured, hasManifest }, read] = await Promise.all([
-    configuredEntities(args),
+    configuration,
     args.waits === undefined || dialect !== "sqlite"
       ? fromDatabase().then(value => ({ kind: "done" as const, value }))
       : // SQLite's tries are the whole database's, whichever table names them.
@@ -754,12 +1021,13 @@ export async function readRepairEntities(args: {
       ...(args.overrides !== undefined ? { overrides: args.overrides } : {}),
     });
   }
-  const [registry, snapshots, userFields] = read.value;
+  const [registry, { snapshots, baseline }, userFields] = read.value;
   return resolveRepairEntities({
-    configured,
+    configured: configured.map(entity => atStoredTable(entity, registry)),
     hasManifest,
     registry,
     snapshots,
+    ...(baseline !== undefined ? { baseline } : {}),
     userFields,
     ...(args.overrides !== undefined ? { overrides: args.overrides } : {}),
   });

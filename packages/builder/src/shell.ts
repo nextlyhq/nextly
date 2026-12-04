@@ -64,6 +64,13 @@ export type { OpenPreferenceStore } from "./shell-state";
  * and no React.
  */
 export { lockViewOf, selectionIsInspectable } from "./inspector/inspector";
+/**
+ * Whether the selected block offers an interaction state (Disabled only on a
+ * block that may be disabled): the State menu's own rule, for the host that
+ * keeps the chosen state across selections.
+ * @experimental
+ */
+export { stateOfferedAt } from "./inspector/style-inspector/state-switcher";
 export { pageStyleTrace } from "./styles/style-trace";
 
 /**
@@ -458,6 +465,8 @@ export type { TurnIntoChoice } from "./canvas/toolbar-actions";
  */
 export { EditorCommandPalette } from "./shell/editor-command-palette";
 export type { EditorCommandPaletteProps } from "./shell/editor-command-palette";
+/** The editor's places the search opens, by the host's openers. @experimental */
+export type { EditorPlace, GoToPlaces } from "./shell/go-to-commands";
 
 /**
  * The right-click menu over the canvas.
@@ -555,6 +564,22 @@ export { useFormsShownAgain } from "./inspector/content/form-source-control";
 export { FirstAddChoosers } from "./canvas/first-add-choosers";
 export type { FirstAddChoosersProps } from "./canvas/first-add-choosers";
 /**
+ * Where the pages a page's menus pick stand, read through a host's
+ * `findSitePages` in one read per answer's worth of them, never one per
+ * page: the one reader the Menu's panel and Page checks' fact both use.
+ *
+ * @experimental
+ */
+export { readPickedPages } from "./inspector/content/menu-pages";
+/**
+ * The most pages one `findSitePages` answer holds, and so one read by
+ * reference names: a host's pages read must take at least this many.
+ *
+ * @experimental
+ */
+export { SITE_PAGES_MAX } from "./inspector/content/content-services";
+export type { PickedPages, PickedRef } from "./inspector/content/menu-pages";
+/**
  * "+ Add a question" under a selected Accordion's last question, drawn over
  * the canvas: it adds the next numbered question, opens it and types its
  * title, through the host's way into a block's text.
@@ -563,6 +588,17 @@ export type { FirstAddChoosersProps } from "./canvas/first-add-choosers";
  */
 export { AccordionAddQuestion } from "./canvas/accordion-add-question";
 export type { AccordionAddQuestionProps } from "./canvas/accordion-add-question";
+export { LightTextHint } from "./canvas/light-text-hint";
+export type { LightTextHintProps } from "./canvas/light-text-hint";
+/**
+ * The one-time hint on a collection template's canvas, beside the block an
+ * author first types plain text into: the words show on every entry, with
+ * "Connect to a field" and "Keep it".
+ *
+ * @experimental
+ */
+export { RepeatedTextHint } from "./canvas/repeated-text-hint";
+export type { RepeatedTextHintProps } from "./canvas/repeated-text-hint";
 /**
  * The badge on a block whose bound value a visitor will not see, drawn in the
  * canvas's overlay from the host's `visitorUnreadableBindings` answer.
@@ -576,6 +612,20 @@ export { VisitorUnreadableProvider } from "./shell/visitor-unreadable-context";
  * a colour variable's, reads and adds to the one list.
  */
 export { RecentColoursStore } from "./panels/design/recent-colours";
+/**
+ * @experimental Where the host stores a colour an author saves from a
+ * block's colour picker ("Save as color"), provided around the shell, and
+ * the set with that colour added, which the host stores. Without a provider
+ * no picker offers it.
+ */
+export {
+  SaveColourVariableContext,
+  withSavedColour,
+} from "./inspector/style-inspector/save-colour-variable";
+export type {
+  ColourToSave,
+  SaveColourVariable,
+} from "./inspector/style-inspector/save-colour-variable";
 /**
  * @experimental The colours every colour picker in the builder leaves out
  * while the site hides its unused built-in colours, provided once around
@@ -607,7 +657,15 @@ export type {
   PreviewedBlocksField,
   PreviewedCollection,
   PreviewedEntry,
+  PreviewedRichTextField,
 } from "./canvas/previewed-entry";
+/**
+ * @experimental What an Entry content note's "Replace with Rich text
+ * connected to …" does, for the host to call from the canvas's
+ * `onUseRichText`: a Rich text block connected to the note's field, in the
+ * block's place, as one undo step.
+ */
+export { replaceWithRichTextBody } from "./canvas/rich-text-body";
 /**
  * @experimental Visibility conditions applied for the entry a template is
  * previewed with: what the host hands the canvas (`conditionsApplied`) and
@@ -644,15 +702,22 @@ export {
  * handler and an agent all reach the same `apply`, so undo covers every one of
  * them rather than only the path that happened to implement it.
  */
-export { MAX_HISTORY, useDocumentView, useEditorState } from "./editor-state";
+export {
+  MAX_HISTORY,
+  useDocumentView,
+  useEditorState,
+} from "./store/editor-state";
 
 /**
  * Keeping an editor's history across a remount of the same document, for a
  * host that unmounts its editor for a while (`UseEditorStateArgs.keeping`).
  * @experimental
  */
-export { startsFromKept } from "./editor-keeping";
-export type { EditorStateKeeping, KeptEditorState } from "./editor-keeping";
+export { startsFromKept } from "./store/editor-keeping";
+export type {
+  EditorStateKeeping,
+  KeptEditorState,
+} from "./store/editor-keeping";
 
 /**
  * A handler that keeps its identity across renders and calls the newest one,
@@ -666,7 +731,16 @@ export type {
   EditorDocumentView,
   EditorState,
   UseEditorStateArgs,
-} from "./editor-state";
+} from "./store/editor-state";
+export type { RefusedEdit } from "./store/refused-edit";
+/**
+ * What a refused placement offers to do instead: a heading's link used for
+ * the linked box around it. @experimental
+ */
+export {
+  headingLinkMove,
+  type RefusalOffer,
+} from "./canvas/composition-refusal";
 
 /**
  * Why `EditorState.lockRefusalFor` refuses an edit: a slot lock a block
@@ -683,7 +757,7 @@ export {
   type LockedVerb,
   type LockRefusalFacts,
   type SlotLockRefusalFacts,
-} from "./lock-refusal";
+} from "./store/lock-refusal";
 
 /**
  * Dragging blocks on the canvas, behind the same client banner: the hook holds
@@ -879,6 +953,7 @@ export type {
   VariableReach,
   VariablesAccess,
   VariablesTogether,
+  VariablesUncounted,
   VariablesUsage,
   VariableUse,
   VariableUseKind,
@@ -903,8 +978,8 @@ export type {
  * The editor's words, spelled once, for every surface a host draws beside the
  * shell's own: a panel it mounts names its places with these.
  */
-export { EDITOR_WORDS } from "./editor-words";
-export type { EditorWord } from "./editor-words";
+export { DESIGN_SEARCH_WORDS, EDITOR_WORDS } from "./glossary/editor-words";
+export type { EditorWord } from "./glossary/editor-words";
 /*
  * The two class surfaces, and the rules both answer from.
  *
@@ -1059,7 +1134,7 @@ export type { PageChecksListProps } from "./page-checks/page-checks-list";
  *
  * @experimental
  */
-export { endTypingRuns, typingEpoch } from "./typing-run";
+export { endTypingRuns, typingEpoch } from "./store/typing-run";
 
 /**
  * A draft held in a field of the block settings panel, for a host's save:
@@ -1068,4 +1143,24 @@ export { endTypingRuns, typingEpoch } from "./typing-run";
  *
  * @experimental
  */
-export { finishFieldEdit, useFieldDraftHeld } from "./field-edit";
+export { finishFieldEdit, useFieldDraftHeld } from "./store/field-edit";
+
+/**
+ * The popover content every builder popup is built from, for a host's own
+ * popups beside the editor: placed once when it opens, then held there while
+ * its content changes, moving only with its anchor's scroll or a window
+ * resize. Takes the general popover content's props.
+ *
+ * @experimental
+ */
+export { BuilderPopoverContent } from "./popups/builder-popover";
+export type { BuilderPopoverContentProps } from "./popups/builder-popover";
+// The style guide: the site's whole kit on the canvas, from Design's header.
+export { StyleGuideButton } from "./style-guide/style-guide-button";
+export {
+  tabOfItem,
+  useStyleGuide,
+  type StyleGuideItem,
+  type StyleGuideRequest,
+  type StyleGuideState,
+} from "./style-guide/style-guide-state";

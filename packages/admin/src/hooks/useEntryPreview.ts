@@ -449,6 +449,19 @@ async function stepGoesOn(
   return goOn;
 }
 
+/** How a preview is opened, beyond the step before it. */
+export interface EntryPreviewOptions {
+  /**
+   * Also show the latest saved drafts of what the document embeds (a page's
+   * header, footer and components), each only where the person previewing
+   * may preview that draft. For an editor that shows them, so its preview
+   * matches. Never asked for a link that is shared.
+   *
+   * @experimental
+   */
+  readonly embeddedDrafts?: boolean;
+}
+
 export interface UseEntryPreviewResult {
   /** Whether to offer the button at all. Known without a round trip. */
   isPreviewAvailable: boolean;
@@ -462,7 +475,10 @@ export interface UseEntryPreviewResult {
    * is reported here. It never runs when the popup is blocked, since nothing
    * could open on its account.
    */
-  openPreview: (before?: () => Promise<boolean>) => Promise<void>;
+  openPreview: (
+    before?: () => Promise<boolean>,
+    options?: EntryPreviewOptions
+  ) => Promise<void>;
   /** Label for the preview button, defaulted where none was declared. */
   label: string;
   /**
@@ -521,7 +537,7 @@ export function useEntryPreview({
    * does it open in, and what did the server say to do with it.
    */
   const openPreview = useCallback(
-    async (before?: () => Promise<boolean>) => {
+    async (before?: () => Promise<boolean>, options?: EntryPreviewOptions) => {
       const target = previewTarget(entry);
       if (target === null) {
         onUnavailable?.("unavailable");
@@ -545,6 +561,7 @@ export function useEntryPreview({
           collection: collection.name,
           entryId: target.entryId,
           ...(locale === undefined ? {} : { locale }),
+          ...(options?.embeddedDrafts === true ? { embeddedDrafts: true } : {}),
         }),
         onUnavailable
       );

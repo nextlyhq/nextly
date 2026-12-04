@@ -11,6 +11,7 @@ import { describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@admin/__tests__/utils";
 
 import { BuilderFieldSettings } from "../BuilderFieldSettings";
+import { ChangeTypeProvider } from "../change-type-context";
 import type { BuilderField } from "../types";
 
 // The installed plugins the panel sees, so a test can contribute a field type
@@ -66,6 +67,7 @@ function Builder({
   readOnly = false,
   onUpdate = () => {},
   onDelete = () => {},
+  onChangeType,
 }: {
   initial: BuilderField[];
   fieldId: string;
@@ -73,33 +75,36 @@ function Builder({
   readOnly?: boolean;
   onUpdate?: (next: BuilderField) => void;
   onDelete?: (id: string) => void;
+  onChangeType?: (id: string) => void;
 }) {
   const [fields, setFields] = useState(initial);
   return (
-    <BuilderFieldSettings
-      kind="collection"
-      fields={fields}
-      fieldId={fieldId}
-      savedFieldIds={new Set(saved)}
-      readOnly={readOnly}
-      docked={false}
-      onFieldChange={next => {
-        onUpdate(next);
-        setFields(all => all.map(f => (f.id === next.id ? next : f)));
-      }}
-      onFieldDelete={onDelete}
-      onClose={() => {}}
-    />
+    <ChangeTypeProvider value={onChangeType}>
+      <BuilderFieldSettings
+        kind="collection"
+        fields={fields}
+        fieldId={fieldId}
+        savedFieldIds={new Set(saved)}
+        readOnly={readOnly}
+        opensAs="over"
+        onFieldChange={next => {
+          onUpdate(next);
+          setFields(all => all.map(f => (f.id === next.id ? next : f)));
+        }}
+        onFieldDelete={onDelete}
+        onClose={() => {}}
+      />
+    </ChangeTypeProvider>
   );
 }
 
 describe("BuilderFieldSettings", () => {
-  it("opens on a field nested in repeating rows, with its API path", () => {
+  it("opens on a field nested in repeating rows, with its path", () => {
     render(<Builder initial={[slides]} fieldId="f-caption" />);
     expect(
       screen.getByRole("heading", { name: "Caption" })
     ).toBeInTheDocument();
-    expect(screen.getByText("slides[].caption")).toBeInTheDocument();
+    expect(screen.getByText("slides › caption")).toBeInTheDocument();
   });
 
   it("renders nothing for a field that is gone", () => {
@@ -182,10 +187,53 @@ describe("BuilderFieldSettings", () => {
     expect(onDelete).toHaveBeenCalledWith("f-1");
   });
 
+  it("offers Change type… for a field whose type can change here, opening it on the field", async () => {
+    const user = userEvent.setup();
+    const onChangeType = vi.fn();
+    render(
+      <Builder
+        initial={[excerpt]}
+        fieldId="f-1"
+        saved={["f-1"]}
+        onChangeType={onChangeType}
+      />
+    );
+    await user.click(screen.getByRole("button", { name: "Change type…" }));
+    expect(onChangeType).toHaveBeenCalledWith("f-1");
+  });
+
+  it("offers no Change type… for a system field, a read-only one, or where the page gives none", () => {
+    const changeType = () =>
+      screen.queryByRole("button", { name: "Change type…" });
+    const { unmount } = render(
+      <Builder
+        initial={[systemTitle]}
+        fieldId="system_title"
+        onChangeType={vi.fn()}
+      />
+    );
+    expect(changeType()).toBeNull();
+    unmount();
+    const readOnly = render(
+      <Builder
+        initial={[excerpt]}
+        fieldId="f-1"
+        readOnly
+        onChangeType={vi.fn()}
+      />
+    );
+    expect(changeType()).toBeNull();
+    readOnly.unmount();
+    render(<Builder initial={[excerpt]} fieldId="f-1" />);
+    expect(changeType()).toBeNull();
+  });
+
   it("offers no delete for a system field", () => {
     render(<Builder initial={[systemTitle]} fieldId="system_title" />);
     expect(screen.queryByRole("button", { name: /delete field/i })).toBeNull();
-    expect(screen.getByLabelText(/^Name$/)).toBeDisabled();
+    expect(
+      screen.getByLabelText(/^Name in the database and API/)
+    ).toBeDisabled();
   });
 
   it("shows a code-first entity's field read-only, with no delete", () => {
@@ -205,12 +253,12 @@ describe("BuilderFieldSettings", () => {
     expect(screen.queryByRole("button", { name: /delete field/i })).toBeNull();
   });
 
-  it("adds Unique and Localized to Advanced, Unique held inside repeating rows", async () => {
+  it("adds Unique and Translatable to Advanced, Unique held inside repeating rows", async () => {
     const user = userEvent.setup();
     render(<Builder initial={[slides]} fieldId="f-caption" />);
     await user.click(screen.getByRole("tab", { name: "Advanced" }));
     expect(screen.getByRole("switch", { name: "Unique" })).toBeDisabled();
-    expect(screen.getByRole("switch", { name: "Localized" })).toBeEnabled();
+    expect(screen.getByRole("switch", { name: "Translatable" })).toBeEnabled();
   });
 
   it("leaves Unique open at the top level", async () => {
@@ -223,14 +271,19 @@ describe("BuilderFieldSettings", () => {
   // The header names the field's type the way the picker that created it did,
   // not by the internal id that stored data uses.
   describe("type name", () => {
+    // The line under the label: the plain type name, then the field's path.
     const headerType = () =>
-      screen.getByText("Type:").parentElement?.textContent;
+      screen
+        .getByTestId("field-type-mark")
+        .closest("header")
+        ?.querySelector("p")
+        ?.textContent?.split(" · ")[0];
 
     it("shows the plain type name", () => {
       render(
         <Builder initial={[{ ...excerpt, type: "richText" }]} fieldId="f-1" />
       );
-      expect(headerType()).toBe("Type: Rich text");
+      expect(headerType()).toBe("Rich text");
     });
 
     it("names a plugin-contributed type by the label the picker shows", () => {
@@ -252,7 +305,7 @@ describe("BuilderFieldSettings", () => {
             fieldId="f-1"
           />
         );
-        expect(headerType()).toBe("Type: Colour swatch");
+        expect(headerType()).toBe("Colour swatch");
       } finally {
         branding.current = {};
       }

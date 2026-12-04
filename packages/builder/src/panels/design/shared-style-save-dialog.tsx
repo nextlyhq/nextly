@@ -33,7 +33,7 @@ import {
 } from "@nextlyhq/ui";
 import * as React from "react";
 
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { lockViewOf } from "../../inspector/inspector";
 import { sharedStyleSlug } from "../../styles/shared-style-library";
 import {
@@ -99,7 +99,7 @@ async function storeAndApply(
  * the host hands it, answered as each new library arrives, and at most
  * {@link SAVE_AS_DRAWN_WAIT_MS}.
  */
-function useDrawnIn(
+export function useDrawnIn(
   library: readonly NamedClass[] | undefined
 ): (id: string) => Promise<void> {
   const latest = React.useRef(library);

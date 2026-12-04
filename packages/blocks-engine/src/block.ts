@@ -89,6 +89,20 @@ export interface PropSchema {
    */
   label?: string;
   /**
+   * For a prop holding words, what an editor shows, grayed, while it is empty
+   * ("Type text…"), so a new block is visible without holding words its
+   * author never wrote. Never stored and never drawn on a published page.
+   *
+   * Naming one also means the block is ADDED without the example's value for
+   * this prop: it starts empty and shows these words instead, while every
+   * other example value is still placed and the example stays whole for
+   * previews. For a list of words (an `array` of `text`), a new block starts
+   * with one empty item, and each empty item shows the words.
+   *
+   * @experimental
+   */
+  placeholder?: string;
+  /**
    * What an author calls each of a select's `options`, keyed by the stored
    * value: `{ lazy: "Load when near the screen" }`. An option left out is
    * shown as its value. The stored value never changes with its name.
@@ -362,6 +376,16 @@ export type BlockSupportValue = boolean | Record<string, boolean>;
  *   Settles at the end of the engine phase.
  */
 export type BlockSupports = Record<string, BlockSupportValue>;
+
+/**
+ * The kinds of replaced content a block type may say it renders
+ * (`BlockDefinition.replacedContent`): a picture, a video, or an embedded
+ * frame.
+ *
+ * @experimental Re-exported to plugin authors as `@nextlyhq/plugin-sdk/blocks`.
+ *   Settles once a block outside the core library declares it.
+ */
+export type BlockReplacedContent = "picture" | "video" | "embed";
 
 /** A path to an editor component, resolved through the admin import map. */
 export type ComponentPath = string;
@@ -803,6 +827,33 @@ export interface BlockDefinition<
   parent?: readonly string[];
   /** Style capabilities this block opts into. */
   supports?: BlockSupports;
+  /**
+   * Declared by a block that can really be disabled: one that renders a
+   * control a visitor may be unable to press, such as a `<button>` with the
+   * `disabled` attribute. Only such a block may store values for the
+   * `disabled` style state; validation refuses them on any other, and the
+   * editor offers the state only here.
+   *
+   * Declared, not guessed from the markup, because a link can't be disabled
+   * on the web: a block that sometimes renders an `<a>` still declares this
+   * when its other form is a real button, and the compiled `:disabled` rule
+   * simply never matches the link.
+   *
+   * @experimental
+   */
+  mayBeDisabled?: boolean;
+  /**
+   * The replaced content this block renders, where it renders one: a
+   * picture, a video or an embedded frame. That is where a picture's settings
+   * (how it fits its box, its focal point) have an effect.
+   *
+   * Read where no page has drawn the block to look at: a style edited on its
+   * own judges what a block of this type renders by it. A block on the page
+   * is judged by what it draws there, whatever this says.
+   *
+   * @experimental Settles once a block outside the core library declares it.
+   */
+  replacedContent?: BlockReplacedContent;
   /**
    * Renders the block. May be async.
    *

@@ -38,6 +38,7 @@ import {
 import { actorFromAuthContext } from "@nextly/auth/request-actor";
 import type { DispatchRequest } from "@nextly/services/dispatcher";
 
+import { getAIStatus } from "./api/ai-status";
 import {
   listApiKeys,
   getApiKeyById,
@@ -48,6 +49,7 @@ import {
 } from "./api/api-keys";
 import { readAccessCaller, readCaller } from "./api/authenticated-read";
 import { handleContentEventsRequest } from "./api/content-events";
+import { getContentMenu } from "./api/content-menu";
 import {
   getDashboardStats,
   getDashboardContent,
@@ -83,7 +85,15 @@ import { listJobsRoute } from "./api/jobs-list-route";
 import { runJobsRoute } from "./api/jobs-run-route";
 import { withLanguageCodeDeprecation } from "./api/language-code-deprecation";
 import { changeLanguages, getLanguages } from "./api/languages";
-import { getNoticeCount, getNotices, markNoticesRead } from "./api/notices";
+import {
+  getNoticeCount,
+  getNoticeKinds,
+  getNotices,
+  markNoticesRead,
+  markNoticesUnread,
+  markNoticesDone,
+  markNoticesUndone,
+} from "./api/notices";
 import { getPluginPanelNumbers } from "./api/plugin-panel-numbers";
 import {
   listPreviewLinks,
@@ -206,6 +216,7 @@ import {
   switchedOffExtensions,
   withheldFieldsOf,
 } from "./plugins/extension-switch";
+import { rewrittenRequest } from "./plugins/proxy/rewritten-request";
 import { assertNoRemovedWidgetKeys } from "./plugins/removed-widget-keys";
 import {
   pluginRouteAuthRequired,
@@ -440,6 +451,7 @@ const DIRECT_DISPATCH_SERVICES = new Set<string>([
   "releases",
   "workflows",
   "notices",
+  "ai",
   "jobs",
   "generalSettings",
   "languages",
@@ -603,6 +615,27 @@ async function handleDocumentLockRequest(
 }
 
 // ============================================================================
+// AI Direct Dispatch
+// ============================================================================
+
+/** The AI routes. */
+async function handleAIRequest(
+  req: Request,
+  method: string
+): Promise<Response> {
+  switch (method) {
+    case "getAIStatus":
+      return getAIStatus(req);
+    default:
+      // Thrown, so the shared handler supplies the canonical envelope.
+      throw NextlyError.notFound({
+        message: `Unknown AI operation: ${method}`,
+        logContext: { reason: "unknown-ai-operation", method },
+      });
+  }
+}
+
+// ============================================================================
 // Notices Direct Dispatch
 // ============================================================================
 
@@ -616,8 +649,16 @@ async function handleNoticesRequest(
       return getNotices(req);
     case "getNoticeCount":
       return getNoticeCount(req);
+    case "getNoticeKinds":
+      return getNoticeKinds(req);
     case "markNoticesRead":
       return markNoticesRead(req);
+    case "markNoticesUnread":
+      return markNoticesUnread(req);
+    case "markNoticesDone":
+      return markNoticesDone(req);
+    case "markNoticesUndone":
+      return markNoticesUndone(req);
     default:
       // Thrown, not answered by hand, so the shared handler supplies the
       // canonical envelope, request id and status, as for the jobs routes.
@@ -698,12 +739,14 @@ async function handleSchemaRequest(
 /**
  * The collection entry methods whose dispatcher handler reads through the
  * query service's filtered read: a list, a count and a read by id, which
- * answers an entry outside a read rule's filter as missing.
+ * answers an entry outside a read rule's filter as missing, and what changed
+ * in a translation's source, which is asked through that read.
  */
 const FILTERED_READ_METHODS: ReadonlySet<string> = new Set([
   "listEntries",
   "countEntries",
   "getEntry",
+  "getEntrySourceChange",
 ]);
 
 /**
@@ -719,6 +762,7 @@ const FILTERED_WRITE_METHODS: ReadonlySet<string> = new Set([
   "discardWorkingDraft",
   "takeLiveSharedValues",
   "autosaveEntry",
+  "keepEntryTranslation",
   "bulkUpdateEntries",
   "bulkDeleteEntries",
   "bulkUpdateByQuery",
@@ -783,6 +827,10 @@ export const COLLECTION_ENTRY_METHODS = new Set([
   "autosaveEntry",
   // Reading one back is a read of the entry's own content.
   "getEntryAutosave",
+  // What changed in a translated field's source is a read of the entry's own
+  // content; keeping its translation is authorized as an update of it.
+  "getEntrySourceChange",
+  "keepEntryTranslation",
 ]);
 
 /**
@@ -831,6 +879,9 @@ export const SINGLE_DOCUMENT_METHODS = new Set([
   "discardSingleWorkingDraft",
   // Taking the live shared values rewrites the pending change: an update too.
   "takeLiveSingleSharedValues",
+  // A read, named in the read branch below; keeping a translation is an update.
+  "getSingleSourceChange",
+  "keepSingleTranslation",
 ]);
 
 /**
@@ -880,6 +931,9 @@ const ROLE_AWARE_READ_METHODS = new Set([
   // A document's events run the same document gate, which reads roles.
   "listEntryEvents",
   "listSingleEvents",
+  // What changed in a field's source is read through the document's own read.
+  "getEntrySourceChange",
+  "getSingleSourceChange",
   // Where a field group is used, and the field-group list's use counts, name
   // only the collections and Singles the reader may read, by the read
   // decision that reads roles: without them a role-admitted owner is left out
@@ -1139,6 +1193,7 @@ async function resolveAuthorization(
         method === "getSingleVersion" ||
         method === "getSingleVersionDiff" ||
         method === "getSingleAutosave" ||
+        method === "getSingleSourceChange" ||
         method === "markSingleVersionSeen"
           ? "read"
           : "update";
@@ -1819,6 +1874,13 @@ async function serveServiceRequest(
   // body, so it intercepts before `req.text()` for the reason dashboard does.
   if (service === "notices") {
     return handleNoticesRequest(req, method);
+  }
+
+  // ==================== AI DIRECT DISPATCH ====================
+  // Owns its auth (requireAuthentication) and is read-only, so it intercepts
+  // before `req.text()`, as notices does.
+  if (service === "ai") {
+    return handleAIRequest(req, method);
   }
 
   // ==================== SCHEMA DIRECT DISPATCH (F10 PR 4) ====================
@@ -2576,6 +2638,9 @@ const SESSION_PRIVATE_METHODS = new Set([
   // the list nor the refusal is shared between callers.
   "listEntryEvents",
   "listSingleEvents",
+  // Which fields a caller may read decides what they are told of a source.
+  "getEntrySourceChange",
+  "getSingleSourceChange",
   // What a publish of every language would do is told only to a caller who
   // may publish, naming only the fields they may read.
   "previewPublishAllSingleLocales",
@@ -2808,6 +2873,15 @@ async function handleGet(req: Request, params: string[]): Promise<Response> {
     params[1] === "plugin-panel-numbers"
   ) {
     return withinBuiltInLimit(() => getPluginPanelNumbers(req));
+  }
+  // The signed-in reader's content types, internal ones left out: matched here
+  // for the same reason, before the public payload's branch.
+  if (
+    params.length === 2 &&
+    params[0] === "admin-meta" &&
+    params[1] === "content-menu"
+  ) {
+    return withinBuiltInLimit(() => getContentMenu(req));
   }
   if (params[0] === "admin-meta") {
     return withinBuiltInLimit(() => handleAdminMetaRequest());
@@ -3150,11 +3224,15 @@ export function createDynamicHandlers(options?: {
   }
 
   const GET = async (
-    req: Request,
+    incoming: Request,
     ctx: { params: Promise<{ params?: string[] }> }
   ): Promise<Response> => {
     const resolvedParams = await ctx.params;
     const paramsList = resolvedParams.params || [];
+    // A request the Nextly Proxy rewrote here reaches this route with the
+    // visitor's own address; every verb serves it as the address the rewrite
+    // named, query included, so a route reads what the rewrite put there.
+    const req = rewrittenRequest(incoming, paramsList);
     // The admin's startup request: several of its own GETs answered at once,
     // each sent through this whole GET (security, limits, its own route and
     // checks, date formatting), exactly as the admin sending it would be.
@@ -3182,11 +3260,12 @@ export function createDynamicHandlers(options?: {
   return {
     GET,
     POST: async (
-      req: Request,
+      incoming: Request,
       ctx: { params: Promise<{ params?: string[] }> }
     ) => {
       const resolvedParams = await ctx.params;
       const paramsList = resolvedParams.params || [];
+      const req = rewrittenRequest(incoming, paramsList);
       return withSecurity(
         req,
         limitBeforeRouting(paramsList, "POST", true),
@@ -3198,11 +3277,12 @@ export function createDynamicHandlers(options?: {
       );
     },
     PUT: async (
-      req: Request,
+      incoming: Request,
       ctx: { params: Promise<{ params?: string[] }> }
     ) => {
       const resolvedParams = await ctx.params;
       const paramsList = resolvedParams.params || [];
+      const req = rewrittenRequest(incoming, paramsList);
       return withSecurity(
         req,
         limitBeforeRouting(paramsList, "PUT", false),
@@ -3212,11 +3292,12 @@ export function createDynamicHandlers(options?: {
       );
     },
     PATCH: async (
-      req: Request,
+      incoming: Request,
       ctx: { params: Promise<{ params?: string[] }> }
     ) => {
       const resolvedParams = await ctx.params;
       const paramsList = resolvedParams.params || [];
+      const req = rewrittenRequest(incoming, paramsList);
       return withSecurity(
         req,
         limitBeforeRouting(paramsList, "PATCH", true),
@@ -3228,11 +3309,12 @@ export function createDynamicHandlers(options?: {
       );
     },
     DELETE: async (
-      req: Request,
+      incoming: Request,
       ctx: { params: Promise<{ params?: string[] }> }
     ) => {
       const resolvedParams = await ctx.params;
       const paramsList = resolvedParams.params || [];
+      const req = rewrittenRequest(incoming, paramsList);
       return withSecurity(
         req,
         limitBeforeRouting(paramsList, "DELETE", false),

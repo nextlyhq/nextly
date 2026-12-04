@@ -19,6 +19,7 @@ import { isConditionGated } from "../visibility";
 
 import type { BreakpointContext } from "./compile-page-breakpoints";
 import { compileStyleValues, type Declaration } from "./declarations";
+import { flowChildren, type PartRoute } from "./part-routing";
 import type { CssRule } from "./serialize";
 import { pushBoundedWarning, type WarningAllowance } from "./warning-allowance";
 
@@ -195,6 +196,10 @@ function spacesWithGap(display: string): boolean {
  * The display is compiled through the catalog rather than read raw, so a value
  * the stylesheet refuses changes nothing here either. Its warnings are already
  * reported by the envelope that emits the display, so they are not repeated.
+ *
+ * `routes` are the parts that take the container's `display`
+ * (`layoutRoutesOf`): the rule then reaches the children of the box the
+ * display is written on, the part, rather than the root's.
  */
 export function layoutModeRules(
   styles: unknown,
@@ -203,7 +208,8 @@ export function layoutModeRules(
   contexts: readonly BreakpointContext[],
   anchor: string,
   tokenPrefix: string,
-  stateSelectors: Readonly<Record<StyleState, string>>
+  stateSelectors: Readonly<Record<StyleState, string>>,
+  routes: readonly PartRoute[] = []
 ): CssRule[] {
   if (!isPlainRecord(styles)) return [];
   const rules: CssRule[] = [];
@@ -215,7 +221,11 @@ export function layoutModeRules(
       if (display === undefined) continue;
       rules.push({
         ...(context.atRule === undefined ? {} : { atRule: context.atRule }),
-        selector: `${anchor} :where(${container}${stateSelectors[state]} ${FLOW_CHILDREN})`,
+        selector: `${anchor} :where(${flowChildren(
+          container,
+          stateSelectors[state],
+          routes
+        ).join(", ")})`,
         declarations: [...(spacesWithGap(display) ? NO_FLOW_GAP : flow)],
       });
     }

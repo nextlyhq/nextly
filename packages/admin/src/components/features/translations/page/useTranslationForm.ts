@@ -24,7 +24,6 @@ import {
   useVersionConflict,
   type VersionConflict,
 } from "@admin/components/features/entries/EntryForm/useVersionConflict";
-import { relaxRequired } from "@admin/components/features/singles/identity-fields";
 import type { EditorRestore } from "@admin/components/features/versions/editor-restore";
 import { useFormRestore } from "@admin/components/features/versions/useEditorRestoreSurface";
 import { toast } from "@admin/components/ui";
@@ -190,6 +189,19 @@ export function useTranslationForm({
   );
   // A language other than the default may leave any field empty: its readers
   // are shown another language's. What a field does hold is still checked.
+  // `field` marked not-required, at both the flat (`field.required`) and
+  // nested (`field.validation.required`) shapes `generateClientSchema` reads.
+  const relaxRequired = (field: TranslationField): TranslationField => {
+    const validation = (field as { validation?: Record<string, unknown> })
+      .validation;
+    return {
+      ...field,
+      required: false,
+      ...(validation
+        ? { validation: { ...validation, required: false } }
+        : {}),
+    } as TranslationField;
+  };
   const resolver = useMemo(
     () =>
       zodResolver(

@@ -3,7 +3,7 @@ title: Visual Schema Builder
 description: Design Collections, Singles, and Field Groups visually with drag-and-drop instead of writing code.
 ---
 
-The **Visual Schema Builder** is Nextly's drag-and-drop schema designer. It produces the same registered Collections, Singles, and Field Groups that the code-first approach produces. It writes no TypeScript: `nextly generate:types` reads your config only, so entities made here get no generated types. Every entity it saves is also written into the UI-schema manifest (`db.uiSchemaFile`, default `./ui-schema.json`), which you commit — that is what `nextly migrate:create` reads. Every save, of any of the three kinds, also writes its change as a migration in `db.migrationsDir` (see [What a Builder save writes](#what-a-builder-save-writes)). See [Persistence](#persistence) and [Builder entities and production](/docs/guides/production-migrations#builder-entities-and-production). You can switch between the Visual Schema Builder and code-first definitions at any time — they are interchangeable per entity.
+The **Visual Schema Builder** is Nextly's drag-and-drop schema designer. It produces the same registered Collections, Singles, and Field Groups that the code-first approach produces. It writes no TypeScript itself: `nextly generate:types` and `nextly build` read the entities made here from the UI-schema manifest and type them beside your code-first ones, so a Direct API call naming one is checked like any other. Every entity it saves is also written into the UI-schema manifest (`db.uiSchemaFile`, default `./ui-schema.json`), which you commit — that is what `nextly migrate:create` reads. Every save, of any of the three kinds, also writes its change as a migration in `db.migrationsDir` (see [What a Builder save writes](#what-a-builder-save-writes)). See [Persistence](#persistence) and [Builder entities and production](/docs/guides/production-migrations#builder-entities-and-production). You can switch between the Visual Schema Builder and code-first definitions at any time — they are interchangeable per entity.
 
 The Schema Builder has three variants that share the same canvas, palette, and field editor:
 
@@ -48,6 +48,20 @@ Click a field on the canvas to slide the field editor over the palette. The edit
 | **Advanced**   | `unique` constraint, database `index`, and the `localized` flag, which keeps a value per language on a localized collection, Single or field group (see [Choose what gets translated](/docs/localization#choose-what-gets-translated)). |
 
 Conditional visibility supports type-aware operators (`equals`, `notEquals`, `contains`, `startsWith`, `endsWith`, `isEmpty`, `isNotEmpty`, numeric comparisons, `between`, date `before` / `after`, and boolean `isTrue` / `isNotTrue`).
+
+### Changing a field's type
+
+**Change type…** is in a field's settings and in its row menu. It opens the field picker on the field. A field you have not saved yet can become any type the Builder offers. A group or repeater that holds fields can become only the other, which keeps them.
+
+For a saved field, the picker marks each type by what the change does to the saved values: keeps every value, converts the values, or may lose some. A type the save would refuse whatever the values hold is shown as unavailable, with the reason. The save then checks the stored values, and refuses a change that would lose or cut one, naming the field. Inside a group or repeater it rewrites no value yet: a change that would have to rewrite one, such as a number becoming text, is refused there, even where the picker says it converts.
+
+The field keeps its name, label and help text, where and when it shows, Unique, Index, and the settings the new type also has. Its default value is dropped.
+
+**Localized** is kept where you have set it. A field you never set it on follows its type (see [Choose what gets translated](/docs/localization#choose-what-gets-translated)), so a text that becomes a number stops being translated. On a saved translated field that change is unavailable until you turn Localized off on the field and save. A field not saved yet that becomes a group or repeater does not take Localized with it: those have one structure in every language, and the fields inside choose what is translated.
+
+Text inside a group or repeater is translated beside its structure (see [Repeaters, groups and components keep one structure](/docs/localization#repeaters-groups-and-components-keep-one-structure)), and two changes of it are unavailable. A type that stops translating the text would leave each language's text behind, so the save refuses it too, until it can be converted there. A type that keeps it translated and does not keep every value can't be checked there yet. Add a new field beside it instead.
+
+The reverse is unavailable too: a value every language shares inside a group or repeater, such as a select or a date, becoming a type that is translated there. The next time the group or repeater is saved in one language, that language would take the value and the others would lose it. Turn Localized off on the field and save, then change its type: the value stays shared.
 
 ### Settings dialog
 
@@ -122,6 +136,8 @@ goes with the conversion.
 Repeater, Group, and Component fields can themselves contain fields, to any depth. Each level renders with a progressively darker background to make the hierarchy visible. A field group cannot be placed inside itself, directly or through other field groups: a save that would do so is refused, naming the field groups in the cycle (see [Field group nesting](/docs/configuration/field-groups#field-group-nesting)).
 
 A Component field embeds a reusable field group definition (created via the Field Groups Builder or `defineFieldGroup()`). It can target a single field group or a list of allowed field groups, and can be marked repeatable to act as an inline content zone.
+
+A field group's fields are read-only inside the collections, Singles and field groups that use it: they are changed only in the field group's own editor, and a change there reaches every one of them. A save of a host that adds, removes, edits or reorders them is refused, naming the field group, and so is a field moved between a host and a field group it uses, in either direction: the refusal names the field group and every collection, Single and field group using it, directly or through another field group. A field cannot be moved into or out of a Blocks field either, which holds blocks declared in code, not fields.
 
 ## Walkthrough: create a Blog Posts collection
 

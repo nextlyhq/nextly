@@ -73,7 +73,9 @@ export const Posts = defineCollection({
     // marked factory.
     blocks({
       name: "sections",
-      blocks: { allow: ["core/*"] },
+      // The core blocks and the site's placed components: `core/*` is exact
+      // and names no component, whose type is the engine's own.
+      blocks: { allow: ["core/*", "nextly/component-instance"] },
       admin: { condition: { field: "editorMode", equals: "page-builder" } },
     }),
     relationship({
@@ -110,7 +112,7 @@ export const Posts = defineCollection({
   versions: { drafts: true },
   admin: {
     useAsTitle: "title",
-    // Where a post previews: the address its `(frontend)/[...slug]` route
+    // Where a post previews: the address its `(frontend)/[[...slug]]` route
     // serves it at, so the editor's Preview, beside the form or in a tab,
     // shows the post as its template draws it. That route draws published
     // posts only: its draft gate speaks for pages, so a post never published

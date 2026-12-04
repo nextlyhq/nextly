@@ -1,7 +1,7 @@
 /**
  * What the pointer does on the canvas: a click selects, a context gesture
- * selects and finds the block a menu acts on, a list note's buttons do their
- * own thing, a move points the hovered block, and a click on the frame around
+ * selects and finds the block a menu acts on, a list note's buttons and an
+ * Entry content note's button do their own thing, a move points the hovered block, and a click on the frame around
  * the page lets go of the selection. Chrome drawn over the canvas is never
  * the page.
  *
@@ -9,12 +9,13 @@
  */
 
 import {
+  ENTRY_CONTENT_ACTION_ATTRIBUTE,
   LIST_ACTION_ATTRIBUTE,
   LIST_REF_ATTRIBUTE,
   NODE_ID_ATTRIBUTE,
 } from "@nextlyhq/blocks-react";
 import { useIsomorphicLayoutEffect } from "@nextlyhq/ui";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 
 import { CANVAS_ROOT_CLASS } from "../shell-state";
 
@@ -25,6 +26,7 @@ import type { CanvasProps } from "./canvas-props";
 import { keepClickedEntriesFor, rememberClickedEntries } from "./clicked-entry";
 import { isElement } from "./dom-kind";
 import { useHoveredBlockSetter } from "./hovered-block";
+import { richTextBodyField, usePreviewedCollection } from "./previewed-entry";
 import { selectionModeFor, type SelectionMode } from "./selection";
 
 /**
@@ -145,6 +147,54 @@ function listActionOf(target: EventTarget | null): string | null {
   );
 }
 
+/** The action an Entry content block's note offers, when a press landed on it. */
+function entryContentActionOf(target: EventTarget | null): string | null {
+  if (!isElement(target)) return null;
+  return (
+    target
+      .closest(`[${ENTRY_CONTENT_ACTION_ATTRIBUTE}]`)
+      ?.getAttribute(ENTRY_CONTENT_ACTION_ATTRIBUTE) ?? null
+  );
+}
+
+/** What the host does for a note's own button, by the note it is on. */
+interface NoteActions {
+  /** A list note's "Choose a field": take the author to the list's sort. */
+  readonly onListSortField?: (id: string) => void;
+  /**
+   * An Entry content note's "Replace with Rich text connected to …": put
+   * that Rich text block, connected to the field the note names, in the
+   * block's place.
+   */
+  readonly onUseRichText?: (id: string) => void;
+}
+
+/**
+ * Whether a press on block `id` landed on a note's own button the host acts
+ * on, having asked the host to: then the press does nothing else.
+ */
+function noteActionTaken(
+  target: EventTarget | null,
+  id: string,
+  notes: NoteActions
+): boolean {
+  if (
+    notes.onListSortField !== undefined &&
+    listActionOf(target) === "choose-sort-field"
+  ) {
+    notes.onListSortField(id);
+    return true;
+  }
+  if (
+    notes.onUseRichText !== undefined &&
+    entryContentActionOf(target) === "use-rich-text"
+  ) {
+    notes.onUseRichText(id);
+    return true;
+  }
+  return false;
+}
+
 /**
  * Which ids to mark, given what the host supplied.
  *
@@ -176,7 +226,8 @@ export function useCanvasPointer(
     | ((event: React.MouseEvent<HTMLDivElement>) => void)
     | undefined,
   marked: readonly string[],
-  onListSortField?: (id: string) => void
+  onListSortField?: (id: string) => void,
+  onUseRichText?: (id: string, field: string) => void
 ): {
   onClick: (event: React.MouseEvent<HTMLDivElement>) => void;
   onDoubleClick: (event: React.MouseEvent<HTMLDivElement>) => void;
@@ -186,6 +237,18 @@ export function useCanvasPointer(
   // A selection made any other way than a click on an entry forgets the
   // entries clicked, which the binding picker samples.
   useEffect(() => keepClickedEntriesFor(marked), [marked]);
+  // The field an Entry content note offers to connect, the one the note
+  // names.
+  const richTextField = richTextBodyField(usePreviewedCollection())?.name;
+  const notes = useMemo(
+    (): NoteActions => ({
+      ...(onListSortField === undefined ? {} : { onListSortField }),
+      ...(onUseRichText === undefined || richTextField === undefined
+        ? {}
+        : { onUseRichText: (id: string) => onUseRichText(id, richTextField) }),
+    }),
+    [onListSortField, onUseRichText, richTextField]
+  );
   const click = useCallback(
     (event: React.MouseEvent<HTMLDivElement>) => {
       if (onSelect === undefined || isChrome(event.target)) return;
@@ -196,15 +259,13 @@ export function useCanvasPointer(
         if (id !== null) onSelect(id, "replace");
         return;
       }
-      // A list note's "Choose a field", pressed or activated from the
-      // keyboard: the host selects the list and takes the author to its sort,
-      // in place of the plain selection a click inside the list makes.
-      if (
-        id !== null &&
-        onListSortField !== undefined &&
-        listActionOf(event.target) === "choose-sort-field"
-      ) {
-        onListSortField(id);
+      // A note's own button, pressed or activated from the keyboard: the
+      // host does what it offers, in place of a plain selection, and the
+      // click goes no further. What it offers may remove the button, and a
+      // framed canvas hears a click on an element no longer in the page as a
+      // click on its ground, which would let go of the block just selected.
+      if (id !== null && noteActionTaken(event.target, id, notes)) {
+        event.stopPropagation();
         return;
       }
       // A click on the canvas background resolves to null, which CLEARS the
@@ -214,7 +275,7 @@ export function useCanvasPointer(
       rememberClickedEntries(id, event.target);
       onSelect(id, selectionModeFor(event));
     },
-    [onSelect, onListSortField]
+    [onSelect, notes]
   );
   const doubleClick = useCallback(
     (event: React.MouseEvent<HTMLDivElement>) => {

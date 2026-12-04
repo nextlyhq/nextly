@@ -124,13 +124,13 @@ test.describe("the Block style section", () => {
       await toggle.click();
     }
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
-    await panel.getByRole("tab", { name: /^Colours/ }).click();
+    await panel.getByRole("tab", { name: /^Colors/ }).click();
     await expect(group).toHaveCount(0);
 
     await styleTabOf(page, FIRST);
     const line = inspector(page).locator(".nx-block-style__line");
     await expect(line).toHaveText(
-      "A saved style for every Section. Edit block styles"
+      "A block style for every Section. Edit block styles"
     );
     await line.getByRole("button", { name: "Edit block styles" }).click();
 
