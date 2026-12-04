@@ -33,8 +33,8 @@ import type { BreakpointRemoval } from "./use-breakpoint-removal";
 /** A note, its lead in the foreground. */
 function Note({ note }: { note: RemovalNote }): JSX.Element {
   return (
-    <p className="rounded-md bg-muted px-3 py-2.5 text-sm text-muted-foreground">
-      <strong className="font-medium text-foreground">{note.lead}</strong>{" "}
+    <p className="nx-pb-bp-step__note">
+      <strong className="nx-pb-bp-step__note-lead">{note.lead}</strong>{" "}
       {note.rest}
     </p>
   );
@@ -60,12 +60,12 @@ export function Actions({
     <div
       className={
         held
-          ? "sticky -bottom-6 -mb-6 flex items-center justify-end gap-2 bg-background pb-6 pt-3"
-          : "flex items-center justify-end gap-2"
+          ? "nx-pb-bp-step__actions nx-pb-bp-step__actions--held"
+          : "nx-pb-bp-step__actions"
       }
     >
       {note === undefined ? null : (
-        <p className="mr-auto text-sm text-muted-foreground">{note}</p>
+        <p className="nx-pb-bp-step__actions-note">{note}</p>
       )}
       {children}
     </div>
@@ -90,7 +90,7 @@ function CheckedRows({
     ...current.container,
   ];
   return (
-    <ul className="divide-y divide-border rounded-md border border-border">
+    <ul className="nx-pb-bp-step__sizes">
       {rows.map(def => {
         const dropped = !kept.has(def.id);
         return (
@@ -98,17 +98,17 @@ function CheckedRows({
             key={def.id}
             className={
               dropped
-                ? "flex items-center gap-2 px-3 py-2 text-sm text-muted-foreground line-through"
-                : "flex items-center gap-2 px-3 py-2 text-sm"
+                ? "nx-pb-bp-step__size nx-pb-bp-step__size--removed"
+                : "nx-pb-bp-step__size"
             }
           >
-            <span className="font-medium">{def.label}</span>
-            <span className="text-muted-foreground">
+            <span className="nx-pb-bp-step__name">{def.label}</span>
+            <span className="nx-pb-bp-step__muted">
               {def.maxWidth === undefined
                 ? "every width"
                 : `up to ${def.maxWidth} pixels`}
             </span>
-            {dropped ? <span className="sr-only">(removed)</span> : null}
+            {dropped ? <span className="nx-sr-only">(removed)</span> : null}
           </li>
         );
       })}
@@ -130,7 +130,7 @@ export function RemovalStepPanel(props: StepProps): JSX.Element {
     holder.current?.focus();
   }, [kind]);
   return (
-    <div ref={holder} tabIndex={-1} className="outline-none">
+    <div ref={holder} tabIndex={-1} className="nx-pb-bp-step__focus">
       <StepBody {...props} />
     </div>
   );
@@ -156,13 +156,13 @@ function StepBody({
   const { step } = removal;
   if (step.kind === "checking") {
     return (
-      <div className="space-y-3" data-breakpoint-removal="checking">
+      <div className="nx-pb-bp-step" data-breakpoint-removal="checking">
         <CheckedRows current={current} next={step.next} />
-        <p
-          role="status"
-          className="flex items-center gap-2 text-sm text-muted-foreground"
-        >
-          <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+        <p role="status" className="nx-pb-bp-step__checking">
+          <Loader2
+            className="nx-pb-setting__icon nx-pb-setting__icon--working"
+            aria-hidden="true"
+          />
           {checkingWords(step.labels)}
         </p>
         <Actions>
@@ -185,28 +185,28 @@ function StepBody({
   if (step.kind === "confirm") {
     const words = confirmWords(step.dryRun, current, step.next, baseLabel);
     return (
-      <div className="space-y-3" data-breakpoint-removal="confirm">
+      <div className="nx-pb-bp-step" data-breakpoint-removal="confirm">
         <section
           aria-labelledby="breakpoint-removal-title"
-          className="space-y-3 rounded-md border border-border p-4"
+          className="nx-pb-bp-step__box nx-pb-bp-step__box--wide"
         >
-          <h4 id="breakpoint-removal-title" className="text-base font-semibold">
+          <h4 id="breakpoint-removal-title" className="nx-pb-bp-step__title">
             {words.title}
           </h4>
-          <p className="text-sm text-muted-foreground">{words.intro}</p>
+          <p className="nx-pb-setting__note">{words.intro}</p>
           {words.removed.map(removed => (
-            <div key={removed.id} className="space-y-3">
+            <div key={removed.id} className="nx-pb-bp-step__removed">
               {words.removed.length > 1 ? (
-                <h5 className="text-sm font-medium">{removed.label}</h5>
+                <h5 className="nx-pb-bp-step__subtitle">{removed.label}</h5>
               ) : null}
-              <dl className="divide-y divide-border border-y border-border text-sm">
+              <dl className="nx-pb-bp-step__counts">
                 {removed.rows.map(row => (
-                  <div key={row.label} className="flex justify-between py-1.5">
-                    <dt className="text-muted-foreground">{row.label}</dt>
-                    <dd className="tabular-nums">
+                  <div key={row.label} className="nx-pb-bp-step__count">
+                    <dt className="nx-pb-bp-step__muted">{row.label}</dt>
+                    <dd className="nx-pb-bp-step__number">
                       {row.count}
                       {row.drafts === undefined ? null : (
-                        <span className="text-muted-foreground">
+                        <span className="nx-pb-bp-step__muted">
                           {" "}
                           · {row.drafts} with drafts
                         </span>
@@ -216,9 +216,7 @@ function StepBody({
                 ))}
               </dl>
               {removed.totals === null ? null : (
-                <p className="text-sm text-muted-foreground">
-                  {removed.totals}
-                </p>
+                <p className="nx-pb-setting__note">{removed.totals}</p>
               )}
               {removed.notes.map(note => (
                 <Note key={note.lead} note={note} />
@@ -311,28 +309,25 @@ export function WorkingStep({
   onClose: () => void;
 }): JSX.Element {
   return (
-    <div className="space-y-3" {...attrs}>
-      <section
-        aria-labelledby={titleId}
-        className="space-y-2 rounded-md border border-border p-4"
-      >
+    <div className="nx-pb-bp-step" {...attrs}>
+      <section aria-labelledby={titleId} className="nx-pb-bp-step__box">
         <h4
           ref={titleRef}
           tabIndex={titleRef === undefined ? undefined : -1}
           id={titleId}
-          className="text-base font-semibold outline-none"
+          className="nx-pb-bp-step__title"
         >
           {words.title}
         </h4>
-        <p className="text-sm text-muted-foreground">{words.body}</p>
+        <p className="nx-pb-setting__note">{words.body}</p>
         <div
           role="progressbar"
           aria-label={words.title}
-          className="relative h-1.5 overflow-hidden rounded-full bg-muted"
+          className="nx-pb-bp-step__progress"
         >
-          <div className="absolute inset-y-0 left-1/4 w-1/3 rounded-full bg-foreground motion-safe:animate-pulse" />
+          <div className="nx-pb-bp-step__progress-bar" />
         </div>
-        <p className="text-sm text-muted-foreground">{words.hint}</p>
+        <p className="nx-pb-setting__note">{words.hint}</p>
       </section>
       <Actions>
         <Button type="button" variant="outline" onClick={onClose}>
@@ -363,21 +358,21 @@ export function RefusedStep({
   children: JSX.Element | JSX.Element[];
 }): JSX.Element {
   return (
-    <div className="space-y-3" {...attrs}>
+    <div className="nx-pb-bp-step" {...attrs}>
       <section
         role="alert"
         aria-labelledby={titleId}
-        className="space-y-2 rounded-md border border-border p-4"
+        className="nx-pb-bp-step__box"
       >
         <h4
           ref={titleRef}
           tabIndex={titleRef === undefined ? undefined : -1}
           id={titleId}
-          className="text-base font-semibold text-destructive outline-none"
+          className="nx-pb-bp-step__title nx-pb-bp-step__title--refused"
         >
           {title}
         </h4>
-        <p className="text-sm text-muted-foreground">{message}</p>
+        <p className="nx-pb-setting__note">{message}</p>
       </section>
       <Actions>{children}</Actions>
     </div>
@@ -410,27 +405,27 @@ export function RemovalStatusRow({
     <div
       role="status"
       data-breakpoint-removal={step.kind}
-      className="flex items-start gap-2.5 rounded-md border border-border px-3.5 py-3 text-sm"
+      className="nx-pb-bp-step__status"
     >
       {row.icon === "going" ? (
         <Loader2
-          className="mt-0.5 size-4 shrink-0 animate-spin text-muted-foreground"
+          className="nx-pb-setting__icon nx-pb-setting__icon--fixed nx-pb-setting__icon--working nx-pb-setting__icon--muted nx-pb-bp-step__status-icon"
           aria-hidden="true"
         />
       ) : row.icon === "done" ? (
         <Check
-          className="mt-0.5 size-4 shrink-0 text-success"
+          className="nx-pb-setting__icon nx-pb-setting__icon--fixed nx-pb-setting__icon--success nx-pb-bp-step__status-icon"
           aria-hidden="true"
         />
       ) : (
         <TriangleAlert
-          className="mt-0.5 size-4 shrink-0 text-warning"
+          className="nx-pb-setting__icon nx-pb-setting__icon--fixed nx-pb-bp-step__status-icon nx-pb-bp-step__status-icon--left"
           aria-hidden="true"
         />
       )}
-      <div className="flex-1 space-y-0.5">
-        <p className="font-medium">{row.words.title}</p>
-        <p className="text-muted-foreground">
+      <div className="nx-pb-bp-step__status-words">
+        <p className="nx-pb-bp-step__name">{row.words.title}</p>
+        <p className="nx-pb-bp-step__muted">
           {offer === undefined
             ? row.words.hint
             : `${row.words.hint} ${offer.hint}`}

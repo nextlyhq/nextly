@@ -49,7 +49,7 @@ function FieldLocation({ location }: { location: string }): React.JSX.Element {
     <span
       // The whole of it on hover, where the bar's width cuts it short.
       title={location}
-      className="min-w-0 max-w-[20rem] shrink truncate text-sm text-muted-foreground"
+      className="nx-pb-top-bar__location"
       data-testid="builder-field-location"
     >
       {location}
@@ -502,14 +502,12 @@ const SetBarStart = React.memo(function SetBarStart({
     <>
       <span
         title={shown}
-        className="min-w-0 max-w-[20rem] shrink truncate text-sm font-medium"
+        className="nx-pb-top-bar__name"
         data-testid="builder-set-title"
       >
         {shown}
       </span>
-      <span className="shrink-0 text-xs text-muted-foreground">
-        Header & footer
-      </span>
+      <span className="nx-pb-top-bar__kind">Header & footer</span>
       <DocumentStatusPill />
       <HistoryButtons editor={history} inline={inline} />
     </>
