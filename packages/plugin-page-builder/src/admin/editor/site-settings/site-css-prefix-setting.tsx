@@ -180,17 +180,17 @@ export function SiteCssPrefixSetting({
     step.kind === "confirming" ? shadowsNote(step.uses, step.complete) : null;
 
   return (
-    <section aria-labelledby={`${id}-title`} className="space-y-2">
-      <h3 id={`${id}-title`} className="text-sm font-semibold">
+    <section aria-labelledby={`${id}-title`} className="nx-pb-site-prefix">
+      <h3 id={`${id}-title`} className="nx-pb-setting__title">
         Advanced
       </h3>
-      <div className="space-y-1.5">
+      <div className="nx-pb-site-prefix__field">
         <Label htmlFor={id}>CSS variable prefix</Label>
         {/* Not a form: Settings is drawn inside the page's own form. */}
-        <div className="flex items-center gap-2">
+        <div className="nx-pb-site-prefix__row">
           <Input
             id={id}
-            className="w-56 font-mono"
+            className="nx-pb-site-prefix__input"
             value={value}
             spellCheck={false}
             autoCapitalize="none"
@@ -223,7 +223,10 @@ export function SiteCssPrefixSetting({
             onClick={ask}
           >
             {step.kind === "counting" ? (
-              <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+              <Loader2
+                className="nx-pb-setting__icon nx-pb-setting__icon--working"
+                aria-hidden="true"
+              />
             ) : null}
             Change prefix
           </Button>
@@ -242,17 +245,15 @@ export function SiteCssPrefixSetting({
           ) : null}
         </div>
         {refusal === undefined ? null : (
-          <p id={refusalId} role="alert" className="text-sm text-destructive">
+          <p id={refusalId} role="alert" className="nx-pb-setting__refusal">
             {refusal}
           </p>
         )}
-        <p id={noteId} className="text-sm text-muted-foreground">
+        <p id={noteId} className="nx-pb-setting__note">
           {ownCssNote(prefix.current)}
         </p>
         {prefix.code === undefined ? null : (
-          <p className="text-sm text-muted-foreground">
-            {codeNote(prefix.code)}
-          </p>
+          <p className="nx-pb-setting__note">{codeNote(prefix.code)}</p>
         )}
         <StepWords step={step} />
       </div>
@@ -269,14 +270,14 @@ export function SiteCssPrefixSetting({
           }
         }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent className="nx-builder-tokens">
           <AlertDialogHeader>
             <AlertDialogTitle>{`Change the prefix to ${value}?`}</AlertDialogTitle>
             <AlertDialogDescription>
               {`The canvas and every published page switch to ${value} names at once. ${ownCssNote(prefix.current)}`}
             </AlertDialogDescription>
             {shadows === null ? null : (
-              <p className="text-sm text-muted-foreground">{shadows}</p>
+              <p className="nx-pb-site-prefix__shadows">{shadows}</p>
             )}
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -295,22 +296,22 @@ export function SiteCssPrefixSetting({
 function StepWords({ step }: { step: Step }): JSX.Element | null {
   if (step.kind === "saving") {
     return (
-      <p
-        role="status"
-        className="flex items-center gap-1.5 text-sm text-muted-foreground"
-      >
-        <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+      <p role="status" className="nx-pb-setting__status">
+        <Loader2
+          className="nx-pb-setting__icon nx-pb-setting__icon--working"
+          aria-hidden="true"
+        />
         Saving…
       </p>
     );
   }
   if (step.kind === "saved") {
     return (
-      <p
-        role="status"
-        className="flex items-center gap-1.5 text-sm text-muted-foreground"
-      >
-        <Check className="size-4 text-success" aria-hidden="true" />
+      <p role="status" className="nx-pb-setting__status">
+        <Check
+          className="nx-pb-setting__icon nx-pb-setting__icon--success"
+          aria-hidden="true"
+        />
         Saved
       </p>
     );
@@ -319,9 +320,12 @@ function StepWords({ step }: { step: Step }): JSX.Element | null {
     return (
       <p
         role="alert"
-        className="flex items-center gap-1.5 text-sm text-destructive"
+        className="nx-pb-setting__status nx-pb-setting__status--failed"
       >
-        <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
+        <AlertCircle
+          className="nx-pb-setting__icon nx-pb-setting__icon--fixed"
+          aria-hidden="true"
+        />
         {step.message}
       </p>
     );

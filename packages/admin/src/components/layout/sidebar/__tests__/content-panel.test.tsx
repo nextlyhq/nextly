@@ -11,7 +11,14 @@
  * with, or the group order the panel draws, fails here.
  */
 import { TooltipProvider } from "@nextlyhq/ui";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -713,5 +720,50 @@ describe("ContentPanel", () => {
     renderPanel();
 
     expect(outline()).toEqual(["Collections 2", "Authors", "Posts"]);
+  });
+});
+
+/**
+ * A collection removed from code is listed under Removed, last and folded.
+ * A reader on one of its pages would then find no link saying where they
+ * are, so arriving there opens Removed, as a press would, and a press folds
+ * it again there as on any heading.
+ */
+describe("ContentPanel — Removed, on one of its pages", () => {
+  const RETIRED_LIST = "/admin/collections/retired";
+
+  beforeEach(() => {
+    lists.collections = [
+      { id: "c1", name: "posts", label: "Posts" },
+      { id: "c9", name: "retired", label: "Retired", removedFromCode: true },
+    ];
+  });
+
+  const retiredLink = () =>
+    within(contentNav()).queryByRole("link", { name: /^Retired/ });
+
+  it("stays folded on any other page", () => {
+    renderPanel();
+    expect(heading("Removed")).toHaveAttribute("aria-expanded", "false");
+    expect(retiredLink()).toBeNull();
+  });
+
+  it("opens on arriving at one of its collections, showing where the reader is", async () => {
+    renderPanel({ isActive: href => href === RETIRED_LIST });
+    await waitFor(() =>
+      expect(heading("Removed")).toHaveAttribute("aria-expanded", "true")
+    );
+    expect(retiredLink()).not.toBeNull();
+  });
+
+  it("is folded again by a press there, and stays folded", async () => {
+    renderPanel({ isActive: href => href === RETIRED_LIST });
+    await waitFor(() =>
+      expect(heading("Removed")).toHaveAttribute("aria-expanded", "true")
+    );
+    fireEvent.click(heading("Removed"));
+    expect(heading("Removed")).toHaveAttribute("aria-expanded", "false");
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(heading("Removed")).toHaveAttribute("aria-expanded", "false");
   });
 });

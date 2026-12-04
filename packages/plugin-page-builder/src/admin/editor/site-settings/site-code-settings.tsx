@@ -454,12 +454,12 @@ export function SiteCodeSection(props: SiteCodeSectionProps): JSX.Element {
     <section
       ref={sectionRef}
       aria-labelledby="settings-code-title"
-      className="space-y-2"
+      className="nx-pb-site-code"
     >
-      <h3 id="settings-code-title" className="text-sm font-semibold">
+      <h3 id="settings-code-title" className="nx-pb-setting__title">
         Code
       </h3>
-      <p className="text-sm text-muted-foreground">
+      <p className="nx-pb-setting__note">
         Added to every published page: analytics, tag managers, verification
         tags.
       </p>
@@ -544,7 +544,7 @@ function ReadState({
 }): JSX.Element | null {
   if (read.error === null) return null;
   return (
-    <div className="flex items-center gap-3 text-sm">
+    <div className="nx-pb-site-code__unread">
       <span>{"The site's code could not be loaded."}</span>
       <Button type="button" variant="outline" size="sm" onClick={read.refetch}>
         Retry
@@ -574,9 +574,9 @@ function CssSummary({
   onReread: () => void;
 }): JSX.Element {
   return (
-    <div className="flex gap-3 px-3 py-2.5">
-      <dt className="w-24 shrink-0 font-medium">CSS</dt>
-      <dd className="flex flex-wrap items-center gap-3 text-muted-foreground">
+    <div className="nx-pb-site-code__summary-row">
+      <dt className="nx-pb-site-code__summary-term">CSS</dt>
+      <dd className="nx-pb-site-code__summary-css">
         {css.kind === "read" ? cssInWords(css.read.css) : null}
         {css.kind === "loading" ? "Reading…" : null}
         {css.kind === "failed" ? <CssUnread onReread={onReread} /> : null}
@@ -629,9 +629,9 @@ function Summary({
     stored.described.body.length === 0 &&
     (css.kind !== "read" || css.read.css.trim() === "");
   return (
-    <div className="space-y-3">
+    <div className="nx-pb-site-code__summary">
       {refresh.error === null ? null : (
-        <div className="flex items-center gap-3 text-sm">
+        <div className="nx-pb-site-code__unread">
           <span>
             {
               "The site's code could not be read again, so it can't be edited yet."
@@ -649,7 +649,12 @@ function Summary({
       )}
       {saved === undefined ? null : (
         <StatusRow
-          icon={<Check className="size-4 text-success" aria-hidden="true" />}
+          icon={
+            <Check
+              className="nx-pb-setting__icon nx-pb-setting__icon--success"
+              aria-hidden="true"
+            />
+          }
           title="Site code saved"
           role="status"
         >
@@ -660,19 +665,24 @@ function Summary({
       )}
       {cssSaved ? (
         <StatusRow
-          icon={<Check className="size-4 text-success" aria-hidden="true" />}
+          icon={
+            <Check
+              className="nx-pb-setting__icon nx-pb-setting__icon--success"
+              aria-hidden="true"
+            />
+          }
           title="Site CSS saved"
           role="status"
         >
           It applies to every published page at once.
         </StatusRow>
       ) : null}
-      <dl className="divide-y rounded-md border text-sm">
+      <dl className="nx-pb-site-code__summary-list">
         <CssSummary css={css} onReread={onRereadCss} />
         {PLACES.map(place => (
-          <div key={place.slot} className="flex gap-3 px-3 py-2.5">
-            <dt className="w-24 shrink-0 font-medium">{place.label}</dt>
-            <dd className="text-muted-foreground">
+          <div key={place.slot} className="nx-pb-site-code__summary-row">
+            <dt className="nx-pb-site-code__summary-term">{place.label}</dt>
+            <dd className="nx-pb-site-code__summary-value">
               {stored.described[place.slot].length === 0
                 ? "Nothing yet"
                 : stored.described[place.slot].join(", ")}
@@ -680,7 +690,7 @@ function Summary({
           </div>
         ))}
       </dl>
-      <div className="flex flex-wrap items-center gap-3">
+      <div className="nx-pb-site-code__summary-actions">
         <Button
           type="button"
           variant="outline"
@@ -707,7 +717,7 @@ function LastChanged({ stored }: { stored: SiteCodeRead }): JSX.Element | null {
     ...(sameYear ? {} : { year: "numeric" }),
   });
   return (
-    <span className="text-xs text-muted-foreground">
+    <span className="nx-pb-site-code__changed">
       Last changed {day}
       {stored.changedBy === null ? "" : ` by ${stored.changedBy}`}
     </span>
@@ -768,7 +778,7 @@ function CssEditor({
     );
   }
   return (
-    <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
+    <div className="nx-pb-site-code__reading">
       {css.load.kind === "failed" ? (
         <CssUnread onReread={css.onReread} />
       ) : (
@@ -815,11 +825,11 @@ function Editor({
     : PLACES.find(place => (refused?.[place.slot].refusals.length ?? 0) > 0)
         ?.slot;
   return (
-    <div className="space-y-4">
+    <div className="nx-pb-site-code__editor">
       <Alert variant="warning">
-        <TriangleAlert className="size-4" aria-hidden="true" />
+        <TriangleAlert className="nx-pb-setting__icon" aria-hidden="true" />
         <AlertDescription>
-          <strong className="font-semibold">
+          <strong className="nx-pb-site-code__warning-lead">
             Code here runs on every page, with the access of whoever views it.
           </strong>{" "}
           Only add code from sources you trust.
@@ -844,10 +854,14 @@ function Editor({
           working={working}
         />
       ))}
-      <p className="flex items-center gap-2 text-xs text-muted-foreground">
+      <p className="nx-pb-site-code__policy">
         <span
           aria-hidden="true"
-          className={`size-2 shrink-0 rounded-full ${policyDeclared ? "bg-success" : "bg-muted-foreground"}`}
+          className={
+            policyDeclared
+              ? "nx-pb-site-code__policy-dot nx-pb-site-code__policy-dot--declared"
+              : "nx-pb-site-code__policy-dot"
+          }
         />
         {policyDeclared
           ? "Checked against the policy this site declares, and the one it sends."
@@ -913,21 +927,25 @@ export function PlaceEditor({
     ...(refusals.length > 0 ? [refusedId] : []),
   ].join(" ");
   return (
-    <div className="space-y-1.5">
-      <div className="flex items-baseline justify-between gap-3">
-        <label htmlFor={id} className="text-sm font-medium">
+    <div className="nx-pb-site-code__place">
+      <div className="nx-pb-site-code__place-head">
+        <label htmlFor={id} className="nx-pb-site-code__place-label">
           {label}
         </label>
         <span
           id={countId}
-          className={`text-xs ${over ? "text-destructive" : "text-muted-foreground"}`}
+          className={
+            over
+              ? "nx-pb-site-code__count nx-pb-site-code__count--over"
+              : "nx-pb-site-code__count"
+          }
         >
           {value.length.toLocaleString()} of{" "}
           {SITE_CODE_LIMITS.slotChars.toLocaleString()} characters
         </span>
       </div>
       {hint === undefined ? null : (
-        <p id={hintId} className="text-xs text-muted-foreground">
+        <p id={hintId} className="nx-pb-site-code__hint">
           {hint}
         </p>
       )}
@@ -944,23 +962,24 @@ export function PlaceEditor({
         aria-invalid={refusals.length > 0 || over}
         aria-describedby={describedBy}
         // Red-edged while it holds what can't be stored, as its list below.
-        className={`resize-y bg-muted/40 font-mono text-xs leading-relaxed ${refusals.length > 0 || over ? "border-destructive" : ""}`}
+        className={
+          refusals.length > 0 || over
+            ? "nx-pb-site-code__box nx-pb-site-code__box--refused"
+            : "nx-pb-site-code__box"
+        }
       />
       {refusals.length === 0 ? null : (
-        <div
-          id={refusedId}
-          className="rounded-md border border-l-4 border-l-destructive bg-destructive-50 p-3 text-sm dark:bg-destructive-950"
-        >
-          <p className="mb-1 font-medium text-destructive-900 dark:text-destructive-100">
+        <div id={refusedId} className="nx-pb-site-code__refused">
+          <p className="nx-pb-site-code__refused-title">
             {"This can't be saved yet"}
           </p>
-          <ul className="list-disc space-y-0.5 pl-5">
+          <ul className="nx-pb-site-code__refused-list">
             {refusals.map((refusal, index) => (
               <li
                 key={`${index}-${refusal}`}
                 ref={index === 0 ? firstRefusal : undefined}
                 tabIndex={index === 0 ? -1 : undefined}
-                className="outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="nx-pb-site-code__refusal"
               >
                 {refusal}
               </li>
@@ -1094,21 +1113,21 @@ function FindingsList({
   findings: readonly Seen[];
 }): JSX.Element {
   return (
-    <ul className="mb-3 divide-y border-y text-sm">
+    <ul className="nx-pb-site-code__findings">
       {findings.map(({ finding, sources }) => (
         <li
           key={`${finding.slot}-${finding.index}-${finding.directive}-${finding.message}`}
-          className="flex flex-wrap gap-x-3 gap-y-0.5 py-2"
+          className="nx-pb-site-code__finding"
         >
-          <span className="w-40 shrink-0 text-muted-foreground">
+          <span className="nx-pb-site-code__finding-place">
             {finding.slot === "head" ? "Head" : "End of body"},{" "}
             {ordinal(finding.index)} element
           </span>
-          <span className="min-w-0 flex-1 break-words">
+          <span className="nx-pb-site-code__finding-message">
             {sentence(finding.message)}
             {finding.level === "warning" ? " (reported only)" : ""}
           </span>
-          <span className="whitespace-nowrap text-xs text-muted-foreground">
+          <span className="nx-pb-site-code__finding-source">
             {finding.directive} · {sources.join(", ")}
           </span>
         </li>
@@ -1135,7 +1154,10 @@ function NotesRow({
   return (
     <StatusRow
       icon={
-        <Info className="size-4 text-muted-foreground" aria-hidden="true" />
+        <Info
+          className="nx-pb-setting__icon nx-pb-setting__icon--muted"
+          aria-hidden="true"
+        />
       }
       title="Some of what you wrote won't be kept"
     >
@@ -1166,20 +1188,20 @@ export function PolicyFindings({
   const findings = findingsOf(checked);
   const allow = allowGroupsOf(checked);
   return (
-    <div className="space-y-3">
+    <div className="nx-pb-site-code__review">
       <NotesRow checked={checked} />
-      <div className="rounded-lg border border-l-4 border-l-warning p-4">
-        <h4 className="mb-1.5 text-base font-semibold">
+      <div className="nx-pb-site-code__finding-box nx-pb-site-code__finding-box--blocked">
+        <h4 className="nx-pb-site-code__finding-title">
           {"The site's security policy would block some of this code"}
         </h4>
-        <p className="mb-3 text-sm text-muted-foreground">
+        <p className="nx-pb-site-code__finding-lead">
           {
             "Pages keep loading, but these parts won't run until the policy allows them."
           }
         </p>
         <FindingsList findings={findings} />
         {allow.length === 0 ? null : (
-          <div className="mb-3 space-y-2 rounded-md bg-muted p-3 text-sm text-muted-foreground">
+          <div className="nx-pb-site-code__allow">
             {allow.map(group => (
               <ToAllow key={group.label} group={group} />
             ))}
@@ -1187,18 +1209,18 @@ export function PolicyFindings({
               href={SITE_CODE_POLICY_DOCS_HREF}
               target="_blank"
               rel="noreferrer"
-              className="inline-block font-medium text-foreground underline underline-offset-4"
+              className="nx-pb-site-code__allow-link"
             >
               How site code and your policy work
             </a>
           </div>
         )}
-        <div className="flex items-start gap-2 text-sm">
+        <div className="nx-pb-site-code__understood">
           <Checkbox
             id={understoodId}
             checked={understood}
             onCheckedChange={value => setUnderstood(value === true)}
-            className="mt-0.5"
+            className="nx-pb-site-code__understood-box"
           />
           <label htmlFor={understoodId}>
             {
@@ -1240,9 +1262,9 @@ function ToAllow({ group }: { group: AllowGroup }): JSX.Element {
   };
   return (
     <div>
-      <div className="mb-1.5 flex items-center justify-between gap-3">
+      <div className="nx-pb-site-code__allow-head">
         <span>
-          <strong className="font-medium text-foreground">To allow it,</strong>{" "}
+          <strong className="nx-pb-site-code__allow-lead">To allow it,</strong>{" "}
           add to {group.label}:
         </span>
         <Button
@@ -1253,19 +1275,17 @@ function ToAllow({ group }: { group: AllowGroup }): JSX.Element {
           aria-label={copied ? "Copied" : `Copy what to add to ${group.label}`}
         >
           {copied ? (
-            <Check className="size-4" aria-hidden="true" />
+            <Check className="nx-pb-setting__icon" aria-hidden="true" />
           ) : (
-            <Copy className="size-4" aria-hidden="true" />
+            <Copy className="nx-pb-setting__icon" aria-hidden="true" />
           )}
           {copied ? "Copied" : "Copy"}
         </Button>
       </div>
-      <ul className="space-y-1">
+      <ul className="nx-pb-site-code__allow-lines">
         {lines.map(line => (
           <li key={line}>
-            <code className="break-words rounded bg-background px-1 py-0.5 font-mono text-xs text-foreground">
-              {line}
-            </code>
+            <code className="nx-pb-site-code__allow-line">{line}</code>
           </li>
         ))}
       </ul>
@@ -1296,14 +1316,14 @@ export function Review({
 }): JSX.Element {
   const reported = findingsOf(checked);
   return (
-    <div className="space-y-3">
+    <div className="nx-pb-site-code__review">
       <NotesRow checked={checked} />
       {reported.length === 0 ? null : (
-        <div className="rounded-lg border p-4">
-          <h4 className="mb-1.5 text-base font-semibold">
+        <div className="nx-pb-site-code__finding-box">
+          <h4 className="nx-pb-site-code__finding-title">
             {"The site's report-only policy would report some of this code"}
           </h4>
-          <p className="mb-3 text-sm text-muted-foreground">
+          <p className="nx-pb-site-code__finding-lead">
             It blocks nothing, but reports these parts each time they run.
           </p>
           <FindingsList findings={reported} />
@@ -1312,7 +1332,10 @@ export function Review({
       {noPolicyKnown(checked) ? (
         <StatusRow
           icon={
-            <Info className="size-4 text-muted-foreground" aria-hidden="true" />
+            <Info
+              className="nx-pb-setting__icon nx-pb-setting__icon--muted"
+              aria-hidden="true"
+            />
           }
           title="No security policy is known for this site, so nothing was checked against one"
         >
@@ -1351,11 +1374,11 @@ function StatusRow({
   children: ReactNode;
 }): JSX.Element {
   return (
-    <div role={role} className="flex gap-2.5 rounded-md border p-3">
-      <span className="mt-0.5 shrink-0">{icon}</span>
-      <div className="space-y-0.5">
-        <p className="text-sm font-medium">{title}</p>
-        <p className="text-xs text-muted-foreground">{children}</p>
+    <div role={role} className="nx-pb-site-code__status-row">
+      <span className="nx-pb-site-code__status-icon">{icon}</span>
+      <div className="nx-pb-site-code__status-words">
+        <p className="nx-pb-site-code__status-title">{title}</p>
+        <p className="nx-pb-site-code__status-detail">{children}</p>
       </div>
     </div>
   );
@@ -1380,17 +1403,15 @@ function Actions({
   children: ReactNode;
 }): JSX.Element {
   return (
-    <div className="sticky -bottom-6 z-10 -mx-6 -mb-6 space-y-2 border-t bg-background px-6 pb-6 pt-4">
+    <div className="nx-pb-site-code__actions">
       {/* The hint takes what room is left and wraps; the buttons stay
           together on its line. */}
-      <div className="flex items-center gap-4">
-        <span className="min-w-0 flex-1 text-xs text-muted-foreground">
-          {hint}
-        </span>
-        <div className="flex shrink-0 items-center gap-2">
+      <div className="nx-pb-site-code__actions-row">
+        <span className="nx-pb-site-code__actions-hint">{hint}</span>
+        <div className="nx-pb-site-code__actions-buttons">
           {working ? (
             <Loader2
-              className="size-4 animate-spin text-muted-foreground"
+              className="nx-pb-setting__icon nx-pb-setting__icon--working nx-pb-setting__icon--muted"
               aria-label="Checking"
             />
           ) : null}
@@ -1398,7 +1419,7 @@ function Actions({
         </div>
       </div>
       {problem === null ? null : (
-        <p role="alert" className="text-right text-sm text-destructive">
+        <p role="alert" className="nx-pb-site-code__actions-problem">
           {problem}
         </p>
       )}
