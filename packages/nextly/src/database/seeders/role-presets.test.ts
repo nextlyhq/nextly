@@ -361,6 +361,17 @@ describe("a plugin's permission that names the presets it is for", () => {
     expect(holders(manageAI, reach)).toEqual(["admin"]);
   });
 
+  it("means it whatever case the plugin writes its action in", () => {
+    // Named for Author, a plugin's "Manage" or "Delete" is still not Author's.
+    const named: PresetReach = {
+      presetsFor: () => new Set(["admin", "author"]),
+    };
+    expect(holders(perm("Manage", "ai-settings", AI), named)).toEqual([
+      "admin",
+    ]);
+    expect(holders(perm("Delete", "ai-cache", AI), named)).toEqual(["admin"]);
+  });
+
   it("is a plugin's: a permission the app's config declares keeps presets that only narrow", () => {
     const appUse = perm("use", "ai", "app");
     expect(holders(appUse, reach)).toEqual(["admin"]);

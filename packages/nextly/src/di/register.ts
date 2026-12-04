@@ -64,7 +64,10 @@ import { createAdapterFromEnv, validateDatabaseEnv } from "../database/factory";
 import { resolveRelations } from "../database/resolve-relations";
 import type { SchemaRegistry } from "../database/schema-registry";
 import { requireNextly } from "../direct-api/nextly";
-import { refuseAIPluginsUnderLock } from "../domains/ai/ai-switch";
+import {
+  aiLockSnapshot,
+  refuseAIPluginsUnderLock,
+} from "../domains/ai/ai-switch";
 import { resealPrincipalDigestKeyAtBoot } from "../domains/audit/erase-principal";
 import type { ResolvedAuditRetentionConfig } from "../domains/audit/retention-config";
 import type { ApiKeyService } from "../domains/auth/services/api-key-service";
@@ -3856,10 +3859,8 @@ export async function resolveBootPlugins(config: NextlyServiceConfig): Promise<{
   // AI locked off (`NEXTLY_AI=off`, or the config's `ai: "off"`) stops a start
   // that configures an AI-providing plugin, here and before anything else, so
   // the plugin's `setup` and `init` never run and it registers nothing.
-  refuseAIPluginsUnderLock(config.plugins ?? [], {
-    environment: process.env,
-    configuration: config.ai === "off",
-  });
+  const aiLock = aiLockSnapshot(config);
+  refuseAIPluginsUnderLock(config.plugins ?? [], aiLock);
 
   // The consent is read once, here, from the config as the app passed it,
   // and held as a frozen copy: the re-resolution below runs against the SAME
@@ -3917,13 +3918,10 @@ export async function resolveBootPlugins(config: NextlyServiceConfig): Promise<{
     consent: pluginConsent,
     declared: preSetup,
   });
-  // A `setup` transformer can add a plugin; the lock is read again over the
-  // final list, before any plugin's `init`, so one it added that provides AI
-  // is refused as a declared one is.
-  refuseAIPluginsUnderLock(transformed.config.plugins ?? [], {
-    environment: process.env,
-    configuration: config.ai === "off",
-  });
+  // A `setup` transformer can add a plugin; the final list is checked against
+  // the lock as it stood before any `setup` ran, before any plugin's `init`,
+  // so one it added that provides AI is refused as a declared one is.
+  refuseAIPluginsUnderLock(transformed.config.plugins ?? [], aiLock);
   // The unmatched-consent warnings are judged against the FINAL list — the
   // configuration that actually runs and receives the grants. Judged on the
   // pre-transform list, a `setup` transformer removing a listed plugin

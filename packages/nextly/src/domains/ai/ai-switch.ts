@@ -42,6 +42,22 @@ function aiLockSource({
   return configuration === true ? "configuration" : null;
 }
 
+/**
+ * The lock's sources as they stand now, copied: the variable's value and the
+ * configuration's setting. A start takes it once, before any plugin's `setup`
+ * runs, and every refusal after reads this copy, so a `setup` that changes
+ * the environment cannot lift the lock for a plugin it adds.
+ */
+export function aiLockSnapshot(
+  config: { ai?: unknown },
+  environment: Readonly<Record<string, string | undefined>> = process.env
+): AILockSources {
+  return {
+    environment: { [AI_LOCK_VARIABLE]: environment[AI_LOCK_VARIABLE] },
+    configuration: config.ai === AI_LOCK_OFF,
+  };
+}
+
 /** Whether these sources lock AI off, read from {@link aiLockSource}. */
 export function aiLockedOff(sources: AILockSources): boolean {
   return aiLockSource(sources) !== null;

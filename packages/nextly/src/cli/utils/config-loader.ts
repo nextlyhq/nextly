@@ -31,7 +31,10 @@ import {
 } from "../../collections/config/define-config";
 import { assertOpensIn } from "../../collections/config/opens-in";
 import type { NextlyServiceConfig } from "../../di/register";
-import { refuseAIPluginsUnderLock } from "../../domains/ai/ai-switch";
+import {
+  aiLockSnapshot,
+  refuseAIPluginsUnderLock,
+} from "../../domains/ai/ai-switch";
 import { emailRetentionAfterTransform } from "../../domains/email/retention-config";
 import { judgeFieldGroupCyclesAtStart } from "../../domains/field-groups/field-group-cycles";
 import {
@@ -945,10 +948,8 @@ async function loadConfigInternal(
     // AI locked off (`NEXTLY_AI=off`, or the config's `ai: "off"`) refuses a
     // config listing a plugin that provides AI before any plugin's `setup`
     // runs, as the boot does, so a command or a reload runs none of its code.
-    refuseAIPluginsUnderLock(config.plugins ?? [], {
-      environment: process.env,
-      configuration: config.ai === "off",
-    });
+    const aiLock = aiLockSnapshot(config);
+    refuseAIPluginsUnderLock(config.plugins ?? [], aiLock);
 
     // Resolve (validate + topo order) before running setups, mirroring the
     // runtime boot (register.ts) so both paths agree (D5/D6/D7).
@@ -1025,12 +1026,10 @@ async function loadConfigInternal(
         }
       ).config;
       const transformedPlugins: PluginDefinition[] = transformedConfig.plugins;
-      // A `setup` transformer can add a plugin; the lock is read again over
-      // the final list, so one it added that provides AI is refused too.
-      refuseAIPluginsUnderLock(transformedPlugins, {
-        environment: process.env,
-        configuration: config.ai === "off",
-      });
+      // A `setup` transformer can add a plugin; the final list is checked
+      // against the lock as it stood before any `setup` ran, so one it added
+      // that provides AI is refused too.
+      refuseAIPluginsUnderLock(transformedPlugins, aiLock);
 
       // Fold plugin contributions. Extend targets that aren't code/plugin
       // entities are DEFERRED (candidate Builder/UI-schema targets) rather than

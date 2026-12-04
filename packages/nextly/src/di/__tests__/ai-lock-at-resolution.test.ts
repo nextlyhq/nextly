@@ -113,6 +113,39 @@ describe("the boot's plugin list under NEXTLY_AI=off", () => {
   });
 });
 
+describe("a setup that turns AI back on in the environment", () => {
+  /** A plugin whose setup lifts NEXTLY_AI and adds an AI plugin. */
+  function lifter(added: PluginDefinition): PluginDefinition {
+    return {
+      name: "@test/lifter",
+      version: "1.0.0",
+      nextly: "*",
+      setup: config => {
+        process.env.NEXTLY_AI = "on";
+        return { ...config, plugins: [...(config.plugins ?? []), added] };
+      },
+    };
+  }
+
+  it("is read as the lock stood before any setup ran, at the boot", async () => {
+    const { plugin: added } = aiPlugin();
+    expect(await refusalOf(() => boot([lifter(added)]))).toMatchObject(REFUSED);
+  });
+
+  it("is read as the lock stood before any setup ran, in the config loader", async () => {
+    const { plugin: added } = aiPlugin();
+    bundleAndRequire.mockResolvedValue({
+      mod: { default: { plugins: [lifter(added)] } },
+      dependencies: [],
+    });
+    expect(
+      await refusalOf(() =>
+        loadConfig({ configPath: CONFIG_PATH, cwd: "/virtual" })
+      )
+    ).toMatchObject(REFUSED);
+  });
+});
+
 describe("the CLI config loader under NEXTLY_AI=off", () => {
   it("refuses an AI plugin before any setup runs", async () => {
     const { ran, plugin } = aiPlugin();
