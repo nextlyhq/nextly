@@ -16,6 +16,25 @@
   color: var(--nx-builder-text-muted);
 }
 
+/* A smaller note: a hint under a field, or what a button just did. */
+.nx-pb-setting__hint {
+  font-size: var(--text-xs);
+  line-height: var(--text-xs--line-height);
+  color: var(--nx-builder-text-muted);
+}
+
+/* A field's name where no form label draws it. */
+.nx-pb-setting__label {
+  font-size: var(--text-sm);
+  font-weight: 500;
+  line-height: var(--text-sm--line-height);
+}
+
+/* An address or a code, as typed. */
+.nx-pb-setting__mono {
+  font-family: var(--font-mono);
+}
+
 .nx-pb-setting__refusal {
   font-size: var(--text-sm);
   line-height: var(--text-sm--line-height);
