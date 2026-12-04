@@ -20,6 +20,7 @@ import {
 } from "@admin/components/icons";
 import { buildRoute, ROUTES } from "@admin/constants/routes";
 import { useLogout } from "@admin/hooks/useLogout";
+import { adminMediaSrc } from "@admin/lib/media-utils";
 import { navigateTo } from "@admin/lib/navigation";
 
 interface ResponsiveHeaderProps {
@@ -67,7 +68,10 @@ export function ResponsiveHeader({
                 className="group inline-flex items-center justify-center h-9 w-9 p-0 rounded-md text-muted-foreground  border border-border border-transparent hover-subtle-row transition-all duration-200 outline-none focus-visible:bg-background focus-visible:border-primary! focus-visible:ring-1 focus-visible:ring-primary! cursor-pointer relative"
               >
                 <Avatar className="h-full w-full bg-transparent transition-all duration-200">
-                  <AvatarImage src={user?.avatar} alt={user?.name || "User"} />
+                  <AvatarImage
+                    src={adminMediaSrc(user?.avatar)}
+                    alt={user?.name || "User"}
+                  />
                   <AvatarFallback className="bg-transparent text-current text-sm font-bold">
                     {user?.name?.charAt(0)?.toUpperCase() || "U"}
                   </AvatarFallback>

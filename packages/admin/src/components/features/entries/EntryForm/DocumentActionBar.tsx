@@ -823,7 +823,7 @@ function OptionRow({
         // `onSelect`, which Radix withholds from a disabled item.
         onSelect={binding.onSelect}
         data-action={action.id}
-        className={cn(danger && "text-destructive focus:text-destructive")}
+        variant={danger ? "destructive" : undefined}
         {...reasonAttributes(reason)}
       >
         <ActionRow label={action.label} reason={reason} />
@@ -1032,7 +1032,7 @@ function DocumentMenu({
               disabled={reasonFor(action, binding) !== undefined}
               onClick={binding.onSelect}
               data-action={action.id}
-              className="text-destructive focus:text-destructive"
+              variant="destructive"
               {...reasonAttributes(reasonFor(action, binding))}
             >
               <ActionRow

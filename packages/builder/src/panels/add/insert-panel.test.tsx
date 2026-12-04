@@ -43,7 +43,7 @@ import {
 import { NoticeSinkProvider } from "../../shell/builder-notices";
 import { InsertPanel } from "./insert-panel";
 import { besidePanel } from "./insert-panel-summon";
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { EMPTY_SELECTION } from "../../canvas/selection";
 import { chromeStylesheetSource } from "../../styles/chrome-stylesheet";
 

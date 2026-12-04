@@ -23,7 +23,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 
 import { CONTENT_CONTROL_TYPES, contentControlFor } from "./content-controls";
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { inspectSelection } from "../inspector";
 import { InspectorPanel } from "../inspector-panel";
 

@@ -26,7 +26,7 @@ import { Button } from "@nextlyhq/ui";
 import { Plus } from "lucide-react";
 import * as React from "react";
 
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import type { Rect } from "../geometry";
 import { ADD_LINK_ITEM } from "../inspector/content/menu-links-control";
 import { CANVAS_ROOT_CLASS } from "../shell-state";

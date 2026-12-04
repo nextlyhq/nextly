@@ -3,7 +3,9 @@
  * or from Layers, the sidebar says what it is, where it comes from, how many
  * pages show it and how to change it; Delete removes nothing and says why;
  * its marks are drawn inside it, never over the page; the pointer crossing
- * its edge switches the outline once.
+ * its edge switches the outline once. On the Homepage, a Single, the site
+ * default is drawn, and its card and Delete send a different header to the
+ * list of headers & footers rather than Page settings.
  *
  * Seeded through the admin API: a header and a footer component, a
  * published set made the site's default, a page whose first and last blocks
@@ -54,10 +56,17 @@ interface Seeded {
   empty: string;
   /** A page of its own, so no other test's open editor holds its lock. */
   forAuthor: string;
-  previousDefault: string | null;
 }
 
 let seeded: Seeded | undefined;
+
+/**
+ * The site's default before this file made its own, put back after the last
+ * test. Recorded before the switch, so a seed that fails after it still puts
+ * it back: every spec after this one, the Homepage's among them, draws the
+ * default it finds.
+ */
+let previousDefault: string | undefined;
 
 async function idOf(
   response: {
@@ -147,6 +156,10 @@ async function seed(page: Page): Promise<Seeded> {
   const choices = (await (
     await api.get(`${PLUGIN}/layouts/choices`)
   ).json()) as { meta: { defaultLayout: string | null } };
+  // A site always has a default, seeded on its first boot; without one to
+  // put back, the default made here would outlive this file.
+  const before = choices.meta.defaultLayout;
+  expect(before, "the site's default before this file's own").not.toBeNull();
   const header = await component(api, "regions-header", HEADER_TEXT);
   const footer = await component(api, "regions-footer", FOOTER_TEXT);
   const set = await idOf(
@@ -163,6 +176,7 @@ async function seed(page: Page): Promise<Seeded> {
     }),
     "creating the set"
   );
+  previousDefault ??= before ?? undefined;
   await makeDefault(page, set);
   // Its first and last blocks start with text, where a mark hanging past
   // the header or footer covered "Section title".
@@ -179,17 +193,16 @@ async function seed(page: Page): Promise<Seeded> {
     page: withText,
     empty,
     forAuthor,
-    previousDefault: choices.meta.defaultLayout,
   };
   return seeded;
 }
 
 test.afterAll(async ({ browser }) => {
-  if (seeded?.previousDefault == null) return;
+  if (previousDefault === undefined) return;
   const page = await browser.newPage();
   try {
     await gotoAdmin(page, "/");
-    await makeDefault(page, seeded.previousDefault);
+    await makeDefault(page, previousDefault);
   } finally {
     await page.close();
   }
@@ -369,6 +382,42 @@ test("by keyboard: one Tab stop, Enter selects, Delete removes nothing and says 
     node.contains(node.ownerDocument.activeElement)
   );
   expect(inHeader).toBe(false);
+});
+
+test.describe("on the Homepage, a Single", () => {
+  // The Homepage's edit lock is shared with every spec that opens it.
+  test.describe.configure({ lock: [LOCK.homepage] });
+
+  test("draws the site default's header; its card and Delete send a different one to Headers & footers", async ({
+    page,
+  }) => {
+    await seed(page);
+    await gotoAdmin(page, "/singles/homepage/builder?field=layout");
+    await expect(page.getByRole("region", { name: "Canvas" })).toBeVisible({
+      timeout: 30_000,
+    });
+    const header = await region(page, "header");
+    await expect(header).toContainText(HEADER_TEXT, { timeout: 30_000 });
+
+    await header.focus();
+    await page.keyboard.press("Enter");
+    const shown = card(page, "Site header");
+    await expect(shown).toContainText(reachLine("header"));
+    await expect(shown).toContainText(
+      "This page always shows the site's default header. To change it, go to Headers & footers."
+    );
+    await expect(shown).not.toContainText("Page settings");
+
+    await page.keyboard.press("Delete");
+    await expect(announcer(page)).toHaveText(
+      "The site header isn't part of this page. Change it in Headers & footers."
+    );
+
+    await shown.getByRole("button", { name: "Headers & footers" }).click();
+    await expect(
+      page.getByRole("list", { name: "Headers & footers" })
+    ).toBeVisible();
+  });
 });
 
 test("draws the header's and footer's marks inside them, never over the page's first or last block", async ({

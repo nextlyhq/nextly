@@ -30,7 +30,7 @@ import {
   useInsertionPreview,
   type InsertionPreview,
 } from "../../canvas/insertion-preview";
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { InsertPanel } from "./insert-panel";
 import { EMPTY_SELECTION } from "../../canvas/selection";
 

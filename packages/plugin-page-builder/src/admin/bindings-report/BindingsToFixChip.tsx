@@ -22,7 +22,7 @@ import { AlertTriangle, ArrowRight, MousePointer2 } from "lucide-react";
 import { useState, type JSX } from "react";
 
 import { BINDINGS_TO_FIX_PAGE_HREF } from "../../bindings-report/contract";
-import { revealWhileSettling } from "../editor/use-open-at-section";
+import { revealWhileSettling } from "../editor/mount/use-open-at-section";
 import { navigateWithin } from "../plain-click";
 
 import { useBindingsToFix } from "./client";

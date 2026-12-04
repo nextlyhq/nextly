@@ -201,8 +201,10 @@ describe("a simple form's send", () => {
       deps
     );
 
-    expect(location(missing)).toBe("/contact#form-f1-invalid");
-    expect(location(malformed)).toBe("/contact#form-f1-invalid");
+    // The refused field is named by its place among the fields drawn, so
+    // the page shows why beside it: Email is the second, at position 1.
+    expect(location(missing)).toBe("/contact#form-f1-invalid-1");
+    expect(location(malformed)).toBe("/contact#form-f1-invalid-1");
     expect(delivered).toEqual([]);
   });
 
@@ -684,8 +686,14 @@ describe("a form picked from a provider", () => {
       [{ kind: "sent" }, "/contact#form-f1-sent"],
       [
         { kind: "invalid", issues: [{ field: "email", message: "No." }] },
+        "/contact#form-f1-invalid-0",
+      ],
+      // A refusal naming no field the form draws names none in the address.
+      [
+        { kind: "invalid", issues: [{ field: "elsewhere", message: "No." }] },
         "/contact#form-f1-invalid",
       ],
+      [{ kind: "invalid", issues: [] }, "/contact#form-f1-invalid"],
       [{ kind: "closed" }, "/contact#form-f1-closed"],
       [{ kind: "failed" }, "/contact#form-f1-error"],
       [new Error("provider broke"), "/contact#form-f1-error"],
@@ -722,6 +730,76 @@ describe("a form picked from a provider", () => {
       const response = await receiveFormPost(post({ email: "a@b.co" }), deps);
       expect(location(response), JSON.stringify(result)).toBe(expected);
     }
+  });
+
+  it("names the first refused field, in the order drawn, in the address", async () => {
+    const { deps, providers } = parts(picked);
+    const described = fakeProvider();
+    providers.set(
+      "acme",
+      fakeProvider({
+        // Three fields drawn: name, email, topic.
+        describe: async ref => {
+          const description = await described.describe(ref, {
+            access: { as: "public" },
+          });
+          return "unavailable" in description
+            ? description
+            : {
+                ...description,
+                fields: [
+                  { name: "name", label: "Name", kind: "text" },
+                  ...description.fields,
+                  { name: "topic", label: "Topic", kind: "text" },
+                ],
+              };
+        },
+        // Named out of the drawn order: the address names the earlier.
+        accept: async () => ({
+          kind: "invalid",
+          issues: [
+            { field: "topic", message: "No." },
+            { field: "email", message: "No." },
+          ],
+        }),
+      })
+    );
+    const response = await receiveFormPost(post({ email: "a@b.co" }), deps);
+    expect(location(response)).toBe("/contact#form-f1-invalid-1");
+  });
+
+  it("names no field the page draws no reason for: a hidden one", async () => {
+    const { deps, providers } = parts(picked);
+    const described = fakeProvider();
+    const refusing = (fields: string[]) =>
+      fakeProvider({
+        describe: async ref => {
+          const description = await described.describe(ref, {
+            access: { as: "public" },
+          });
+          return "unavailable" in description
+            ? description
+            : {
+                ...description,
+                fields: [
+                  { name: "token", label: "Token", kind: "hidden" },
+                  ...description.fields,
+                ],
+              };
+        },
+        accept: async () => ({
+          kind: "invalid",
+          issues: fields.map(field => ({ field, message: "No." })),
+        }),
+      });
+    providers.set("acme", refusing(["token"]));
+    const hiddenOnly = await receiveFormPost(post({ email: "a@b.co" }), deps);
+    expect(location(hiddenOnly)).toBe("/contact#form-f1-invalid");
+
+    providers.set("acme", refusing(["token", "email"]));
+    const both = await receiveFormPost(post({ email: "a@b.co" }), deps);
+    // The drawn field, at its own place among all the fields.
+    expect(location(both)).toBe("/contact#form-f1-invalid-1");
   });
 
   it("sends the visitor where the form itself says when the provider names nowhere", async () => {
@@ -788,9 +866,9 @@ describe("the block's own fields, as it draws them", () => {
       })
     );
     const refused = await receiveFormPost(post({ size: "XL" }), deps);
-    expect(location(refused)).toBe("/contact#form-f1-invalid");
+    expect(location(refused)).toBe("/contact#form-f1-invalid-0");
     const alsoRefused = await receiveFormPost(post({ visit: "Never" }), deps);
-    expect(location(alsoRefused)).toBe("/contact#form-f1-invalid");
+    expect(location(alsoRefused)).toBe("/contact#form-f1-invalid-1");
     expect(delivered).toEqual([]);
 
     const accepted = await receiveFormPost(

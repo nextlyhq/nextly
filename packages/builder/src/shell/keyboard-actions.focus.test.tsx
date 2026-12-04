@@ -18,7 +18,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BlockDocument } from "@nextlyhq/blocks-engine";
 
 import { CanvasFrameProvider } from "../canvas/canvas-frame-context";
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import { CANVAS_ROOT_CLASS } from "../shell-state";
 
 import { BlockKeyboardActions } from "./keyboard-actions";

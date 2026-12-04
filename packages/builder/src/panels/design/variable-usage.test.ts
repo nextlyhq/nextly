@@ -14,7 +14,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 import { describe, expect, it } from "vitest";
 
-import { VARIABLE_LOSS_WORDS } from "../../editor-words";
+import { VARIABLE_LOSS_WORDS } from "../../glossary/editor-words";
 import {
   reachTogether,
   sharedStyleSets,

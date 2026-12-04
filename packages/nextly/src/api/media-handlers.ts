@@ -118,6 +118,12 @@ import {
   respondList,
   respondMutation,
 } from "./response-shapes";
+import {
+  answerForStoredAddress,
+  collectionsOfAddress,
+  readerOfCollections,
+  storedFileRefusal,
+} from "./uploads";
 import { withErrorHandler } from "./with-error-handler";
 import { nextlyValidationFromZod } from "./zod-to-nextly-error";
 
@@ -300,6 +306,54 @@ async function gateMediaRoute(
 }
 
 /**
+ * A stored local file by its address, on the admin's mount: the admin's way
+ * of drawing local media, since its session never reaches the uploads route.
+ * Asked what the uploads route asks: the read permission of every collection
+ * the address can belong to (`collectionsOfAddress`), and refused as if
+ * absent. Kept by the browser alone and revalidated by its `ETag` on each
+ * use. Only the gated mount has it: the public one's visitors use the uploads
+ * route itself.
+ *
+ * An address no local storage gives out (a public image of the site's own)
+ * is sent on to itself, whoever asks: it is no stored file, so no
+ * collection's permission says anything about it. Only a path on this site
+ * is followed; anything that could name another host is refused.
+ */
+async function serveStoredFileOnMount(
+  request: Request,
+  address: string,
+  requireAuth: boolean
+): Promise<Response> {
+  if (!requireAuth) throw NextlyError.notFound();
+  const collections = collectionsOfAddress(address);
+  if (collections === null) return sentOnToItself(request, address);
+  if ((await readerOfCollections(request, collections)) === null) {
+    return storedFileRefusal(request);
+  }
+  const answer = await answerForStoredAddress(request, address, {
+    withBody: true,
+    cacheControl: "private, no-cache",
+  });
+  return answer ?? storedFileRefusal(request);
+}
+
+/**
+ * The redirect of an address no local storage gives out back to itself,
+ * with its query. Only a path on this site is followed: anything that could
+ * name another host is refused.
+ */
+function sentOnToItself(request: Request, address: string): Response {
+  if (!/^\/[^/\\]/.test(address)) throw NextlyError.notFound();
+  // The address's own query goes with it (an optimized image's `?url=&w=`);
+  // only the path was used to tell a stored file's address.
+  const query = new URL(request.url).search;
+  return new Response(null, {
+    status: 302,
+    headers: { Location: `${address}${query}`, "Cache-Control": "no-store" },
+  });
+}
+
+/**
  * Whether this mount's gate lets the caller read the route: the same gate,
  * asked as a question rather than answered with its refusal, for a route
  * that refuses as if the item were absent. Only a refusal is a no; anything
@@ -370,6 +424,7 @@ interface ParsedMediaRoute {
     | "move-media"
     | "serve-media-bytes"
     | "serve-media-copy"
+    | "serve-stored-file"
     | "bulk-delete-media"
     | "list-folders"
     | "create-folder"
@@ -388,6 +443,8 @@ interface ParsedMediaRoute {
   folderId?: string;
   /** A copy's width, as the path wrote it. */
   width?: string;
+  /** A stored file's address, as a URL path (`/uploads/<key>`). */
+  address?: string;
 }
 
 function parseMediaRoute(
@@ -399,6 +456,20 @@ function parseMediaRoute(
   if (segments.length === 0) {
     if (method === "GET") return { type: "list-media" };
     if (method === "POST") return { type: "upload-media" };
+    return { type: "not-found" };
+  }
+
+  // "file" names a stored file by its address (`file/uploads/<key>`), for
+  // the admin to draw local media through its own gated mount: the session
+  // cookie is scoped to `/admin` and never reaches `/uploads`. Matched before
+  // the id blocks, so it is never read as a media id.
+  if (segments[0] === "file") {
+    if (segments.length > 1 && method === "GET") {
+      return {
+        type: "serve-stored-file",
+        address: `/${segments.slice(1).map(encodeURIComponent).join("/")}`,
+      };
+    }
     return { type: "not-found" };
   }
 
@@ -1222,6 +1293,17 @@ export function createMediaHandlers(options?: MediaHandlerOptions) {
             mayRead: () =>
               passesReadGate(request, route, resolvedParams.path, requireAuth),
           });
+        }
+        // A stored file by its address is asked its own collections' read
+        // permission, by the function the uploads route asks, rather than
+        // the media gate: the address may belong to another collection.
+        if (route.type === "serve-stored-file") {
+          await ensureInitialized();
+          return await serveStoredFileOnMount(
+            request,
+            route.address!,
+            requireAuth
+          );
         }
         const gate = await gateMediaRoute(
           request,

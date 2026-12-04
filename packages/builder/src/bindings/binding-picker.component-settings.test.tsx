@@ -31,7 +31,7 @@ import type { BindingFieldSource } from "./binding-services";
 import { settingBoundFrom, settingSource } from "./binding-setting-source";
 import type { ComponentFieldsHost } from "../panels/components/component-fields";
 import type { ContentServices } from "../inspector/content/content-controls";
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import { InspectorPanel } from "../inspector/inspector-panel";
 
 beforeAll(() => {

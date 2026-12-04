@@ -39,7 +39,7 @@ import { toOneParagraph } from "@nextlyhq/blocks-engine";
 import { registeredBlocks } from "@nextlyhq/blocks-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 
 import { useCanvasFrame } from "./canvas-frame-context";
 import {

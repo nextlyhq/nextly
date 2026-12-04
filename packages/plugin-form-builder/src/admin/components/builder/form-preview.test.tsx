@@ -10,7 +10,7 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -276,5 +276,127 @@ describe("the preview's fields at their widths", () => {
       screen.getByRole("switch", { name: "Show hidden fields" })
     );
     expect(role).not.toBeEmptyDOMElement();
+  });
+});
+
+describe("the preview's choice extras", () => {
+  const COLOUR = {
+    type: "radio",
+    name: "colour",
+    label: "Colour",
+    required: true,
+    options: [
+      { label: "Red", value: "red" },
+      { label: "Blue", value: "blue" },
+    ],
+    otherChoice: { label: "Something else" },
+    choiceLayout: "2-columns",
+  } as AnyFormField;
+
+  it("lays a radio list's choices out as the page does", () => {
+    view([COLOUR]);
+    const group = screen.getByRole("radiogroup");
+    expect(group.className).toContain("@min-[640px]/form-preview:grid-cols-2");
+  });
+
+  it("keeps what is typed in the Other box as the answer", async () => {
+    const { user } = view([COLOUR]);
+    expect(
+      screen.getByRole("radio", { name: "Something else" })
+    ).toBeInTheDocument();
+    await user.type(
+      screen.getByRole("textbox", { name: "Something else" }),
+      "Green"
+    );
+    // Typing picks Other, as the page counts it.
+    expect(screen.getByRole("radio", { name: "Something else" })).toBeChecked();
+    await user.click(submit());
+    expect(screen.getByText("Thanks, we'll be in touch.")).toBeVisible();
+  });
+
+  const EXTRAS = {
+    type: "select",
+    name: "extras",
+    label: "Extras",
+    allowMultiple: true,
+    options: [
+      { label: "Milk", value: "milk" },
+      { label: "Sugar", value: "sugar" },
+    ],
+    otherChoice: {},
+    choiceLayout: "inline",
+  } as AnyFormField;
+
+  it("draws a set of checkboxes with its layout and Other, as the page does", async () => {
+    const { user } = view([EXTRAS]);
+    const group = screen.getByRole("group", { name: "Extras" });
+    expect(group.className).toContain("flex-wrap");
+    await user.click(screen.getByRole("checkbox", { name: "Milk" }));
+    await user.type(screen.getByRole("textbox", { name: "Other" }), "Honey");
+    // Typing ticks Other, beside the picks.
+    expect(screen.getByRole("checkbox", { name: "Other" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Milk" })).toBeChecked();
+    await user.click(submit());
+    expect(screen.getByText("Thanks, we'll be in touch.")).toBeVisible();
+  });
+
+  it("keeps Other's words whole, even where they begin with a choice's value", async () => {
+    const { user } = view([COLOUR, EXTRAS]);
+    const colour = screen.getAllByRole("textbox", {
+      name: "Something else",
+    })[0];
+    await user.type(colour!, "redwood");
+    expect(colour).toHaveValue("redwood");
+    expect(screen.getByRole("radio", { name: "Something else" })).toBeChecked();
+    expect(screen.getByRole("radio", { name: "Red" })).not.toBeChecked();
+
+    const extras = screen.getByRole("textbox", { name: "Other" });
+    await user.type(extras, "milky");
+    expect(extras).toHaveValue("milky");
+    expect(screen.getByRole("checkbox", { name: "Milk" })).not.toBeChecked();
+  });
+
+  it("clears Other's words and tick on Reset", async () => {
+    const { user } = view([COLOUR, EXTRAS]);
+    await user.type(
+      screen.getAllByRole("textbox", { name: "Something else" })[0]!,
+      "Green"
+    );
+    await user.type(screen.getByRole("textbox", { name: "Other" }), "Honey");
+    await user.click(screen.getByRole("button", { name: "Reset" }));
+    expect(
+      screen.getAllByRole("textbox", { name: "Something else" })[0]
+    ).toHaveValue("");
+    expect(
+      screen.getByRole("radio", { name: "Something else" })
+    ).not.toBeChecked();
+    expect(screen.getByRole("textbox", { name: "Other" })).toHaveValue("");
+    expect(screen.getByRole("checkbox", { name: "Other" })).not.toBeChecked();
+    // A pick after the reset brings no cleared Other answer back.
+    await user.click(screen.getByRole("checkbox", { name: "Milk" }));
+    expect(screen.getByRole("checkbox", { name: "Other" })).not.toBeChecked();
+  });
+
+  it("draws a choice's icon from the admin's own icon set", async () => {
+    view([
+      {
+        type: "radio",
+        name: "mood",
+        label: "Mood",
+        choicePictures: "icons",
+        options: [{ label: "Love", value: "love", icon: "lucide:heart" }],
+      } as AnyFormField,
+    ]);
+    const choice = screen.getByRole("radio", { name: "Love" }).parentElement;
+    await waitFor(() => expect(choice?.querySelector("svg")).not.toBeNull());
+  });
+
+  it("asks for the Other answer where Other is picked and nothing typed", async () => {
+    const { user } = view([COLOUR]);
+    await user.click(screen.getByRole("radio", { name: "Something else" }));
+    await user.click(submit());
+    expect(
+      screen.getByText("Please say what your other answer is.")
+    ).toBeVisible();
   });
 });
