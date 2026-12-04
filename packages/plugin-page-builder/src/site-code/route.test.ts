@@ -31,10 +31,12 @@ function store(initial: Record<string, unknown> | null = null) {
       if (doc === null && args.createIfMissing) doc = { _rev: "rev-0" };
       return doc;
     },
+    // Answered as the Direct API answers a mutation: `{ message, item }`,
+    // the stored document under `item`.
     updateSingle: async args => {
       updates.push(args);
       doc = { ...doc, ...args.data, _rev: `rev-${updates.length}` };
-      return doc;
+      return { message: "Site code updated.", item: doc };
     },
   };
   return { nextly, updates };

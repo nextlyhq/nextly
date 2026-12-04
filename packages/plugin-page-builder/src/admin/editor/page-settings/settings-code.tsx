@@ -192,8 +192,8 @@ function PageCssBox({
     setKept(css.set(text === "" ? null : text));
   };
   return (
-    <section className="space-y-2" data-page-css="">
-      <p className="text-sm text-muted-foreground">{PAGE_CSS_INTRO}</p>
+    <section className="nx-pb-page-settings__section" data-page-css="">
+      <p className="nx-pb-setting__note">{PAGE_CSS_INTRO}</p>
       <PlaceEditor
         // As tall as the Head box.
         place="head"
@@ -208,7 +208,7 @@ function PageCssBox({
         firstRefusal={firstRefusal}
         working={!writable}
       />
-      <div className="flex flex-wrap items-center gap-3">
+      <div className="nx-pb-page-settings__actions">
         <Button
           type="button"
           onClick={check}
@@ -216,7 +216,7 @@ function PageCssBox({
         >
           Check and keep CSS
         </Button>
-        <p role="status" className="text-xs text-muted-foreground">
+        <p role="status" className="nx-pb-setting__hint">
           {refusals !== null
             ? "Nothing was kept."
             : kept
@@ -233,9 +233,9 @@ export function PageCodeTab(props: PageCodeTabProps): JSX.Element {
   const flow = usePageCodeFlow(props);
   const firstRefusal = useRef<HTMLLIElement>(null);
   return (
-    <div className="space-y-4" data-page-code="">
+    <div className="nx-pb-page-settings__code" data-page-code="">
       <PageCssBox css={props.css} writable={props.writable} />
-      <p className="text-sm text-muted-foreground">{PAGE_CODE_INTRO}</p>
+      <p className="nx-pb-setting__note">{PAGE_CODE_INTRO}</p>
       {flow.step.kind === "csp" ? (
         <PolicyFindings
           checked={flow.step.checked}
@@ -297,7 +297,7 @@ function CodeBoxes({
           working={flow.working || !writable}
         />
       ))}
-      <div className="flex flex-wrap items-center gap-3">
+      <div className="nx-pb-page-settings__actions">
         <Button
           type="button"
           onClick={flow.check}
@@ -305,7 +305,7 @@ function CodeBoxes({
         >
           Check and keep
         </Button>
-        <p role="status" className="text-xs text-muted-foreground">
+        <p role="status" className="nx-pb-setting__hint">
           {flow.problem ??
             (refused !== undefined
               ? "Nothing was kept."

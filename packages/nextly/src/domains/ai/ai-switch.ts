@@ -12,7 +12,9 @@
  *
  * @module domains/ai/ai-switch
  */
-import { AI_LOCK_OFF, AI_LOCK_VARIABLE } from "./ai-contract";
+import { resolutionError } from "../../plugins/resolution-error";
+
+import { AI_CAPABILITY, AI_LOCK_OFF, AI_LOCK_VARIABLE } from "./ai-contract";
 
 /** Where the lock may be set. */
 export interface AILockSources {
@@ -27,17 +29,82 @@ export interface AILockSources {
 }
 
 /**
- * Whether these sources lock AI off: the variable set to `off` (trimmed,
- * any case), or the configuration's setting. Any other value of the
- * variable leaves AI as the configuration says.
+ * Which source locks AI off, or null when neither does: the variable set to
+ * `off` (trimmed, any case) first, then the configuration's setting. Any other
+ * value of the variable leaves AI as the configuration says.
  */
-export function aiLockedOff({
+function aiLockSource({
   environment,
   configuration,
-}: AILockSources): boolean {
+}: AILockSources): "environment" | "configuration" | null {
   const value = environment[AI_LOCK_VARIABLE]?.trim().toLowerCase();
-  if (value === AI_LOCK_OFF) return true;
-  return configuration === true;
+  if (value === AI_LOCK_OFF) return "environment";
+  return configuration === true ? "configuration" : null;
+}
+
+/**
+ * The lock's sources as they stand now, copied: the variable's value and the
+ * configuration's setting. A start takes it once, before any plugin's `setup`
+ * runs, and every refusal after reads this copy, so a `setup` that changes
+ * the environment cannot lift the lock for a plugin it adds.
+ */
+export function aiLockSnapshot(
+  config: { ai?: unknown },
+  environment: Readonly<Record<string, string | undefined>> = process.env
+): AILockSources {
+  return {
+    environment: { [AI_LOCK_VARIABLE]: environment[AI_LOCK_VARIABLE] },
+    configuration: config.ai === AI_LOCK_OFF,
+  };
+}
+
+/** Whether these sources lock AI off, read from {@link aiLockSource}. */
+export function aiLockedOff(sources: AILockSources): boolean {
+  return aiLockSource(sources) !== null;
+}
+
+/** A plugin as the lock reads it: its name and what it provides. */
+export interface LockedPlugin {
+  name: string;
+  provides?: readonly string[];
+}
+
+/**
+ * Stops a start that configures an AI-providing plugin while AI is locked
+ * off, naming the plugin and the switch that set the lock.
+ *
+ * Called where a plugin list is resolved, before any plugin's `setup` or
+ * `init` runs, and again over the list the `setup` transformers return, so a
+ * refused plugin registers no task, permission or route and makes no request.
+ * A plugin turned off (`enabled: false`) is refused too: its `setup` still
+ * runs at a start, which keeps the schema the same either way, so leaving it
+ * alone would run an AI plugin's code while AI is off. A plugin providing
+ * nothing AI is unaffected.
+ */
+export function refuseAIPluginsUnderLock(
+  plugins: readonly LockedPlugin[],
+  sources: AILockSources
+): void {
+  const source = aiLockSource(sources);
+  if (source === null) return;
+  const providing = plugins
+    .filter(plugin => (plugin.provides ?? []).includes(AI_CAPABILITY))
+    .map(plugin => plugin.name);
+  if (providing.length === 0) return;
+  const by =
+    source === "environment"
+      ? `${AI_LOCK_VARIABLE}=${AI_LOCK_OFF}`
+      : `ai: "${AI_LOCK_OFF}" in the Nextly config`;
+  const named = providing.map(name => `"${name}"`).join(" and ");
+  throw resolutionError(
+    "ai-plugin-while-ai-off",
+    `AI is turned off for this site by ${by}, and ${named} ${
+      providing.length === 1 ? "provides" : "provide"
+    } AI, so the site does not start. Remove ${
+      providing.length === 1 ? "it" : "them"
+    } from the config's plugins, or turn AI back on where ${by} is set.`,
+    { plugins: providing, switch: by }
+  );
 }
 
 const globalForAILock = globalThis as unknown as {

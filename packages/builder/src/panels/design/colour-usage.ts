@@ -28,7 +28,10 @@ export function keepsColour(
  * count has shown unused and the open page does not use, since a colour
  * applied on the canvas is a use before any save says so. A built-in colour
  * is never listed: it is never removed. `counting` says one of the site's
- * own colours is still being counted, so the list may grow.
+ * own colours is still being counted, so the list may grow. `uncounted` are
+ * the site's own colours no counted page uses on a site whose count stays a
+ * floor for good (`forGood`): unused only once the pages no count covers are
+ * read for them.
  */
 export function cleanUpCandidates<E extends { readonly identity: string }>(
   colours: readonly E[],
@@ -36,16 +39,26 @@ export function cleanUpCandidates<E extends { readonly identity: string }>(
     readonly stateOf: (identity: string) => UsageState;
     readonly builtIn: (identity: string) => boolean;
     readonly onPage: ReadonlySet<string> | undefined;
+    /** Whether a colour's count is a floor nothing is counting further. */
+    readonly forGood?: (identity: string) => boolean;
   }
-): { listed: E[]; counting: boolean } {
+): { listed: E[]; counting: boolean; uncounted: E[] } {
   const own = colours.filter(entry => !rule.builtIn(entry.identity));
+  const floor = own.filter(
+    entry => rule.stateOf(entry.identity) === "counting"
+  );
+  const forGood = (entry: E): boolean =>
+    rule.forGood?.(entry.identity) === true;
   return {
     listed: own.filter(
       entry =>
         rule.stateOf(entry.identity) === "unused" &&
         rule.onPage?.has(entry.identity) !== true
     ),
-    counting: own.some(entry => rule.stateOf(entry.identity) === "counting"),
+    counting: floor.some(entry => !forGood(entry)),
+    uncounted: floor.filter(
+      entry => forGood(entry) && rule.onPage?.has(entry.identity) !== true
+    ),
   };
 }
 

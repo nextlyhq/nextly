@@ -1,0 +1,77 @@
+/*
+ * What every setting in Settings draws the same way: its title, its notes, a
+ * refusal under a field, the line that says where a save stands, and the
+ * small icons beside them.
+ */
+
+.nx-pb-setting__title {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  line-height: var(--text-sm--line-height);
+}
+
+.nx-pb-setting__note {
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+  color: var(--nx-builder-text-muted);
+}
+
+/* A smaller note: a hint under a field, or what a button just did. */
+.nx-pb-setting__hint {
+  font-size: var(--text-xs);
+  line-height: var(--text-xs--line-height);
+  color: var(--nx-builder-text-muted);
+}
+
+/* A field's name where no form label draws it. */
+.nx-pb-setting__label {
+  font-size: var(--text-sm);
+  font-weight: 500;
+  line-height: var(--text-sm--line-height);
+}
+
+/* An address or a code, as typed. */
+.nx-pb-setting__mono {
+  font-family: var(--font-mono);
+}
+
+.nx-pb-setting__refusal {
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+  color: var(--nx-builder-danger);
+}
+
+/* "Saving…", "Saved" or what went wrong, with its icon. */
+.nx-pb-setting__status {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+  color: var(--nx-builder-text-muted);
+}
+
+.nx-pb-setting__status--failed {
+  color: var(--nx-builder-danger);
+}
+
+.nx-pb-setting__icon {
+  width: 1rem;
+  height: 1rem;
+}
+
+.nx-pb-setting__icon--fixed {
+  flex-shrink: 0;
+}
+
+.nx-pb-setting__icon--muted {
+  color: var(--nx-builder-text-muted);
+}
+
+.nx-pb-setting__icon--success {
+  color: var(--nx-success);
+}
+
+.nx-pb-setting__icon--working {
+  animation: var(--animate-spin);
+}

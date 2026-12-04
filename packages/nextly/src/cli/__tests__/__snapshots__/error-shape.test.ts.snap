@@ -62,6 +62,13 @@ exports[`each cause a documented code covers, as a command ends with it > PLUGIN
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-resolution-error  (PLUGIN_RESOLUTION_ERROR)"
 `;
 
+exports[`each cause a documented code covers, as a command ends with it > PLUGIN_AI_PLUGIN_WHILE_AI_OFF 1`] = `
+"✗ AI is turned off for this site by NEXTLY_AI=off, and "assistant" provides AI, so the site does not start. Remove it from the config's plugins, or turn AI back on where NEXTLY_AI=off is set.
+  Why:  AI is turned off for this site by NEXTLY_AI=off, and a plugin that provides AI does not start while it is.
+  Next: Remove "assistant" from the config's plugins, or turn AI back on where NEXTLY_AI=off is set.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-resolution-error  (PLUGIN_RESOLUTION_ERROR)"
+`;
+
 exports[`each cause a documented code covers, as a command ends with it > PLUGIN_APPLIED_MIGRATION_CHANGED 1`] = `
 "✗ Plugin "@acme/seo" migration 20261020_120000_add_redirects: a plugin migration that has already been applied no longer matches what was applied.
   Why:  The database does not match the file that claims to describe it.
