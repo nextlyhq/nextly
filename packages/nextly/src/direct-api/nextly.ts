@@ -1227,6 +1227,8 @@ export const nextly = {
       (await requireNextlyOnceStarted()).notices.find(args),
     count: async (args: Parameters<NoticesNamespace["count"]>[0]) =>
       (await requireNextlyOnceStarted()).notices.count(args),
+    kinds: async (args: Parameters<NoticesNamespace["kinds"]>[0]) =>
+      (await requireNextlyOnceStarted()).notices.kinds(args),
     markRead: async (args: Parameters<NoticesNamespace["markRead"]>[0]) =>
       (await requireNextlyOnceStarted()).notices.markRead(args),
     markUnread: async (args: Parameters<NoticesNamespace["markUnread"]>[0]) =>
