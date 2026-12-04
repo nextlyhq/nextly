@@ -531,44 +531,60 @@ function taskParams(method: string, taskId: string): Record<string, unknown> {
     : { taskId };
 }
 
+/**
+ * The ID of the task the door gave a call of `name` that declared the Tasks
+ * extension, read from its answer rather than written out, so no test holds
+ * the ID's shape.
+ */
+async function startedTaskId(
+  session: RawSession,
+  name = "export_entries",
+  args: Record<string, unknown> = { collection: "posts" }
+): Promise<string> {
+  const started = await session.request(
+    "tools/call",
+    { name, arguments: args },
+    { tasks: true }
+  );
+  expect(started.result?.resultType).toBe("task");
+  return String(started.result?.taskId);
+}
+
 describe("the Tasks requests", () => {
   it("answer only a request that declares the extension, so an app that didn't can't read or stop a run through them", async () => {
     const runs = new FixtureRuns();
     const session = rawSession(doorHandler(jobTools(runs)));
-    const started = await session.request(
+    const fallback = await session.request(
       "tools/call",
       { name: "export_entries", arguments: { collection: "posts" } },
       { tasks: false }
     );
-    expect(started.result?.resultType).not.toBe("task");
+    expect(fallback.result?.resultType).not.toBe("task");
+    // A task the door did give, for a call that declared the extension.
+    const taskId = await startedTaskId(session);
     for (const method of ["tasks/get", "tasks/cancel", "tasks/update"]) {
-      const answer = await session.request(
-        method,
-        taskParams(method, "export_entries:run-1"),
-        { tasks: false }
-      );
+      const answer = await session.request(method, taskParams(method, taskId), {
+        tasks: false,
+      });
       expect(answer.error?.code, method).toBe(-32601);
     }
-    expect(runs.runs.get("run-1")?.state).toBe("queued");
-    expect(runs.ran).toEqual(["entries.export"]);
+    expect(runs.runs.get("run-2")?.state).toBe("queued");
+    expect(runs.ran).toEqual(["entries.export", "entries.export"]);
 
     // The same requests, declaring the extension, are answered.
     const read = await session.request(
       "tasks/get",
-      { taskId: "export_entries:run-1" },
+      { taskId },
       { tasks: true }
     );
-    expect(read.result).toMatchObject({
-      taskId: "export_entries:run-1",
-      status: "working",
-    });
+    expect(read.result).toMatchObject({ taskId, status: "working" });
     const stopped = await session.request(
       "tasks/cancel",
-      { taskId: "export_entries:run-1" },
+      { taskId },
       { tasks: true }
     );
     expect(stopped.error).toBeUndefined();
-    expect(runs.runs.get("run-1")?.state).toBe("cancelled");
+    expect(runs.runs.get("run-2")?.state).toBe("cancelled");
   });
 
   it("answer a task whose run another long tool started as an unknown task, and stop nothing", async () => {
@@ -578,19 +594,14 @@ describe("the Tasks requests", () => {
         jobTools(runs, [EXPORT_ENTRIES, EXPORT_MEDIA, GET_JOB, CANCEL_JOB])
       )
     );
-    const started = await session.request(
-      "tools/call",
-      { name: "export_entries", arguments: { collection: "posts" } },
-      { tasks: true }
-    );
-    expect(started.result).toMatchObject({
-      resultType: "task",
-      taskId: "export_entries:run-1",
-    });
+    const taskId = await startedTaskId(session);
+    expect(taskId.startsWith("export_entries")).toBe(true);
+    // The same run, named under the other long tool.
+    const underAnother = taskId.replace(/^export_entries/, "export_media");
     for (const method of ["tasks/get", "tasks/cancel"]) {
       const answer = await session.request(
         method,
-        { taskId: "export_media:run-1" },
+        { taskId: underAnother },
         { tasks: true }
       );
       expect(answer.error?.code, method).toBe(-32602);
@@ -599,7 +610,7 @@ describe("the Tasks requests", () => {
     // The run under the tool that started it is answered.
     const read = await session.request(
       "tasks/get",
-      { taskId: "export_entries:run-1" },
+      { taskId },
       { tasks: true }
     );
     expect(read.result).toMatchObject({ status: "working" });
@@ -685,7 +696,9 @@ describe("a long tool's call, for an app that follows tasks (the official client
       collection: "posts",
     });
     const started = startedTask(execution);
-    expect(started).toBe("export_entries:run-1");
+    // The ID names the tool and the run.
+    expect(started.startsWith("export_entries:")).toBe(true);
+    expect(started.endsWith(":run-1")).toBe(true);
     const task = session.task(started);
     expect(await task.snapshot()).toMatchObject({ status: "working" });
 
@@ -748,13 +761,15 @@ describe("a long tool's call, for an app that follows tasks (the official client
     const session = await officialTasksSession(
       jobTools(runs, [EXPORT_ENTRIES, EXPORT_MEDIA, GET_JOB, CANCEL_JOB])
     );
-    await session.callTool("export_entries", { collection: "posts" });
-    await expect(
-      session.task(taskId("export_media:run-1")).snapshot()
-    ).rejects.toThrow();
-    await expect(
-      session.task(taskId("export_media:run-1")).cancel()
-    ).rejects.toThrow();
+    const started = startedTask(
+      await session.callTool("export_entries", { collection: "posts" })
+    );
+    // The same run, named under the other long tool.
+    const underAnother = taskId(
+      started.replace(/^export_entries/, "export_media")
+    );
+    await expect(session.task(underAnother).snapshot()).rejects.toThrow();
+    await expect(session.task(underAnother).cancel()).rejects.toThrow();
     expect(runs.runs.get("run-1")?.state).toBe("queued");
   });
 });
@@ -864,18 +879,18 @@ describe("a long tool's answer too large to send", () => {
   it("never tells the app to call the tool again when the finished result is too large", async () => {
     const runs = new FixtureRuns();
     const session = rawSession(doorHandler(jobTools(runs)));
-    await session.request(
-      "tools/call",
-      { name: "export_entries", arguments: { collection: "posts" } },
-      { tasks: true }
-    );
+    // Asked in full, so the long note is part of the answer.
+    const taskId = await startedTaskId(session, "export_entries", {
+      collection: "posts",
+      format: "detailed",
+    });
     runs.advance("run-1", {
       state: "done",
       result: { count: 1, note: "y".repeat(60_000) },
     });
     const read = await session.request(
       "tasks/get",
-      { taskId: "export_entries:run-1" },
+      { taskId },
       { tasks: true }
     );
     const result = read.result?.result as
@@ -934,11 +949,7 @@ describe("a task started under a tool's old name", () => {
   it("is still followed and stopped after the tool is renamed", async () => {
     const runs = new FixtureRuns();
     const before = rawSession(doorHandler(jobTools(runs)));
-    await before.request(
-      "tools/call",
-      { name: "export_entries", arguments: { collection: "posts" } },
-      { tasks: true }
-    );
+    const taskId = await startedTaskId(before);
     // The next release renames the tool, keeping the old name as an alias.
     const renamed: AgentOperation = {
       ...EXPORT_ENTRIES,
@@ -963,16 +974,12 @@ describe("a task started under a tool's old name", () => {
         )
       )
     );
-    const read = await after.request(
-      "tasks/get",
-      { taskId: "export_entries:run-1" },
-      { tasks: true }
-    );
+    const read = await after.request("tasks/get", { taskId }, { tasks: true });
     expect(read.error).toBeUndefined();
     expect(read.result).toMatchObject({ status: "working" });
     const stopped = await after.request(
       "tasks/cancel",
-      { taskId: "export_entries:run-1" },
+      { taskId },
       { tasks: true }
     );
     expect(stopped.error).toBeUndefined();
@@ -989,5 +996,69 @@ describe("a Tasks request's params", () => {
       { tasks: true }
     );
     expect(answer.error?.code).toBe(-32602);
+  });
+});
+
+describe("a completed task's answer", () => {
+  it("is in the format the call asked for", async () => {
+    const runs = new FixtureRuns();
+    const session = rawSession(doorHandler(jobTools(runs)));
+    const concise = await startedTaskId(session, "export_entries", {
+      collection: "posts",
+      format: "concise",
+    });
+    const detailed = await startedTaskId(session, "export_entries", {
+      collection: "posts",
+      format: "detailed",
+    });
+    // Both runs end with a long optional note, which only the full answer holds.
+    for (const run of ["run-1", "run-2"]) {
+      runs.advance(run, {
+        state: "done",
+        result: { count: 1, note: "y".repeat(60_000) },
+      });
+    }
+    const short = await session.request(
+      "tasks/get",
+      { taskId: concise },
+      { tasks: true }
+    );
+    const shortResult = short.result?.result as
+      | { isError?: boolean; structuredContent?: unknown }
+      | undefined;
+    expect(shortResult?.isError).toBeFalsy();
+    expect(shortResult?.structuredContent).toEqual({ count: 1 });
+    // Asked in full, the same result is too large to send.
+    const full = await session.request(
+      "tasks/get",
+      { taskId: detailed },
+      { tasks: true }
+    );
+    expect((full.result?.result as { isError?: boolean }).isError).toBe(true);
+  });
+});
+
+describe("a task's status message", () => {
+  it("is one line of at most 200 characters, whatever the run's progress says", async () => {
+    const runs = new FixtureRuns();
+    const session = rawSession(doorHandler(jobTools(runs)));
+    const taskId = await startedTaskId(session);
+    runs.advance("run-1", {
+      state: "running",
+      progress: {
+        stage: `Exporting\n${"z".repeat(10_000)}`,
+        done: 1,
+        total: 2,
+      },
+    });
+    const read = await session.request(
+      "tasks/get",
+      { taskId },
+      { tasks: true }
+    );
+    const message = String(read.result?.statusMessage);
+    expect(message.length).toBeLessThanOrEqual(200);
+    expect(message).not.toContain("\n");
+    expect(message.startsWith("Exporting")).toBe(true);
   });
 });
