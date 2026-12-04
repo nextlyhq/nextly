@@ -32,7 +32,28 @@ The Inbox opens on Alerts while Alerts has unread notices, and on For you otherw
 A notice is read when you open it, by clicking it or pressing Enter on it, which also takes you to
 what it is about. Showing a notice in the Inbox never marks it read. **Mark all read** marks every
 unread notice in the tab shown, including those further down than the Inbox shows, and none in the
-other tab. A read notice's menu has **Mark as unread**.
+other tab. A read notice's menu has **Mark as unread**. At the foot of the Inbox, **Open Inbox**
+leads to the Inbox page.
+
+### The Inbox page
+
+The Inbox page, at `/admin/inbox`, keeps every notice you have, not only the newest. It has three
+views:
+
+- **For you** and **Alerts**, as in the Inbox. In Alerts, the open alerts come first, then the fixed
+  ones, each marked "Fixed" with when; a fixed alert leaves the Inbox but stays here.
+- **Done**: the notices you filed away, where **Move back to Inbox** returns them.
+
+Each view is paged, newest first, with the page size the admin's other lists use. You can narrow a
+view to one kind of notice, from the kinds you may receive, and to **Unread only**. Choose notices
+with their boxes to mark them read, unread or Done all at once, or use a notice's own menu.
+
+Opening a notice reads it, as in the Inbox. A notice with nothing to go to opens in place, on the
+page. A row that stands for a group opens to the notices it holds; marking the row read or Done marks
+each of them. Showing the page marks nothing read.
+
+On a phone (narrower than 768px), the Inbox in the menu drawer opens this page rather than a list
+over the drawer.
 
 ### Alerts stay until they are fixed
 
@@ -100,7 +121,8 @@ replaces the old one: the new text, at the top of the list, unread again.
 
 Some kinds of notice group their items, such as failed deliveries to one address. Your unread or
 open items of one group show as one row, marked "grouped", with their count and the newest one's
-time, and they count once. Opening the row reads them all.
+time, and they count once. In the Inbox, opening the row reads them all; on the Inbox page it opens
+to the notices it holds.
 
 Nobody is told about their own action: a notice is never recorded for the person whose act it
 reports.
@@ -110,7 +132,7 @@ browser and on every device you sign in on. The count is asked for again when yo
 admin's browser tab, and every minute while it is open.
 
 A plugin that hides the admin's `notifications` control, through `hide` or `hideDefaults` in its
-`contributes.admin.header`, hides the Inbox button.
+`contributes.admin.header`, hides the Inbox button. The Inbox page still opens at `/admin/inbox`.
 
 Notices are kept for as long as the [activity log](/docs/audit-log) keeps its records (90 days by
 default, set by `audit.retention`), and a person's notices are deleted with their account.
@@ -120,21 +142,27 @@ default, set by `audit.retention`), and a person's notices are deleted with thei
 Over REST, for the signed-in person. The person is always the one signed in: no request can name
 someone else. API keys are refused, since a notice belongs to a person's own inbox.
 
-| Request                                                                                                   | Answer                                                                          |
-| --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| `GET /api/notices?tab=alerts&open=true&page=1&limit=20`                                                   | The standard list envelope, most recently written first. `limit` is at most 100 |
-| `GET /api/notices/count`                                                                                  | `{ "total": 3, "forYou": 2, "alerts": 1, "critical": 1 }`                       |
-| `POST /api/notices/read` with `{ "ids": ["…"] }`, `{ "all": true }` or `{ "all": true, "tab": "alerts" }` | How many were marked. Ids that are not yours are ignored                        |
-| `POST /api/notices/unread` with `{ "ids": ["…"] }`                                                        | How many were made unread again. Ids that are not yours are ignored             |
-| `POST /api/notices/done` with `{ "ids": ["…"] }`                                                          | How many were marked Done. Refused if one of them is an alert still open        |
-| `POST /api/notices/undone` with `{ "ids": ["…"] }`                                                        | How many were moved back from Done                                              |
+| Request                                                                                                   | Answer                                                                           |
+| --------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| `GET /api/notices?tab=alerts&open=true&page=1&limit=20`                                                   | The standard list envelope, most recently written first. `limit` is at most 100  |
+| `GET /api/notices?tab=done&kind=workflows.assigned&unread=true`                                           | The same envelope: one view, one kind, unread only. Its `meta.total` is filtered |
+| `GET /api/notices/count`                                                                                  | `{ "total": 3, "forYou": 2, "alerts": 1, "critical": 1 }`                        |
+| `GET /api/notices/kinds`                                                                                  | The kinds you may receive, each `{ key, label, tab }`, in the list envelope      |
+| `POST /api/notices/read` with `{ "ids": ["…"] }`, `{ "all": true }` or `{ "all": true, "tab": "alerts" }` | How many were marked. Ids that are not yours are ignored                         |
+| `POST /api/notices/unread` with `{ "ids": ["…"] }`                                                        | How many were made unread again. Ids that are not yours are ignored              |
+| `POST /api/notices/done` with `{ "ids": ["…"] }`                                                          | How many were marked Done. Refused if one of them is an alert still open         |
+| `POST /api/notices/undone` with `{ "ids": ["…"] }`                                                        | How many were moved back from Done                                               |
 
-`tab` is `for-you` or `alerts`; leave it out for both. `unread=true` lists only unread notices,
-`open=true` only alerts still open, and `done=true` the Done notices instead of the tabs. The count's
+`tab` is `for-you` or `alerts`, or `done` for the Done notices instead of the tabs (`done=true`
+says the same); leave it out for both tabs. Alerts lists open alerts before fixed ones.
+`unread=true` lists only unread notices, `open=true` only alerts still open, and `kind` only one
+kind's notices: a kind you may not receive lists nothing, as a kind with no notices does. With
+`kind`, `group` (a row's `group.key`) lists the notices that row stands for, each on its own. The count's
 `total` is your unread notices in both tabs and `forYou` the unread ones in For you; `alerts` is the
 open alerts and `critical` the open alerts of a critical kind. A group counts once in each.
 
-`tab`, `open`, `done`, the count's fields, `/unread`, `/done` and `/undone`, and the fields below
+`tab`, `open`, `done`, `kind`, `group`, the count's fields, `/kinds`, `/unread`, `/done` and
+`/undone`, and the fields below
 other than `title`, `body`, `kind`, `subject`, `createdAt` and `readAt` are experimental: they may
 change until the Inbox is complete.
 
@@ -177,6 +205,14 @@ const { items: forYouItems } = await nextly.notices.find({
 });
 await nextly.notices.markDone({ userId, ids: [forYouItems[0].id] });
 await nextly.notices.markUndone({ userId, ids: [forYouItems[0].id] });
+
+// Experimental: the kinds the person may receive, and one kind's Done notices.
+const kinds = await nextly.notices.kinds({ userId });
+const doneOfOneKind = await nextly.notices.find({
+  userId,
+  done: true,
+  kind: kinds[0].key,
+});
 ```
 
 ## Before `nextly migrate`

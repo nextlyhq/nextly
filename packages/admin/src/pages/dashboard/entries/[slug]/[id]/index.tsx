@@ -56,6 +56,7 @@ import { useCollectionFoldedPanel } from "@admin/components/layout/PanelFold";
 import { Breadcrumbs } from "@admin/components/shared";
 import { PageErrorFallback } from "@admin/components/shared/error-fallbacks";
 import { EditorOutline } from "@admin/components/shared/loading-frame/outlines";
+import { useMonoFaceReady } from "@admin/components/shared/loading-frame/use-mono-face-ready";
 import { PluginSlot } from "@admin/components/shared/plugin-slot";
 import { QueryErrorBoundary } from "@admin/components/shared/query-error-boundary";
 import { Link } from "@admin/components/ui/link";
@@ -209,6 +210,10 @@ export default function EditEntryPage({
       ids: known ? { kind: "collection", slug, entryId: id } : null,
     },
   ]);
+  // The monospace face the editor's address and ID are set in, asked for as
+  // the page opens, so it loads beside the page's reads and the editor is
+  // drawn in it rather than in a stand-in it then swaps out.
+  const monoFaceReady = useMonoFaceReady();
 
   // The panel folded, where the collection's plugin says its document
   // screens start so, as the frame's outline of this address was drawn.
@@ -857,7 +862,7 @@ export default function EditEntryPage({
               shownCopy={shownCopy}
               smartPublish={publishing.smartPublish}
               revealOutline={<EditEntryPageSkeleton />}
-              revealWaiting={partsStartup.pending}
+              revealWaiting={partsStartup.pending || !monoFaceReady}
               /* A standing fact about the whole document, so a band across the
              editor's column directly under its header, read before the fields.
              Inside the editor rather than above it: the editor's row pulls up

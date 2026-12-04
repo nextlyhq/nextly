@@ -19,6 +19,8 @@ export const ROUTES = {
   USERS_EDIT: "/admin/users/edit/[id]",
   /** The signed-in person's own account page. */
   ACCOUNT: "/admin/account",
+  /** The signed-in person's own Inbox: every item, paged and filtered. */
+  INBOX: "/admin/inbox",
 
   // Media routes
   MEDIA: "/admin/media",
