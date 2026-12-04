@@ -464,6 +464,12 @@ describe("the publish question in the choice of what to publish", () => {
           .getAttribute("data-disabled")
       ).not.toBeNull()
     );
+    // Each part's own row holds too.
+    expect(
+      screen
+        .getByRole("checkbox", { name: /Card a/ })
+        .getAttribute("data-disabled")
+    ).not.toBeNull();
     release();
     await act(async () => {
       await confirming;
