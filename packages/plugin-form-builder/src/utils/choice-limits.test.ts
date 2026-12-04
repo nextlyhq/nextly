@@ -72,6 +72,8 @@ describe("the number of picks a set of checkboxes asks for", () => {
       "Please choose at least 2."
     );
     expect(refusal(field, ["ham", "something else"])).toBeUndefined();
+    // Other picked and its box saying a choice's own words: still two picks.
+    expect(refusal(field, ["ham", "ham"])).toBeUndefined();
   });
 
   it("lets an optional field be left with no picks, but holds any picks to the rule", () => {

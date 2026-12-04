@@ -434,13 +434,19 @@ function withPickLimits<T extends z.ZodType<unknown[]>>(
   const limits = pickLimitsOf(field);
   if (limits === undefined) return schema;
   const choices = new Set(field.options.map(option => option.value));
+  const offersOther = otherChoiceOf(field) !== undefined;
   return schema.superRefine((picked, context) => {
-    // Each choice once, as a post can repeat a value a box sends once; and
-    // every answer that is none of the choices as one, the single Other box.
-    const listed = new Set(
-      picked.filter(answer => choices.has(String(answer)))
-    );
-    const other = picked.some(answer => !choices.has(String(answer)));
+    const answers = picked.map(String);
+    const listedAnswers = answers.filter(answer => choices.has(answer));
+    // Each choice once, as a post can repeat a value a box sends once.
+    const listed = new Set(listedAnswers);
+    // Where Other is offered, its one box is one more pick: an answer that is
+    // none of the choices, or a choice's own words typed in it, which appears
+    // twice once the box is folded into the answer.
+    const other =
+      offersOther &&
+      (listedAnswers.length < answers.length ||
+        listedAnswers.length > listed.size);
     const refusal = pickCountRefusal(listed.size + (other ? 1 : 0), limits);
     if (refusal !== undefined) {
       context.addIssue({ code: "custom", message: refusal });
