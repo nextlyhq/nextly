@@ -542,6 +542,68 @@ describe.each(getConfiguredTestDialects())("data runs (%s)", dialect => {
     expect((await runs.get(run.id))!.step).toBe(4);
   });
 
+  it("picks a failed run up again where it stopped when resumed, and finishes it", async () => {
+    const app = await boot(dialect);
+    const dir = await folder();
+    // The third step fails once, as a step meeting a full disk would.
+    let failed = false;
+    const kinds = kindsWith(context => {
+      if (context.step === 2 && !failed) {
+        failed = true;
+        throw new Error("No space left on the device.");
+      }
+    });
+    const runs = runsOn(app, kinds);
+    const registry = new JobRegistry();
+    registry.register(
+      createDataRunJob({
+        db: () => app.adapter,
+        jobs: () => new JobsRepository(app.adapter),
+        kinds,
+      })
+    );
+
+    const run = await runs.start({ kind: FIXTURE_KIND, input: input(dir) });
+    await runJobsPass(app.adapter, registry, { retentionMs: null });
+
+    // Failed at the third step, keeping the two before it.
+    const stopped = await runs.get(run.id);
+    expect(stopped).toMatchObject({
+      state: "failed",
+      step: 2,
+      error: "No space left on the device.",
+    });
+    expect(await entriesIn(app, "dc_copied")).toEqual(
+      expectedEntries(20).sort()
+    );
+    expect(await pendingPasses(app, run.id)).toEqual([]);
+
+    // Resumed: queued again at its position, with a pass to take it up.
+    const resumed = await runs.resume(run.id);
+    expect(resumed).toMatchObject({
+      state: "queued",
+      step: 2,
+      error: null,
+      endedAt: null,
+    });
+    expect(await pendingPasses(app, run.id)).toHaveLength(1);
+
+    await runJobsPass(app.adapter, registry, { retentionMs: null });
+    const ended = await runs.get(run.id);
+    expect(ended).toMatchObject({ state: "done", step: 3, error: null });
+    // Every entry once and every file whole: nothing skipped or redone twice.
+    expect(await entriesIn(app, "dc_copied")).toEqual(
+      expectedEntries(30).sort()
+    );
+    expect(await filesIn(dir)).toEqual(expectedFiles(input(dir)));
+    expect(await pendingPasses(app, run.id)).toEqual([]);
+
+    // A finished run is not resumed.
+    await expect(runs.resume(run.id)).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
+  });
+
   it("marks a run no runner has started after 10 minutes, and clears the mark once one does", async () => {
     const app = await boot(dialect);
     const dir = await folder();

@@ -39,6 +39,6 @@ export type DataRunState = (typeof DATA_RUN_STATES)[number];
  * Where a run's steps are taken: by the site's jobs runner, or in the CLI's
  * own process on the person's machine.
  */
-export const DATA_RUN_RUNNERS = ["jobs", "local"] as const;
+const DATA_RUN_RUNNERS = ["jobs", "local"] as const;
 
 export type DataRunRunner = (typeof DATA_RUN_RUNNERS)[number];

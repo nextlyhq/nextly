@@ -23,13 +23,13 @@
 import { NextlyError } from "../../../errors";
 
 import type { RunHeldEffects } from "./run-held-effects";
-import type { RunKindRegistry } from "./run-kinds";
+import type { AnyRunKind, RunKindRegistry } from "./run-kinds";
 import type { DataRunRow, RunsRepository } from "./runs-repository";
 
 /** How long a step may take when the caller does not say. */
-export const DEFAULT_STEP_BUDGET_MS = 5_000;
+const DEFAULT_STEP_BUDGET_MS = 5_000;
 /** Time kept free at the end of a pass for the last write to commit. */
-export const DEFAULT_PASS_MARGIN_MS = 2_000;
+const DEFAULT_PASS_MARGIN_MS = 2_000;
 
 /** The store surface the loop needs. `RunsRepository` satisfies it. */
 export type RunsStore = Pick<
@@ -86,10 +86,45 @@ export async function runSteps(
   input: RunStepsInput
 ): Promise<RunStepsResult> {
   const now = deps.now ?? (() => new Date());
-  const stepBudgetMs = input.stepBudgetMs ?? DEFAULT_STEP_BUDGET_MS;
-  const marginMs = input.marginMs ?? DEFAULT_PASS_MARGIN_MS;
+  const taken = await takeUp(deps, input.runId, now);
+  if ("outcome" in taken) return taken;
+  const { kind } = taken;
+  let { run } = taken;
 
-  let run = await deps.store.get(input.runId);
+  let steps = 0;
+  let longestMs = 0;
+  for (;;) {
+    if (run.cancelRequestedAt !== null) return cancel(deps, run, steps, now);
+    if (run.state !== "running") return { outcome: "idle", steps };
+
+    const startedAt = now();
+    const stepDeadline = nextStepDeadline(input, startedAt, steps, longestMs);
+    if (stepDeadline === null) return { outcome: "more", steps };
+
+    const ended = await takeStep(deps, kind, run, stepDeadline, startedAt, now);
+    if (ended !== null) return { outcome: ended, steps };
+
+    steps += 1;
+    longestMs = Math.max(longestMs, now().getTime() - startedAt.getTime());
+
+    const fresh = await deps.store.get(run.id);
+    if (fresh === null) return { outcome: "lost", steps };
+    run = fresh;
+    input.onStep?.(run);
+    if (run.state === "done") return { outcome: "done", steps };
+  }
+}
+
+/**
+ * Read the run and its kind, and move a queued run to running. Gives back
+ * the outcome instead when there is nothing for this runner to do.
+ */
+async function takeUp(
+  deps: RunStepsDeps,
+  runId: string,
+  now: () => Date
+): Promise<{ run: DataRunRow; kind: AnyRunKind } | RunStepsResult> {
+  const run = await deps.store.get(runId);
   if (run === null) return { outcome: "idle", steps: 0 };
 
   const kind = deps.kinds.get(run.kind);
@@ -103,84 +138,87 @@ export async function runSteps(
     });
   }
 
-  if (run.state === "queued" && run.cancelRequestedAt === null) {
-    if (!(await deps.store.markRunning(run, now()))) {
-      return { outcome: "lost", steps: 0 };
-    }
-    run = { ...run, state: "running" };
+  if (run.state !== "queued" || run.cancelRequestedAt !== null) {
+    return { run, kind };
   }
+  if (!(await deps.store.markRunning(run, now()))) {
+    return { outcome: "lost", steps: 0 };
+  }
+  return { run: { ...run, state: "running" }, kind };
+}
 
-  let steps = 0;
-  let longestMs = 0;
-  for (;;) {
-    if (run.cancelRequestedAt !== null) return cancel(deps, run, steps, now);
-    if (run.state !== "running") return { outcome: "idle", steps };
+/**
+ * When the next step should end by, or `null` when the pass has no time for
+ * another step: the time left must hold the longest step seen so far.
+ */
+function nextStepDeadline(
+  input: RunStepsInput,
+  startedAt: Date,
+  steps: number,
+  longestMs: number
+): Date | null {
+  const stepBudgetMs = input.stepBudgetMs ?? DEFAULT_STEP_BUDGET_MS;
+  const marginMs = input.marginMs ?? DEFAULT_PASS_MARGIN_MS;
+  const budgetEnd = startedAt.getTime() + stepBudgetMs;
+  if (input.deadline === null) return new Date(budgetEnd);
 
-    const startedAt = now();
-    if (input.deadline !== null) {
-      const left = input.deadline.getTime() - marginMs - startedAt.getTime();
-      // The first step of a pass is always taken when there is any time at
-      // all, or a pass whose margin outgrew its budget would never move.
-      if (left <= 0 || (steps > 0 && left < longestMs)) {
-        return { outcome: "more", steps };
-      }
-    }
-    const stepDeadline = new Date(
-      input.deadline === null
-        ? startedAt.getTime() + stepBudgetMs
-        : Math.min(
-            startedAt.getTime() + stepBudgetMs,
-            input.deadline.getTime() - marginMs
-          )
+  const passEnd = input.deadline.getTime() - marginMs;
+  const left = passEnd - startedAt.getTime();
+  // The first step of a pass is always taken when there is any time at all,
+  // or a pass whose margin outgrew its budget would never move.
+  if (left <= 0 || (steps > 0 && left < longestMs)) return null;
+  return new Date(Math.min(budgetEnd, passEnd));
+}
+
+/**
+ * Take one step and commit it with its writes. `null` when it was saved;
+ * otherwise how the run ended here: `failed` when the step threw, `lost`
+ * when the run moved under this runner.
+ */
+async function takeStep(
+  deps: RunStepsDeps,
+  kind: AnyRunKind,
+  run: DataRunRow,
+  stepDeadline: Date,
+  startedAt: Date,
+  now: () => Date
+): Promise<"failed" | "lost" | null> {
+  try {
+    const outcome = await kind.step({
+      runId: run.id,
+      input: run.input ?? {},
+      position: run.position ?? {},
+      step: run.step,
+      stepDeadline,
+      now: startedAt,
+    });
+    const committed = await deps.store.commitStep(
+      run.id,
+      run.step,
+      {
+        position: outcome.position,
+        stage: outcome.stage,
+        counts: outcome.counts,
+        ...(outcome.finished === undefined
+          ? {}
+          : { finished: outcome.finished }),
+      },
+      outcome.write,
+      now()
     );
-
-    let committed: boolean;
-    try {
-      const outcome = await kind.step({
-        runId: run.id,
-        input: run.input ?? {},
-        position: run.position ?? {},
-        step: run.step,
-        stepDeadline,
-        now: startedAt,
-      });
-      committed = await deps.store.commitStep(
-        run.id,
-        run.step,
-        {
-          position: outcome.position,
-          stage: outcome.stage,
-          counts: outcome.counts,
-          ...(outcome.finished === undefined
-            ? {}
-            : { finished: outcome.finished }),
-        },
-        outcome.write,
-        now()
-      );
-    } catch (error) {
-      // A step that throws fails the run, keeping what earlier steps did; it
-      // can be resumed from its position. If the run moved meanwhile, the
-      // fenced write refuses and whoever moved it decides.
-      const message = error instanceof Error ? error.message : String(error);
-      const failed = await deps.store.markFailed(
-        run.id,
-        run.step,
-        message,
-        now()
-      );
-      return { outcome: failed ? "failed" : "lost", steps };
-    }
-    if (!committed) return { outcome: "lost", steps };
-
-    steps += 1;
-    longestMs = Math.max(longestMs, now().getTime() - startedAt.getTime());
-
-    const fresh = await deps.store.get(run.id);
-    if (fresh === null) return { outcome: "lost", steps };
-    run = fresh;
-    input.onStep?.(run);
-    if (run.state === "done") return { outcome: "done", steps };
+    return committed ? null : "lost";
+  } catch (error) {
+    // A step that throws fails the run, keeping what earlier steps did; it
+    // can be resumed from its position. If the run moved meanwhile, the
+    // fenced write refuses and whoever moved it decides.
+    const message = error instanceof Error ? error.message : String(error);
+    const failed = await deps.store.markFailed(
+      run.id,
+      run.step,
+      message,
+      now()
+    );
+    return failed ? "failed" : "lost";
   }
 }
 

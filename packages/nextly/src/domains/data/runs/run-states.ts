@@ -24,17 +24,16 @@ import type { DataRunState } from "../../../schemas/data-runs/types";
  * - A failed run may be resumed from where it stopped (back to `queued`).
  * - `cancelled` and `done` are final.
  */
-export const DATA_RUN_MOVES: Readonly<
-  Record<DataRunState, readonly DataRunState[]>
-> = {
-  queued: ["running", "paused", "cancelled"],
-  running: ["done", "failed", "cancelled", "paused", "waiting_for_approval"],
-  waiting_for_approval: ["queued", "cancelled"],
-  paused: ["queued", "cancelled"],
-  failed: ["queued"],
-  cancelled: [],
-  done: [],
-};
+const DATA_RUN_MOVES: Readonly<Record<DataRunState, readonly DataRunState[]>> =
+  {
+    queued: ["running", "paused", "cancelled"],
+    running: ["done", "failed", "cancelled", "paused", "waiting_for_approval"],
+    waiting_for_approval: ["queued", "cancelled"],
+    paused: ["queued", "cancelled"],
+    failed: ["queued"],
+    cancelled: [],
+    done: [],
+  };
 
 /** Whether a run in `from` may move to `to`. */
 export function canMoveRun(from: DataRunState, to: DataRunState): boolean {

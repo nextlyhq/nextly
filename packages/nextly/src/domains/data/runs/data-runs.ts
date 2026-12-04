@@ -10,9 +10,8 @@
  * ## "No runner is set up"
  *
  * A run queued for the jobs runner that no runner has started within
- * {@link NO_RUNNER_AFTER_MS} is marked: its `noRunnerAt` is set, and readers
- * show {@link NO_RUNNER_HELP_PATH}, the docs section on running the queue.
- * The run stays `queued`, so once a runner is set up it starts by itself and
+ * {@link NO_RUNNER_AFTER_MS} is marked: its `noRunnerAt` is set, for a reader
+ * to point the person to how to run the jobs queue. The run stays `queued`, so once a runner is set up it starts by itself and
  * the mark clears. The check runs whenever runs are read, because on a site
  * with no runner nothing else ever runs: a check left to a background job
  * would itself never run there.
@@ -36,9 +35,6 @@ import type {
 
 /** How long a queued run waits for a runner before it is marked. */
 export const NO_RUNNER_AFTER_MS = 10 * 60_000;
-
-/** Where a person reads how to set up a runner for the jobs queue. */
-export const NO_RUNNER_HELP_PATH = "/docs/jobs#running-the-queue";
 
 export interface DataRunsDeps {
   db: Pick<RunsDatabase, "transaction">;
