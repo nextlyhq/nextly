@@ -34,13 +34,48 @@ export function matchesSubscribedTypes(
 }
 
 /**
+ * Whether an event is about one of `collections`.
+ *
+ * An event about one document is when its collection is listed. A release's
+ * own event is about every document the release holds, so it is when at least
+ * one of them is an entry of a listed collection: an endpoint limited to
+ * collections hears of a release that changes something it watches, and of no
+ * other. A Single in a release never matches, as a Single's own event never
+ * does.
+ */
+function inCollections(
+  envelope: WebhookEvent,
+  collections: readonly string[]
+): boolean {
+  if (envelope.resource.kind === "release") {
+    const documents: unknown = envelope.data.documents;
+    return (
+      Array.isArray(documents) &&
+      documents.some((document: unknown) => {
+        // Read off the stored envelope, so each field is checked, not trusted.
+        if (typeof document !== "object" || document === null) return false;
+        const { kind, slug } = document as { kind?: unknown; slug?: unknown };
+        return (
+          kind === "collection" &&
+          typeof slug === "string" &&
+          collections.includes(slug)
+        );
+      })
+    );
+  }
+  const collection = envelope.resource.collection;
+  return collection !== undefined && collections.includes(collection);
+}
+
+/**
  * Whether `filter` accepts `envelope`.
  *
  * A null/undefined filter matches everything (the endpoint's subscribed event
  * types are enforced separately at fan-out). For the v1 spec, all present
  * constraints must hold (a conjunction):
  * - `eventTypes`: OR across the listed types; absent/empty = any type.
- * - `collections`: envelope's collection must be listed; null/absent = all.
+ * - `collections`: envelope's collection must be listed (for a release's
+ *   event, one of its documents' collections); null/absent = all.
  * - `changedFields`: at least one listed field must appear in the envelope's
  *   `changedFields`; null/absent = no constraint.
  *
@@ -65,10 +100,7 @@ export function matchesFilter(
   }
 
   if (collections != null && collections.length > 0) {
-    const collection = envelope.resource.collection;
-    if (collection === undefined || !collections.includes(collection)) {
-      return false;
-    }
+    if (!inCollections(envelope, collections)) return false;
   }
 
   if (changedFields != null && changedFields.length > 0) {

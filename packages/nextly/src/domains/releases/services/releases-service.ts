@@ -124,6 +124,7 @@ import {
   releaseEventActorOf,
   type ReleaseEventActor,
   type ReleaseRunHistory,
+  type ReleaseStopReason,
 } from "../release-events";
 import { releaseMemberKey } from "../release-member-key";
 import type { ReleaseRecheckTarget } from "../release-recheck";
@@ -2963,7 +2964,12 @@ export class ReleasesService {
     // One not yet due changes nothing a reader sees, and stops alone: when
     // its instant comes, the drain plans whatever is still scheduled.
     for (const entry of failing.filter(f => !isDueAt(f.scheduledAt, now))) {
-      stopped.push(...(await this.deps.repository.blockReleases([entry])));
+      stopped.push(
+        ...(await this.deps.repository.blockReleases([
+          // The reason is for the stop's webhook event only.
+          { ...entry, reason: ownStopReason(entry) },
+        ]))
+      );
     }
     const dueFailing = failing.filter(f => isDueAt(f.scheduledAt, now));
     if (dueFailing.length > 0) {
@@ -3065,9 +3071,21 @@ export class ReleasesService {
       plan,
       new Set(checked.keys()),
       id => {
-        const row = checked.get(id) ?? read.get(id);
+        const failed = checked.get(id);
+        const row = failed ?? read.get(id);
         return row?.scheduledAt
-          ? { id, scheduledAt: row.scheduledAt, revision: row.revision }
+          ? {
+              id,
+              scheduledAt: row.scheduledAt,
+              revision: row.revision,
+              // For the stop's webhook event only: a release this check
+              // failed is stopped for its own documents, the rest of its
+              // component for sharing documents with it.
+              reason:
+                failed === undefined
+                  ? "shares-documents"
+                  : ownStopReason(failed),
+            }
           : undefined;
       }
     )) {
@@ -4720,3 +4738,12 @@ function duePlanOf(
 
 /** A release an early stop found a hard problem in, and whether a missing approval was all. */
 type FailingRelease = BlockRequest & { revision: number; heldOnly: boolean };
+
+/**
+ * Why a release the early stop found a hard problem in is stopped, as its
+ * `release.stopped` webhook event says: no longer approved when that is its
+ * only problem, else a problem with one of its documents.
+ */
+function ownStopReason(release: FailingRelease): ReleaseStopReason {
+  return release.heldOnly ? "not-approved" : "document-problem";
+}

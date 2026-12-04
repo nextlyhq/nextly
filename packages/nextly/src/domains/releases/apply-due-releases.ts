@@ -81,6 +81,7 @@ import {
   planReleaseMaterialisation,
 } from "./plan-release-materialisation";
 import type { MaterialisationAction } from "./plan-release-materialisation";
+import type { ReleaseStopReason } from "./release-events";
 import type {
   DocumentRef,
   DrainMemberRow,
@@ -363,7 +364,10 @@ async function stopHopelessReleases(
   let blocked = 0;
   for (const entries of componentsToStop(plan, permanent, id => {
     const at = plannedInstants.get(id);
-    return at === undefined ? undefined : { id, scheduledAt: at };
+    return at === undefined
+      ? undefined
+      : // The reason is for the stop's webhook event only; the stop is the same.
+        { id, scheduledAt: at, reason: stopReasonOf(id, permanent, outcomes) };
   })) {
     // A component stopped for holds alone stays scheduled once part of it is written. Asked
     // again inside the stop's transaction (`unlessBegun`), for a receipt this pass committed
@@ -462,6 +466,28 @@ async function withinComponent(
     });
     return null;
   }
+}
+
+/**
+ * Why this pass stops release `id`, as its `release.stopped` webhook event
+ * says: a release whose own documents failed for good is stopped for them, as
+ * one no longer approved when that is all that failed; the rest of its
+ * component is stopped for sharing documents with it.
+ */
+function stopReasonOf(
+  id: string,
+  permanent: ReadonlySet<string>,
+  outcomes: readonly MaterialisationOutcome[]
+): ReleaseStopReason {
+  if (!permanent.has(id)) return "shares-documents";
+  // Its failures no retry could fix: the ones that stopped it.
+  const own = outcomes.filter(
+    o =>
+      o.releaseId === id && o.failure !== null && !RETRY_COULD_HELP[o.failure]
+  );
+  return own.every(o => o.failure === "NOT_APPROVED")
+    ? "not-approved"
+    : "document-problem";
 }
 
 /**
