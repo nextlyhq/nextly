@@ -161,8 +161,9 @@ export async function forgetFieldSuggestions(
 /**
  * Moves a renamed field's suggestions to its new name, on `db`, one transaction: each text's
  * address starts in its field, so the address and the key hashed from it are written again with
- * the name. A suggestion standing under the new name whose address cannot be read, or starts in
- * another field, names no text of the renamed field, and goes.
+ * the name. A suggestion an earlier field left under the new name is another field's text, and
+ * would stand in a moved row's place, so it goes first. One whose address cannot be read, or
+ * starts in another field, names no text of the renamed field, and goes.
  */
 export async function renameFieldSuggestions(
   db: SuggestionRowsDb,
@@ -184,17 +185,14 @@ export async function renameFieldSuggestions(
   });
   // Told apart by the name itself: MySQL compares without regard to case, and a rename may change
   // nothing else.
-  // A suggestion standing under the new name whose address starts in another field is that
-  // field's text in a moved row's place, and goes — also where the renamed field has none to
-  // move. One whose address starts in the new name is the renamed field's own (a second move
-  // finds its first move's work), and stays.
-  for (const row of rows.filter(row => row.fieldPath === rename.to)) {
-    const address = parseUnitAddress(parsedValue(row.unitAddress));
-    if (address === null || unitField(address) !== rename.to) {
-      await removeRows(db, [row.id]);
-    }
-  }
   const moving = rows.filter(row => row.fieldPath === rename.from);
+  if (moving.length === 0) return;
+  // A suggestion an earlier field left under the new name is another field's text, and would
+  // stand in a moved row's place, so it goes.
+  await removeRows(
+    db,
+    rows.filter(row => row.fieldPath === rename.to).map(row => row.id)
+  );
   for (const row of moving) {
     const address = parseUnitAddress(parsedValue(row.unitAddress));
     if (address === null || unitField(address) !== rename.from) {
