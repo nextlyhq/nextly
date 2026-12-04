@@ -1,16 +1,15 @@
 /**
- * Migrate Create Command (F11 PR 3 rewrite)
- *
- * Implements `nextly migrate:create` per the F11 spec §6.1.
+ * `nextly migrate:create`.
  *
  * The command reads `nextly.config.ts`, loads the latest snapshot from
- * `migrations/meta/`, computes the diff via the F4 Option E diff engine,
- * prompts the operator about possible renames via clack, generates the
- * SQL via the shared `pipeline/sql-templates/` module, and writes a
- * paired `migrations/<ts>_<slug>.sql` + `migrations/meta/<ts>_<slug>.snapshot.json`.
+ * `migrations/meta/`, diffs the two, asks about possible renames at a
+ * terminal, generates the SQL through the shared `pipeline/sql-templates/`
+ * module, and writes a paired `migrations/<ts>_<slug>.sql` +
+ * `migrations/meta/<ts>_<slug>.snapshot.json`, with any file a translated
+ * entity needs beside them. It ends by listing every file it wrote and what
+ * each migration captures (`written-files.ts`).
  *
- * Does NOT connect to a database — the diff is between the config and
- * the latest snapshot, both file-based.
+ * The diff is between the config and the latest snapshot, both file-based.
  *
  * Exit codes, as its help ends with them:
  *   0 - Files written, or nothing to capture: no pending schema changes, so
@@ -37,7 +36,7 @@
  * nextly migrate:create --name=custom_seed --blank
  * ```
  *
- * **Runtime restriction (F11):** This module is CLI-only. Do NOT import
+ * **Runtime restriction:** This module is CLI-only. Do NOT import
  * it from runtime code (init/, route-handler/, dispatcher/, api/,
  * actions/, direct-api/, routeHandler.ts, next.ts). The deployed
  * Next.js app must not perform schema migrations at boot. Enforced by

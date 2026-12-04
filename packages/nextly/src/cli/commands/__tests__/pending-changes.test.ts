@@ -294,9 +294,14 @@ describe("one list", () => {
       'ALTER TABLE "dc_posts_locales" RENAME COLUMN "__retype_price" TO "price"',
     ]);
     expect(written.said).toContain(`Operations: ${String(tables)}`);
-    expect(written.said.filter(line => line.startsWith("Settings: "))).toEqual(
-      settings.map(line => line.replace("~ settings ", "Settings: "))
+    // Its report of the files it wrote lists each change in the check's own words, the one beside
+    // the migration under its own file: the same lines, none missing and none added. The report
+    // alone, since the deletions it asked consent for are listed before it.
+    const report = written.said.filter(message =>
+      /^Wrote \d+ files?:/.test(message)
     );
+    expect(report).toHaveLength(1);
+    expect(listed({ said: report }).sort()).toEqual([...lines].sort());
     expect(added).toHaveLength(1 + beside.length);
 
     expect((await check(site(true))).code).toBeUndefined();
