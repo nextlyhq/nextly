@@ -25,6 +25,9 @@ const { requireAuthentication, service } = vi.hoisted(() => ({
     markUnread: vi.fn(async () => 1),
     markDone: vi.fn(async () => 5),
     markUndone: vi.fn(async () => 6),
+    kinds: vi.fn(async () => [
+      { key: "workflows.assigned", label: "Assigned to you", tab: "for-you" },
+    ]),
   },
 }));
 
@@ -40,6 +43,7 @@ vi.mock("../../di", () => ({ container: { get: () => service } }));
 const {
   getNotices,
   getNoticeCount,
+  getNoticeKinds,
   markNoticesDone,
   markNoticesRead,
   markNoticesUndone,
@@ -47,6 +51,9 @@ const {
 } = await import("../notices");
 
 const session = { userId: "alice", authMethod: "session" };
+
+/** A group's key as the list gives it: a SHA-256 digest in hex. */
+const GROUP = "a".repeat(64);
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -99,9 +106,57 @@ describe("/api/notices", () => {
     );
   });
 
+  it("reads the Done view, one kind, unread only and one group, for the signed-in person only", async () => {
+    await getNotices(
+      get("?tab=done&kind=workflows.assigned&unread=true&userId=bob")
+    );
+    expect(service.find).toHaveBeenLastCalledWith({
+      userId: "alice",
+      done: true,
+      kind: "workflows.assigned",
+      unread: true,
+    });
+    await getNotices(
+      get(`?tab=for-you&kind=forms.submitted&group=${GROUP}&userId=bob`)
+    );
+    expect(service.find).toHaveBeenLastCalledWith({
+      userId: "alice",
+      tab: "for-you",
+      kind: "forms.submitted",
+      group: GROUP,
+    });
+  });
+
+  it("keeps reading the Done view by its older spelling, done=true", async () => {
+    await getNotices(get("?done=true&kind=workflows.assigned"));
+    expect(service.find).toHaveBeenLastCalledWith({
+      userId: "alice",
+      done: true,
+      kind: "workflows.assigned",
+    });
+  });
+
+  it("lists the kinds the signed-in person may receive, whatever the query names", async () => {
+    const res = await getNoticeKinds(get("/kinds?userId=bob"));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      items: [
+        { key: "workflows.assigned", label: "Assigned to you", tab: "for-you" },
+      ],
+    });
+    expect(service.kinds.mock.calls).toEqual([["alice"]]);
+    expect(res.headers.get("Cache-Control")).toBe("private, no-store");
+  });
+
   it.each([
     ["open that is not true or false", "?open=1"],
     ["done that is not true or false", "?done=yes"],
+    ["the Done view beside done=false", "?tab=done&done=false"],
+    ["an empty kind", "?kind="],
+    ["a group without its kind", `?group=${GROUP}`],
+    ["a group that is no group's key", "?kind=forms.submitted&group=abc123"],
+    ["a kind longer than any kind's key", `?kind=${"k".repeat(65)}`],
+    ["a tab that does not exist", "?tab=everything"],
   ])("refuses %s", async (_, query) => {
     expect((await getNotices(get(query))).status).toBe(400);
     expect(service.find).not.toHaveBeenCalled();
@@ -226,7 +281,9 @@ describe("/api/notices", () => {
   });
 
   it.each([
-    ["a tab that does not exist", "?tab=done"],
+    // `done` is a view of the list's own (`tab=done`), so a view that does
+    // not exist is spelled otherwise.
+    ["a view that does not exist", "?tab=archived"],
     ["a tab spelled another way", "?tab=For%20you"],
   ])("refuses %s on the list", async (_, query) => {
     expect((await getNotices(get(query))).status).toBe(400);
@@ -262,6 +319,8 @@ describe("/api/notices", () => {
     for (const res of [
       await getNotices(get("")),
       await getNoticeCount(get("/count")),
+      await getNoticeKinds(get("/kinds")),
+      await getNotices(get("?tab=done&kind=workflows.assigned&unread=true")),
       await markNoticesRead(post({ all: true })),
       await markNoticesRead(post({ all: true, tab: "alerts" })),
       await markNoticesUnread(post({ ids: ["n1"] }, "unread")),
@@ -275,6 +334,7 @@ describe("/api/notices", () => {
     }
     expect(service.find).not.toHaveBeenCalled();
     expect(service.counts).not.toHaveBeenCalled();
+    expect(service.kinds).not.toHaveBeenCalled();
     expect(service.markRead).not.toHaveBeenCalled();
     expect(service.markUnread).not.toHaveBeenCalled();
     expect(service.markDone).not.toHaveBeenCalled();
