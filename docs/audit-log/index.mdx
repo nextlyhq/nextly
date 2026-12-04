@@ -41,8 +41,10 @@ what a reader may see, it shows them no records rather than every record. A reco
 entry that has since been deleted is shown to people who can read its collection, without the
 entry's title, id or details.
 
-A collection closed to super-admin stays closed in the log too: its records are hidden from
-owners, as its entries are.
+A collection closed to super-admin stays closed in the log too. Owners still see that its
+records exist, with the collection, who acted, what they did, when and which fields changed, but
+without the entry's title, its id or any link to it, and each such record is marked as closed to
+owners. Anyone whose roles let them read the collection sees the whole record.
 
 IP addresses and browsers are for owners only. For everyone else they are left out of the
 data, not just hidden on screen.

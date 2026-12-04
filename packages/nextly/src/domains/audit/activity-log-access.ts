@@ -25,6 +25,7 @@
  * @experimental
  */
 
+import { superAdminRefusedOn } from "../../auth/access/closed-to-super-admin-refusal";
 import {
   callerIsSuperAdmin,
   readableEntities,
@@ -38,7 +39,10 @@ import {
 import { isErrorResponse, type AuthContext } from "../../auth/middleware";
 import { toNextlyAuthError } from "../../auth/middleware/to-nextly-error";
 import { getNextlyLogger } from "../../observability/logger";
-import { activityMetadataOf } from "../../services/dashboard/activity-changes";
+import {
+  activityMetadataOf,
+  changedFieldsOf,
+} from "../../services/dashboard/activity-changes";
 import type { ReadCaller } from "../../services/dashboard/readable-resources";
 import {
   resolveDocumentVisibilityScope,
@@ -48,7 +52,11 @@ import {
 } from "../../services/lib/document-visibility";
 import { existingDocumentIds } from "../../services/lib/readable-documents";
 
-import { historyOfRemovedDocuments, subjectOf } from "./activity-subject";
+import {
+  historyOfRemovedDocuments,
+  subjectOf,
+  withoutDocument,
+} from "./activity-subject";
 import { CORE_DOTTED_AUDIT_KINDS } from "./core-dotted-kinds";
 import { SETTINGS_ACTIVITY_NAMESPACES } from "./settings-activity-namespaces";
 
@@ -62,19 +70,6 @@ const ACTIVITY_LOG_READ: ListReadGate = {
   action: "read",
   resource: "activity-log",
 };
-
-/**
- * Whether an owner's view of a content row is still decided by that
- * content's read rule.
- *
- * Owners hold every permission, so this changes nothing for most content. It
- * decides one case: a collection closed to super-admin, whose entries an owner
- * may not read. While this is `true` such a collection's rows stay hidden from
- * owners in the log too, as its entries are everywhere else; `false` would
- * show owners every content row whatever its read rule says. Kept as the one
- * place that decides it.
- */
-const OWNERS_MEET_CONTENT_READ_RULES = true;
 
 /**
  * Refuses a caller without "View activity log", with the answer every
@@ -388,6 +383,8 @@ interface ContentVerdicts<T> {
   shown: ReadonlySet<T>;
   /** Activity rows about a deleted document, redacted, by their stored row. */
   redacted: ReadonlyMap<Record<string, unknown>, Record<string, unknown>>;
+  /** Collections refused to this reader only because they are closed to super-admin. */
+  closedToOwner: ReadonlySet<string>;
 }
 
 /**
@@ -442,32 +439,114 @@ async function contentVerdicts<T extends ActivityLogRow>(
     );
     for (const entry of gone) readable.add(entry);
   }
-  return { entities, shown: readable, redacted };
+  return {
+    entities,
+    shown: readable,
+    redacted,
+    closedToOwner: await closedToOwner(
+      slugs.filter(slug => !entities.has(slug)),
+      viewer
+    ),
+  };
+}
+
+/**
+ * Of the collections a reader's read rules refused, those refused only
+ * because they are closed to super-admin and the reader holds super-admin
+ * authority. Only an owner can be refused that way, so no one else is asked.
+ */
+async function closedToOwner(
+  refused: readonly string[],
+  viewer: ResolvedViewer
+): Promise<ReadonlySet<string>> {
+  const closed = new Set<string>();
+  if (!viewer.owner) return closed;
+  const caller = {
+    userId: String(viewer.caller.user.id),
+    ...(viewer.caller.authenticatedScope
+      ? { scope: viewer.caller.authenticatedScope }
+      : {}),
+  };
+  for (const slug of new Set(refused)) {
+    if (await superAdminRefusedOn(slug, caller)) closed.add(slug);
+  }
+  return closed;
+}
+
+/** `metadata` in the form the row held it: a JSON string or an object. */
+function storedAs(
+  original: unknown,
+  metadata: Record<string, unknown>
+): unknown {
+  return typeof original === "string" ? JSON.stringify(metadata) : metadata;
+}
+
+/** Metadata keys of a security row that name one document, or a link to it. */
+const DOCUMENT_KEYS = ["entryId", "id", "linkId", "url"] as const;
+
+/**
+ * A row about a collection closed to super-admin, as an owner is shown it.
+ *
+ * The one place that decides what an owner sees of such a collection. A
+ * closed collection keeps its entries from owners everywhere else, so the log
+ * does not show them either: the row keeps the collection, who acted, the
+ * action, when and the names of the fields it changed, and loses the title,
+ * the document's id and any link, marked `closedToOwners` so a reader of it
+ * can say why. An activity row is redacted by the same redaction as a deleted
+ * document's. Anyone whose roles let them read the entry is shown it whole.
+ */
+function asClosedToOwners<T extends ActivityLogRow>(entry: T): T {
+  const { row } = entry;
+  if (entry.source === "activity") {
+    const changedFields = changedFieldsOf(row.metadata);
+    return {
+      ...entry,
+      row: {
+        ...withoutDocument(row),
+        metadata:
+          changedFields === undefined
+            ? null
+            : storedAs(row.metadata, { changedFields }),
+        closedToOwners: true,
+      },
+    };
+  }
+  const metadata = activityMetadataOf(row.metadata);
+  const kept: Record<string, unknown> = { ...metadata };
+  for (const key of DOCUMENT_KEYS) delete kept[key];
+  return {
+    ...entry,
+    row: {
+      ...row,
+      metadata: metadata === null ? null : storedAs(row.metadata, kept),
+      closedToOwners: true,
+    },
+  };
 }
 
 /** `entry` as `viewer` is shown it, or nothing. */
 function shownAs<T extends ActivityLogRow>(
   { entry, need }: Judged<T>,
   viewer: ResolvedViewer,
-  content: ContentVerdicts<T> | undefined
+  content: ContentVerdicts<T>
 ): T[] {
   if (need.kind !== "entity" && need.kind !== "document") {
     return meetsWithoutContent(need, viewer) ? [entry] : [];
   }
-  // No verdicts were asked: the owner passes content rules too.
-  if (content === undefined) return [entry];
-  if (need.kind === "entity") {
-    return content.entities.has(need.slug) ? [entry] : [];
-  }
+  const slug = need.kind === "entity" ? need.slug : need.ref.slug;
+  if (need.kind === "entity" && content.entities.has(slug)) return [entry];
   if (content.shown.has(entry)) return [entry];
   const kept = content.redacted.get(entry.row);
-  return kept ? [{ ...entry, row: kept }] : [];
+  if (kept) return [{ ...entry, row: kept }];
+  return content.closedToOwner.has(slug) ? [asClosedToOwners(entry)] : [];
 }
 
 /**
  * `rows`, in their order, keeping those `viewer` may see; an activity row
  * about a document that has since been deleted is kept as the dashboard's
- * card keeps it, with the title, the id and the metadata taken out.
+ * card keeps it, with the title, the id and the metadata taken out, and an
+ * owner's row about a collection closed to super-admin is kept as
+ * {@link asClosedToOwners} says.
  *
  * Every door onto the log takes its rows through this: the list, a row read
  * by id (refused when this leaves it out), the counts, the filter choices
@@ -481,10 +560,7 @@ export async function visibleActivityRows<T extends ActivityLogRow>(
 ): Promise<T[]> {
   if (viewer.kind === "none" || rows.length === 0) return [];
   const judged = await needsOf(rows, viewer.documents);
-  const content =
-    viewer.owner && !OWNERS_MEET_CONTENT_READ_RULES
-      ? undefined
-      : await contentVerdicts(judged, viewer);
+  const content = await contentVerdicts(judged, viewer);
   return judged.flatMap(row => shownAs(row, viewer, content));
 }
 

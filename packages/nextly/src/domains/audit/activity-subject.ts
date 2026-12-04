@@ -201,6 +201,26 @@ function probeUnits(
 }
 
 /**
+ * An activity row with nothing left of the document it names: the event, not
+ * the document. The one redaction for a row whose document a reader may not be
+ * told about, whichever reason withholds it.
+ *
+ * 🔴 The IDENTIFIER goes with the title. Keeping `entryId` returns the denied
+ * document's id to every caller with collection access — the same thing the
+ * authorization pass exists to withhold, minus the words. What is left says an
+ * event happened, not which document it happened to.
+ *
+ * `userName` and `userEmail` stay, deliberately: an audit trail that cannot
+ * say WHO deleted something is not one, and that is the trade this redaction
+ * was chosen to make.
+ */
+export function withoutDocument(
+  row: Record<string, unknown>
+): Record<string, unknown> {
+  return { ...row, entryId: null, entryTitle: null, metadata: null };
+}
+
+/**
  * The refused rows that describe documents which no longer EXIST, redacted.
  *
  * 🔴 Without this, every deletion disappears from the feed. A collection
@@ -257,21 +277,7 @@ export async function historyOfRemovedDocuments(
       const { unit, existing } = outcome.value;
       for (const entry of unit.entries) {
         if (existing.has(entry.entryId)) continue;
-        // 🔴 The IDENTIFIER goes with the title. Keeping `entryId` returns
-        // the denied document's id to every caller with collection access —
-        // the same thing the authorization pass exists to withhold, minus
-        // the words. What is left says an event happened, not which document
-        // it happened to.
-        //
-        // `userName` and `userEmail` stay, deliberately: an audit trail that
-        // cannot say WHO deleted something is not one, and that is the
-        // trade this redaction was chosen to make.
-        kept.set(entry.row, {
-          ...entry.row,
-          entryId: null,
-          entryTitle: null,
-          metadata: null,
-        });
+        kept.set(entry.row, withoutDocument(entry.row));
       }
     }
   }

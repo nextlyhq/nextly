@@ -41,6 +41,7 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../../../plugins/test-nextly";
+import { activityMetadataOf } from "../../../services/dashboard/activity-changes";
 import {
   applyOwnerOnlyFields,
   resolveActivityViewer,
@@ -84,12 +85,8 @@ const PAGES = "av_pages";
 const CLOSED = "av_closed";
 const HOME = "av-home";
 
-/**
- * Whether an owner is shown a collection closed to super-admin. The one place
- * this test says so: while it is `false`, the content read rule decides for
- * owners too, so the closed collection's rows stay hidden from them.
- */
-const OWNER_SEES_CLOSED_COLLECTION = false;
+/** The fields the closed collection's recorded change names. */
+const CLOSED_FIELDS = ["title", "salary"];
 
 let current: TestNextly | undefined;
 
@@ -175,9 +172,12 @@ async function boot(dialect: TestDialect): Promise<Fixture> {
 
   const owner = await superAdminUser(t, "av-owner");
   const admin = await presetHolder(t, "admin");
+  // Reads posts and the closed collection, whose closing keeps out
+  // super-admin authority only: this role reads it whole.
   const custom = await userWhoMay(t, "av-custom", "read", [
     "activity-log",
     POSTS,
+    CLOSED,
   ]);
   const editor = await presetHolder(t, "editor");
   await grantTo(t, editor, "read", ["activity-log"]);
@@ -233,6 +233,9 @@ async function boot(dialect: TestDialect): Promise<Fixture> {
       subjectKind,
       ...(entryId === undefined ? {} : { entryId }),
       entryTitle: label,
+      ...(label === "closed"
+        ? { metadata: { changedFields: CLOSED_FIELDS } }
+        : {}),
     });
   }
 
@@ -343,6 +346,7 @@ const CONTENT = [
   "download-post",
   "download-closed",
 ];
+/** The rows about the collection closed to super-admin's entries. */
 const CLOSED_ROWS = ["closed", "download-closed"];
 
 describe.each(getConfiguredTestDialects())(
@@ -352,9 +356,9 @@ describe.each(getConfiguredTestDialects())(
       const f = await boot(dialect);
 
       const owner = [
-        ...CONTENT.filter(
-          label => OWNER_SEES_CLOSED_COLLECTION || !CLOSED_ROWS.includes(label)
-        ),
+        // The closed collection's rows included, without the entry: the
+        // next case says what is left of them.
+        ...CONTENT,
         // Settings, people, roles, a plugin's row.
         "providers",
         "plugin-settings",
@@ -387,6 +391,7 @@ describe.each(getConfiguredTestDialects())(
         "post-gone",
         "preview-post",
         "download-post",
+        ...CLOSED_ROWS,
       ].sort();
       const editor = [...CONTENT].sort();
 
@@ -394,6 +399,53 @@ describe.each(getConfiguredTestDialects())(
       expect(await seenBy(f, f.admin)).toEqual(admin);
       expect(await seenBy(f, f.custom)).toEqual(custom);
       expect(await seenBy(f, f.editor)).toEqual(editor);
+    });
+
+    it("shows an owner a closed collection's rows without the entry, and a reader of it the whole row", async () => {
+      const f = await boot(dialect);
+      const closedRows = (shown: ActivityLogRow[]) =>
+        Object.fromEntries(
+          shown
+            .filter(entry => CLOSED_ROWS.includes(f.labelOf(entry)))
+            .map(entry => [f.labelOf(entry), entry.row])
+        );
+      const asOwner = closedRows(
+        await visibleActivityRows(f.rows, await viewerOf(f.owner))
+      );
+      const asReader = closedRows(
+        await visibleActivityRows(f.rows, await viewerOf(f.custom))
+      );
+      const stored = closedRows(f.rows);
+
+      // The owner: the collection, the actor, the action and the changed
+      // field names; no title, no entry id, and the reason.
+      expect(asOwner.closed).toMatchObject({
+        collection: CLOSED,
+        userId: f.owner,
+        action: "update",
+        entryTitle: null,
+        entryId: null,
+        closedToOwners: true,
+      });
+      expect(
+        JSON.parse(String(asOwner.closed?.metadata)).changedFields
+      ).toEqual(CLOSED_FIELDS);
+      expect(JSON.stringify(asOwner.closed)).not.toContain(
+        String(stored.closed?.entryId)
+      );
+      const download = asOwner["download-closed"];
+      expect(download).toMatchObject({
+        kind: "file.downloaded",
+        closedToOwners: true,
+      });
+      const downloadMetadata = activityMetadataOf(download?.metadata);
+      expect(downloadMetadata).toMatchObject({ collection: CLOSED });
+      expect(downloadMetadata).not.toHaveProperty("id");
+
+      // A role that reads the collection: the rows as stored, no mark.
+      expect(asReader.closed).toEqual(stored.closed);
+      expect(asReader["download-closed"]).toEqual(stored["download-closed"]);
+      expect(asReader.closed).not.toHaveProperty("closedToOwners");
     });
 
     it("keeps a deleted entry's row for a reader of its collection, without its title, id or metadata", async () => {
