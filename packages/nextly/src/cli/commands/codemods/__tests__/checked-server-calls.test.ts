@@ -263,13 +263,19 @@ describe("a Direct API call that relied on the trusted default", () => {
     // The control a broken codemod fails: a checked read made trusted.
     expect(output).toBe(source);
     expect(rewritten).toEqual([]);
-    expect(unrewritable.map(site => site.call)).toEqual([
-      "api.find",
-      "requireNextly(config).users.find",
-    ]);
-    expect(unrewritable.map(site => site.reason)).toEqual([
-      expect.stringContaining("`requireNextly(config)`'s instance"),
-      expect.stringContaining("`requireNextly(config)`'s instance"),
+    // The calls on that instance, and each `requireNextly(config)` itself,
+    // whose defaults may now throw.
+    expect(unrewritable.map(site => [site.call, site.reason])).toEqual([
+      [
+        "api.find",
+        expect.stringContaining("`requireNextly(config)`'s instance"),
+      ],
+      [
+        "requireNextly(config).users.find",
+        expect.stringContaining("`requireNextly(config)`'s instance"),
+      ],
+      ["requireNextly", expect.stringContaining("`requireNextly(defaults)`")],
+      ["requireNextly", expect.stringContaining("`requireNextly(defaults)`")],
     ]);
   });
 
@@ -518,6 +524,25 @@ describe("a plugin service call that relied on the trusted default", () => {
         "const direct = ctx.services.collections;",
         'await direct.listEntries(slug, undefined, { as: "system" });',
       ].join("\n")
+    );
+  });
+
+  it("binds a name whatever order the file declares it in", () => {
+    // A function's body is read before a declaration further down: the
+    // container's second name, or the shared instance's, is still found.
+    expect(
+      runPlugin(
+        "function read() {\n  const media = s.media;\n  return media.findById(id, {});\n}\nconst s = ctx.services;"
+      ).output
+    ).toBe(
+      'function read() {\n  const media = s.media;\n  return media.findById(id, { as: "system" });\n}\nconst s = ctx.services;'
+    );
+    expect(
+      run(
+        'function read() {\n  const again = api;\n  return again.find({ collection: "a" });\n}\nconst api = nextly;'
+      ).output
+    ).toBe(
+      'function read() {\n  const again = api;\n  return again.find({ overrideAccess: true, collection: "a" });\n}\nconst api = nextly;'
     );
   });
 
@@ -852,7 +877,8 @@ describe("access the codemod cannot be sure of", () => {
     expect(output).toBe(configured);
     expect(unrewritable.map(site => site.reason)).toEqual([
       expect.stringContaining("`requireNextly(config)`'s instance"),
-      expect.stringContaining("INVALID_INPUT"),
+      expect.stringContaining("`requireNextly(defaults)`"),
+      expect.stringContaining("`requireNextly({ overrideAccess: true })`"),
     ]);
     // The same alias of another module's function is not a getter.
     const elsewhere = `import { requireNextly as getCms } from "other-library";\nawait getCms().find({ collection: "a" });`;
@@ -1069,5 +1095,31 @@ describe("access the codemod cannot be sure of", () => {
       expect.stringContaining("INVALID_INPUT"),
     ]);
     expect(unrewritable[0]?.line).toBe(2);
+  });
+
+  it("lists requireNextly with defaults it cannot read, or naming a person, which may now throw", () => {
+    // The shared instance refuses trust, a `user` and an `actor` as its
+    // default: options held in a name, spread in, or naming a person may
+    // throw at the call, before anything downstream runs.
+    for (const [options, names] of [
+      ["defaults", "INVALID_INPUT"],
+      ["{ ...defaults }", "INVALID_INPUT"],
+      ["{ user: admin }", "user"],
+      ["{ actor: scope }", "actor"],
+    ]) {
+      const source = `import { requireNextly } from "nextly/runtime";\nexport const api = requireNextly(${options});`;
+      const { output, rewritten, unrewritable } = run(source);
+      expect(output, source).toBe(source);
+      expect(rewritten, source).toEqual([]);
+      expect(
+        unrewritable.map(site => [site.line, site.reason]),
+        source
+      ).toEqual([[2, expect.stringContaining(names)]]);
+    }
+    // A checked default, or none, throws nothing.
+    for (const options of ["{ overrideAccess: false }", ""]) {
+      const source = `import { requireNextly } from "nextly/runtime";\nexport const api = requireNextly(${options});`;
+      expect(run(source).unrewritable, source).toEqual([]);
+    }
   });
 });

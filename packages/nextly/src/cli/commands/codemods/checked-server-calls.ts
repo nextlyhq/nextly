@@ -890,23 +890,24 @@ function boundNames(root: SyntaxNode): Bound {
     importsFromNextly: importsFromNextlyIn(root),
     imported: new Map(),
   };
-  // Every name the file also declares as something else.
-  const declaredElsewhere = new Set<string>();
   // A name ever given an instance of its own (`api = new Nextly(…)`): that
   // instance's options set its default, so its calls are not read as relying
   // on the shared one's; the construction itself is rewritten instead.
   const constructed = new Set<string>();
-  walk(root, node => {
-    readAssignment(node, bound, constructed, declaredElsewhere);
-    for (const name of declaredNames(node)) declaredElsewhere.add(name);
-    readImport(node, bound, declaredElsewhere);
-    // A parameter, or any other name, declared `Nextly`.
-    if (node.type === "Identifier" && typedNextly(node)) {
-      bound.typed.add(node.name as string);
-      return;
-    }
-    readDestructure(node, bound, declaredElsewhere);
-  });
+  // Read again until nothing new is bound: a function's body is read before
+  // a declaration further down (`const s = ctx.services`) that tells what a
+  // name in it holds. Each pass reads every name declared as something else
+  // afresh, so a name bound in a later pass is not taken for one. A file's
+  // bindings settle in as many passes as its longest chain of names; the cap
+  // only keeps a pathological file from holding the run.
+  let declaredElsewhere = readBindings(root, bound, constructed);
+  let size = boundSize(bound);
+  for (let pass = 0; pass < MAX_BINDING_PASSES; pass++) {
+    declaredElsewhere = readBindings(root, bound, constructed);
+    const grown = boundSize(bound);
+    if (grown === size) break;
+    size = grown;
+  }
   for (const name of constructed) bound.nextly.delete(name);
   for (const name of bound.configured) bound.nextly.delete(name);
   // A name given the Direct API or a plugin service that the file also
@@ -973,6 +974,52 @@ function bindName(
   }
   // `let api;` binds nothing yet: a later assignment says what it holds.
   return value === null || value === undefined;
+}
+
+/** The most passes over a file's bindings before the codemod stops reading them. */
+const MAX_BINDING_PASSES = 10;
+
+/**
+ * One pass over the file's bindings, adding to `bound` and `constructed`.
+ * Returns the names the pass found declared as something else.
+ */
+function readBindings(
+  root: SyntaxNode,
+  bound: Bound,
+  constructed: Set<string>
+): Set<string> {
+  const declaredElsewhere = new Set<string>();
+  walk(root, node => {
+    readAssignment(node, bound, constructed, declaredElsewhere);
+    for (const name of declaredNames(node)) declaredElsewhere.add(name);
+    readImport(node, bound, declaredElsewhere);
+    // A parameter, or any other name, declared `Nextly`.
+    if (node.type === "Identifier" && typedNextly(node)) {
+      bound.typed.add(node.name as string);
+      return;
+    }
+    readDestructure(node, bound, declaredElsewhere);
+  });
+  return declaredElsewhere;
+}
+
+/**
+ * How many bindings `bound` holds: a pass that adds none has read everything
+ * the file declares. Passes only add, so the count grows until it stops.
+ */
+function boundSize(bound: Bound): number {
+  return [
+    bound.nextly,
+    bound.typed,
+    bound.configured,
+    bound.passed,
+    bound.services,
+    bound.defaulted,
+    bound.containers,
+    bound.unknown,
+    bound.namespaces,
+    bound.imported,
+  ].reduce((total, held) => total + held.size, 0);
 }
 
 /** Every node under `root`, depth first. */
@@ -1593,28 +1640,53 @@ function heldListing(
 }
 
 /**
- * `requireNextly({ overrideAccess: true })`: the shared instance now refuses
- * trust as its default, and throws `INVALID_INPUT` before any call runs. A
- * value other than a literal `false` may be `true`, so it is listed too.
+ * `requireNextly(defaults)` that now throws `INVALID_INPUT` before any call
+ * runs: the shared instance refuses trust, a `user` and an `actor` as its
+ * default. Listed where the defaults ask for any of them, or may: a value of
+ * `overrideAccess` other than a literal `false`, or defaults it cannot read
+ * (held in a name, built by an expression, or spreading a value in).
  */
 function trustedSharedDefault(
   call: SyntaxNode,
   getters: Getters
 ): Decision | undefined {
   if (getterName(call, getters) !== "requireNextly") return undefined;
-  const object = objectLiteral(((call.arguments as SyntaxNode[]) ?? [])[0]);
-  if (!object) return undefined;
-  const { values } = keysOf(object);
-  if (!values.has("overrideAccess")) return undefined;
-  const value = unwrapped(values.get("overrideAccess"));
-  if (isNode(value) && value.type === "BooleanLiteral" && value.value === false)
-    return undefined;
-  return {
-    kind: "list",
-    reason:
-      "`requireNextly({ overrideAccess: true })` now throws `INVALID_INPUT`: the shared instance cannot be trusted as a whole. Take the trust off here, and pass `overrideAccess: true` on each call that must skip the rules, or make an instance of your own with `new Nextly({ overrideAccess: true })`",
-  };
+  const options = ((call.arguments as SyntaxNode[]) ?? [])[0];
+  if (options === undefined) return undefined;
+  const object = objectLiteral(options);
+  const refused = object ? refusedDefault(object) : "unread";
+  return refused === undefined
+    ? undefined
+    : { kind: "list", reason: SHARED_DEFAULT_REASONS[refused] };
 }
+
+/**
+ * Which default the shared instance refuses that an options literal asks for,
+ * or may (`unread`, where it spreads a value in).
+ */
+function refusedDefault(
+  object: SyntaxNode
+): keyof typeof SHARED_DEFAULT_REASONS | undefined {
+  const { values, spreads } = keysOf(object);
+  if (values.has("user") || values.has("actor")) return "person";
+  if (values.has("overrideAccess")) {
+    const value = unwrapped(values.get("overrideAccess"));
+    const checked =
+      isNode(value) && value.type === "BooleanLiteral" && value.value === false;
+    if (!checked) return "trust";
+  }
+  return spreads ? "unread" : undefined;
+}
+
+/** Why each `requireNextly` default the shared instance refuses is listed. */
+const SHARED_DEFAULT_REASONS = {
+  trust:
+    "`requireNextly({ overrideAccess: true })` now throws `INVALID_INPUT`: the shared instance cannot be trusted as a whole. Take the trust off here, and pass `overrideAccess: true` on each call that must skip the rules, or make an instance of your own with `new Nextly({ overrideAccess: true })`",
+  person:
+    "`requireNextly({ user })` and `requireNextly({ actor })` now throw `INVALID_INPUT`: the shared instance cannot act as one person for every caller. Pass `user` on each call made as the person, or make an instance of your own with `new Nextly({ user })`",
+  unread:
+    "`requireNextly(defaults)` now throws `INVALID_INPUT` where the defaults set `overrideAccess: true`, a `user` or an `actor`, and these could not be read here: check them, and pass trust or the person on each call, or make an instance of your own with `new Nextly(defaults)`",
+} as const;
 
 /** Whether a call's options name a collection or a Single: `{ collection }`, `{ slug }`. */
 function namesTarget(call: SyntaxNode): boolean {
