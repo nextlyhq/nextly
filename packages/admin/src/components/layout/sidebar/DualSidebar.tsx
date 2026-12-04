@@ -37,6 +37,7 @@ import {
 } from "@admin/lib/permissions/authorization";
 import { resolveCollectionPlacement } from "@admin/lib/plugins/collection-placement";
 import { resolveVisibleMenuItems } from "@admin/lib/plugins/menu";
+import { hasMainMenuPlace } from "@admin/lib/plugins/plugin-place";
 import { pluginSettingsLinks } from "@admin/lib/plugins/plugin-settings-permission";
 import { pluginSlug } from "@admin/lib/plugins/plugin-slug";
 import { resolvePluginIcon } from "@admin/lib/plugins/resolve-plugin-icon";
@@ -75,6 +76,7 @@ import {
   settledRailItems,
 } from "./lib/settled-rail";
 import { standalonePluginCollections } from "./lib/standalone-plugin-collections";
+import { withPanelCollections } from "./lib/standalone-plugin-landing";
 import { standalonePluginsVisibleTo } from "./lib/standalone-plugins-visible-to";
 import { RailAccount } from "./RailAccount";
 import { RailColumn, RailEntry, RailGhostItems } from "./RailColumn";
@@ -158,6 +160,13 @@ function useContentSections(inputs: {
   collectionsLoading: boolean;
   singlesLoading: boolean;
   placementOf: (collection: ApiCollection) => string | undefined;
+  /**
+   * Whether the reader may open a plugin menu item placed inside Collections,
+   * or inside Singles, by the item's own permission. The section's panel is
+   * the only menu that lists it, so it keeps the entry, as the section's own
+   * types do; the place grants nothing.
+   */
+  pluginItems: { collections: boolean; singles: boolean };
 }): {
   collections: boolean;
   singles: boolean;
@@ -175,18 +184,21 @@ function useContentSections(inputs: {
     [singles.data, inputs.capabilities]
   );
   return {
-    collections: hasCollectionsSectionHelper(inputs.capabilities, {
-      isPending: inputs.contentAnswerPending || collections.isLoading,
-      isError: collections.isError,
-      permittedCollections: listedCollections,
-      placementOf: inputs.placementOf,
-    }),
+    collections:
+      inputs.pluginItems.collections ||
+      hasCollectionsSectionHelper(inputs.capabilities, {
+        isPending: inputs.contentAnswerPending || collections.isLoading,
+        isError: collections.isError,
+        permittedCollections: listedCollections,
+        placementOf: inputs.placementOf,
+      }),
     singles:
-      inputs.capabilities.canViewCollections &&
-      (inputs.contentAnswerPending ||
-        singles.isLoading ||
-        singles.isError ||
-        listedSingles.some(single => !single.admin?.hidden)),
+      inputs.pluginItems.singles ||
+      (inputs.capabilities.canViewCollections &&
+        (inputs.contentAnswerPending ||
+          singles.isLoading ||
+          singles.isError ||
+          listedSingles.some(single => !single.admin?.hidden))),
     collectionsLoading: inputs.collectionsLoading || collections.isLoading,
     singlesLoading: inputs.singlesLoading || singles.isLoading,
   };
@@ -219,9 +231,10 @@ export function DualSidebar({
     [showBuilder]
   );
 
-  // Compute standalone plugins from branding metadata
+  // The plugins with an entry of their own in the main menu: placed there, or
+  // with an item or page placed there on its own.
   const standalonePlugins = useMemo(
-    () => (branding?.plugins ?? []).filter(p => p.placement === "standalone"),
+    () => (branding?.plugins ?? []).filter(hasMainMenuPlace),
     [branding?.plugins]
   );
 
@@ -296,6 +309,14 @@ export function DualSidebar({
   const contentAnswerPending = !isHydrated || content.isLoading;
 
   const contentSections = useContentSections({
+    pluginItems: {
+      collections:
+        resolveVisibleMenuItems(branding?.plugins, hasPermission, "collections")
+          .length > 0,
+      singles:
+        resolveVisibleMenuItems(branding?.plugins, hasPermission, "singles")
+          .length > 0,
+    },
     capabilities,
     contentAnswerPending,
     collectionsLoading: isCollectionsLoading,
@@ -524,7 +545,7 @@ export function DualSidebar({
     const sp = visibleStandalonePlugins.find(p => pluginSlug(p.name) === slug);
     if (!sp) return [];
     return standalonePluginCollections(
-      sp,
+      withPanelCollections(sp),
       collectionsData?.items ?? [],
       capabilities
     );

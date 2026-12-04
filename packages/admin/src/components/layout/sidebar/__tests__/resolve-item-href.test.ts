@@ -145,6 +145,7 @@ describe("resolveItemHref", () => {
     const plugins: PluginMetadata[] = [
       {
         name: "Form Builder",
+        placement: "standalone",
         collections: ["forms", "submissions"],
         appearance: { icon: "Database" },
       },

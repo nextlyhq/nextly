@@ -2,11 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { PluginMetadata } from "@admin/types/branding";
 
-import {
-  menuDestinations,
-  menuItemsMatching,
-  resolveVisibleMenuItems,
-} from "./menu";
+import { menuItemsMatching, resolveVisibleMenuItems } from "./menu";
 
 const allow = () => true;
 
@@ -252,20 +248,5 @@ describe("menuItemsMatching", () => {
 
   it("keeps nothing that does not match", () => {
     expect(menuItemsMatching(items, "layouts")).toEqual([]);
-  });
-});
-
-describe("menuDestinations", () => {
-  it("holds every item's address, children included", () => {
-    expect([
-      ...menuDestinations([
-        {
-          label: "Reports",
-          to: "/r",
-          children: [{ label: "Weekly", to: "/r/weekly" }],
-        },
-      ]),
-    ]).toEqual(["/r", "/r/weekly"]);
-    expect(menuDestinations([]).size).toBe(0);
   });
 });

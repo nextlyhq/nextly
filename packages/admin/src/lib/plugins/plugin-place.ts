@@ -34,3 +34,24 @@ export function pluginPlace(
     ? (chosen as PluginNavSectionMeta)
     : "none";
 }
+
+/**
+ * Whether the plugin has an item of its own in the main menu: it places
+ * itself there, or one of its menu items or pages is placed there on its own
+ * (a place is chosen per item, so a plugin living under Settings can still
+ * put one page in the main menu). Its rail entry and panel then hold exactly
+ * those.
+ */
+export function hasMainMenuPlace(plugin: {
+  placement?: string;
+  menu?: readonly { section?: string }[];
+  pages?: readonly { section?: string }[];
+}): boolean {
+  const placed = (entry: { section?: string }) =>
+    pluginPlace(entry.section, plugin.placement) === "standalone";
+  return (
+    pluginPlace(undefined, plugin.placement) === "standalone" ||
+    (plugin.menu ?? []).some(placed) ||
+    (plugin.pages ?? []).some(placed)
+  );
+}

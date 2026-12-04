@@ -316,7 +316,7 @@ export function pluginLandingWarnings(
       landing.kind !== "resolved" &&
       resolvedPluginPlacement(plugin, hostOverride) === "standalone" &&
       pluginCollectionSlugs(plugin).length === 0 &&
-      listsMenuItems(plugin)
+      listsMenuItems(plugin, hostOverride)
     ) {
       warnings.push({
         kind: "plugin-landing-missing",
@@ -338,10 +338,13 @@ export function pluginLandingWarnings(
  * section itself. An item placed in another section is listed there, so it is
  * not one this plugin's rail item could open.
  */
-function listsMenuItems(plugin: PluginDefinition): boolean {
+function listsMenuItems(
+  plugin: PluginDefinition,
+  hostOverride: PluginOverride | undefined
+): boolean {
   const items = plugin.contributes?.admin?.menu ?? [];
   return items.some(
-    item => item.section === undefined || item.section === "standalone"
+    item => resolvedItemPlace(plugin, item, hostOverride).place === "standalone"
   );
 }
 
@@ -365,7 +368,11 @@ export function resolvePluginSettingsPage(
 
 /** One line of the start-up report about where plugins' pages appear. */
 export interface PluginPlaceWarning {
-  readonly kind: "plugin-page-no-place" | "plugin-settings-page-unknown";
+  readonly kind:
+    | "plugin-page-no-place"
+    | "plugin-collection-no-place"
+    | "plugin-item-retired-place"
+    | "plugin-settings-page-unknown";
   readonly plugin: string;
   readonly message: string;
 }
@@ -406,6 +413,34 @@ export function pluginPlaceWarnings(
           `place in its admin menu to show it.`,
       });
     }
+    for (const item of plugin.contributes?.admin?.menu ?? []) {
+      // Named by the item itself or the site's override for it, but naming no
+      // place there is: its page may have a place through the plugin, so the
+      // page warning above never mentions the item that lost its link.
+      const own = [
+        itemOverride(plugin, item, hostOverride)?.placement,
+        item.section,
+      ];
+      const set = own.find(value => value !== undefined);
+      if (set === undefined || placeOf(set) !== undefined) continue;
+      warnings.push({
+        kind: "plugin-item-retired-place",
+        plugin: plugin.name,
+        message:
+          `Plugin ${plugin.name}'s menu item ${item.to} names "${String(set)}", ` +
+          `which is not a place, so it has no menu link. Name a place for it: ` +
+          `standalone, collections, singles, users, settings or none.`,
+      });
+    }
+    for (const slug of unplacedCollections(plugin, hostOverride)) {
+      warnings.push({
+        kind: "plugin-collection-no-place",
+        plugin: plugin.name,
+        message:
+          `Plugin ${plugin.name}'s collection ${slug} has no place in the menu. ` +
+          `Name a place in its admin config (admin.placement) to show it.`,
+      });
+    }
     const settings = resolvePluginSettingsPage(plugin);
     if (settings.kind === "unknown") {
       warnings.push({
@@ -440,4 +475,40 @@ export function reportPluginLandingWarnings(
       plugin: warning.plugin,
     });
   }
+}
+
+/**
+ * The plugin's collections that land in no menu: a collection is listed in
+ * its plugin's place, so with no place named (or the retired Plugins place)
+ * one the admin shows has no link, unless a menu item with a place links to
+ * it. A hidden collection is never listed anyway, and one put nowhere by
+ * choice (`"none"`) is not reported.
+ */
+function unplacedCollections(
+  plugin: PluginDefinition,
+  hostOverride: PluginOverride | undefined
+): string[] {
+  if (firstNamed([hostOverride?.placement, plugin.admin?.placement]).named) {
+    return [];
+  }
+  const linked = new Set(
+    (plugin.contributes?.admin?.menu ?? [])
+      .filter(item => resolvedItemPlace(plugin, item, hostOverride).named)
+      .flatMap(item => {
+        const [path = ""] = item.to.split(/[?#]/, 1);
+        const named = path.startsWith(COLLECTIONS_PREFIX)
+          ? path.slice(COLLECTIONS_PREFIX.length).split("/", 1)[0]
+          : undefined;
+        return [item.collection, named].filter(
+          (slug): slug is string => slug !== undefined
+        );
+      })
+  );
+  const shown = [
+    ...(plugin.contributes?.collections ?? []),
+    ...(plugin.collections ?? []),
+  ].filter(collection => collection.admin?.hidden !== true);
+  return Array.from(new Set(shown.map(collection => collection.slug))).filter(
+    slug => !linked.has(slug)
+  );
 }

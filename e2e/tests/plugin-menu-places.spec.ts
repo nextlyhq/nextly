@@ -92,6 +92,7 @@ test("puts the main page in the main menu, as the plugin's own item, and its set
   for (const elsewhere of [
     "Places settings",
     "Places in Collections",
+    "Places in Singles",
     "Places in Users",
   ]) {
     await expect(
@@ -178,6 +179,9 @@ test("keeps the settings page from an editor without its permission: no link, an
       ).toHaveCount(0);
     }
     await gotoAdmin(page, `${PLACED}/settings`);
+    await expect(
+      page.getByRole("heading", { name: "You don't have access to this page" })
+    ).toBeVisible();
     await expect(fixturePage(page, "settings")).toHaveCount(0);
   } finally {
     await page.close();
@@ -199,6 +203,9 @@ test("sends someone who may not open the marked main page where the item would g
     // Seeing the plugin's item grants nothing: the main page still refuses
     // them by its own permission.
     await gotoAdmin(page, `${PLACED}/main`);
+    await expect(
+      page.getByRole("heading", { name: "You don't have access to this page" })
+    ).toBeVisible();
     await expect(fixturePage(page, "main")).toHaveCount(0);
   } finally {
     await page.close();
@@ -215,7 +222,7 @@ test("places Nextly's own plugins where their authors chose", async ({
     ).toBeVisible();
   }
   // AI apps has no pages, so it has no item anywhere.
-  await expect(rail(page).getByRole("link", { name: /AI apps/ })).toHaveCount(
-    0
-  );
+  await expect(
+    rail(page).getByRole("link", { name: /AI apps|plugin-mcp/i })
+  ).toHaveCount(0);
 });

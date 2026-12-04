@@ -1691,8 +1691,15 @@ about its page, in your terminal and never in the admin:
 Plugin @acme/nextly-plugin-reports's page overview has no place in the menu. It opens only from Installed. Name a place in its admin menu to show it.
 ```
 
+Your plugin's collections are listed in your plugin's place too. With no place named, they are
+listed in no menu, and a development start warns about each one (`Plugin <name>'s collection
+<slug> has no place in the menu. …`), as it does about an item whose own `section` names a place
+there is not. An item placed in the main menu gives your plugin its own item there even when the
+rest of it is placed elsewhere.
+
 Such a page still opens by its address, from links inside your plugin's own pages and, when
-it is your main page, from the plugin's **Open**. Name `none` when you mean an item to appear
+it is your main page, from the plugin's **Open**. The command palette lists every item the
+reader may open, wherever it is placed. Name `none` when you mean an item to appear
 nowhere: that is a choice, so nothing is warned about. A page takes the place of a menu item
 linking to it; a page no item links to takes its own `section`, and without one, your
 plugin's `placement`.

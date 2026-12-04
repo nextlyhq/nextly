@@ -270,3 +270,27 @@ describe("standalonePluginLanding", () => {
     ).toBe("#");
   });
 });
+
+describe("standalonePluginLanding, for a plugin with one item in the main menu", () => {
+  /**
+   * A plugin placed elsewhere may put one item in the main menu on its own.
+   * Its collections belong to its own place, not to that entry, so the entry
+   * opens its item, never one of the collections listed elsewhere.
+   */
+  it("opens the item placed there, not a collection of the plugin's own place", () => {
+    const elsewhere = plugin({
+      placement: "settings",
+      collections: ["forms", "submissions"],
+      menu: [
+        {
+          label: "Reports",
+          to: "/admin/plugins/forms/reports",
+          section: "standalone",
+        },
+      ],
+    });
+    expect(
+      standalonePluginLanding(elsewhere, reader(["forms", "submissions"]))
+    ).toBe("/admin/plugins/forms/reports");
+  });
+});

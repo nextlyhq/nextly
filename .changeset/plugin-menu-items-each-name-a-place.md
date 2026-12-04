@@ -44,6 +44,15 @@ and names its main and settings pages.
   from Installed. Name a place in its admin menu to show it." The admin
   never shows that text. To keep such an item in a menu, name a place for it
   or for the plugin.
+- The same goes for a plugin's collections, which are listed in the plugin's
+  place: a plugin with collections that names no place (or names `plugins`)
+  no longer has them listed in any menu, and a development start warns about
+  each one. Name a place for the plugin, such as `"collections"`, to keep
+  them listed. An item whose own `section`, or a site's override for it,
+  names a place there is not (`plugins`, `media`, `dashboard`) gets no menu
+  link and is warned about too.
+- An item placed in the main menu gets the plugin its own item there even when
+  the rest of the plugin is placed elsewhere.
 - `admin.landing` is the plugin's main page, wherever its items are placed.
   The new `admin.settingsPage` marks its settings page, which must be one of
   its own pages (anything else is ignored, with a development warning).
@@ -51,6 +60,16 @@ and names its main and settings pages.
   one item, keyed by its `to`. An override naming `plugins` draws no menu
   link. There is still no admin screen for moving or hiding plugin items.
 - A place never grants access: each page's own permission decides who sees
-  it.
+  it. A plugin made only of pages is now shown in the main menu to whoever may
+  open one of its items, not only to people who can view Settings, and the
+  Settings, Collections and Singles entries show for someone whose only way
+  into them is a plugin item placed there. The command palette still lists
+  every plugin item the reader may open, including those placed nowhere.
+- Breaking, for code that names them: `AdminPlacement.PLUGINS` is removed and
+  `AdminPlacement.NONE` added, and an item's or page's `section` no longer
+  takes `"plugins"`, `"media"` or `"dashboard"`. The Media and Builders panels
+  no longer list plugin items, and the Plugins panel lists only its own links
+  (Installed, the plugin settings links and Browse).
 - Nextly's own plugins: SEO, Forms and Page Builder stay in the main menu,
-  Accounts moves under Users, and SEO's Settings page is its settings page.
+  Accounts moves under Users, Commerce's catalogue is listed under
+  Collections, and SEO's Settings page is its settings page.

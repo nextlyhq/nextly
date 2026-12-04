@@ -295,25 +295,6 @@ export { pluginAdminSlug } from "./plugin-slug";
  * Children are resolved too, so a nested item is no more likely to be stranded
  * than a top-level one.
  */
-/**
- * A top-level menu item as served: with the place it is drawn in, resolved
- * from the site's override for it, its own `section` and its plugin's
- * placement, and the order the site's override gives it. The admin draws it
- * there and nowhere else; `"none"` draws no link.
- */
-function placedMenuItem(
-  plugin: PluginDefinition,
-  declared: PluginMenuItem,
-  served: PluginMenuItem,
-  hostOverride: PluginOverride | undefined
-): PluginMenuItem {
-  const order = itemOverride(plugin, declared, hostOverride)?.order;
-  return {
-    ...served,
-    section: resolvedItemPlace(plugin, declared, hostOverride).place,
-    ...(order === undefined ? {} : { order }),
-  };
-}
 
 function resolvedMenuItem(
   item: PluginMenuItem,
@@ -340,6 +321,26 @@ function resolvedMenuItem(
     // seeder creates, and a gate naming the declared slug would hide the item
     // from exactly the readers who can open the list.
     requiredPermission: `read-${slug}`,
+  };
+}
+
+/**
+ * A top-level menu item as served: with the place it is drawn in, resolved
+ * from the site's override for it, its own `section` and its plugin's
+ * placement, and the order the site's override gives it. The admin draws it
+ * there and nowhere else; `"none"` draws no link.
+ */
+function placedMenuItem(
+  plugin: PluginDefinition,
+  declared: PluginMenuItem,
+  served: PluginMenuItem,
+  hostOverride: PluginOverride | undefined
+): PluginMenuItem {
+  const order = itemOverride(plugin, declared, hostOverride)?.order;
+  return {
+    ...served,
+    section: resolvedItemPlace(plugin, declared, hostOverride).place,
+    ...(order === undefined ? {} : { order }),
   };
 }
 

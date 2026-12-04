@@ -96,21 +96,3 @@ export function menuItemsMatching(
     return children.length > 0 ? [{ ...item, children }] : [];
   });
 }
-
-/**
- * Every address the given menu items lead to, children included: a plugin
- * collection one the reader can see already offers is listed once, by the
- * plugin's own item, and not again among the plugins' collections. Given the
- * items as `resolveVisibleMenuItems` keeps them for the reader, so an item
- * they may not open never hides a collection they may.
- */
-export function menuDestinations(
-  items: readonly PluginMenuItemMeta[]
-): ReadonlySet<string> {
-  const destinations = new Set<string>();
-  for (const item of items) {
-    destinations.add(item.to);
-    for (const child of item.children ?? []) destinations.add(child.to);
-  }
-  return destinations;
-}

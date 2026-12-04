@@ -8,6 +8,7 @@
 import { ROUTES, buildRoute } from "@admin/constants/routes";
 import { capabilitiesAllow } from "@admin/hooks/useCurrentUserPermissions";
 import { resolveVisibleMenuItems } from "@admin/lib/plugins/menu";
+import { pluginPlace } from "@admin/lib/plugins/plugin-place";
 import { pluginPagePath } from "@admin/lib/plugins/plugin-route-registry";
 import { pluginSlug } from "@admin/lib/plugins/plugin-slug";
 import { resolveRoute } from "@admin/lib/routing";
@@ -48,7 +49,7 @@ export function standalonePluginLanding(
     reader.can,
     standaloneEntryId(pluginSlug(plugin.name))
   );
-  return pluginLanding(plugin, reader, panelItems) ?? "#";
+  return pluginLanding(withPanelCollections(plugin), reader, panelItems) ?? "#";
 }
 
 /**
@@ -125,4 +126,17 @@ export function landingOpensFor(
   if (page === undefined) return true;
   // Guarded only when it names one, as `RootLayout` guards a route.
   return !page.requiredPermission || reader.can(page.requiredPermission);
+}
+
+/**
+ * The plugin as its own entry in the main menu lists it: with its
+ * collections where the plugin itself is placed there, and without them where
+ * it is placed elsewhere and only some of its items are in the main menu on
+ * their own. Those collections belong to the plugin's own place, so the entry
+ * and its panel neither list nor open them.
+ */
+export function withPanelCollections<P extends PluginMetadata>(plugin: P): P {
+  return pluginPlace(undefined, plugin.placement) === "standalone"
+    ? plugin
+    : { ...plugin, collections: [] };
 }
