@@ -17,17 +17,26 @@ const FORM_EDITOR_VIEW = "@nextlyhq/plugin-form-builder/admin#FormBuilderView";
 describe("form-builder contributes.admin (P5 dogfood)", () => {
   it("declares standalone main-rail placement with a single Forms identity", () => {
     const { plugin } = formBuilder();
-    // Forms lives in the main rail: standalone placement + appearance, with
-    // NO separate menu contribution — "Forms" must exist exactly once.
+    // Forms lives in the main rail: standalone placement + appearance, and
+    // its panel lists its collections, so no menu entry names Forms again —
+    // "Forms" must exist exactly once. The one menu entry is the Visitor
+    // words screen, below the collections, for whoever may change the words.
     expect(plugin.admin).toMatchObject({
       placement: "standalone",
       after: "media",
       appearance: { icon: "FileText", label: "Forms" },
     });
-    expect(plugin.contributes?.admin?.menu ?? []).toHaveLength(0);
+    expect(plugin.contributes?.admin?.menu).toEqual([
+      {
+        label: "Visitor words",
+        to: "/admin/plugins/nextlyhq-plugin-form-builder/visitor-words",
+        icon: "Languages",
+        requiredPermission: "edit-form-words",
+      },
+    ]);
   });
 
-  it("registers no settings component, custom pages, or beforeList injections", () => {
+  it("registers no settings component or beforeList injections, and one page: Visitor words", () => {
     // The collection Edit-view override is the single FormBuilderView mount;
     // the old settings-component (a second full builder at /admin/plugins/…),
     // the filter-widget-as-page, and the beforeList injection stay gone. The
@@ -36,7 +45,15 @@ describe("form-builder contributes.admin (P5 dogfood)", () => {
     // the panel folded.
     const admin = formBuilder().plugin.contributes?.admin;
     expect(admin?.settings).toBeUndefined();
-    expect(admin?.pages ?? []).toHaveLength(0);
+    // The one page of the plugin's own: the words visitors see, gated on the
+    // permission to change them.
+    expect(admin?.pages).toEqual([
+      {
+        path: "visitor-words",
+        component: "@nextlyhq/plugin-form-builder/admin#VisitorWordsPage",
+        requiredPermission: "edit-form-words",
+      },
+    ]);
     expect(admin?.views ?? {}).toEqual({
       forms: {
         foldedPanel: true,

@@ -14,6 +14,7 @@ import { createRequire } from "node:module";
 import {
   type AuthUser,
   definePlugin,
+  getCachedNextly,
   NextlyError,
   type PluginDefinition,
   type PluginEmailService,
@@ -130,6 +131,7 @@ import { publicFormRoutes } from "./routes/public-forms";
 import { submissionFilesRoutes } from "./routes/submission-files";
 import { submissionSendsRoutes } from "./routes/submission-sends";
 import { submissionsExportRoute } from "./routes/submissions-export";
+import { visitorWordsRoutes } from "./routes/visitor-words";
 import type {
   AnyFormField,
   BeforeEmailFilterContext,
@@ -164,12 +166,19 @@ import {
   teamAddressesOf,
 } from "./utils/notification-model";
 import { normalizeRedirectRelationships } from "./utils/redirect-target";
+import { visitorWordsSingle } from "./utils/saved-visitor-words";
 import {
   SCHEMA_ONLY_CONTEXT,
   SCHEMA_ONLY_READ,
 } from "./utils/schema-only-read";
 import { submissionTitleOf } from "./utils/submission-title";
 import { siteVisitorWords } from "./utils/visitor-words";
+import {
+  EDIT_FORM_WORDS,
+  EDIT_FORM_WORDS_PERMISSION,
+  VISITOR_WORDS_PAGE,
+  VISITOR_WORDS_PAGE_HREF,
+} from "./visitor-words-contract";
 
 export type NextlyPlugin = PluginDefinition;
 
@@ -407,6 +416,9 @@ export function formBuilder(
         filesCol,
         resendsCol,
       ],
+      // The words forms show visitors that no form's author wrote, as authors
+      // saved them per language on the Visitor words screen.
+      singles: [visitorWordsSingle()],
       // Gives earlier submissions their one-response keys after a form
       // changes how it tells people apart.
       jobs: [
@@ -464,6 +476,23 @@ export function formBuilder(
             component: FORM_PAGES_CELL,
           },
         ],
+        // The Visitor words screen, below the plugin's collections in its
+        // panel, for whoever may change the words visitors see. Gated on the
+        // plugin's own permission, whose name no host renames.
+        menu: [
+          {
+            label: "Visitor words",
+            to: VISITOR_WORDS_PAGE_HREF,
+            icon: "Languages",
+            requiredPermission: EDIT_FORM_WORDS_PERMISSION,
+          },
+        ],
+        pages: [
+          {
+            ...VISITOR_WORDS_PAGE,
+            requiredPermission: EDIT_FORM_WORDS_PERMISSION,
+          },
+        ],
       },
       // The team's and the visitor's starter emails, so a new notification has
       // a message to send from the start; a site edits them in Settings › Email.
@@ -495,6 +524,15 @@ export function formBuilder(
           // the site in a file.
           danger: true,
         },
+        {
+          // The words every form shows visitors that no form's author wrote
+          // ("Submit", "Choose…", the reasons an answer is refused), per
+          // language. Site-wide, so its own permission rather than a form's.
+          ...EDIT_FORM_WORDS,
+          label: "Change the words visitors see on forms",
+          description:
+            "Change, per language, the words forms show visitors that no form's author wrote: the send button, a dropdown's empty choice, the required marks, the messages after sending and the reasons an answer is refused.",
+        },
       ],
       // HTTP routes. The submissions export, gated by the custom
       // `export-submissions` permission, is the canonical contributes.routes
@@ -515,6 +553,12 @@ export function formBuilder(
         // What a submissions list shows, as CSV or JSON; see
         // `routes/submissions-export`.
         submissionsExportRoute(resolvedConfig),
+        // The Visitor words screen's reads and saves, the saved words' only
+        // writer; see `routes/visitor-words`.
+        ...visitorWordsRoutes({
+          config: resolvedConfig,
+          nextly: getCachedNextly,
+        }),
         // The script that draws a form's bot check on a page builder page;
         // see `form-provider/bot-check-script`.
         botCheckScriptRoute(),
