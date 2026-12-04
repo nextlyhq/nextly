@@ -322,3 +322,56 @@ describe("an Other choice", () => {
     expect(out).toMatch(/<input[^>]*name="colours:other"/);
   });
 });
+
+describe("shuffled choices", () => {
+  it("draws its choices in a wrapper the page's script orders, Other inside it last", async () => {
+    const out = await drawn([
+      {
+        name: "colour",
+        label: "Colour",
+        kind: "radio",
+        options: OPTIONS,
+        shuffle: true,
+        other: {
+          label: "Something else",
+          value: "__other",
+          textName: "colour:other",
+        },
+      },
+    ]);
+    const wrapper =
+      /<div data-nx-choices="list" data-nx-shuffle="">.*?<\/div><\/div>/.exec(
+        out
+      )?.[0] ?? "";
+    // In the stored order as drawn: the script orders them, in its own shadow
+    // tree, never moving these nodes.
+    expect(wrapper.indexOf('value="red"')).toBeGreaterThan(-1);
+    expect(wrapper.indexOf('value="blue"')).toBeGreaterThan(
+      wrapper.indexOf('value="red"')
+    );
+    expect(wrapper.indexOf('value="__other"')).toBeGreaterThan(
+      wrapper.indexOf('value="blue"')
+    );
+  });
+
+  it("draws a list that isn't shuffled as it always was", async () => {
+    const out = await drawn([
+      { name: "colour", label: "Colour", kind: "radio", options: OPTIONS },
+    ]);
+    // Must-be-found: the choices are drawn.
+    expect(out).toContain('value="red"');
+    expect(out).not.toContain("data-nx-shuffle");
+    expect(out).not.toContain("data-nx-choices");
+  });
+
+  it("hides a shuffled list only while a script that runs is yet to order it, never in print", () => {
+    // Hidden only where the page runs scripts, and only on a screen.
+    expect(FORM_CHOICE_CSS).toContain(
+      "@media screen and (scripting:enabled){[data-nx-shuffle]{opacity:0;animation:nx-choices-ordered 0s 1.5s forwards}}"
+    );
+    // Shown after a moment even if the script never orders it.
+    expect(FORM_CHOICE_CSS).toContain(
+      "@keyframes nx-choices-ordered{to{opacity:1}}"
+    );
+  });
+});

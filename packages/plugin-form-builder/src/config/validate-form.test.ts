@@ -114,3 +114,54 @@ describe("a choice field offering Other", () => {
     ).toEqual([]);
   });
 });
+
+describe("a set of checkboxes asking for a number of picks", () => {
+  const codes = (limits: unknown, more: Record<string, unknown> = {}) =>
+    validateFormConfig({
+      name: "Survey",
+      slug: "survey",
+      fields: [
+        {
+          type: "select",
+          name: "days",
+          label: "Days",
+          allowMultiple: true,
+          options: [
+            { label: "Mon", value: "mon" },
+            { label: "Tue", value: "tue" },
+            { label: "Wed", value: "wed" },
+          ],
+          choiceLimits: limits,
+          ...more,
+        },
+      ],
+    } as unknown as FormConfig).errors.map(error => error.code);
+
+  it("takes limits that can be met", () => {
+    expect(codes({ min: 1, max: 3 })).toEqual([]);
+    expect(codes({ min: 2 })).toEqual([]);
+    expect(codes({ max: 2 })).toEqual([]);
+    expect(codes({ min: 2, max: 2 })).toEqual([]);
+    // Other counts as a choice too.
+    expect(codes({ max: 4 }, { otherChoice: {} })).toEqual([]);
+  });
+
+  it("leaves the limits of a field taking one answer alone, which nothing reads", () => {
+    // Kept from when it took several, and read again if it does once more.
+    expect(codes({ min: 3, max: 2 }, { allowMultiple: false })).toEqual([]);
+  });
+
+  it("refuses limits that can't be met, or aren't whole numbers from one", () => {
+    for (const limits of [
+      { min: 3, max: 2 },
+      { min: 0 },
+      { max: 1.5 },
+      { min: "2" },
+      { max: 4 },
+    ]) {
+      expect(codes(limits), JSON.stringify(limits)).toEqual([
+        "CHOICE_LIMITS_INVALID",
+      ]);
+    }
+  });
+});

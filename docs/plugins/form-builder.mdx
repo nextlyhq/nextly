@@ -258,6 +258,24 @@ choices (all experimental):
 - **Layout**: `choiceLayout` sets how the choices sit: `"list"` (one under another, the
   default), `"2-columns"`, `"3-columns"`, or `"inline"` (side by side, wrapping). Columns
   become one on a form narrower than 640 px.
+- **Shuffle choices**: `shuffleChoices: true` shows the choices in a new order for each
+  visitor, "Other" kept last. It needs JavaScript in the visitor's browser: the plugin's page
+  script orders them, without moving the page's own markup, and the list stays out of sight
+  until it has (shown in the stored order after a moment if the script never runs). With
+  JavaScript off the choices are in the order stored. The builder's preview shows the stored
+  order.
+
+A `select` with `allowMultiple` can ask for a number of picks (experimental):
+`choiceLimits: { min?, max? }`, in the builder **Fewest picks** and **Most picks** under its
+choices. Blank is no limit; the same number in both asks for exactly that many; "Other"
+counts as a pick. The rule is said under the field's label in the page's language ("Choose 2
+to 3."), the browser holds the send until the count fits, and the server refuses any other
+count ("Please choose 2 to 3."), beside the field when the form was sent with no JavaScript.
+An optional field may still be left with none. Limits that can't be met (not whole numbers
+from 1, the most fewer than the fewest, or more than the choices) are refused when the form
+is saved. The words are among those the `words` option takes: `picksRange`, `picksAtLeast`,
+`picksAtMost`, `picksExactly` and the hints `hintRange`, `hintAtLeast`, `hintAtMost`,
+`hintExactly`, each naming its numbers as `{min}` and `{max}`.
 
 ## Creating Forms
 

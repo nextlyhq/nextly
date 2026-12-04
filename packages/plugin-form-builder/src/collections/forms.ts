@@ -22,7 +22,10 @@ import {
   relationship,
 } from "nextly";
 
-import { otherValueCollisions } from "../config/validate-form";
+import {
+  choiceLimitProblems,
+  otherValueCollisions,
+} from "../config/validate-form";
 import { FORM_EDITOR_VIEW } from "../form-pages";
 import type { FormField, ResolvedFormBuilderConfig } from "../types";
 import { choiceImageReferences } from "../utils/choice-images";
@@ -143,15 +146,17 @@ function withHostHooks<T>(
 
 /**
  * Refuse a write whose fields give a choice the value the Other tick sends,
- * by the same rule a form in code is checked by. A write that sets no fields
+ * or limits on picks that can't be met, by the same rules a form in code is
+ * checked by. A write that sets no fields
  * changes none, and is let through.
  */
 function refuseOtherValueCollisions(data: unknown): void {
   const fields = (data as { fields?: unknown } | null | undefined)?.fields;
   if (!Array.isArray(fields)) return;
-  const errors = fields.flatMap((field, index) =>
-    otherValueCollisions(field as FormField, `fields.${String(index)}`)
-  );
+  const errors = fields.flatMap((field, index) => [
+    ...otherValueCollisions(field as FormField, `fields.${String(index)}`),
+    ...choiceLimitProblems(field as FormField, `fields.${String(index)}`),
+  ]);
   if (errors.length === 0) return;
   throw NextlyError.validation({
     errors: errors.map(({ path, message, code }) => ({ path, message, code })),

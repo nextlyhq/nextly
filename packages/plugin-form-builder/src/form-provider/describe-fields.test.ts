@@ -418,3 +418,68 @@ describe("a choice field's pictures, Other choice and layout, described", () => 
     expect(dropdown).not.toHaveProperty("other");
   });
 });
+
+describe("a choice field's shuffle and number of picks", () => {
+  const days = (extras: Record<string, unknown>) =>
+    describeField({
+      type: "select",
+      name: "days",
+      label: "Days",
+      helpText: "When you're free.",
+      allowMultiple: true,
+      options: [
+        { label: "Mon", value: "mon" },
+        { label: "Tue", value: "tue" },
+        { label: "Wed", value: "wed" },
+      ],
+      ...extras,
+    } as AnyFormField);
+
+  it("says the rule under the label, and hands the script the numbers and its words", () => {
+    const described = days({ choiceLimits: { min: 2, max: 3 } });
+    expect(described?.help).toBe("When you're free. Choose 2 to 3.");
+    expect(described?.provider).toEqual({
+      "forms-picks-min": "2",
+      "forms-picks-max": "3",
+      "forms-picks-message": "Please choose 2 to 3.",
+    });
+    // Beside the field, when a send with no script is refused for it.
+    expect(described?.refusal).toBe("Please choose 2 to 3.");
+  });
+
+  it("leaves a conditional field's count to the server, which knows if it shows", () => {
+    const described = days({
+      choiceLimits: { min: 2 },
+      conditionalLogic: {
+        enabled: true,
+        action: "show",
+        logic: "and",
+        conditions: [{ field: "other", operator: "equals", value: "x" }],
+      },
+    });
+    // The hint still says the rule; the browser is given no count to hold.
+    expect(described?.help).toBe("When you're free. Choose at least 2.");
+    expect(described?.provider).not.toHaveProperty("forms-picks-message");
+  });
+
+  it("gives an upper bound alone no reason of its own where none picked is refused too", () => {
+    const described = days({ choiceLimits: { max: 2 }, required: true });
+    expect(described?.help).toBe("When you're free. Choose up to 2.");
+    expect(described).not.toHaveProperty("refusal");
+  });
+
+  it("orders a radio list's or a set of checkboxes' choices for each visitor where asked", () => {
+    expect(days({ shuffleChoices: true })?.shuffle).toBe(true);
+    expect(days({})).not.toHaveProperty("shuffle");
+    // A one-choice dropdown's options are drawn by the browser, in order.
+    expect(
+      describeField({
+        type: "select",
+        name: "where",
+        label: "Where",
+        options: [{ label: "North", value: "north" }],
+        shuffleChoices: true,
+      } as AnyFormField)
+    ).not.toHaveProperty("shuffle");
+  });
+});

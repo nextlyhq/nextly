@@ -122,6 +122,14 @@ export interface FormFieldDrawing {
    *
    * @experimental Settles with the form provider contract.
    */
+  /**
+   * Whether the provider's script puts a radio's or a checkbox's choices in
+   * a new order for each visitor; drawn in the order given, kept from sight
+   * until ordered, and in sight where no script runs.
+   *
+   * @experimental Settles with the form provider contract.
+   */
+  readonly shuffle?: boolean;
   readonly other?: {
     readonly label: string;
     readonly placeholder?: string;

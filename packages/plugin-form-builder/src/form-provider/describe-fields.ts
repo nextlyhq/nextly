@@ -17,6 +17,7 @@ import type {
 
 import { FILES_PER_FIELD } from "../handlers/visitor-upload";
 import type { AnyFormField } from "../types";
+import { pickLimitsOf, pickRuleWords } from "../utils/choice-limits";
 import {
   OTHER_ANSWER_LIMIT,
   OTHER_VALUE,
@@ -123,7 +124,7 @@ function choiceExtrasOf(
   field: AnyFormField,
   raw: Record<string, unknown>,
   words: VisitorWords
-): Pick<FormFieldDescription, "layout" | "other"> {
+): Pick<FormFieldDescription, "layout" | "other" | "shuffle"> {
   const other = otherChoiceOf(field, {
     label: words.other,
     placeholder: words.otherPlaceholder,
@@ -136,6 +137,8 @@ function choiceExtrasOf(
     ...(listed && typeof layout === "string" && CHOICE_LAYOUTS.has(layout)
       ? { layout: layout as NonNullable<FormFieldDescription["layout"]> }
       : {}),
+    // Ordered for each visitor by the plugin's own script.
+    ...(listed && raw.shuffleChoices === true ? { shuffle: true } : {}),
     ...(other === undefined
       ? {}
       : {
@@ -157,11 +160,17 @@ function labelOf(field: AnyFormField, raw: Record<string, unknown>): string {
   return field.type === "consent" ? (words(raw.agreementText) ?? own) : own;
 }
 
-/** A field's help and placeholder, where it has them. */
+/**
+ * A field's help and placeholder, where it has them; the help ends with the
+ * rule its picks are held to (`hint`), so a visitor reads it before ticking.
+ */
 function wordingOf(
-  field: AnyFormField
+  field: AnyFormField,
+  hint?: string
 ): Pick<FormFieldDescription, "help" | "placeholder"> {
-  const help = words(field.helpText);
+  const own = words(field.helpText);
+  const help =
+    hint === undefined ? own : own === undefined ? hint : `${own} ${hint}`;
   const placeholder = words(field.placeholder);
   return {
     ...(help === undefined ? {} : { help }),
@@ -290,6 +299,7 @@ export function describeField(
   const kind = FIELD_KINDS[field.type];
   if (kind === undefined || typeof field.name !== "string") return undefined;
   const choices = field.type === "select" || field.type === "radio";
+  const picks = picksOf(field, words);
   // A Dropdown taking several answers is drawn as a group of checkboxes, the
   // control that sends one name more than once.
   const many = field.type === "select" && raw.allowMultiple === true;
@@ -300,7 +310,7 @@ export function describeField(
     // A conditional field's requirement holds only while its condition does,
     // which the plugin's server judges; the browser would demand it always.
     ...(field.required === true && !conditional(raw) ? { required: true } : {}),
-    ...wordingOf(field),
+    ...wordingOf(field, picks.hint),
     ...(choices
       ? { options: optionsOf(raw, field.type === "radio" || many) }
       : {}),
@@ -314,7 +324,7 @@ export function describeField(
       : {}),
     ...limitsOf(field, raw),
     ...fileLimitsOf(field, raw, uploads),
-    ...providerData(raw),
+    ...providerData(raw, picks.data),
     ...widthOf(field),
   };
 }
@@ -335,6 +345,16 @@ function refusalOf(
 ): Pick<FormFieldDescription, "refusal"> {
   const other = otherChoiceOf(field) !== undefined;
   const required = field.required === true;
+  const limits = pickLimitsOf(field);
+  // A field held to a number of picks is refused for the count, which its
+  // rule says, unless an empty Other box or, with no lower bound, no pick
+  // at all could be the reason too.
+  if (limits !== undefined) {
+    const countOnly = !other && (!required || limits.min !== undefined);
+    return countOnly
+      ? { refusal: pickRuleWords(limits, "refusal", words) }
+      : {};
+  }
   if (other) return required ? {} : { refusal: words.otherEmpty };
   return many && required ? { refusal: words.atLeastOne } : {};
 }
@@ -379,10 +399,47 @@ function conditional(field: Record<string, unknown>): boolean {
  * What the plugin's own script reads about a field and a control cannot
  * say: its condition, as the plugin stores it. Opaque to the page builder.
  */
-function providerData(field: Record<string, unknown>): {
+function providerData(
+  field: Record<string, unknown>,
+  picks: Readonly<Record<string, string>> = {}
+): {
   provider?: Record<string, string>;
 } {
   const logic = field.conditionalLogic as { enabled?: unknown } | undefined;
-  if (logic?.enabled !== true) return {};
-  return { provider: { "forms-condition": JSON.stringify(logic) } };
+  const data = {
+    ...(logic?.enabled === true
+      ? { "forms-condition": JSON.stringify(logic) }
+      : {}),
+    ...picks,
+  };
+  return Object.keys(data).length === 0 ? {} : { provider: data };
+}
+
+/**
+ * What a set of checkboxes asking for a number of picks adds: the rule in
+ * the page's language as a hint under its label, and, for the plugin's own
+ * script, the numbers and the words it refuses another count with.
+ */
+function picksOf(
+  field: AnyFormField,
+  words: VisitorWords
+): { hint?: string; data?: Record<string, string> } {
+  const limits = pickLimitsOf(field);
+  if (limits === undefined) return {};
+  const hint = pickRuleWords(limits, "hint", words);
+  // A conditional field's count is the server's to hold, as its requirement
+  // is: the browser can't tell whether it shows.
+  if (conditional(field as unknown as Record<string, unknown>)) return { hint };
+  return {
+    hint,
+    data: {
+      ...(limits.min === undefined
+        ? {}
+        : { "forms-picks-min": String(limits.min) }),
+      ...(limits.max === undefined
+        ? {}
+        : { "forms-picks-max": String(limits.max) }),
+      "forms-picks-message": pickRuleWords(limits, "refusal", words),
+    },
+  };
 }

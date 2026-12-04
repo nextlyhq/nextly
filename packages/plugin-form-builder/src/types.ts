@@ -900,6 +900,13 @@ export interface SelectFormField
    * starts on its default, or its first option. Absent, it starts empty.
    */
   startEmpty?: boolean;
+  /**
+   * How many choices a dropdown taking several asks for. Read only where
+   * `allowMultiple` is on.
+   *
+   * @experimental
+   */
+  choiceLimits?: ChoiceLimits;
 }
 
 /** One choice of a dropdown or a radio list. */
@@ -962,6 +969,25 @@ export interface ChoiceExtras {
   otherChoice?: OtherChoice;
   /** How the choices sit. One under another where absent. */
   choiceLayout?: ChoiceLayout;
+  /**
+   * Put the choices in a new order for each visitor, "Other" kept last. It
+   * takes the visitor's browser running the page's script; without it they
+   * are in the order stored.
+   */
+  shuffleChoices?: boolean;
+}
+
+/**
+ * How many choices a set of checkboxes (a dropdown taking several) asks
+ * for: at least `min`, at most `max`, both, or the same number for exactly
+ * that many. An "Other" answer counts as one. An optional field may still be
+ * left with none.
+ *
+ * @experimental
+ */
+export interface ChoiceLimits {
+  min?: number;
+  max?: number;
 }
 
 /**

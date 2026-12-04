@@ -46,6 +46,20 @@ export interface VisitorWords {
   readonly otherEmpty: string;
   /** A required set of checkboxes with none ticked. */
   readonly atLeastOne: string;
+  /**
+   * A set of checkboxes ticked outside the number it asks for, refused:
+   * between two numbers, at least one, at most one, and exactly one. Each
+   * names its numbers as `{min}` and `{max}`.
+   */
+  readonly picksRange: string;
+  readonly picksAtLeast: string;
+  readonly picksAtMost: string;
+  readonly picksExactly: string;
+  /** The same rule, said under the field's label before anything is ticked. */
+  readonly hintRange: string;
+  readonly hintAtLeast: string;
+  readonly hintAtMost: string;
+  readonly hintExactly: string;
 }
 
 /**
@@ -98,6 +112,14 @@ export const BUILT_IN_VISITOR_WORDS: Readonly<Record<string, VisitorWords>> = {
     otherPlaceholder: "Please say",
     otherEmpty: "Please say what your other answer is.",
     atLeastOne: "Please select at least one option",
+    picksRange: "Please choose {min} to {max}.",
+    picksAtLeast: "Please choose at least {min}.",
+    picksAtMost: "Please choose no more than {max}.",
+    picksExactly: "Please choose {min}.",
+    hintRange: "Choose {min} to {max}.",
+    hintAtLeast: "Choose at least {min}.",
+    hintAtMost: "Choose up to {max}.",
+    hintExactly: "Choose {min}.",
   },
   es: {
     submit: "Enviar",
@@ -114,6 +136,14 @@ export const BUILT_IN_VISITOR_WORDS: Readonly<Record<string, VisitorWords>> = {
     otherPlaceholder: "Especifica",
     otherEmpty: "Indica cuál es tu otra respuesta.",
     atLeastOne: "Selecciona al menos una opción.",
+    picksRange: "Selecciona entre {min} y {max}.",
+    picksAtLeast: "Selecciona al menos {min}.",
+    picksAtMost: "Selecciona como máximo {max}.",
+    picksExactly: "Selecciona {min}.",
+    hintRange: "Elige entre {min} y {max}.",
+    hintAtLeast: "Elige al menos {min}.",
+    hintAtMost: "Elige hasta {max}.",
+    hintExactly: "Elige {min}.",
   },
   fr: {
     submit: "Envoyer",
@@ -130,6 +160,14 @@ export const BUILT_IN_VISITOR_WORDS: Readonly<Record<string, VisitorWords>> = {
     otherPlaceholder: "Veuillez préciser",
     otherEmpty: "Veuillez préciser votre autre réponse.",
     atLeastOne: "Veuillez sélectionner au moins une option.",
+    picksRange: "Veuillez en choisir entre {min} et {max}.",
+    picksAtLeast: "Veuillez en choisir au moins {min}.",
+    picksAtMost: "Veuillez en choisir {max} au maximum.",
+    picksExactly: "Veuillez en choisir {min}.",
+    hintRange: "Choisissez-en entre {min} et {max}.",
+    hintAtLeast: "Choisissez-en au moins {min}.",
+    hintAtMost: "Choisissez-en jusqu'à {max}.",
+    hintExactly: "Choisissez-en {min}.",
   },
   de: {
     submit: "Senden",
@@ -146,6 +184,14 @@ export const BUILT_IN_VISITOR_WORDS: Readonly<Record<string, VisitorWords>> = {
     otherPlaceholder: "Bitte angeben",
     otherEmpty: "Gib deine andere Antwort an.",
     atLeastOne: "Wähle mindestens eine Option aus.",
+    picksRange: "Wähle {min} bis {max} aus.",
+    picksAtLeast: "Wähle mindestens {min} aus.",
+    picksAtMost: "Wähle höchstens {max} aus.",
+    picksExactly: "Wähle genau {min} aus.",
+    hintRange: "{min} bis {max} auswählen.",
+    hintAtLeast: "Mindestens {min} auswählen.",
+    hintAtMost: "Bis zu {max} auswählen.",
+    hintExactly: "Genau {min} auswählen.",
   },
   pt: {
     submit: "Enviar",
@@ -162,6 +208,14 @@ export const BUILT_IN_VISITOR_WORDS: Readonly<Record<string, VisitorWords>> = {
     otherPlaceholder: "Especifique",
     otherEmpty: "Informe qual é a sua outra resposta.",
     atLeastOne: "Selecione pelo menos uma opção.",
+    picksRange: "Selecione de {min} a {max}.",
+    picksAtLeast: "Selecione pelo menos {min}.",
+    picksAtMost: "Selecione no máximo {max}.",
+    picksExactly: "Selecione {min}.",
+    hintRange: "Escolha de {min} a {max}.",
+    hintAtLeast: "Escolha pelo menos {min}.",
+    hintAtMost: "Escolha até {max}.",
+    hintExactly: "Escolha {min}.",
   },
   it: {
     submit: "Invia",
@@ -178,6 +232,14 @@ export const BUILT_IN_VISITOR_WORDS: Readonly<Record<string, VisitorWords>> = {
     otherPlaceholder: "Specifica",
     otherEmpty: "Indica qual è la tua altra risposta.",
     atLeastOne: "Seleziona almeno un'opzione.",
+    picksRange: "Seleziona da {min} a {max}.",
+    picksAtLeast: "Seleziona almeno {min}.",
+    picksAtMost: "Seleziona al massimo {max}.",
+    picksExactly: "Seleziona {min}.",
+    hintRange: "Scegli da {min} a {max}.",
+    hintAtLeast: "Scegli almeno {min}.",
+    hintAtMost: "Scegli fino a {max}.",
+    hintExactly: "Scegli {min}.",
   },
   nl: {
     submit: "Verzenden",
@@ -194,6 +256,14 @@ export const BUILT_IN_VISITOR_WORDS: Readonly<Record<string, VisitorWords>> = {
     otherPlaceholder: "Vul in",
     otherEmpty: "Geef aan wat je andere antwoord is.",
     atLeastOne: "Selecteer ten minste één optie.",
+    picksRange: "Selecteer {min} tot {max}.",
+    picksAtLeast: "Selecteer er minstens {min}.",
+    picksAtMost: "Selecteer er hoogstens {max}.",
+    picksExactly: "Selecteer er {min}.",
+    hintRange: "Kies {min} tot {max}.",
+    hintAtLeast: "Kies er minstens {min}.",
+    hintAtMost: "Kies er maximaal {max}.",
+    hintExactly: "Kies er {min}.",
   },
 };
 
