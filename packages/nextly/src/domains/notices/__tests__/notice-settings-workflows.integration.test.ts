@@ -27,6 +27,7 @@ import type { EmailProviderAdapter } from "../../email/types";
 import type { JobRegistry } from "../../jobs/job-registry";
 import { runJobsPass } from "../../jobs/jobs-runner";
 import { workflowDefinitionHash } from "../../workflows/hash";
+import { registeredWorkflows } from "../../workflows/registry";
 import { takeWorkflowStep } from "../../workflows/steps";
 import {
   writeWorkflowSettings,
@@ -160,17 +161,22 @@ describe.each(getConfiguredTestDialects())(
     it("says the site turned a trigger's email off only where every workflow did, and partly where some did", async () => {
       await boot(dialect);
       const alice = await person(app(), "alice", [["read", "posts"]]);
-      expect(await siteSwitches(alice.id)).toEqual({
+      expect(await siteSwitches(alice.userId)).toEqual({
         "workflows.assigned": "on",
         "workflows.approved": "on",
         "workflows.changes-requested": "on",
       });
       await settle("editorial", { emails: { approved: false } });
-      expect((await siteSwitches(alice.id))["workflows.approved"]).toBe(
+      expect((await siteSwitches(alice.userId))["workflows.approved"]).toBe(
         "partly-off"
       );
-      await settle("handover", { emails: { approved: false } });
-      expect(await siteSwitches(alice.id)).toEqual({
+      // Off in every registered workflow, however many the install has.
+      const workflows = registeredWorkflows().map(each => each.workflow.slug);
+      expect(workflows.length).toBeGreaterThan(1);
+      for (const workflow of workflows) {
+        await settle(workflow, { emails: { approved: false } });
+      }
+      expect(await siteSwitches(alice.userId)).toEqual({
         "workflows.assigned": "on",
         "workflows.approved": "off",
         "workflows.changes-requested": "on",
@@ -188,7 +194,7 @@ describe.each(getConfiguredTestDialects())(
         ["sign-off", "posts"],
       ]);
       // The site's switch is on; alice's own Email for approvals is off.
-      await notices().updateSetting(alice.id, "workflows.approved", {
+      await notices().updateSetting(alice.userId, "workflows.approved", {
         email: false,
       });
       await approve(await postInLegal(), bob);
@@ -196,13 +202,13 @@ describe.each(getConfiguredTestDialects())(
       expect(sent).toEqual([]);
 
       // Both on: the next approval's email is sent.
-      await notices().updateSetting(alice.id, "workflows.approved", {
+      await notices().updateSetting(alice.userId, "workflows.approved", {
         email: true,
       });
       await approve(await postInLegal(), bob);
       await runJobs();
       expect(sent).toHaveLength(1);
-      expect(sent[0]?.to).toBe("alice@example.com");
+      expect(sent[0]?.to).toBe("alice@example.test");
     });
   }
 );

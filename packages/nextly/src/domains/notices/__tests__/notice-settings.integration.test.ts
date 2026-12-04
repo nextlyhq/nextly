@@ -271,7 +271,8 @@ describe.each(getConfiguredTestDialects())(
       await expect(
         notices.updateSetting(alice, "test.silent", { inApp: false })
       ).rejects.toMatchObject({ code: "CONFLICT" });
-      expect(await storedCount()).toBe(0);
+      // Only the critical kind's one allowed change is stored.
+      expect(await storedCount()).toBe(1);
     });
 
     it.each([
