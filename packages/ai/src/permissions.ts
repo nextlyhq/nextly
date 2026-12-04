@@ -14,6 +14,9 @@ const PERMISSIONS = {
     label: "Use AI",
     description: "Run AI tasks on content the person may edit.",
     group: "AI",
+    // Content people use AI for the features that come with it; Viewer, who
+    // changes nothing, doesn't.
+    presets: ["admin", "editor", "author"],
   },
   bulk: {
     action: "run",
@@ -22,6 +25,8 @@ const PERMISSIONS = {
     description: "Start, cancel and resume AI jobs over many entries.",
     group: "AI",
     danger: true,
+    // A bulk job spends the site's money at scale, which stays with admins.
+    presets: ["admin"],
   },
   manage: {
     action: "manage",
@@ -31,6 +36,7 @@ const PERMISSIONS = {
       "Providers, keys, model roles, budgets, the never-send list, instructions and the usage page.",
     group: "AI",
     danger: true,
+    presets: ["admin"],
   },
 } as const satisfies Record<AIPermissionKey, PluginPermission>;
 

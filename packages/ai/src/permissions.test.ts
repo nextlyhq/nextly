@@ -3,6 +3,21 @@ import { describe, expect, it } from "vitest";
 import { AI_PERMISSION_REFS, AI_PERMISSIONS } from "./permissions";
 
 describe("the AI permissions", () => {
+  it("name the preset roles they are for: Use AI for Admin, Editor and Author, the other two for Admin", () => {
+    expect(
+      Object.fromEntries(
+        AI_PERMISSIONS.map(permission => [
+          `${permission.action}-${permission.resource}`,
+          permission.presets,
+        ])
+      )
+    ).toEqual({
+      "use-ai": ["admin", "editor", "author"],
+      "run-bulk-ai-jobs": ["admin"],
+      "manage-ai-settings": ["admin"],
+    });
+  });
+
   it("are the three, stored as use-ai, run-bulk-ai-jobs and manage-ai-settings", () => {
     expect(
       AI_PERMISSIONS.map(permission => [
