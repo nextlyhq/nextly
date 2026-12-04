@@ -166,9 +166,10 @@ describe.each(getConfiguredTestDialects())(
         await boot(entry);
         const written = await firstStart();
         expect(typeof written).toBe("string");
-        // Whole seconds: SQLite keeps the row's time to the second.
+        // The stored value is the instant as millisecond ISO text, written
+        // after `before` was taken.
         expect(new Date(String(written)).getTime()).toBeGreaterThanOrEqual(
-          before - 1000
+          before
         );
 
         await boot(entry);

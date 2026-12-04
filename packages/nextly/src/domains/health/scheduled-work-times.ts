@@ -17,8 +17,12 @@
  * @module domains/health/scheduled-work-times
  */
 
-import type { WhereClause } from "@nextlyhq/adapter-drizzle/types";
+import type {
+  SelectOptions,
+  WhereClause,
+} from "@nextlyhq/adapter-drizzle/types";
 
+import { getNextlyLogger } from "../../observability/logger";
 import type { MetaService } from "../meta/services/meta-service";
 
 /** The `nextly_meta` key holding when the last jobs pass started. */
@@ -35,6 +39,7 @@ const META_TABLE = "nextly_meta";
  * handle it already has.
  */
 export interface PassStartWriter {
+  select(table: string, options?: SelectOptions): Promise<unknown[]>;
   updateCount(
     table: string,
     data: Record<string, unknown>,
@@ -43,36 +48,78 @@ export interface PassStartWriter {
   insert(table: string, data: Record<string, unknown>): Promise<unknown>;
 }
 
+const PASS_START_ROW: WhereClause = {
+  and: [{ column: "key", op: "=", value: JOBS_LAST_PASS_STARTED_AT_KEY }],
+};
+
 /**
- * Record that a jobs pass started, at the pass's own clock (`options.now`,
- * as `runJobsPass` takes it), else now.
+ * Write that a jobs pass started at `now`.
  *
  * One update on every pass but the first; the first finds no row and inserts
  * it. Two passes inserting it at once both mean "a pass started now", so the
- * one the primary key refuses has nothing left to record. A failed update
- * (no table, no connection) is the caller's to handle.
+ * one the primary key refuses has nothing left to record. Any other failure
+ * is thrown.
  */
-export async function recordJobsPassStarted(
+async function writeJobsPassStarted(
   db: PassStartWriter,
-  options?: { now?: () => Date }
+  now: Date
 ): Promise<void> {
-  const now = options?.now?.() ?? new Date();
-  // `updated_at` moves with every write, so MySQL, which counts changed rows
-  // rather than matched ones, still counts the row as updated.
+  // The value is the instant to the millisecond, so it differs on every pass:
+  // MySQL counts changed rows rather than matched ones, and a value that did
+  // not change would read as no row updated.
   const stamp = { value: JSON.stringify(now.toISOString()), updated_at: now };
-  const updated = await db.updateCount(META_TABLE, stamp, {
-    and: [{ column: "key", op: "=", value: JOBS_LAST_PASS_STARTED_AT_KEY }],
-  });
-  if (updated > 0) return;
+  if ((await db.updateCount(META_TABLE, stamp, PASS_START_ROW)) > 0) return;
   try {
     await db.insert(META_TABLE, {
       key: JOBS_LAST_PASS_STARTED_AT_KEY,
       ...stamp,
     });
-  } catch {
-    // The update above reached the table and matched nothing, so a refused
-    // insert is another pass that inserted the row in between: its time is
-    // as recent as this one, and stands.
+  } catch (error) {
+    // Refused because another pass inserted the row since the update above:
+    // its time is as recent as this one, and stands. Without that row, the
+    // insert failed for another reason, which is passed on.
+    const rows = await db.select(META_TABLE, {
+      columns: ["key"],
+      where: PASS_START_ROW,
+      limit: 1,
+    });
+    if (rows.length === 0) throw error;
+  }
+}
+
+/** Whether this process has already said that a pass start went unrecorded. */
+let passStartFailureLogged = false;
+
+/**
+ * Record that a jobs pass started, at the pass's own clock (`options.now`,
+ * as `runJobsPass` takes it), else now. Never throws.
+ *
+ * A record that fails never stops the pass: refusing the work over it would
+ * stop the very runner the record watches. It is said once per process in the
+ * server log, through Nextly's logger (which masks what it writes), since
+ * until it is recorded the health read may call a running trigger late. Once,
+ * because every pass would otherwise repeat it.
+ */
+export async function recordJobsPassStarted(
+  db: PassStartWriter,
+  options?: { now?: () => Date }
+): Promise<void> {
+  try {
+    await writeJobsPassStarted(db, options?.now?.() ?? new Date());
+  } catch (error) {
+    if (passStartFailureLogged) return;
+    passStartFailureLogged = true;
+    try {
+      getNextlyLogger().warn({
+        kind: "jobs-pass-start-not-recorded",
+        message:
+          "A jobs pass could not record when it started; it ran anyway, but the scheduled-work check may call the jobs trigger late until a pass records it",
+        error: error instanceof Error ? error.message : String(error),
+      });
+    } catch {
+      // A logger that fails cannot be reported through itself, and must not
+      // fail the pass.
+    }
   }
 }
 

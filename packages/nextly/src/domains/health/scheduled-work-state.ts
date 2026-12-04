@@ -103,10 +103,13 @@ export function scheduledWorkState(
   if (runMode === "development") return answer("none");
 
   // A pass that started within the window proves the trigger is running. A
-  // stored time ahead of `now` (another server's clock) counts as recent.
+  // stored time ahead of `now` (another server's clock) counts as recent only
+  // within the same window: one further ahead is a clock that is wrong, and
+  // trusting it would hide a stopped trigger for as long as it is ahead.
   if (
     lastPassStartedAt !== null &&
-    now.getTime() - lastPassStartedAt.getTime() <= SCHEDULED_WORK_LATE_AFTER_MS
+    Math.abs(now.getTime() - lastPassStartedAt.getTime()) <=
+      SCHEDULED_WORK_LATE_AFTER_MS
   ) {
     return answer("none");
   }

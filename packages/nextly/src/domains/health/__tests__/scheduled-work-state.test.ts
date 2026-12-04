@@ -13,6 +13,8 @@ import {
 } from "../scheduled-work-state";
 
 const NOW = new Date("2026-06-01T12:00:00.000Z");
+/** `n` minutes, in milliseconds. */
+const minutes = (n: number): number => n * 60_000;
 const minutesAgo = (minutes: number): Date =>
   new Date(NOW.getTime() - minutes * 60_000);
 
@@ -96,6 +98,27 @@ describe("scheduledWorkState", () => {
             ...due,
             lastPassStartedAt: new Date(minutesAgo(15).getTime() - 1000),
           })
+        ).level
+      ).toBe("late");
+    });
+  });
+
+  describe("a stored pass time ahead of now", () => {
+    const due = { jobsDueOverLateWindow: 1 };
+    const ahead = (ms: number): Date => new Date(NOW.getTime() + ms);
+
+    it("counts as recent up to 15 minutes ahead, another server's clock", () => {
+      expect(
+        scheduledWorkState(
+          inputs({ ...due, lastPassStartedAt: ahead(minutes(15)) })
+        ).level
+      ).toBe("none");
+    });
+
+    it("does not count a second further ahead: that clock is wrong", () => {
+      expect(
+        scheduledWorkState(
+          inputs({ ...due, lastPassStartedAt: ahead(minutes(15) + 1000) })
         ).level
       ).toBe("late");
     });

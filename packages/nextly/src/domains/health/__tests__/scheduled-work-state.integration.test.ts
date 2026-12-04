@@ -88,12 +88,16 @@ function registry(): JobRegistry {
   return jobs;
 }
 
-/** A job of that kind, queued at `at`: due from then on. */
-function queueJob(t: TestNextly, at: Date): Promise<{ id: string }> {
+/** A job of that kind, queued at `at`: due from then on, or from `runAt`. */
+function queueJob(
+  t: TestNextly,
+  at: Date,
+  runAt: Date | null = null
+): Promise<{ id: string }> {
   return new JobsRepository(t.adapter).enqueue({
     slug: TASK,
     input: {},
-    runAt: null,
+    runAt,
     runAsUserId: null,
     dedupeKey: null,
     now: at,
@@ -150,8 +154,9 @@ describe.each(getConfiguredTestDialects())(
         ).toBe(200);
         const at = await storedTime(t, JOBS_LAST_PASS_STARTED_AT_KEY);
         expect(at).not.toBeNull();
-        // Whole seconds: SQLite keeps the row's time to the second.
-        expect(at!.getTime()).toBeGreaterThanOrEqual(before - 1000);
+        // The stored value is the instant as millisecond ISO text, written
+        // after `before` was taken.
+        expect(at!.getTime()).toBeGreaterThanOrEqual(before);
       });
 
       it("records it when a signed-in person who may manage background jobs pulls it", async () => {
@@ -176,7 +181,7 @@ describe.each(getConfiguredTestDialects())(
         );
         const at = await storedTime(t, JOBS_LAST_PASS_STARTED_AT_KEY);
         expect(at).not.toBeNull();
-        expect(at!.getTime()).toBeGreaterThanOrEqual(before - 1000);
+        expect(at!.getTime()).toBeGreaterThanOrEqual(before);
       });
 
       it("records nothing for a job run on demand", async () => {
@@ -213,7 +218,7 @@ describe.each(getConfiguredTestDialects())(
         await runPostInitTasks();
         const written = await storedTime(t, SITE_FIRST_STARTED_AT_KEY);
         expect(written).not.toBeNull();
-        expect(written!.getTime()).toBeGreaterThanOrEqual(before - 1000);
+        expect(written!.getTime()).toBeGreaterThanOrEqual(before);
 
         await runPostInitTasks();
         expect(await storedTime(t, SITE_FIRST_STARTED_AT_KEY)).toEqual(written);
@@ -250,6 +255,38 @@ describe.each(getConfiguredTestDialects())(
             })
           ).level
         ).toBe("none");
+      });
+
+      it("says nothing for an old job due only 5 minutes ago, by its schedule or its retry, and late once that is 15 minutes", async () => {
+        const t = await boot(dialect);
+        const now = new Date();
+        // Created 20 minutes ago, scheduled for 5 minutes ago.
+        await queueJob(
+          t,
+          new Date(now.getTime() - minutes(20)),
+          new Date(now.getTime() - minutes(5))
+        );
+        // Created 30 minutes ago, its retry due 5 minutes ago.
+        const retried = await queueJob(
+          t,
+          new Date(now.getTime() - minutes(30))
+        );
+        await t.adapter.update(
+          "nextly_jobs",
+          { next_attempt_at: new Date(now.getTime() - minutes(5)) },
+          { and: [{ column: "id", op: "=", value: retried.id }] }
+        );
+        const read = async (at: Date) =>
+          (
+            await readScheduledWorkState(t.adapter, {
+              now: at,
+              runMode: "production",
+            })
+          ).level;
+
+        expect(await read(now)).toBe("none");
+        // The control: eleven minutes on, both have been due for 16.
+        expect(await read(new Date(now.getTime() + minutes(11)))).toBe("late");
       });
 
       it("says not running for an overdue release and an overdue single-document schedule, with an empty jobs queue", async () => {

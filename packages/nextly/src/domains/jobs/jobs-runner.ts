@@ -300,10 +300,9 @@ export async function runJobsPass(
 
   // When this pass started, recorded first, before anything is claimed, so
   // the health read can tell a running trigger from a stopped one. Only here:
-  // a job run on demand (`runJobNow`) says nothing about the schedule. A
-  // failed record never stops the pass: refusing the work over it would stop
-  // the very runner the record watches.
-  await recordJobsPassStarted(adapter, options).catch(() => undefined);
+  // a job run on demand (`runJobNow`) says nothing about the schedule. Never
+  // throws: a failed record is logged and the pass goes on.
+  await recordJobsPassStarted(adapter, options);
 
   // BEFORE the drain, so the pass that queues a sweep is also the pass that
   // runs it. Queueing afterwards would leave every sweep waiting for the NEXT
