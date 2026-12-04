@@ -247,6 +247,29 @@ describe("a form posting to its own page", () => {
     expect(value('[name="token"]')).toBe("");
   });
 
+  it("reads only the answers the post sent, never a name every object inherits", async () => {
+    // A lone checkbox left unticked sends nothing, so its name is not among
+    // the answers; a name such as `constructor` must still read as none.
+    const inherited: FormDrawing = {
+      ...DRAWING,
+      fields: [
+        ...DRAWING.fields,
+        { name: "constructor", label: "Builder", kind: "checkbox" },
+        { name: "toString", label: "Note", kind: "text" },
+      ],
+    };
+    const drawnForm = await drawn(pageForms(sender(REFUSED).send, inherited));
+    await send(drawnForm);
+
+    expect(named(drawnForm, "#form-f1-invalid")).not.toBeNull();
+    expect(
+      named<HTMLInputElement>(drawnForm, '[name="constructor"]').checked
+    ).toBe(false);
+    expect(named<HTMLInputElement>(drawnForm, '[name="toString"]').value).toBe(
+      ""
+    );
+  });
+
   it("draws a visitor's answers as text, never as markup", async () => {
     const hostile = '"><img src=x onerror="alert(1)"><script>alert(2)</script>';
     const drawnForm = await drawn(

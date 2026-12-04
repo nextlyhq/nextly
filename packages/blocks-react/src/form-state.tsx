@@ -230,12 +230,28 @@ function keptAnswer(
   keep: KeptAnswer,
   answers: Readonly<Record<string, readonly string[]>>
 ): Record<string, unknown> {
-  const sent = answers[keep.name] ?? [];
+  const sent = sentFor(answers, keep.name);
   if (keep.kind === "text") return { defaultValue: sent[0] ?? "" };
   if (keep.kind === "checked") {
     return { defaultChecked: sent.includes(keep.value) };
   }
   return { defaultValue: sent[0] ?? "", key: `kept:${sent.join("\n")}` };
+}
+
+/**
+ * What the post sent under `name`: only the answers' own entries, so a name
+ * every object inherits (`constructor`, `toString`) reads as nothing sent,
+ * never as the inherited value.
+ */
+function sentFor(
+  answers: Readonly<Record<string, readonly string[]>>,
+  name: string
+): readonly string[] {
+  if (!Object.hasOwn(answers, name)) return [];
+  const sent: unknown = answers[name];
+  return Array.isArray(sent)
+    ? sent.filter((value): value is string => typeof value === "string")
+    : [];
 }
 
 /** A refused control's marks: invalid, and described by its reason. */
