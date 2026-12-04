@@ -186,6 +186,21 @@ function moment(value: unknown): number {
   return new Date(String(value)).getTime();
 }
 
+/**
+ * A time as a column stores it, read as text: whole seconds or milliseconds
+ * where SQLite keeps a number, and otherwise a wall time in UTC, which is how
+ * every time with no zone is written, so one with no zone of its own is read
+ * as UTC.
+ */
+function storedMoment(value: unknown): number {
+  const text = String(value).trim();
+  if (/^\d+$/.test(text)) return moment(Number(text));
+  // PostgreSQL prints an offset in whole hours as `+05`, which a date parser
+  // reads only as `+05:00`.
+  const iso = text.replace(" ", "T").replace(/([+-]\d\d)$/, "$1:00");
+  return new Date(/(Z|[+-]\d\d:?\d\d)$/.test(iso) ? iso : `${iso}Z`).getTime();
+}
+
 /** The Schema Builder collection, made as development makes one. */
 async function makePages(t: TestNextly): Promise<void> {
   const handler = t.getService("collectionsHandler" as never) as unknown as {
@@ -222,19 +237,23 @@ async function languageColumns(
 ): Promise<Record<string, Record<string, unknown>>> {
   const q = dialect === "mysql" ? "`" : '"';
   const name = (column: string) => `${q}${column}${q}`;
+  // A time column is read as its stored text, so no driver reads a time with
+  // no zone in the machine's own zone on the way back.
+  const asText = (column: string) =>
+    `CAST(${name(column)} AS ${dialect === "mysql" ? "CHAR" : "TEXT"}) AS ${name(column)}`;
   const rows = await t.adapter.executeQuery<Record<string, unknown>>(
-    `SELECT ${["_locale", "_updated_at", "_revision", "_changed_by_kind", "_changed_by_id", "_changed_at"].map(name).join(", ")} FROM ${name(table)} WHERE ${name("_parent")} = '${id}'`
+    `SELECT ${[name("_locale"), asText("_updated_at"), name("_revision"), name("_changed_by_kind"), name("_changed_by_id"), asText("_changed_at")].join(", ")} FROM ${name(table)} WHERE ${name("_parent")} = '${id}'`
   );
   return Object.fromEntries(
     rows.map(row => [
       String(row._locale),
       {
-        updatedAt: moment(row._updated_at),
+        updatedAt: storedMoment(row._updated_at),
         revision: Number(row._revision),
         changedByKind: row._changed_by_kind ?? null,
         changedById: row._changed_by_id ?? null,
         changedAt:
-          row._changed_at == null ? undefined : moment(row._changed_at),
+          row._changed_at == null ? undefined : storedMoment(row._changed_at),
       },
     ])
   );
