@@ -65,6 +65,7 @@ import {
 } from "./jobs";
 import {
   nameMapOf,
+  type NameMap,
   startUpRefusal,
   TOOL_TABLE,
   type ResolvedName,
@@ -688,6 +689,26 @@ function splitWithheld<Caller>(
   return { named, withheld };
 }
 
+/**
+ * The names this door withholds that a served tool answers to as well. A
+ * call to one would run the served tool, never meeting the refusal the
+ * withheld operation is owed, so the door refuses to start, as it does when
+ * two served tools share a name.
+ */
+function withheldNameClashes(
+  withheld: ReadonlyMap<string, AgentOperation>,
+  nameMap: NameMap
+): string[] {
+  return [...withheld].flatMap(([name, operation]) => {
+    const served = nameMap.resolve(name);
+    return served
+      ? [
+          `The name "${name}" of "${operation.id}", which this door withholds as it needs the approval page, is also a name of the served tool "${served.name}" ("${served.operation.id}")`,
+        ]
+      : [];
+  });
+}
+
 /** The tools that follow a background run, when the door serves both. */
 interface JobToolSet {
   readonly status: ServedTool;
@@ -803,9 +824,30 @@ function failedRun(job: OperationJob): {
 } {
   return {
     code: ProtocolErrorCode.InternalError,
-    message: job.failure?.message ?? "The background run failed.",
-    data: { code: job.failure?.code ?? "INTERNAL_ERROR" },
+    message: cut(
+      job.failure?.message ?? "The background run failed.",
+      MAX_FAILURE_MESSAGE_CHARACTERS
+    ),
+    data: {
+      code: cut(
+        job.failure?.code ?? "INTERNAL_ERROR",
+        MAX_FAILURE_CODE_CHARACTERS
+      ),
+    },
   };
+}
+
+/**
+ * The most characters a failed task's message and code hold. The engine's
+ * failure can carry anything a run met, and a task's answer passes no answer
+ * cap, so each is bounded here.
+ */
+const MAX_FAILURE_MESSAGE_CHARACTERS = 1_000;
+const MAX_FAILURE_CODE_CHARACTERS = 100;
+
+/** `text`, cut to `max` characters with an ellipsis when it is longer. */
+function cut(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
 /**
@@ -854,7 +896,10 @@ export function toolSetWithTable<Caller>(
   const { named, withheld } = splitWithheld(source, options.door);
 
   const names = nameMapOf(named, table);
-  const problems = [...names.problems];
+  const problems = [
+    ...names.problems,
+    ...withheldNameClashes(withheld, names.map),
+  ];
   const tools: ServedTool[] = [];
   for (const { name, operation } of named) {
     const tool = servedTool(name, operation, options.door);
@@ -1091,17 +1136,19 @@ export function toolSetWithTable<Caller>(
 
   /**
    * Answers the Tasks extension's requests for `binding`'s caller. Each runs
-   * the status or cancel operation through the engine as that caller, so the
-   * engine decides who may read or stop a run, and keeps nothing here: the
-   * task's ID names the tool and the run.
+   * the status or cancel operation through the engine as that caller, and
+   * only for a caller who may use that operation (`allowed`), so who may
+   * read or stop a run is decided where every other permission is, not by
+   * whether the caller may still start one. Nothing is kept here: the task's
+   * ID names the tool, the format and the run.
    */
   function serveTasks(
     server: Server,
     binding: ToolBinding<Caller>,
-    visibleNames: ReadonlySet<string>,
+    allowed: (operation: AgentOperation) => boolean,
     jobs: JobToolSet
   ): void {
-    /** The long tool and run `taskId` names, or the refusal of one that names none this caller may follow. */
+    /** The long tool, format and run `taskId` names, or the refusal of one that names none this door serves. */
     const followed = (
       taskId: string
     ): {
@@ -1114,12 +1161,7 @@ export function toolSetWithTable<Caller>(
       // still followed after the tool is renamed.
       const resolved = parts ? nameMap.resolve(parts.tool) : undefined;
       const tool = resolved ? byName.get(resolved.name) : undefined;
-      if (
-        !parts ||
-        !tool ||
-        tool.operation.long !== true ||
-        !visibleNames.has(tool.name)
-      ) {
+      if (!parts || !tool || tool.operation.long !== true) {
         throw unknownTask();
       }
       return { tool, jobId: parts.jobId, format: parts.format };
@@ -1130,6 +1172,9 @@ export function toolSetWithTable<Caller>(
       jobTool: ServedTool,
       jobId: string
     ): Promise<OperationJob> => {
+      // A caller who may not use the status or cancel operation can't follow
+      // a run through it, and hears what any unknown task gets.
+      if (!allowed(jobTool.operation)) throw unknownTask();
       const checked = await jobTool.operation.input["~standard"].validate({
         id: jobId,
       });
@@ -1222,6 +1267,7 @@ export function toolSetWithTable<Caller>(
       (params, context) => {
         refuseUndeclared(context.mcpReq.envelope, "tasks/update");
         followed(params.taskId);
+        if (!allowed(jobs.status.operation)) throw unknownTask();
         return { resultType: "complete" };
       }
     );
@@ -1247,11 +1293,17 @@ export function toolSetWithTable<Caller>(
           (tool.operation.long !== true || followsRuns)
       );
       const visibleNames = new Set(visible.map(tool => tool.name));
-      const servesLong = visible.some(tool => tool.operation.long === true);
+      // Whether this door serves a long tool at all, to anyone: a task one
+      // started is followed by whoever may use the status and cancel tools,
+      // even after losing the right to start another.
+      const servesLong = tools.some(tool => tool.operation.long === true);
       server.registerCapabilities({
         tools: { listChanged: false },
-        // Only where a long tool is served: no other tool answers with a task.
-        ...(servesLong ? { extensions: { [TASKS_EXTENSION]: {} } } : {}),
+        // Only where a long tool is served, to a caller who may follow its
+        // runs: no other tool answers with a task.
+        ...(servesLong && followsRuns
+          ? { extensions: { [TASKS_EXTENSION]: {} } }
+          : {}),
       });
       server.setRequestHandler("tools/list", () => ({
         tools: visible.map(tool => tool.definition),
@@ -1286,7 +1338,7 @@ export function toolSetWithTable<Caller>(
         );
       });
       if (servesLong && jobTools) {
-        serveTasks(server, binding, visibleNames, jobTools);
+        serveTasks(server, binding, allowed, jobTools);
       }
     },
   });
