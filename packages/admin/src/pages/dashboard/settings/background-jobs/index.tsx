@@ -107,20 +107,28 @@ export function jobsFilterFromUrl(params: SearchParams): {
 
 /**
  * The status filter: the one the URL asks for, taken again whenever the URL
- * asks for another, and the select's choice in between. Taken from the URL
- * only when the screen first draws, a link followed while the screen is
+ * asks for another filter, and the select's choice in between. Taken from the
+ * URL only when the screen first draws, a link followed while the screen is
  * already open would narrow it to its kind but not its status.
+ *
+ * "Another filter" is the kind and the status together: two alerts' links can
+ * name the same status for different kinds, and following the second must
+ * reapply its status even if the select was changed by hand meanwhile.
  */
-function useStatusFollowingUrl(
-  fromUrl: JobDisplayStatus | undefined
-): [JobDisplayStatus | undefined, (status?: JobDisplayStatus) => void] {
-  const [status, setStatus] = useState(fromUrl);
-  const [asked, setAsked] = useState(fromUrl);
-  if (fromUrl !== asked) {
+function useStatusFollowingUrl(fromUrl: {
+  slug?: string;
+  status?: JobDisplayStatus;
+}): [JobDisplayStatus | undefined, (status?: JobDisplayStatus) => void] {
+  const [status, setStatus] = useState(fromUrl.status);
+  // A string key, compared by value: the parsed filter is a new object on
+  // every draw.
+  const linked = JSON.stringify([fromUrl.slug ?? null, fromUrl.status ?? null]);
+  const [asked, setAsked] = useState(linked);
+  if (linked !== asked) {
     // Adjusted while drawing rather than in an effect, so the screen never
     // draws, or asks the server, with the status the URL just replaced.
-    setAsked(fromUrl);
-    setStatus(fromUrl);
+    setAsked(linked);
+    setStatus(fromUrl.status);
   }
   return [status, setStatus];
 }
@@ -192,7 +200,7 @@ export const BackgroundJobsContent: React.FC = () => {
   // status follows the URL when it changes and is the select's otherwise.
   const slug = fromUrl.slug;
   const [windowSize, setWindowSize] = useState<JobWindowSize>(DEFAULT_WINDOW);
-  const [status, setStatus] = useStatusFollowingUrl(fromUrl.status);
+  const [status, setStatus] = useStatusFollowingUrl(fromUrl);
 
   /*
    * The status filter is sent to the SERVER, not only applied to what came

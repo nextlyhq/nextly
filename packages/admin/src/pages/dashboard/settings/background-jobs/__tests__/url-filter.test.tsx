@@ -7,7 +7,16 @@
  * a way back to every kind. A link naming nothing, or a status the screen
  * does not show, asks for nothing rather than an empty table.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import userEvent from "@testing-library/user-event";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 import { act, render, screen } from "@admin/__tests__/utils";
 import { ROUTES } from "@admin/constants/routes";
@@ -108,6 +117,15 @@ describe("the filter a link to the jobs screen asks for", () => {
 });
 
 describe("the jobs screen opened from a failed job's alert", () => {
+  // Radix opens its select by pointer capture and scrolls the chosen item
+  // into view, neither of which jsdom has.
+  beforeAll(() => {
+    Element.prototype.hasPointerCapture = () => false;
+    Element.prototype.setPointerCapture = () => undefined;
+    Element.prototype.releasePointerCapture = () => undefined;
+    Element.prototype.scrollIntoView = () => undefined;
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     useJobs.mockReturnValue({
@@ -173,6 +191,33 @@ describe("the jobs screen opened from a failed job's alert", () => {
     render(<BackgroundJobsContent />);
 
     expect(screen.queryByText("webhooks:drain")).toBeNull();
+  });
+
+  it("takes a link's status again when it names another kind, after the select chose one", async () => {
+    // Two alerts' links share the status and differ in kind: following the
+    // second must narrow to its failed jobs, not keep the status picked by
+    // hand in between.
+    at("?slug=email%3Asend&status=failed");
+    render(<BackgroundJobsContent />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("combobox", { name: "Status" }));
+    await user.click(screen.getByRole("option", { name: "Succeeded" }));
+    expect(latestTableQuery()).toEqual({
+      limit: 50,
+      states: storedStatesFor("succeeded"),
+      slug: "email:send",
+    });
+
+    act(() => {
+      at("?slug=webhooks%3Adrain&status=failed");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+
+    expect(latestTableQuery()).toEqual({
+      limit: 50,
+      states: storedStatesFor("failed"),
+      slug: "webhooks:drain",
+    });
   });
 
   it("follows a link opened while the screen is already showing", async () => {
