@@ -10,7 +10,7 @@
  * lent: the inspector then draws no Custom CSS section and never shows the
  * CSS, so it is never shown on a guess. The server judges every write again.
  *
- * @module @nextlyhq/plugin-page-builder/admin/editor/block-custom-css
+ * @module @nextlyhq/plugin-page-builder/admin/editor/inspector/block-custom-css
  */
 import type { BlockCustomCssAccess } from "@nextlyhq/builder";
 import { usePluginRoute } from "@nextlyhq/plugin-sdk/admin";
@@ -19,11 +19,11 @@ import {
   PAGE_BUILDER_PLUGIN_NAME,
   SITE_SETTINGS_ROUTE_PATH,
   type SiteSettingsRead,
-} from "../../library-contract";
+} from "../../../library-contract";
 import {
   checkCustomCss,
   customCssProblemText,
-} from "../../site-code/css-check";
+} from "../../../site-code/css-check";
 
 /**
  * The checker as the inspector calls it: each refused line in the words the

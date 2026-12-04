@@ -3,7 +3,7 @@
 /**
  * The editor's inspector, given the same readings the canvas draws with.
  *
- * @module @nextlyhq/plugin-page-builder/admin/editor/editor-inspector
+ * @module @nextlyhq/plugin-page-builder/admin/editor/inspector/editor-inspector
  */
 import {
   InspectorPanel,
@@ -14,29 +14,29 @@ import {
 } from "@nextlyhq/builder/shell";
 import type { Control, FieldValues } from "react-hook-form";
 
-import { siteSheet } from "../../site-style";
-import { contributedInspector } from "../contributed-blocks";
-
-import { FONTS_SCREEN_VIEW } from "./design-panel";
-import { DocumentSettingsPanel } from "./document-settings-panel";
-import { viewServices, withSettingMaker } from "./editor-services";
+import { siteSheet } from "../../../site-style";
+import { contributedInspector } from "../../contributed-blocks";
+import { FONTS_SCREEN_VIEW } from "../design-panel";
+import { DocumentSettingsPanel } from "../document-settings-panel";
 import {
   openBuilderSets,
   pageAddressOf,
   type PageFacts,
-} from "./editor-settings";
-import type { CardVerbs, EditorView } from "./editor-view";
-import { ManageSetsContext } from "./manage-sets";
-import { PageReadMeter, type PageDataCount } from "./page-read-meter";
-import { SelectedRegionCard } from "./region-card";
-import { inspectedVariantsOf } from "./region-editing";
-import { SetSettingsPanel } from "./set-settings-panel";
-import type { SettingsPlace } from "./settings-place";
+} from "../editor-settings";
+import type { CardVerbs, EditorView } from "../editor-view";
+import { ManageSetsContext } from "../manage-sets";
+import { PageReadMeter, type PageDataCount } from "../page-read-meter";
+import { SelectedRegionCard } from "../region-card";
+import { inspectedVariantsOf } from "../region-editing";
+import { SetSettingsPanel } from "../set-settings-panel";
+import type { SettingsPlace } from "../settings-place";
 import {
   offerableFaces,
   offerableTokens,
   siteStyleStatus,
-} from "./site-style-studios";
+} from "../site-style-studios";
+
+import { viewServices, withSettingMaker } from "./editor-services";
 
 /** The entry's form and what the editor reads of it, for the panel's rows. */
 interface EntryForm<TFieldValues extends FieldValues> {

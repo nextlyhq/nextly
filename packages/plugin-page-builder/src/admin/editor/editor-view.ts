@@ -25,7 +25,7 @@ import type { EditorPanels } from "./editor-panels";
 import type {
   ReadMediaSummary,
   SearchMediaSummaries,
-} from "./media-summary-reader";
+} from "./inspector/media-summary-reader";
 import type { EditorMount } from "./mount/use-editor-mount";
 import type { RegionEditingHost } from "./region-editing";
 import type { SetMode } from "./set-regions";

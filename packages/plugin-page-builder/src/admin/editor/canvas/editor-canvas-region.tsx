@@ -38,9 +38,9 @@ import { loopCollectionsIn } from "../../loop-collections-client";
 import { canvasNamedQueriesIn } from "../../named-queries-client";
 import type { LibraryReadState } from "../../pattern-library-client";
 import { DoubleHeaderNotice } from "../double-header-notice";
-import { viewServices } from "../editor-services";
 import type { EditorView } from "../editor-view";
 import { EmptyRegionBandsOverlay } from "../empty-region-bands";
+import { viewServices } from "../inspector/editor-services";
 import { PAGE_PLACEHOLDER_WORDS } from "../set-words";
 import {
   TemplateTextHint,

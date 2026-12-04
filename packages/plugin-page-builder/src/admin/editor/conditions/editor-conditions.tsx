@@ -17,7 +17,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { loopCollectionsIn } from "../../loop-collections-client";
 import type { useCanvasEntryIdentity } from "../canvas/canvas-entry";
-import type { ContentServices } from "../editor-services";
+import type { ContentServices } from "../inspector/editor-services";
 import {
   TemplatePreviewStrip,
   type useTemplatePreviewState,

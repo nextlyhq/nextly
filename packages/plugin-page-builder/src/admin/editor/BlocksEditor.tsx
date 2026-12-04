@@ -54,7 +54,6 @@ import {
 } from "../site-style-client";
 import { valueAtPath } from "../snapshot-merge";
 
-import { useBlockCustomCss } from "./block-custom-css";
 import { useCanvasEntryIdentity } from "./canvas/canvas-entry";
 import { listEntryCollectionOf } from "./canvas/canvas-page-context";
 import { useDropKeptReadsOnSave } from "./canvas/canvas-source-check";
@@ -84,7 +83,6 @@ import {
   useConditionServices,
 } from "./conditions/editor-conditions";
 import { useCopySource } from "./copy-source";
-import { editorInspector } from "./editor-inspector";
 import {
   EditorInsertPicker,
   editorPanelRenderer,
@@ -95,10 +93,12 @@ import { useEditorSettings, usePageFacts } from "./editor-settings";
 import type { CardVerbs, EditorView } from "./editor-view";
 import { FieldAllowContext, type FieldAllow } from "./field-allow";
 import { EditorHiddenColours } from "./hidden-colours";
+import { useBlockCustomCss } from "./inspector/block-custom-css";
+import { editorInspector } from "./inspector/editor-inspector";
 import {
   useMediaSearchReader,
   useMediaSummaryReader,
-} from "./media-summary-reader";
+} from "./inspector/media-summary-reader";
 import type { OpenAt } from "./mount/builder-address";
 import { insertCountsStoreFor } from "./mount/editor-preference-stores";
 import { useReadBack } from "./mount/read-back";

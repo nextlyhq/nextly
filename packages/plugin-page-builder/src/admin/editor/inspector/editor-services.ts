@@ -2,7 +2,7 @@
  * The services the inspector's Content tab is handed: what it borrows from
  * the admin, with this editor's language, collection, author and entries.
  *
- * @module @nextlyhq/plugin-page-builder/admin/editor/editor-services
+ * @module @nextlyhq/plugin-page-builder/admin/editor/inspector/editor-services
  */
 import type { InspectorPanel, OpenPassages } from "@nextlyhq/builder/shell";
 import {
@@ -12,25 +12,28 @@ import {
 } from "@nextlyhq/plugin-sdk/admin";
 import type { ComponentProps } from "react";
 
-import { copyEmbedThumbnail } from "../../embed-thumbnail/client";
-import { bindingFieldsReader, unbindPlanner } from "../binding-fields-client";
-import { readEditorForm, readEditorForms } from "../editor-forms-client";
-import { findEntries } from "../entries-client";
-import { findLinkTargets, findLinkTargetsIn } from "../link-targets-client";
-import { canvasListReadsIn } from "../list-entries-client";
+import { copyEmbedThumbnail } from "../../../embed-thumbnail/client";
+import {
+  bindingFieldsReader,
+  unbindPlanner,
+} from "../../binding-fields-client";
+import { readEditorForm, readEditorForms } from "../../editor-forms-client";
+import { findEntries } from "../../entries-client";
+import { findLinkTargets, findLinkTargetsIn } from "../../link-targets-client";
+import { canvasListReadsIn } from "../../list-entries-client";
 import {
   listLoopCollections,
   loopCollectionsIn,
-} from "../loop-collections-client";
-import { canvasNamedQueriesIn } from "../named-queries-client";
+} from "../../loop-collections-client";
+import { canvasNamedQueriesIn } from "../../named-queries-client";
+import { findSitePagesIn } from "../canvas/site-pages-client";
+import type { EditorView } from "../editor-view";
+import { bindingSourcePath } from "../mount/builder-address";
 
-import { findSitePagesIn } from "./canvas/site-pages-client";
-import type { EditorView } from "./editor-view";
 import type {
   ReadMediaSummary,
   SearchMediaSummaries,
 } from "./media-summary-reader";
-import { bindingSourcePath } from "./mount/builder-address";
 import { pickerPreviewServices } from "./picker-previews";
 import { recentIconsStore } from "./recent-icons-store";
 

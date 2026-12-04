@@ -6,15 +6,14 @@
  * Its own module, so the editor's service wiring names one call for the
  * picker's previews rather than holding each read's terms itself.
  *
- * @module admin/editor/picker-previews
+ * @module admin/editor/inspector/picker-previews
  */
 import type { InspectorPanel, OpenPassages } from "@nextlyhq/builder/shell";
 import type { DocumentIdentity } from "@nextlyhq/plugin-sdk/admin";
 import type { ComponentProps } from "react";
 
-import { siteTimeZoneFor } from "../canvas-bindings-client";
-
-import { canvasListSample } from "./canvas/canvas-page-context";
+import { siteTimeZoneFor } from "../../canvas-bindings-client";
+import { canvasListSample } from "../canvas/canvas-page-context";
 
 /** The editor's content services, as the inspector takes them. */
 type ContentServices = NonNullable<

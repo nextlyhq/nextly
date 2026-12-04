@@ -115,7 +115,7 @@ import {
 } from "./page-layout";
 import { useComponentFacts } from "./component-facts-client";
 import { DocumentSettingsPanel } from "./editor/document-settings-panel";
-import { withBuilderSets } from "./editor/editor-inspector";
+import { withBuilderSets } from "./editor/inspector/editor-inspector";
 import { ManageSetsContext } from "./editor/manage-sets";
 
 const read = vi.mocked(usePluginRoute);

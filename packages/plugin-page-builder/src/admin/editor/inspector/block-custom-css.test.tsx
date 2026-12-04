@@ -11,7 +11,7 @@
 import { renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { SITE_SETTINGS_ROUTE_PATH } from "../../library-contract";
+import { SITE_SETTINGS_ROUTE_PATH } from "../../../library-contract";
 
 import { useBlockCustomCss } from "./block-custom-css";
 

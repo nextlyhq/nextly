@@ -13,7 +13,7 @@ vi.mock("./set-settings-panel", () => ({
 }));
 
 const { editsPlaceholder } = await import("./canvas/editor-canvas-region");
-const { setSettingsOf } = await import("./editor-inspector");
+const { setSettingsOf } = await import("./inspector/editor-inspector");
 const { SetSettingsPanel } = await import("./set-settings-panel");
 
 const onPage = { target: { kind: "page" } } as never;
