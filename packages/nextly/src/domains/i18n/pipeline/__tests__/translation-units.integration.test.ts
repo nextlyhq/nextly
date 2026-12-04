@@ -121,6 +121,21 @@ async function boot(dialect: TestDialect): Promise<void> {
         versions: { drafts: true },
         fields: [text({ name: "title", localized: true })],
       }),
+      // A group nothing was ever written in, one of whose texts a reader may not see.
+      defineCollection({
+        slug: "pages",
+        localized: true,
+        fields: [
+          text({ name: "title", localized: true }),
+          group({
+            name: "meta",
+            fields: [
+              text({ name: "caption" }),
+              text({ name: "secret", access: { read: () => false } }),
+            ],
+          }),
+        ],
+      }),
       // Read by nobody.
       defineCollection({
         slug: "secrets",
@@ -155,6 +170,7 @@ async function boot(dialect: TestDialect): Promise<void> {
   const slugs = [
     "posts",
     "notes",
+    "pages",
     "secrets",
     "spanish",
     "banner",
@@ -483,6 +499,24 @@ describe.each(SITES)(
         value: null,
         canEdit: true,
       });
+    });
+
+    // Broken by a suggestion filter that ran no field rule: the text of a group nothing was
+    // written in is listed, and a suggestion for it was told to a reader the field refuses.
+    it("tell no suggestion of a text the caller may not read in a group nothing was written in", async () => {
+      await boot(dialect);
+      const document = await entry("pages", { title: "Hi" });
+      await suggest(document, [
+        { field: "meta" },
+        { field: "secret" },
+      ]);
+      expect(await unitAt(document, "es", "meta#.secret")).toMatchObject({
+        value: null,
+        suggestion: null,
+      });
+      expect(
+        await unitAt(document, "es", "meta#.secret", TRUSTED)
+      ).toMatchObject({ suggestion: { value: "Buenas" } });
     });
 
     // Broken by reading the source's draft, by asking the document's status alone, and by taking

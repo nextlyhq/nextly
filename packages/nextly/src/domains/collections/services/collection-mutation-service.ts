@@ -6957,6 +6957,36 @@ export class CollectionMutationService extends BaseService {
               await this.sourcePruning(tx)
             );
           }
+          // A row only the discarded draft held keeps no suggestion now that
+          // no draft holds it: the save that made the draft protected the row
+          // from its prune, so the live structures are judged again here, on
+          // the same lock, with the draft gone.
+          if (draftLocale !== null && (await this.suggestionsKept(tx))) {
+            const companion = await this.fileManager.loadCompanionSchema(
+              params.collectionName,
+              tx.getDrizzle()
+            );
+            const structures = companion
+              ? await this.storedStructuresOf(
+                  tx,
+                  params.collectionName,
+                  params.entryId,
+                  companion
+                )
+              : undefined;
+            if (structures) {
+              await forgetRemovedRowsSuggestions(
+                tx,
+                discardedRef,
+                Object.entries(structures).map(([field, structure]) => ({
+                  field,
+                  structure,
+                })),
+                () =>
+                  new VersionsRepository(tx).findAllWorkingDrafts(discardedRef)
+              );
+            }
+          }
           // The discarded part has nothing unpublished left to review: its
           // review closes with the draft, in this transaction.
           await closeReviewOnDiscard(

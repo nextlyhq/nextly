@@ -21,7 +21,12 @@ import {
   type SharedStructureShape,
 } from "../shared-structure";
 
-import { fieldUnit, type UnitAddress, type UnitSegment } from "./unit-address";
+import {
+  fieldUnit,
+  unitProvenancePath,
+  type UnitAddress,
+  type UnitSegment,
+} from "./unit-address";
 
 /** What a collection or Single translates, by its own fields. */
 export interface TranslatableFields {
@@ -36,6 +41,102 @@ export interface TranslatableFields {
 
 /** The way to one level's texts, before the text's own field. */
 type Prefix = readonly [{ readonly field: string }, ...UnitSegment[]];
+
+/**
+ * The read with every group nothing was written in laid out as its shape has it. Such a group
+ * holds `null` in a read, and a field rule never runs where there is no value, so a text it would
+ * refuse looks readable in the read; the laid-out copy lets the rules judge those texts like any
+ * other.
+ */
+export function laidOutUnwrittenGroups(
+  written: Record<string, unknown>,
+  fields: TranslatableFields
+): Record<string, unknown> {
+  const laidOut = (value: unknown, shape: SharedStructureShape): unknown => {
+    if (shape.kind === "group") {
+      if (value === null || value === undefined) return {};
+      if (!isPlainObject(value)) return value;
+      const row = shapeOfRow(value, shape);
+      return Object.fromEntries(
+        Object.entries(value).map(([field, inner]) => [
+          field,
+          row.inner[field] === undefined
+            ? inner
+            : laidOut(inner, row.inner[field]),
+        ])
+      );
+    }
+    if (!Array.isArray(value)) return value;
+    const keys = rowKeys(value);
+    return value.map((row: unknown, index) => {
+      const id = keys[index];
+      return id === undefined || !isPlainObject(row)
+        ? row
+        : laidOut(row, shapeOfRow(row, shape));
+    });
+  };
+  const data: Record<string, unknown> = structuredClone(written);
+  for (const name of fields.names) {
+    const shape = fields.shapes.get(name);
+    if (shape !== undefined && Object.hasOwn(data, name)) {
+      data[name] = laidOut(data[name], shape);
+    }
+  }
+  return data;
+}
+
+/**
+ * The provenance paths of the texts `value` holds as it was shown: each one its own key at its
+ * level, so a read that withheld a text, or a draft that cleared one, says so by the key's
+ * absence. A group nothing was written in holds no text a read could have shown.
+ */
+export function shownTextPaths(
+  fieldPath: string,
+  value: unknown,
+  shape: SharedStructureShape | undefined
+): Set<string> {
+  const shown = new Set<string>();
+  if (shape === undefined || value === null || value === undefined) {
+    return shown;
+  }
+  const level = (
+    prefix: UnitAddress,
+    at: unknown,
+    atShape: SharedStructureShape
+  ): void => {
+    if (atShape.kind === "group") {
+      if (!isPlainObject(at)) return;
+      walkLevel(prefix, at, shapeOfRow(at, atShape));
+      return;
+    }
+    if (!Array.isArray(at)) return;
+    const keys = rowKeys(at);
+    at.forEach((row: unknown, index) => {
+      const id = keys[index];
+      if (id !== undefined && isPlainObject(row)) {
+        walkLevel([...prefix, { row: id }], row, shapeOfRow(row, atShape));
+      }
+    });
+  };
+  const walkLevel = (
+    prefix: UnitAddress,
+    at: Record<string, unknown>,
+    atShape: SharedStructureShape
+  ): void => {
+    for (const field of atShape.texts) {
+      if (Object.hasOwn(at, field)) {
+        shown.add(unitProvenancePath([...prefix, { field }]));
+      }
+    }
+    for (const [field, inner] of Object.entries(atShape.inner)) {
+      if (Object.hasOwn(at, field)) {
+        level([...prefix, { field }], at[field], inner);
+      }
+    }
+  };
+  level([{ field: fieldPath }], value, shape);
+  return shown;
+}
 
 /** Which texts of a level are listed: every one its shape has, or those it was given with. */
 type Listed = "every" | "given";

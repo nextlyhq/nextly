@@ -60,6 +60,7 @@ import {
   type DocumentCaller,
   type TranslatedDocument,
 } from "./document-access";
+import { shownTextPaths } from "./document-texts";
 import { translationSuggestionsPresent } from "./suggestion-rows";
 
 /** One translated field, as a caller names it. */
@@ -573,6 +574,23 @@ export async function keepCurrent(
       sources,
       now
     );
-    await reviewTexts(tx, { ...field, heldDraft, sourceLocale }, sources, now);
+    await reviewTexts(
+      tx,
+      {
+        ...field,
+        heldDraft,
+        sourceLocale,
+        // What the person was shown of the field: their read, held draft
+        // included, carries each text it showed under its own key.
+        shown: shownTextPaths(
+          input.field,
+          value,
+          store.companion.localizedFields.find(ref => ref.name === input.field)
+            ?.sharedStructure
+        ),
+      },
+      sources,
+      now
+    );
   });
 }

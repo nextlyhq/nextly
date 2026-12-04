@@ -18,7 +18,12 @@ import { apiKeyScope } from "../../../../auth/authenticated-scope";
 import { buildClaims } from "../../../../auth/jwt/claims";
 import { signAccessToken } from "../../../../auth/jwt/sign";
 import { resetSessionStandingForTests } from "../../../../auth/session/session-standing";
-import { defineCollection, defineSingle, text } from "../../../../config";
+import {
+  defineCollection,
+  defineSingle,
+  repeater,
+  text,
+} from "../../../../config";
 import { container } from "../../../../di/container";
 import type { Nextly } from "../../../../direct-api/nextly";
 import { NextlyError } from "../../../../errors";
@@ -98,6 +103,35 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
         versions: { drafts: true },
         fields: [text({ name: "title", localized: true })],
       }),
+      // A repeater one of whose texts a reader may not see, and one whose
+      // drafts hold its rows.
+      defineCollection({
+        slug: "pages",
+        localized: true,
+        fields: [
+          text({ name: "title", localized: true }),
+          repeater({
+            name: "sections",
+            fields: [
+              text({ name: "caption" }),
+              text({ name: "secret", access: { read: () => false } }),
+            ],
+          }),
+        ],
+      }),
+      defineCollection({
+        slug: "drafts",
+        localized: true,
+        status: true,
+        versions: { drafts: true },
+        fields: [
+          text({ name: "title", localized: true }),
+          repeater({
+            name: "sections",
+            fields: [text({ name: "caption" })],
+          }),
+        ],
+      }),
       // Its update rule admits no Spanish.
       defineCollection({
         slug: "guarded",
@@ -146,6 +180,8 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
   const slugs = [
     "posts",
     "notes",
+    "pages",
+    "drafts",
     "guarded",
     "owned",
     "spanish",
@@ -843,6 +879,91 @@ describe.each(getConfiguredTestDialects())(
           sourceFingerprint: valueFingerprint("Hello"),
         }),
       ]);
+    });
+
+    // Broken by marking every record the container has, where the reviewer was shown one caption
+    // alone: a text its field refuses to show was marked against the source too.
+    it("marks only the captions the reviewer was shown", async () => {
+      await boot(dialect);
+      const page = await entry("pages", {
+        title: "Hi",
+        sections: [{ caption: "One", secret: "s1" }],
+      });
+      await save(page, "es", {
+        sections: [{ caption: "Uno", secret: "s2" }],
+        _provenance: { sections: { origin: "machine", engine: "deepl" } },
+      });
+      await save(page, "en", { sections: [{ caption: "Two", secret: "t1" }] });
+
+      // Ann reads the caption alone: the secret's field refuses her.
+      await keepShown(page, ANN, "sections");
+      const texts = (
+        await t!.adapter.select<
+          RecordRow & { fieldPath: string; partState: string }
+        >("nextly_translation_provenance")
+      ).filter(
+        row =>
+          row.locale === "es" && row.fieldPath.startsWith("sections#")
+      );
+      const caption = texts.find(row => row.fieldPath.endsWith(".caption"));
+      const secret = texts.find(row => row.fieldPath.endsWith(".secret"));
+      expect(caption?.sourceFingerprint).toBe(valueFingerprint("Two"));
+      // Her read withheld the secret, so its record stays at the source it was made from.
+      expect(secret?.sourceFingerprint).toBe(valueFingerprint("s1"));
+    });
+
+    // Broken by taking the live record where the reviewed draft cleared the text: the caption was
+    // gone from what the person saw, and its live record was marked against the source all the same.
+    it("marks no live caption the reviewed draft cleared", async () => {
+      await boot(dialect);
+      const note = await entry("drafts", {
+        title: "Hi",
+        sections: [{ caption: "One" }, { caption: "Two" }],
+      });
+      await save(note, "en", { status: "published" });
+      await save(note, "es", {
+        sections: [{ caption: "Uno" }, { caption: "Dos" }],
+        status: "published",
+        _provenance: { sections: { origin: "machine", engine: "deepl" } },
+      });
+      const kept = await handler().getEntry({
+        collectionName: "drafts",
+        entryId: note.id,
+        locale: "es",
+        overrideAccess: true,
+      });
+      const rowId = (
+        (kept.data as Record<string, unknown>).sections as {
+          id: string;
+        }[]
+      )[0].id;
+      // The draft keeps the first row by its id and clears the second.
+      await save(note, "es", {
+        sections: [{ id: rowId, caption: "Uno dos" }],
+      });
+      await save(note, "en", {
+        sections: [{ caption: "Three" }, { caption: "Four" }],
+      });
+      await save(note, "en", { status: "published" });
+
+      await keepShown(note, ANN, "sections");
+      const texts = (
+        await t!.adapter.select<
+          RecordRow & { fieldPath: string; partState: string }
+        >("nextly_translation_provenance")
+      ).filter(
+        row => row.locale === "es" && row.fieldPath.startsWith("sections#")
+      );
+      const cleared = texts.find(
+        row => row.partState === "live" && !row.fieldPath.includes(rowId)
+      );
+      const shownDraft = texts.find(
+        row => row.partState === "draft" && row.fieldPath.includes(rowId)
+      );
+      // The kept caption's record points at the source as it is now; the cleared
+      // caption's live record stays at the source it was made from.
+      expect(shownDraft?.sourceFingerprint).toBe(valueFingerprint("Three"));
+      expect(cleared?.sourceFingerprint).toBe(valueFingerprint("Two"));
     });
 
     it("marks both where a held record describes the live value too", async () => {

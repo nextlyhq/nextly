@@ -198,6 +198,7 @@ import {
   provenanceClaimsOf,
   type ProvenanceClaims,
 } from "../../i18n/provenance/provenance-claims";
+import { forgetRemovedRowsSuggestions } from "../../i18n/pipeline/suggestion-rows";
 import { discardDraftProvenance } from "../../i18n/provenance/record-provenance";
 import {
   assertSourcesEligible,
@@ -1686,6 +1687,33 @@ export class SingleMutationService extends BaseService {
               { ...discardedRef, locale: draftLocale },
               await singleSourcePruning(this.provenanceDeps, tx)
             );
+          }
+          // A row only the discarded draft held keeps no suggestion now that
+          // no draft holds it: the save that made the draft protected the row
+          // from its prune, so the live structures are judged again here, on
+          // the same lock, with the draft gone.
+          if (typeof draftLocale === "string" && singleMeta.localized) {
+            const companion = this.translationsOf(singleMeta);
+            const row =
+              companion === null
+                ? undefined
+                : await tx.selectOne<Record<string, unknown>>(
+                    singleMeta.tableName,
+                    {}
+                  );
+            const written =
+              companion === null || row === undefined
+                ? []
+                : sharedStructuresIn(row, companion.localizedFields);
+            if (written.length > 0) {
+              await forgetRemovedRowsSuggestions(
+                tx,
+                discardedRef,
+                written,
+                () =>
+                  new VersionsRepository(tx).findAllWorkingDrafts(discardedRef)
+              );
+            }
           }
           // The discarded part has nothing unpublished left to review: its
           // review closes with the draft, in this transaction.

@@ -27,7 +27,10 @@ import { currentPrincipal } from "../../../auth/principal-scope";
 import { getService } from "../../../di";
 import { NextlyError } from "../../../errors";
 import { errorFromServiceEnvelope } from "../../../errors/from-service-envelope";
-import { applyFieldWriteAccess } from "../../../shared/lib/field-level-registry";
+import {
+  applyFieldReadAccess,
+  applyFieldWriteAccess,
+} from "../../../shared/lib/field-level-registry";
 import type { UserContext } from "../../collections/services/collection-types";
 import {
   resolveSingleDocumentId,
@@ -36,6 +39,10 @@ import {
 import { rowKeys } from "../shared-structure";
 
 import { applyComponentUpdateRules } from "./component-field-access";
+import {
+  laidOutUnwrittenGroups,
+  type TranslatableFields,
+} from "./document-texts";
 
 /** An entry of a collection, or a Single's one document. */
 export type TranslatedDocument =
@@ -278,6 +285,34 @@ export async function editablePaths(
       authenticatedScope: caller.authenticatedScope,
       ...(id === null ? {} : { id }),
     }).then(() => applyComponentUpdateRules(document, caller, data))
+  );
+  return paths.filter(path => holdsPath(data, path));
+}
+
+/**
+ * Which of `paths` the caller may read: the same field rules a read judges, run over the read with
+ * groups nothing was written in laid out, so a rule answers for a text that has no value too.
+ * Asked before anything is told of a text a suggestion names.
+ */
+export async function readablePaths(
+  document: TranslatedDocument,
+  caller: DocumentCaller,
+  locale: string,
+  written: Readonly<Record<string, unknown>>,
+  fields: TranslatableFields,
+  paths: readonly FieldPath[]
+): Promise<FieldPath[]> {
+  if (caller.overrideAccess === true) return [...paths];
+  const data = laidOutUnwrittenGroups({ ...written }, fields);
+  await withRuleLanguage(registeredReadLanguagesFor(locale, false), () =>
+    applyFieldReadAccess({
+      kind: document.kind,
+      slug: document.slug,
+      entry: data,
+      user: caller.user,
+      authenticatedScope: caller.authenticatedScope,
+      overrideAccess: caller.overrideAccess === true,
+    })
   );
   return paths.filter(path => holdsPath(data, path));
 }

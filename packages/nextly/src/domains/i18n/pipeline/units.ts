@@ -29,6 +29,7 @@ import {
   documentIdOf,
   editablePaths,
   readDocumentIn,
+  readablePaths,
   type DocumentCaller,
   type FieldPath,
   type TranslatedDocument,
@@ -74,6 +75,9 @@ export interface UnitsReading {
   /** The table its own row is in. */
   mainTable: string;
   document: ReadDocument;
+  /** The document itself, and the caller every rule of this reading is judged for. */
+  origin: TranslatedDocument;
+  caller: DocumentCaller;
 }
 
 /** The refusal of a document the caller is told nothing of. */
@@ -158,6 +162,8 @@ export async function readUnits(
     stored: { scopeKind: document.kind, scopeSlug: document.slug, entryId },
     mainTable: record.tableName,
     document: { fields, hasStatus: record.status === true, written, live },
+    origin: document,
+    caller,
   };
 }
 
@@ -190,14 +196,32 @@ export function unknownSource(
 export async function readableSuggestions(
   reading: UnitsReading
 ): Promise<Map<string, OpenSuggestion>> {
-  const { adapter, logger, stored, languages, document } = reading;
+  const { adapter, logger, stored, languages, document, origin, caller } =
+    reading;
   if (!(await translationSuggestionsPresent(adapter, logger))) return new Map();
   const open = await openSuggestions(adapter, stored, languages.target);
+  // A field rule refuses a text of a group nothing was written in too, though
+  // no read of the group ever ran one: the rules are asked over the read with
+  // such groups laid out, and a suggestion whose text does not survive is not
+  // the caller's to see.
+  const readable = new Set(
+    (
+      await readablePaths(
+        origin,
+        caller,
+        languages.target,
+        document.written,
+        document.fields,
+        [...open].map(([, { address }]) => address)
+      )
+    ).map(path => unitKey(path as UnitAddress))
+  );
   // A source that has since been unpublished, emptied or changed is still one
   // the caller may read, and the suggestion made from it still stands.
   return new Map(
     [...open].filter(
       ([, { address, sourceLocale }]) =>
+        readable.has(unitKey(address)) &&
         !unitWithheld(document.written, address) &&
         unknownSource(reading, address, sourceLocale) === null
     )

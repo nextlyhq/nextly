@@ -185,14 +185,16 @@ export async function renameFieldSuggestions(
   });
   // Told apart by the name itself: MySQL compares without regard to case, and a rename may change
   // nothing else.
-  const moving = rows.filter(row => row.fieldPath === rename.from);
-  if (moving.length === 0) return;
+  // A suggestion an earlier field left under the new name is another field's text, and would stand
+  // in a moved row's place, so it goes first — also where the renamed field has none to move.
   await removeRows(
     db,
     rows.filter(row => row.fieldPath === rename.to).map(row => row.id)
   );
+  const moving = rows.filter(row => row.fieldPath === rename.from);
+  if (moving.length === 0) return;
   for (const row of moving) {
-    const address = parseUnitAddress(row.unitAddress);
+    const address = parseUnitAddress(parsedValue(row.unitAddress));
     if (address === null || unitField(address) !== rename.from) {
       await removeRows(db, [row.id]);
       continue;
@@ -324,7 +326,7 @@ export async function forgetRemovedRowsSuggestions(
     },
   });
   const gone = rows.flatMap(({ id, fieldPath, unitAddress }) => {
-    const address = parseUnitAddress(unitAddress);
+    const address = parseUnitAddress(parsedValue(unitAddress));
     if (address === null || !structures.has(fieldPath)) return [];
     const [, ...steps] = address;
     return rowIsGone(structures.get(fieldPath), steps)

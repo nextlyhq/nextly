@@ -87,14 +87,16 @@ function shownTexts(
  * Points the record of each text inside a reviewed field at its source's present version, on `db`,
  * the review's own transaction, once `reviewField` marked the field: for a text made from the
  * language the field was shown beside. One made from another, or whose source has no record there,
- * was not shown beside it, and stays as it was. Nothing for a field that is no container.
+ * was not shown beside it, and stays as it was. `shown` names the texts the person was shown at
+ * all, so a record of one their read withheld, or that their draft cleared, stays as it was.
+ * Nothing for a field that is no container.
  */
 export async function reviewTexts(
   db: ReviewDb,
   field: Pick<
     FieldReview,
     "document" | "locale" | "fieldPath" | "sourceLocale" | "heldDraft"
-  >,
+  > & { shown: ReadonlySet<string> },
   sources: WriteSources,
   now: Date
 ): Promise<void> {
@@ -109,7 +111,9 @@ export async function reviewTexts(
   );
   const made = new Map<string, RecordedSource>();
   for (const record of shownTexts(
-    records.filter(each => each.locale === field.locale),
+    records.filter(
+      each => each.locale === field.locale && field.shown.has(each.fieldPath)
+    ),
     field.heldDraft
   )) {
     const fingerprint = present.get(record.fieldPath);
