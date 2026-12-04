@@ -302,17 +302,18 @@ function WordField({
             placeholder={read.fallback}
             onChange={event => change(event.target.value)}
           />
-          {text !== "" ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              aria-label={`Use default for ${row.label}`}
-              onClick={() => change("")}
-            >
-              Use default
-            </Button>
-          ) : null}
+          {/* Always there, so the box keeps its width as the first letter
+              is typed; it has nothing to do while the box is empty. */}
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={text === ""}
+            aria-label={`Use default for ${row.label}`}
+            onClick={() => change("")}
+          >
+            Use default
+          </Button>
         </div>
       )}
     </FieldShell>

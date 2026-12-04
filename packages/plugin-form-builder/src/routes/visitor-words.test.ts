@@ -38,7 +38,12 @@ function setup(
       stored === undefined ? null : { words: stored, _rev: "r1" }
     ),
     updateSingle:
-      update ?? vi.fn(async args => ({ ...args.data, _rev: "r2" }) as never),
+      update ??
+      // The Direct API's mutation envelope, the version on its item.
+      vi.fn(
+        async args =>
+          ({ message: "Updated.", item: { ...args.data, _rev: "r2" } }) as never
+      ),
   };
   const routes = visitorWordsRoutes({ config, nextly: async () => nextly });
   const ctx = {

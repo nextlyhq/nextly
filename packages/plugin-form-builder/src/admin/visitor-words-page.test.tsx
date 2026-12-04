@@ -150,6 +150,14 @@ describe("the Visitor words screen", () => {
       .join(" ");
     expect(described).toContain("before anything is chosen");
     expect(described).toContain("Default: “Choose…”");
+    // Nothing to put back while the box is empty.
+    expect(
+      screen
+        .getByRole("button", {
+          name: "Use default for Dropdown's empty choice",
+        })
+        .hasAttribute("disabled")
+    ).toBe(true);
     // A word the developer set in code says so.
     const submit = await box("Send button");
     expect(submit.getAttribute("placeholder")).toBe("Send it");

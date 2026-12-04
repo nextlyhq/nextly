@@ -30,7 +30,7 @@ describe("form-builder contributes.admin (P5 dogfood)", () => {
       {
         label: "Visitor words",
         to: "/admin/plugins/nextlyhq-plugin-form-builder/visitor-words",
-        icon: "Languages",
+        icon: "MessageSquare",
         requiredPermission: "edit-form-words",
       },
     ]);

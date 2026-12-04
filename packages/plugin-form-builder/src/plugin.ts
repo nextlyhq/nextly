@@ -478,12 +478,13 @@ export function formBuilder(
         ],
         // The Visitor words screen, below the plugin's collections in its
         // panel, for whoever may change the words visitors see. Gated on the
-        // plugin's own permission, whose name no host renames.
+        // plugin's own permission, whose name no host renames. Not the
+        // Languages icon, which the rail's Translations entry already wears.
         menu: [
           {
             label: "Visitor words",
             to: VISITOR_WORDS_PAGE_HREF,
-            icon: "Languages",
+            icon: "MessageSquare",
             requiredPermission: EDIT_FORM_WORDS_PERMISSION,
           },
         ],

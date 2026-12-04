@@ -240,6 +240,19 @@ describe.each(getConfiguredTestDialects())(
       ]);
     });
 
+    it("answers a save with the version it made, which the next save is made from", async () => {
+      const first = await save("en", { other: "First" });
+      expect(first.status).toBe(200);
+      const { item } = (await first.json()) as { item: VisitorWordsRead };
+      expect(item.version).toBe((await read("en")).version);
+      const second = await rest("PUT", ROUTE, owner, {
+        language: "en",
+        version: item.version,
+        words: { other: "Second" },
+      });
+      expect(second.status).toBe(200);
+    });
+
     it("refuses a save made from a version someone else's save replaced", async () => {
       const { version } = await read("fr");
       expect((await save("en", { submit: "Ask us" })).status).toBe(200);

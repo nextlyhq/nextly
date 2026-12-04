@@ -109,6 +109,14 @@ function refused(path: string, message: string): NextlyError {
   });
 }
 
+/**
+ * The document a write answered with: the item of the Direct API's mutation
+ * envelope (`{ message, item }`), whose `_rev` is the version it made.
+ */
+function itemOf(written: unknown): unknown {
+  return isRecord(written) && "item" in written ? written.item : written;
+}
+
 /** The site's language `asked` names, or its default where it names none. */
 async function languageOf(
   ctx: RouteContext,
@@ -293,7 +301,7 @@ async function saveWords(
   );
   return respondMutation(
     "Visitor words saved.",
-    readOf(deps.config, languages, language, next, versionOf(written))
+    readOf(deps.config, languages, language, next, versionOf(itemOf(written)))
   );
 }
 

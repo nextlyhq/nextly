@@ -126,9 +126,12 @@ async function save(page: Page): Promise<void> {
   );
   await page.getByRole("button", { name: "Save changes" }).click();
   expect((await answered).ok()).toBe(true);
+  // The latest toast: an earlier save's may still be on screen.
   await expect(
-    page.getByText("Visitor words saved for English.")
+    page.getByText("Visitor words saved for English.").last()
   ).toBeVisible();
+  // The save's answer is the new starting point: nothing left to save.
+  await expect(page.getByText(/changed in English$/)).toHaveCount(0);
 }
 
 test.describe("the words visitors see on forms, changed in the admin", () => {
