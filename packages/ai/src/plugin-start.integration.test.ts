@@ -398,6 +398,87 @@ describe.each(getConfiguredTestDialects())("@nextlyhq/ai on %s", dialect => {
     SLOW
   );
 
+  // SQLite only, as the removal case is: two starts on one database file.
+  it.skipIf(dialect !== "sqlite")(
+    "gives the built-in roles their AI permissions on a site that adds it later, and a custom role none",
+    async () => {
+      const dir = mkdtempSync(join(tmpdir(), "nextly-ai-upgrade-"));
+      const url = `file:${join(dir, "site.db")}`;
+      // A start handed its own adapter provisions nothing, so the environment
+      // it validates names the database here, as a deployment's does.
+      vi.stubEnv("DB_DIALECT", "sqlite");
+      vi.stubEnv("DATABASE_URL", url);
+      try {
+        // The site as it was before the package: seeded, with a role of its own.
+        const before = await createTestNextly({
+          adapter: await connectedSqlite(url),
+          plugins: [],
+          seedPublic: true,
+        });
+        try {
+          // A role needs a permission of its own: reading media, here.
+          const listed = await before.nextly.permissions.find({
+            ...trusted,
+            limit: 1000,
+          });
+          const readMedia = listed.items.find(p => p.slug === "read-media");
+          if (readMedia === undefined)
+            throw new Error("no read-media to grant");
+          await before.nextly.roles.create({
+            data: {
+              name: "Reviewer",
+              slug: "reviewer",
+              permissionIds: [readMedia.id],
+            },
+          });
+        } finally {
+          await before.destroy();
+        }
+
+        // The next start on the same database, now with the package: the
+        // seeding an upgrade or a later install runs.
+        const after = await createTestNextly({
+          adapter: await connectedSqlite(url),
+          plugins: [ai(oneStubProvider("http://127.0.0.1:9/v1"))],
+          seedPublic: true,
+        });
+        try {
+          expect(await holdersOf(after, "use-ai")).toEqual([
+            "admin",
+            "editor",
+            "author",
+          ]);
+          expect(await holdersOf(after, "run-bulk-ai-jobs")).toEqual(["admin"]);
+          expect(await holdersOf(after, "manage-ai-settings")).toEqual([
+            "admin",
+          ]);
+          const roles = await after.nextly.roles.find({
+            ...trusted,
+            limit: 100,
+          });
+          const reviewer = roles.items.find(role => role.slug === "reviewer");
+          if (reviewer === undefined)
+            throw new Error("the custom role is gone");
+          const granted = await after.nextly.roles.getPermissions({
+            ...trusted,
+            id: reviewer.id,
+          });
+          expect(
+            granted
+              .map(permission => permission.slug)
+              .filter(slug => AI_PERMISSIONS.includes(slug))
+          ).toEqual([]);
+        } finally {
+          await after.destroy();
+        }
+      } finally {
+        vi.unstubAllEnvs();
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+    SLOW
+  );
+
   it(
     "stores a sealed provider key of a real key's length in its keys table",
     async () => {
