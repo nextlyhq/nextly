@@ -17,6 +17,7 @@ async function servedModule(): Promise<string> {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   document.body.innerHTML = "";
 });
 
@@ -120,12 +121,28 @@ describe("shuffled choices", () => {
     expect(document.body.innerHTML).toBe(drawn);
   });
 
-  it("shows the list once ordered, from its own shadow root", async () => {
+  it("shows the list once ordered, by a rule the document adopts", async () => {
+    // jsdom has no constructed style sheets; the stand-in keeps the rules.
+    const rules: string[] = [];
+    class FakeSheet {
+      cssRules = rules;
+      insertRule(rule: string, at: number) {
+        rules.splice(at, 0, rule);
+        return at;
+      }
+    }
+    vi.stubGlobal("CSSStyleSheet", FakeSheet);
+    Object.defineProperty(document, "adoptedStyleSheets", {
+      configurable: true,
+      writable: true,
+      value: [],
+    });
     document.body.innerHTML = choices("data-forms-shuffle", ["a", "b"]);
+    const drawn = document.body.innerHTML;
     new Function(await servedModule())();
-    const host = document.querySelector<HTMLElement>("[data-nx-shuffle]")!;
-    expect(host.shadowRoot?.querySelector("style")?.textContent).toContain(
-      ":host{opacity:1!important"
-    );
+    expect(rules).toEqual([
+      'fieldset:has(> [id="f-error"]) > [data-nx-shuffle]{opacity:1;animation:none}',
+    ]);
+    expect(document.body.innerHTML).toBe(drawn);
   });
 });

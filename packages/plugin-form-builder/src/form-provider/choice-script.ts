@@ -13,7 +13,7 @@
  *   drew them finds them as it left them, however early this runs. The
  *   order shown, the order Tab moves in and the order a screen reader reads
  *   are the slots' order. The block keeps such a list out of sight until
- *   then; the shadow root's own style shows it.
+ *   then; a rule the document adopts from the script shows it.
  *
  * Without JavaScript the browser shows the choices in the order stored and
  * the server alone holds the count, saying why beside the field.
@@ -44,6 +44,23 @@ function readyPicks(fieldset) {
   fieldset.addEventListener("change", check);
   check();
 }
+// Shown once ordered: the block keeps the list out of sight until then. A
+// rule of the script's own, adopted by the document rather than written into
+// the page, names this list by its field's error slot and outranks the
+// block's hiding rule, so nothing the framework drew is changed.
+let revealSheet;
+function revealOrdered(host) {
+  const slotId = host.parentElement?.querySelector(":scope > [data-nx-form-error][id]")?.id;
+  if (!slotId || typeof CSSStyleSheet === "undefined" || !("adoptedStyleSheets" in document)) return;
+  if (!revealSheet) {
+    revealSheet = new CSSStyleSheet();
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, revealSheet];
+  }
+  revealSheet.insertRule(
+    "fieldset:has(> [id=" + JSON.stringify(slotId) + "]) > [data-nx-shuffle]{opacity:1;animation:none}",
+    revealSheet.cssRules.length
+  );
+}
 // A list's choices in a new order, "Other" last, through slots the script
 // owns. A browser without manual slots keeps the order stored.
 function readyShuffle(host) {
@@ -56,10 +73,7 @@ function readyShuffle(host) {
   } catch {
     return;
   }
-  const shown = document.createElement("style");
-  // Shown once ordered: the block keeps the list out of sight until now.
-  shown.textContent = ":host{opacity:1!important;animation:none!important}";
-  root.append(shown);
+  revealOrdered(host);
   let order = [];
   function place() {
     const children = [...host.children];
