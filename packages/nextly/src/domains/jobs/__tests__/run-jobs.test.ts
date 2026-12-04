@@ -541,3 +541,95 @@ describe("runJobs", () => {
     expect(marked).toEqual([]);
   });
 });
+
+describe("runJobs tells the failure alert what it recorded", () => {
+  /** Alerts that note each call, in order. */
+  function alerts() {
+    const calls: [string, string, string?][] = [];
+    return {
+      calls,
+      failed: vi.fn(async (job: { id: string }, lastError: string) => {
+        calls.push(["failed", job.id, lastError]);
+      }),
+      finished: vi.fn(async (job: { id: string }) => {
+        calls.push(["finished", job.id]);
+      }),
+    };
+  }
+
+  const throwing = (message: string) =>
+    defineJob({
+      slug: "test:noop",
+      handler: async () => {
+        throw new Error(message);
+      },
+      retry: { maxAttempts: 3 },
+    });
+
+  it("raises it for a job that failed for good, with the job's last error", async () => {
+    const a = alerts();
+    await runJobs({
+      store: store([row({ id: "j5", attemptCount: 2, dedupeKey: "k" })]),
+      registry: registryWith(throwing("still down")),
+      runAs: runAs(),
+      contentApi: noContentApi,
+      now: () => NOW,
+      failureAlerts: a,
+    });
+    expect(a.calls).toEqual([
+      ["failed", "j5", expect.stringContaining("still down")],
+    ]);
+    expect(a.failed.mock.calls[0]?.[0]).toMatchObject({
+      id: "j5",
+      slug: "test:noop",
+      dedupeKey: "k",
+    });
+  });
+
+  it("raises nothing for a failure that will be retried", async () => {
+    // The control for the case above: a runner that alerted on every thrown
+    // attempt would satisfy it while alerting on work still in hand.
+    const a = alerts();
+    await runJobs({
+      store: store([row({ attemptCount: 0 })]),
+      registry: registryWith(throwing("blip")),
+      runAs: runAs(),
+      contentApi: noContentApi,
+      now: () => NOW,
+      failureAlerts: a,
+    });
+    expect(a.calls).toEqual([]);
+  });
+
+  it("says a job finished, so its work's earlier failures close", async () => {
+    const a = alerts();
+    await runJobs({
+      store: store([row({ id: "j6", dedupeKey: "k" })]),
+      registry: registryWith(
+        defineJob({ slug: "test:noop", handler: async () => {} })
+      ),
+      runAs: runAs(),
+      contentApi: noContentApi,
+      now: () => NOW,
+      failureAlerts: a,
+    });
+    expect(a.calls).toEqual([["finished", "j6"]]);
+  });
+
+  it("says nothing of an outcome the fence refused to record", async () => {
+    // The job is another runner's now; that runner reports what it records.
+    const a = alerts();
+    await runJobs({
+      store: {
+        ...store([row({ attemptCount: 2 })]),
+        finalize: async () => false,
+      },
+      registry: registryWith(throwing("still down")),
+      runAs: runAs(),
+      contentApi: noContentApi,
+      now: () => NOW,
+      failureAlerts: a,
+    });
+    expect(a.calls).toEqual([]);
+  });
+});

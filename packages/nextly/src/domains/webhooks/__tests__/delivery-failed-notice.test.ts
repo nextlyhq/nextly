@@ -1,0 +1,287 @@
+/**
+ * The failed webhook delivery alert as declared, the words it says, what it
+ * keeps of a webhook's address, and what the delivery engine's calls record.
+ *
+ * The recording calls are driven against a fake notices service in the
+ * container; the delivery engine raising and closing the alert against a real
+ * database is in `delivery-failed-alerts.integration.test.ts`.
+ */
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { container } from "../../../di/container";
+import {
+  clearNoticeKindsForTests,
+  registerNoticeKind,
+} from "../../notices/notice-kinds";
+import {
+  WEBHOOK_DELIVERY_FAILED_NOTICE,
+  deliveryFailureAlerts,
+  failedDeliveryWords,
+  webhookDeliveriesPath,
+  webhookHost,
+  webhooksNoLongerDelivering,
+} from "../delivery-failed-notice";
+import type { VersionsSelectOptions } from "../../versions/db-api";
+
+afterEach(() => {
+  clearNoticeKindsForTests();
+  container.clear();
+  vi.restoreAllMocks();
+});
+
+describe("the failed delivery alert as declared", () => {
+  it("is an alert that is not critical, in the app and by email at most hourly", () => {
+    expect(WEBHOOK_DELIVERY_FAILED_NOTICE.key).toBe("webhooks.delivery-failed");
+    expect(WEBHOOK_DELIVERY_FAILED_NOTICE.intent).toBe("operational");
+    expect(WEBHOOK_DELIVERY_FAILED_NOTICE.critical).toBe(false);
+    expect(WEBHOOK_DELIVERY_FAILED_NOTICE.channels).toEqual({
+      inApp: true,
+      email: true,
+      emailTiming: "hourly",
+    });
+  });
+
+  it("goes to everyone who may manage webhooks", () => {
+    expect(WEBHOOK_DELIVERY_FAILED_NOTICE.audience).toEqual({
+      action: "update",
+      resource: "webhooks",
+    });
+  });
+
+  it("is about a webhook, closes by its own rule, and links each one", () => {
+    expect(WEBHOOK_DELIVERY_FAILED_NOTICE.subjectType).toBe("webhook");
+    expect(typeof WEBHOOK_DELIVERY_FAILED_NOTICE.resolve).toBe("function");
+    expect(typeof WEBHOOK_DELIVERY_FAILED_NOTICE.link).toBe("function");
+  });
+
+  it("groups the failures to one host into one row", () => {
+    const group = WEBHOOK_DELIVERY_FAILED_NOTICE.group;
+    expect(group?.({ host: "a.example.com", problem: "exhausted" })).toBe(
+      group?.({ host: "a.example.com", problem: "rejected", status: 410 })
+    );
+    expect(group?.({ host: "a.example.com", problem: "exhausted" })).not.toBe(
+      group?.({ host: "b.example.com", problem: "exhausted" })
+    );
+  });
+
+  it("registers", () => {
+    expect(() =>
+      registerNoticeKind(WEBHOOK_DELIVERY_FAILED_NOTICE)
+    ).not.toThrow();
+  });
+
+  it("closes nothing without a database to ask", async () => {
+    expect(await WEBHOOK_DELIVERY_FAILED_NOTICE.resolve?.(["w1"])).toEqual(
+      new Set()
+    );
+  });
+});
+
+describe("the alert's words", () => {
+  const one = (data: Parameters<typeof failedDeliveryWords>[0]) =>
+    failedDeliveryWords(data, 1);
+
+  it("names the host and says the delivery will not be retried", () => {
+    expect(one({ host: "orders.example.com", problem: "exhausted" })).toEqual({
+      title: "A webhook delivery to orders.example.com failed",
+      body: "It will not be retried: it kept failing and every retry was used.",
+    });
+  });
+
+  it("says the status a refusing address answered with", () => {
+    expect(
+      one({ host: "orders.example.com", problem: "rejected", status: 410 }).body
+    ).toBe("It will not be retried: the address answered 410.");
+  });
+
+  it("says why for every problem, each in words of its own", () => {
+    const bodies = (
+      [
+        "rejected",
+        "exhausted",
+        "blocked-address",
+        "no-signing-secret",
+        "unreadable-signing-secret",
+      ] as const
+    ).map(problem => one({ host: "h", problem }).body);
+    expect(new Set(bodies).size).toBe(bodies.length);
+    for (const body of bodies)
+      expect(body).toMatch(/^It will not be retried: .+\.$/);
+  });
+
+  it("counts the failures to one host for a group", () => {
+    expect(
+      failedDeliveryWords(
+        { host: "orders.example.com", problem: "exhausted" },
+        3
+      )
+    ).toEqual({ title: "3 webhook deliveries failed to orders.example.com" });
+  });
+});
+
+describe("what the alert keeps of a webhook's address", () => {
+  it("keeps the host and its port only", () => {
+    expect(
+      webhookHost("https://hooks.example.com:8443/in/s3cret-path?token=abc#f")
+    ).toBe("hooks.example.com:8443");
+  });
+
+  it("drops credentials written into the address", () => {
+    expect(webhookHost("https://user:hunter2@hooks.example.com/in")).toBe(
+      "hooks.example.com"
+    );
+  });
+
+  it("names an address it cannot read without repeating it", () => {
+    expect(webhookHost("not a url with token=abc")).toBe(
+      "an unreadable address"
+    );
+  });
+});
+
+describe("where the alert leads", () => {
+  it("is the webhook's deliveries", () => {
+    expect(webhookDeliveriesPath("w1")).toBe(
+      "/admin/settings/webhooks/w1/deliveries"
+    );
+  });
+
+  it("encodes an id that would leave the webhook's path", () => {
+    expect(webhookDeliveriesPath("../x?y")).toBe(
+      "/admin/settings/webhooks/..%2Fx%3Fy/deliveries"
+    );
+  });
+});
+
+describe("which webhooks no longer deliver", () => {
+  /** A database holding these webhooks, read by id. */
+  function db(rows: { id: string; enabled: unknown; deletedAt: unknown }[]) {
+    return {
+      select: vi.fn(async (_table: string, options?: VersionsSelectOptions) => {
+        const clause = options?.where?.and?.[0];
+        const ids =
+          clause && "value" in clause && Array.isArray(clause.value)
+            ? (clause.value as string[])
+            : [];
+        return rows.filter(row => ids.includes(row.id)) as never[];
+      }),
+    };
+  }
+
+  it("is those gone, deleted or turned off; one on and present still delivers", async () => {
+    const gone = await webhooksNoLongerDelivering(
+      db([
+        { id: "on", enabled: true, deletedAt: null },
+        { id: "on-sqlite", enabled: 1, deletedAt: null },
+        { id: "off", enabled: false, deletedAt: null },
+        { id: "off-sqlite", enabled: 0, deletedAt: null },
+        // Still marked on: deleted alone ends its deliveries.
+        { id: "deleted", enabled: true, deletedAt: new Date() },
+      ]),
+      ["on", "on-sqlite", "off", "off-sqlite", "deleted", "missing"]
+    );
+    expect(gone).toEqual(new Set(["off", "off-sqlite", "deleted", "missing"]));
+  });
+
+  it("reads many webhooks a statement per 500", async () => {
+    const ids = Array.from({ length: 1001 }, (_, n) => `w${n}`);
+    const reads = db([]);
+    await webhooksNoLongerDelivering(reads, ids);
+    expect(reads.select).toHaveBeenCalledTimes(3);
+  });
+});
+
+/** A notices service in the container that records what it is asked. */
+function fakeNotices(over: Record<string, unknown> = {}) {
+  const service = {
+    recordForAudience: vi.fn(async () => undefined),
+    resolve: vi.fn(async () => undefined),
+    ...over,
+  };
+  container.register("noticesService", () => service);
+  return service;
+}
+
+describe("what the delivery engine's calls record", () => {
+  it("records a failed delivery about its webhook, keeping the host alone", async () => {
+    const service = fakeNotices();
+    await deliveryFailureAlerts(undefined).failed({
+      id: "d1",
+      webhookId: "w1",
+      url: "https://hooks.example.com/in/s3cret?token=abc",
+      problem: "rejected",
+      status: 403,
+    });
+    expect(service.recordForAudience).toHaveBeenCalledWith({
+      kind: WEBHOOK_DELIVERY_FAILED_NOTICE,
+      subjectId: "w1",
+      occurrence: "d1",
+      data: { host: "hooks.example.com", problem: "rejected", status: 403 },
+      actor: null,
+    });
+    expect(JSON.stringify(service.recordForAudience.mock.calls)).not.toMatch(
+      /s3cret|token/
+    );
+  });
+
+  it("keeps no status for a delivery that has none", async () => {
+    const service = fakeNotices();
+    await deliveryFailureAlerts(undefined).failed({
+      id: "d2",
+      webhookId: "w1",
+      url: "https://hooks.example.com/in",
+      problem: "no-signing-secret",
+    });
+    expect(service.recordForAudience).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: { host: "hooks.example.com", problem: "no-signing-secret" },
+      })
+    );
+  });
+
+  it("closes the webhook's failures when it is fixed", async () => {
+    const service = fakeNotices();
+    await deliveryFailureAlerts(undefined).fixed("w1");
+    expect(service.resolve).toHaveBeenCalledWith({
+      kind: WEBHOOK_DELIVERY_FAILED_NOTICE,
+      subjectId: "w1",
+    });
+  });
+
+  it("records nothing, and does not throw, on an install without notices", async () => {
+    const alerts = deliveryFailureAlerts(undefined);
+    await expect(
+      alerts.failed({
+        id: "d1",
+        webhookId: "w1",
+        url: "https://h/",
+        problem: "exhausted",
+      })
+    ).resolves.toBeUndefined();
+    await expect(alerts.fixed("w1")).resolves.toBeUndefined();
+  });
+
+  it("logs a write that fails instead of throwing it into the delivery", async () => {
+    fakeNotices({
+      recordForAudience: vi.fn(async () => {
+        throw new Error("connect to postgres://app:pw@db/x refused");
+      }),
+      resolve: vi.fn(async () => {
+        throw new Error("db gone");
+      }),
+    });
+    const warn = vi.fn();
+    const alerts = deliveryFailureAlerts({ warn });
+    await expect(
+      alerts.failed({
+        id: "d1",
+        webhookId: "w1",
+        url: "https://h/",
+        problem: "exhausted",
+      })
+    ).resolves.toBeUndefined();
+    await expect(alerts.fixed("w1")).resolves.toBeUndefined();
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("pw@");
+  });
+});
