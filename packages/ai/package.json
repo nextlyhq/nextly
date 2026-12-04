@@ -1,0 +1,82 @@
+{
+  "name": "@nextlyhq/ai",
+  "version": "0.0.2-alpha.84",
+  "description": "Experimental AI for Nextly: the site's AI providers, model roles and AI permissions, added as one plugin",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsdown",
+    "dev": "tsdown --watch",
+    "check-types": "node ../../scripts/tsc.mjs --noEmit && node ../../scripts/tsc.mjs --noEmit -p tsconfig.tests.json",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:integration": "vitest run --config vitest.integration.config.ts"
+  },
+  "dependencies": {
+    "@ai-sdk/amazon-bedrock": "5.0.152",
+    "@ai-sdk/anthropic": "4.0.113",
+    "@ai-sdk/azure": "4.0.135",
+    "@ai-sdk/gateway": "4.0.160",
+    "@ai-sdk/google": "4.0.130",
+    "@ai-sdk/mistral": "4.0.93",
+    "@ai-sdk/openai": "4.0.127",
+    "@ai-sdk/openai-compatible": "3.0.98",
+    "ai": "7.0.187",
+    "zod": "^4.6.7"
+  },
+  "peerDependencies": {
+    "@nextlyhq/plugin-sdk": "workspace:*",
+    "nextly": "0.0.2-alpha.84"
+  },
+  "devDependencies": {
+    "@nextlyhq/adapter-sqlite": "workspace:*",
+    "@nextlyhq/plugin-sdk": "workspace:*",
+    "@nextlyhq/tsconfig": "workspace:*",
+    "@types/node": "^22.20.5",
+    "nextly": "workspace:*",
+    "tsdown": "^0.23.1",
+    "typescript": "7.0.2",
+    "vitest": "^5.0.5"
+  },
+  "engines": {
+    "node": "^22.12.0 || >=24.0.0"
+  },
+  "keywords": [
+    "nextly",
+    "nextly-plugin",
+    "plugin",
+    "ai",
+    "llm",
+    "cms",
+    "headless-cms"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nextlyhq/nextly.git",
+    "directory": "packages/ai"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/",
+    "provenance": true
+  },
+  "homepage": "https://nextlyhq.com",
+  "bugs": {
+    "url": "https://github.com/nextlyhq/nextly/issues"
+  },
+  "author": "Nextly <contact@nextlyhq.com> (https://nextlyhq.com)"
+}
