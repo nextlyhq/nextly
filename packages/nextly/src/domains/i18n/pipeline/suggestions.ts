@@ -22,8 +22,8 @@ import { NextlyError } from "../../../errors";
 import { errorFromServiceEnvelope } from "../../../errors/from-service-envelope";
 import { DOCUMENT_VERSION_KEY } from "../../../lib/system-columns";
 import { isPlainObject } from "../../../shared/lib/plain-copy";
-import { transactionTableProbe } from "../../dashboard/table-presence";
 import { TRANSLATION_PROVENANCE_TABLE } from "../../../schemas/translation-provenance";
+import { transactionTableProbe } from "../../dashboard/table-presence";
 import {
   pruneSources,
   sourceReaderOf,
