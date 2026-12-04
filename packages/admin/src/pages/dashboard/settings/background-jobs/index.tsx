@@ -244,7 +244,12 @@ export const BackgroundJobsContent: React.FC = () => {
     return <TableSkeleton columns={6} rowCount={8} />;
   }
 
-  const items = data?.items ?? [];
+  // While a new kind's request is in flight the query keeps the previous
+  // rows as placeholder data, which may be another kind's: they are never
+  // shown under the kind the screen says it shows.
+  const items = (data?.items ?? []).filter(
+    job => slug === undefined || job.slug === slug
+  );
   // The remaining refinement, and it is a property of the vocabulary rather
   // than a shortcut: `waiting` and `retrying` are the SAME stored state, and a
   // live lease makes any state display as `running`, so the column cannot

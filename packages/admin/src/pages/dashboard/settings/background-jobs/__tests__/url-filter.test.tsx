@@ -149,6 +149,32 @@ describe("the jobs screen opened from a failed job's alert", () => {
     expect(screen.queryByText(/Showing only/)).toBeNull();
   });
 
+  it("shows no row of another kind while the named kind's jobs load", () => {
+    // The previous query's rows, kept as placeholder data while the new
+    // kind's request is in flight.
+    useJobs.mockReturnValue({
+      data: {
+        items: [
+          job({
+            id: "j2",
+            slug: "webhooks:drain",
+            state: "pending",
+            status: "waiting",
+            lastError: null,
+          }),
+        ],
+        meta: { hasNext: false },
+      },
+      isLoading: false,
+      isError: false,
+      isPlaceholderData: true,
+    });
+    at("?slug=email%3Asend");
+    render(<BackgroundJobsContent />);
+
+    expect(screen.queryByText("webhooks:drain")).toBeNull();
+  });
+
   it("follows a link opened while the screen is already showing", async () => {
     // An Inbox link followed from the open screen changes the URL without a
     // new screen: its kind AND its status apply.
