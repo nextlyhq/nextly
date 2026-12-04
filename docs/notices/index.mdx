@@ -66,19 +66,19 @@ hour", "at most hourly" or "daily summary". When it is sent is set by the kind, 
 Each switch starts at the kind's default and saves at once, for that person only, on the server.
 **Reset to defaults** puts every kind back.
 
-| Kind                                                | In the app | Email by default           |
-| --------------------------------------------------- | ---------- | -------------------------- |
-| Assigned to you, Approved, Changes requested        | on         | on, if unread after 1 hour |
-| Release stopped, Release missed its time (critical) | on         | on, at once                |
-| API key expiring                                    | on         | on, if unread after 1 hour |
+| Kind                                                | In the app | Email by default     |
+| --------------------------------------------------- | ---------- | -------------------- |
+| Assigned to you, Approved, Changes requested        | on         | on, at once          |
+| Release stopped, Release missed its time (critical) | on         | on, at once          |
+| API key expiring                                    | on         | can't email this one |
 
 - **In the app off** hides that kind's notices from your Inbox and its counts. They are still kept,
   and come back, read or unread as they were, when you turn it on again. Their email still goes if
   Email is on.
 - **Email off** stops that kind's email to you, including one already waiting to be sent.
 - **A critical alert always reaches you one way.** Turn one of its switches off and the other is
-  locked on, with the reason. A kind that can never be emailed shows "can't email this one", and
-  In the app is always on.
+  locked on, with the reason. A kind that can never be emailed shows "can't email this one"; if it
+  is also critical, In the app is always on.
 - **A workflow email also follows the site's own switch** in that workflow's settings. It is sent
   only when both are on. Where the site has turned it off in every workflow, the row says "Turned
   off for this site"; where in some, "Turned off for some workflows".

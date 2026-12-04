@@ -53,6 +53,7 @@ import type { VersionsWhere, VersionsWhereCondition } from "../versions/db-api";
 
 import { holdsAudience } from "./notice-audience";
 import {
+  isCriticalKind,
   registeredNoticeKind,
   NOTICE_REFERENCE_MAX,
   registeredNoticeKinds,
@@ -431,8 +432,7 @@ export class NoticesService {
       dedupeKey: identityOf(input.kind, input),
       data,
       intent: input.kind.intent,
-      critical:
-        input.kind.intent === "operational" && input.kind.critical === true,
+      critical: isCriticalKind(input.kind),
       groupKey,
       createdAt: now,
       updatedAt: now,

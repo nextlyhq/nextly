@@ -474,16 +474,57 @@ const withStep = (data: WorkflowNoticeData, word: string): string =>
 async function triggerSiteEmail(
   trigger: keyof WorkflowEmailSettings
 ): Promise<NoticeSiteEmail> {
+  return (await everyTriggerSiteEmail())[trigger];
+}
+
+/**
+ * The read every workflow kind of one settings read shares: the three kinds
+ * ask at once, and one pass over the workflows answers all three triggers.
+ * Cleared as it settles, so the next settings read sees the switches anew.
+ */
+let triggersRead:
+  | Promise<Record<keyof WorkflowEmailSettings, NoticeSiteEmail>>
+  | undefined;
+
+function everyTriggerSiteEmail(): Promise<
+  Record<keyof WorkflowEmailSettings, NoticeSiteEmail>
+> {
+  triggersRead ??= readTriggerSiteEmails().finally(() => {
+    triggersRead = undefined;
+  });
+  return triggersRead;
+}
+
+/** Each trigger's switch across every registered workflow, from one read of each. */
+async function readTriggerSiteEmails(): Promise<
+  Record<keyof WorkflowEmailSettings, NoticeSiteEmail>
+> {
+  const triggers: (keyof WorkflowEmailSettings)[] = [
+    "assigned",
+    "approved",
+    "changesRequested",
+  ];
+  const off = { assigned: 0, approved: 0, changesRequested: 0 };
   const workflows = registeredWorkflows();
-  if (workflows.length === 0 || !container.has("adapter")) return "on";
-  const adapter = container.get<DrizzleAdapter>("adapter");
-  let off = 0;
-  for (const { workflow } of workflows) {
-    const stored = await readWorkflowSettings(adapter, workflow.slug);
-    if (stored?.settings.emails?.[trigger] === false) off += 1;
+  if (workflows.length > 0 && container.has("adapter")) {
+    const adapter = container.get<DrizzleAdapter>("adapter");
+    for (const { workflow } of workflows) {
+      const emails = (await readWorkflowSettings(adapter, workflow.slug))
+        ?.settings.emails;
+      for (const trigger of triggers) {
+        if (emails?.[trigger] === false) off[trigger] += 1;
+      }
+    }
   }
-  if (off === 0) return "on";
-  return off === workflows.length ? "off" : "partly-off";
+  const switchOf = (count: number): NoticeSiteEmail => {
+    if (count === 0) return "on";
+    return count === workflows.length ? "off" : "partly-off";
+  };
+  return {
+    assigned: switchOf(off.assigned),
+    approved: switchOf(off.approved),
+    changesRequested: switchOf(off.changesRequested),
+  };
 }
 
 /** One workflow notice kind, every one sharing the snapshot, the link and the subject. */
@@ -498,8 +539,10 @@ function workflowNoticeKind(
     key,
     // What a person did that involves the reader: listed in For you.
     intent: "activity",
-    // In the app, and by email if still unread after an hour.
-    channels: { inApp: true, email: true, emailTiming: "ifUnread" },
+    // In the app, and by email as soon as it is recorded: notice emails are
+    // queued at once today, so the settings say so. Once they wait an hour
+    // for the item to be read, this becomes "ifUnread".
+    channels: { inApp: true, email: true, emailTiming: "immediate" },
     // Its email goes only where the workflow's own switch for the trigger
     // is on too; this reports that switch to the person's settings.
     siteEmail: () => triggerSiteEmail(trigger),

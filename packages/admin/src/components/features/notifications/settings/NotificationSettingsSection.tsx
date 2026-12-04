@@ -158,7 +158,13 @@ function SettingRow({ row }: { row: NoticeSetting }): JSX.Element {
       : undefined;
   const inApp = pending?.inApp ?? row.inApp;
   const email = pending?.email ?? row.email;
+  // One save at a time per row: a second switch pressed while the first is
+  // saving would replace the change shown and race it on the server.
+  const saving = update.isPending;
   const never = neverEmailed(row);
+  // "always" only where the server holds In the app on: a never-emailed
+  // kind that is also critical. Any other keeps its switch.
+  const alwaysInApp = never && row.locked.inApp;
   const site = siteEmailWords(row);
 
   return (
@@ -173,13 +179,14 @@ function SettingRow({ row }: { row: NoticeSetting }): JSX.Element {
         ) : null}
       </th>
       <td className="py-3 pr-3">
-        {never ? (
+        {alwaysInApp ? (
           <LockedWord word={ALWAYS_IN_APP} label={`${row.label}: In the app`} />
         ) : (
           <SettingSwitch
             label={`${row.label}: In the app`}
             checked={inApp}
             locked={row.locked.inApp}
+            saving={saving}
             onChange={value => update.mutate({ kind: row.kind, inApp: value })}
           />
         )}
@@ -193,6 +200,7 @@ function SettingRow({ row }: { row: NoticeSetting }): JSX.Element {
               label={`${row.label}: Email`}
               checked={email}
               locked={row.locked.email}
+              saving={saving}
               onChange={value =>
                 update.mutate({ kind: row.kind, email: value })
               }
@@ -220,18 +228,21 @@ function SettingSwitch({
   label,
   checked,
   locked,
+  saving,
   onChange,
 }: {
   label: string;
   checked: boolean;
   locked: boolean;
+  /** Its row's change is being saved: pressable again once it is. */
+  saving: boolean;
   onChange: (value: boolean) => void;
 }): JSX.Element {
   return (
     <div className="flex flex-col gap-1">
       <Switch
         checked={checked}
-        disabled={locked}
+        disabled={locked || saving}
         aria-label={label}
         onCheckedChange={onChange}
       />

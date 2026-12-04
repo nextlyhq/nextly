@@ -23,10 +23,11 @@ import { NOTICE_SETTINGS_TABLE } from "../../schemas/notice-settings/table-name"
 import { uuidV7 } from "../../utils/uuid-v7";
 import type { VersionsWhere } from "../versions/db-api";
 
-import type {
-  NoticeEmailTiming,
-  NoticeKind,
-  NoticeSiteEmail,
+import {
+  isCriticalKind,
+  type NoticeEmailTiming,
+  type NoticeKind,
+  type NoticeSiteEmail,
 } from "./notice-kinds";
 import { tabOfIntent, type NoticeTab } from "./notice-query";
 
@@ -90,18 +91,16 @@ export function channelDefaults(kind: NoticeKind<unknown>): {
 } {
   const channels = kind.channels ?? {};
   const never = channels.email === "never";
+  const email = never ? false : (channels.email ?? true);
   return {
+    // The declared defaults under the same rules a choice is held to, so a
+    // kind declared both off and critical starts, and resets, in the app.
     defaults: {
-      inApp: channels.inApp ?? true,
-      email: never ? false : (channels.email ?? true),
+      inApp: isCriticalKind(kind) && !email ? true : (channels.inApp ?? true),
+      email,
     },
     emailTiming: never ? null : (channels.emailTiming ?? "ifUnread"),
   };
-}
-
-/** Whether a kind is critical: an alert its area marks so. */
-function isCritical(kind: NoticeKind<unknown>): boolean {
-  return kind.intent === "operational" && kind.critical === true;
 }
 
 /**
@@ -117,7 +116,7 @@ function effective(
   const choice = stored ?? defaults;
   const email = kind.channels?.email === "never" ? false : choice.email;
   // Never both off for a critical kind: in the app is the one kept.
-  const inApp = isCritical(kind) && !email ? true : choice.inApp;
+  const inApp = isCriticalKind(kind) && !email ? true : choice.inApp;
   return { inApp, email };
 }
 
@@ -130,7 +129,7 @@ function lockedOf(
   choice: NoticeChoice
 ): NoticeSetting["locked"] {
   const never = kind.channels?.email === "never";
-  const critical = isCritical(kind);
+  const critical = isCriticalKind(kind);
   return {
     inApp: critical && !choice.email,
     email: never || (critical && !choice.inApp),
@@ -148,7 +147,7 @@ async function settingOf(
     kind: kind.key,
     label: kind.label,
     tab: tabOfIntent(kind.intent),
-    critical: isCritical(kind),
+    critical: isCriticalKind(kind),
     ...choice,
     defaults,
     emailTiming,
@@ -254,33 +253,49 @@ export class NoticeSettings {
         logContext: { reason: "notice-settings-table-missing" },
       });
     }
+    // Only the switches the change names, as booleans: an absent or
+    // undefined one keeps the value it has.
+    const named: Partial<NoticeChoice> = {};
+    if (typeof change.inApp === "boolean") named.inApp = change.inApp;
+    if (typeof change.email === "boolean") named.email = change.email;
     const stored = await this.stored(userId);
     const next: NoticeChoice = {
       ...effective(kind, stored.get(kind.key)),
-      ...change,
+      ...named,
     };
     refuseForbidden(kind, next);
+    // A stored row has only the named switches written over it, so two
+    // quick changes to one kind's two switches both hold, whichever lands
+    // last; a new row takes the other switch as it stood.
+    await this.db.upsert(
+      NOTICE_SETTINGS_TABLE,
+      {
+        id: uuidV7(),
+        userId,
+        kind: kind.key,
+        inApp: next.inApp,
+        email: next.email,
+        updatedAt: new Date(),
+      },
+      {
+        conflictColumns: ["userId", "kind"],
+        updateColumns: [...Object.keys(named), "updatedAt"],
+      }
+    );
+    // A row now equal to the defaults is removed, by one conditional
+    // statement, so a change to the other switch landing meanwhile is
+    // never taken with it.
     const { defaults } = channelDefaults(kind);
-    if (next.inApp === defaults.inApp && next.email === defaults.email) {
-      await this.db.delete(NOTICE_SETTINGS_TABLE, ownRow(userId, kind.key));
-    } else {
-      await this.db.upsert(
-        NOTICE_SETTINGS_TABLE,
-        {
-          id: uuidV7(),
-          userId,
-          kind: kind.key,
-          inApp: next.inApp,
-          email: next.email,
-          updatedAt: new Date(),
-        },
-        {
-          conflictColumns: ["userId", "kind"],
-          updateColumns: ["inApp", "email", "updatedAt"],
-        }
-      );
-    }
-    return settingOf(kind, next);
+    await this.db.delete(NOTICE_SETTINGS_TABLE, {
+      and: [
+        ownRow(userId, kind.key),
+        { column: "inApp", op: "=", value: defaults.inApp },
+        { column: "email", op: "=", value: defaults.email },
+      ],
+    });
+    // What now stands, read back, since another change may have landed.
+    const after = await this.stored(userId);
+    return settingOf(kind, after.get(kind.key));
   }
 
   /**
@@ -329,7 +344,7 @@ function refuseForbidden(kind: NoticeKind<unknown>, next: NoticeChoice): void {
       logContext: { reason: "notice-setting-never-emailed", kind: kind.key },
     });
   }
-  if (isCritical(kind) && !next.inApp && !next.email) {
+  if (isCriticalKind(kind) && !next.inApp && !next.email) {
     throw NextlyError.conflict({
       message: "Critical alerts always reach you one way.",
       logContext: {

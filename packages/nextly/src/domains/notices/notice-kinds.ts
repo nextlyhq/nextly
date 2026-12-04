@@ -286,6 +286,14 @@ export type NoticeKind<TData = unknown> =
   | OperationalNoticeKind<TData>;
 
 /**
+ * Whether a kind is critical: an alert its area marks so. The one answer the
+ * stored notice's flag and a person's settings rules both read.
+ */
+export function isCriticalKind(kind: NoticeKind<unknown>): boolean {
+  return kind.intent === "operational" && kind.critical === true;
+}
+
+/**
  * A kind's key: the owning feature, a dot, then the kind's own name, in
  * lowercase. The namespace is what keeps two features from claiming one key.
  */
