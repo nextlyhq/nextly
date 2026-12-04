@@ -66,6 +66,7 @@ export type FormValidationErrorCode =
   | "CONSENT_TEXT_REQUIRED"
   | "OTHER_VALUE_TAKEN"
   | "CHOICE_LIMITS_INVALID"
+  | "KEEP_IN_PLACE_INVALID"
   // Conditional logic errors
   | "CONDITIONS_REQUIRED"
   | "CONDITION_FIELD_REQUIRED"
