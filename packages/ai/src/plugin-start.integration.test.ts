@@ -1,7 +1,8 @@
 /**
  * The package on a real start, on each configured dialect: a site with and
  * without it, two packages offering AI, providers serving roles through core's
- * own run, the addresses a run reaches, and what removing the package keeps.
+ * own run, the addresses a run reaches, what removing the package keeps, the
+ * start AI turned off refuses, and which roles its permissions reach.
  */
 import {
   definePlugin,
@@ -111,6 +112,41 @@ async function connectedSqlite(url: string) {
   const adapter = createSqliteAdapter({ url });
   await adapter.connect();
   return adapter;
+}
+
+/** Which of the preset roles hold `slug`, read from the stored grants. */
+async function holdersOf(site: TestNextly, slug: string): Promise<string[]> {
+  const roles = await site.nextly.roles.find({ ...trusted, limit: 100 });
+  const holders: string[] = [];
+  for (const preset of ["admin", "editor", "author", "viewer"]) {
+    const role = roles.items.find(r => r.slug === preset);
+    if (role === undefined) continue;
+    const granted = await site.nextly.roles.getPermissions({
+      ...trusted,
+      id: role.id,
+    });
+    if (granted.some(permission => permission.slug === slug)) {
+      holders.push(preset);
+    }
+  }
+  return holders;
+}
+
+/** `plugin` with its `setup` and `init` counted, each still doing its own work. */
+function counted(plugin: PluginDefinition) {
+  const ran = { setup: 0, init: 0 };
+  const watched: PluginDefinition = {
+    ...plugin,
+    setup: config => {
+      ran.setup += 1;
+      return plugin.setup ? plugin.setup(config) : config;
+    },
+    init: async (ctx: PluginContext) => {
+      ran.init += 1;
+      await plugin.init?.(ctx);
+    },
+  };
+  return { ran, plugin: watched };
 }
 
 /** One provider on a stub server, serving the fast role. */
@@ -311,6 +347,72 @@ describe.each(getConfiguredTestDialects())("@nextlyhq/ai on %s", dialect => {
         await server.close();
         vi.unstubAllEnvs();
         rmSync(dir, { recursive: true, force: true });
+      }
+    },
+    SLOW
+  );
+
+  it(
+    "stops the start under NEXTLY_AI=off, naming the package and the switch, before any of its code runs or calls out",
+    async () => {
+      const server = await startStubModelServer({ alt: "unused" });
+      // No address is allowed: any request the package makes is recorded and fails.
+      const guard = installNetworkGuard([]);
+      const locked = counted(ai(oneStubProvider(server.baseURL)));
+      try {
+        vi.stubEnv("NEXTLY_AI", "off");
+        const refused = await boot(dialect, [locked.plugin]).then(
+          async site => {
+            await site.destroy();
+            return undefined;
+          },
+          (error: unknown) => error
+        );
+        expect(NextlyError.is(refused)).toBe(true);
+        expect(
+          NextlyError.is(refused) ? refused.logContext : undefined
+        ).toMatchObject({
+          reason: "ai-plugin-while-ai-off",
+          plugins: ["@nextlyhq/ai"],
+          switch: "NEXTLY_AI=off",
+        });
+        expect(locked.ran).toEqual({ setup: 0, init: 0 });
+        expect(server.requests).toEqual([]);
+        expect(guard.requested).toEqual([]);
+      } finally {
+        guard.restore();
+        vi.unstubAllEnvs();
+      }
+
+      // The control: the same plugin, counted the same way, starts without the lock.
+      const open = counted(ai(oneStubProvider(server.baseURL)));
+      const site = await boot(dialect, [open.plugin]);
+      try {
+        expect(open.ran).toEqual({ setup: 1, init: 1 });
+      } finally {
+        await site.destroy();
+        await server.close();
+      }
+    },
+    SLOW
+  );
+
+  it(
+    "gives Admin all three permissions, Editor and Author Use AI, and Viewer none",
+    async () => {
+      const server = await startStubModelServer({ alt: "unused" });
+      const site = await boot(dialect, [ai(oneStubProvider(server.baseURL))]);
+      try {
+        expect(await holdersOf(site, "use-ai")).toEqual([
+          "admin",
+          "editor",
+          "author",
+        ]);
+        expect(await holdersOf(site, "run-bulk-ai-jobs")).toEqual(["admin"]);
+        expect(await holdersOf(site, "manage-ai-settings")).toEqual(["admin"]);
+      } finally {
+        await site.destroy();
+        await server.close();
       }
     },
     SLOW
