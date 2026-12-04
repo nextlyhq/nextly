@@ -225,4 +225,37 @@ describe("a section whose code never arrives", () => {
 
     await expect(Promise.resolve(hold())).resolves.toBeUndefined();
   });
+
+  it("lets a confirm through once said, even where a later fetch of the code succeeds", async () => {
+    // Loaded afresh, so its section's code was never fetched here before.
+    vi.resetModules();
+    const { PublishOfferCompanion: Fresh } = await import(
+      "./publish-offer-companion"
+    );
+    network.offline = true;
+    saved = [page("content")];
+    render(<Fresh control={control} />);
+    const Section = registered;
+    if (Section === null) throw new Error("no section was registered");
+    render(
+      <Section
+        document={{ kind: "collection", slug: "pages", id: "p1" }}
+        locales={["en"]}
+        shared
+      />
+    );
+    const hold = steps[0];
+    if (hold === undefined) throw new Error("the section gave no step");
+    expect(await screen.findByText(UNCHECKED)).toBeTruthy();
+    // The network is back: a retry would fetch the code, but the section
+    // already said its components weren't checked, and is not drawn.
+    network.offline = false;
+
+    const outcome = await Promise.race([
+      Promise.resolve(hold()).then(() => "let through"),
+      new Promise(resolve => setTimeout(() => resolve("still held"), 300)),
+    ]);
+
+    expect(outcome).toBe("let through");
+  });
 });

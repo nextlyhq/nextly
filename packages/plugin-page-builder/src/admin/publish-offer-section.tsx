@@ -318,6 +318,8 @@ interface ConfirmContext {
   readonly choice: RefObject<Chosen>;
   /** The request the parts chosen now make. */
   readonly current: RefObject<string | null>;
+  /** The answer on screen, for whether the author saw it when they confirmed. */
+  readonly shown: RefObject<Answer | null>;
 }
 
 /** Called off: the dialog closed, or the parts chosen changed meanwhile. */
@@ -379,7 +381,7 @@ async function confirmDrawn(
   const parts = chosenParts(now, choice);
   if (parts.length === 0) return;
   stopIfCalledOff(context, key, signal);
-  const result = await publishChosen(parts);
+  const result = await publishChosen(parts, signal);
   reportLeftUnpublished(result, now, context.source.current.subject);
 }
 
@@ -390,6 +392,10 @@ async function confirmOffer(
   signal: AbortSignal
 ): Promise<void> {
   const choice = context.choice.current;
+  // An answer still on its way when the author confirmed was never seen:
+  // what it finds is shown, and asks for another confirm.
+  const seen = context.shown.current;
+  const sawAnswer = seen !== null && seen.status !== "asking";
   const request = storedReadinessRequest(
     context.source.current,
     context.document,
@@ -400,7 +406,9 @@ async function confirmOffer(
   // Waited for while it is on its way: the Confirm is held meanwhile.
   const asked = context.asked.current;
   const before = asked?.key === key ? await asked.answer : null;
-  if (before === null) return confirmFirstSeen(context, request, key);
+  if (before === null || !sawAnswer) {
+    return confirmFirstSeen(context, request, key);
+  }
   if (before.status !== "found") return;
   return confirmDrawn(
     context,
@@ -449,6 +457,7 @@ function FoundSection({
   subject,
   choice,
   onChoice,
+  busy,
 }: {
   found: PublishReadinessResponse;
   changed: boolean;
@@ -456,6 +465,8 @@ function FoundSection({
   subject: PublishSubject;
   choice: Chosen;
   onChoice: (change: (previous: Chosen) => Chosen) => void;
+  /** A confirm is under way: the choice it was made with holds until done. */
+  busy: boolean;
 }): JSX.Element {
   const headingId = useId();
   const publishId = useId();
@@ -492,11 +503,12 @@ function FoundSection({
             unchecked: change(previous.unchecked),
           }));
         }}
-        disabled={!choice.publishThem}
+        disabled={busy || !choice.publishThem}
       />
       {offered.length === 0 ? null : (
         <div className="flex items-center gap-2">
           <Checkbox
+            disabled={busy}
             id={publishId}
             checked={choice.publishThem}
             onCheckedChange={checked => {
@@ -536,21 +548,38 @@ function OfferSectionBody({
     unchecked: new Set(),
   });
   const latestChoice = useRef(choice);
+  const shownNow = useRef(shown);
   useEffect(() => {
     latestChoice.current = choice;
+    shownNow.current = shown;
   });
+  // While a confirm runs: the choice of what to publish too holds.
+  const [confirming, setConfirming] = useState(false);
   // A new answer starts with everything the author may publish chosen.
   const readiness = shown?.status === "found" ? shown.readiness : null;
   useEffect(() => {
     setChoice({ publishThem: true, unchecked: new Set() });
   }, [readiness]);
-  useBeforePublishParts((sent, signal) =>
-    confirmOffer(
-      { source, document, asked, draw, choice: latestChoice, current },
-      sent,
-      signal
-    )
-  );
+  useBeforePublishParts(async (sent, signal) => {
+    setConfirming(true);
+    try {
+      await confirmOffer(
+        {
+          source,
+          document,
+          asked,
+          draw,
+          choice: latestChoice,
+          current,
+          shown: shownNow,
+        },
+        sent,
+        signal
+      );
+    } finally {
+      setConfirming(false);
+    }
+  });
 
   if (request === null || shown === null) return null;
   if (shown.status === "asking") return <AskingLine users={usersOf(request)} />;
@@ -564,6 +593,7 @@ function OfferSectionBody({
       subject={source.current.subject}
       choice={choice}
       onChoice={setChoice}
+      busy={confirming}
     />
   );
 }

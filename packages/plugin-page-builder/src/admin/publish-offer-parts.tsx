@@ -69,13 +69,19 @@ export async function askReadiness(
  * and putting the page live alone would not be what they chose.
  */
 export async function publishChosen(
-  dependencies: readonly UnpublishedDependency[]
+  dependencies: readonly UnpublishedDependency[],
+  signal?: AbortSignal
 ): Promise<PublishDependenciesResult> {
   const published: PublishDependenciesResult["published"][number][] = [];
   const refused: PublishDependenciesResult["refused"][number][] = [];
   // In batches the route accepts, in order, so each still goes live after
   // the parts it places.
   for (let at = 0; at < dependencies.length; at += MAX_PUBLISHED_DEPENDENCIES) {
+    // Called off between batches: one already sent stays published, and
+    // none after it is sent.
+    if (signal?.aborted === true) {
+      throw new DOMException("The publish was called off.", "AbortError");
+    }
     const batch = dependencies.slice(at, at + MAX_PUBLISHED_DEPENDENCIES);
     let answer: { item: PublishDependenciesResult } | undefined;
     try {

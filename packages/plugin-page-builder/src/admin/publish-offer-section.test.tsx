@@ -432,6 +432,51 @@ describe("the publish question in the choice of what to publish", () => {
     ).toBeTruthy();
   });
 
+  it("shows what a confirm pressed while checking finds, and publishes none of it until confirmed again", async () => {
+    blocksFields = [{ path: "content", value: {}, perLanguage: true }];
+    serve(answer([component("a")]));
+    const release = holdNextAnswer(answer([component("a")]));
+    openSection(BOTH);
+    expect(screen.getByText(/^Checking whether the components/)).toBeTruthy();
+
+    const confirming = confirm(BOTH);
+    release();
+
+    await expect(confirming).rejects.toMatchObject({ name: "AbortError" });
+    expect(published()).toEqual([]);
+    expect(
+      await screen.findByText("1 component these languages use isn't published")
+    ).toBeTruthy();
+  });
+
+  it("holds the choice of what to publish too while a confirm checks again", async () => {
+    blocksFields = [{ path: "content", value: {}, perLanguage: true }];
+    serve(answer([component("a")]));
+    openSection(BOTH);
+    await screen.findByText("1 component these languages use isn't published");
+    const release = holdNextAnswer(answer([component("a")]));
+
+    const confirming = confirm(BOTH);
+    await waitFor(() =>
+      expect(
+        screen
+          .getByRole("checkbox", { name: "Publish them too" })
+          .getAttribute("data-disabled")
+      ).not.toBeNull()
+    );
+    release();
+    await act(async () => {
+      await confirming;
+    });
+
+    expect(published()).toEqual(["a"]);
+    expect(
+      screen
+        .getByRole("checkbox", { name: "Publish them too" })
+        .getAttribute("data-disabled")
+    ).toBeNull();
+  });
+
   it("publishes nothing when only a component's new setting changed at Confirm", async () => {
     blocksFields = [{ path: "content", value: {}, perLanguage: true }];
     // The same component, now live, whose working draft holds a setting the
@@ -499,5 +544,30 @@ describe("the publish question in the choice of what to publish", () => {
     expect(screen.queryByRole("region")).toBeNull();
     await confirm(BOTH);
     expect(published()).toEqual([]);
+  });
+});
+
+describe("publishing the parts chosen too", () => {
+  it("sends no batch after the publish is called off", async () => {
+    const { publishChosen } = await import("./publish-offer-parts");
+    const many = Array.from({ length: 51 }, (_, at) =>
+      component(`c${String(at)}`)
+    );
+    const calling = new AbortController();
+    routes.mockImplementation((path: string, body: unknown) => {
+      // Called off while the first batch is on its way.
+      calling.abort();
+      const { dependencies } = body as {
+        dependencies: { kind: string; id: string }[];
+      };
+      return Promise.resolve({
+        item: { published: dependencies, refused: [] },
+      });
+    });
+
+    await expect(publishChosen(many, calling.signal)).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    expect(published()).toHaveLength(50);
   });
 });

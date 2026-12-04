@@ -106,10 +106,17 @@ export function PublishOfferCompanion({
         // before a confirm: once shown, a confirm publishes as chosen.
         const [failed, setFailed] = useState(false);
         const failureShown = useRef(false);
+        // Set with the state, before it is drawn: the section is no longer
+        // drawn, so nothing will say its step is here.
+        const failedNow = useRef(false);
+        const fail = () => {
+          failedNow.current = true;
+          setFailed(true);
+        };
         useEffect(() => {
           let current = true;
           loadSection().catch(() => {
-            if (current) setFailed(true);
+            if (current) fail();
           });
           return () => {
             current = false;
@@ -121,11 +128,18 @@ export function PublishOfferCompanion({
         // Held until the section's code is here and its own step is
         // registered, which the dialog then runs in its turn.
         useBeforePublishParts(async () => {
+          // Said already, and the section not drawn: the publish goes ahead
+          // as chosen, whether or not a fetch now would succeed.
+          if (failureShown.current) return;
           try {
             await loadSection();
           } catch {
             if (failureShown.current) return;
-            setFailed(true);
+            fail();
+            throw new DOMException(NOT_LOADED, "AbortError");
+          }
+          // Failed a moment ago and not yet said: said first, as above.
+          if (failedNow.current) {
             throw new DOMException(NOT_LOADED, "AbortError");
           }
           await arrived.promise;
