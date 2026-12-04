@@ -1,0 +1,368 @@
+/**
+ * The failed webhook delivery alert as the real delivery engine raises it,
+ * and the things that close it.
+ *
+ * A delivery the receiver refuses (a 4xx), one whose retries ran out, and one
+ * for a webhook with no signing secret each alert the super admin and
+ * everyone who may manage webhooks, and nobody else. A failure that will be
+ * retried alerts nobody, and neither does a delivery ended because its
+ * webhook was turned off. The alert names the address's host only, never its
+ * path or query, and links to the webhook's deliveries.
+ *
+ * A later delivery to the webhook that arrives closes its alert, while
+ * another webhook's stays open; turning the webhook off, or deleting it,
+ * closes it too.
+ *
+ * Runs against whichever dialects the integration run configures; CI covers
+ * SQLite, PostgreSQL and MySQL.
+ */
+process.env.NEXTLY_SECRET =
+  process.env.NEXTLY_SECRET ??
+  "test-secret-must-be-at-least-32-characters-long!!";
+
+import { randomUUID } from "node:crypto";
+
+import { afterEach, describe, expect, it } from "vitest";
+
+import { container } from "../../../di/container";
+import { seedPermissionsAndRolePresets } from "../../../init/seed-permissions";
+import {
+  createTestNextly,
+  getConfiguredTestDialects,
+  type TestDialect,
+  type TestNextly,
+} from "../../../plugins/test-nextly";
+import { NOTICES_TABLE } from "../../../schemas/notices/table-name";
+import { isSuperAdmin } from "../../../services/lib/permissions";
+import type { NoticesService } from "../../notices/notices-service";
+import { seedLiveAuthor } from "../../releases/__tests__/helpers/live-author";
+import { deliverDueDeliveries, type DeliverTransport } from "../deliver";
+import {
+  WEBHOOK_DELIVERY_FAILED_NOTICE,
+  webhookDeliveriesPath,
+} from "../delivery-failed-notice";
+import { DEFAULT_MAX_ATTEMPTS } from "../delivery-policy";
+import { buildEnvelope } from "../envelope";
+import { recordEvent } from "../record-event";
+import { decryptWebhookSecret } from "../secret";
+import type { WebhookEndpointService } from "../services/webhook-endpoint-service";
+
+/**
+ * An address literal, so the endpoint service needs no name resolution. Its
+ * path and query stand in for the secret a receiver's address often carries.
+ */
+const HOST = "93.184.216.34";
+const URL_WITH_SECRET = `https://${HOST}/hooks/s3cret-path?token=abc123`;
+
+let current: TestNextly | undefined;
+
+afterEach(async () => {
+  await current?.destroy();
+  current = undefined;
+});
+
+async function boot(dialect: TestDialect): Promise<TestNextly> {
+  current = await createTestNextly({ dialect });
+  return current;
+}
+
+function noticesOf(): NoticesService {
+  return container.get<NoticesService>("noticesService");
+}
+
+function endpointsOf(t: TestNextly): WebhookEndpointService {
+  return t.getService(
+    "webhookEndpointService"
+  ) as unknown as WebhookEndpointService;
+}
+
+function directOf(t: TestNextly) {
+  return t.nextly as unknown as {
+    roles: {
+      create: (args: {
+        data: Record<string, unknown>;
+      }) => Promise<{ item: { id: string } }>;
+    };
+    users: {
+      update: (args: {
+        id: string;
+        data: Record<string, unknown>;
+      }) => Promise<unknown>;
+    };
+  };
+}
+
+/**
+ * The people of one site: its super admin (the first account), a person
+ * whose role may manage webhooks, and an editor whose role may not.
+ */
+async function people(t: TestNextly) {
+  const admin = await seedLiveAuthor(t);
+  const keeper = await seedLiveAuthor(t);
+  const editor = await seedLiveAuthor(t);
+  // The permissions a start seeds, as the site would have them.
+  await seedPermissionsAndRolePresets();
+  const [update] = await t.adapter.select<{ id: unknown }>("permissions", {
+    columns: ["id"],
+    where: { and: [{ column: "slug", op: "=", value: "update-webhooks" }] },
+  });
+  // Positive control: the permission the audience names exists, so an
+  // alert missing for the keeper is the alert's doing, not the fixture's.
+  expect(update).toBeDefined();
+  const role = await directOf(t).roles.create({
+    data: {
+      name: "Webhooks keeper",
+      slug: "webhooks-keeper",
+      permissionIds: [String(update?.id)],
+    },
+  });
+  await directOf(t).users.update({
+    id: keeper,
+    data: { roles: [role.item.id] },
+  });
+  expect(await isSuperAdmin(admin)).toBe(true);
+  expect(await isSuperAdmin(keeper)).toBe(false);
+  expect(await isSuperAdmin(editor)).toBe(false);
+  return { admin, keeper, editor };
+}
+
+/** A webhook made through the endpoint service, listening for updates. */
+async function webhook(t: TestNextly, url = URL_WITH_SECRET): Promise<string> {
+  const { endpoint } = await endpointsOf(t).createEndpoint(
+    { name: "Orders", url, eventTypes: ["entry.updated"] } as never,
+    null
+  );
+  return endpoint.id;
+}
+
+/**
+ * One delivery of a fresh event to the webhook, due now, having been tried
+ * `attempts` times already.
+ */
+async function queueDelivery(
+  t: TestNextly,
+  webhookId: string,
+  attempts = 0
+): Promise<string> {
+  const eventId = randomUUID();
+  const envelope = buildEnvelope({
+    id: eventId,
+    type: "entry.updated",
+    timestamp: new Date(),
+    resource: { kind: "entry", collection: "posts", id: "p1" },
+    data: { id: "p1", title: "Hello" },
+  });
+  await t.adapter.transaction(async tx => recordEvent(tx, { envelope }));
+  const id = randomUUID();
+  await t.adapter.insert("nextly_webhook_deliveries", {
+    id,
+    webhook_id: webhookId,
+    event_id: eventId,
+    status: attempts === 0 ? "pending" : "retrying",
+    attempt_count: attempts,
+    next_attempt_at: new Date(Date.now() - 60_000),
+  });
+  return id;
+}
+
+/** A receiver answering every request with `status`. */
+function answering(status: number): DeliverTransport {
+  return async () => new Response("answer", { status });
+}
+
+/** One pass of the delivery engine. */
+async function deliver(t: TestNextly, transport: DeliverTransport) {
+  return deliverDueDeliveries({
+    db: t.adapter as never,
+    decryptSecret: ciphertext => decryptWebhookSecret(ciphertext),
+    transport,
+  });
+}
+
+/** A stored JSON value: text on SQLite, a value elsewhere. */
+function parsed(value: unknown): unknown {
+  return typeof value === "string" ? JSON.parse(value) : value;
+}
+
+/** Every failed delivery alert, straight from the table. */
+async function stored(t: TestNextly) {
+  const rows = await t.adapter.select<{
+    userId: unknown;
+    subjectId: unknown;
+    data: unknown;
+    resolvedAt: unknown;
+  }>(NOTICES_TABLE, {
+    columns: ["userId", "subjectId", "data", "resolvedAt"],
+    where: {
+      and: [
+        { column: "kind", op: "=", value: WEBHOOK_DELIVERY_FAILED_NOTICE.key },
+      ],
+    },
+  });
+  return rows.map(row => ({
+    userId: String(row.userId),
+    webhookId: String(row.subjectId),
+    data: parsed(row.data) as {
+      host: string;
+      problem: string;
+      status?: number;
+    },
+    open: row.resolvedAt === null || row.resolvedAt === undefined,
+  }));
+}
+
+/** Who holds an open alert about this webhook. */
+async function openFor(t: TestNextly, webhookId: string): Promise<string[]> {
+  return (await stored(t))
+    .filter(row => row.webhookId === webhookId && row.open)
+    .map(row => row.userId)
+    .sort();
+}
+
+describe.each(getConfiguredTestDialects())(
+  "the failed delivery alert (%s)",
+  dialect => {
+    it("alerts the super admin and who may manage webhooks when a receiver refuses, and nobody else", async () => {
+      const t = await boot(dialect);
+      const { admin, keeper } = await people(t);
+      const hook = await webhook(t);
+      await queueDelivery(t, hook);
+
+      expect(await deliver(t, answering(410))).toMatchObject({ failed: 1 });
+
+      expect(await openFor(t, hook)).toEqual([admin, keeper].sort());
+      const [row] = await stored(t);
+      expect(row?.data).toEqual({
+        host: HOST,
+        problem: "rejected",
+        status: 410,
+      });
+    });
+
+    it("names the host alone, and links to the webhook's deliveries", async () => {
+      const t = await boot(dialect);
+      const { keeper } = await people(t);
+      const hook = await webhook(t);
+      await queueDelivery(t, hook);
+      await deliver(t, answering(410));
+
+      expect(JSON.stringify(await stored(t))).not.toMatch(/s3cret|abc123/);
+      const page = await noticesOf().find({ userId: keeper });
+      expect(page.rows).toHaveLength(1);
+      expect(page.rows[0]?.title).toBe(`A webhook delivery to ${HOST} failed`);
+      expect(page.rows[0]?.body).toBe(
+        "It will not be retried: the address answered 410."
+      );
+      expect(page.rows[0]?.subject.link).toBe(webhookDeliveriesPath(hook));
+    });
+
+    it("alerts nobody for a failure that will be retried, and alerts once its retries run out", async () => {
+      const t = await boot(dialect);
+      const { admin, keeper } = await people(t);
+      const hook = await webhook(t);
+      await queueDelivery(t, hook);
+
+      expect(await deliver(t, answering(503))).toMatchObject({ retried: 1 });
+      expect(await stored(t)).toEqual([]);
+
+      const last = await webhook(t);
+      await queueDelivery(t, last, DEFAULT_MAX_ATTEMPTS - 1);
+      await deliver(t, answering(503));
+
+      expect(await openFor(t, last)).toEqual([admin, keeper].sort());
+      expect((await stored(t))[0]?.data.problem).toBe("exhausted");
+    });
+
+    it("alerts for a webhook with no signing secret", async () => {
+      const t = await boot(dialect);
+      const { admin, keeper } = await people(t);
+      const hook = await webhook(t);
+      await t.adapter.update(
+        "nextly_webhooks",
+        { secret_hash: [] },
+        { and: [{ column: "id", op: "=", value: hook }] }
+      );
+      await queueDelivery(t, hook);
+
+      await deliver(t, answering(200));
+
+      expect(await openFor(t, hook)).toEqual([admin, keeper].sort());
+      expect((await stored(t))[0]?.data.problem).toBe("no-signing-secret");
+    });
+
+    it("alerts nobody for a delivery ended because its webhook was turned off", async () => {
+      const t = await boot(dialect);
+      await people(t);
+      const hook = await webhook(t);
+      await queueDelivery(t, hook);
+      // Turned off underneath the queued row, as a disable racing the drain.
+      await t.adapter.update(
+        "nextly_webhooks",
+        { enabled: false },
+        { and: [{ column: "id", op: "=", value: hook }] }
+      );
+
+      await deliver(t, answering(410));
+
+      expect(await stored(t)).toEqual([]);
+    });
+
+    it("closes when a later delivery to the webhook arrives, and leaves another webhook's open", async () => {
+      const t = await boot(dialect);
+      const { admin, keeper } = await people(t);
+      const hook = await webhook(t);
+      const other = await webhook(t);
+      await queueDelivery(t, hook);
+      await queueDelivery(t, other);
+      await deliver(t, answering(410));
+      expect(await openFor(t, hook)).toEqual([admin, keeper].sort());
+
+      await queueDelivery(t, hook);
+      expect(await deliver(t, answering(200))).toMatchObject({ delivered: 1 });
+
+      expect(await openFor(t, hook)).toEqual([]);
+      expect(await openFor(t, other)).toEqual([admin, keeper].sort());
+    });
+
+    it("closes when the webhook is turned off, and when another is deleted", async () => {
+      const t = await boot(dialect);
+      const { admin, keeper } = await people(t);
+      const off = await webhook(t);
+      const deleted = await webhook(t);
+      const kept = await webhook(t);
+      for (const hook of [off, deleted, kept]) await queueDelivery(t, hook);
+      await deliver(t, answering(410));
+      expect(await openFor(t, off)).toEqual([admin, keeper].sort());
+
+      await endpointsOf(t).setEnabled(off, false);
+      await endpointsOf(t).deleteEndpoint(deleted);
+
+      expect(await openFor(t, off)).toEqual([]);
+      expect(await openFor(t, deleted)).toEqual([]);
+      expect(await openFor(t, kept)).toEqual([admin, keeper].sort());
+    });
+
+    it("closes at the next read once the webhook is off however it was turned off, and not before", async () => {
+      const t = await boot(dialect);
+      const { admin, keeper } = await people(t);
+      const hook = await webhook(t);
+      await queueDelivery(t, hook);
+      await deliver(t, answering(410));
+
+      // The control: a read while the webhook is still on leaves it open.
+      await noticesOf().find({ userId: keeper });
+      expect(await openFor(t, hook)).toEqual([admin, keeper].sort());
+
+      // Turned off without the endpoint service, so nothing says so but the
+      // webhook's own state.
+      await t.adapter.update(
+        "nextly_webhooks",
+        { enabled: false },
+        { and: [{ column: "id", op: "=", value: hook }] }
+      );
+      await noticesOf().find({ userId: keeper });
+
+      expect(await openFor(t, hook)).toEqual([]);
+    });
+  }
+);
