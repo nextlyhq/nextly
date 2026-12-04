@@ -107,7 +107,8 @@ test.describe("a Forms form refused on a published page", () => {
       // Must-be-found: the reasons are drawn, every one hidden until named.
       const refusals = visitorPage.locator("[data-nx-form-refusal]");
       await expect(refusals).toHaveCount(3);
-      for (const each of await refusals.all()) await expect(each).toBeHidden();
+      const shown = visitorPage.locator("[data-nx-form-refusal]:visible");
+      await expect(shown).toHaveCount(0);
 
       // A set of checkboxes can't be required by the browser: the server
       // refuses it, and the visitor comes back to it.
@@ -115,22 +116,17 @@ test.describe("a Forms form refused on a published page", () => {
       await visitorPage.getByRole("button", { name: "Submit" }).click();
       await expect(visitorPage).toHaveURL(/#form-words-invalid-1$/);
 
-      const reason = visitorPage.locator("#form-words-invalid-1");
-      await expect(reason).toBeVisible();
+      // Only that field's reason is shown, inside the field it names.
+      await expect(shown).toHaveCount(1);
+      const reason = visitorPage
+        .getByRole("group", { name: /^Days/ })
+        .locator("[data-nx-form-refusal]:visible");
+      await expect(reason).toHaveAttribute("id", "form-words-invalid-1");
       await expect(reason).toHaveText(
         "Days: Please select at least one option"
       );
       // Focus lands on it, so a keyboard and a screen reader start there.
       await expect(reason).toBeFocused();
-      // Only that field's reason is shown.
-      await expect(visitorPage.locator("#form-words-invalid-0")).toBeHidden();
-      await expect(visitorPage.locator("#form-words-invalid-2")).toBeHidden();
-      // Inside the field it names, beside its choices.
-      await expect(
-        visitorPage
-          .getByRole("group", { name: /^Days/ })
-          .locator("#form-words-invalid-1")
-      ).toBeVisible();
     } finally {
       await context.close();
     }
