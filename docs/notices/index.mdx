@@ -137,9 +137,10 @@ to the webhook's deliveries.
 A delivery ended because its webhook was turned off or deleted tells nobody, and neither does a
 failure that will be retried.
 
-The alert is fixed for everyone when a later delivery to the webhook arrives, a redelivery included,
-or when the webhook is turned off or deleted. A webhook turned off some other way is found fixed as
-soon as someone opens their alerts. It is not critical.
+The alert is fixed for everyone when a later delivery to the webhook arrives, or when the webhook is
+turned off or deleted. Asking for a failed delivery to be sent again fixes that delivery's alert, and
+if it fails again, that is a new alert. A webhook turned off some other way is found fixed as soon as
+someone opens their alerts. It is not critical.
 
 Both alerts also declare email, at most once an hour, for when notice emails follow each kind's
 settings; until then, neither is emailed.
