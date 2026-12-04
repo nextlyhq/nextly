@@ -288,48 +288,78 @@ export function pluginLandingWarnings(
   pluginOverrides: Record<string, PluginOverride> | undefined,
   nodeEnv: string | undefined
 ): PluginLandingWarning[] {
-  if (nodeEnv !== "development") return [];
+  return developmentWarnings(
+    plugins,
+    pluginOverrides,
+    nodeEnv,
+    landingWarnings
+  );
+}
 
+/**
+ * What `warn` says about each enabled plugin, on a development start only.
+ * A disabled plugin draws no menu items and no pages, so it has nothing to
+ * report.
+ */
+function developmentWarnings<W>(
+  plugins: readonly PluginDefinition[],
+  pluginOverrides: Record<string, PluginOverride> | undefined,
+  nodeEnv: string | undefined,
+  warn: (
+    plugin: PluginDefinition,
+    slug: string,
+    hostOverride: PluginOverride | undefined
+  ) => W[]
+): W[] {
+  if (nodeEnv !== "development") return [];
   return plugins.flatMap(plugin => {
     if (plugin.enabled === false) return [];
     const slug = pluginAdminSlug(plugin.name);
-    const hostOverride = pluginOverrides?.[slug];
-    const landing = resolvePluginLanding(plugin, hostOverride);
-    const warnings: PluginLandingWarning[] = [];
-
-    if (landing.kind === "unknown") {
-      const where =
-        landing.source === "pluginOverrides"
-          ? `The site's admin.pluginOverrides["${slug}"].landing`
-          : `Plugin "${plugin.name}"'s admin.landing`;
-      warnings.push({
-        kind: "plugin-landing-unknown",
-        plugin: plugin.name,
-        message:
-          `${where} names "${landing.declared}", which is neither one of its ` +
-          `pages (/admin/plugins/${slug}/<path>) nor one of its collections ` +
-          `(/admin/collections/<slug>). It is ignored.`,
-      });
-    }
-
-    if (
-      landing.kind !== "resolved" &&
-      resolvedPluginPlacement(plugin, hostOverride) === "standalone" &&
-      pluginCollectionSlugs(plugin).length === 0 &&
-      listsMenuItems(plugin, hostOverride)
-    ) {
-      warnings.push({
-        kind: "plugin-landing-missing",
-        plugin: plugin.name,
-        message:
-          `Plugin "${plugin.name}" is placed standalone and names no landing ` +
-          `page, and has no collections, so its rail item opens the first ` +
-          `menu item its panel lists. Name the page to start on with ` +
-          `admin.landing.`,
-      });
-    }
-    return warnings;
+    return warn(plugin, slug, pluginOverrides?.[slug]);
   });
+}
+
+/** One plugin's landing warnings (`pluginLandingWarnings`). */
+function landingWarnings(
+  plugin: PluginDefinition,
+  slug: string,
+  hostOverride: PluginOverride | undefined
+): PluginLandingWarning[] {
+  const landing = resolvePluginLanding(plugin, hostOverride);
+  const warnings: PluginLandingWarning[] = [];
+
+  if (landing.kind === "unknown") {
+    const where =
+      landing.source === "pluginOverrides"
+        ? `The site's admin.pluginOverrides["${slug}"].landing`
+        : `Plugin "${plugin.name}"'s admin.landing`;
+    warnings.push({
+      kind: "plugin-landing-unknown",
+      plugin: plugin.name,
+      message:
+        `${where} names "${landing.declared}", which is neither one of its ` +
+        `pages (/admin/plugins/${slug}/<path>) nor one of its collections ` +
+        `(/admin/collections/<slug>). It is ignored.`,
+    });
+  }
+
+  if (
+    landing.kind !== "resolved" &&
+    resolvedPluginPlacement(plugin, hostOverride) === "standalone" &&
+    pluginCollectionSlugs(plugin).length === 0 &&
+    listsMenuItems(plugin, hostOverride)
+  ) {
+    warnings.push({
+      kind: "plugin-landing-missing",
+      plugin: plugin.name,
+      message:
+        `Plugin "${plugin.name}" is placed standalone and names no landing ` +
+        `page, and has no collections, so its rail item opens the first ` +
+        `menu item its panel lists. Name the page to start on with ` +
+        `admin.landing.`,
+    });
+  }
+  return warnings;
 }
 
 /**
@@ -385,6 +415,9 @@ export interface PluginPlaceWarning {
  *   its address, from links inside the plugin's own pages, and, as the main
  *   page, from the plugin's "Open". A page put nowhere by choice (`"none"`)
  *   is not reported;
+ * - each menu item whose own `section`, or the site's override for it, names
+ *   something that is not a place, which leaves the item without a link;
+ * - each shown collection with no place, which no menu lists;
  * - a settings page naming a page the plugin does not register, which is
  *   ignored.
  *
@@ -395,65 +428,91 @@ export function pluginPlaceWarnings(
   pluginOverrides: Record<string, PluginOverride> | undefined,
   nodeEnv: string | undefined
 ): PluginPlaceWarning[] {
-  if (nodeEnv !== "development") return [];
-  return plugins.flatMap(plugin => {
-    if (plugin.enabled === false) return [];
-    const slug = pluginAdminSlug(plugin.name);
-    const hostOverride = pluginOverrides?.[slug];
-    const warnings: PluginPlaceWarning[] = [];
-    for (const page of plugin.contributes?.admin?.pages ?? []) {
-      const resolved = resolvedPagePlace(plugin, page, hostOverride);
-      if (resolved.named) continue;
-      warnings.push({
-        kind: "plugin-page-no-place",
-        plugin: plugin.name,
-        message:
-          `Plugin ${plugin.name}'s page ${page.path.replace(/^\/+/, "")} ` +
-          `has no place in the menu. It opens only from Installed. Name a ` +
-          `place in its admin menu to show it.`,
-      });
-    }
-    for (const item of plugin.contributes?.admin?.menu ?? []) {
-      // Named by the item itself or the site's override for it, but naming no
-      // place there is: its page may have a place through the plugin, so the
-      // page warning above never mentions the item that lost its link.
-      const own = [
-        itemOverride(plugin, item, hostOverride)?.placement,
-        item.section,
-      ];
-      const set = own.find(value => value !== undefined);
-      if (set === undefined || placeOf(set) !== undefined) continue;
-      warnings.push({
-        kind: "plugin-item-retired-place",
+  return developmentWarnings(
+    plugins,
+    pluginOverrides,
+    nodeEnv,
+    (plugin, slug, hostOverride) => [
+      ...pagesWithNoPlace(plugin, hostOverride),
+      ...itemsNamingNoPlace(plugin, hostOverride),
+      ...collectionsWithNoPlace(plugin, hostOverride),
+      ...unknownSettingsPage(plugin, slug),
+    ]
+  );
+}
+
+function pagesWithNoPlace(
+  plugin: PluginDefinition,
+  hostOverride: PluginOverride | undefined
+): PluginPlaceWarning[] {
+  const pages = plugin.contributes?.admin?.pages ?? [];
+  return pages
+    .filter(page => !resolvedPagePlace(plugin, page, hostOverride).named)
+    .map(page => ({
+      kind: "plugin-page-no-place",
+      plugin: plugin.name,
+      message:
+        `Plugin ${plugin.name}'s page ${page.path.replace(/^\/+/, "")} ` +
+        `has no place in the menu. It opens only from Installed. Name a ` +
+        `place in its admin menu to show it.`,
+    }));
+}
+
+/**
+ * Items named by themselves, or by the site's override for them, but naming
+ * no place there. Such an item's page may still have a place through the
+ * plugin, so the page warning never mentions the item that lost its link.
+ */
+function itemsNamingNoPlace(
+  plugin: PluginDefinition,
+  hostOverride: PluginOverride | undefined
+): PluginPlaceWarning[] {
+  return (plugin.contributes?.admin?.menu ?? []).flatMap(item => {
+    const overridden = itemOverride(plugin, item, hostOverride)?.placement;
+    const set = overridden !== undefined ? overridden : item.section;
+    if (set === undefined || placeOf(set) !== undefined) return [];
+    return [
+      {
+        kind: "plugin-item-retired-place" as const,
         plugin: plugin.name,
         message:
           `Plugin ${plugin.name}'s menu item ${item.to} names "${String(set)}", ` +
           `which is not a place, so it has no menu link. Name a place for it: ` +
           `standalone, collections, singles, users, settings or none.`,
-      });
-    }
-    for (const slug of unplacedCollections(plugin, hostOverride)) {
-      warnings.push({
-        kind: "plugin-collection-no-place",
-        plugin: plugin.name,
-        message:
-          `Plugin ${plugin.name}'s collection ${slug} has no place in the menu. ` +
-          `Name a place in its admin config (admin.placement) to show it.`,
-      });
-    }
-    const settings = resolvePluginSettingsPage(plugin);
-    if (settings.kind === "unknown") {
-      warnings.push({
-        kind: "plugin-settings-page-unknown",
-        plugin: plugin.name,
-        message:
-          `Plugin "${plugin.name}"'s admin.settingsPage names ` +
-          `"${settings.declared}", which is not one of its pages ` +
-          `(/admin/plugins/${slug}/<path>). It is ignored.`,
-      });
-    }
-    return warnings;
+      },
+    ];
   });
+}
+
+function collectionsWithNoPlace(
+  plugin: PluginDefinition,
+  hostOverride: PluginOverride | undefined
+): PluginPlaceWarning[] {
+  return unplacedCollections(plugin, hostOverride).map(slug => ({
+    kind: "plugin-collection-no-place",
+    plugin: plugin.name,
+    message:
+      `Plugin ${plugin.name}'s collection ${slug} has no place in the menu. ` +
+      `Name a place in its admin config (admin.placement) to show it.`,
+  }));
+}
+
+function unknownSettingsPage(
+  plugin: PluginDefinition,
+  slug: string
+): PluginPlaceWarning[] {
+  const settings = resolvePluginSettingsPage(plugin);
+  if (settings.kind !== "unknown") return [];
+  return [
+    {
+      kind: "plugin-settings-page-unknown",
+      plugin: plugin.name,
+      message:
+        `Plugin "${plugin.name}"'s admin.settingsPage names ` +
+        `"${settings.declared}", which is not one of its pages ` +
+        `(/admin/plugins/${slug}/<path>). It is ignored.`,
+    },
+  ];
 }
 
 /**

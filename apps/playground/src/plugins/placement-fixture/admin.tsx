@@ -23,7 +23,7 @@ function pageName(): string {
   return window.location.pathname.split("/").filter(Boolean).at(-1) ?? "";
 }
 
-export function Page() {
+function Page() {
   return (
     <section data-testid="placement-fixture-page">
       <h1>Placement fixture: {pageName()}</h1>
@@ -31,7 +31,7 @@ export function Page() {
   );
 }
 
-export function Hub() {
+function Hub() {
   return (
     <section data-testid="placement-fixture-page">
       <h1>Placement fixture: {UNPLACED_PAGES.hub}</h1>
