@@ -81,12 +81,16 @@ function historyIssues(
  */
 export function restoreBuckets(
   companion: { localizedFields: readonly { name: string }[] } | null,
-  fields: readonly unknown[]
+  fields: readonly unknown[],
+  /** Whether it keeps values per language: a translation table, or field groups that do. */
+  translated: boolean
 ):
   | { localized: ReadonlySet<string>; perLanguage: ReadonlySet<string> }
   | undefined {
-  if (!companion) return undefined;
-  const localized = new Set(companion.localizedFields.map(field => field.name));
+  if (!translated) return undefined;
+  const localized = new Set(
+    (companion?.localizedFields ?? []).map(field => field.name)
+  );
   const groups = (fields as { name?: unknown }[])
     .filter(field => isFieldGroupField(field as never))
     .map(field => String(field.name));

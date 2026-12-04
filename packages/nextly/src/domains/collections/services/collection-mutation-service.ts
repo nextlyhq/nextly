@@ -24121,11 +24121,15 @@ export class CollectionMutationService extends BaseService {
         },
       });
     }
+    // Kept per language through its translation table, or through field
+    // groups that keep their own values per language where it has none.
+    const translated =
+      !!companion || (await this.reachesLocalizedFieldGroup(fields, tx));
     const shaped = restoredDocuments(
       entry,
       this.localization,
-      !!companion,
-      restoreBuckets(companion, fields)
+      translated,
+      restoreBuckets(companion, fields, translated)
     );
     if ("issues" in shaped) return refused(shaped.issues);
     const clashes = await this.restoredEntryClashes(tx, {

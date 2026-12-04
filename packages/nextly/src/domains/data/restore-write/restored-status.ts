@@ -37,15 +37,26 @@ export function restoredStatusIssues(
       "A status is required: this row holds one, and a restore stores the one it is given.",
     locale,
   });
-  const absent = (status: unknown) =>
-    status === undefined || status === null || status === "";
+  // Only no value is missing: an empty status is one a save may store where
+  // no workflow governs, and a workflow refuses it as unknown below.
+  const absent = (status: unknown) => status === undefined || status === null;
+  const notHeld = (locale: string | null): RestoreIssue => ({
+    path: "status",
+    code: "NOT_HELD",
+    message:
+      "This row keeps no status, so a restore cannot store the one given.",
+    locale,
+  });
+  // A row that holds a status needs one; a row that holds none takes none.
+  const judged = (held: boolean, status: unknown, locale: string | null) => {
+    if (held) return absent(status) ? [missing(locale)] : [];
+    return absent(status) ? [] : [notHeld(locale)];
+  };
   const required: RestoreIssue[] = [
-    ...(rule.lifecycle && absent(entry.status) ? [missing(null)] : []),
-    ...(rule.perLanguage
-      ? Object.entries(entry.languages)
-          .filter(([, language]) => absent(language.status))
-          .map(([locale]) => missing(locale))
-      : []),
+    ...judged(rule.lifecycle, entry.status, null),
+    ...Object.entries(entry.languages).flatMap(([locale, language]) =>
+      judged(rule.perLanguage, language.status, locale)
+    ),
   ];
   const asked: [string | null, unknown][] = [
     [null, entry.status],

@@ -7188,6 +7188,16 @@ export class SingleMutationService extends BaseService {
     if (companion) {
       await resolveCompanionSchemaReadiness(this.adapter, companion);
     }
+    // Its field groups' translation tables too, which a write inside the
+    // transaction can only read as resolved here, as a collection's prepare
+    // resolves them (`warmLocalizedReadiness`).
+    if (singleMeta && this.fieldGroupDataService) {
+      await this.fieldGroupDataService.assertLocalizedFieldGroupsWritable({
+        fields: singleMeta.fields,
+        data: {},
+        locale: undefined,
+      });
+    }
   }
 
   /**
@@ -7251,11 +7261,21 @@ export class SingleMutationService extends BaseService {
         },
       });
     }
+    // Kept per language through its translation table, or through field
+    // groups that keep their own values per language where it has none.
+    const groupsService = this.fieldGroupDataService;
+    const translated =
+      !!companion ||
+      (!!this.localization &&
+        groupsService !== undefined &&
+        (await reachesLocalizedFieldGroup(singleMeta.fields, componentSlug =>
+          groupsService.getComponentDefinition(componentSlug, executor)
+        )));
     const shaped = restoredDocuments(
       entry,
       this.localization,
-      !!companion,
-      restoreBuckets(companion, singleMeta.fields)
+      translated,
+      restoreBuckets(companion, singleMeta.fields, translated)
     );
     if ("issues" in shaped) return refused(shaped.issues);
     const historyTaken = await historyClashes(

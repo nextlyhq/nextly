@@ -47,6 +47,8 @@ const POSTS = "rw_posts";
 const PAGES = "rw_pages";
 const SEO = "rw_seo";
 const SITE = "rw_site";
+// A Single whose only translated content is a field group.
+const BANNER = "rw_banner";
 const LANGUAGES = { locales: ["en", "de"], defaultLocale: "en" };
 
 /** The run, for the site's first person: its super-admin. */
@@ -80,6 +82,14 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
       }),
     ],
     singles: [
+      defineSingle({
+        slug: BANNER,
+        localized: true,
+        fields: [
+          number({ name: "rank" }),
+          fieldGroup({ name: "seo", component: SEO }),
+        ],
+      }),
       defineSingle({
         slug: SITE,
         localized: true,
@@ -1090,5 +1100,44 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     // The replaced document's headline is in the event, beside the new one.
     expect(JSON.stringify(updated?.payload)).toContain("First");
     expect(JSON.stringify(updated?.payload)).toContain("Second");
+  });
+
+  it("puts back a Single whose only translated content is a field group, in two languages", async () => {
+    const t = await boot(dialect);
+    const base = postInTwoLanguages("1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f");
+    const { createdBy: _author, versions: _none, ...rest } = base;
+    const id = "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f";
+
+    expect(
+      await restore(t, {
+        ...rest,
+        kind: "single",
+        slug: BANNER,
+        status: null,
+        firstPublishedAt: null,
+        values: { title: "Banner", slug: BANNER, rank: 1 },
+        languages: {
+          en: {
+            ...base.languages.en,
+            status: null,
+            values: { seo: { metaTitle: "Hello" } },
+          },
+          de: {
+            ...base.languages.de,
+            status: null,
+            values: { seo: { metaTitle: "Hallo" } },
+          },
+        },
+      })
+    ).toEqual({ restored: true, id });
+
+    for (const [locale, metaTitle] of [
+      ["en", "Hello"],
+      ["de", "Hallo"],
+    ] as const) {
+      expect(await t.nextly.findSingle({ slug: BANNER, locale })).toMatchObject(
+        { id, rank: 1, seo: { metaTitle } }
+      );
+    }
   });
 });

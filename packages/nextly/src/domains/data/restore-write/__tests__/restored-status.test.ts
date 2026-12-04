@@ -46,7 +46,10 @@ const rule = (over: Partial<StatusRule>): StatusRule => ({
 describe("the statuses a restore refuses", () => {
   it("refuses a status a workflow does not know, naming it", () => {
     expect(
-      restoredStatusIssues(entry("archived"), rule({ governed: true }))
+      restoredStatusIssues(
+        entry("archived"),
+        rule({ governed: true, lifecycle: true, perLanguage: true })
+      )
     ).toEqual([
       expect.objectContaining({
         path: "status",
@@ -60,7 +63,7 @@ describe("the statuses a restore refuses", () => {
     expect(
       restoredStatusIssues(
         entry("draft", { en: language("published"), de: language("archived") }),
-        rule({ governed: true })
+        rule({ governed: true, lifecycle: true, perLanguage: true })
       )
     ).toEqual([
       expect.objectContaining({
@@ -71,18 +74,24 @@ describe("the statuses a restore refuses", () => {
     ]);
   });
 
-  it("keeps draft and published, and a status the entry does not carry", () => {
+  it("keeps draft and published", () => {
     expect(
       restoredStatusIssues(
-        entry("published", { en: language("draft"), de: language(null) }),
-        rule({ governed: true })
+        entry("published", {
+          en: language("draft"),
+          de: language("published"),
+        }),
+        rule({ governed: true, lifecycle: true, perLanguage: true })
       )
     ).toEqual([]);
   });
 
   it("CONTROL: where no workflow governs, refuses nothing, as a create does", () => {
     expect(
-      restoredStatusIssues(entry("archived"), rule({ governed: false }))
+      restoredStatusIssues(
+        entry("archived"),
+        rule({ governed: false, lifecycle: true })
+      )
     ).toEqual([]);
   });
 
@@ -117,5 +126,31 @@ describe("the statuses a restore refuses", () => {
     expect(
       restoredStatusIssues(entry(null, { de: language(null) }), rule({}))
     ).toEqual([]);
+  });
+
+  it("keeps an empty status where no workflow governs, as a save stores it", () => {
+    expect(restoredStatusIssues(entry(""), rule({ lifecycle: true }))).toEqual(
+      []
+    );
+  });
+
+  it("refuses a status given where no row holds one, rather than dropping it", () => {
+    expect(
+      restoredStatusIssues(
+        entry("published", { de: language("draft") }),
+        rule({ lifecycle: false, perLanguage: false })
+      )
+    ).toEqual([
+      expect.objectContaining({
+        path: "status",
+        code: "NOT_HELD",
+        locale: null,
+      }),
+      expect.objectContaining({
+        path: "status",
+        code: "NOT_HELD",
+        locale: "de",
+      }),
+    ]);
   });
 });
