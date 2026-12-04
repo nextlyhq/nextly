@@ -75,9 +75,6 @@ type KeysColumns = Id & {
  * the key encrypted under the site's secret, its last four characters (all
  * that is ever shown again), who set it and when. One per provider.
  */
-// Exported for the `keys` folder, which reads and writes it. Until that folder
-// has work in it, only `AI_TABLES` below uses it.
-// fallow-ignore-next-line unused-export
 export const keys: TableDefinition<"keys", KeysColumns> = defineTable<
   "keys",
   KeysColumns
