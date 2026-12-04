@@ -14,10 +14,12 @@
  * which `http.request` and `https.request` publish. The owner of the running
  * handler travels in an AsyncLocalStorage set around it, so a call made
  * anywhere beneath the handler is attributed to it, and one made elsewhere is
- * not.
+ * not. Work the handler holds until its transaction commits runs outside that
+ * store ({@link outsideHandler}): by then nothing can retry or discard it.
  *
- * Loaded with the phase itself, so a process that registers no in-transaction
- * handler never loads it. Outside development it subscribes to nothing.
+ * Watching starts with the phase itself, so a process that runs no
+ * in-transaction handler never subscribes. Outside development it subscribes
+ * to nothing.
  *
  * @module hooks/in-transaction-outbound
  */
@@ -100,6 +102,15 @@ export function watchOutboundCalls(logger: OutboundWarningLogger): void {
 /** Run `work` as the in-transaction handler `owner` registered. */
 export function runWatched<T>(owner: string, work: () => T): T {
   return runningHandler.run(owner, work);
+}
+
+/**
+ * Run `work` as no in-transaction handler: for an effect a handler held until
+ * its transaction commits, which runs once, after the commit, and so is not
+ * the handler's call to warn about.
+ */
+export function outsideHandler<T>(work: () => T): T {
+  return runningHandler.exit(work);
 }
 
 /**
