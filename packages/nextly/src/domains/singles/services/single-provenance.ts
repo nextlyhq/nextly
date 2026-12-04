@@ -151,7 +151,7 @@ function singleSourceTextKept(
 }
 
 /** Whether suggestions, which name the text too, are kept on `tx`, asked as its table is. */
-function singleSuggestionsKept(
+export function singleSuggestionsKept(
   deps: Pick<SingleProvenanceDeps, "adapter" | "logger">,
   tx: TransactionContext
 ): Promise<boolean> {

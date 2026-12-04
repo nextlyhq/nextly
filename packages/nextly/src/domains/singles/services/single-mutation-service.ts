@@ -408,6 +408,7 @@ import {
   dropRemovedRowsText,
   recordSingleProvenance,
   singleProvenanceRecorded,
+  singleSuggestionsKept,
   singleSourcePruning,
   type SingleProvenanceDeps,
 } from "./single-provenance";
@@ -1692,7 +1693,11 @@ export class SingleMutationService extends BaseService {
           // no draft holds it: the save that made the draft protected the row
           // from its prune, so the live structures are judged again here, on
           // the same lock, with the draft gone.
-          if (typeof draftLocale === "string" && singleMeta.localized) {
+          if (
+            typeof draftLocale === "string" &&
+            singleMeta.localized &&
+            (await singleSuggestionsKept(this.provenanceDeps, tx))
+          ) {
             const companion = this.translationsOf(singleMeta);
             const row =
               companion === null
