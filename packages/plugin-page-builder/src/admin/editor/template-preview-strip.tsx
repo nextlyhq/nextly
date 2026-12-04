@@ -114,9 +114,9 @@ import { inSentence } from "../entry-designs-client";
 import { StatusPill } from "../status-pill";
 import { listPreviewEntries } from "../template-preview-client";
 
-import { entryCreatePath, entryEditPath } from "./builder-address";
 import { CanvasEntryProvider, type CanvasEntryRead } from "./canvas-entry";
-import { repeatedTextHintStoreFor } from "./editor-preference-stores";
+import { entryCreatePath, entryEditPath } from "./mount/builder-address";
+import { repeatedTextHintStoreFor } from "./mount/editor-preference-stores";
 import {
   followingCanvas,
   useRefreshOnFocus,

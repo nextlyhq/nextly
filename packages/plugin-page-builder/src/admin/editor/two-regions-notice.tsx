@@ -29,7 +29,7 @@ import {
   type DoubledRegion,
 } from "../../doubled-regions";
 
-import { twoRegionsStoreFor } from "./editor-preference-stores";
+import { twoRegionsStoreFor } from "./mount/editor-preference-stores";
 
 /** What the notice needs to know of a region the page's set draws. */
 export interface DrawnRegionFacts {

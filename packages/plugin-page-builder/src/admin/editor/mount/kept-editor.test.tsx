@@ -10,7 +10,7 @@
  * as holding unsaved work. So the depth is kept with it, and starts the next
  * editor only where the history does: on the page it was left on.
  *
- * @module admin/editor/kept-editor.test
+ * @module admin/editor/mount/kept-editor.test
  */
 import {
   DOCUMENT_FORMAT_VERSION,

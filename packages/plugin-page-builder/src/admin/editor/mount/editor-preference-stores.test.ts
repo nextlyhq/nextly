@@ -45,8 +45,8 @@ import {
   repeatedTextHintStoreFor,
   shellPreferenceStore,
 } from "./editor-preference-stores";
-import { recentPagesStore } from "./recent-pages";
-import { templatePreviewStore } from "./template-preview-memory";
+import { recentPagesStore } from "../recent-pages";
+import { templatePreviewStore } from "../template-preview-memory";
 
 /** Every key in the browser's storage, both kinds. */
 function browserKeys(): string[] {

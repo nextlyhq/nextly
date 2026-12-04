@@ -4,7 +4,7 @@
  * A recovery point restored as one edit: the recovered page in its place, and
  * one Undo puts the stored page back.
  *
- * @module admin/editor/restore-as-edit.test
+ * @module admin/editor/mount/restore-as-edit.test
  */
 import {
   clearBlocks,

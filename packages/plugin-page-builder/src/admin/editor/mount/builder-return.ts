@@ -13,7 +13,7 @@
  * (its row collapsed or removed), leaves nothing behind but one stale entry
  * the next leave replaces.
  *
- * @module @nextlyhq/plugin-page-builder/admin/editor/builder-return
+ * @module @nextlyhq/plugin-page-builder/admin/editor/mount/builder-return
  */
 import type { DocumentIdentity } from "@nextlyhq/plugin-sdk/admin";
 

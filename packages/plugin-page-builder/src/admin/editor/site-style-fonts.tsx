@@ -29,9 +29,9 @@ import { readSiteStyleRecord } from "../../site-style-record";
 import { useFontCatalogueClient, useSaveSiteStyle } from "../site-style-client";
 
 import { toastSaveConflicts } from "./conflict-toast";
-import { fontPreviewsStoreFor } from "./editor-preference-stores";
+import { fontPreviewsStoreFor } from "./mount/editor-preference-stores";
+import { PLUGIN_SOURCE } from "./mount/stored-document";
 import { useVariablesStudio } from "./site-style-tokens-studio";
-import { PLUGIN_SOURCE } from "./stored-document";
 
 /**
  * The record an upload answers with, derived from the hook rather than restated.

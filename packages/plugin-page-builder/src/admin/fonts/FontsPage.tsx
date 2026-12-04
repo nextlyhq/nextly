@@ -20,6 +20,7 @@ import { usePluginClientConfig } from "@nextlyhq/plugin-sdk/admin";
 import { useId, useMemo, type JSX } from "react";
 
 import { readSiteStyleRecord } from "../../site-style-record";
+import { PLUGIN_SOURCE } from "../editor/mount/stored-document";
 import { SiteFontsScreen } from "../editor/site-style-fonts";
 import {
   offerableFaces,
@@ -27,7 +28,6 @@ import {
   renderedTokens,
   TokensStudio,
 } from "../editor/site-style-studios";
-import { PLUGIN_SOURCE } from "../editor/stored-document";
 import { PageBuilderBreadcrumb } from "../page-breadcrumb";
 import { useSiteStyle } from "../site-style-client";
 

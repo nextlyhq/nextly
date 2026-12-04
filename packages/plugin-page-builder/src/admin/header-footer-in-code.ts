@@ -14,7 +14,7 @@
 import { usePluginClientConfig } from "@nextlyhq/plugin-sdk/admin";
 
 import { readSiteHeaderFooter } from "./editor/double-header-notice";
-import { PLUGIN_SOURCE } from "./editor/stored-document";
+import { PLUGIN_SOURCE } from "./editor/mount/stored-document";
 
 /** What the Pages panel says in place of its Header & footer group. */
 export const HEADER_FOOTER_IN_CODE_LINE =

@@ -24,12 +24,12 @@ import {
 } from "../loop-collections-client";
 import { canvasNamedQueriesIn } from "../named-queries-client";
 
-import { bindingSourcePath } from "./builder-address";
 import type { EditorView } from "./editor-view";
 import type {
   ReadMediaSummary,
   SearchMediaSummaries,
 } from "./media-summary-reader";
+import { bindingSourcePath } from "./mount/builder-address";
 import { pickerPreviewServices } from "./picker-previews";
 import { recentIconsStore } from "./recent-icons-store";
 import { findSitePagesIn } from "./site-pages-client";

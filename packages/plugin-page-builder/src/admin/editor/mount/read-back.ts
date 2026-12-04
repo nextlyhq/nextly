@@ -14,7 +14,7 @@
  * object already held is kept. A value that differs (another author's save,
  * or a document the server stored differently) is taken as it comes, once.
  *
- * @module admin/editor/read-back
+ * @module admin/editor/mount/read-back
  */
 import { useCallback, useRef } from "react";
 

@@ -20,11 +20,11 @@ import type {
   ReadMediaSummary,
   SearchMediaSummaries,
 } from "./media-summary-reader";
+import type { EditorMount } from "./mount/use-editor-mount";
 import type { RegionEditingHost } from "./region-editing";
 import type { Reveal } from "./reveal-hidden";
 import type { SetMode } from "./set-regions";
 import type { ComponentView } from "./use-component-view";
-import type { EditorMount } from "./use-editor-mount";
 import type {
   CanvasInputs,
   SiteStyleInputs,

@@ -20,7 +20,7 @@
  * Held by the view, one at a time, so it goes when the view does: leaving the
  * builder for good keeps nothing.
  *
- * @module admin/editor/kept-editor
+ * @module admin/editor/mount/kept-editor
  */
 import type { BlockDocument } from "@nextlyhq/blocks-engine";
 import {

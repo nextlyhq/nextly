@@ -36,7 +36,7 @@ import { siteSheet, type SiteStyleData } from "../../site-style";
 import { entryBlockResolver } from "../entry-block-resolver";
 import { pageRenderInputs, readDocumentLimits } from "../page-render-inputs";
 
-import { PLUGIN_SOURCE } from "./stored-document";
+import { PLUGIN_SOURCE } from "./mount/stored-document";
 
 /** The icon a saved section's tile shows when its picture can't be drawn. */
 const SAVED_SECTION_ICON = "section";

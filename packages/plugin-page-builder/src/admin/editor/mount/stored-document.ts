@@ -6,7 +6,7 @@
  * from one reading of a stored value. A module of its own because the editor
  * cannot import from the field control without an import cycle.
  *
- * @module @nextlyhq/plugin-page-builder/admin/editor/stored-document
+ * @module @nextlyhq/plugin-page-builder/admin/editor/mount/stored-document
  */
 import {
   migrateDocument,
@@ -15,10 +15,10 @@ import {
 } from "@nextlyhq/blocks-engine";
 import { migrationSourceFor } from "@nextlyhq/blocks-react";
 
-import { emptyBlockDocument } from "../../fields/blocks-document";
-import { entryBlockResolver } from "../entry-block-resolver";
+import { emptyBlockDocument } from "../../../fields/blocks-document";
+import { entryBlockResolver } from "../../entry-block-resolver";
 
-export { PLUGIN_SOURCE } from "../plugin-source";
+export { PLUGIN_SOURCE } from "../../plugin-source";
 
 /**
  * A stored value that is not a usable document is treated as absent.

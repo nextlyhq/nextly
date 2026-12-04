@@ -22,7 +22,7 @@ import {
 import { Button } from "@nextlyhq/ui";
 import { useMemo, type JSX, type ReactNode } from "react";
 
-import { builderAddress } from "./builder-address";
+import { builderAddress } from "./mount/builder-address";
 
 /** What Fields draws, or null where nothing is left for it. */
 export interface PageFields {

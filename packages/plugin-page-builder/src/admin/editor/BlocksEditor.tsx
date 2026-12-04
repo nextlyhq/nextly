@@ -55,7 +55,6 @@ import {
 import { valueAtPath } from "../snapshot-merge";
 
 import { useBlockCustomCss } from "./block-custom-css";
-import type { OpenAt } from "./builder-address";
 import { useCanvasEntryIdentity } from "./canvas-entry";
 import { listEntryCollectionOf } from "./canvas-page-context";
 import { useDropKeptReadsOnSave } from "./canvas-source-check";
@@ -81,7 +80,6 @@ import {
   useEditorPanels,
   type EditorPanels,
 } from "./editor-panels";
-import { insertCountsStoreFor } from "./editor-preference-stores";
 import { EditorSearch } from "./editor-search";
 import { useEditorSettings, usePageFacts } from "./editor-settings";
 import { useEditorTopBar } from "./editor-top-bar";
@@ -92,10 +90,21 @@ import {
   useMediaSearchReader,
   useMediaSummaryReader,
 } from "./media-summary-reader";
+import type { OpenAt } from "./mount/builder-address";
+import { insertCountsStoreFor } from "./mount/editor-preference-stores";
+import { useReadBack } from "./mount/read-back";
+import { documentFrom } from "./mount/stored-document";
+import { useEditorMount, type EditorMount } from "./mount/use-editor-mount";
+import {
+  hasUnsavedWork,
+  useDocumentDirty,
+  useHostCommit,
+  useSavePoint,
+} from "./mount/use-host-commit";
+import { useOpenAtSection } from "./mount/use-open-at-section";
 import { usePageCheckFacts } from "./page-check-facts";
 import { usePageDataCount } from "./page-read-meter";
 import { useProvidedChecks } from "./provided-checks";
-import { useReadBack } from "./read-back";
 import { recentColoursStore } from "./recent-colours-store";
 import { regionRefusal } from "./region-card";
 import {
@@ -120,7 +129,6 @@ import {
   useSiteStyleHistory,
 } from "./site-style-history";
 import { offerableTokens } from "./site-style-studios";
-import { documentFrom } from "./stored-document";
 import {
   TemplatePreviewScope,
   useDrawnTemplate,
@@ -129,14 +137,6 @@ import {
 import { useTwoRegionsNotice } from "./two-regions-notice";
 import { UsageHereField } from "./usage-here";
 import { useComponentView, type ComponentView } from "./use-component-view";
-import { useEditorMount, type EditorMount } from "./use-editor-mount";
-import {
-  hasUnsavedWork,
-  useDocumentDirty,
-  useHostCommit,
-  useSavePoint,
-} from "./use-host-commit";
-import { useOpenAtSection } from "./use-open-at-section";
 import {
   useBoundCanvasRender,
   useCanvasInputs,

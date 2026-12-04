@@ -12,7 +12,7 @@
  * editor is bound and the row still is; otherwise it is refused and nothing
  * is written anywhere.
  *
- * @module @nextlyhq/plugin-page-builder/admin/editor/row-commit
+ * @module @nextlyhq/plugin-page-builder/admin/editor/mount/row-commit
  */
 
 /** A write into the form refused because its row is not where it was bound. */

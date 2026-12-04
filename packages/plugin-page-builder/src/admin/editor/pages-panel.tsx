@@ -74,14 +74,14 @@ import {
 import { useNewPageDialog } from "../new-page/new-page-dialog";
 import { deletePage, duplicatePage, renamePage } from "../pages-client";
 
-import { builderAddress } from "./builder-address";
 import {
   CollectionTemplatesGroup,
   TEMPLATES_GROUP,
 } from "./collection-templates-group";
 import { SITE_HEADER_FOOTER_DOCS_HREF } from "./double-header-notice";
-import { pagesFoldsStoreFor } from "./editor-preference-stores";
 import { HeaderFooterGroup } from "./header-footer-group";
+import { builderAddress } from "./mount/builder-address";
+import { pagesFoldsStoreFor } from "./mount/editor-preference-stores";
 import { useGroupFolds } from "./shared/group-folds";
 import { RenameField } from "./shared/rename-field";
 import { whenDrawn } from "./shared/when-drawn";

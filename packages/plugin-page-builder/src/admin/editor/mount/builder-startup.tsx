@@ -8,7 +8,7 @@
  * asks as it mounts find the start-up read already on its way. It draws
  * nothing.
  *
- * @module admin/editor/builder-startup
+ * @module admin/editor/mount/builder-startup
  */
 import {
   useCurrentUserId,
@@ -17,18 +17,18 @@ import {
 } from "@nextlyhq/plugin-sdk/admin";
 import { useEffect, useRef } from "react";
 
-import { PAGE_COLLECTION_ROUTE_PATH } from "../../layout-choices-contract";
+import { PAGE_COLLECTION_ROUTE_PATH } from "../../../layout-choices-contract";
 import {
   CAPABILITY_ROUTE_PATH,
   SITE_STYLE_ROUTE_PATH,
-} from "../../library-contract";
-import { loopCollectionsPath } from "../../loop-collections-contract";
-import { namedQueriesPath } from "../../named-queries-contract";
+} from "../../../library-contract";
+import { loopCollectionsPath } from "../../../loop-collections-contract";
+import { namedQueriesPath } from "../../../named-queries-contract";
 import {
   holdStartedReads,
   startBuilderReads,
   startEarlyBuilderReads,
-} from "../startup-reads";
+} from "../../startup-reads";
 
 /**
  * The reads the builder opens on, each by the path its own hook asks: in the

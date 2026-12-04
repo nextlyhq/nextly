@@ -8,7 +8,7 @@
  * stored, the exit that hands the document back, and the request that the
  * admin's chrome step aside.
  *
- * @module @nextlyhq/plugin-page-builder/admin/editor/use-host-commit
+ * @module @nextlyhq/plugin-page-builder/admin/editor/mount/use-host-commit
  */
 import type { BlockDocument } from "@nextlyhq/blocks-engine";
 import {
@@ -43,10 +43,10 @@ import {
   type Path,
 } from "react-hook-form";
 
-import { usePageLayoutAsk } from "../page-layout";
-import { useBlocksDocuments, usePublishOffer } from "../publish-offer";
-import { useRemovalHold } from "../removal-hold-client";
-import { withValueAtPath } from "../snapshot-merge";
+import { usePageLayoutAsk } from "../../page-layout";
+import { useBlocksDocuments, usePublishOffer } from "../../publish-offer";
+import { useRemovalHold } from "../../removal-hold-client";
+import { withValueAtPath } from "../../snapshot-merge";
 
 import { RowCommitRefused } from "./row-commit";
 

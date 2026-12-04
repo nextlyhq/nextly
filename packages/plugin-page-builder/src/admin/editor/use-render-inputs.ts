@@ -92,6 +92,7 @@ import {
   type VisitorLists,
 } from "./canvas-page-context";
 import { listPreviewsOf } from "./list-previews";
+import type { EditorMount } from "./mount/use-editor-mount";
 import { useSharedStyleVerb, type SharedStyleVerb } from "./shared-style-verb";
 import { useSiteCanvas, type SiteCanvas } from "./site-canvas";
 import {
@@ -99,7 +100,6 @@ import {
   useClassSurface,
   type ClassSurface,
 } from "./site-style-studios";
-import type { EditorMount } from "./use-editor-mount";
 import { canvasConditionsFor } from "./visitor-lists";
 
 /**

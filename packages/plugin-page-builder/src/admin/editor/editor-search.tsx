@@ -34,7 +34,7 @@ import {
   type PagesSearchResponse,
 } from "../../pages-search-contract";
 
-import { builderAddress } from "./builder-address";
+import { builderAddress } from "./mount/builder-address";
 
 /** What the palette takes as a host's own results. */
 type EditorSearchResults = NonNullable<

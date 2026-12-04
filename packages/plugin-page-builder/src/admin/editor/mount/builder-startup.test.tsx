@@ -5,7 +5,7 @@
  * read by the path its own hook asks, and sends it again only for another
  * person; signing out or closing the editor drops what was read.
  *
- * @module admin/editor/builder-startup.test
+ * @module admin/editor/mount/builder-startup.test
  */
 import { cleanup, render } from "@testing-library/react";
 import * as React from "react";
@@ -32,7 +32,7 @@ const store = vi.hoisted(() => ({
   held: 0,
   let: 0,
 }));
-vi.mock("../startup-reads", () => ({
+vi.mock("../../startup-reads", () => ({
   startBuilderReads: (userId: string | null, reads: string[]) => {
     store.sent.push([userId, reads]);
   },

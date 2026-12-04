@@ -38,12 +38,12 @@ import {
 import { useEffect, useMemo, useRef, useState, type JSX } from "react";
 
 import { BlocksEditor } from "./BlocksEditor";
-import { BuilderStartup } from "./builder-startup";
 import {
   openDocument,
   returnFromSearch,
   returnLabelFromSearch,
 } from "./edit-component";
+import { BuilderStartup } from "./mount/builder-startup";
 import { useSetStanding } from "./set-reads";
 import type { SetMode } from "./set-regions";
 import { publishToWords } from "./set-words";

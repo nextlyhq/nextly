@@ -13,7 +13,7 @@
  * Plans rather than the engine's whole-page walks: a page with nothing to
  * repair is planned without one, so a walk count would read zero either way.
  *
- * @module admin/editor/read-back.test
+ * @module admin/editor/mount/read-back.test
  */
 import type { BlockDocument, BlockNode } from "@nextlyhq/blocks-engine";
 import {

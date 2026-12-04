@@ -29,8 +29,8 @@ import { useCallback, useMemo, useRef, type ReactNode } from "react";
 import { readSiteStyleRecord } from "../site-style-record";
 
 import { usePictureContext } from "./editor/canvas-page-context";
+import { PLUGIN_SOURCE } from "./editor/mount/stored-document";
 import { usePictureRender } from "./editor/section-pictures";
-import { PLUGIN_SOURCE } from "./editor/stored-document";
 import { useSiteStyle } from "./site-style-client";
 
 /** The icon a set's picture shows when it can't be drawn. */

@@ -3,7 +3,7 @@
  * contributes on its field type, at the document's own address, naming the
  * field so a document with several opens the one the author chose.
  *
- * @module @nextlyhq/plugin-page-builder/admin/editor/builder-address
+ * @module @nextlyhq/plugin-page-builder/admin/editor/mount/builder-address
  */
 import type { Binding } from "@nextlyhq/blocks-engine";
 import type {
@@ -12,7 +12,7 @@ import type {
   FieldAddress,
 } from "@nextlyhq/plugin-sdk/admin";
 
-import { BUILDER_VIEW_PATH } from "../../builder-view";
+import { BUILDER_VIEW_PATH } from "../../../builder-view";
 
 /**
  * The builder's address, with what to say about where it leads; or that the

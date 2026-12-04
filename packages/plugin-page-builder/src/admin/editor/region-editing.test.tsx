@@ -117,7 +117,7 @@ import {
   useRegionsAsEdited,
   type RegionEditingHost,
 } from "./region-editing";
-import { documentToHandOver } from "./use-host-commit";
+import { documentToHandOver } from "./mount/use-host-commit";
 
 const base = { version: 1, description: "A block.", example: { props: {} } };
 

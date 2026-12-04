@@ -26,7 +26,7 @@
  * arrive, so the section may not be on screen when it is selected. The scroll
  * is retried as the canvas changes, and stops the first time it lands.
  *
- * @module @nextlyhq/plugin-page-builder/admin/editor/use-open-at-section
+ * @module @nextlyhq/plugin-page-builder/admin/editor/mount/use-open-at-section
  */
 import { walkNodes, type BlockDocument } from "@nextlyhq/blocks-engine";
 import { revealNode, type LeftPanel } from "@nextlyhq/builder";

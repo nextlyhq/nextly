@@ -4,7 +4,7 @@
  * own save state where it was: the style is stored as it changes, so its
  * step is no unsaved work on the page, before or after an undo.
  *
- * @module admin/editor/style-undo-save-state.test
+ * @module admin/editor/mount/style-undo-save-state.test
  */
 import { useEditorState } from "@nextlyhq/builder/shell";
 import { act, renderHook } from "@testing-library/react";

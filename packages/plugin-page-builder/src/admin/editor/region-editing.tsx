@@ -83,6 +83,8 @@ import {
   type RemovalQuestion,
 } from "../removal-hold-client";
 
+import { documentFrom } from "./mount/stored-document";
+import { finishInlineEdit } from "./mount/use-host-commit";
 import {
   RegionDoneDialog,
   RegionPublishDialog,
@@ -110,8 +112,6 @@ import {
   TRY_AGAIN,
   type RegionReach,
 } from "./region-editing-words";
-import { documentFrom } from "./stored-document";
-import { finishInlineEdit } from "./use-host-commit";
 
 /** The editor's inline typing, which is finished before a store. */
 interface InlineTyping {

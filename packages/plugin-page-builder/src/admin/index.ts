@@ -328,7 +328,7 @@ startBuilderOpen(typeof window === "undefined" ? undefined : window.location, {
   preload: () => preloadPart(PageBuilderView),
   startReads: async ({ locale, onCollection }) => {
     const { startEarlyBuilderOpeningReads } = await import(
-      "./editor/builder-startup"
+      "./editor/mount/builder-startup"
     );
     startEarlyBuilderOpeningReads(locale, onCollection);
   },

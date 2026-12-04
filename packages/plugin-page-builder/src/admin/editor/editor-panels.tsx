@@ -75,10 +75,6 @@ import {
 } from "./design-panel";
 import { readSiteHeaderFooter } from "./double-header-notice";
 import {
-  checklistStoreFor,
-  designFoldsStoreFor,
-} from "./editor-preference-stores";
-import {
   useEmptyRegionBands,
   type EmptyRegionBands,
 } from "./empty-region-bands";
@@ -89,6 +85,11 @@ import {
   useFieldAllow,
 } from "./field-allow";
 import { useLookEditing, type LookEditingState } from "./look-editing";
+import {
+  checklistStoreFor,
+  designFoldsStoreFor,
+} from "./mount/editor-preference-stores";
+import type { EditorMount } from "./mount/use-editor-mount";
 import {
   offeredSelfOf,
   withoutSelf,
@@ -116,7 +117,6 @@ import {
 } from "./site-style-studios";
 import type { TextStylesTab as TextStylesTabPart } from "./site-text-styles-tab";
 import type { ComponentView } from "./use-component-view";
-import type { EditorMount } from "./use-editor-mount";
 import type { CanvasInputs, SiteStyleInputs } from "./use-render-inputs";
 
 /**

@@ -36,7 +36,7 @@ import {
   addressWithoutSection,
   documentBuilderPath,
   sectionAddress,
-} from "./builder-address";
+} from "./mount/builder-address";
 
 /** The query parameter naming where the component view goes back to. */
 const RETURN_PARAM = "return";

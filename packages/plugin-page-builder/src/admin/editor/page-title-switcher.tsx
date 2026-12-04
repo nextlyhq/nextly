@@ -35,7 +35,7 @@ import {
 } from "../new-page/new-page-dialog";
 import { useNewPageFacts } from "../new-page/new-page-facts";
 
-import { builderAddress } from "./builder-address";
+import { builderAddress } from "./mount/builder-address";
 import {
   readRecentPages,
   recentPagesStore,

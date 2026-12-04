@@ -3,7 +3,7 @@
  * caps and component library, and the editor state built from them, with the
  * inline-text surface and the save-as-pattern verb that act on that state.
  *
- * @module @nextlyhq/plugin-page-builder/admin/editor/use-editor-mount
+ * @module @nextlyhq/plugin-page-builder/admin/editor/mount/use-editor-mount
  */
 import {
   blockLabelFrom,
@@ -53,26 +53,26 @@ import {
 import { toast } from "@nextlyhq/ui";
 import { useCallback, useMemo, useRef, useState, type RefObject } from "react";
 
-import type { ComponentFromSelectionAction } from "../../library-contract";
-import { useEditedComponentFacts } from "../component-facts-client";
+import type { ComponentFromSelectionAction } from "../../../library-contract";
+import { useEditedComponentFacts } from "../../component-facts-client";
 import {
   useComponentLibrary,
   type ComponentLibraryRead,
-} from "../component-library-client";
-import type { ComponentActionRequest } from "../ComponentActionPrompt";
-import { ensureEditorBlocksRegistered } from "../contributed-blocks";
-import { readDocumentLimits } from "../page-render-inputs";
+} from "../../component-library-client";
+import type { ComponentActionRequest } from "../../ComponentActionPrompt";
+import { ensureEditorBlocksRegistered } from "../../contributed-blocks";
+import { readDocumentLimits } from "../../page-render-inputs";
 import {
   useMayCreateComponent,
   useMayCreatePattern,
   useMayUpdatePattern,
-} from "../pattern-capability-client";
-import { useEditedComponentVariants } from "../variant-use-client";
+} from "../../pattern-capability-client";
+import { useEditedComponentVariants } from "../../variant-use-client";
+import { useConnectStyleHistory } from "../site-style-history";
 
 import { shellPreferenceStore } from "./editor-preference-stores";
 import { useKeptEditor, type KeptEditorMount } from "./kept-editor";
 import { useRestorableEditorState } from "./restore-as-edit";
-import { useConnectStyleHistory } from "./site-style-history";
 import { documentFrom, PLUGIN_SOURCE } from "./stored-document";
 import { finishInlineEdit } from "./use-host-commit";
 
