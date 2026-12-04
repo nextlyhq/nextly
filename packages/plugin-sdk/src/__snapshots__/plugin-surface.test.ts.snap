@@ -190,6 +190,8 @@ exports[`plugin-sdk public export surface > \`./admin\` surface is unchanged 1`]
   "JsonObject (type)",
   "JsonValue (type)",
   "Label (value)",
+  "LeaveGuard (value)",
+  "LeaveGuardProps (type)",
   "ListColumnsControl (type)",
   "ListColumnsMenu (value)",
   "ListEmpty (type)",
