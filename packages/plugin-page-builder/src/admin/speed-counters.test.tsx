@@ -179,6 +179,8 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
   useDocumentIdentity: () => null,
   // The template's live address, read by the publish question: none here.
   useDocumentValues: () => null,
+  useDocumentFieldsOfType: () => null,
+  usePublishPartsSection: () => undefined,
   navigateTo: vi.fn(),
   // Nor a language the field could know: the component read asks for the
   // app default.

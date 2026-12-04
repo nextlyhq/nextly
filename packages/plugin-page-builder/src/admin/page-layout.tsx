@@ -313,8 +313,12 @@ export function useAskChoicesAgain(): () => void {
  * may hold a field of the same name; the picker must not draw there, register
  * a `layout` field, or write that collection's own switch.
  */
-function useIsPageForm(): boolean {
-  const identity = useDocumentIdentity();
+function useIsPageForm(
+  given?: ReturnType<typeof useDocumentIdentity>
+): boolean {
+  const inEditor = useDocumentIdentity();
+  // Told of the document where drawn outside its editor (a dialog beside it).
+  const identity = given === undefined ? inEditor : given;
   const candidate = identity?.kind === "collection";
   const read = useBuilderRoute<PageCollectionResponse>({
     plugin: PAGE_BUILDER_PLUGIN_NAME,
@@ -398,13 +402,41 @@ export function usePageLayoutAsk<T extends FieldValues>(
   control: Control<T>
 ): { layout: string | null; siteDefault: boolean } {
   const stored = useStoredLayout(control);
-  return useMemo(() => {
-    if (stored === undefined || stored.noHeaderFooter) {
-      return { layout: null, siteDefault: false };
-    }
-    const layout = selectedOf(stored);
-    return { layout, siteDefault: layout === null };
-  }, [stored]);
+  return useMemo(() => layoutAskOf(stored), [stored]);
+}
+
+/**
+ * The same question as the page's stored values answer it: what the form
+ * was last loaded or saved with (its default values, which a save resets),
+ * not a choice made since and unsaved. For a publish of what is stored, such
+ * as the parts chosen in "Choose what to publish…", which a menu opens
+ * without saving. `document` names the page where this is drawn outside its
+ * editor, as that dialog is.
+ */
+export function useSavedPageLayoutAsk<T extends FieldValues>(
+  control: Control<T>,
+  document?: ReturnType<typeof useDocumentIdentity>
+): { layout: string | null; siteDefault: boolean } {
+  const isPage = useIsPageForm(document);
+  const { defaultValues } = useFormState({ control });
+  const saved = defaultValues as Record<string, unknown> | undefined;
+  const layout = saved?.[LAYOUT_FIELD];
+  const noHeaderFooter = saved?.[SWITCH_FIELD] === true;
+  return useMemo(
+    () => layoutAskOf(isPage ? { layout, noHeaderFooter } : undefined),
+    [isPage, layout, noHeaderFooter]
+  );
+}
+
+/** The Layout a publish asks about, for a page's values, or none. */
+function layoutAskOf(
+  stored: { layout: unknown; noHeaderFooter: boolean } | undefined
+): { layout: string | null; siteDefault: boolean } {
+  if (stored === undefined || stored.noHeaderFooter) {
+    return { layout: null, siteDefault: false };
+  }
+  const layout = selectedOf(stored);
+  return { layout, siteDefault: layout === null };
 }
 
 /** The id the stored values select, which the choices are asked about. */
