@@ -39,7 +39,7 @@ import {
   type DocumentCaller,
   type TranslatedDocument,
 } from "./document-access";
-import { restoreStoredTexts } from "./document-texts";
+import { restoreStoredTexts, shownTextValues } from "./document-texts";
 import { readableTexts } from "./document-units";
 import { registeredEntity, translationTableOf } from "./source-review";
 import { translationSuggestionsPresent } from "./suggestion-rows";
@@ -152,10 +152,10 @@ async function wholeDocument(
     { draft: true }
   );
   if (whole === null) throw documentNotFound(document, languages.target);
-  // Read hooks change what a caller is shown, and the field is written whole,
-  // so their output must not be saved into texts the suggestion never touched:
-  // each text the container holds is put back to the value its language stores,
-  // the held draft's included.
+  // The field is written whole, so each text stands as the caller was shown
+  // it, held draft included, as any save of the container writes it. A text
+  // their read withholds was never shown, and is taken from storage, which
+  // keeps what they may not read beside the change.
   const record = await registeredEntity(origin);
   const companion =
     record === null ? null : await translationTableOf(adapter, record);
@@ -166,6 +166,7 @@ async function wholeDocument(
     each => each.name === field
   )?.sharedStructure;
   if (shape === undefined) return whole;
+  const shown = shownTextValues(field, read.written[field], shape);
   const storedValues = await sourceReaderOf({
     db: adapter.getDrizzle(),
     companion,
@@ -202,7 +203,7 @@ async function wholeDocument(
   );
   const texts = new Map(
     [...storedValues].flatMap(([path, each]) =>
-      each.value === undefined || draftPaths.has(path)
+      each.value === undefined || draftPaths.has(path) || shown.has(path)
         ? []
         : [[path, each.value] as const]
     )
