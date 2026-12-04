@@ -386,8 +386,14 @@ function pictured(field: FormFieldDrawing): boolean {
  */
 function drawsChoiceExtras(field: FormFieldDrawing): boolean {
   return (
-    drawsChoices(field) && (laidOut(field) !== undefined || pictured(field))
+    drawsChoices(field) &&
+    (laidOut(field) !== undefined || pictured(field) || shuffled(field))
   );
+}
+
+/** Whether a field's choices are put in a new order by its provider's script. */
+function shuffled(field: FormFieldDrawing): boolean {
+  return drawsChoices(field) && field.shuffle === true;
 }
 
 /**
@@ -410,6 +416,13 @@ export const FORM_CHOICE_CSS: string = [
   "[data-nx-choice-card] img{display:block;max-width:100%;height:auto;border-radius:4px}",
   "[data-nx-choice-card]:has(:checked){border-color:var(--site-color-primary,currentColor);box-shadow:inset 0 0 0 1px var(--site-color-primary,currentColor)}",
   "[data-nx-choice-card]:has(:focus-visible){outline:2px solid var(--site-color-text,currentColor);outline-offset:2px}",
+  // A shuffled list is out of sight until its provider's script has put it
+  // in order, so it never shows one order and then another; only on a
+  // screen, only where scripts run, and shown after a moment in the order
+  // given if the script never does. The script reveals it from its own
+  // shadow root, never by changing these nodes.
+  "@media screen and (scripting:enabled){[data-nx-shuffle]{opacity:0;animation:nx-choices-ordered 0s 1.5s forwards}}",
+  "@keyframes nx-choices-ordered{to{opacity:1}}",
 ].join("");
 
 /** The key the choice rules are hoisted under, once per page. */
@@ -582,10 +595,15 @@ function drawChoices(
       <legend>{labelWords(field, args)}</legend>
       {/*
         Laid out by the choice rules where the field asks for columns, a row,
-        or pictures; drawn as before otherwise.
+        pictures or a shuffle; drawn as before otherwise.
       */}
       {drawsChoiceExtras(field) ? (
-        <div data-nx-choices={layout ?? "list"}>{choices}</div>
+        <div
+          data-nx-choices={layout ?? "list"}
+          {...(shuffled(field) ? { "data-nx-shuffle": "" } : {})}
+        >
+          {choices}
+        </div>
       ) : (
         choices
       )}

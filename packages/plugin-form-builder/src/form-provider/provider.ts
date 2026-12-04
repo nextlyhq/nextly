@@ -302,6 +302,12 @@ function describedFields(
   const uploads = fields.some(
     field => field.provider?.["forms-upload"] !== undefined
   );
+  // Choices the script orders or holds to a number of picks need it too.
+  const choices = fields.some(
+    field =>
+      field.shuffle === true ||
+      field.provider?.["forms-picks-message"] !== undefined
+  );
   const oneResponse = publicOneResponse(normalizeFormSettings(row.settings));
   if (oneResponse !== undefined) {
     fields.push({
@@ -313,7 +319,10 @@ function describedFields(
   }
   const check = publicBotCheck(row.settings, parts.config.spamProtection);
   if (check === undefined || check === null) {
-    return { fields, script: oneResponse !== undefined || uploads };
+    return {
+      fields,
+      script: oneResponse !== undefined || uploads || choices,
+    };
   }
   // The answer the bot check's widget fills in, posted with the form. The
   // plugin's own script draws the widget; the block never reads these.
@@ -614,7 +623,7 @@ export function formsProvider(parts: FormsProviderParts): FormProvider {
             script: {
               module: `${API_MOUNT}/plugins/${PLUGIN_NAME}${BOT_CHECK_SCRIPT_PATH}`,
               reason:
-                "Draws the form's bot check and its browser token, and uploads its files as they are picked.",
+                "Draws the form's bot check and its browser token, uploads its files as they are picked, and orders and counts its choices.",
             },
           }
         : {}),

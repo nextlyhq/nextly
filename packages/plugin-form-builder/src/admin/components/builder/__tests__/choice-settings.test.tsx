@@ -444,3 +444,75 @@ describe("a choice field's values", () => {
     expect(screen.getByDisplayValue("north")).toBeInTheDocument();
   });
 });
+
+describe("a choice field's shuffle and number of picks", () => {
+  const DAYS: AnyFormField = {
+    ...LOCATION,
+    name: "days",
+    label: "Days",
+    allowMultiple: true,
+  } as AnyFormField;
+
+  it("shuffles a radio list's choices once switched on, and stops again", async () => {
+    const { user, saved } = view([PLAN]);
+    await open(user, "Plan");
+    const shuffle = screen.getByRole("checkbox", { name: /Shuffle choices/ });
+    await user.click(shuffle);
+    await save(user);
+    expect(saved()[0]).toMatchObject({ shuffleChoices: true });
+
+    await user.click(screen.getByRole("checkbox", { name: /Shuffle choices/ }));
+    await save(user);
+    expect(saved()[0]).not.toHaveProperty("shuffleChoices");
+  });
+
+  it("saves the fewest and most picks a dropdown taking several asks for", async () => {
+    const { user, saved } = view([DAYS]);
+    await open(user, "Days");
+    await user.type(
+      screen.getByRole("spinbutton", { name: "Fewest picks" }),
+      "1"
+    );
+    await user.type(
+      screen.getByRole("spinbutton", { name: "Most picks" }),
+      "2"
+    );
+    await save(user);
+    expect(saved()[0]).toMatchObject({ choiceLimits: { min: 1, max: 2 } });
+
+    // Both cleared: no limits at all, stored as nothing.
+    await user.clear(screen.getByRole("spinbutton", { name: "Fewest picks" }));
+    await user.clear(screen.getByRole("spinbutton", { name: "Most picks" }));
+    await save(user);
+    expect(saved()[0]).not.toHaveProperty("choiceLimits");
+  });
+
+  it("says when the picks asked for can't be met", async () => {
+    const { user } = view([DAYS]);
+    await open(user, "Days");
+    await user.type(
+      screen.getByRole("spinbutton", { name: "Fewest picks" }),
+      "2"
+    );
+    await user.type(
+      screen.getByRole("spinbutton", { name: "Most picks" }),
+      "1"
+    );
+    expect(
+      screen.getByText("The most picks can't be fewer than the fewest.")
+    ).toBeInTheDocument();
+  });
+
+  it("offers no number of picks on a one-choice dropdown or a radio list", async () => {
+    const { user } = view([LOCATION, PLAN]);
+    await open(user, "Location");
+    // Must-be-found: its choices are drawn.
+    expect(screen.getByDisplayValue("North")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("spinbutton", { name: "Fewest picks" })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("checkbox", { name: /Shuffle choices/ })
+    ).not.toBeInTheDocument();
+  });
+});

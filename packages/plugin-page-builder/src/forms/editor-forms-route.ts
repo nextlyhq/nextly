@@ -155,6 +155,7 @@ const FORM_FIELD_DRAWING = z.object({
     .optional()
     .catch(undefined),
   other: FORM_OTHER_DRAWING.optional().catch(undefined),
+  shuffle: z.boolean().optional().catch(undefined),
   accept: z.string().max(500).optional(),
   maxSize: z.number().optional().catch(undefined),
   maxFiles: z.number().optional().catch(undefined),

@@ -606,6 +606,16 @@ export interface FormFieldDescription {
    * @experimental
    */
   readonly other?: FormOtherChoice;
+  /**
+   * Whether a `radio` or `checkbox` field's choices are put in a new order
+   * for each visitor, by the provider's own script. The block draws them in
+   * the order given, kept from sight until the script has ordered them
+   * (shown after a moment if it never does), and as given, in sight, where
+   * the page runs no script.
+   *
+   * @experimental
+   */
+  readonly shuffle?: boolean;
   /** The file types a `file` field takes, as the `accept` attribute. */
   readonly accept?: string;
   /**

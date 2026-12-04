@@ -52,6 +52,7 @@ import type {
   AnyFormField,
   ChoiceExtras,
   ChoiceLayout,
+  ChoiceLimits,
 } from "../../../types";
 import { enforcedValidationRules } from "../../../utils/enforced-validation";
 import { oneResponseEmailField } from "../../../utils/field-references";
@@ -238,6 +239,7 @@ function FormChoices(props: FieldSettingsControlProps): JSX.Element {
           }
         />
       )}
+      {several && <PickLimitsSettings {...props} />}
       {field.type === "select" && !several && <EmptyChoice {...props} />}
     </div>
   );
@@ -345,6 +347,79 @@ function ChoiceExtrasSettings(props: FieldSettingsControlProps): JSX.Element {
           Columns become one on a narrow screen.
         </p>
       </div>
+      <Toggle
+        id={`${field.id}-shuffle`}
+        label="Shuffle choices"
+        help="Each visitor sees the choices in a new order. “Other” stays last."
+        checked={extras.shuffleChoices === true}
+        readOnly={readOnly}
+        // Off is stored as nothing, as a field saved before the setting is.
+        onChange={on => set({ shuffleChoices: on ? true : undefined })}
+      />
+    </div>
+  );
+}
+
+/**
+ * How many choices a dropdown taking several asks for: two numbers, blank
+ * for no limit, the same in both for exactly that many. A pair that can't
+ * be met is said at once; the form's own check refuses to save it.
+ */
+function PickLimitsSettings(props: FieldSettingsControlProps): JSX.Element {
+  const { field, readOnly, onChange } = props;
+  const limits = (fromPanelField(field) as { choiceLimits?: ChoiceLimits })
+    .choiceLimits;
+  const setLimit = (key: "min" | "max", value: number | undefined) => {
+    const next = { ...limits, [key]: value };
+    // A bound left blank is stored as none, and no bounds as no setting.
+    const kept: ChoiceLimits = {
+      ...(next.min === undefined ? {} : { min: next.min }),
+      ...(next.max === undefined ? {} : { max: next.max }),
+    };
+    const choiceLimits =
+      kept.min === undefined && kept.max === undefined ? undefined : kept;
+    onChange(withFormOnly(field, { choiceLimits }));
+  };
+  const fewestId = `${field.id}-fewest-picks`;
+  const mostId = `${field.id}-most-picks`;
+  const unmet =
+    limits?.min !== undefined &&
+    limits.max !== undefined &&
+    limits.max < limits.min;
+  return (
+    <div className="space-y-2">
+      <div className="grid grid-cols-2 gap-3">
+        {[
+          { id: fewestId, label: "Fewest picks", key: "min" as const },
+          { id: mostId, label: "Most picks", key: "max" as const },
+        ].map(each => (
+          <div key={each.key} className="space-y-1">
+            <Label htmlFor={each.id}>{each.label}</Label>
+            <Input
+              id={each.id}
+              type="number"
+              min={1}
+              step={1}
+              inputMode="numeric"
+              value={limits?.[each.key] ?? ""}
+              disabled={readOnly}
+              aria-invalid={unmet}
+              onChange={e =>
+                setLimit(each.key, numberOrUndefined(e.target.value))
+              }
+            />
+          </div>
+        ))}
+      </div>
+      {unmet ? (
+        <p role="alert" className="text-xs text-destructive">
+          The most picks can&apos;t be fewer than the fewest.
+        </p>
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          Blank for no limit. The same in both asks for exactly that many.
+        </p>
+      )}
     </div>
   );
 }

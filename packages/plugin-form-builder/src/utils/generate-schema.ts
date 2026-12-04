@@ -32,6 +32,7 @@ import type {
   ConsentFormField,
 } from "../types";
 
+import { pickCountRefusal, pickLimitsOf } from "./choice-limits";
 import { consentAnswerOf } from "./consent";
 import { ENFORCED_VALIDATION_RULES } from "./enforced-validation";
 import { otherAnswerRefusal, otherChoiceOf } from "./other-choice";
@@ -422,35 +423,48 @@ function otherAnswer(values: readonly string[]): z.ZodTypeAny {
 }
 
 /**
+ * A set of checkboxes' answers held to the number of picks it asks for,
+ * where it asks for one: a count outside it is refused with the rule's own
+ * words. Left with none is for `required` to judge.
+ */
+function withPickLimits<T extends z.ZodType<unknown[]>>(
+  schema: T,
+  field: SelectFormField
+): z.ZodType<unknown[]> {
+  const limits = pickLimitsOf(field);
+  if (limits === undefined) return schema;
+  return schema.superRefine((picked, context) => {
+    const refusal = pickCountRefusal(picked.length, limits);
+    if (refusal !== undefined) {
+      context.addIssue({ code: "custom", message: refusal });
+    }
+  });
+}
+
+/**
  * Generate schema for select field.
  */
 function generateSelectSchema(field: SelectFormField): z.ZodTypeAny {
   const validValues = field.options.map(opt => opt.value);
 
-  // A set of checkboxes offering Other keeps a typed answer beside its picks.
-  if (field.allowMultiple && otherChoiceOf(field) !== undefined) {
-    const schema = z.array(otherAnswer(validValues));
-    if (field.required) {
-      return schema.min(
-        1,
-        customMessage(field) || "Please select at least one option"
-      );
-    }
-    return schema.optional();
-  }
-
   if (field.allowMultiple) {
-    // Multi-select: array of valid values
-    const schema = z.array(z.enum(validValues as [string, ...string[]]));
-
-    if (field.required) {
-      return schema.min(
-        1,
-        customMessage(field) || "Please select at least one option"
-      );
-    }
-
-    return schema.optional();
+    // A set of checkboxes offering Other keeps a typed answer beside its
+    // picks; one without takes only its choices' values.
+    const answers = z.array(
+      otherChoiceOf(field) === undefined
+        ? z.enum(validValues as [string, ...string[]])
+        : otherAnswer(validValues)
+    );
+    const schema = withPickLimits(
+      field.required
+        ? answers.min(
+            1,
+            customMessage(field) || "Please select at least one option"
+          )
+        : answers,
+      field
+    );
+    return field.required ? schema : schema.optional();
   }
 
   // Single select

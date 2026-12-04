@@ -65,6 +65,7 @@ export type FormValidationErrorCode =
   | "FILE_MAX_SIZE_INVALID"
   | "CONSENT_TEXT_REQUIRED"
   | "OTHER_VALUE_TAKEN"
+  | "CHOICE_LIMITS_INVALID"
   // Conditional logic errors
   | "CONDITIONS_REQUIRED"
   | "CONDITION_FIELD_REQUIRED"
@@ -350,6 +351,54 @@ function validateOptions(
   }
 
   errors.push(...otherValueCollisions(field, path));
+  errors.push(...choiceLimitProblems(field, path));
+}
+
+/** A whole number of at least one, or nothing set. */
+function pickCount(value: unknown): boolean {
+  return (
+    value === undefined ||
+    (typeof value === "number" && Number.isInteger(value) && value >= 1)
+  );
+}
+
+/**
+ * Why a set of checkboxes' limits on its picks can't be met, if they can't:
+ * each a whole number from one, `max` no less than `min`, and no more than
+ * the choices there are, "Other" counted. One rule for a form in code and
+ * one saved from the admin.
+ */
+export function choiceLimitProblems(
+  field: FormField,
+  path: string
+): FormValidationError[] {
+  const raw = field as {
+    choiceLimits?: unknown;
+    options?: unknown;
+  };
+  if (raw.choiceLimits === undefined || raw.choiceLimits === null) return [];
+  const limits = raw.choiceLimits as { min?: unknown; max?: unknown };
+  const choices =
+    (Array.isArray(raw.options) ? raw.options.length : 0) +
+    (otherChoiceOf(field) === undefined ? 0 : 1);
+  const { min, max } = limits;
+  const met =
+    typeof limits === "object" &&
+    pickCount(min) &&
+    pickCount(max) &&
+    (typeof min !== "number" || typeof max !== "number" || max >= min) &&
+    (typeof max !== "number" || max <= choices) &&
+    (typeof min !== "number" || min <= choices);
+  return met
+    ? []
+    : [
+        {
+          path: `${path}.choiceLimits`,
+          message:
+            "The fewest and most picks must be whole numbers from 1, the most no less than the fewest, and neither more than the choices",
+          code: "CHOICE_LIMITS_INVALID",
+        },
+      ];
 }
 
 /**
