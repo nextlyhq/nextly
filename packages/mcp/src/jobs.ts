@@ -40,13 +40,18 @@ export const TASKS_EXTENSION = "io.modelcontextprotocol/tasks";
  */
 const TASK_POLL_INTERVAL_MS = 5_000;
 
-/** A task's status, as the Tasks extension names them. */
-type TaskStatus = "working" | "completed" | "failed" | "cancelled";
+/**
+ * A task's status, as the Tasks extension names them. A task here is never
+ * `failed`, which the extension keeps for a fault of the protocol itself: a
+ * run that ran and failed is a completed task whose result is a tool error.
+ */
+type TaskStatus = "working" | "completed" | "cancelled";
 
 /** The run states that end a run, and the task status each becomes. */
 const FINAL_STATUS: Readonly<Record<string, TaskStatus>> = {
   done: "completed",
-  failed: "failed",
+  // Its result is the tool error the call would have answered at once.
+  failed: "completed",
   cancelled: "cancelled",
 };
 

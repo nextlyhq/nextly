@@ -18,6 +18,7 @@
  * @experimental
  */
 import {
+  MissingRequiredClientCapabilityError,
   ProtocolError,
   ProtocolErrorCode,
   type CallToolResult,
@@ -762,15 +763,16 @@ const TASK_PARAMS = z.object({
 
 /**
  * Refuses a Tasks request whose own `_meta` envelope doesn't declare the
- * extension, as a server without it would answer: to an app that didn't
- * declare it, the Tasks methods don't exist, and its long runs are followed
- * through the status and cancel tools instead.
+ * extension, as the extension has a server answer one: Missing Required
+ * Client Capability, naming the extension the request would need. An app
+ * that didn't declare it follows its long runs through the status and
+ * cancel tools instead.
  */
 function refuseUndeclared(envelope: unknown, method: string): void {
   if (!declaresTasks(envelope)) {
-    throw new ProtocolError(
-      ProtocolErrorCode.MethodNotFound,
-      `Method not found: ${method}`
+    throw new MissingRequiredClientCapabilityError(
+      { requiredCapabilities: { extensions: { [TASKS_EXTENSION]: {} } } },
+      `${method} needs the Tasks extension declared on the request.`
     );
   }
 }
@@ -814,33 +816,40 @@ function taskRefusal(
 }
 
 /**
- * A failed run as the error a failed task carries: what the engine says went
- * wrong, in words an agent may be shown, with its code as data.
+ * A failed run's outcome: the tool error its call would have answered had
+ * the run failed at once, with the engine's code and words, bounded, in the
+ * error answer every refused call gets. The Tasks extension has a run that
+ * ran and failed reported this way, as a completed task, and keeps a failed
+ * task for a fault of the protocol itself.
  */
-function failedRun(job: OperationJob): {
-  readonly code: number;
-  readonly message: string;
-  readonly data: { readonly code: string };
-} {
-  return {
-    code: ProtocolErrorCode.InternalError,
-    message: cut(
-      job.failure?.message ?? "The background run failed.",
-      MAX_FAILURE_MESSAGE_CHARACTERS
-    ),
-    data: {
+function failedRunAnswer(
+  binding: ToolBinding<unknown>,
+  tool: ServedTool,
+  job: OperationJob
+): CallToolResult {
+  return errorAnswer(
+    new NextlyError({
       code: cut(
         job.failure?.code ?? "INTERNAL_ERROR",
         MAX_FAILURE_CODE_CHARACTERS
       ),
-    },
-  };
+      publicMessage: cut(
+        job.failure?.message ?? "The background run failed.",
+        MAX_FAILURE_MESSAGE_CHARACTERS
+      ),
+    }),
+    {
+      requestId: requestIdFor(binding),
+      logger: binding.logger,
+      tool: tool.name,
+    }
+  );
 }
 
 /**
- * The most characters a failed task's message and code hold. The engine's
- * failure can carry anything a run met, and a task's answer passes no answer
- * cap, so each is bounded here.
+ * The most characters a failed run's message and code hold in its tool
+ * error. The engine's failure can carry anything a run met, and a task's
+ * answer passes no answer cap, so each is bounded here.
  */
 const MAX_FAILURE_MESSAGE_CHARACTERS = 1_000;
 const MAX_FAILURE_CODE_CHARACTERS = 100;
@@ -1237,12 +1246,11 @@ export function toolSetWithTable<Caller>(
             // protocol library marks only the outermost result it sends.
             result: {
               resultType: "complete",
-              ...(await finishedAnswer(server, binding, tool, job, format)),
+              ...(job.state === "failed"
+                ? failedRunAnswer(binding, tool, job)
+                : await finishedAnswer(server, binding, tool, job, format)),
             },
           };
-        }
-        if (state.status === "failed") {
-          return { resultType: "complete", ...state, error: failedRun(job) };
         }
         return { resultType: "complete", ...state };
       }
