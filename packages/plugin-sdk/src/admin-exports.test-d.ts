@@ -429,6 +429,7 @@ expectTypeOf<adminEntry.FieldTypeSettings>().toEqualTypeOf<{
       ComponentType<adminEntry.FieldSettingsControlProps>
     >
   >;
+  definesDefault?: boolean;
 }>();
 // The field it edits carries the definition's own keys, so a surface can map
 // its storage to and from it.

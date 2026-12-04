@@ -200,10 +200,193 @@ describe("the forms plugin as a provider", () => {
       submitText: "Ask us",
       afterSending: { kind: "message", message: "Thanks & welcome !" },
       encoding: "urlencoded",
+      // Read with no language: the words the block writes itself, in English.
+      words: {
+        choose: "Choose…",
+        required: "required",
+        requiredNote: "Required",
+        sent: "Thank you for your submission!",
+        invalid:
+          "Some answers weren't accepted. Please check them and send again.",
+        closed: "This form isn't taking answers right now.",
+        error: "Something went wrong. Please try again.",
+        refused: "Please check this answer.",
+      },
     });
     expect(reads[0]).toEqual({
       where: { id: { equals: "f1" } },
       access: PUBLIC.access,
+    });
+  });
+
+  describe("in the page's language", () => {
+    /** A form whose author wrote no button words, with an Other choice. */
+    const UNWORDED = {
+      ...CONTACT,
+      settings: {},
+      fields: [
+        {
+          name: "topic",
+          label: "Sujet",
+          type: "radio",
+          options: [{ label: "Ventes", value: "sales" }],
+          otherChoice: {},
+        },
+        {
+          name: "days",
+          label: "Jours",
+          type: "select",
+          allowMultiple: true,
+          required: true,
+          options: [{ label: "Lundi", value: "mon" }],
+        },
+      ],
+    };
+
+    it("gives the words its author did not write in that language", async () => {
+      const { forms } = provider([UNWORDED]);
+      const described = await forms.describe("f1", { ...PUBLIC, locale: "fr" });
+      if ("unavailable" in described) throw new Error("described as gone");
+      expect(described.submitText).toBe("Envoyer");
+      expect(described.words?.choose).toBe("Sélectionnez…");
+      expect(described.words?.requiredNote).toBe("Obligatoire");
+      expect(described.fields[0]?.other?.label).toBe("Autre");
+      expect(described.fields[0]?.other?.placeholder).toBe("Veuillez préciser");
+    });
+
+    it("gives each choice field the reason the server may refuse it for", async () => {
+      const { forms } = provider([UNWORDED]);
+      const described = await forms.describe("f1", { ...PUBLIC, locale: "fr" });
+      if ("unavailable" in described) throw new Error("described as gone");
+      expect(described.fields.map(field => field.refusal)).toEqual([
+        "Veuillez préciser votre autre réponse.",
+        "Veuillez sélectionner au moins une option.",
+      ]);
+    });
+
+    it("takes the site's own words first", async () => {
+      const { forms } = provider([UNWORDED], {
+        words: { "fr-CA": { submit: "Soumettre" } },
+      });
+      const described = await forms.describe("f1", {
+        ...PUBLIC,
+        locale: "fr-CA",
+      });
+      if ("unavailable" in described) throw new Error("described as gone");
+      expect(described.submitText).toBe("Soumettre");
+      // The rest from the plugin's own, by the base language.
+      expect(described.words?.choose).toBe("Sélectionnez…");
+    });
+
+    it("thanks a visitor in that language where its author wrote no message", async () => {
+      const { forms } = provider([
+        { ...UNWORDED, settings: {} },
+        { ...UNWORDED, id: "f2", settings: { successMessage: "Merci !" } },
+        // The older spelling of the same setting.
+        { ...UNWORDED, id: "f3", settings: { confirmationMessage: "Bravo !" } },
+      ]);
+      const messageOf = async (ref: string, locale?: string) => {
+        const described = await forms.describe(ref, {
+          ...PUBLIC,
+          ...(locale === undefined ? {} : { locale }),
+        });
+        if ("unavailable" in described) throw new Error("described as gone");
+        return described.afterSending;
+      };
+      expect(await messageOf("f1", "fr")).toEqual({
+        kind: "message",
+        message: "Merci pour votre envoi !",
+      });
+      // English as it always read.
+      expect(await messageOf("f1")).toEqual({
+        kind: "message",
+        message: "Thank you for your submission!",
+      });
+      expect(await messageOf("f2", "fr")).toEqual({
+        kind: "message",
+        message: "Merci !",
+      });
+      expect(await messageOf("f3", "fr")).toEqual({
+        kind: "message",
+        message: "Bravo !",
+      });
+    });
+
+    it("reads the English defaults the Form Builder saves as no words of the author's", async () => {
+      // What the builder stores for a form whose author changed neither.
+      const { forms } = provider([
+        {
+          ...UNWORDED,
+          settings: {
+            confirmationType: "message",
+            submitButtonText: "Submit",
+            successMessage: "Thank you for your submission!",
+          },
+        },
+      ]);
+      const described = await forms.describe("f1", { ...PUBLIC, locale: "fr" });
+      if ("unavailable" in described) throw new Error("described as gone");
+      expect(described.submitText).toBe("Envoyer");
+      expect(described.afterSending).toEqual({
+        kind: "message",
+        message: "Merci pour votre envoi !",
+      });
+    });
+
+    it("reads a page with no language in the site's default language", async () => {
+      // A site whose default language is French: its default pages name none.
+      const { forms } = provider(
+        [UNWORDED],
+        {},
+        {
+          publicAddresses: { defaultLanguage: async () => "fr" },
+        }
+      );
+      const described = await forms.describe("f1", PUBLIC);
+      if ("unavailable" in described) throw new Error("described as gone");
+      expect(described.submitText).toBe("Envoyer");
+    });
+
+    it("takes the site's English words on a site with no languages", async () => {
+      const { forms } = provider(
+        [UNWORDED],
+        { words: { en: { submit: "Ask us" } } },
+        {
+          publicAddresses: { defaultLanguage: async () => "en" },
+        }
+      );
+      const described = await forms.describe("f1", PUBLIC);
+      if ("unavailable" in described) throw new Error("described as gone");
+      expect(described.submitText).toBe("Ask us");
+    });
+
+    it("gives a required radio list offering Other no reason of its own", async () => {
+      const { forms } = provider([
+        {
+          ...UNWORDED,
+          fields: [{ ...UNWORDED.fields[0], required: true }],
+        },
+      ]);
+      const described = await forms.describe("f1", { ...PUBLIC, locale: "fr" });
+      if ("unavailable" in described) throw new Error("described as gone");
+      // Nothing picked, or Other picked and left empty: the form's general
+      // words, not one reason that may be the wrong one.
+      expect(described.fields[0]?.refusal).toBeUndefined();
+      expect(described.words?.refused).toBe("Veuillez vérifier cette réponse.");
+    });
+
+    it("says a closed form is closed in that language where its author wrote nothing", async () => {
+      const { forms } = provider([
+        {
+          ...UNWORDED,
+          status: "closed",
+          wentLiveAt: "2026-11-01T00:00:00.000Z",
+        },
+      ]);
+      expect(await forms.describe("f1", { ...PUBLIC, locale: "de" })).toEqual({
+        unavailable: "closed",
+        message: "Dieses Formular nimmt derzeit keine Antworten an.",
+      });
     });
   });
 

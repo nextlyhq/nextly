@@ -233,9 +233,21 @@ describe("describing a picked form for the canvas", () => {
           max: 9,
           pattern: "[a-z]+",
           provider: { "shown-if": "x" },
+          refusal: "Please say what your other answer is.",
           width: "50%",
         },
       ],
+      // The words the block writes itself, in the form's language.
+      words: {
+        choose: "Elige…",
+        required: "obligatorio",
+        requiredNote: "Obligatorio",
+        sent: "Gracias.",
+        invalid: "Revisa las respuestas.",
+        closed: "Cerrado.",
+        error: "Algo ha fallado.",
+        refused: "Revisa esta respuesta.",
+      },
     };
     const forms = provider([
       {

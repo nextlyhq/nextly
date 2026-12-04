@@ -19,6 +19,7 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import {
   Button,
+  Checkbox,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -27,6 +28,9 @@ import {
   DialogTitle,
   Input,
   Label,
+  RadioGroup,
+  RadioGroupItem,
+  Switch,
   Tabs,
   TabsContent,
   TabsList,
@@ -34,7 +38,14 @@ import {
   Textarea,
   IconField,
 } from "@nextlyhq/ui";
-import { useState, useCallback, useMemo, type JSX } from "react";
+import {
+  useState,
+  useCallback,
+  useId,
+  useMemo,
+  type JSX,
+  type ReactNode,
+} from "react";
 
 import { loadLucideIcons } from "@admin/components/features/entries/fields/special/lucide-icon-source";
 import {
@@ -127,6 +138,32 @@ export interface FieldOptionsEditorProps {
    * Off by default, so a surface whose options are words alone is unchanged.
    */
   pictures?: "images" | "icons";
+  /**
+   * Mark the field's default on its option's row: a radio where the field
+   * takes one answer, a checkbox on each row where it takes several. Off by
+   * default, so a surface that sets its default elsewhere is unchanged.
+   */
+  defaults?: OptionDefaults;
+  /**
+   * Keep the stored values behind a "Show values" switch, each value taken
+   * from its label meanwhile. The switch starts on, and stays on, while a
+   * value differs from the one its label gives, or two values collide, so a
+   * value set by hand is never out of sight. Off by default: values shown.
+   */
+  valuesSwitch?: boolean;
+}
+
+/**
+ * The field's default, as {@link FieldOptionsEditorProps.defaults} marks it
+ * on the rows: the values chosen, and whether several may be.
+ */
+export interface OptionDefaults {
+  /** A checkbox on each row where `true`, a radio otherwise. */
+  readonly several: boolean;
+  /** The values chosen as the default; none where empty. */
+  readonly chosen: readonly string[];
+  /** Called with the values chosen next, in the options' order. */
+  readonly onDefaultsChange: (values: string[]) => void;
 }
 
 /** Mint a collision-resistant option id under the given prefix. */
@@ -268,6 +305,59 @@ interface SortableOptionRowProps {
     readonly kind: "images" | "icons";
     readonly onChange: (id: string, picture: OptionPictureValue) => void;
   };
+  /** Where the surface marks its default on the rows: this row's mark. */
+  defaultMark: DefaultMark | undefined;
+  /** Whether the stored value's input is drawn. */
+  showValue: boolean;
+}
+
+/** One row's default mark: its control, whether it is on, and its toggle. */
+interface DefaultMark {
+  /** A radio of the list's one group, or a checkbox of its own. */
+  readonly type: "radio" | "checkbox";
+  readonly checked: boolean;
+  /** A checkbox's toggle; a radio is chosen through its group. */
+  readonly onToggle: () => void;
+}
+
+/**
+ * The mark on an option's row that makes it the default: a native radio or
+ * checkbox, named per option, so a keyboard and a screen reader reach each
+ * one. An option with no value yet can't be a default.
+ */
+function OptionDefaultMark({
+  option,
+  disabled,
+  mark,
+}: {
+  option: FieldOption;
+  disabled: boolean;
+  mark: DefaultMark;
+}): JSX.Element {
+  const name = optionName(option);
+  const off = disabled || option.value === "";
+  // Shown on hover, so the mark says what it is to a pointer too.
+  if (mark.type === "radio") {
+    return (
+      <RadioGroupItem
+        value={option.value}
+        disabled={off}
+        aria-label={`Make ${name} the default`}
+        title="The default choice"
+        className="shrink-0"
+      />
+    );
+  }
+  return (
+    <Checkbox
+      checked={mark.checked}
+      disabled={off}
+      onCheckedChange={mark.onToggle}
+      aria-label={`Make ${name} a default`}
+      title="A default choice"
+      className="shrink-0"
+    />
+  );
 }
 
 /** How an option is named to a screen reader: its label, value, or "option". */
@@ -478,6 +568,8 @@ function SortableOptionRow({
   onDelete,
   onDescriptionChange,
   pictures,
+  defaultMark,
+  showValue,
 }: SortableOptionRowProps) {
   const {
     attributes,
@@ -508,6 +600,13 @@ function SortableOptionRow({
       >
         <Icons.GripVertical className="h-4 w-4" />
       </button>
+      {defaultMark === undefined ? null : (
+        <OptionDefaultMark
+          option={option}
+          disabled={disabled}
+          mark={defaultMark}
+        />
+      )}
       <div className="flex-1">
         <Input
           aria-label="Option label"
@@ -518,16 +617,18 @@ function SortableOptionRow({
           className="h-7 text-sm"
         />
       </div>
-      <div className="flex-1">
-        <Input
-          aria-label="Option value"
-          value={option.value}
-          disabled={disabled}
-          onChange={event => onValueChange(option.id, event.target.value)}
-          placeholder="Value"
-          className="h-7 font-mono text-sm"
-        />
-      </div>
+      {showValue ? (
+        <div className="flex-1">
+          <Input
+            aria-label="Option value"
+            value={option.value}
+            disabled={disabled}
+            onChange={event => onValueChange(option.id, event.target.value)}
+            placeholder="Value"
+            className="h-7 font-mono text-sm"
+          />
+        </div>
+      ) : null}
       <Button
         type="button"
         variant="ghost"
@@ -613,6 +714,335 @@ function usePictureRow(
   );
 }
 
+/** Whether the values are shown, why they must be, and the switch's toggle. */
+interface ValuesShown {
+  readonly shown: boolean;
+  /** True while a value set by hand, or a collision, keeps them in sight. */
+  readonly needed: boolean;
+  readonly ask: (shown: boolean) => void;
+}
+
+/**
+ * Whether the stored values are shown: always without the switch; with it,
+ * once asked, or while a value differs from the one its label gives or two
+ * values collide, so a value set by hand is never out of sight.
+ */
+function useValuesShown(
+  options: readonly FieldOption[],
+  duplicateValues: readonly string[],
+  valuesSwitch: boolean | undefined
+): ValuesShown {
+  const [asked, ask] = useState(false);
+  const needed =
+    duplicateValues.length > 0 ||
+    options.some(
+      option =>
+        option.value !== "" && option.value !== valueFromLabel(option.label)
+    );
+  return { shown: valuesSwitch !== true || asked || needed, needed, ask };
+}
+
+/**
+ * Each row's default mark: a radio in one group where the field takes one
+ * answer, a checkbox where it takes several, ticks kept in the options'
+ * order whichever was ticked first.
+ */
+function defaultMarks(
+  options: readonly FieldOption[],
+  defaults: OptionDefaults | undefined
+): (option: FieldOption) => DefaultMark | undefined {
+  return option => {
+    if (defaults === undefined) return undefined;
+    const checked = defaults.chosen.includes(option.value);
+    const several = (): string[] => {
+      const next = new Set(defaults.chosen);
+      if (checked) next.delete(option.value);
+      else next.add(option.value);
+      return options.map(each => each.value).filter(value => next.has(value));
+    };
+    return {
+      type: defaults.several ? "checkbox" : "radio",
+      checked,
+      onToggle: () =>
+        defaults.onDefaultsChange(
+          defaults.several ? several() : [option.value]
+        ),
+    };
+  };
+}
+
+/**
+ * The columns' captions, above the inputs they name, as a table's headings
+ * are: room over the default marks where they are drawn, and the values'
+ * caption only while they are shown.
+ */
+function OptionCaptions({
+  defaults,
+  values,
+}: {
+  defaults: OptionDefaults | undefined;
+  values: ValuesShown;
+}): JSX.Element {
+  return (
+    <div
+      data-testid="field-options-captions"
+      className="flex items-center gap-2 px-2 text-xs text-muted-foreground"
+    >
+      <div className="w-6" />
+      {/* Over the marks, which say what they are on hover. */}
+      {defaults === undefined ? null : <div className="w-4" />}
+      <div className="flex-1">Label (displayed)</div>
+      {values.shown ? <div className="flex-1">Value (stored)</div> : null}
+      <div className="w-7" />
+    </div>
+  );
+}
+
+/**
+ * The option rows, inside one radio group where the field takes one answer,
+ * so its default is one choice, moved between with the arrow keys.
+ */
+function DefaultGroup({
+  defaults,
+  children,
+}: {
+  defaults: OptionDefaults | undefined;
+  children: ReactNode;
+}): JSX.Element {
+  if (defaults === undefined || defaults.several) {
+    return <div className="space-y-1.5">{children}</div>;
+  }
+  return (
+    <RadioGroup
+      value={defaults.chosen[0] ?? ""}
+      onValueChange={value => defaults.onDefaultsChange([value])}
+      aria-label="Default choice"
+      className="grid-cols-1 gap-1.5"
+    >
+      {children}
+    </RadioGroup>
+  );
+}
+
+/** "Clear default", shown while the field has one. */
+function ClearDefault({
+  defaults,
+  disabled,
+}: {
+  defaults: OptionDefaults | undefined;
+  disabled: boolean;
+}): JSX.Element | null {
+  if (defaults === undefined || defaults.chosen.length === 0) return null;
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="md"
+      disabled={disabled}
+      onClick={() => defaults.onDefaultsChange([])}
+      className="h-6 text-xs"
+    >
+      Clear default
+    </Button>
+  );
+}
+
+/**
+ * The "Show values" switch, where offered: held on, and saying why, while
+ * the values are needed.
+ */
+function ShowValuesSwitch({
+  id,
+  offered,
+  count,
+  values,
+  disabled,
+}: {
+  id: string;
+  /** Whether the surface asks for it. */
+  offered: boolean | undefined;
+  /** How many options there are; drawn only once there is one. */
+  count: number;
+  values: ValuesShown;
+  disabled: boolean;
+}): JSX.Element | null {
+  if (offered !== true || count === 0) return null;
+  return (
+    <div className="space-y-1 px-2">
+      <div className="flex items-center gap-2">
+        <Switch
+          id={id}
+          checked={values.shown}
+          disabled={disabled || values.needed}
+          onCheckedChange={checked => values.ask(checked === true)}
+        />
+        <Label htmlFor={id} className="whitespace-nowrap text-xs font-normal">
+          Show values
+        </Label>
+      </div>
+      {/* On a line of its own, so the switch's words never wrap beside it. */}
+      {values.needed ? (
+        <p className="text-xs text-muted-foreground">
+          A value differs from its label, so values stay shown.
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * The Import button and its dialog: options pasted as CSV or JSON, parsed,
+ * and handed on to be appended to the list.
+ */
+function OptionsImport({
+  disabled,
+  idPrefix,
+  onImport,
+}: {
+  disabled: boolean;
+  idPrefix: string;
+  /** Called with the options parsed from what was pasted. */
+  onImport: (options: FieldOption[]) => void;
+}): JSX.Element {
+  const [isImportOpen, setIsImportOpen] = useState(false);
+  const [importText, setImportText] = useState("");
+  const [importFormat, setImportFormat] = useState<"csv" | "json">("csv");
+  const [importError, setImportError] = useState<string | null>(null);
+
+  const handleImport = useCallback(() => {
+    try {
+      const parsed =
+        importFormat === "csv"
+          ? parseCsv(importText, idPrefix)
+          : parseJson(importText, idPrefix);
+      if (parsed.length === 0) {
+        setImportError("No options found in the pasted data");
+        return;
+      }
+      onImport(parsed);
+      setIsImportOpen(false);
+      setImportText("");
+      setImportError(null);
+    } catch (error) {
+      setImportError(
+        error instanceof Error ? error.message : "Failed to parse the data"
+      );
+    }
+  }, [importText, importFormat, idPrefix, onImport]);
+
+  return (
+    <>
+      <Button
+        type="button"
+        variant="ghost"
+        size="md"
+        disabled={disabled}
+        onClick={() => setIsImportOpen(true)}
+        className="h-6 text-xs"
+      >
+        <Icons.Upload className="mr-1 h-3 w-3" />
+        Import
+      </Button>
+      <Dialog open={isImportOpen} onOpenChange={setIsImportOpen}>
+        <DialogContent className="sm:max-w-[500px]">
+          <DialogHeader>
+            <DialogTitle>Import options</DialogTitle>
+            <DialogDescription>
+              Paste your options below. They are appended to the existing list.
+            </DialogDescription>
+          </DialogHeader>
+
+          <Tabs
+            value={importFormat}
+            onValueChange={value => {
+              setImportFormat(value as "csv" | "json");
+              setImportError(null);
+            }}
+          >
+            <TabsList>
+              <TabsTrigger value="csv">CSV</TabsTrigger>
+              <TabsTrigger value="json">JSON</TabsTrigger>
+            </TabsList>
+
+            <TabsContent value="csv" className="mt-3 space-y-3">
+              <p className="text-xs text-muted-foreground">
+                One line per option.{" "}
+                <code className="rounded-sm bg-muted px-1 py-0.5 font-mono text-xs">
+                  Label,value
+                </code>{" "}
+                or just{" "}
+                <code className="rounded-sm bg-muted px-1 py-0.5 font-mono text-xs">
+                  Label
+                </code>{" "}
+                (value auto-generated).
+              </p>
+              <Textarea
+                aria-label="CSV options"
+                value={importText}
+                onChange={event => {
+                  setImportText(event.target.value);
+                  setImportError(null);
+                }}
+                placeholder={`Draft,draft\nPublished,published\nArchived`}
+                className="min-h-[150px] font-mono text-sm"
+              />
+            </TabsContent>
+
+            <TabsContent value="json" className="mt-3 space-y-3">
+              <p className="text-xs text-muted-foreground">
+                Array of{" "}
+                <code className="rounded-sm bg-muted px-1 py-0.5 font-mono text-xs">
+                  {`{label, value}`}
+                </code>{" "}
+                objects, or array of strings (value auto-generated).
+              </p>
+              <Textarea
+                aria-label="JSON options"
+                value={importText}
+                onChange={event => {
+                  setImportText(event.target.value);
+                  setImportError(null);
+                }}
+                placeholder={`[{"label":"Draft","value":"draft"}]`}
+                className="min-h-[150px] font-mono text-sm"
+              />
+            </TabsContent>
+          </Tabs>
+
+          {importError && (
+            // role="alert" so the dynamically rendered import error is
+            // announced to screen readers when it appears.
+            <div
+              role="alert"
+              className="flex items-center gap-2 text-xs text-destructive"
+            >
+              <Icons.AlertTriangle className="h-3.5 w-3.5" />
+              {importError}
+            </div>
+          )}
+
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setIsImportOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              onClick={handleImport}
+              disabled={!importText.trim()}
+            >
+              Import options
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
 /**
  * Controlled, storage-agnostic editor for a list of select/radio-style
  * options. Editors can add, remove, drag to reorder, and bulk-import options;
@@ -638,11 +1068,11 @@ export function FieldOptionsEditor({
   idPrefix = "opt",
   descriptions = false,
   pictures,
+  defaults,
+  valuesSwitch,
 }: FieldOptionsEditorProps): JSX.Element {
-  const [isImportOpen, setIsImportOpen] = useState(false);
-  const [importText, setImportText] = useState("");
-  const [importFormat, setImportFormat] = useState<"csv" | "json">("csv");
-  const [importError, setImportError] = useState<string | null>(null);
+  // The switch's own id, so two editors' labels never name one another's.
+  const switchId = useId();
 
   // Said about the OPTION by its label -- a reader hears "Picked up Draft,
   // position 1 of 3", not the generated option id.
@@ -676,6 +1106,9 @@ export function FieldOptionsEditor({
       .filter(([, count]) => count > 1)
       .map(([value]) => value);
   }, [options]);
+
+  const values = useValuesShown(options, duplicateValues, valuesSwitch);
+  const markFor = defaultMarks(options, defaults);
 
   const handleAdd = useCallback(() => {
     onOptionsChange([
@@ -753,44 +1186,18 @@ export function FieldOptionsEditor({
     [options, onOptionsChange]
   );
 
-  const handleImport = useCallback(() => {
-    try {
-      const parsed =
-        importFormat === "csv"
-          ? parseCsv(importText, idPrefix)
-          : parseJson(importText, idPrefix);
-      if (parsed.length === 0) {
-        setImportError("No options found in the pasted data");
-        return;
-      }
-      onOptionsChange([...options, ...parsed]);
-      setIsImportOpen(false);
-      setImportText("");
-      setImportError(null);
-    } catch (error) {
-      setImportError(
-        error instanceof Error ? error.message : "Failed to parse the data"
-      );
-    }
-  }, [importText, importFormat, idPrefix, options, onOptionsChange]);
-
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between">
         <Label className="text-xs font-medium">Options</Label>
         <div className="flex items-center gap-1">
+          <ClearDefault defaults={defaults} disabled={disabled} />
           {allowImport && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="md"
+            <OptionsImport
               disabled={disabled}
-              onClick={() => setIsImportOpen(true)}
-              className="h-6 text-xs"
-            >
-              <Icons.Upload className="mr-1 h-3 w-3" />
-              Import
-            </Button>
+              idPrefix={idPrefix}
+              onImport={parsed => onOptionsChange([...options, ...parsed])}
+            />
           )}
           <Button
             type="button"
@@ -809,16 +1216,16 @@ export function FieldOptionsEditor({
       {/* The columns' captions, above the inputs they name, as a table's
           headings are. */}
       {options.length > 0 && (
-        <div
-          data-testid="field-options-captions"
-          className="flex items-center gap-2 px-2 text-xs text-muted-foreground"
-        >
-          <div className="w-6" />
-          <div className="flex-1">Label (displayed)</div>
-          <div className="flex-1">Value (stored)</div>
-          <div className="w-7" />
-        </div>
+        <OptionCaptions defaults={defaults} values={values} />
       )}
+
+      <ShowValuesSwitch
+        id={switchId}
+        offered={valuesSwitch}
+        count={options.length}
+        values={values}
+        disabled={disabled}
+      />
 
       {options.length > 0 ? (
         <DndContext
@@ -831,7 +1238,7 @@ export function FieldOptionsEditor({
             items={optionIds}
             strategy={verticalListSortingStrategy}
           >
-            <div className="space-y-1.5">
+            <DefaultGroup defaults={defaults}>
               {options.map(option => (
                 <SortableOptionRow
                   key={option.id}
@@ -846,9 +1253,11 @@ export function FieldOptionsEditor({
                   {...(pictureRow === undefined
                     ? {}
                     : { pictures: pictureRow })}
+                  defaultMark={markFor(option)}
+                  showValue={values.shown}
                 />
               ))}
-            </div>
+            </DefaultGroup>
           </SortableContext>
         </DndContext>
       ) : (
@@ -863,106 +1272,6 @@ export function FieldOptionsEditor({
           {duplicateValues.map(value => `"${value}"`).join(", ")}. Each
           option&apos;s stored value must be unique.
         </p>
-      )}
-
-      {allowImport && (
-        <Dialog open={isImportOpen} onOpenChange={setIsImportOpen}>
-          <DialogContent className="sm:max-w-[500px]">
-            <DialogHeader>
-              <DialogTitle>Import options</DialogTitle>
-              <DialogDescription>
-                Paste your options below. They are appended to the existing
-                list.
-              </DialogDescription>
-            </DialogHeader>
-
-            <Tabs
-              value={importFormat}
-              onValueChange={value => {
-                setImportFormat(value as "csv" | "json");
-                setImportError(null);
-              }}
-            >
-              <TabsList>
-                <TabsTrigger value="csv">CSV</TabsTrigger>
-                <TabsTrigger value="json">JSON</TabsTrigger>
-              </TabsList>
-
-              <TabsContent value="csv" className="mt-3 space-y-3">
-                <p className="text-xs text-muted-foreground">
-                  One line per option.{" "}
-                  <code className="rounded-sm bg-muted px-1 py-0.5 font-mono text-xs">
-                    Label,value
-                  </code>{" "}
-                  or just{" "}
-                  <code className="rounded-sm bg-muted px-1 py-0.5 font-mono text-xs">
-                    Label
-                  </code>{" "}
-                  (value auto-generated).
-                </p>
-                <Textarea
-                  aria-label="CSV options"
-                  value={importText}
-                  onChange={event => {
-                    setImportText(event.target.value);
-                    setImportError(null);
-                  }}
-                  placeholder={`Draft,draft\nPublished,published\nArchived`}
-                  className="min-h-[150px] font-mono text-sm"
-                />
-              </TabsContent>
-
-              <TabsContent value="json" className="mt-3 space-y-3">
-                <p className="text-xs text-muted-foreground">
-                  Array of{" "}
-                  <code className="rounded-sm bg-muted px-1 py-0.5 font-mono text-xs">
-                    {`{label, value}`}
-                  </code>{" "}
-                  objects, or array of strings (value auto-generated).
-                </p>
-                <Textarea
-                  aria-label="JSON options"
-                  value={importText}
-                  onChange={event => {
-                    setImportText(event.target.value);
-                    setImportError(null);
-                  }}
-                  placeholder={`[{"label":"Draft","value":"draft"}]`}
-                  className="min-h-[150px] font-mono text-sm"
-                />
-              </TabsContent>
-            </Tabs>
-
-            {importError && (
-              // role="alert" so the dynamically rendered import error is
-              // announced to screen readers when it appears.
-              <div
-                role="alert"
-                className="flex items-center gap-2 text-xs text-destructive"
-              >
-                <Icons.AlertTriangle className="h-3.5 w-3.5" />
-                {importError}
-              </div>
-            )}
-
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setIsImportOpen(false)}
-              >
-                Cancel
-              </Button>
-              <Button
-                type="button"
-                onClick={handleImport}
-                disabled={!importText.trim()}
-              >
-                Import options
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
       )}
     </div>
   );

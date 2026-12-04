@@ -38,13 +38,21 @@ function words(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() !== "" ? value : undefined;
 }
 
+/** The Other choice's words where its author wrote none, in English. */
+const OTHER_DEFAULTS: OtherChoiceWords = {
+  label: "Other",
+  placeholder: "Please say",
+};
+
 /**
  * The Other choice a field offers, with its words, or `undefined`. Only a
  * radio list and a dropdown taking several (drawn as checkboxes) offer one:
  * a one-choice dropdown can't show a box beside its choice without a script.
+ * Words its author left blank are `defaults`' (a page's, in its language).
  */
 export function otherChoiceOf(
-  field: AnyFormField
+  field: AnyFormField,
+  defaults: OtherChoiceWords = OTHER_DEFAULTS
 ): OtherChoiceWords | undefined {
   const raw = field as { allowMultiple?: unknown; otherChoice?: unknown };
   const offers =
@@ -56,8 +64,8 @@ export function otherChoiceOf(
   }
   const other = raw.otherChoice as OtherChoice;
   return {
-    label: words(other.label) ?? "Other",
-    placeholder: words(other.placeholder) ?? "Please say",
+    label: words(other.label) ?? defaults.label,
+    placeholder: words(other.placeholder) ?? defaults.placeholder,
   };
 }
 

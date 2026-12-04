@@ -169,6 +169,7 @@ import {
   SCHEMA_ONLY_READ,
 } from "./utils/schema-only-read";
 import { submissionTitleOf } from "./utils/submission-title";
+import { siteVisitorWords } from "./utils/visitor-words";
 
 export type NextlyPlugin = PluginDefinition;
 
@@ -260,6 +261,8 @@ function resolveConfig(
         windowMs: options.spamProtection?.rateLimit?.windowMs ?? 60_000,
       },
     },
+
+    words: siteVisitorWords(options.words),
 
     uploads: {
       maxFileSize: options.uploads?.maxFileSize ?? 10_485_760, // 10 MB

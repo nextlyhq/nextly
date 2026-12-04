@@ -545,6 +545,11 @@ export interface FormOtherChoice {
   readonly value: string;
   /** The name its box is posted under; no field of the form takes it. */
   readonly textName: string;
+  /**
+   * The most characters the box takes, as its `maxlength`, so a browser
+   * stops a longer answer before it is sent. None where absent.
+   */
+  readonly maxLength?: number;
 }
 
 /**
@@ -628,6 +633,15 @@ export interface FormFieldDescription {
    */
   readonly provider?: Readonly<Record<string, string>>;
   /**
+   * Why the provider may refuse this field's answer, in the page's language
+   * ("Please choose at least one."). A form sent with no script and refused
+   * comes back naming the first field refused, and the page shows this
+   * beside it. The form's `words.refused` where absent.
+   *
+   * @experimental
+   */
+  readonly refusal?: string;
+  /**
    * The field's share of its row. Fields flow in order and share a row while
    * their widths fit in it; a field with none is full width, so a provider
    * that never says one has its forms drawn one field under another. Every
@@ -674,6 +688,38 @@ export interface FormDescription {
    * widget, say), and why. The page builder adds it only to those pages.
    */
   readonly script?: { readonly module: string; readonly reason: string };
+  /**
+   * The words the Form block writes itself, in the language the form was
+   * described in. Each one absent is drawn in English.
+   *
+   * @experimental
+   */
+  readonly words?: FormWords;
+}
+
+/**
+ * The words the Form block writes itself around a provider's form, which
+ * the provider gives in the page's language.
+ *
+ * @experimental
+ */
+export interface FormWords {
+  /** A dropdown's empty first choice, with no placeholder ("Choose…"). */
+  readonly choose?: string;
+  /** Said to a screen reader after a required field's label ("required"). */
+  readonly required?: string;
+  /** Above the fields, after the `*` marking required ones ("Required"). */
+  readonly requiredNote?: string;
+  /** Once a send is accepted, where nothing else was chosen. */
+  readonly sent?: string;
+  /** Above the form, when some of its answers were refused. */
+  readonly invalid?: string;
+  /** When the form takes no answers now. */
+  readonly closed?: string;
+  /** When a send could not be taken for any other reason. */
+  readonly error?: string;
+  /** Beside a refused field that has no `refusal` of its own. */
+  readonly refused?: string;
 }
 
 /**

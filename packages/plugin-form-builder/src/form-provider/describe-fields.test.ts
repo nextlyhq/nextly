@@ -394,6 +394,8 @@ describe("a choice field's pictures, Other choice and layout, described", () => 
       placeholder: "Please say",
       value: "__other",
       textName: "colour:other",
+      // The most its answer may hold, which the box then holds the visitor to.
+      maxLength: 200,
     });
     expect(radio({})).not.toHaveProperty("other");
   });

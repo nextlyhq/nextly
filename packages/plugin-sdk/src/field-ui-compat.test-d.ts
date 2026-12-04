@@ -210,6 +210,14 @@ interface TodayFieldOptionsEditorProps {
   descriptions?: boolean;
   /** Added, optional and off by default: offer an image or an icon per option. */
   pictures?: "images" | "icons";
+  /** Added, optional and off by default: mark the default on its option's row. */
+  defaults?: {
+    readonly several: boolean;
+    readonly chosen: readonly string[];
+    readonly onDefaultsChange: (values: string[]) => void;
+  };
+  /** Added, optional and off by default: values behind a "Show values" switch. */
+  valuesSwitch?: boolean;
 }
 
 interface TodayConditionRange {
