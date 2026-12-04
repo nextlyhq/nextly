@@ -25,7 +25,7 @@ import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
 import { ai, type AIOptions } from "./index";
-import { settings } from "./schema/tables";
+import { keys, settings } from "./schema/tables";
 import {
   installNetworkGuard,
   startStubModelServer,
@@ -393,6 +393,37 @@ describe.each(getConfiguredTestDialects())("@nextlyhq/ai on %s", dialect => {
       } finally {
         await site.destroy();
         await server.close();
+      }
+    },
+    SLOW
+  );
+
+  it(
+    "stores a sealed provider key of a real key's length in its keys table",
+    async () => {
+      // A provider key sealed for storage is longer than the key: about 60
+      // characters of envelope plus four thirds of the key, so a 164-character
+      // OpenAI project key seals to about 280. This stores well past that, and
+      // reads it back whole.
+      const sealed = `v2:k1:${"A".repeat(1_000)}`;
+      let ctx: PluginContext | undefined;
+      const site = await boot(dialect, [
+        capturing(ai(oneStubProvider("http://127.0.0.1:9/v1")), started => {
+          ctx = started;
+        }),
+      ]);
+      try {
+        if (ctx === undefined) throw new Error("the package never started");
+        await ctx.db.insert(keys, {
+          provider: "openai",
+          encryptedValue: sealed,
+          lastFour: "abcd",
+          setAt: new Date(),
+        });
+        const stored = await ctx.db.select(keys).first();
+        expect(stored?.encryptedValue).toBe(sealed);
+      } finally {
+        await site.destroy();
       }
     },
     SLOW
