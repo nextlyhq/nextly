@@ -81,10 +81,10 @@ import {
 } from "./collection-templates-group";
 import { SITE_HEADER_FOOTER_DOCS_HREF } from "./double-header-notice";
 import { pagesFoldsStoreFor } from "./editor-preference-stores";
-import { useGroupFolds } from "./group-folds";
 import { HeaderFooterGroup } from "./header-footer-group";
-import { RenameField } from "./rename-field";
-import { whenDrawn } from "./when-drawn";
+import { useGroupFolds } from "./shared/group-folds";
+import { RenameField } from "./shared/rename-field";
+import { whenDrawn } from "./shared/when-drawn";
 
 /** How long typing must pause before the list is searched. */
 const SEARCH_DEBOUNCE_MS = 150;

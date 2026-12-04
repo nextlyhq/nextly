@@ -7,7 +7,7 @@
  * added to the tab since, follows the first-visit rule, so the tab's first
  * group is open for them too, until they fold it.
  *
- * @module admin/editor/group-folds.test
+ * @module admin/editor/shared/group-folds.test
  */
 import type { PreferenceStore } from "@nextlyhq/builder";
 import { act, renderHook } from "@testing-library/react";

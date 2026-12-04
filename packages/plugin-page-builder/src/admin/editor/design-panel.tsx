@@ -35,7 +35,7 @@ import { Input, Tabs, TabsContent, TabsList, TabsTrigger } from "@nextlyhq/ui";
 import { Search } from "lucide-react";
 import * as React from "react";
 
-import { useDesignFolds, type FirstGroup } from "./group-folds";
+import { useDesignFolds, type FirstGroup } from "./shared/group-folds";
 import {
   RemountOnStyleReplay,
   StyleRevisionContext,

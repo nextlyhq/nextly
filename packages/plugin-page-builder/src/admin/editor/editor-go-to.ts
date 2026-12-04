@@ -35,7 +35,7 @@ import {
   type TemplatesPanelResponse,
 } from "../../templates/templates-panel-contract";
 
-import { whenDrawn } from "./when-drawn";
+import { whenDrawn } from "./shared/when-drawn";
 
 /** What the places are opened through: the editor's own requests. */
 export interface GoToView {

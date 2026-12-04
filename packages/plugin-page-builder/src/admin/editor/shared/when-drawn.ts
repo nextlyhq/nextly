@@ -3,7 +3,7 @@
  * same request, or a group drawn once its read lands, may not be there on
  * the first look.
  *
- * @module admin/editor/when-drawn
+ * @module admin/editor/shared/when-drawn
  */
 
 /** How many times the element is looked for, 50ms apart: two seconds. */

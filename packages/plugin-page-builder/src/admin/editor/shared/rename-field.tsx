@@ -2,7 +2,7 @@
  * A title edited in place, in a panel's row: Enter keeps it, Escape leaves
  * it, and leaving the field keeps it. An empty title is no change.
  *
- * @module admin/editor/rename-field
+ * @module admin/editor/shared/rename-field
  */
 import { Input } from "@nextlyhq/ui";
 import * as React from "react";

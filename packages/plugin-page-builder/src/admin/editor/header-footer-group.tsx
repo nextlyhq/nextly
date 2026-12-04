@@ -86,9 +86,9 @@ import { useRefreshOnReturn } from "../refresh-on-return";
 import { useRemoveLayout } from "../RemoveLayoutAction";
 
 import { NewSetDialog } from "./new-set-dialog";
-import { RenameField } from "./rename-field";
 import { setBuilderAddress } from "./set-address";
 import { usedOnWords } from "./set-words";
+import { RenameField } from "./shared/rename-field";
 
 /** The group's key in the panel's fold memory. */
 const HEADER_FOOTER_GROUP = "header-footer";
