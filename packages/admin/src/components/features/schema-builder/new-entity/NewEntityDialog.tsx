@@ -143,9 +143,13 @@ function entityIcon(
   return picked ?? template?.template.icon ?? "";
 }
 
-/** The picker's name for an icon, or what it says when none is chosen. */
+/**
+ * The picker's name for an icon, or, when none is chosen, the words the
+ * picker shows then: the button's name holds what it draws, so a person who
+ * says what they see to press it reaches it.
+ */
 function iconLabel(name: string): string {
-  if (name === "") return "none chosen";
+  if (name === "") return "Select icon...";
   return ICON_PICKER_ICONS.find(icon => icon.name === name)?.label ?? name;
 }
 
