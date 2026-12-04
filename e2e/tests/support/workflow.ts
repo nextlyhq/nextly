@@ -321,11 +321,14 @@ export async function expectPublishHeldForReview(
 /**
  * The review's own polite status region, which says each step to assistive
  * technology. By its id, since a toast is a status region too and says the
- * same words: a locator by role would match both.
+ * same words: a locator by role would match both. Held to `:visible`, as
+ * every id lookup in the suite is: the region is visually hidden by clipping
+ * to one pixel, which Playwright still counts as visible, while a hidden copy
+ * of the page would not be.
  */
 export function reviewAnnouncer(page: Page): Locator {
   return page.locator(
-    '#nextly-review-announcer[role="status"][aria-live="polite"]'
+    '#nextly-review-announcer[role="status"][aria-live="polite"]:visible'
   );
 }
 
