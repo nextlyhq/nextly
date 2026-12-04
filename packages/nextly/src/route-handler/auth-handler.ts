@@ -23,6 +23,7 @@ import {
   recordRegisteredLocalization,
   registeredLocalization,
 } from "../di/registered-localization";
+import { runWithRequestScope } from "../hooks/request-scope";
 import { awaitBootMigrations } from "../init/boot-migrations-gate";
 import {
   buildServiceConfig,
@@ -523,7 +524,14 @@ export async function handleAuthRequest(
   // Build deps from DI container and route to the appropriate handler
 
   const deps = buildAuthRouterDeps(getService as (name: string) => unknown);
-  const response = await routeAuthRequest(req, authPath, deps);
+  // Pins the request for everything the route reaches, as every other HTTP
+  // boundary does, so the links its emails carry (a password reset, an
+  // email verification) can be built from the address it came in on, and a
+  // hook it runs is told about the request rather than taking it for
+  // background work.
+  const response = await runWithRequestScope(req, () =>
+    routeAuthRequest(req, authPath, deps)
+  );
 
   if (response) {
     return response;
