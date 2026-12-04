@@ -83,7 +83,6 @@
   height: var(--nx-builder-control-height);
   padding-inline: 0.375rem;
   border-radius: calc(var(--radius) - 2px);
-  font-size: var(--text-sm);
   font-weight: 500;
   line-height: var(--text-sm--line-height);
 }
@@ -96,10 +95,13 @@
   }
 }
 
+/*
+ * Keyboard focus draws no outline here. The bar's text size is the builder's
+ * own top-bar rule's, which sets every button in the bar.
+ */
 .nx-pb-title-switcher:focus-visible,
 .nx-pb-history__button:focus-visible {
   outline-style: none;
-  box-shadow: 0 0 0 2px var(--nx-ring);
 }
 
 .nx-pb-title-switcher__menu {
