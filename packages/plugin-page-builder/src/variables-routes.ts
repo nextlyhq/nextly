@@ -1063,24 +1063,6 @@ export function variableRoutes(setup: VariableRouteSetup): {
     },
     {
       method: "GET",
-      path: VARIABLE_UNCOUNTED_ROUTE_PATH,
-      checksAccess: true, // The handler judges each caller.
-      handler: async (req, ctx) => {
-        await admitVariableReader(ctx);
-        const ids = usageIds(req.url);
-        const answer: VariablesUncountedResponse =
-          setup.uncovered === undefined
-            ? { checked: false }
-            : await checkUncountedVariables(
-                ids,
-                setup.uncovered(ctx),
-                (await siteStyleOf(ctx)()).variables
-              );
-        return respondDoc(answer);
-      },
-    },
-    {
-      method: "GET",
       path: VARIABLE_WHERE_USED_ROUTE_PATH,
       checksAccess: true, // The handler judges each caller.
       handler: async (req, ctx) => {
@@ -1129,6 +1111,24 @@ export function variableRoutes(setup: VariableRouteSetup): {
               )
           )
         ),
+    },
+    {
+      method: "GET",
+      path: VARIABLE_UNCOUNTED_ROUTE_PATH,
+      checksAccess: true, // The handler judges each caller.
+      handler: async (req, ctx) => {
+        await admitVariableReader(ctx);
+        const ids = usageIds(req.url);
+        const answer: VariablesUncountedResponse =
+          setup.uncovered === undefined
+            ? { checked: false }
+            : await checkUncountedVariables(
+                ids,
+                setup.uncovered(ctx),
+                (await siteStyleOf(ctx)()).variables
+              );
+        return respondDoc(answer);
+      },
     },
   ];
 }
