@@ -25,8 +25,8 @@
       "compiled": 1
     },
     "docs/configuration/collections.mdx": {
-      "samples": 11,
-      "compiled": 3
+      "samples": 12,
+      "compiled": 4
     },
     "docs/configuration/environment.mdx": {
       "samples": 1,
@@ -313,8 +313,8 @@
       "compiled": 25
     },
     "docs/plugins/services.mdx": {
-      "samples": 21,
-      "compiled": 7
+      "samples": 22,
+      "compiled": 8
     },
     "docs/plugins/signed-in-people.mdx": {
       "samples": 11,

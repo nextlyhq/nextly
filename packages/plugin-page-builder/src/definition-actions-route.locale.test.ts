@@ -40,13 +40,6 @@ function contextOver(localized: boolean) {
   reads.findByID.mockResolvedValue({ id: "card", document: CARD });
   const collections = {
     getCollection: vi.fn(async () => ({ localized })),
-    withTransaction: vi.fn(async (work: (tx: unknown) => Promise<unknown>) =>
-      work({})
-    ),
-    updateEntryInTransaction: vi.fn(async () => ({
-      id: "card",
-      document: CARD,
-    })),
     updateEntry: vi.fn(async () => ({ item: { id: "card", document: CARD } })),
     warmLocalizedReadiness: async () => undefined,
   };
@@ -83,12 +76,12 @@ describe("a definition action in a language", () => {
     expect(reads.findByID).toHaveBeenCalledWith(
       expect.objectContaining({ id: "card", locale: "de", draft: true })
     );
-    expect(collections.updateEntryInTransaction).toHaveBeenCalledWith(
-      expect.anything(),
+    // Judged, as a dry run of the site's own update, in the language too.
+    expect(collections.updateEntry).toHaveBeenCalledWith(
       "components",
       "card",
       expect.anything(),
-      expect.objectContaining({ locale: "de" })
+      expect.objectContaining({ locale: "de", dryRun: true })
     );
   });
 
@@ -98,12 +91,17 @@ describe("a definition action in a language", () => {
     expect(reads.findByID).toHaveBeenCalledWith(
       expect.not.objectContaining({ locale: expect.anything() })
     );
-    expect(collections.updateEntryInTransaction).toHaveBeenCalledWith(
-      expect.anything(),
+    expect(collections.updateEntry).toHaveBeenCalledWith(
       "components",
       "card",
       expect.anything(),
-      expect.not.objectContaining({ locale: expect.anything() })
+      expect.objectContaining({ dryRun: true })
+    );
+    expect(collections.updateEntry).not.toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ locale: expect.anything() })
     );
   });
 });

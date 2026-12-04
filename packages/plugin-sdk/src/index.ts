@@ -909,6 +909,17 @@ export type {
 } from "nextly";
 
 /**
+ * @experimental A dry run of `ctx.services.collections.updateEntry`
+ * (`ServiceOpts.dryRun`): the update made in full and rolled back.
+ * `PluginUpdateDryRun` is what the option takes, `PluginUpdateResult` what
+ * the update resolves to, and `DRY_RUN_CONTEXT` the hook context key a dry
+ * run's hooks are handed, `true`, so a hook whose effect a rollback cannot
+ * undo leaves it to the update that commits. See STABILITY.md.
+ */
+export type { PluginUpdateDryRun, PluginUpdateResult } from "nextly";
+export { DRY_RUN_CONTEXT } from "nextly";
+
+/**
  * A document's history for a plugin: `ctx.services.versions` (`PluginVersionsService`: reading
  * versions and content events, naming, restoring, discarding a working draft and recording a
  * recovery point) and its version pins, `ctx.services.versions.pins` (`PluginVersionPins`,

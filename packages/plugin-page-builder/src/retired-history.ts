@@ -371,6 +371,12 @@ export interface ReconcileArgs extends RetiredHistoryArgs {
     warn(message: string, meta?: Record<string, unknown>): void;
     error(message: string, meta?: Record<string, unknown>): void;
   };
+  /**
+   * Answer what history implies without recording it or releasing any pin:
+   * for a dry run's write, whose rollback cannot undo either, both made on
+   * their own connection. The write that commits records them.
+   */
+  readonly answerOnly?: boolean;
 }
 
 /** What a repair found, and whether history was read whole. */
@@ -401,7 +407,9 @@ export async function repairRetired(
     ),
     slots: derived.retired.slots.filter(id => !held.slots.includes(id)),
   };
-  const recorded = await recordMissing(args, componentId, missing);
+  const recorded =
+    args.answerOnly !== true &&
+    (await recordMissing(args, componentId, missing));
   // Only a component that has retired something can hold versions for a lost
   // removal: what a pin holds is read here like the rest of history.
   const retiredAny =
