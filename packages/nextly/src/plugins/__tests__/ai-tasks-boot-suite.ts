@@ -408,11 +408,9 @@ export function describeAITasksBoot(dialect: TestDialect): void {
 
       it(`keeps a plugin's task listed with ${AI_LOCK_VARIABLE}=off, and refuses its run as turned off`, async () => {
         process.env[AI_LOCK_VARIABLE] = "off";
-        const ai = stubAI();
-        const site = await boot(dialect, [
-          ai.plugin,
-          taskPlugin("@test/seo", [task()]),
-        ]);
+        // No AI provider: a start configuring one is stopped while AI is off
+        // (`ai-lock-at-start-suite.ts`), and the task's own plugin still starts.
+        const site = await boot(dialect, [taskPlugin("@test/seo", [task()])]);
         try {
           const status = await site.nextly.ai.status(trusted);
           expect(status).toMatchObject({
@@ -431,7 +429,6 @@ export function describeAITasksBoot(dialect: TestDialect): void {
           );
           expect(error.code).toBe("SERVICE_UNAVAILABLE");
           expect(error.logContext).toMatchObject({ reason: "ai-turned-off" });
-          expect(ai.asked).toEqual([]);
         } finally {
           await site.destroy();
         }
