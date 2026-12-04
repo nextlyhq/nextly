@@ -56,6 +56,16 @@ export interface RestoredVersion {
   createdBy: string | null;
   createdAt: Date;
   updatedAt: Date;
+  /**
+   * The version each field of a selective restore came from, as
+   * `{ field: versionNo }`; absent or null for any other version.
+   */
+  fieldSources?: Readonly<Record<string, number>> | null;
+  /**
+   * The languages and whether the shared part the version changed; absent or
+   * null where the source did not record them.
+   */
+  changedParts?: { locales: readonly string[]; shared: boolean } | null;
 }
 
 /** One entry or Single, as it was where it came from. */

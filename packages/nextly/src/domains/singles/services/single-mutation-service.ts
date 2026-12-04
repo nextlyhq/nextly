@@ -165,6 +165,7 @@ import {
   insertRestoredLanguageRow,
   storeRestoredHistory,
 } from "../../data/restore-write/restored-rows";
+import { restoredStatusIssues } from "../../data/restore-write/restored-status";
 import {
   type SilentPasses,
   silentChangeIssues,
@@ -7255,7 +7256,13 @@ export class SingleMutationService extends BaseService {
       { scopeKind: "single", scopeSlug: slug, entryId: id },
       entry.versions
     );
-    if (historyTaken.length > 0) return refused(historyTaken);
+    const statuses = restoredStatusIssues(
+      entry,
+      workflowAttachedTo("single", slug) !== undefined
+    );
+    if (historyTaken.length + statuses.length > 0) {
+      return refused([...historyTaken, ...statuses]);
+    }
     // Who may set each value is a precondition: judged on the documents as
     // given, before any hook runs, so a value refused runs none.
     const refusedAsGiven = await this.restoreSingleIssues(tx, {

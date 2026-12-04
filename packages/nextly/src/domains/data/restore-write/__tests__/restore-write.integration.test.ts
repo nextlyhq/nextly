@@ -405,6 +405,9 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       snapshot: { title: `v${versionNo}` },
       label: versionNo === 3 ? "Before the rewrite" : null,
       sourceVersionNo: versionNo === 4 ? 2 : null,
+      // A selective restore's field sources, and the parts a version changed.
+      fieldSources: versionNo === 4 ? { title: 2 } : null,
+      changedParts: versionNo === 2 ? { locales: ["de"], shared: false } : null,
       createdBy: author,
       createdAt: at(`2023-0${versionNo}-01T10:00:00.000Z`),
       updatedAt: at(`2023-0${versionNo}-01T10:00:00.000Z`),
@@ -433,6 +436,16 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
         createdBy: row.createdBy,
         createdAt: moment(row.createdAt),
         importRunId: row.importRunId ?? null,
+        fieldSources:
+          typeof row.fieldSources === "string"
+            ? JSON.parse(row.fieldSources)
+            : (row.fieldSources ?? null),
+        changedLocales:
+          typeof row.changedLocales === "string"
+            ? JSON.parse(row.changedLocales)
+            : (row.changedLocales ?? null),
+        sharedChanged:
+          row.sharedChanged == null ? null : Boolean(row.sharedChanged),
       }))
       .sort((a, b) => a.versionNo - b.versionNo);
     expect(read).toEqual(
@@ -446,6 +459,9 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
         createdBy: version.createdBy,
         createdAt: version.createdAt.getTime(),
         importRunId: null,
+        fieldSources: version.fieldSources,
+        changedLocales: version.changedParts?.locales ?? null,
+        sharedChanged: version.changedParts?.shared ?? null,
       }))
     );
   });
@@ -986,5 +1002,35 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     });
     // The control: the same English note, with no German one, is written.
     expect(await restore(t, withNotes({}))).toEqual({ restored: true, id });
+  });
+
+  it("refuses a slug a before hook changes to one the collection holds, naming it", async () => {
+    const t = await boot(dialect);
+    expect(
+      await restore(
+        t,
+        postInTwoLanguages("7b8c9d0e-1f2a-4b3c-8d4e-5f6a7b8c9d0e")
+      )
+    ).toMatchObject({ restored: true });
+    // The restored entry's own slug is free; the hook changes it to the taken one.
+    t.hooks.register("beforeCreate", POSTS, context => ({
+      ...(context.data as Record<string, unknown>),
+      slug: "hello",
+    }));
+    const id = "8c9d0e1f-2a3b-4c4d-9e5f-6a7b8c9d0e1f";
+    const entry = postInTwoLanguages(id);
+
+    expect(
+      await restore(t, { ...entry, values: { ...entry.values, slug: "free" } })
+    ).toMatchObject({
+      restored: false,
+      issues: [{ path: "slug", code: "DUPLICATE", locale: null }],
+    });
+    const table = await tableOf(t, POSTS);
+    expect(
+      await t.adapter.select(table, {
+        where: { and: [{ column: "id", op: "=", value: id }] },
+      })
+    ).toEqual([]);
   });
 });

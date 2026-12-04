@@ -240,6 +240,7 @@ import {
   insertRestoredLanguageRow,
   storeRestoredHistory,
 } from "../../data/restore-write/restored-rows";
+import { restoredStatusIssues } from "../../data/restore-write/restored-status";
 import {
   type SilentPasses,
   silentChangeIssues,
@@ -24130,8 +24131,12 @@ export class CollectionMutationService extends BaseService {
       { scopeKind: "collection", scopeSlug: slug, entryId: id },
       entry.versions
     );
-    if (clashes.length > 0 || historyTaken.length > 0) {
-      return refused([...clashes, ...historyTaken]);
+    const statuses = restoredStatusIssues(
+      entry,
+      workflowAttachedTo("collection", slug) !== undefined
+    );
+    if (clashes.length + historyTaken.length + statuses.length > 0) {
+      return refused([...clashes, ...historyTaken, ...statuses]);
     }
     // Who may set each value is a precondition: judged on the documents as
     // given, before any hook runs, so a value refused runs none.
@@ -24151,7 +24156,20 @@ export class CollectionMutationService extends BaseService {
       person: run.person,
       sharedContext,
     });
+    // A hook may change the slug; the one it returned is the one stored.
+    const hookedSlug = documents[0]?.values.slug;
+    const slugTakenAfterHooks =
+      hookedSlug === entry.values.slug
+        ? []
+        : (
+            await this.restoredEntryClashes(tx, {
+              tableName,
+              id,
+              slug: hookedSlug,
+            })
+          ).filter(issue => issue.path === "slug");
     const issues = uniqueIssues([
+      ...slugTakenAfterHooks,
       ...this.restoredSlugAndTitleIssues(slug, documents),
       ...(await this.restoreAccessIssues(tx, {
         slug,

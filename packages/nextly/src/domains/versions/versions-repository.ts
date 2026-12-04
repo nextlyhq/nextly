@@ -346,6 +346,10 @@ export interface RestoredVersionInput {
   label: string | null;
   locale: string | null;
   sourceVersionNo: number | null;
+  /** The version each restored field came from; see `restored-from`. */
+  fieldSources: Readonly<Record<string, number>> | null;
+  /** The parts the version changed; null where unknown. */
+  changedParts: ChangedParts | null;
   createdBy: string | null;
   createdAt: Date;
   updatedAt: Date;
@@ -572,8 +576,8 @@ export class VersionsRepository {
    * Only the restore write calls it. Every other version is numbered and
    * dated as it is captured ({@link insertVersion}). Nothing is pruned: the
    * history is put back whole, as the source kept it, and the next capture
-   * prunes as it always does. What parts a version changed is not carried,
-   * so it is stored as unknown, as on a version recorded before that existed.
+   * prunes as it always does, reading the field sources and changed parts
+   * stored here as the source recorded them.
    */
   async insertRestoredVersion(input: RestoredVersionInput): Promise<void> {
     await this.db.insert(
@@ -590,8 +594,10 @@ export class VersionsRepository {
         label: input.label,
         locale: input.locale,
         sourceVersionNo: input.sourceVersionNo,
-        fieldSources: null,
-        ...storedParts(null),
+        fieldSources: input.fieldSources
+          ? JSON.stringify(input.fieldSources)
+          : null,
+        ...storedParts(input.changedParts),
         createdBy: input.createdBy,
         createdAt: input.createdAt,
         updatedAt: input.updatedAt,

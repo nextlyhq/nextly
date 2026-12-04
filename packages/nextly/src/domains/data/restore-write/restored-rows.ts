@@ -125,6 +125,14 @@ export async function historyClashes(
           },
         ]
       : []),
+    ...Object.entries(version.fieldSources ?? {})
+      .filter(([, from]) => !known.has(from))
+      .map(([field, from]) => ({
+        path: `versions.${index}.fieldSources.${field}`,
+        code: "NOT_FOUND",
+        message: `Version ${from}, which this version took ${field} from, is in no history of this document.`,
+        locale: version.locale,
+      })),
     ...(version.sourceVersionNo !== null && !known.has(version.sourceVersionNo)
       ? [
           {
@@ -154,6 +162,8 @@ export async function storeRestoredHistory(
       label: version.label,
       locale: version.locale,
       sourceVersionNo: version.sourceVersionNo,
+      fieldSources: version.fieldSources ?? null,
+      changedParts: version.changedParts ?? null,
       createdBy: version.createdBy,
       createdAt: version.createdAt,
       updatedAt: version.updatedAt,
