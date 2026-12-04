@@ -120,34 +120,34 @@ const DECIDED: readonly { word: string | RegExp; file: string }[] = [
   ),
   {
     word: "Page settings",
-    file: "plugin-page-builder/src/admin/editor/document-settings-panel.tsx",
+    file: "plugin-page-builder/src/admin/editor/page-settings/document-settings-panel.tsx",
   },
   {
     word: /^Page settings · \{…\}$/,
-    file: "plugin-page-builder/src/admin/editor/settings-dialog.tsx",
+    file: "plugin-page-builder/src/admin/editor/page-settings/settings-dialog.tsx",
   },
   ...["General", "Code", "Site settings"].map(word => ({
     word,
-    file: "plugin-page-builder/src/admin/editor/settings-dialog.tsx",
+    file: "plugin-page-builder/src/admin/editor/page-settings/settings-dialog.tsx",
   })),
   { word: "SEO", file: "plugin-seo/src/tab/contributions.ts" },
   // The page's Code tab: its CSS box and the line under it.
   {
     word: "CSS",
-    file: "plugin-page-builder/src/admin/editor/settings-code.tsx",
+    file: "plugin-page-builder/src/admin/editor/page-settings/settings-code.tsx",
   },
   {
     word: "CSS for this page only. Site-wide CSS lives in Site settings.",
-    file: "plugin-page-builder/src/admin/editor/settings-code.tsx",
+    file: "plugin-page-builder/src/admin/editor/page-settings/settings-code.tsx",
   },
   // Site settings → Code: its CSS box and the line under it.
   {
     word: "CSS",
-    file: "plugin-page-builder/src/admin/editor/site-code-settings.tsx",
+    file: "plugin-page-builder/src/admin/editor/site-settings/site-code-settings.tsx",
   },
   {
     word: /^CSS for every page of the site\. Write plain CSS; no \{…\} tags needed\.$/,
-    file: "plugin-page-builder/src/admin/editor/site-code-settings.tsx",
+    file: "plugin-page-builder/src/admin/editor/site-settings/site-code-settings.tsx",
   },
   // The checker's refusal of a pasted <style> tag, as either box says it.
   {

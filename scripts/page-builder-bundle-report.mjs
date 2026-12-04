@@ -143,7 +143,7 @@ export const GROUPS = [
   {
     name: "site-code section",
     matches: source =>
-      /^packages\/plugin-page-builder\/src\/admin\/(editor\/site-code-settings\.tsx|site-code-client\.ts)$/.test(
+      /^packages\/plugin-page-builder\/src\/admin\/(editor\/site-settings\/site-code-settings\.tsx|site-code-client\.ts)$/.test(
         source
       ),
   },
@@ -156,7 +156,7 @@ export const GROUPS = [
     name: "font studio",
     matches: source =>
       source ===
-      "packages/plugin-page-builder/src/admin/editor/site-style-fonts.tsx",
+      "packages/plugin-page-builder/src/admin/editor/design/site-style-fonts.tsx",
   },
   {
     // Measured, not judged: the builder's own fonts panel ships inside
