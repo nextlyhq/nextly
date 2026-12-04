@@ -40,6 +40,7 @@ import {
   FORM_SEND_RULE,
   FORM_SENDS_PER_MINUTE,
   receiveFormPost,
+  type ReceiverDeps,
 } from "./receiver";
 
 /** Where forms post, within the plugin's routes. */
@@ -88,23 +89,47 @@ export function formReceiverRoute(parts: {
     public: true,
     // Each answer is about one visitor's post and must never be cached.
     noStore: true,
-    handler: async (request, ctx) => {
-      // The Direct API through the plugin SDK, resolved per request, as the
-      // plugin's other routes resolve it.
-      const { getCachedNextly } = await import("@nextlyhq/plugin-sdk");
-      const api = (await getCachedNextly()) as unknown as PublishedReadApi;
-      const stores = definingStores(ctx.self, parts.componentStore);
-      return receiveFormPost(request, {
-        readNode: (document, nodeId, locale) =>
-          publishedNode(api, stores, document, nodeId, locale, parts.limits),
-        provider: id => parts.providers.get(id),
-        limits: ctx.limits,
-        deliver: (address, answers) => deliverAnswers(address, answers),
-        entryAddress: (collection, id, locale, from) =>
-          servedAddressOf(api, collection, id, locale, from),
-        logger: ctx.logger,
-      });
-    },
+    handler: async (request, ctx) =>
+      receiveFormPost(
+        request,
+        await receiverDeps({
+          ...parts,
+          stores: definingStores(ctx.self, parts.componentStore),
+          rateLimits: ctx.limits,
+          logger: ctx.logger,
+        })
+      ),
+  };
+}
+
+/**
+ * What the receiver reads and reaches for one post, whichever entry took it:
+ * its own address, or the page the form is drawn on. One assembly, so both
+ * read the published page, count against the same limit and hand on to the
+ * same providers and addresses.
+ */
+export async function receiverDeps(parts: {
+  readonly providers: FormProviders;
+  readonly stores: DefiningStores;
+  /** The site's document limits, which its pages are drawn under. */
+  readonly limits?: DocumentLimits;
+  /** The plugin's limiter; absent, every send is refused. */
+  readonly rateLimits: ReceiverDeps["limits"];
+  readonly logger: ReceiverDeps["logger"];
+}): Promise<ReceiverDeps> {
+  // The Direct API through the plugin SDK, resolved per post, as the
+  // plugin's other routes resolve it.
+  const { getCachedNextly } = await import("@nextlyhq/plugin-sdk");
+  const api = (await getCachedNextly()) as unknown as PublishedReadApi;
+  return {
+    readNode: (document, nodeId, locale) =>
+      publishedNode(api, parts.stores, document, nodeId, locale, parts.limits),
+    provider: id => parts.providers.get(id),
+    limits: parts.rateLimits,
+    deliver: (address, answers) => deliverAnswers(address, answers),
+    entryAddress: (collection, id, locale, from) =>
+      servedAddressOf(api, collection, id, locale, from),
+    logger: parts.logger,
   };
 }
 
