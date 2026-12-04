@@ -232,6 +232,36 @@ describe("ReviewSection", () => {
     );
   });
 
+  it("keeps Assign… focused, and never disabled, while an assignment is on its way", async () => {
+    // A browser drops focus from a control as it is disabled, so a keyboard
+    // user who assigned from the menu would be left at the top of the page.
+    fetchSpy.mockResolvedValue(answer(part()));
+    let answerAssign: (value: unknown) => void = () => undefined;
+    assignSpy.mockImplementation(
+      () =>
+        new Promise(resolve => {
+          answerAssign = resolve;
+        })
+    );
+    render(<ReviewSection document={post} />);
+    const section = await screen.findByRole("region", { name: "Review" });
+    const assign = within(section).getByRole("button", { name: "Assign…" });
+    assign.focus();
+    await userEvent.keyboard("{Enter}");
+    const me = await screen.findByRole("menuitem", { name: "Me" });
+    me.focus();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(assignSpy).toHaveBeenCalled());
+    await waitFor(() => expect(assign).toHaveFocus());
+    expect(assign).not.toBeDisabled();
+    expect(assign).toHaveAttribute("aria-disabled", "true");
+    // The menu stays shut until the assignment is answered.
+    await userEvent.keyboard("{Enter}");
+    expect(screen.queryByRole("menu")).toBeNull();
+    answerAssign({ message: "Assigned.", item: {} });
+    await waitFor(() => expect(assign).not.toHaveAttribute("aria-disabled"));
+  });
+
   it("assigns the part to a role it waits for", async () => {
     fetchSpy.mockResolvedValue(answer(part()));
     render(<ReviewSection document={post} />);
