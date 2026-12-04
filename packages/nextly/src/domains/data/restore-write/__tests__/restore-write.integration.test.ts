@@ -99,6 +99,12 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
           }),
           number({ name: "rank" }),
           fieldGroup({ name: "seo", component: SEO }),
+          // A rule that answers by language: no one sets the German note.
+          text({
+            name: "note",
+            localized: true,
+            access: { create: ({ locale }) => locale !== "de" },
+          }),
         ],
       }),
     ],
@@ -954,5 +960,31 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       restored: false,
       issues: [{ path: "versions.1.sourceVersionNo", code: "NOT_FOUND" }],
     });
+  });
+
+  it("judges each language's field rules in that language", async () => {
+    const t = await boot(dialect);
+    const id = "6a7b8c9d-0e1f-4a2b-9c3d-4e5f6a7b8c9d";
+    const entry = postInTwoLanguages(id);
+    const withNotes = (german: Record<string, unknown>): RestoredEntry => ({
+      ...entry,
+      languages: {
+        en: {
+          ...entry.languages.en,
+          values: { ...entry.languages.en.values, note: "open" },
+        },
+        de: {
+          ...entry.languages.de,
+          values: { ...entry.languages.de.values, ...german },
+        },
+      },
+    });
+
+    expect(await restore(t, withNotes({ note: "geheim" }))).toMatchObject({
+      restored: false,
+      issues: [{ path: "note", code: "FIELD_NOT_WRITABLE", locale: "de" }],
+    });
+    // The control: the same English note, with no German one, is written.
+    expect(await restore(t, withNotes({}))).toEqual({ restored: true, id });
   });
 });

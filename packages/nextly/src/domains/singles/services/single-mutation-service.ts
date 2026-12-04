@@ -7788,11 +7788,17 @@ export class SingleMutationService extends BaseService {
       hookCall,
       data
     );
+    // Each other language lays its own values over the shared values the
+    // hooks returned: never over the default language's own, which would be
+    // judged and written as that language's.
+    const shared = Object.fromEntries(
+      Object.entries(data).filter(([key]) => !(key in first.ownValues))
+    );
     return [
       { ...first, values: data },
       ...others.map(document => ({
         ...document,
-        values: { ...data, ...document.ownValues },
+        values: { ...shared, ...document.ownValues },
       })),
     ];
   }
