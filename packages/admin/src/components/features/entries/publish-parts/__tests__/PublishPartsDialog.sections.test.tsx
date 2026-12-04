@@ -268,6 +268,29 @@ describe("a plugin's section of the publish dialog", () => {
     expect(moves()).toEqual([]);
   });
 
+  it("publishes nothing, and tells the step, when the parts chosen change while it runs", async () => {
+    let answer: () => void = () => {};
+    const told: { signal?: AbortSignal } = {};
+    openWith(
+      sectionGiving(
+        (_chosen, given) =>
+          new Promise<void>(resolve => {
+            told.signal = given;
+            answer = resolve;
+          })
+      )
+    );
+    await screen.findByText("Drawn for collection post-1: en");
+
+    await pressConfirm(confirm());
+    await userEvent.click(screen.getByRole("checkbox", { name: "Spanish" }));
+    expect(told.signal?.aborted).toBe(true);
+    answer();
+
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(moves()).toEqual([]);
+  });
+
   it("stays open, publishing nothing and saying nothing, when the step is called off", async () => {
     const { onDone } = openWith(
       sectionGiving(() => {

@@ -702,6 +702,12 @@ export function PublishPartsDialog(
   useEffect(() => {
     if (!open) confirming.current?.abort();
   }, [open]);
+  // A change to the parts chosen calls off a confirm still waiting on a
+  // section's step: it was made for the parts as they were.
+  const chosenKey = `${choice.locales.join(",")}|${String(choice.shared)}`;
+  useEffect(() => {
+    confirming.current?.abort();
+  }, [chosenKey]);
   useEffect(
     () => () => {
       confirming.current?.abort();
