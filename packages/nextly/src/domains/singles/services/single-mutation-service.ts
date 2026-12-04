@@ -58,6 +58,7 @@ import { resolveRequestFacts } from "../../../hooks/request-facts";
 import { keysToSnakeCase, toSnakeCase } from "../../../lib/case-conversion";
 import {
   isStatusOnlyWrite,
+  restorableRowOf,
   stripImmutableSystemFields,
   withoutContributedColumns,
   writableBodyOf,
@@ -132,6 +133,7 @@ import { recordWriteReceipt } from "../../../shared/lib/write-receipt";
 import type { Logger } from "../../../shared/types";
 import { editsOver } from "../../audit/lifecycle-fields";
 import { willRecordSingleActivity } from "../../audit/record-activity";
+import { keptEntryId } from "../../collections/services/collection-id";
 import { fieldTrustOf } from "../../collections/services/collection-query-service";
 import { publishCallerOf } from "../../collections/services/publish-gate";
 import {
@@ -148,6 +150,34 @@ import {
   recordTransitionEvents,
   recordWriteEvent,
 } from "../../content-events/write-event";
+import { openRestoreSeam } from "../../data/restore-write/open-seam";
+import type { RestoreWriteKey } from "../../data/restore-write/restore-write-key";
+import {
+  restoredChangerColumns,
+  restoreIssuesOf,
+} from "../../data/restore-write/restored-columns";
+import {
+  documentsAfterHooks,
+  restoreBuckets,
+  restoredDocuments,
+  type RestoredDocument,
+} from "../../data/restore-write/restored-documents";
+import {
+  historyClashes,
+  insertRestoredLanguageRow,
+  storeRestoredHistory,
+} from "../../data/restore-write/restored-rows";
+import { restoredStatusIssues } from "../../data/restore-write/restored-status";
+import {
+  type SilentPasses,
+  silentChangeIssues,
+} from "../../data/restore-write/silent-changes";
+import type {
+  RestoredEntry,
+  RestoreIssue,
+  RestoreRun,
+  RestoreWriteAnswer,
+} from "../../data/restore-write/types";
 import { refuseWriteIfRemovedFromCode } from "../../dynamic-collections/services/removed-from-code-writes";
 import {
   keepDeniedAtStoredOnUpdate,
@@ -233,8 +263,13 @@ import {
 import { stopReleasesHolding } from "../../releases/early-stop";
 import { liveColumnNames } from "../../schema/pipeline/diff/introspect-live";
 import { usesJunctionTable } from "../../schema/services/field-column-descriptor";
+import { assembleDocument } from "../../versions/assemble-document";
 import { captureInTx } from "../../versions/capture-in-tx";
-import { NO_PART, partOfRewrittenField } from "../../versions/changed-parts";
+import {
+  NO_PART,
+  partOfRewrittenField,
+  partsCreated,
+} from "../../versions/changed-parts";
 import type { VersionsDbApi } from "../../versions/db-api";
 import {
   bumpDocumentRevision,
@@ -7136,6 +7171,975 @@ export class SingleMutationService extends BaseService {
   }
 
   /**
+   * Make ready, before the transaction a restore of this Single runs in
+   * opens, what the restore can only read inside it as it was made ready: the
+   * Single's table, and whether its translation table can be written. Read
+   * only, and safe to ask more than once.
+   */
+  async prepareSingleRestore(slug: string): Promise<void> {
+    const singleMeta = await resolveSingleForRequest(
+      this.adapter,
+      this.singleRegistryService,
+      slug,
+      this.logger,
+      { intent: "write" }
+    );
+    const companion = singleMeta ? this.translationsOf(singleMeta) : null;
+    if (companion) {
+      await resolveCompanionSchemaReadiness(this.adapter, companion);
+    }
+    // Its field groups' translation tables too, which a write inside the
+    // transaction can only read as resolved here, as a collection's prepare
+    // resolves them (`warmLocalizedReadiness`).
+    if (singleMeta && this.fieldGroupDataService) {
+      await this.fieldGroupDataService.assertLocalizedFieldGroupsWritable({
+        fields: singleMeta.fields,
+        data: {},
+        locale: undefined,
+      });
+    }
+  }
+
+  /**
+   * Put a Single's document back exactly as it was, inside the caller's
+   * transaction: the seam the restore write (`domains/data/restore-write`)
+   * calls, and nothing else does.
+   *
+   * A Single holds one document, so the one it holds is replaced: its row,
+   * its rows in each language, its field groups and its links are removed,
+   * under the Single's creation lock (`readSingleForCreation`), and the given
+   * document is written in their place. Its id, dates, status marker,
+   * revision and last changer are kept as given in every language, and its
+   * history is stored as given. Values are refused as a collection entry's
+   * are (`CollectionMutationService.restoreEntryOnTx`): what a person's save
+   * would refuse, and what it would change in silence. A refusal writes
+   * nothing.
+   *
+   * Asked without the restore write's key, it refuses before it reads
+   * anything.
+   */
+  async restoreSingleOnTx(
+    tx: TransactionContext,
+    entry: RestoredEntry,
+    run: RestoreRun,
+    key: RestoreWriteKey
+  ): Promise<RestoreWriteAnswer> {
+    const { slug, executor, refused } = await openRestoreSeam(
+      tx,
+      "single",
+      entry,
+      key
+    );
+    const singleMeta = await this.singleRegistryService.getSingleBySlug(
+      slug,
+      executor
+    );
+    if (!singleMeta) {
+      throw NextlyError.notFound({ logContext: { entity: "single", slug } });
+    }
+    let id: string;
+    try {
+      id = keptEntryId(entry.id);
+    } catch (error: unknown) {
+      return refused(restoreIssuesOf(error, null));
+    }
+    const companion = this.translationsOf(singleMeta);
+    this.refuseUnpreparedTranslations(slug, companion);
+    const translated = await this.restoredSingleTranslated(
+      singleMeta,
+      companion,
+      executor
+    );
+    const shaped = restoredDocuments(
+      entry,
+      this.localization,
+      translated,
+      restoreBuckets(companion, singleMeta.fields, translated)
+    );
+    if ("issues" in shaped) return refused(shaped.issues);
+    const historyTaken = await historyClashes(
+      tx,
+      { scopeKind: "single", scopeSlug: slug, entryId: id },
+      entry.versions
+    );
+    const statuses = restoredStatusIssues(entry, {
+      governed: workflowAttachedTo("single", slug) !== undefined,
+      lifecycle: hasLifecycle(singleMeta),
+      perLanguage: companion?.hasStatus === true,
+    });
+    if (historyTaken.length + statuses.length > 0) {
+      return refused([...historyTaken, ...statuses]);
+    }
+    // Who may set each value is a precondition: judged on the documents as
+    // given, before any hook runs, so a value refused runs none.
+    const refusedAsGiven = await this.restoreSingleIssues(tx, {
+      singleMeta,
+      id,
+      companion,
+      documents: shaped.documents,
+      person: run.person,
+      accessOnly: true,
+    });
+    if (refusedAsGiven.length > 0) return refused(refusedAsGiven);
+    // The document the Single holds, locked, which the restore replaces: its
+    // save hooks are handed it as a save reads it, in the default language.
+    const held = await readSingleForCreation<Record<string, unknown>>(
+      tx,
+      singleMeta
+    );
+    const sharedContext: Record<string, unknown> = {};
+    const hookCall: SingleBeforeHookCall = {
+      slug,
+      id: held ? String(held.id) : id,
+      originalData: held
+        ? await this.restoredSingleDocument(
+            tx,
+            singleMeta,
+            companion,
+            String(held.id),
+            this.localization?.defaultLocale
+          )
+        : {},
+      user: run.person,
+      context: sharedContext,
+      req: resolveRequestFacts(undefined),
+    };
+    const documents = await this.runRestoreSingleBeforeHooks(
+      shaped.documents,
+      hookCall
+    );
+    const issues = await this.restoreSingleIssues(tx, {
+      singleMeta,
+      id,
+      companion,
+      documents,
+      person: run.person,
+    });
+    if (issues.length > 0) return refused(issues);
+    if (held) {
+      await this.removeSingleDocument(
+        tx,
+        singleMeta,
+        companion,
+        String(held.id)
+      );
+    }
+    await this.writeRestoredSingle(tx, {
+      entry,
+      id,
+      singleMeta,
+      companion,
+      documents,
+      person: run.person,
+    });
+    // Which media items it uses, as a Single's save records it (see the
+    // collection seam).
+    const { recordSingleMediaUsage } = await import("./single-media-usage");
+    await recordSingleMediaUsage(tx, this.mediaUsageDeps(), {
+      slug,
+      rowId: id,
+      tableName: singleMeta.tableName,
+      fields: singleMeta.fields,
+      companion,
+    });
+    await this.recordRestoredSingleSave(tx, {
+      singleMeta,
+      companion,
+      id,
+      locale: documents[0]?.locale ?? null,
+      status: entry.status ?? null,
+      hookCall,
+    });
+    if (entry.versions === undefined) {
+      await this.recordImportedSingleVersions(tx, {
+        singleMeta,
+        companion,
+        id,
+        documents,
+        run,
+      });
+    } else {
+      await storeRestoredHistory(
+        tx,
+        { scopeKind: "single", scopeSlug: slug, entryId: id },
+        entry.versions
+      );
+    }
+    return { restored: true, id };
+  }
+
+  /**
+   * Refuse a restore of a Single whose translation table was not made ready
+   * before the transaction (`prepareRestore`): inside it only a readiness
+   * resolved before it opened can be read, as for a collection entry.
+   */
+  private refuseUnpreparedTranslations(
+    slug: string,
+    companion: CompanionSchema | null
+  ): void {
+    if (
+      !companion ||
+      cachedCompanionReadiness(this.adapter, companion.companionTableName) ===
+        "ready"
+    ) {
+      return;
+    }
+    throw NextlyError.conflict({
+      reason: "state",
+      message: companionNotReadyMessage("single"),
+      logContext: {
+        cause: "restore-without-ready-translations",
+        single: slug,
+        companionTable: companion.companionTableName,
+      },
+    });
+  }
+
+  /**
+   * Whether a restored Single keeps its values per language: through its
+   * translation table, or through field groups that keep their own values per
+   * language where it has none.
+   */
+  private async restoredSingleTranslated(
+    singleMeta: DynamicSingleRecord,
+    companion: CompanionSchema | null,
+    executor: unknown
+  ): Promise<boolean> {
+    if (companion) return true;
+    const groupsService = this.fieldGroupDataService;
+    if (!this.localization || groupsService === undefined) return false;
+    return reachesLocalizedFieldGroup(singleMeta.fields, componentSlug =>
+      groupsService.getComponentDefinition(componentSlug, executor)
+    );
+  }
+
+  /**
+   * Every refusal a restored Single earns, in each of its languages: what a
+   * person's save of it in that language would refuse, and every value that
+   * save would change in silence. Judged on the transaction, never the pool.
+   */
+  private async restoreSingleIssues(
+    tx: TransactionContext,
+    args: {
+      singleMeta: DynamicSingleRecord;
+      id: string;
+      companion: CompanionSchema | null;
+      documents: readonly RestoredDocument[];
+      person: UserContext;
+      /**
+       * Only who may set each value: what is asked of the documents as given,
+       * before any hook runs.
+       */
+      accessOnly?: boolean;
+    }
+  ): Promise<RestoreIssue[]> {
+    const { singleMeta, person } = args;
+    const executor = tx.getDrizzle();
+    const reach = await passwordReachOf(
+      singleMeta.fields,
+      this.fieldGroupDataService,
+      executor
+    );
+    const grants = callerAccessGrants(
+      person,
+      undefined,
+      executor,
+      this.fieldRuleVisitor
+    );
+    const passes: SilentPasses = {
+      hashPasswords: data =>
+        hashPasswordFieldValues(data, singleMeta.fields, reach),
+      applyFieldAccess: data =>
+        applyFieldWriteAccess({
+          kind: "single",
+          slug: singleMeta.slug,
+          data,
+          operation: "update",
+          id: args.id,
+          user: person,
+          overrideAccess: false,
+          grants,
+        }),
+    };
+    const issues: RestoreIssue[] = [];
+    for (const document of args.documents) {
+      issues.push(
+        ...(await withRuleLanguage(
+          writeLanguagesFor(this.localization, document.locale ?? undefined),
+          async () => [
+            ...(await silentChangeIssues(
+              document.values,
+              document.locale,
+              passes,
+              "Single"
+            )),
+            ...(args.accessOnly
+              ? []
+              : await this.restoredSingleValueIssues(tx, args, document)),
+          ]
+        ))
+      );
+    }
+    return issues;
+  }
+
+  /**
+   * What a person's save of a Single in one language refuses of a restored
+   * document's values: the Single's own validation, and its field groups'
+   * pass, asked to write nothing.
+   */
+  private async restoredSingleValueIssues(
+    tx: TransactionContext,
+    args: {
+      singleMeta: DynamicSingleRecord;
+      id: string;
+      companion: CompanionSchema | null;
+      person: UserContext;
+    },
+    document: RestoredDocument
+  ): Promise<RestoreIssue[]> {
+    const { singleMeta, person } = args;
+    const fieldConfigs = singleMeta.fields;
+    const executor = tx.getDrizzle();
+    const locale = document.locale;
+    const write = this.restoredSingleWrite(tx, singleMeta.slug, locale);
+    const found = await validateEntryData(
+      relationshipValidationView(detachData(document.values), fieldConfigs),
+      attachFieldValidators("single", singleMeta.slug, fieldConfigs),
+      {
+        // A restore replaces the whole document, so it is judged as a
+        // document is made: a required value it lacks is refused.
+        mode: "create",
+        req: { user: person },
+        componentFields: await containedComponentResolver(
+          fieldConfigs,
+          async componentSlug =>
+            (await this.fieldGroupDataService?.getComponentFields(
+              componentSlug,
+              executor
+            )) ?? null
+        ),
+        localizedFieldNames: new Set(
+          (args.companion?.localizedFields ?? []).map(field => field.name)
+        ),
+        enforceLocalizedRequired:
+          locale === null || locale === this.localization?.defaultLocale,
+        write: { ...write, caller: fieldWriteCaller({ user: person }) },
+      }
+    );
+    const issues: RestoreIssue[] = found.map(issue => ({
+      path: issue.path,
+      code: issue.code,
+      message: issue.message,
+      locale,
+    }));
+    const groups = this.restoredFieldGroupValues(
+      detachData(document.values),
+      fieldConfigs
+    );
+    if (!this.fieldGroupDataService || Object.keys(groups).length === 0) {
+      return issues;
+    }
+    try {
+      await this.fieldGroupDataService.validateComponentDataInTransaction(tx, {
+        parentId: args.id,
+        parentTable: singleMeta.tableName,
+        fields: fieldConfigs,
+        data: groups,
+        locale: locale ?? undefined,
+        req: { user: person },
+        access: this.restoredSingleAccess(person),
+        write,
+      });
+    } catch (error: unknown) {
+      issues.push(...restoreIssuesOf(error, locale));
+    }
+    return issues;
+  }
+
+  /** The entry write a restored Single's values are judged and written under. */
+  private restoredSingleWrite(
+    tx: TransactionContext,
+    slug: string,
+    locale: string | null
+  ): ReturnType<typeof storedFieldRead.entryWriteContext> {
+    return storedFieldRead.entryWriteContext({
+      kind: "single",
+      slug,
+      ...(locale === null ? {} : { locale }),
+      connection: {
+        db: tx,
+        executor: tx.getDrizzle(),
+        defaultLocale: this.localization?.defaultLocale ?? null,
+      },
+    });
+  }
+
+  /** The field-group rules a restored Single is written under: the person's. */
+  private restoredSingleAccess(
+    person: UserContext
+  ): ReturnType<typeof fieldGroupWriteAccessOf> {
+    return fieldGroupWriteAccessOf(
+      { user: person, overrideAccess: false },
+      this.fieldRuleVisitor
+    );
+  }
+
+  /**
+   * The field-group values of a restored document, taken out of it for their
+   * own tables, as a Single's save takes them out.
+   */
+  private restoredFieldGroupValues(
+    data: Record<string, unknown>,
+    fieldConfigs: DynamicSingleRecord["fields"]
+  ): Record<string, unknown> {
+    const groups: Record<string, unknown> = {};
+    (addressableFields(fieldConfigs) as unknown as typeof fieldConfigs).forEach(
+      field => {
+        if (isFieldGroupField(field) && data[field.name] !== undefined) {
+          groups[field.name] = data[field.name];
+          delete data[field.name];
+        }
+      }
+    );
+    return groups;
+  }
+
+  /**
+   * Remove the document a Single holds, for a restore to put its own in
+   * place: its field groups, its links, its rows in each language, its row.
+   * Its version history stays, under the id it was recorded for.
+   */
+  private async removeSingleDocument(
+    tx: TransactionContext,
+    singleMeta: DynamicSingleRecord,
+    companion: CompanionSchema | null,
+    documentId: string
+  ): Promise<void> {
+    if (this.fieldGroupDataService) {
+      await this.fieldGroupDataService.deleteComponentDataInTransaction(tx, {
+        parentId: documentId,
+        parentTable: singleMeta.tableName,
+        fields: singleMeta.fields,
+      });
+    }
+    const unlinked: Record<string, string[]> = {};
+    for (const field of singleMeta.fields) {
+      if ("name" in field && field.name && usesJunctionTable(field)) {
+        unlinked[field.name] = [];
+      }
+    }
+    if (Object.keys(unlinked).length > 0) {
+      await this.queryService.replaceManyToManyLinks({
+        executor: tx.getDrizzle<RelationshipDbExecutor>(),
+        sourceTable: singleMeta.tableName,
+        entryId: documentId,
+        fields: singleMeta.fields,
+        links: unlinked,
+      });
+    }
+    if (companion) {
+      await tx.delete(companion.companionTableName, {
+        and: [{ column: "_parent", op: "=", value: documentId }],
+      });
+    }
+    await tx.delete(singleMeta.tableName, {
+      and: [{ column: "id", op: "=", value: documentId }],
+    });
+  }
+
+  /**
+   * One restored document's values in one language, shaped by the steps a
+   * Single's save shapes them with: its field groups and links taken out for
+   * their own tables, and the rest as the row stores it.
+   */
+  private async shapeRestoredSingleValues(
+    tx: TransactionContext,
+    values: Record<string, unknown>,
+    singleMeta: DynamicSingleRecord
+  ): Promise<{
+    row: Record<string, unknown>;
+    groups: Record<string, unknown>;
+    links: Record<string, string[]>;
+  }> {
+    const fieldConfigs = singleMeta.fields;
+    const data = detachData(values);
+    const groups = this.restoredFieldGroupValues(data, fieldConfigs);
+    const reach = await passwordReachOf(
+      fieldConfigs,
+      this.fieldGroupDataService,
+      tx.getDrizzle()
+    );
+    normalizeUploadFields(data, fieldConfigs);
+    normalizeRelationshipFields(data, fieldConfigs);
+    const links: Record<string, string[]> = {};
+    for (const field of fieldConfigs) {
+      const name = "name" in field ? field.name : undefined;
+      if (typeof name !== "string" || !usesJunctionTable(field)) continue;
+      const value = data[name];
+      if (value === undefined) continue;
+      delete data[name];
+      links[name] = (
+        Array.isArray(value) ? value : value === null ? [] : [value]
+      ).map(String);
+    }
+    assignRepeaterRowIds(data, undefined, fieldConfigs, reach);
+    coerceDateFieldsToDate(data, fieldConfigs);
+    const row = restorableRowOf(
+      keysToSnakeCase(serializeJsonFields(data, fieldConfigs)) as Record<
+        string,
+        unknown
+      >,
+      "single",
+      singleMeta.tableName,
+      fieldConfigs
+    );
+    return { row, groups, links };
+  }
+
+  /**
+   * The rows of a restored Single that passed every check: its row, its row
+   * in each language, its field groups in each language and its links, every
+   * system column as given.
+   */
+  private async writeRestoredSingle(
+    tx: TransactionContext,
+    args: {
+      entry: RestoredEntry;
+      id: string;
+      singleMeta: DynamicSingleRecord;
+      companion: CompanionSchema | null;
+      documents: readonly RestoredDocument[];
+      person: UserContext;
+    }
+  ): Promise<void> {
+    const { id, singleMeta, companion } = args;
+    const shapedRefs = companion
+      ? await withComponentShapes(companion.localizedFields, tx.getDrizzle())
+      : [];
+    for (const [index, document] of args.documents.entries()) {
+      const shaped = await this.shapeRestoredSingleValues(
+        tx,
+        index === 0 ? document.values : document.ownValues,
+        singleMeta
+      );
+      const split = companion
+        ? splitLocalizedWrite(shaped.row, shapedRefs)
+        : { main: shaped.row, companion: {} };
+      if (index === 0) {
+        await this.insertRestoredSingleRow(tx, args, split.main, shaped.links);
+      }
+      if (companion && document.locale !== null && document.language) {
+        await insertRestoredLanguageRow(
+          tx,
+          this.adapter.dialect,
+          {
+            companionTableName: companion.companionTableName,
+            writeLocale: document.locale,
+            companionData: split.companion,
+            hasStatus: companion.hasStatus,
+          },
+          id,
+          document.language
+        );
+      }
+      await this.saveRestoredSingleGroups(
+        tx,
+        args,
+        document.locale,
+        shaped.groups
+      );
+    }
+  }
+
+  /**
+   * A restored Single's own row, with every system column as given, and its
+   * links.
+   */
+  private async insertRestoredSingleRow(
+    tx: TransactionContext,
+    args: { entry: RestoredEntry; id: string; singleMeta: DynamicSingleRecord },
+    main: Record<string, unknown>,
+    links: Record<string, string[]>
+  ): Promise<void> {
+    const { entry, id, singleMeta } = args;
+    const row: Record<string, unknown> = {
+      ...main,
+      id,
+      created_at: entry.createdAt,
+      updated_at: entry.updatedAt,
+      _revision: entry.revision,
+      ...restoredChangerColumns(entry.changedBy),
+      _changed_at: entry.changedAt,
+    };
+    // As on a collection entry: columns only where the Single has the Draft
+    // and Published lifecycle.
+    if (hasLifecycle(singleMeta)) {
+      row.status = entry.status ?? null;
+      row.first_published_at = entry.firstPublishedAt;
+    }
+    await tx.insert(singleMeta.tableName, row, { returning: [] });
+    if (Object.keys(links).length === 0) return;
+    await this.queryService.replaceManyToManyLinks({
+      executor: tx.getDrizzle<RelationshipDbExecutor>(),
+      sourceTable: singleMeta.tableName,
+      entryId: id,
+      fields: singleMeta.fields,
+      links,
+    });
+  }
+
+  /**
+   * A restored Single's field groups in one language, written by the field
+   * groups' own write, as the person the run is for.
+   */
+  private async saveRestoredSingleGroups(
+    tx: TransactionContext,
+    args: { id: string; singleMeta: DynamicSingleRecord; person: UserContext },
+    locale: string | null,
+    groups: Record<string, unknown>
+  ): Promise<void> {
+    const fieldGroups = this.fieldGroupDataService;
+    if (!fieldGroups) return;
+    if (Object.keys(groups).length === 0) return;
+    await withRuleLanguage(
+      writeLanguagesFor(this.localization, locale ?? undefined),
+      () =>
+        fieldGroups.saveComponentDataInTransaction(tx, {
+          parentId: args.id,
+          parentTable: args.singleMeta.tableName,
+          fields: args.singleMeta.fields,
+          data: groups,
+          locale: locale ?? undefined,
+          req: { user: args.person },
+          access: this.restoredSingleAccess(args.person),
+          write: this.restoredSingleWrite(tx, args.singleMeta.slug, locale),
+        })
+    );
+  }
+
+  /**
+   * The save hooks a person's save of a Single runs before it is written,
+   * run on the restored default-language document: the operation's, the
+   * save's, and the change's. What they return is what is validated and
+   * written; each other language keeps its own values, laid over it.
+   */
+  private async runRestoreSingleBeforeHooks(
+    documents: readonly RestoredDocument[],
+    hookCall: SingleBeforeHookCall
+  ): Promise<RestoredDocument[]> {
+    const [first] = documents;
+    if (!first) return [];
+    let data = await runSingleBeforeOperation(
+      this.hookRegistry,
+      hookCall,
+      detachData(first.values)
+    );
+    data = await runSingleBeforeHooks(
+      this.hookRegistry,
+      "beforeUpdate",
+      hookCall,
+      data
+    );
+    const fieldHook = (phase: "beforeValidate" | "beforeChange") =>
+      runFieldHooks({
+        kind: "single",
+        slug: hookCall.slug,
+        phase,
+        data,
+        operation: "update",
+        user: hookCall.user,
+      });
+    await fieldHook("beforeValidate");
+    data = await runSingleBeforeHooks(
+      this.hookRegistry,
+      "beforeChange",
+      hookCall,
+      data
+    );
+    await fieldHook("beforeChange");
+    return documentsAfterHooks(documents, data);
+  }
+
+  /**
+   * The rest of a Single document's snapshot in one language, read on the
+   * transaction once its own row is: its links and read shape laid on that
+   * row, and its field groups, with the resolver of their schemas a snapshot
+   * tags them by. What a version or an event of the document reads.
+   */
+  private async readSingleComponentParts(
+    tx: TransactionContext,
+    singleMeta: DynamicSingleRecord,
+    entryId: string,
+    /** The document's own row as read, given its links and read shape here. */
+    parentRow: Record<string, unknown>,
+    locale: string | undefined,
+    /** Why they are read, for the log of a read that fails. */
+    reason: string
+  ): Promise<{
+    components: Record<string, unknown>;
+    resolve: (
+      componentSlug: string
+    ) => DynamicSingleRecord["fields"] | undefined;
+  }> {
+    const fields = singleMeta.fields;
+    Object.assign(
+      parentRow,
+      await this.queryService.readManyToManyLinks({
+        executor: tx.getDrizzle<RelationshipDbExecutor>(),
+        sourceTable: singleMeta.tableName,
+        entryId,
+        fields,
+      })
+    );
+    applyReadShape(
+      parentRow,
+      fields,
+      singleMeta.tableName,
+      await passwordReachOf(fields, this.fieldGroupDataService, tx.getDrizzle())
+    );
+    const service = this.fieldGroupDataService;
+    const componentSchemas = service
+      ? await resolveComponentFieldMap(fields, componentSlug =>
+          service.getComponentFields(componentSlug, tx.getDrizzle())
+        )
+      : new Map<string, (typeof fields)[number][]>();
+    const components = await readComponentSubtrees({
+      fieldGroupDataService: service,
+      tx,
+      entryId,
+      parentTable: singleMeta.tableName,
+      fieldConfigs: fields,
+      locale,
+      reason,
+      logContext: { slug: singleMeta.slug },
+    });
+    return {
+      components,
+      resolve: componentSlug => componentSchemas.get(componentSlug),
+    };
+  }
+
+  /**
+   * A restored Single's document in one language, read back on the
+   * transaction as written: its row with that language's values and status,
+   * its links, and its field groups, read-shaped as a save's event and
+   * version read them.
+   */
+  private async readRestoredSingleParts(
+    tx: TransactionContext,
+    singleMeta: DynamicSingleRecord,
+    companion: CompanionSchema | null,
+    id: string,
+    locale: string | undefined
+  ): Promise<{
+    parentRow: Record<string, unknown>;
+    components: Record<string, unknown>;
+    resolve: (
+      componentSlug: string
+    ) => DynamicSingleRecord["fields"] | undefined;
+  }> {
+    const row = await tx.selectOne<Record<string, unknown>>(
+      singleMeta.tableName,
+      { where: this.whereEq("id", id) }
+    );
+    const parentRow = convertTimestampsToCamelCase({ ...(row ?? {}) });
+    if (companion && locale !== undefined) {
+      Object.assign(
+        parentRow,
+        await readCompanionValuesInTx(tx, companion, id, locale, parentRow)
+      );
+      if (companion.hasStatus) {
+        const own = await this.readCompanionStatusInTx(
+          tx,
+          companion,
+          id,
+          locale
+        );
+        if (own !== null) parentRow.status = own;
+      }
+    }
+    const { components, resolve } = await this.readSingleComponentParts(
+      tx,
+      singleMeta,
+      id,
+      parentRow,
+      locale,
+      "restore-single-component-read"
+    );
+    return { parentRow, components, resolve };
+  }
+
+  /**
+   * A Single's document in one language as its save's hooks and events see
+   * it: read back on the transaction and assembled, its field groups tagged.
+   */
+  private async restoredSingleDocument(
+    tx: TransactionContext,
+    singleMeta: DynamicSingleRecord,
+    companion: CompanionSchema | null,
+    id: string,
+    locale: string | undefined
+  ): Promise<Record<string, unknown>> {
+    const { parentRow, components, resolve } =
+      await this.readRestoredSingleParts(tx, singleMeta, companion, id, locale);
+    return assembleDocument({
+      parentRow: tagNestedComponentTypes(
+        parentRow,
+        singleMeta.fields,
+        resolve
+      ) as Record<string, unknown>,
+      components: tagComponentTypes(components, singleMeta.fields, resolve),
+    });
+  }
+
+  /**
+   * What a person's save of a Single records once it is written, recorded
+   * for a restored one: its history's "created" for the document it now
+   * holds, the activity trail's save, its webhook event and its after hooks.
+   * Not the version a save captures: a restore stores its history as given,
+   * or records it as imported.
+   */
+  private async recordRestoredSingleSave(
+    tx: TransactionContext,
+    args: {
+      singleMeta: DynamicSingleRecord;
+      companion: CompanionSchema | null;
+      id: string;
+      locale: string | null;
+      status: string | null;
+      hookCall: SingleBeforeHookCall;
+    }
+  ): Promise<void> {
+    const { singleMeta, id, hookCall } = args;
+    const slug = singleMeta.slug;
+    const person = hookCall.user;
+    const actor = actorForWrite(null, person);
+    await recordWriteEvent(
+      tx,
+      { adapter: this.adapter },
+      {
+        subject: { kind: "single", slug, id },
+        kind: "created",
+        actor,
+        personName: person?.name ?? null,
+        toState: args.status,
+      }
+    );
+    await recordSingleSaveActivity(tx, {
+      slug,
+      entryId: id,
+      label: singleMeta.label,
+      locale: args.locale,
+      actor,
+    });
+    const document = await this.restoredSingleDocument(
+      tx,
+      singleMeta,
+      args.companion,
+      id,
+      args.locale ?? undefined
+    );
+    if (isOutboxRecordingActive("single", slug)) {
+      await recordMutationEvent(tx, {
+        type: "single.updated",
+        resource: {
+          kind: "single",
+          slug,
+          id,
+          ...(args.locale === null ? {} : { locale: args.locale }),
+        },
+        data: document,
+        // The document the restore replaced, as the hooks were handed it.
+        previous:
+          Object.keys(hookCall.originalData).length > 0
+            ? hookCall.originalData
+            : null,
+        fields: await expandComponentFields(
+          singleMeta.fields,
+          async componentSlug =>
+            this.fieldGroupDataService
+              ? await this.fieldGroupDataService.getComponentFields(
+                  componentSlug,
+                  tx.getDrizzle()
+                )
+              : null
+        ),
+        actor,
+      });
+    }
+    await runSingleAfterUpdateHooks(this.hookRegistry, {
+      slug,
+      data: document,
+      originalData: hookCall.originalData,
+      user: person,
+      context: hookCall.context,
+      req: hookCall.req,
+    });
+    // Once the write is durable, as a Single's save runs them.
+    await this.afterCommitOver(document, committed =>
+      runFieldHooks({
+        kind: "single",
+        slug,
+        phase: "afterChange",
+        data: committed,
+        operation: "update",
+        user: person,
+      })
+    );
+  }
+
+  /**
+   * The versions a Single brought in with no history of its own records: one
+   * in each language it has, read back as written, each made by the person
+   * the run is for and marked as imported by the run. Where the Single keeps
+   * no history, none.
+   */
+  private async recordImportedSingleVersions(
+    tx: TransactionContext,
+    args: {
+      singleMeta: DynamicSingleRecord;
+      companion: CompanionSchema | null;
+      id: string;
+      documents: readonly RestoredDocument[];
+      run: RestoreRun;
+    }
+  ): Promise<void> {
+    const { singleMeta, companion, id } = args;
+    if (!singleMeta.versions?.enabled) return;
+    const fields = singleMeta.fields;
+    for (const document of args.documents) {
+      const { parentRow, components, resolve } =
+        await this.readRestoredSingleParts(
+          tx,
+          singleMeta,
+          companion,
+          id,
+          document.locale ?? undefined
+        );
+      await captureInTx(tx, this.versionCapture, {
+        lifecycle: hasLifecycle(singleMeta),
+        ref: { scopeKind: "single", scopeSlug: singleMeta.slug, entryId: id },
+        contentStatus: parentRow.status,
+        parts: {
+          parentRow: tagNestedComponentTypes(
+            parentRow,
+            fields,
+            resolve
+          ) as Record<string, unknown>,
+          components: tagComponentTypes(components, fields, resolve),
+        },
+        createdBy: args.run.person.id,
+        importRunId: args.run.runId,
+        locale: document.locale,
+        changedParts: partsCreated(document.locale),
+        // No retention here: each language's imported version is kept, as on
+        // a collection entry.
+      });
+    }
+  }
+
+  /**
    * Rewrite one field of a Single on its live copy and on every pending draft
    * that holds it, in one transaction, without publishing anything: each
    * draft stays a draft and the Single's status is unchanged. See
@@ -7944,39 +8948,14 @@ export class SingleMutationService extends BaseService {
     // Its many-to-many fields' links, which neither the row nor its
     // translations have a column for, as every version of the Single records
     // them.
-    Object.assign(
-      parentRow,
-      await this.queryService.readManyToManyLinks({
-        executor: tx.getDrizzle<RelationshipDbExecutor>(),
-        sourceTable: singleMeta.tableName,
-        entryId,
-        fields,
-      })
-    );
-    applyReadShape(
-      parentRow,
-      fields,
-      singleMeta.tableName,
-      await passwordReachOf(fields, this.fieldGroupDataService, tx.getDrizzle())
-    );
-    const service = this.fieldGroupDataService;
-    const componentSchemas = service
-      ? await resolveComponentFieldMap(fields, componentSlug =>
-          service.getComponentFields(componentSlug, tx.getDrizzle())
-        )
-      : new Map<string, (typeof fields)[number][]>();
-    const resolve = (componentSlug: string) =>
-      componentSchemas.get(componentSlug);
-    const components = await readComponentSubtrees({
-      fieldGroupDataService: service,
+    const { components, resolve } = await this.readSingleComponentParts(
       tx,
+      singleMeta,
       entryId,
-      parentTable: singleMeta.tableName,
-      fieldConfigs: fields,
+      parentRow,
       locale,
-      reason: "field-rewrite-single-component-read",
-      logContext: { slug: singleMeta.slug },
-    });
+      "field-rewrite-single-component-read"
+    );
     const { versionNo } = await captureInTx(tx, this.versionCapture, {
       onlyIfChanged: true,
       lifecycle: hasLifecycle(singleMeta),

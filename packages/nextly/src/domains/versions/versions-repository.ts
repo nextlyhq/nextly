@@ -327,6 +327,32 @@ export interface InsertVersionInput {
   /** The parts this version changed; see `changed-parts`. Null: unknown. */
   changedParts?: ChangedParts | null;
   createdBy?: string | null;
+  /**
+   * The run that imported this version, on the one version an entry brought
+   * in with no history of its own records. Absent: not imported.
+   */
+  importRunId?: string | null;
+}
+
+/**
+ * One durable version of a restored entry's history, every value as it was
+ * recorded where it came from; see `VersionsRepository.insertRestoredVersion`.
+ */
+export interface RestoredVersionInput {
+  ref: VersionRef;
+  versionNo: number;
+  status: RecordedVersionStatus;
+  snapshot: unknown;
+  label: string | null;
+  locale: string | null;
+  sourceVersionNo: number | null;
+  /** The version each restored field came from; see `restored-from`. */
+  fieldSources: Readonly<Record<string, number>> | null;
+  /** The parts the version changed; null where unknown. */
+  changedParts: ChangedParts | null;
+  createdBy: string | null;
+  createdAt: Date;
+  updatedAt: Date;
 }
 
 /** A full version row (camelCase, as the adapter returns it). */
@@ -530,6 +556,7 @@ export class VersionsRepository {
           : null,
         ...storedParts(input.changedParts),
         createdBy: input.createdBy ?? null,
+        importRunId: input.importRunId ?? null,
         createdAt: now,
         updatedAt: now,
       },
@@ -537,6 +564,44 @@ export class VersionsRepository {
       // returning). This skips RETURNING on the transaction path and the
       // select-back reread on MySQL, so a large snapshot is never transferred
       // or re-read on a capture.
+      { returning: [] }
+    );
+  }
+
+  /**
+   * Store one version of a restored entry's history as it was recorded where
+   * it came from: its number, status, language, author and dates are given,
+   * not decided here.
+   *
+   * Only the restore write calls it. Every other version is numbered and
+   * dated as it is captured ({@link insertVersion}). Nothing is pruned: the
+   * history is put back whole, as the source kept it, and the next capture
+   * prunes as it always does, reading the field sources and changed parts
+   * stored here as the source recorded them.
+   */
+  async insertRestoredVersion(input: RestoredVersionInput): Promise<void> {
+    await this.db.insert(
+      TABLE,
+      {
+        id: crypto.randomUUID(),
+        scopeKind: input.ref.scopeKind,
+        scopeSlug: input.ref.scopeSlug,
+        entryId: input.ref.entryId,
+        versionNo: input.versionNo,
+        status: input.status,
+        isAutosave: false,
+        snapshot: this.serializeSnapshot(input.snapshot),
+        label: input.label,
+        locale: input.locale,
+        sourceVersionNo: input.sourceVersionNo,
+        fieldSources: input.fieldSources
+          ? JSON.stringify(input.fieldSources)
+          : null,
+        ...storedParts(input.changedParts),
+        createdBy: input.createdBy,
+        createdAt: input.createdAt,
+        updatedAt: input.updatedAt,
+      },
       { returning: [] }
     );
   }

@@ -113,7 +113,26 @@ const INBOX_COLUMN_ADDED =
 const INBOX_INDEX_ADDED =
   "Two indexes on the notices table back reading one person's open alerts and one tab of their Inbox, newest first. Building an index changes no row; the table's existing indexes stay.";
 
+/** Why the version history's imported-run column is safe. */
+const IMPORT_RUN =
+  "A version an import records for an entry that came with no history names the run that imported it. The column is new and nullable with no default, so every existing version reads as not imported and keeps every value it had.";
+
 export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
+  {
+    operation: "add column nextly_versions.import_run_id: text null",
+    dialects: ["sqlite"],
+    reason: IMPORT_RUN,
+  },
+  {
+    operation: "add column nextly_versions.import_run_id: text null",
+    dialects: ["postgresql"],
+    reason: IMPORT_RUN,
+  },
+  {
+    operation: "add column nextly_versions.import_run_id: varchar(191) null",
+    dialects: ["mysql"],
+    reason: IMPORT_RUN,
+  },
   {
     operation: "add column dc_forms_locales.settings: jsonb null",
     dialects: ["postgresql"],

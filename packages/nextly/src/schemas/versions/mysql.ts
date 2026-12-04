@@ -75,6 +75,8 @@ export const nextlyVersionsMysql = mysqlTable(
     // The parts this version changed, as the PostgreSQL schema says.
     changedLocales: json("changed_locales").$type<string[]>(),
     sharedChanged: boolean("shared_changed"),
+    // The run that imported this version, as the PostgreSQL schema says.
+    importRunId: varchar("import_run_id", { length: 191 }),
   },
   table => [
     // Durable version_no uniqueness per document. A FULL (non-partial) unique
