@@ -52,6 +52,7 @@ import {
 import { accountIsActive } from "../../../auth/session/session-standing";
 import { loadedDialect } from "../../../database/dialect-tables";
 import { toDbError } from "../../../database/errors";
+import { getService } from "../../../di";
 import { NextlyError } from "../../../errors/nextly-error";
 import { permissionSlug } from "../../../schemas/_zod/rbac";
 import type { apiKeys as apiKeysMysql } from "../../../schemas/api-keys/mysql";
@@ -93,6 +94,10 @@ import { refreshEpoch, stampIsCurrent } from "../../../services/lib/rbac-epoch";
 import { userRoleAssignmentsInForce } from "../../../services/lib/role-assignments";
 import type { Logger } from "../../../services/shared";
 import { serializeOnSqlite } from "../../../shared/lib/run-adapter-transaction";
+import {
+  buildAuditLogWriter,
+  type AuditEventKind,
+} from "../../audit/audit-log-writer";
 import type { LastSuperAdminTx } from "../../users/services/last-super-admin";
 import { isPublishWithoutReview } from "../../workflows/permissions";
 import { closeApiKeyExpiryAlert } from "../api-key-expiry-alerts";
@@ -125,6 +130,58 @@ export interface GeneratedApiKey {
   keyHash: string;
   /** First 16 characters of fullKey — stored for masked display in the UI. */
   keyPrefix: string;
+}
+
+/**
+ * What a key's security rows say about it: its id, name, access and expiry.
+ * Never the key, its hash or its prefix, which are not even handed in.
+ */
+interface ApiKeyRecorded {
+  id: string;
+  name: string;
+  tokenType: ApiKeyTokenType;
+  roleId: string | null;
+  expiresAt: Date | string | null;
+}
+
+/**
+ * The security row for a key `userId` created, changed or revoked, written in
+ * the change's transaction `tx` so the two commit together. Never fails the
+ * change: the writer absorbs its own failures.
+ *
+ * @param changed - For a change, the names of the fields the request set.
+ */
+async function recordApiKeyChange(
+  tx: unknown,
+  kind: Extract<
+    AuditEventKind,
+    "api-key-created" | "api-key-updated" | "api-key-revoked"
+  >,
+  userId: string,
+  key: ApiKeyRecorded,
+  changed?: readonly string[]
+): Promise<void> {
+  const expiresAt = key.expiresAt === null ? null : new Date(key.expiresAt);
+  await buildAuditLogWriter(getService as (name: string) => unknown).write(
+    {
+      kind,
+      // The routes that change keys take a session only, so a person did it.
+      actorKind: "staff",
+      actorUserId: userId,
+      metadata: {
+        apiKeyId: key.id,
+        name: key.name,
+        tokenType: key.tokenType,
+        ...(key.roleId === null ? {} : { roleId: key.roleId }),
+        expiresAt:
+          expiresAt === null || Number.isNaN(expiresAt.getTime())
+            ? null
+            : expiresAt.toISOString(),
+        ...(changed ? { changed: [...changed] } : {}),
+      },
+    },
+    { tx }
+  );
 }
 
 /**
@@ -621,20 +678,31 @@ export class ApiKeyService extends BaseService {
     const expiresAt = this.resolveExpiresAt(input.expiresIn);
 
     try {
-      await this.db.insert(this.apiKeysTable).values({
-        id,
-        name: input.name,
-        description: input.description ?? null,
-        keyHash,
-        keyPrefix,
-        tokenType: input.tokenType,
-        roleId: input.roleId ?? null,
-        userId,
-        expiresAt,
-        lastUsedAt: null,
-        isActive: true,
-        createdAt: now,
-        updatedAt: now,
+      // The key and its security row in one transaction, so a key never
+      // exists without the row saying who made it.
+      await this.withTransaction(async tx => {
+        await (tx as typeof this.db).insert(this.apiKeysTable).values({
+          id,
+          name: input.name,
+          description: input.description ?? null,
+          keyHash,
+          keyPrefix,
+          tokenType: input.tokenType,
+          roleId: input.roleId ?? null,
+          userId,
+          expiresAt,
+          lastUsedAt: null,
+          isActive: true,
+          createdAt: now,
+          updatedAt: now,
+        });
+        await recordApiKeyChange(tx, "api-key-created", userId, {
+          id,
+          name: input.name,
+          tokenType: input.tokenType,
+          roleId: input.roleId ?? null,
+          expiresAt,
+        });
       });
     } catch (error) {
       // Map any DB error (unique-violation on keyHash, etc.) to a generic
@@ -854,10 +922,29 @@ export class ApiKeyService extends BaseService {
       updateData.description = input.description;
 
     try {
-      await this.db
-        .update(this.apiKeysTable)
-        .set(updateData)
-        .where(this.keyOwnedBy(id, userId, opts));
+      // The change and its security row in one transaction. The row names
+      // the fields set, never a description's text.
+      await this.withTransaction(async tx => {
+        await (tx as typeof this.db)
+          .update(this.apiKeysTable)
+          .set(updateData)
+          .where(this.keyOwnedBy(id, userId, opts));
+        await recordApiKeyChange(
+          tx,
+          "api-key-updated",
+          userId,
+          {
+            id: existing.id,
+            name: input.name ?? existing.name,
+            tokenType: existing.tokenType,
+            roleId: existing.role?.id ?? null,
+            expiresAt: existing.expiresAt,
+          },
+          (["name", "description"] as const).filter(
+            field => input[field] !== undefined
+          )
+        );
+      });
     } catch (error) {
       // Normalise raw driver errors so DB error kind (unique violation, etc.)
       // is preserved when mapping to NextlyError.
@@ -907,15 +994,26 @@ export class ApiKeyService extends BaseService {
 
     const now = new Date();
     try {
-      // Through the adapter on SQLite: a plain update made while another
-      // request's transaction is open runs inside it, and that transaction's
-      // rollback would make the revoked key authenticate again.
-      await serializeOnSqlite(this.adapter, () =>
-        this.db
+      // In a transaction of its own, which on SQLite goes through the
+      // adapter: a plain update made while another request's transaction is
+      // open runs inside it, and that transaction's rollback would make the
+      // revoked key authenticate again. Its security row is written in the
+      // same transaction, once per key revoked: revoking a key already
+      // revoked changes nothing, and records nothing.
+      await this.withTransaction(async tx => {
+        await (tx as typeof this.db)
           .update(this.apiKeysTable)
           .set({ isActive: false, updatedAt: now })
-          .where(this.keyOwnedBy(id, userId, opts))
-      );
+          .where(this.keyOwnedBy(id, userId, opts));
+        if (!existing.isActive) return;
+        await recordApiKeyChange(tx, "api-key-revoked", userId, {
+          id: existing.id,
+          name: existing.name,
+          tokenType: existing.tokenType,
+          roleId: existing.role?.id ?? null,
+          expiresAt: existing.expiresAt,
+        });
+      });
     } catch (error) {
       // Normalise raw driver errors before mapping so the right NextlyError
       // kind is produced (e.g. fk-violation → 400, not INTERNAL_ERROR).

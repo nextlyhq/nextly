@@ -300,6 +300,110 @@ describe.each(getConfiguredTestDialects())(
       expect(after[0].identityErasedAt).not.toBeNull();
     });
 
+    /** The `user-deleted` rows naming `userId` as the person deleted. */
+    async function deletionRowsFor(
+      userId: string | number
+    ): Promise<Record<string, unknown>[]> {
+      const { auditLog } = tables;
+      const all = (await (
+        handle.adapter.getDrizzle() as unknown as {
+          select: () => {
+            from: (table: unknown) => {
+              where: (condition: unknown) => Promise<Record<string, unknown>[]>;
+            };
+          };
+        }
+      )
+        .select()
+        .from(auditLog)
+        .where(eq(auditLog.targetUserId, String(userId)))) as Record<
+        string,
+        unknown
+      >[];
+      return all.filter(row => row.kind === "user-deleted");
+    }
+
+    it("records who deleted a user and the deleted person's id, naming no one", async () => {
+      const gone = await users.createLocalUser({
+        email: "deleted-person@test.local",
+        name: "Deleted Person",
+        password: "TestPassword123!",
+        isActive: true,
+      });
+      // The deleted person's own earlier row, so the erasure has something of
+      // theirs to clear before the deletion's row is written.
+      await auditWriter.write({
+        kind: "password-changed",
+        actorUserId: String(gone.id),
+        ipAddress: "203.0.113.8",
+        userAgent: "Mozilla/5.0 (deleted)",
+      });
+
+      await users.deleteUser(gone.id, { type: "user", id: "sentinel" });
+
+      const rows = await deletionRowsFor(gone.id);
+      expect(rows).toHaveLength(1);
+      const [row] = rows;
+      expect({
+        kind: row.kind,
+        actorKind: row.actorKind,
+        actorUserId: row.actorUserId,
+        targetUserId: row.targetUserId,
+        ipAddress: row.ipAddress,
+        userAgent: row.userAgent,
+      }).toEqual({
+        kind: "user-deleted",
+        actorKind: "staff",
+        actorUserId: "sentinel",
+        targetUserId: String(gone.id),
+        ipAddress: null,
+        userAgent: null,
+      });
+      // Nothing on it names the person: not their address, not their name.
+      const text = JSON.stringify(row);
+      expect(text).not.toContain("deleted-person@test.local");
+      expect(text).not.toContain("Deleted Person");
+      // And the erasure ran in the same deletion, before it.
+      const [earlier] = await auditRowsFor(gone.id);
+      expect(earlier.ipAddress).toBeNull();
+      expect(earlier.identityErasedAt).not.toBeNull();
+    });
+
+    it("records a deletion made by trusted server code as core's", async () => {
+      const gone = await users.createLocalUser({
+        email: "deleted-by-core@test.local",
+        name: "Core Deleted",
+        password: "TestPassword123!",
+        isActive: true,
+      });
+
+      await users.deleteUser(gone.id);
+
+      const rows = await deletionRowsFor(gone.id);
+      expect(rows.map(row => [row.actorKind, row.actorUserId])).toEqual([
+        ["core", null],
+      ]);
+    });
+
+    it("leaves no row for a deletion rolled back", async () => {
+      const kept = await users.createLocalUser({
+        email: "deletion-rolled-back@test.local",
+        name: "Kept",
+        password: "TestPassword123!",
+        isActive: true,
+      });
+
+      await expect(
+        handle.adapter.transaction(async () => {
+          await users.deleteUser(kept.id, { type: "user", id: "sentinel" });
+          throw new Error("rolled back on purpose");
+        })
+      ).rejects.toThrow("rolled back on purpose");
+
+      expect(await accountExists(kept.id)).toBe(true);
+      expect(await deletionRowsFor(kept.id)).toEqual([]);
+    });
+
     it("keeps the record and scrubs the person", async () => {
       const author = await users.createLocalUser({
         email: "erasure-author@test.local",

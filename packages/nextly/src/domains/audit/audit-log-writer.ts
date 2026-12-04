@@ -90,8 +90,31 @@ export type AuditEventKind =
    * one document when the row names one, otherwise every link ever issued.
    */
   | "preview-links-revoked"
+  /**
+   * A role was given to a person. Names who gave it and the person, with the
+   * role in metadata: `roleId`, `role` (its slug) and `expiresAt` where the
+   * assignment ends, plus `apiKeyId` when a key made the change.
+   */
   | "role-assigned"
+  /**
+   * A role was taken from a person, with the same parties and metadata as
+   * `role-assigned`, less the expiry.
+   */
   | "role-revoked"
+  /**
+   * An API key was created. Metadata: `apiKeyId`, `name`, `tokenType` (its
+   * access), `roleId` for a role-based key, and `expiresAt` (null for a key
+   * that never expires). Never the key, its hash or its prefix.
+   */
+  | "api-key-created"
+  /**
+   * An API key's name or description was changed. The same metadata as
+   * `api-key-created`, with `name` as it is now and `changed`, the names of
+   * the fields the request set. Never a description's text.
+   */
+  | "api-key-updated"
+  /** An API key was revoked, with the same metadata as `api-key-created`. */
+  | "api-key-revoked"
   /**
    * A collection was closed to super-admin, or opened to it again: from the
    * admin, by the super-admin who re-entered their password, or from the
@@ -416,8 +439,19 @@ export interface AuditEvent {
   attribution?: ActorAttribution;
 }
 
+/** How one row is written, as opposed to what it records. */
+export interface AuditWriteOptions {
+  /**
+   * The transaction of the change the row records. The row is then written
+   * inside it, whoever the actor, so it commits with the change and a change
+   * rolled back leaves no row. Without one, a row is written as it always
+   * was: a sign-in that fails keeps its row although its request fails.
+   */
+  tx?: unknown;
+}
+
 export interface AuditLogWriter {
-  write(event: AuditEvent): Promise<void>;
+  write(event: AuditEvent, options?: AuditWriteOptions): Promise<void>;
 }
 
 /**
@@ -729,10 +763,18 @@ export function buildAuditLogWriter(
 ): AuditLogWriter {
   const secrets = options.secrets ?? (() => pluginSettingsSecrets(env));
   return {
-    async write(event: AuditEvent): Promise<void> {
+    async write(
+      event: AuditEvent,
+      options: AuditWriteOptions = {}
+    ): Promise<void> {
       try {
         const adapter = getService("adapter");
-        const db = adapter.getDrizzle();
+        // The change's own transaction when the caller hands one over. Its
+        // handle's `transaction` joins the open one, so the write below runs
+        // there as a part of it, which a failed insert rolls back alone
+        // where the dialect's join allows it.
+        const joinsCaller = options.tx !== undefined;
+        const db = joinsCaller ? options.tx : adapter.getDrizzle();
         // Resolve tables from the adapter actually being written through, not
         // from the process-wide DB_DIALECT: env.ts caches that on first read,
         // so a process whose cache was populated by a different dialect would
@@ -783,7 +825,14 @@ export function buildAuditLogWriter(
           db,
           dialect,
           write,
-          { namesPerson, needsLock: erasureNeedsLock(input) },
+          // A row joining the caller's transaction always takes the
+          // transaction path, which is what joins it: a row naming no
+          // account would otherwise go straight to the pool, on a connection
+          // of its own, and outlive the change's rollback.
+          {
+            namesPerson,
+            needsLock: joinsCaller || erasureNeedsLock(input),
+          },
           "audit write"
         );
         if (outcome.targetAbsent) reportTargetAbsent(event);
