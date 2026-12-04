@@ -18,7 +18,7 @@
  *
  * @module glossary/words
  */
-import { EDITOR_WORDS } from "../editor-words";
+import { EDITOR_WORDS } from "./editor-words";
 
 /** The space between a container's blocks, and how they spread. */
 export const GAP_WORDS = {

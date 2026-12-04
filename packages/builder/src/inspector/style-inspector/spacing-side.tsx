@@ -29,7 +29,7 @@ import {
 import * as React from "react";
 
 import { useCanvasTokenMode } from "../../canvas/prefers-dark";
-import { ChromeTooltip } from "../../chrome-tooltip";
+import { ChromeTooltip } from "../../shared/chrome-tooltip";
 import {
   variableFor,
   variableLabel,

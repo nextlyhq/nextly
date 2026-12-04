@@ -16,7 +16,7 @@ import { Popover, PopoverAnchor, useCommandHighlight } from "@nextlyhq/ui";
 import { CornerDownRight } from "lucide-react";
 import * as React from "react";
 
-import { BlockIconMark, ReuseMark } from "../../block-icon";
+import { BlockIconMark, ReuseMark } from "../../shared/block-icon";
 import { isElement } from "../../canvas/dom-kind";
 import { withEntryContentField } from "../../canvas/entry-content-rules";
 import {

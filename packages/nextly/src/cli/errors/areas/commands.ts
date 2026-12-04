@@ -104,6 +104,14 @@ export const COMMAND_CODES = defineCodes({
     cause:
       "`nextly media orphans --apply` was run from outside the project `--cwd` names, so the database settings it read may be another project's.",
   },
+  MEDIA_UPLOADS_MOVE_REFUSED: {
+    cause:
+      "`nextly media move-uploads` refused to start, because moving the files as things stand could lose one or leave them unserved.",
+  },
+  MEDIA_UPLOADS_MOVE_UNFINISHED: {
+    cause:
+      "`nextly media move-uploads` left some files where they were, because a different file has the same name at their new place or they changed while they were copied.",
+  },
   MEDIA_REINDEX_OUTSIDE_PROJECT: {
     cause:
       "`nextly media reindex-usage` was run from outside the project `--cwd` names, or given a configuration from outside it, so the database it would rebuild or the content it would read may be another project's.",
@@ -361,6 +369,39 @@ export function mediaThumbnailsNotRemoved(
     what: `${count} left-behind thumbnail(s) were not removed.`,
     why: lines.join("\n"),
     next: "Run `nextly media orphans --apply` again to list and remove what is left.",
+  });
+}
+
+/**
+ * `nextly media move-uploads` refused before moving anything: `reasons` are
+ * the move's own refusals (a missing uploads route, a mounted disk, too
+ * little space, aliased folders, another move running).
+ */
+export function mediaUploadsMoveRefused(reasons: readonly string[]): CliError {
+  return new CliError("MEDIA_UPLOADS_MOVE_REFUSED", {
+    what: "Nothing was moved: the move cannot start as things stand.",
+    why: reasons.join("\n"),
+    next: "Fix what the Why line names, check with `nextly media move-uploads --dry-run`, then run `nextly media move-uploads`.",
+  });
+}
+
+/**
+ * `nextly media move-uploads` finished with `files` left where they were,
+ * each beside a different file of the same name in `to`.
+ */
+export function mediaUploadsMoveUnfinished(
+  files: readonly string[],
+  to: string
+): CliError {
+  return new CliError("MEDIA_UPLOADS_MOVE_UNFINISHED", {
+    what: `${files.length} file(s) were not moved; both copies of each are kept.`,
+    why: files
+      .map(
+        file =>
+          `${file}: a different file has that name in ${to}, or it changed while it was copied.`
+      )
+      .join("\n"),
+    next: "Keep the copy you want of each file, delete the other, and run `nextly media move-uploads` again.",
   });
 }
 

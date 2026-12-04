@@ -109,9 +109,9 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async importOriginal => ({
 async function loadEditor() {
   return {
     dom: await import("@testing-library/react"),
-    ...(await import("../admin/editor/design-panel")),
-    ...(await import("../admin/editor/site-style-history")),
-    ...(await import("../admin/editor/site-style-studios")),
+    ...(await import("../admin/editor/design/design-panel")),
+    ...(await import("../admin/editor/design/site-style-history")),
+    ...(await import("../admin/editor/design/site-style-studios")),
     ...(await import("../admin/site-style-client")),
   };
 }

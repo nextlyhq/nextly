@@ -528,6 +528,80 @@ describe("how an item's own file is cached", () => {
   });
 });
 
+describe("how a font is cached", () => {
+  const KEY = "2026/04/face.woff2";
+
+  beforeEach(() => storedAs("font/woff2"));
+
+  it("keeps it for a year only at an address naming the file's current version", async () => {
+    const current = await getRaw("m1", { query: `?v=${copyVersionOf(KEY)}` });
+    expect(current.status).toBe(200);
+    expect(current.headers.get("cache-control")).toBe(
+      "public, max-age=31536000, immutable"
+    );
+  });
+
+  it("revalidates the bare address and one naming a replaced file's version", async () => {
+    // A replaced font keeps its id, so a year at these would keep the old one.
+    for (const query of ["", "?v=000000000000", "?v="]) {
+      const response = await getRaw("m1", { query });
+      expect(response.status).toBe(200);
+      expect(response.headers.get("cache-control")).toBe("public, no-cache");
+    }
+  });
+
+  it("answers a revalidation naming the current file without its bytes", async () => {
+    const first = await getRaw("m1");
+    const tag = first.headers.get("etag");
+    expect(tag).toBe(`"${copyVersionOf(KEY)}"`);
+    const handlers = createMediaHandlers({});
+    const again = await handlers.GET(
+      new Request("https://site.test/api/media/m1/raw", {
+        headers: { "if-none-match": tag ?? "" },
+      }),
+      { params: Promise.resolve({ path: ["m1", "raw"] }) }
+    );
+    expect(again.status).toBe(304);
+    expect(again.headers.get("cache-control")).toBe("public, no-cache");
+  });
+
+  it("names a new version once the file is replaced, whatever it is called", async () => {
+    // A replace stores under a new key even for the same file name.
+    const before = await getRaw("m1");
+    mocks.mediaService.findById.mockResolvedValue({
+      id: "m1",
+      filename: "2026/12/1c9e-face.woff2",
+      mimeType: "font/woff2",
+      size: WOFF2_BYTES.length,
+    });
+    const after = await getRaw("m1", {
+      query: `?v=${copyVersionOf(KEY)}`,
+    });
+    expect(after.headers.get("etag")).not.toBe(before.headers.get("etag"));
+    // The old version's address is revalidated, not kept for a year.
+    expect(after.headers.get("cache-control")).toBe("public, no-cache");
+  });
+
+  it("is public on the admin mount too, since no gate is asked", async () => {
+    const response = await getRaw("m1", { requireAuth: true });
+    expect(response.status).toBe(200);
+    expect(mocks.requirePermission).not.toHaveBeenCalled();
+    expect(response.headers.get("cache-control")).toBe("public, no-cache");
+  });
+
+  it("serves only rows of the media library, so a private file is never kept by a shared cache", async () => {
+    // A private file lives in its own store with no media row: the library
+    // finds nothing, and the answer is the not-found one, cached by no one.
+    mocks.mediaService.findById.mockRejectedValue(NextlyError.notFound());
+    const response = await getRaw("m1");
+    expect(response.status).toBe(404);
+    expect(response.headers.get("cache-control") ?? "").not.toMatch(
+      /public|immutable/
+    );
+    expect(mocks.adapter.read).not.toHaveBeenCalled();
+  });
+});
+
 describe("the serving boundary", () => {
   it("serves exactly what the canonical table declares", () => {
     /*

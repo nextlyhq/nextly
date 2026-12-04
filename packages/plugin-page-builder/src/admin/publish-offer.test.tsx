@@ -36,8 +36,15 @@ const routes = vi.fn();
 const warnings = vi.fn();
 /** What the store's tracked writes come to, as the runner reports it. */
 let writesLand = true;
+/** Whether the press opens the choice of what goes live, running no step. */
+let defersGoingLive = false;
 /** The live values of the document's fields, by name, as the form holds them. */
 let liveValues: Record<string, unknown> | null = null;
+/**
+ * The form's blocks fields as the admin reads them from its fields and
+ * values, drawn or not; null outside a document editor.
+ */
+let blocksFields: { path: string; value: unknown }[] | null = null;
 /** The document the form edits, as the admin names it. */
 let identity: {
   kind: "collection";
@@ -45,30 +52,42 @@ let identity: {
   documentId?: string;
 } | null = null;
 
+/** What a before-action handler, and a step it gives, may ask of the store. */
+interface Store {
+  writesSettled(): Promise<boolean>;
+  checkBeforeWrite(check: () => boolean): void;
+  beforeGoingLive(step: (store: Store) => Promise<void> | void): void;
+}
+
 vi.mock("@nextlyhq/plugin-sdk/admin", async () => {
   const React = await import("react");
   return {
     useBeforeDocumentAction: (
-      handler: (
-        action: string,
-        store: {
-          writesSettled(): Promise<boolean>;
-          checkBeforeWrite(check: () => boolean): void;
-        }
-      ) => Promise<void> | void
+      handler: (action: string, store: Store) => Promise<void> | void
     ) => {
       const latest = React.useRef(handler);
       React.useEffect(() => {
         latest.current = handler;
       });
       React.useEffect(() => {
-        const run = (action: string, checks: (() => boolean)[]) =>
-          latest.current(action, {
+        // As the gate runs an action that publishes at once: the handler,
+        // then the steps it gave to run before the page goes live, over the
+        // same checks.
+        const run = async (action: string, checks: (() => boolean)[]) => {
+          const steps: ((store: Store) => Promise<void> | void)[] = [];
+          const store: Store = {
             writesSettled: async () => writesLand,
             checkBeforeWrite: check => {
               checks.push(check);
             },
-          });
+            beforeGoingLive: step => {
+              steps.push(step);
+            },
+          };
+          await latest.current(action, store);
+          if (defersGoingLive) return;
+          for (const step of steps) await step(store);
+        };
         befores.add(run);
         return () => {
           befores.delete(run);
@@ -79,6 +98,13 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async () => {
       routes(args.path, args.body),
     useDocumentIdentity: () => identity,
     useDocumentValues: () => liveValues,
+    useDocumentFieldsOfType: (type: string) =>
+      type === "blocks" && blocksFields !== null
+        ? () => blocksFields ?? []
+        : null,
+    // The section of "Choose what to publish…" has tests of its own.
+    usePublishPartsSection: () => undefined,
+    useBeforePublishParts: () => undefined,
   };
 });
 
@@ -97,8 +123,10 @@ afterEach(() => {
   cleanup();
   befores.clear();
   writesLand = true;
+  defersGoingLive = false;
   identity = null;
   liveValues = null;
+  blocksFields = null;
   routes.mockReset();
   warnings.mockReset();
 });
@@ -116,6 +144,25 @@ function Harness({
     documents: () => [DOCUMENT],
     layout,
     ...(siteDefault === undefined ? {} : { siteDefault }),
+    subject: "page",
+  });
+}
+
+/** A blocks field on an entry form, asking with the form's other fields. */
+function FormField({
+  form,
+  name,
+  value,
+}: {
+  form: object;
+  name: string;
+  value: unknown;
+}): JSX.Element {
+  return useFormPublishOffer({
+    form,
+    name,
+    value: () => value,
+    layout: null,
     subject: "page",
   });
 }
@@ -366,6 +413,24 @@ describe("before a publish", () => {
     );
     expect(asked).toEqual([
       ["/publish-readiness", { documents: [DOCUMENT, second], layout: null }],
+    ]);
+  });
+
+  it("asks about every blocks field the form stores, one in a collapsed row too", async () => {
+    server({ dependencies: [], missing: 0 });
+    const inRow = { formatVersion: 1, kind: "page", nodes: [{ id: "r" }] };
+    // Only `content` is drawn: the row holding the other is collapsed, so
+    // its field is not mounted, and the form stores it all the same.
+    blocksFields = [
+      { path: "content", value: DOCUMENT },
+      { path: "sections.0.body", value: inRow },
+    ];
+    render(<FormField form={{}} name="content" value={DOCUMENT} />);
+    await publish();
+    expect(
+      routes.mock.calls.filter(([path]) => path === "/publish-readiness")
+    ).toEqual([
+      ["/publish-readiness", { documents: [DOCUMENT, inRow], layout: null }],
     ]);
   });
 
@@ -721,6 +786,20 @@ describe("a collection template's publish", () => {
     fireEvent.click(screen.getByRole("button", { name: "Publish" }));
     await publishing;
     expect(settled).toBe(true);
+  });
+
+  it("says what it does on a press that opens the choice of what goes live too", async () => {
+    identity = { kind: "collection", slug: "templates", documentId: "t1" };
+    templateServer(REACH);
+    defersGoingLive = true;
+    render(<TemplateHarness />);
+
+    const publishing = publish();
+    expect(
+      await screen.findByText("37 published posts get pages at /journal/…")
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Publish" }));
+    await publishing;
   });
 
   it("asks to save first, with no count, where the form holds an unsaved address", async () => {

@@ -28,8 +28,15 @@ export const FOLDER_PREFIX = "speed-folder-";
 /** How many items the library lists on a page. */
 const LIBRARY_PAGE = 24;
 
-/** Where the playground's local storage writes uploads. */
-const UPLOADS = path.join(PLAYGROUND, "public", "uploads");
+/**
+ * Where the playground's local storage keeps uploads: `.nextly/uploads`, and
+ * `public/uploads` on a playground whose files have not been moved there yet
+ * (new uploads go on landing in it until they are).
+ */
+const UPLOAD_FOLDERS = [
+  path.join(PLAYGROUND, ".nextly", "uploads"),
+  path.join(PLAYGROUND, "public", "uploads"),
+];
 
 /**
  * Uploads `inFolder` images to a new folder, then `root` to the library's root,
@@ -387,12 +394,14 @@ export function firstScreenPictures(page, count = FIRST_SCREEN) {
   );
 }
 
-/** Every file under the playground's uploads folder. */
-export function uploadedFiles(dir = UPLOADS) {
-  if (!fs.existsSync(dir)) return [];
-  return fs.readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
-    const full = path.join(dir, entry.name);
-    return entry.isDirectory() ? [full, ...uploadedFiles(full)] : [full];
+/** Every file and folder under the playground's uploads folders (or `dirs`). */
+export function uploadedFiles(dirs = UPLOAD_FOLDERS) {
+  return [dirs].flat().flatMap(dir => {
+    if (!fs.existsSync(dir)) return [];
+    return fs.readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
+      const full = path.join(dir, entry.name);
+      return entry.isDirectory() ? [full, ...uploadedFiles(full)] : [full];
+    });
   });
 }
 
@@ -404,9 +413,9 @@ export function uploadedFiles(dir = UPLOADS) {
  * is touched. A file the run added that is not the fixture's (a seed's
  * upload) stays, so only new folders are read for being empty.
  */
-export function removeUploadsSince(before, tag, dir = UPLOADS) {
+export function removeUploadsSince(before, tag, dirs = UPLOAD_FOLDERS) {
   const kept = new Set(before);
-  const added = uploadedFiles(dir).filter(file => !kept.has(file));
+  const added = uploadedFiles(dirs).filter(file => !kept.has(file));
   const fixtures = [ROOT_PREFIX, FOLDER_PREFIX].map(
     prefix => `${prefix}${tag}-`
   );

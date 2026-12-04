@@ -144,10 +144,7 @@ export async function receiveFormPost(
   const read = await readPost(request, MOST_POST_BYTES);
   if (read.kind === "refused") return plain(read.status, read.message);
   const post = read.fields;
-  const back = returnPath(post.get(FORM_POST_FIELDS.returnTo)?.[0]);
-  const anchor = anchorOf(post);
-  const answer = (outcome: FormOutcome, retryAfter?: number): Response =>
-    redirect(back, anchor, outcome, retryAfter);
+  const { back, anchor, answer, refuse } = answersTo(post);
 
   // First, and answered as a success: a bot told it was refused would try
   // another way in.
@@ -169,7 +166,30 @@ export async function receiveFormPost(
     request,
     deps,
     answer,
+    refuse,
   });
+}
+
+/**
+ * Where a post's answers send the visitor: the same-site path it came from,
+ * with the form's fragment. `answer` names an outcome; `refuse` names a
+ * refusal and the field refused, by its place among those drawn.
+ */
+function answersTo(fields: Map<string, string[]>): {
+  readonly back: string;
+  readonly anchor: string | null;
+  readonly answer: (outcome: FormOutcome, retryAfter?: number) => Response;
+  readonly refuse: (field: number) => Response;
+} {
+  const back = returnPath(fields.get(FORM_POST_FIELDS.returnTo)?.[0]);
+  const anchor = anchorOf(fields);
+  return {
+    back,
+    anchor,
+    answer: (outcome, retryAfter) =>
+      redirect(back, anchor, outcome, retryAfter),
+    refuse: field => redirect(back, anchor, "invalid", undefined, field),
+  };
 }
 
 /** What a post read whole holds. */
@@ -257,10 +277,7 @@ async function receiveNamedPost(
   named: Map<string, string[]>,
   deps: ReceiverDeps
 ): Promise<Response> {
-  const back = returnPath(named.get(FORM_POST_FIELDS.returnTo)?.[0]);
-  const anchor = anchorOf(named);
-  const answer = (outcome: FormOutcome, retryAfter?: number): Response =>
-    redirect(back, anchor, outcome, retryAfter);
+  const { back, anchor, answer, refuse } = answersTo(named);
 
   // Counted first, the spam trap's post too: a post carrying files may be
   // large, and none is read for a visitor past the limit.
@@ -297,6 +314,7 @@ async function receiveNamedPost(
     request,
     deps,
     answer,
+    refuse,
     ...(found === undefined ? {} : { described: found }),
   });
 }
@@ -341,10 +359,20 @@ async function sendForm(send: {
   readonly request: Request;
   readonly deps: ReceiverDeps;
   readonly answer: (outcome: FormOutcome) => Response;
+  /**
+   * The answer to a send refused for a field's answer: back to the form,
+   * the field named, so the page shows why beside it with no script.
+   */
+  readonly refuse: (field: number) => Response;
   /** The picked form's description, where it was read before the post. */
   readonly described?: Described;
 }): Promise<Response> {
-  const { node, answers, files, back, locale, request, deps, answer } = send;
+  const { node, answers, files, back, locale, request, deps, answer, refuse } =
+    send;
+  const shown = (outcome: Shown): Response =>
+    outcome.kind === "invalid" && outcome.field !== undefined
+      ? refuse(outcome.field)
+      : answer(outcome.kind);
   const picked = pickedForm(node);
   const chosen = afterSendingChosen(node, picked !== null);
   // Where the block itself sends a visitor once a send is accepted.
@@ -354,7 +382,9 @@ async function sendForm(send: {
   };
   if (picked === null) {
     const sent = await sendSimpleForm(node, answers, deps);
-    return sent === "sent" && chosen === "page" ? blockPage() : answer(sent);
+    return sent.kind === "sent" && chosen === "page"
+      ? blockPage()
+      : shown(sent);
   }
   const outcome = await sendToProvider({
     picked,
@@ -369,7 +399,7 @@ async function sendForm(send: {
   if (outcome.kind === "block-page") return blockPage();
   return outcome.kind === "page"
     ? redirect(outcome.href, null, "sent")
-    : answer(outcome.kind);
+    : shown(outcome);
 }
 
 /**
@@ -704,11 +734,37 @@ function pickedForm(node: BlockNode): PickedForm | null {
 }
 
 /**
+ * An outcome to show on the form. A refusal names the first field refused,
+ * by its place among the fields the form is drawn with, where it can.
+ */
+interface Shown {
+  readonly kind: FormOutcome;
+  readonly field?: number;
+}
+
+/**
+ * The first of `fields`, in the order they are drawn, that `issues` name and
+ * the page draws a reason beside, by its place among all of them;
+ * `undefined` where they name none such. A hidden field draws no reason, so
+ * naming it would show nothing at all.
+ */
+function firstRefused(
+  fields: readonly { readonly name: string; readonly kind: string }[],
+  issues: readonly { readonly field: string }[]
+): number | undefined {
+  const named = new Set(issues.map(issue => issue.field));
+  const at = fields.findIndex(
+    field => field.kind !== "hidden" && named.has(field.name)
+  );
+  return at === -1 ? undefined : at;
+}
+
+/**
  * A provider send's outcome: an outcome to show, a page to go to, or the
  * page the block itself names.
  */
 type ProviderOutcome =
-  | { readonly kind: FormOutcome }
+  | Shown
   | { readonly kind: "page"; readonly href: string }
   | { readonly kind: "block-page" };
 
@@ -808,8 +864,12 @@ async function sendToProvider(send: {
       if (chosen === "message") return { kind: "sent" };
       if (chosen === "page") return { kind: "block-page" };
       return afterSending(result.afterSending ?? description.afterSending);
-    case "invalid":
-      return { kind: "invalid" };
+    case "invalid": {
+      const field = firstRefused(description.fields, result.issues);
+      return field === undefined
+        ? { kind: "invalid" }
+        : { kind: "invalid", field };
+    }
     case "closed":
       return { kind: "closed" };
     default:
@@ -834,15 +894,21 @@ async function sendSimpleForm(
   node: BlockNode,
   answers: Map<string, string[]>,
   deps: ReceiverDeps
-): Promise<FormOutcome> {
+): Promise<Shown> {
   const address = sendTo(node);
-  if (address === null) return "error";
+  if (address === null) return { kind: "error" };
   // Checked against the description the block draws its controls from, so
   // the rules the browser applied are the rules checked here.
-  const checked = checkAnswers(formFieldDrawings(node.props), answers);
-  if (!checked.ok) return "invalid";
+  const fields = formFieldDrawings(node.props);
+  const checked = checkAnswers(fields, answers);
+  if (!checked.ok) {
+    const field = firstRefused(fields, checked.issues);
+    return field === undefined
+      ? { kind: "invalid" }
+      : { kind: "invalid", field };
+  }
   const delivery = await deps.deliver(address, checked.answers);
-  if (delivery.ok) return "sent";
+  if (delivery.ok) return { kind: "sent" };
   deps.logger.warn(
     "[page-builder] A simple form's answers were not passed on.",
     {
@@ -851,7 +917,7 @@ async function sendSimpleForm(
       host: hostOf(address),
     }
   );
-  return "error";
+  return { kind: "error" };
 }
 
 /**
@@ -878,19 +944,23 @@ function hostOf(address: string): string | null {
 }
 
 /**
- * A `303` to `path`, with the outcome in its fragment. A path of the app's
- * own is one its routes name, so it is sent under the app's base path,
- * where the browser reaches it.
+ * A `303` to `path`, with the outcome in its fragment, and for a refusal
+ * naming a field, that field's place among those the form draws
+ * (`#form-<id>-invalid-<n>`): the page shows why beside it, by a `:target`
+ * rule, with no script. A path of the app's own is one its routes name, so
+ * it is sent under the app's base path, where the browser reaches it.
  */
 function redirect(
   path: string,
   anchor: string | null,
   outcome: FormOutcome,
-  retryAfter?: number
+  retryAfter?: number,
+  field?: number
 ): Response {
   const served = servedUnderBase(path);
+  const fragment = field === undefined ? outcome : `${outcome}-${field}`;
   const headers = new Headers({
-    location: anchor === null ? served : `${served}#${anchor}-${outcome}`,
+    location: anchor === null ? served : `${served}#${anchor}-${fragment}`,
     "cache-control": "no-store",
   });
   if (retryAfter !== undefined) headers.set("retry-after", String(retryAfter));

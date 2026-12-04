@@ -121,8 +121,8 @@ import {
 } from "@nextlyhq/ui";
 import * as React from "react";
 
-import { ReuseMark } from "../block-icon";
-import type { EditorState } from "../editor-state";
+import { ReuseMark } from "../shared/block-icon";
+import type { EditorState } from "../store/editor-state";
 import type { ReuseFamily } from "../glossary/words";
 import { blockActionRunners } from "../shell/builder-commands";
 import {

@@ -16,6 +16,9 @@
  */
 import type { PluginRoute } from "nextly";
 
+import { CHOICE_SCRIPT } from "./choice-script";
+import { UPLOAD_SCRIPT } from "./upload-script";
+
 /** Where the module is served, within the plugin's routes. */
 export const BOT_CHECK_SCRIPT_PATH = "/page-forms/bot-check.js";
 
@@ -24,8 +27,15 @@ export const BOT_CHECK_SCRIPT_PATH = "/page-forms/bot-check.js";
  * `data-forms-*` values the form's description put on its hidden answer.
  */
 export const BOT_CHECK_SCRIPT = `
-// The form's own submit, called on it: a control named \`submit\` is the
-// form's \`submit\` property, and would be called in its place.
+// The form's own send, called on it: a control named \`submit\` or
+// \`requestSubmit\` is the form's property of that name, and would be called
+// in its place. Made as a send (\`requestSubmit\`), so every other check on
+// the form (a file still uploading) is asked again; posted directly only in
+// a browser without it.
+function resume(form) {
+  if (HTMLFormElement.prototype.requestSubmit) HTMLFormElement.prototype.requestSubmit.call(form);
+  else HTMLFormElement.prototype.submit.call(form);
+}
 const loaded = new Map();
 function load(src) {
   if (!loaded.has(src)) {
@@ -62,7 +72,7 @@ function turnstile(input, siteKey) {
         input.value = token;
         if (held && form) {
           held = false;
-          HTMLFormElement.prototype.submit.call(form);
+          resume(form);
         }
       },
       // A lapsed or failed token is cleared, so a send made before the
@@ -91,7 +101,7 @@ function recaptcha(input, siteKey) {
       .then(() => window.grecaptcha.execute(siteKey, { action: "submit" }))
       .then(token => {
         input.value = token;
-        HTMLFormElement.prototype.submit.call(form);
+        resume(form);
       });
   });
 }
@@ -128,14 +138,19 @@ ready();
 new MutationObserver(ready).observe(document.documentElement, { childList: true, subtree: true });
 `;
 
-/** The public route serving {@link BOT_CHECK_SCRIPT}. */
+/**
+ * The public route serving the plugin's one page module: the bot check and
+ * browser token ({@link BOT_CHECK_SCRIPT}), then the file uploads
+ * (`upload-script`), then the choices' order and count (`choice-script`). Each part readies only the inputs it is for, so one
+ * module serves every form that needs any of them.
+ */
 export function botCheckScriptRoute(): PluginRoute {
   return {
     method: "GET",
     path: BOT_CHECK_SCRIPT_PATH,
     public: true,
     handler: () =>
-      new Response(BOT_CHECK_SCRIPT, {
+      new Response(`${BOT_CHECK_SCRIPT}${UPLOAD_SCRIPT}${CHOICE_SCRIPT}`, {
         status: 200,
         headers: {
           "content-type": "text/javascript; charset=utf-8",

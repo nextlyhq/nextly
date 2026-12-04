@@ -29,6 +29,7 @@
  */
 
 import type { FieldConfig } from "../../../collections/fields/types";
+import type { JsonFieldMediaReferences } from "../../../collections/fields/types/json";
 import {
   extractFieldGroupReferences,
   isFieldGroupFieldType,
@@ -414,11 +415,69 @@ function collectFields(
 export function collectMediaReferences(
   fields: readonly FieldConfig[],
   values: Record<string, unknown>,
-  schemas: FieldGroupSchemas = new Map()
+  schemas: FieldGroupSchemas = new Map(),
+  declared?: DeclaredJsonReferences
 ): MediaReference[] {
   const into: MediaReference[] = [];
-  collectFields(fields, values, "", schemas, into);
+  for (const field of fields) {
+    const name = (field as { name?: unknown }).name;
+    if (typeof name !== "string" || name === "") continue;
+    const raw = values[name];
+    if ((field as { type?: unknown }).type === "json" && declared) {
+      declaredReferences(declared(name), raw, name, into);
+    }
+    collectField(field, raw, name, schemas, into);
+  }
   return into;
+}
+
+/**
+ * The `mediaReferences` a document's own `json` field declares, by the
+ * field's name, or `undefined` for one that declares none.
+ */
+export type DeclaredJsonReferences = (
+  fieldName: string
+) => JsonFieldMediaReferences | undefined;
+
+/**
+ * The media items a `json` field's value names by id, as its declaration
+ * reads them: a bare id in a JSON value is no reference until the field says
+ * so. A declaration that throws, or answers anything but `{ path, mediaId }`
+ * pairs, adds nothing: a site's own code is not trusted to keep the record.
+ */
+function declaredReferences(
+  read: JsonFieldMediaReferences | undefined,
+  raw: unknown,
+  fieldPath: string,
+  into: MediaReference[]
+): void {
+  if (read === undefined || raw === null || raw === undefined) return;
+  let answered: unknown;
+  try {
+    answered = read(parsed(raw));
+  } catch {
+    return;
+  }
+  if (!Array.isArray(answered)) return;
+  for (const each of answered) {
+    const reference = declaredReference(each, fieldPath);
+    if (reference !== undefined) into.push(reference);
+  }
+}
+
+/** One declared `{ path, mediaId }` pair as a reference, or nothing. */
+function declaredReference(
+  each: unknown,
+  fieldPath: string
+): MediaReference | undefined {
+  if (!isRecord(each)) return undefined;
+  const { path, mediaId } = each;
+  if (typeof mediaId !== "string" || mediaId === "") return undefined;
+  const within = typeof path === "string" && path !== "";
+  return {
+    fieldPath: within ? joinPath(fieldPath, path) : fieldPath,
+    mediaId,
+  };
 }
 
 /** A reference a field group's value makes, and whether a translation makes it. */

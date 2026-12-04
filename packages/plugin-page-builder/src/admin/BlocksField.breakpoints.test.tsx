@@ -253,7 +253,9 @@ vi.mock("./site-style-read", () => ({
 }));
 
 // Site settings' Homepage reads its own routes; it is tested on its own.
-vi.mock("./editor/settings-homepage", () => ({ HomepageSetting: () => null }));
+vi.mock("./editor/site-settings/settings-homepage", () => ({
+  HomepageSetting: () => null,
+}));
 
 vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
   // Where the page opens and the pin's id, which the top bar reads; no
@@ -302,6 +304,8 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
   useDocumentIdentity: () => null,
   // The template's live address, read by the publish question: none here.
   useDocumentValues: () => null,
+  useDocumentFieldsOfType: () => null,
+  usePublishPartsSection: () => undefined,
   navigateTo: vi.fn(),
   // Nor a language the field could know: the component read asks for the
   // app default.

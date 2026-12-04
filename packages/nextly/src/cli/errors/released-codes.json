@@ -90,6 +90,8 @@
   "MEDIA_REINDEX_OUTSIDE_PROJECT": "`nextly media reindex-usage` was run from outside the project `--cwd` names, or given a configuration from outside it, so the database it would rebuild or the content it would read may be another project's.",
   "MEDIA_STORAGE_UNLISTABLE": "The media storage cannot list its files, so it cannot be searched for left-behind thumbnails.",
   "MEDIA_THUMBNAILS_NOT_REMOVED": "Some left-behind thumbnails could not be removed, or could not be checked just before their removal.",
+  "MEDIA_UPLOADS_MOVE_REFUSED": "`nextly media move-uploads` refused to start, because moving the files as things stand could lose one or leave them unserved.",
+  "MEDIA_UPLOADS_MOVE_UNFINISHED": "`nextly media move-uploads` left some files where they were, because a different file has the same name at their new place or they changed while they were copied.",
   "MIGRATE_BACKUP_DECLINED": "`nextly migrate` found the migration records of an earlier Nextly release, and its backup question was answered no.",
   "MIGRATE_BACKUP_NOT_CONFIRMED": "`nextly migrate` found the migration records of an earlier Nextly release, and no backup was confirmed, with no terminal attached to ask.",
   "MIGRATE_EVENTS_TABLE_TAKEN": "A table of another shape already has the name `nextly migrate` moves the migration records of an earlier Nextly release into.",

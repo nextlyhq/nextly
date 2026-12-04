@@ -22,7 +22,7 @@ import {
 import { ArrowDown, ArrowUp, FolderInput } from "lucide-react";
 import * as React from "react";
 
-import { DESIGN_ORDER_WORDS } from "../../editor-words";
+import { DESIGN_ORDER_WORDS } from "../../glossary/editor-words";
 
 import {
   ColourGroupHostContext,
