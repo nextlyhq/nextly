@@ -32,7 +32,7 @@ import {
 import { CircleAlert } from "lucide-react";
 import * as React from "react";
 
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import { STYLE_PROPERTY_WORDS } from "../glossary/words";
 import {
   chooseVariantOp,

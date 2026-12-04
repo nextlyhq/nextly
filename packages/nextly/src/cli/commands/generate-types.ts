@@ -24,13 +24,23 @@
  * ```
  */
 
+import { existsSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 
 import type { Command } from "commander";
 
 import type { CollectionConfig } from "../../collections/config/define-collection";
 import { ZodGenerator } from "../../domains/schema/services/zod-generator";
-import { resolveComponentTableName } from "../../domains/schema/utils/resolve-table-name";
+import { readBuilderDefinitions } from "../../domains/schema/ui-schema/builder-definitions";
+import {
+  collectionRowValues,
+  componentRowValues,
+  singleRowValues,
+} from "../../domains/schema/ui-schema/metadata-sql";
+import {
+  resolveCollectionTableName,
+  resolveComponentTableName,
+} from "../../domains/schema/utils/resolve-table-name";
 import { resolveSingleTableName } from "../../domains/singles/services/resolve-single-table-name";
 import {
   buildWorkflowRegistry,
@@ -104,14 +114,16 @@ export interface GenerateTypesCommandOptions {
   output?: string;
 
   /**
-   * Whether to include module declaration/augmentation.
-   * @default true (declare is included)
+   * Whether to include module declaration/augmentation: `--declare` or
+   * `--no-declare`, left undefined when neither is given so that
+   * `typescript.declare` decides (`writesModuleDeclaration`).
    */
   declare?: boolean;
 
   /**
-   * Whether to generate Zod validation schemas.
-   * @default true (Zod schemas are generated)
+   * Whether to generate Zod validation schemas: `--zod` or `--no-zod`, left
+   * undefined when neither is given so that `typescript.zod` decides
+   * (`writesZodSchemas`).
    */
   zod?: boolean;
 
@@ -157,6 +169,8 @@ interface GenerationResult {
   zodSchemaFiles: string[];
   /** Path to Zod index file */
   zodIndexFile?: string;
+  /** Whether the types file carries the `declare module "nextly"` block. */
+  declared: boolean;
   /** Milliseconds from generating the files to having written them */
   durationMs: number;
   /** Any warnings encountered */
@@ -241,10 +255,18 @@ export async function runGenerateTypes(
     return;
   }
 
-  const collectionCount = configResult.config.collections.length;
-  const singleCount = configResult.config.singles?.length ?? 0;
-  const componentCount = configResult.config.fieldGroups?.length ?? 0;
-  const userFieldCount = configResult.config.users?.fields?.length ?? 0;
+  // Every entity the types are written for, the Schema Builder's included, so
+  // the counts below and the empty-schema return count an app whose schema is
+  // all made in the Builder as having one.
+  const records = await generationRecordsOf(
+    configResult,
+    options.cwd ?? process.cwd(),
+    logger
+  );
+  const collectionCount = records.collections.length;
+  const singleCount = records.singles.length;
+  const componentCount = records.components.length;
+  const userFieldCount = records.userFields.length;
   logger.keyValue("Collections", collectionCount);
   logger.keyValue("Singles", singleCount);
   logger.keyValue("Field groups", componentCount);
@@ -343,9 +365,11 @@ export async function runGenerateTypes(
     componentCount === 0 &&
     userFieldCount === 0
   ) {
-    logger.warn("No collections, singles, or components defined in config");
+    logger.warn(
+      "No collections, singles, or components defined in config or the Schema Builder"
+    );
     logger.info(
-      "Add collections, singles, or components to your nextly.config.ts to generate types."
+      "Add collections, singles, or components to your nextly.config.ts, or make them in the Schema Builder, to generate types."
     );
     if (dryRun) reportDryRun(logger, { changes: dryRunChanges });
     return;
@@ -357,7 +381,7 @@ export async function runGenerateTypes(
 
   try {
     const generationStart = Date.now();
-    const plan = planGeneration(configResult, options, context);
+    const plan = planGeneration(configResult, records, options, context);
     if (dryRun) {
       reportDryRun(logger, {
         changes: [
@@ -370,7 +394,13 @@ export async function runGenerateTypes(
       });
       return;
     }
-    const result = await writeGeneration(plan, configResult, options, context);
+    const result = await writeGeneration(
+      plan,
+      configResult,
+      records,
+      options,
+      context
+    );
     result.durationMs = Date.now() - generationStart;
     // Reported here because the manifest is settled earlier, before the
     // empty-schema return, while this object is built by the call above.
@@ -465,6 +495,7 @@ export function reportedAsRefusal(
  */
 function planGeneration(
   configResult: LoadConfigResult,
+  records: GenerationRecords,
   options: ResolvedGenerateTypesOptions,
   context: CommandContext
 ): GenerationPlan {
@@ -472,11 +503,8 @@ function planGeneration(
   const { config } = configResult;
   const cwd = options.cwd ?? process.cwd();
 
-  // Convert CollectionConfig[] to DynamicCollectionRecord[] for generators
-  const records = convertToRecords(config.collections);
-
   // Generate TypeScript types
-  const generateDeclare = options.declare !== false;
+  const generateDeclare = writesModuleDeclaration(options.declare, config);
   logger.debug(`Generating TypeScript types (declare: ${generateDeclare})`);
 
   // `config` is the already-merged config (plugin contributions folded by
@@ -486,26 +514,34 @@ function planGeneration(
     outputFile: options.output ?? config.typescript.outputFile,
     config,
     plugins: config.plugins ?? [],
-    collections: records,
-    singles: convertToSingleRecords(config.singles ?? []),
-    components: convertToComponentRecords(config.fieldGroups ?? []),
-    userFields: convertToUserFieldRecords(config.users?.fields ?? []),
+    ...records,
     moduleAugmentation: generateDeclare,
   });
 
-  if (options.zod === false) return { types, zodSchemas: [] };
+  if (!writesZodSchemas(options.zod, config)) return { types, zodSchemas: [] };
 
   logger.debug("Generating Zod validation schemas...");
+  return { types, ...planZodSchemas(records.collections, cwd, config) };
+}
+
+/**
+ * The Zod schema of each of `collections` and their index, in `zod/` under
+ * `db.schemasDir` fitted to the app's layout: the one plan both
+ * `generate:types` and `build` write.
+ */
+export function planZodSchemas(
+  collections: DynamicCollectionRecord[],
+  cwd: string,
+  config: Pick<LoadConfigResult["config"], "db">
+): { zodSchemas: GeneratedFile[]; zodIndex: GeneratedFile } {
   const zodGenerator = new ZodGenerator({
     generateTypes: true,
     includeComments: true,
   });
-  // Zod schemas go to schemasDir/zod, fitted to the app's layout.
   const zodOutputDir = generatedZodDir(cwd, config.db.schemasDir);
-  const indexFile = zodGenerator.generateIndexFile(records);
+  const indexFile = zodGenerator.generateIndexFile(collections);
   return {
-    types,
-    zodSchemas: zodGenerator.generateAllSchemas(records).map(schema => ({
+    zodSchemas: zodGenerator.generateAllSchemas(collections).map(schema => ({
       path: resolve(zodOutputDir, schema.filename),
       code: schema.code,
     })),
@@ -515,6 +551,147 @@ function planGeneration(
     },
   };
 }
+
+/**
+ * Whether a run writes the `declare module "nextly"` block: as `--declare` or
+ * `--no-declare` says where one is given, else as `typescript.declare` says.
+ * A site that opts out in its config stays opted out on every plain run of
+ * `generate:types` and `build`.
+ */
+export function writesModuleDeclaration(
+  flag: boolean | undefined,
+  config: Pick<LoadConfigResult["config"], "typescript">
+): boolean {
+  return flag ?? config.typescript.declare;
+}
+
+/**
+ * Whether a run writes the Zod schemas: as `--zod` or `--no-zod` says where
+ * one is given, else as `typescript.zod` says (off by default).
+ */
+export function writesZodSchemas(
+  flag: boolean | undefined,
+  config: Pick<LoadConfigResult["config"], "typescript">
+): boolean {
+  return flag ?? config.typescript.zod;
+}
+
+/**
+ * Said by a run that writes no Zod schemas while the folder they go to is there: earlier versions
+ * wrote them on every run, and this one leaves the folder as it is, since an app may import it.
+ * None when the folder is not there.
+ */
+export function earlierZodSchemasNotice(
+  cwd: string,
+  config: Pick<LoadConfigResult["config"], "db">
+): string | undefined {
+  const dir = generatedZodDir(cwd, config.db.schemasDir);
+  if (!existsSync(dir)) return undefined;
+  return `${projectPath(cwd, dir)} holds Zod schemas an earlier run wrote, left as they are: Zod schemas are written only when asked for. Delete the folder if nothing imports it, or set typescript.zod: true (or pass --zod) to keep it up to date.`;
+}
+
+/**
+ * Writes the configured types file as `generate:types` writes it, from the same records and with
+ * the same `typescript.declare`, for a command that writes it beside other work (`db:sync
+ * --types`): a sync writing it from its own collections alone dropped every Single, field group
+ * and Schema Builder entity the other commands had typed. Answers the file's path.
+ */
+export async function writeConfiguredTypes(
+  configResult: LoadConfigResult,
+  cwd: string,
+  logger: { warn(message: string): void }
+): Promise<string> {
+  const { config } = configResult;
+  const records = await generationRecordsOf(configResult, cwd, logger);
+  const types = generateTypesFile({
+    cwd,
+    outputFile: config.typescript.outputFile,
+    config,
+    plugins: config.plugins ?? [],
+    ...records,
+    moduleAugmentation: writesModuleDeclaration(undefined, config),
+  });
+  await writeGeneratedOutput(
+    { zod: [], types },
+    {
+      cwd,
+      outputFile: config.typescript.outputFile,
+      warn: message => logger.warn(message),
+    }
+  );
+  return types.path;
+}
+
+/**
+ * The records the types and Zod schemas are generated from, for `generate:types` and `build`
+ * alike: every entity the configuration declares, plugins' contributions included, then every
+ * Schema Builder entity in `db.uiSchemaFile` that no code-first entity of its kind shadows.
+ */
+export interface GenerationRecords {
+  collections: DynamicCollectionRecord[];
+  singles: DynamicSingleRecord[];
+  components: DynamicFieldGroupRecord[];
+  userFields: UserFieldDefinitionRecord[];
+}
+
+/**
+ * Reads the Schema Builder's definitions as `migrate:create` reads them (`readBuilderDefinitions`:
+ * the plugin extends that target a Builder entity applied, a shadowed entry warned of and left
+ * out), and gives each surviving entity the registry row `nextly migrate` writes for it, which is
+ * what the running site reads. A site with no definition file has no Builder entities.
+ */
+export async function generationRecordsOf(
+  configResult: LoadConfigResult,
+  /** The project `db.uiSchemaFile` is read from, as the command resolves every other path. */
+  cwd: string,
+  logger: { warn(message: string): void }
+): Promise<GenerationRecords> {
+  const { config } = configResult;
+  const { surviving } = await readBuilderDefinitions({
+    config,
+    deferredExtends: configResult.deferredExtends,
+    projectRoot: cwd,
+    logger,
+  });
+  return {
+    collections: [
+      ...convertToRecords(config.collections),
+      ...surviving.collections.map(entity => ({
+        ...collectionRowValues(entity),
+        // The registry column's default, which the Builder's rows keep: a
+        // Builder collection has createdAt and updatedAt.
+        timestamps: true,
+        ...BUILDER_RECORD_BOOKKEEPING,
+      })),
+    ],
+    singles: [
+      ...convertToSingleRecords(config.singles ?? []),
+      ...surviving.singles.map(entity => ({
+        ...singleRowValues(entity),
+        ...BUILDER_RECORD_BOOKKEEPING,
+      })),
+    ],
+    components: [
+      ...convertToComponentRecords(config.fieldGroups ?? []),
+      ...surviving.components.map(entity => ({
+        ...componentRowValues(entity),
+        ...BUILDER_RECORD_BOOKKEEPING,
+      })),
+    ],
+    userFields: convertToUserFieldRecords(config.users?.fields ?? []),
+  };
+}
+
+/**
+ * The record columns the database fills in and type generation never reads, for a Builder
+ * entity's record; a code-first one fills them the same way in its converter below.
+ */
+const BUILDER_RECORD_BOOKKEEPING = {
+  locked: false,
+  schemaVersion: 1,
+  createdAt: new Date(0),
+  updatedAt: new Date(0),
+} as const;
 
 /** The plan's files as the writer takes them. */
 function outputOf(plan: GenerationPlan): GeneratedOutput {
@@ -533,6 +710,7 @@ function plannedFiles(plan: GenerationPlan): GeneratedFile[] {
 async function writeGeneration(
   plan: GenerationPlan,
   configResult: LoadConfigResult,
+  records: GenerationRecords,
   options: ResolvedGenerateTypesOptions,
   context: CommandContext
 ): Promise<GenerationResult> {
@@ -541,14 +719,19 @@ async function writeGeneration(
   const cwd = options.cwd ?? process.cwd();
 
   const result: GenerationResult = {
-    collectionCount: config.collections.length,
-    singleCount: config.singles?.length ?? 0,
-    componentCount: config.fieldGroups?.length ?? 0,
-    userFieldCount: config.users?.fields?.length ?? 0,
+    collectionCount: records.collections.length,
+    singleCount: records.singles.length,
+    componentCount: records.components.length,
+    userFieldCount: records.userFields.length,
     zodSchemaFiles: [],
+    declared: writesModuleDeclaration(options.declare, config),
     durationMs: 0,
     warnings: [],
   };
+  if (plan.zodIndex === undefined) {
+    const notice = earlierZodSchemasNotice(cwd, config);
+    if (notice !== undefined) result.warnings.push(notice);
+  }
 
   await writeGeneratedOutput(outputOf(plan), {
     cwd,
@@ -576,13 +759,16 @@ function convertToRecords(
       singular: collection.labels?.singular ?? toSingularLabel(collection.slug),
       plural: collection.labels?.plural ?? toPluralLabel(collection.slug),
     },
-    tableName: collection.slug.replace(/-/g, "_"), // Convert slug to table name
+    // The runtime's own resolution, `dbName` included, as the singles and
+    // components below resolve theirs.
+    tableName: resolveCollectionTableName(collection.slug, collection.dbName),
     fields: collection.fields,
     timestamps: collection.timestamps ?? true,
     // Why: status from defineCollection() input if present, otherwise false.
     status: (collection as { status?: boolean }).status === true,
     localized: (collection as { localized?: boolean }).localized === true,
-    description: collection.admin?.description,
+    // The admin's description, else the collection's own, as the other kinds read theirs.
+    description: collection.admin?.description ?? collection.description,
     source: "code" as const,
     locked: true, // Code-first collections are locked
     schemaHash: "", // Not needed for type generation
@@ -596,7 +782,7 @@ function convertToRecords(
 /**
  * Convert SingleConfig[] to DynamicSingleRecord[] format
  */
-export function convertToSingleRecords(
+function convertToSingleRecords(
   singles: SingleConfig[]
 ): DynamicSingleRecord[] {
   return singles.map(single => ({
@@ -626,7 +812,7 @@ export function convertToSingleRecords(
 /**
  * Convert FieldGroupConfig[] to DynamicFieldGroupRecord[] format
  */
-export function convertToComponentRecords(
+function convertToComponentRecords(
   components: FieldGroupConfig[]
 ): DynamicFieldGroupRecord[] {
   return components.map(component => ({
@@ -755,8 +941,12 @@ function displayResults(
       `Generated ${formatCount(totalInterfaces, "interface")} (${summary}) → ${result.typesFile}`
     );
 
-    if (options.declare === false) {
-      logger.info("Module declaration skipped (--no-declare)");
+    if (!result.declared) {
+      logger.info(
+        options.declare === false
+          ? "Module declaration skipped (--no-declare)"
+          : "Module declaration skipped (typescript.declare: false)"
+      );
     }
   }
 

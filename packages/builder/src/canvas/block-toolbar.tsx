@@ -85,8 +85,8 @@ import {
 } from "lucide-react";
 import * as React from "react";
 
-import { ReuseMark } from "../block-icon";
-import type { EditorState } from "../editor-state";
+import { ReuseMark } from "../shared/block-icon";
+import type { EditorState } from "../store/editor-state";
 import type { Rect } from "../geometry";
 import { REUSE_FAMILY_WORDS } from "../glossary/words";
 import {
@@ -95,9 +95,9 @@ import {
   lockStatusOf,
   lockViewOf,
 } from "../inspector/inspector";
-import { lockRefusalWording } from "../lock-refusal";
-import { lockBlockingEdit } from "../locking";
-import { refusalAnnouncement } from "../move-refusal";
+import { lockRefusalWording } from "../store/lock-refusal";
+import { lockBlockingEdit } from "../store/locking";
+import { refusalAnnouncement } from "../store/move-refusal";
 import { layerLabel, pathTo } from "../panels/layers/layers";
 import { blockActionRunners } from "../shell/builder-commands";
 import {

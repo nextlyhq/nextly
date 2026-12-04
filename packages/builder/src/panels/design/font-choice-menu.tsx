@@ -33,8 +33,8 @@ import {
   ChoiceList,
   type ChoiceGroup,
   type ListedChoice,
-} from "../../choice-list";
-import { FONT_PICK_WORDS } from "../../editor-words";
+} from "../../shared/choice-list";
+import { FONT_PICK_WORDS } from "../../glossary/editor-words";
 import { useFirstSeen } from "../../shared/miniature-surface";
 
 import { NAMED_WEIGHTS, weightName } from "./font-library";

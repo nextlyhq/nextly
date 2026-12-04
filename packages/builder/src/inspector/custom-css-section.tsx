@@ -21,7 +21,7 @@
 import { Button, Textarea } from "@nextlyhq/ui";
 import * as React from "react";
 
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 
 import {
   CUSTOM_CSS_KEY,

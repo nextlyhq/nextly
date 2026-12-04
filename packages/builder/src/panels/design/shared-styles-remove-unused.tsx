@@ -9,7 +9,7 @@
 import { Popover, PopoverTrigger } from "@nextlyhq/ui";
 import * as React from "react";
 
-import { EDITOR_WORDS } from "../../editor-words";
+import { EDITOR_WORDS } from "../../glossary/editor-words";
 import {
   isUnused,
   SHARED_STYLE_NOT_WHOLE_REMOVAL,

@@ -153,23 +153,28 @@ test.describe("the editor inside locked areas", () => {
     expect(await undoDepth(page)).toBe(0);
   });
 
-  test("dims delete and duplicate inside a slot locked all, with the reason", async ({
+  test("refuses delete and duplicate inside a slot locked all, with the reason", async ({
     page,
   }) => {
     await open(page);
     await clickBlock(page, "lk-row-heading");
+    // The bar asks no lock on a click, so its verbs are drawn live, and kept
+    // reachable; pressed, each is refused in the lock's words and changes
+    // nothing. (A menu, which asks the locks as it opens, dims them instead.)
     for (const name of ["Delete", "Duplicate"]) {
-      const verb = page.getByRole("button", { name, exact: true });
-      await expect(verb).toHaveAttribute("aria-disabled", "true");
-      await expect(verb).toHaveAttribute("title", FIXED);
+      // Each press announces anew: a repeated sentence is told apart by a
+      // zero-width space, so a live region reads it again.
+      const before = (await announcer(page).textContent()) ?? "";
+      await page.getByRole("button", { name, exact: true }).click();
+      await expect
+        .poll(async () => (await announcer(page).textContent()) ?? "")
+        .not.toBe(before);
+      expect(
+        ((await announcer(page).textContent()) ?? "").replaceAll("\u200b", "")
+      ).toBe(FIXED);
+      expect(await tree(page)).toEqual(PLACED);
+      expect(await undoDepth(page)).toBe(0);
     }
-    // Pressing it anyway changes nothing. Forced, because Playwright will not
-    // click a control marked aria-disabled, and the bar keeps it reachable on
-    // purpose so the reason can be read.
-    await page
-      .getByRole("button", { name: "Delete", exact: true })
-      .click({ force: true });
-    expect(await tree(page)).toEqual(PLACED);
 
     // The control: a free block's verbs are live.
     await clickBlock(page, "lk-free-text");
@@ -214,10 +219,8 @@ test.describe("the editor inside locked areas", () => {
 
     await expect(page.getByText(SEALED_DESIGN)).toBeVisible();
     await expect(page.getByLabel("Text", { exact: true })).toBeEnabled();
-    // Level is a row of radio buttons; the held block holds every one.
-    await expect(
-      page.getByRole("radiogroup", { name: "Level" }).getByRole("radio").first()
-    ).toBeDisabled();
+    // Level is a menu of the six heading levels; the held block holds it.
+    await expect(page.getByRole("combobox", { name: "Level" })).toBeDisabled();
     // The block's own lock is held with its design: the card's menu shows
     // Lock disabled, with the reason.
     await page.getByRole("button", { name: "Actions for Heading" }).click();
@@ -250,9 +253,7 @@ test.describe("the editor inside locked areas", () => {
     // The control: a free heading's level is editable.
     await clickBlock(page, "lk-free-heading");
     await page.getByRole("tab", { name: "Content" }).click();
-    await expect(
-      page.getByRole("radiogroup", { name: "Level" }).getByRole("radio").first()
-    ).toBeEnabled();
+    await expect(page.getByRole("combobox", { name: "Level" })).toBeEnabled();
     await expect(includingHidden(page).getByText(SEALED_DESIGN)).toHaveCount(0);
   });
 });

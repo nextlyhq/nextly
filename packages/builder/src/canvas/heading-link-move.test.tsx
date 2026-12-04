@@ -23,8 +23,8 @@ import { act, cleanup, render } from "@testing-library/react";
 import * as React from "react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { useEditorState, type EditorState } from "../editor-state";
-import type { RefusedEdit } from "../refused-edit";
+import { useEditorState, type EditorState } from "../store/editor-state";
+import type { RefusedEdit } from "../store/refused-edit";
 
 import { headingLinkMove } from "./composition-refusal";
 

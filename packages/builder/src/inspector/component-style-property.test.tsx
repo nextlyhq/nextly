@@ -41,7 +41,7 @@ import {
   vi,
 } from "vitest";
 
-import { useEditorState, type EditorState } from "../editor-state";
+import { useEditorState, type EditorState } from "../store/editor-state";
 import { settingCandidates } from "../make-component-setting";
 import { exposeOffer } from "../panels/components/component-fields";
 import type { SharedBlockVerbs } from "../shell/keyboard-actions";

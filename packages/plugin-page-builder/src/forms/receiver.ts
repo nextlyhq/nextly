@@ -35,6 +35,7 @@
  * @module forms/receiver
  */
 import { migrateDocument, type BlockNode } from "@nextlyhq/blocks-engine";
+import type { FormPostTaken, FormRefusedAnswer } from "@nextlyhq/blocks-react";
 import {
   form as FORM_BLOCK,
   FORM_HONEYPOT_FIELD,
@@ -134,42 +135,234 @@ export async function receiveFormPost(
   request: Request,
   deps: ReceiverDeps
 ): Promise<Response> {
-  // A browser marks a post another site's page sent; a script cannot change
-  // the mark. One sent from this site, or with no mark at all, goes on.
-  if (request.headers.get("sec-fetch-site") === "cross-site") {
-    return plain(403, "This form can only be sent from its own site.");
+  if (crossSite(request.headers)) {
+    return plain(403, CROSS_SITE_REFUSAL);
   }
   const named = namedInAddress(request);
   if (named !== null) return receiveNamedPost(request, named, deps);
   const read = await readPost(request, MOST_POST_BYTES);
   if (read.kind === "refused") return plain(read.status, read.message);
+  return answerTakenPost(await takeRead(read, request, deps));
+}
+
+/** Why a post another site's page made the browser send is refused. */
+const CROSS_SITE_REFUSAL = "This form can only be sent from its own site.";
+
+/**
+ * Whether a browser marks the post as made by another site's page. A script
+ * cannot change the mark; one sent from this site, or with no mark at all,
+ * goes on.
+ */
+function crossSite(headers: Headers): boolean {
+  return headers.get("sec-fetch-site") === "cross-site";
+}
+
+/**
+ * Take a post the page itself received, already parsed by its framework,
+ * through every check the receiver's own address applies, in the same
+ * order, and say what it came to rather than answering it. The page then
+ * draws the outcome: on a refusal, every refused field and the visitor's
+ * answers.
+ *
+ * `entries` are the post's parts as the framework parsed them; `request`
+ * carries the headers the checks read (the browser's site mark, the
+ * visitor's address). A post past the receiver's caps is refused here as
+ * its own address refuses it, whatever the framework already read.
+ *
+ * @experimental Settles with the page's own form posts.
+ */
+export async function takeFormEntries(
+  entries: Iterable<readonly [string, string | File]>,
+  request: Request,
+  deps: ReceiverDeps
+): Promise<TakenPost | RefusedPost> {
+  if (crossSite(request.headers)) {
+    return { kind: "refused", status: 403, message: CROSS_SITE_REFUSAL };
+  }
+  const read = readEntries([...entries], MOST_POST_BYTES);
+  if (read.kind === "refused") return read;
+  return takeRead(read, request, deps);
+}
+
+/**
+ * A post the page itself took, as the page draws it: refused, with every
+ * refused field and the answers to draw again; or where the visitor goes,
+ * exactly where the receiver's own address would send them. A post turned
+ * away before it was read goes back to its form's error message.
+ *
+ * @experimental Settles with the page's own form posts.
+ */
+export async function takePagePost(
+  entries: readonly (readonly [string, string | File])[],
+  request: Request,
+  deps: ReceiverDeps
+): Promise<FormPostTaken> {
+  const taken = await takeFormEntries(entries, request, deps);
+  if (taken.kind === "refused") {
+    const named = new Map<string, string[]>();
+    for (const [name, value] of entries) {
+      if (typeof value === "string") named.set(name, [value]);
+    }
+    return goTo({
+      kind: "taken",
+      ...answersTo(named),
+      outcome: { kind: "error" },
+    });
+  }
+  const { outcome } = taken;
+  if (outcome.kind !== "invalid") return goTo(taken);
+  return {
+    kind: "refused",
+    refused: outcome.refused,
+    answers: Object.fromEntries(outcome.answers),
+  };
+}
+
+/** Where the receiver's own answer to `taken` sends the visitor. */
+function goTo(taken: TakenPost): FormPostTaken {
+  return {
+    kind: "go",
+    location: answerTakenPost(taken).headers.get("location") ?? "/",
+  };
+}
+
+/** A post refused before any of it was taken, and why. */
+export interface RefusedPost {
+  readonly kind: "refused";
+  readonly status: number;
+  readonly message: string;
+}
+
+/**
+ * One field a send was refused for: its place among the fields the form
+ * draws, its name, and why. The page draws the same shape.
+ */
+export type RefusedAnswer = FormRefusedAnswer;
+
+/** What a send came to, before the visitor is answered. */
+export type TakenOutcome =
+  | {
+      readonly kind: "sent";
+      /**
+       * Where the visitor goes instead of the form's own message: a page
+       * the block or the form names. Absent, the form says it was sent.
+       */
+      readonly page?: string;
+    }
+  | {
+      readonly kind: "invalid";
+      /** Every refused field the form draws a reason beside, in drawn order. */
+      readonly refused: readonly RefusedAnswer[];
+      /**
+       * What the visitor sent for each field the form draws a control for
+       * that can be filled again: never a hidden field's or a file's.
+       */
+      readonly answers: ReadonlyMap<string, readonly string[]>;
+    }
+  | { readonly kind: "closed" }
+  | { readonly kind: "error"; readonly retryAfter?: number };
+
+/** A send taken, the way back to its form, and what it came to. */
+export interface TakenPost {
+  readonly kind: "taken";
+  /** The same-site path the visitor came from and goes back to. */
+  readonly back: string;
+  /** The form's fragment stem, or `null` without a usable node id. */
+  readonly anchor: string | null;
+  readonly outcome: TakenOutcome;
+}
+
+/**
+ * Take a post read whole: the spam trap, the send limit, the form it names,
+ * then the send itself. Shared by the receiver's own address and the page's.
+ */
+async function takeRead(
+  read: ReadWhole,
+  request: Request,
+  deps: ReceiverDeps
+): Promise<TakenPost> {
   const post = read.fields;
-  const back = returnPath(post.get(FORM_POST_FIELDS.returnTo)?.[0]);
-  const anchor = anchorOf(post);
-  const answer = (outcome: FormOutcome, retryAfter?: number): Response =>
-    redirect(back, anchor, outcome, retryAfter);
+  const { back, anchor } = answersTo(post);
+  const taken = (outcome: TakenOutcome): TakenPost => ({
+    kind: "taken",
+    back,
+    anchor,
+    outcome,
+  });
 
   // First, and answered as a success: a bot told it was refused would try
   // another way in.
-  const screened = screen(read, answer);
-  if (screened !== null) return screened;
+  const screened = screen(read);
+  if (screened !== null) return taken(screened);
 
   const limited = await reserveSend(request, deps);
-  if (limited !== null) return answer("error", limited.retryAfter);
+  if (limited !== null) return taken({ kind: "error", ...limited });
 
   const form = anchor === null ? null : await namedForm(post, deps);
-  if (form === null) return answer("error");
+  if (form === null) return taken({ kind: "error" });
 
-  return sendForm({
-    node: form.node,
-    answers: answersOf(post),
-    files: read.files,
-    back,
-    locale: form.locale,
-    request,
-    deps,
-    answer,
-  });
+  return taken(
+    await sendForm({
+      node: form.node,
+      answers: answersOf(post),
+      files: read.files,
+      back,
+      locale: form.locale,
+      request,
+      deps,
+    })
+  );
+}
+
+/**
+ * The receiver's own answer to a taken post: a `303` back to the form, the
+ * outcome in the fragment, and for a refusal the first refused field's
+ * place; or a `303` to the page a send goes to.
+ *
+ * Exported for the page entry's own suite, which answers each post the page
+ * takes as the receiver's address answers it and runs every receiver test
+ * through it.
+ *
+ * @experimental Settles with the page's own form posts.
+ */
+// fallow-ignore-next-line unused-export
+export function answerTakenPost({
+  back,
+  anchor,
+  outcome,
+}: TakenPost): Response {
+  switch (outcome.kind) {
+    case "sent":
+      return outcome.page === undefined
+        ? redirect(back, anchor, "sent")
+        : redirect(outcome.page, null, "sent");
+    case "invalid":
+      return redirect(
+        back,
+        anchor,
+        "invalid",
+        undefined,
+        outcome.refused[0]?.field
+      );
+    case "closed":
+      return redirect(back, anchor, "closed");
+    default:
+      return redirect(back, anchor, "error", outcome.retryAfter);
+  }
+}
+
+/**
+ * Where a post's answers send the visitor: the same-site path it came from,
+ * and the form's fragment stem.
+ */
+function answersTo(fields: Map<string, string[]>): {
+  readonly back: string;
+  readonly anchor: string | null;
+} {
+  return {
+    back: returnPath(fields.get(FORM_POST_FIELDS.returnTo)?.[0]),
+    anchor: anchorOf(fields),
+  };
 }
 
 /** What a post read whole holds. */
@@ -180,13 +373,10 @@ type ReadWhole = Extract<ReadPost, { kind: "read" }>;
  * fields, or with the spam trap filled, which is answered as a success.
  * `null` for a post that goes on.
  */
-function screen(
-  read: ReadWhole,
-  answer: (outcome: FormOutcome) => Response
-): Response | null {
-  if (read.tooManyFields) return answer("error");
+function screen(read: ReadWhole): TakenOutcome | null {
+  if (read.tooManyFields) return { kind: "error" };
   const trap = read.fields.get(FORM_POST_FIELDS.honeypot) ?? [];
-  return trap.some(value => value.trim() !== "") ? answer("sent") : null;
+  return trap.some(value => value.trim() !== "") ? { kind: "sent" } : null;
 }
 
 /**
@@ -257,23 +447,22 @@ async function receiveNamedPost(
   named: Map<string, string[]>,
   deps: ReceiverDeps
 ): Promise<Response> {
-  const back = returnPath(named.get(FORM_POST_FIELDS.returnTo)?.[0]);
-  const anchor = anchorOf(named);
-  const answer = (outcome: FormOutcome, retryAfter?: number): Response =>
-    redirect(back, anchor, outcome, retryAfter);
+  const { back, anchor } = answersTo(named);
+  const answer = (outcome: TakenOutcome): Response =>
+    answerTakenPost({ kind: "taken", back, anchor, outcome });
 
   // Counted first, the spam trap's post too: a post carrying files may be
   // large, and none is read for a visitor past the limit.
   const limited = await reserveSend(request, deps);
-  if (limited !== null) return answer("error", limited.retryAfter);
+  if (limited !== null) return answer({ kind: "error", ...limited });
 
   const form = anchor === null ? null : await namedForm(named, deps);
-  if (form === null) return answer("error");
+  if (form === null) return answer({ kind: "error" });
   const picked = pickedForm(form.node);
   const found =
     picked === null ? undefined : await describeFor(picked, form.locale, deps);
   if (found !== undefined && found.kind !== "described") {
-    return answer(found.kind);
+    return answer({ kind: found.kind });
   }
   const read = await readPost(
     request,
@@ -282,23 +471,24 @@ async function receiveNamedPost(
   if (read.kind === "refused") {
     // Too large for its form: the visitor goes back to it, told so.
     return read.status === 413
-      ? answer("invalid")
+      ? answer({ kind: "invalid", refused: [], answers: new Map() })
       : plain(read.status, read.message);
   }
-  const screened = screen(read, answer);
-  if (screened !== null) return screened;
+  const screened = screen(read);
+  if (screened !== null) return answer(screened);
 
-  return sendForm({
-    node: form.node,
-    answers: answersOf(read.fields),
-    files: read.files,
-    back,
-    locale: form.locale,
-    request,
-    deps,
-    answer,
-    ...(found === undefined ? {} : { described: found }),
-  });
+  return answer(
+    await sendForm({
+      node: form.node,
+      answers: answersOf(read.fields),
+      files: read.files,
+      back,
+      locale: form.locale,
+      request,
+      deps,
+      ...(found === undefined ? {} : { described: found }),
+    })
+  );
 }
 
 /**
@@ -326,9 +516,9 @@ function fileRoom(fields: readonly FormFieldDescription[]): number {
 }
 
 /**
- * Send a post's answers to the form `node` is, and answer where the visitor
- * goes: the provider's or the simple form's outcome, and once accepted, the
- * page the block or its form names.
+ * Send a post's answers to the form `node` is, and say what it came to: the
+ * provider's or the simple form's outcome, and once accepted, the page the
+ * block or its form names.
  */
 async function sendForm(send: {
   readonly node: BlockNode;
@@ -340,21 +530,20 @@ async function sendForm(send: {
   readonly locale: string | undefined;
   readonly request: Request;
   readonly deps: ReceiverDeps;
-  readonly answer: (outcome: FormOutcome) => Response;
   /** The picked form's description, where it was read before the post. */
   readonly described?: Described;
-}): Promise<Response> {
-  const { node, answers, files, back, locale, request, deps, answer } = send;
+}): Promise<TakenOutcome> {
+  const { node, answers, files, back, locale, request, deps } = send;
   const picked = pickedForm(node);
   const chosen = afterSendingChosen(node, picked !== null);
   // Where the block itself sends a visitor once a send is accepted.
-  const blockPage = async (): Promise<Response> => {
+  const blockPage = async (): Promise<TakenOutcome> => {
     const href = await blockPageOf(node, locale, back, deps);
-    return href === null ? answer("sent") : redirect(href, null, "sent");
+    return href === null ? { kind: "sent" } : { kind: "sent", page: href };
   };
   if (picked === null) {
     const sent = await sendSimpleForm(node, answers, deps);
-    return sent === "sent" && chosen === "page" ? blockPage() : answer(sent);
+    return sent.kind === "sent" && chosen === "page" ? blockPage() : sent;
   }
   const outcome = await sendToProvider({
     picked,
@@ -368,8 +557,8 @@ async function sendForm(send: {
   });
   if (outcome.kind === "block-page") return blockPage();
   return outcome.kind === "page"
-    ? redirect(outcome.href, null, "sent")
-    : answer(outcome.kind);
+    ? { kind: "sent", page: outcome.href }
+    : outcome;
 }
 
 /**
@@ -522,6 +711,33 @@ async function readPost(request: Request, most: number): Promise<ReadPost> {
   } catch {
     return refused(400, "This form's answers could not be read.");
   }
+  return entriesRead(entries);
+}
+
+/**
+ * A post a framework already parsed, refused as the receiver's own address
+ * refuses one past its cap: the bytes its names, values and files hold are
+ * counted, as the body they came in would have been.
+ */
+function readEntries(
+  entries: readonly (readonly [string, string | File])[],
+  most: number
+): ReadPost {
+  const encoder = new TextEncoder();
+  let bytes = 0;
+  for (const [name, value] of entries) {
+    bytes += encoder.encode(name).byteLength;
+    bytes +=
+      typeof value === "string" ? encoder.encode(value).byteLength : value.size;
+    if (bytes > most) return refused(413, "This form's answers are too long.");
+  }
+  return entriesRead(entries);
+}
+
+/** A post's parts, sorted into its answers and its files. */
+function entriesRead(
+  entries: readonly (readonly [string, string | File])[]
+): ReadPost {
   const fields = new Map<string, string[]>();
   const files = new Map<string, File[]>();
   for (const [name, value] of entries.slice(0, MOST_POST_FIELDS)) {
@@ -704,11 +920,62 @@ function pickedForm(node: BlockNode): PickedForm | null {
 }
 
 /**
+ * Every one of `fields`, in the order they are drawn, that `issues` name and
+ * the page draws a reason beside, with its place among all of them and the
+ * first reason given for it. A hidden field draws no reason, so naming it
+ * would show nothing at all.
+ */
+function refusedInOrder(
+  fields: readonly { readonly name: string; readonly kind: string }[],
+  issues: readonly { readonly field: string; readonly message: string }[]
+): RefusedAnswer[] {
+  const reasons = new Map<string, string>();
+  for (const issue of issues) {
+    if (!reasons.has(issue.field)) reasons.set(issue.field, issue.message);
+  }
+  return fields.flatMap((field, index) => {
+    const message = reasons.get(field.name);
+    return field.kind === "hidden" || message === undefined
+      ? []
+      : [{ field: index, name: field.name, message }];
+  });
+}
+
+/**
+ * The answers a refused send draws back into its form: those of each field
+ * the form draws a control for that can be filled again, a choice's "Other"
+ * box among them. Never a hidden field's, which the form's own description
+ * fills, nor a file's, which a browser never lets a page choose.
+ */
+function answersToRedraw(
+  fields: readonly FormFieldDescription[],
+  answers: Map<string, string[]>
+): ReadonlyMap<string, readonly string[]> {
+  return describedAnswers(
+    fields.filter(field => field.kind !== "hidden" && field.kind !== "file"),
+    answers
+  );
+}
+
+/** A refusal of `answers` for `issues`, as the form draws it. */
+function refusal(
+  fields: readonly FormFieldDescription[],
+  issues: readonly { readonly field: string; readonly message: string }[],
+  answers: Map<string, string[]>
+): TakenOutcome {
+  return {
+    kind: "invalid",
+    refused: refusedInOrder(fields, issues),
+    answers: answersToRedraw(fields, answers),
+  };
+}
+
+/**
  * A provider send's outcome: an outcome to show, a page to go to, or the
  * page the block itself names.
  */
 type ProviderOutcome =
-  | { readonly kind: FormOutcome }
+  | TakenOutcome
   | { readonly kind: "page"; readonly href: string }
   | { readonly kind: "block-page" };
 
@@ -809,7 +1076,7 @@ async function sendToProvider(send: {
       if (chosen === "page") return { kind: "block-page" };
       return afterSending(result.afterSending ?? description.afterSending);
     case "invalid":
-      return { kind: "invalid" };
+      return refusal(description.fields, result.issues, answers);
     case "closed":
       return { kind: "closed" };
     default:
@@ -834,15 +1101,16 @@ async function sendSimpleForm(
   node: BlockNode,
   answers: Map<string, string[]>,
   deps: ReceiverDeps
-): Promise<FormOutcome> {
+): Promise<TakenOutcome> {
   const address = sendTo(node);
-  if (address === null) return "error";
+  if (address === null) return { kind: "error" };
   // Checked against the description the block draws its controls from, so
   // the rules the browser applied are the rules checked here.
-  const checked = checkAnswers(formFieldDrawings(node.props), answers);
-  if (!checked.ok) return "invalid";
+  const fields = formFieldDrawings(node.props);
+  const checked = checkAnswers(fields, answers);
+  if (!checked.ok) return refusal(fields, checked.issues, answers);
   const delivery = await deps.deliver(address, checked.answers);
-  if (delivery.ok) return "sent";
+  if (delivery.ok) return { kind: "sent" };
   deps.logger.warn(
     "[page-builder] A simple form's answers were not passed on.",
     {
@@ -851,7 +1119,7 @@ async function sendSimpleForm(
       host: hostOf(address),
     }
   );
-  return "error";
+  return { kind: "error" };
 }
 
 /**
@@ -878,19 +1146,23 @@ function hostOf(address: string): string | null {
 }
 
 /**
- * A `303` to `path`, with the outcome in its fragment. A path of the app's
- * own is one its routes name, so it is sent under the app's base path,
- * where the browser reaches it.
+ * A `303` to `path`, with the outcome in its fragment, and for a refusal
+ * naming a field, that field's place among those the form draws
+ * (`#form-<id>-invalid-<n>`): the page shows why beside it, by a `:target`
+ * rule, with no script. A path of the app's own is one its routes name, so
+ * it is sent under the app's base path, where the browser reaches it.
  */
 function redirect(
   path: string,
   anchor: string | null,
   outcome: FormOutcome,
-  retryAfter?: number
+  retryAfter?: number,
+  field?: number
 ): Response {
   const served = servedUnderBase(path);
+  const fragment = field === undefined ? outcome : `${outcome}-${field}`;
   const headers = new Headers({
-    location: anchor === null ? served : `${served}#${anchor}-${outcome}`,
+    location: anchor === null ? served : `${served}#${anchor}-${fragment}`,
     "cache-control": "no-store",
   });
   if (retryAfter !== undefined) headers.set("retry-after", String(retryAfter));

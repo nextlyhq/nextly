@@ -65,6 +65,8 @@ const saved = (page: Page) =>
   expect(page.getByRole("status").filter({ hasText: "Saved." })).toBeVisible();
 
 const roleName = `E2E reviewers ${uniqueTag()}`;
+// Enough roles to list past the bottom of a 720 px window.
+const FILLER_ROLES = 40;
 let roleId = "";
 
 test("who takes a step: a role ticked holds it, and the step sharing its permission", async ({
@@ -79,6 +81,22 @@ test("who takes a step: a role ticked holds it, and the step sharing its permiss
     (await permissions.json()) as { items: { id: string; slug: string }[] }
   ).items.find(each => each.slug === "read-reviewed-notes");
   if (!read) throw new Error("[e2e] No read-reviewed-notes permission.");
+  // More roles than the window holds, made first so the one ticked is listed
+  // after them: a site's role list can be long (CI's gathers every spec's), and
+  // the role ticked and Save must still be reached. Removed when the test ends.
+  const fillerTag = uniqueTag();
+  const fillers: string[] = [];
+  for (let index = 1; index <= FILLER_ROLES; index += 1) {
+    const filler = await page.request.post("/admin/api/roles", {
+      data: {
+        name: `E2E filler ${fillerTag} ${index}`,
+        slug: `e2e-filler-${fillerTag}-${index}`.toLowerCase(),
+        permissionIds: [read.id],
+      },
+    });
+    expect(filler.status(), await filler.text()).toBe(201);
+    fillers.push(((await filler.json()) as { item: { id: string } }).item.id);
+  }
   const created = await page.request.post("/admin/api/roles", {
     data: {
       name: roleName,
@@ -89,14 +107,24 @@ test("who takes a step: a role ticked holds it, and the step sharing its permiss
   expect(created.status(), await created.text()).toBe(201);
   roleId = ((await created.json()) as { item: { id: string } }).item.id;
 
-  await openReview(page);
-  await page.getByRole("button", { name: "Change who takes Approve" }).click();
-  const dialog = page.getByRole("dialog");
-  await expect(dialog.getByText(/Also changes: Request changes/)).toBeVisible();
-  await dialog.getByRole("checkbox", { name: roleName }).click();
-  await dialog.getByRole("button", { name: "Save" }).click();
-  await expect(dialog).toBeHidden();
-  await saved(page);
+  try {
+    await openReview(page);
+    await page
+      .getByRole("button", { name: "Change who takes Approve" })
+      .click();
+    const dialog = page.getByRole("dialog");
+    await expect(
+      dialog.getByText(/Also changes: Request changes/)
+    ).toBeVisible();
+    await dialog.getByRole("checkbox", { name: roleName }).click();
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await expect(dialog).toBeHidden();
+    await saved(page);
+  } finally {
+    for (const id of fillers) {
+      await page.request.delete(`/admin/api/roles/${id}`);
+    }
+  }
 
   const after = await settingsOf(page.request);
   expect(after.grants.approve).toContain(roleId);

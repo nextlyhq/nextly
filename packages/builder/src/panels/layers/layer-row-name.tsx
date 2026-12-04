@@ -8,7 +8,7 @@
  */
 import type * as React from "react";
 
-import { graphemesOf } from "../../graphemes";
+import { graphemesOf } from "../../shared/graphemes";
 
 /**
  * How much of a name's end stays, in graphemes, when it has no copy's text

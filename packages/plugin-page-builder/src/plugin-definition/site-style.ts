@@ -181,6 +181,8 @@ export function routesForSiteStyle(
         usageSourceOf(ctx.self.collections, tokenUsageIndex, ctx.services.jobs),
       // A block type's own default styles are a use, read per request.
       blocks: () => def.blocks.all(),
+      // The pages the index cannot cover, read for the Colours clean-up.
+      uncovered: uncoveredPagesOf,
       inUse: (ctx, readNamed) =>
         variableRemovalChecks({
           usage: usageSourceOf(

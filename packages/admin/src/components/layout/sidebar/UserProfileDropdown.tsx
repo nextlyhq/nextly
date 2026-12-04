@@ -13,6 +13,7 @@ import type { JSX } from "react";
 import { LogOut, User as UserIcon } from "@admin/components/icons";
 import { ThemeChoice } from "@admin/components/shared/theme-toggle";
 import { ROUTES } from "@admin/constants/routes";
+import { adminMediaSrc } from "@admin/lib/media-utils";
 import { navigateTo } from "@admin/lib/navigation";
 
 import {
@@ -132,7 +133,10 @@ export function UserProfileDropdown({
             aria-label="User profile menu"
           >
             <Avatar className="h-11 w-11 bg-primary/5  border border-border group-hover:border-border transition-colors">
-              <AvatarImage src={user?.avatar} alt={user?.name || "User"} />
+              <AvatarImage
+                src={adminMediaSrc(user?.avatar)}
+                alt={user?.name || "User"}
+              />
               <AvatarFallback className="bg-transparent text-sidebar-foreground text-xs font-bold">
                 {user?.name?.charAt(0)?.toUpperCase() || "U"}
               </AvatarFallback>

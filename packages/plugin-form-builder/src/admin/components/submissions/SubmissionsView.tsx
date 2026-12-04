@@ -46,6 +46,7 @@ import {
 import type { FormField } from "../../../types";
 import { readPermissions } from "../../use-admin-permissions";
 import { SUBMISSION_COUNT_KEY } from "../editor/useSubmissionCount";
+import { VisitorFilesMoveNotice } from "../visitor-files-move-notice";
 
 import {
   type BulkChange,
@@ -731,6 +732,10 @@ export function SubmissionsView({
           <div className="ml-auto flex items-center">{exportAll}</div>
         </TopBarPlace>
       ) : null}
+
+      {/* Where the files visitors sent before files were private are, and
+          what the owner can do about any that stay in the media library. */}
+      <VisitorFilesMoveNotice />
 
       <SubmissionsToolbar
         forms={formId === undefined ? forms : undefined}

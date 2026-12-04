@@ -11,6 +11,7 @@ import { activeEmailRetention } from "../../domains/email/retention-config";
 import { getAttachmentLimits } from "../../domains/email/services/attachment-limits";
 import { EmailDeliveryService } from "../../domains/email/services/email-delivery-service";
 import type { EmailAttachmentSource } from "../../domains/email/services/email-service";
+import { readStoredFile } from "../../domains/files/stored-files";
 import type { JobRegistry } from "../../domains/jobs/job-registry";
 import { runJobNow } from "../../domains/jobs/jobs-runner";
 import { MetaRetentionGate } from "../../domains/retention/gate";
@@ -207,6 +208,21 @@ export function registerEmailServices(ctx: RegistrationContext): void {
               throw new StoredMediaUnreachableError(storagePath, 404);
             }
             return bytes;
+          } catch (err) {
+            throw asAttachmentReadError(err, limits.maxTotalBytes);
+          }
+        },
+        // A collection's private file, read as trusted code: who may attach
+        // which collection's files is the send's view's to decide, and a
+        // file that is not ready, or no longer there, reads as none. Capped
+        // at the email's own limit, as a media item is, so a collection that
+        // takes larger files never has one buffered only to be refused.
+        readFile: async file => {
+          const limits = getAttachmentLimits();
+          try {
+            return await readStoredFile(file.collection, file.id, {
+              maxBytes: limits.maxTotalBytes,
+            });
           } catch (err) {
             throw asAttachmentReadError(err, limits.maxTotalBytes);
           }

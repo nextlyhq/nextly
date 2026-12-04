@@ -87,6 +87,7 @@ import { withLanguageCodeDeprecation } from "./api/language-code-deprecation";
 import { changeLanguages, getLanguages } from "./api/languages";
 import {
   getNoticeCount,
+  getNoticeKinds,
   getNotices,
   markNoticesRead,
   markNoticesUnread,
@@ -648,6 +649,8 @@ async function handleNoticesRequest(
       return getNotices(req);
     case "getNoticeCount":
       return getNoticeCount(req);
+    case "getNoticeKinds":
+      return getNoticeKinds(req);
     case "markNoticesRead":
       return markNoticesRead(req);
     case "markNoticesUnread":

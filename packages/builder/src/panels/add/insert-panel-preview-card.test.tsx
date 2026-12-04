@@ -32,7 +32,7 @@ import {
 import { PageRenderer } from "@nextlyhq/blocks-react";
 import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
 
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { EMPTY_SELECTION } from "../../canvas/selection";
 import { InsertPanel } from "./insert-panel";
 import type { InsertEntry } from "./inserter-types";

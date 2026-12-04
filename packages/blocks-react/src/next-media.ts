@@ -456,7 +456,7 @@ export interface MediaReadCache {
  * the clock). Any other failure still throws and is not kept, so a fault never
  * stands as a miss.
  */
-async function cachedMediaRead<T>(
+export async function cachedMediaRead<T>(
   config: BlocksPageConfig,
   cache: MediaReadCache | undefined,
   name: string,

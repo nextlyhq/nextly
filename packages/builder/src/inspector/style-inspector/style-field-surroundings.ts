@@ -20,7 +20,7 @@ import {
 import type { PageStyleCascade } from "@nextlyhq/blocks-react";
 import * as React from "react";
 
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import type { SideOrientation } from "../../styles/side-orientation";
 import type {
   BreakpointBadge,

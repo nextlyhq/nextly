@@ -140,6 +140,16 @@ export interface StorageAdapterInfo {
    * @experimental
    */
   supportsPrivateFiles?: boolean;
+  /**
+   * What to change so this storage can keep files private, said to the
+   * operator when it is refused a collection of private files because it
+   * cannot (`supportsPrivateFiles` is not true). One sentence in the
+   * adapter's own terms, such as which option to remove; absent, the refusal
+   * says only what is needed.
+   *
+   * @experimental
+   */
+  privateFilesHint?: string;
 }
 
 /**
@@ -292,6 +302,17 @@ export interface StoragePlugin {
    * Called when signedDownloads is enabled for a collection.
    */
   getSignedDownloadUrl?: (path: string, expiresIn?: number) => Promise<string>;
+  /**
+   * Whether this plugin's storage is the home of every collection of private
+   * files that no storage plugin lists in its `collections`, in place of the
+   * local private folder. A collection a plugin lists stays with that
+   * plugin. Only one plugin may say so: a second is refused at start. Lets a
+   * site keep a plugin's private collections, whose slugs it never declared,
+   * in its own private storage.
+   *
+   * @experimental
+   */
+  defaultForPrivateFiles?: boolean;
 }
 
 // ============================================================

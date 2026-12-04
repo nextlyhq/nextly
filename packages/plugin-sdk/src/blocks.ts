@@ -501,6 +501,63 @@ export interface FormFieldOption {
    * taking one choice draws none.
    */
   readonly description?: string;
+  /**
+   * A media item drawn above a `radio` or `checkbox` choice's label, by id:
+   * the Form block reads it as an Image block reads its image, so a choice
+   * whose image can't be read draws its label alone. Its label names it, so
+   * the image is drawn as decoration.
+   *
+   * @experimental
+   */
+  readonly image?: string;
+  /**
+   * An icon drawn above a `radio` or `checkbox` choice's label, by id
+   * (`"lucide:star"`), as an Icon block draws one. Drawn as decoration.
+   *
+   * @experimental
+   */
+  readonly icon?: string;
+  /**
+   * Whether this choice of a field whose `shuffle` is on stays at its place
+   * in `options` while the others are put in a new order around it ("None
+   * of the above" last). Read only where the field shuffles.
+   *
+   * @experimental
+   */
+  readonly keepInPlace?: boolean;
+}
+
+/**
+ * How a `radio` or `checkbox` field's choices sit: one under another
+ * (`list`), in two or three columns, or side by side, wrapping (`inline`).
+ * Columns become one while the form is narrower than 640 px.
+ *
+ * @experimental
+ */
+export type FormChoiceLayout = "list" | "2-columns" | "3-columns" | "inline";
+
+/**
+ * A `radio` or `checkbox` field's "Other" choice: drawn last, sending
+ * `value`, with a text box beside it, always shown, posted under
+ * `textName`. What the visitor typed is the provider's to fold into the
+ * answer.
+ *
+ * @experimental
+ */
+export interface FormOtherChoice {
+  /** The choice's words ("Other"). */
+  readonly label: string;
+  /** Example text in its box ("Please say"). */
+  readonly placeholder?: string;
+  /** What the Other choice sends; none of the field's options sends it. */
+  readonly value: string;
+  /** The name its box is posted under; no field of the form takes it. */
+  readonly textName: string;
+  /**
+   * The most characters the box takes, as its `maxlength`, so a browser
+   * stops a longer answer before it is sent. None where absent.
+   */
+  readonly maxLength?: number;
 }
 
 /**
@@ -544,6 +601,29 @@ export interface FormFieldDescription {
   readonly startEmpty?: boolean;
   /** The choices of a `select`, `radio` or `checkbox` field. */
   readonly options?: readonly FormFieldOption[];
+  /**
+   * How a `radio` or `checkbox` field's choices sit. One under another where
+   * absent.
+   *
+   * @experimental
+   */
+  readonly layout?: FormChoiceLayout;
+  /**
+   * A `radio` or `checkbox` field's "Other" choice, with its box.
+   *
+   * @experimental
+   */
+  readonly other?: FormOtherChoice;
+  /**
+   * Whether a `radio` or `checkbox` field's choices are put in a new order
+   * for each visitor, by the provider's own script. The block draws them in
+   * the order given, kept from sight until the script has ordered them
+   * (shown after a moment if it never does), and as given, in sight, where
+   * the page runs no script.
+   *
+   * @experimental
+   */
+  readonly shuffle?: boolean;
   /** The file types a `file` field takes, as the `accept` attribute. */
   readonly accept?: string;
   /**
@@ -570,6 +650,15 @@ export interface FormFieldDescription {
    * as a conditional field's condition. The page builder never reads them.
    */
   readonly provider?: Readonly<Record<string, string>>;
+  /**
+   * Why the provider may refuse this field's answer, in the page's language
+   * ("Please choose at least one."). A form sent with no script and refused
+   * comes back naming the first field refused, and the page shows this
+   * beside it. The form's `words.refused` where absent.
+   *
+   * @experimental
+   */
+  readonly refusal?: string;
   /**
    * The field's share of its row. Fields flow in order and share a row while
    * their widths fit in it; a field with none is full width, so a provider
@@ -617,6 +706,38 @@ export interface FormDescription {
    * widget, say), and why. The page builder adds it only to those pages.
    */
   readonly script?: { readonly module: string; readonly reason: string };
+  /**
+   * The words the Form block writes itself, in the language the form was
+   * described in. Each one absent is drawn in English.
+   *
+   * @experimental
+   */
+  readonly words?: FormWords;
+}
+
+/**
+ * The words the Form block writes itself around a provider's form, which
+ * the provider gives in the page's language.
+ *
+ * @experimental
+ */
+export interface FormWords {
+  /** A dropdown's empty first choice, with no placeholder ("Choose…"). */
+  readonly choose?: string;
+  /** Said to a screen reader after a required field's label ("required"). */
+  readonly required?: string;
+  /** Above the fields, after the `*` marking required ones ("Required"). */
+  readonly requiredNote?: string;
+  /** Once a send is accepted, where nothing else was chosen. */
+  readonly sent?: string;
+  /** Above the form, when some of its answers were refused. */
+  readonly invalid?: string;
+  /** When the form takes no answers now. */
+  readonly closed?: string;
+  /** When a send could not be taken for any other reason. */
+  readonly error?: string;
+  /** Beside a refused field that has no `refusal` of its own. */
+  readonly refused?: string;
 }
 
 /**
@@ -771,6 +892,98 @@ export interface FormProvider {
 }
 
 /**
+ * One document a provider's form is placed on: a page, or any entry or
+ * Single whose blocks place the form, directly or through a component.
+ *
+ * @experimental The placements read is new; its shape may change until a
+ *   second provider has used it.
+ */
+export interface FormPlacement {
+  /** The collection's slug, or the Single's when {@link single} is set. */
+  readonly collection: string;
+  /** The entry's id; `null` for a Single, which has one document. */
+  readonly id: string | null;
+  /**
+   * What the asker reads it as: the field its collection names its entries
+   * by, as the admin names them, or "Untitled" where that is empty.
+   */
+  readonly title: string;
+  /** Whether the document is published; false for one only in draft. */
+  readonly published: boolean;
+  /** Set when {@link collection} names a Single. */
+  readonly single?: true;
+}
+
+/**
+ * A header & footer set whose header or footer places a provider's form,
+ * through a component: every page the set wraps shows the form.
+ *
+ * @experimental Carried by the placements read.
+ */
+export interface FormLayoutPlacement {
+  /** The sets collection's slug. */
+  readonly collection: string;
+  readonly id: string;
+  /** What the asker reads it as. */
+  readonly title: string;
+  /**
+   * Whether the set's published version places the form; false where only
+   * a draft, or a published set's unpublished edit, does.
+   */
+  readonly published: boolean;
+  /**
+   * Set when the set is the site's default: every page that follows the
+   * default shows the form.
+   */
+  readonly siteDefault?: true;
+  /** Where an author edits the set in the admin. */
+  readonly editHref: string;
+}
+
+/**
+ * The documents a provider's form is placed on, as one asker may see them.
+ *
+ * @experimental Carried by the placements read.
+ */
+export interface FormPlacements {
+  /** The documents the asker may open, at most a hundred, in title order. */
+  readonly pages: readonly FormPlacement[];
+  /**
+   * The header & footer sets the asker may open that place the form, in
+   * title order. Kept apart from {@link pages}: a set is not a page, and
+   * it shows the form on every page it wraps.
+   */
+  readonly layouts: readonly FormLayoutPlacement[];
+  /**
+   * How many more documents place the form: ones the asker may not open,
+   * and any past the first hundred. Counted, never named.
+   */
+  readonly hidden: number;
+  /** How many more sets place the form: ones the asker may not open. */
+  readonly hiddenLayouts: number;
+  /**
+   * Whether every document was read. False while the page builder is still
+   * recording the pages a site had before (`pages` and `hidden` are then a
+   * floor: "at least").
+   */
+  readonly complete: boolean;
+}
+
+/**
+ * How many documents place one form, and whether that is all of them.
+ *
+ * @experimental Carried by the placements read.
+ */
+export interface FormPlacementCount {
+  /** Documents placing the form, those the asker may not open included. */
+  readonly count: number;
+  /** Header & footer sets placing the form, apart from {@link count}. */
+  readonly layouts: number;
+  /** False while the counts are a floor: "at least". */
+  readonly complete: boolean;
+}
+
+/**
  * The page builder's cross-plugin `forms` service, as a provider plugin
  * reaches it: `ctx.services.plugins["@nextlyhq/plugin-page-builder"].forms`.
  * Resolve it from `init`. Registering an `id` already registered throws.
@@ -779,6 +992,31 @@ export interface FormProvider {
  */
 export interface FormProviderService {
   register(provider: FormProvider): void;
+  /**
+   * The documents placing form `ref` of provider `provider`, read with
+   * `access`'s rights: one the asker may not read is counted in `hidden`,
+   * never named. So a provider can say "Used on N pages" and list them
+   * before its form is deleted or unpublished.
+   *
+   * @experimental The placements read is new; its shape may change until a
+   *   second provider has used it.
+   */
+  placementsOf(
+    provider: string,
+    ref: string,
+    options: { readonly access: FormAccess }
+  ): Promise<FormPlacements>;
+  /**
+   * How many documents place each of `refs`, for a list of the provider's
+   * forms: one read for the list rather than one per form. Counts every
+   * document, whoever may open it; no title is read.
+   *
+   * @experimental Carried by the placements read.
+   */
+  countPlacements(
+    provider: string,
+    refs: readonly string[]
+  ): Promise<ReadonlyMap<string, FormPlacementCount>>;
 }
 
 /**

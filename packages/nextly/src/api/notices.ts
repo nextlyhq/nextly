@@ -1,20 +1,24 @@
 /**
  * `/api/notices` — the signed-in person's own notices.
  *
- *   GET  /api/notices?tab=&unread=&open=&done=&page=&limit=
+ *   GET  /api/notices?tab=&kind=&group=&unread=&open=&done=&page=&limit=
  *                               a page, the most recently written first
  *   GET  /api/notices/count     `{ total, forYou, alerts, critical }`
+ *   GET  /api/notices/kinds     the kinds the person may receive
  *   POST /api/notices/read      mark `{ ids }` or `{ all: true, tab? }` read
  *   POST /api/notices/unread    mark `{ ids }` unread again
  *   POST /api/notices/done      file `{ ids }` away as Done
  *   POST /api/notices/undone    bring `{ ids }` back from Done
  *
- * `tab` is `for-you` or `alerts`, the Inbox's two tabs; absent means both.
- * `open=true` keeps only alerts still open; `done=true` lists the Done items
- * in place of the tabs. A group of a kind's live items is one row, with its
- * count. Everything added since the notices list first shipped (the tabs, the
- * counts' fields, `open`, `done`, `/unread`, `/done`, `/undone`) is
- * experimental until the Inbox is complete.
+ * `tab` is `for-you` or `alerts`, the Inbox's two tabs, or `done`, the Inbox
+ * page's Done view; absent means both tabs. `done=true` is the older spelling
+ * of `tab=done`. `open=true` keeps only alerts still open. `kind` keeps one
+ * kind's items, and with it `group` lists the members of one of its groups
+ * apart, the key a collapsed row carries. A group of a kind's live items is
+ * otherwise one row, with its count. Everything added since the notices list
+ * first shipped (the tabs, the counts' fields, `open`, `done`, `kind`,
+ * `group`, `/kinds`, `/unread`, `/done`, `/undone`) is experimental until the
+ * Inbox is complete.
  *
  * The person is ALWAYS the signed-in user, never a parameter, so nobody can
  * read or mark another person's notices however the request is written. An API
@@ -26,6 +30,7 @@
 import { z } from "zod";
 
 import { container } from "../di";
+import { NOTICE_NAME_MAX } from "../domains/notices/notice-kinds";
 import {
   NOTICE_TABS,
   type NoticesService,
@@ -68,17 +73,69 @@ function service(): NoticesService {
   return container.get<NoticesService>("noticesService");
 }
 
-/** One of the Inbox's tabs, or a refusal; absent means both. */
-function tabParam(params: URLSearchParams): NoticeTab | undefined {
+/** The views a list may ask for: the Inbox's two tabs, or the Done view. */
+const LIST_VIEWS = [...NOTICE_TABS, "done"] as const;
+
+/**
+ * The view a list asks for, as the service's filter says it: one of the
+ * Inbox's tabs, or the Done view (`tab=done`, or the older `done=true`), or a
+ * refusal. Absent means both tabs.
+ */
+function viewParams(params: URLSearchParams): {
+  tab?: NoticeTab;
+  done?: boolean;
+} {
   const value = params.get("tab");
-  if (value === null) return undefined;
-  const tab = tabName.safeParse(value);
-  if (!tab.success) {
+  const done = flagParam(params, "done");
+  if (value === null) return done === undefined ? {} : { done };
+  const view = z.enum(LIST_VIEWS).safeParse(value);
+  if (!view.success) {
     throw NextlyError.invalidInput({
-      message: `\`tab\` must be one of: ${NOTICE_TABS.join(", ")}.`,
+      message: `\`tab\` must be one of: ${LIST_VIEWS.join(", ")}.`,
     });
   }
-  return tab.data;
+  if (view.data !== "done") {
+    return done === undefined ? { tab: view.data } : { tab: view.data, done };
+  }
+  // `tab=done` and `done=false` ask for two different views.
+  if (done === false) {
+    throw NextlyError.invalidInput({
+      message: "`tab=done` cannot be read with `done=false`.",
+    });
+  }
+  return { done: true };
+}
+
+/** A kind's key, as the kind filter names it: at most a stored kind's length. */
+const kindName = z.string().min(1).max(NOTICE_NAME_MAX);
+
+/** A group's key as the list gives it to a collapsed row: a SHA-256 digest. */
+const groupName = z.string().regex(/^[0-9a-f]{64}$/);
+
+/**
+ * The kind a list is narrowed to, and with it one of its groups, or a
+ * refusal: a group is always read with its kind, since a group never spans
+ * two.
+ */
+function kindParams(params: URLSearchParams): {
+  kind?: string;
+  group?: string;
+} {
+  const kind = params.get("kind");
+  const group = params.get("group");
+  if (kind !== null && !kindName.safeParse(kind).success) {
+    throw NextlyError.invalidInput({
+      message: `\`kind\` must be a notice kind's key, at most ${NOTICE_NAME_MAX} characters.`,
+    });
+  }
+  if (group === null) return kind === null ? {} : { kind };
+  if (kind === null || !groupName.safeParse(group).success) {
+    throw NextlyError.invalidInput({
+      message:
+        "`group` must be a group's key as the list gives it, read with its `kind`.",
+    });
+  }
+  return { kind, group };
 }
 
 /** `name=true` or `name=false`, or a refusal; absent means not asked. */
@@ -109,13 +166,14 @@ export const getNotices = withErrorHandler(async (req: Request) => {
   const auth = await signedInPerson(req, "have notices");
   const params = new URL(req.url).searchParams;
   const page = await service().find({
-    userId: auth.userId,
-    tab: tabParam(params),
+    ...viewParams(params),
+    ...kindParams(params),
     unread: flagParam(params, "unread"),
     open: flagParam(params, "open"),
-    done: flagParam(params, "done"),
     page: wholeParam(params, "page"),
     limit: wholeParam(params, "limit"),
+    // The signed-in person last, so nothing in the query could name another.
+    userId: auth.userId,
   });
   const totalPages = Math.ceil(page.total / page.limit);
   return respondList(
@@ -147,6 +205,31 @@ export const getNoticeCount = withErrorHandler(async (req: Request) => {
   const counts = await service().counts(auth.userId);
   // Spread into a plain record, the shape the response helper takes.
   return respondData({ ...counts }, { headers: PRIVATE_NO_STORE_HEADERS });
+});
+
+/**
+ * The kinds the signed-in person may receive now, each with its label and the
+ * view its items are listed in: what the Inbox page's kind filter offers.
+ * Decided by the rule every notices read follows, so a kind the person would
+ * not be shown is never offered.
+ *
+ * @experimental
+ */
+export const getNoticeKinds = withErrorHandler(async (req: Request) => {
+  const auth = await signedInPerson(req, "have notices");
+  const kinds = await service().kinds(auth.userId);
+  return respondList(
+    kinds,
+    {
+      total: kinds.length,
+      page: 1,
+      limit: Math.max(kinds.length, 1),
+      totalPages: 1,
+      hasNext: false,
+      hasPrev: false,
+    },
+    { headers: PRIVATE_NO_STORE_HEADERS }
+  );
 });
 
 export const markNoticesRead = withErrorHandler(async (req: Request) => {

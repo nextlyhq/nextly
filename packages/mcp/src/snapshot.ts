@@ -20,8 +20,13 @@ export function toolListSnapshot<Caller>(toolSet: ToolSet<Caller>): string {
       title: tool.title,
       description: tool.description,
       annotations: tool.annotations,
+      // Only on a tool that carries it, so a door with none snapshots as before.
+      ...(tool.definition._meta ? { _meta: tool.definition._meta } : {}),
       inputSchema: tool.inputSchema,
-      outputSchema: tool.outputSchema,
+      // The schema the tool lists: a long tool lists none.
+      ...(tool.definition.outputSchema
+        ? { outputSchema: tool.definition.outputSchema }
+        : {}),
       oldNames: tool.oldNames,
     }));
   return `${JSON.stringify({ door: toolSet.door, tools }, null, 2)}\n`;

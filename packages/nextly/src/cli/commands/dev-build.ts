@@ -316,7 +316,6 @@ export async function syncCollections(
   // Determine what to generate (opt-in: only generate when explicitly
   // requested). Drizzle `.ts` schema generation was removed (orphan output);
   // the `--schemas` flag now only drives Zod validation schema generation.
-  const generateTypes = options.types === true;
   const generateZodSchemas = options.schemas === true;
 
   // What each collection's registry row records before the sync below replaces it, for the apply
@@ -339,7 +338,10 @@ export async function syncCollections(
   try {
     result = await syncService.syncWithValidation(config, {
       generateZodSchemas,
-      generateTypes,
+      // The types file is written after the sync, by `writeConfiguredTypes`, rather than by the
+      // sync from its own collections: `generate:types` and `build` write it from every entity
+      // the site serves, and a sync writing a narrower one would drop the rest.
+      generateTypes: false,
       dialect: adapter.getCapabilities().dialect,
       cwd: options.cwd ?? process.cwd(),
       onRemoved: options.removeOrphaned ? "delete" : "warn",
@@ -362,6 +364,18 @@ export async function syncCollections(
 
   // Display sync results
   displaySyncResults(result, options, context);
+
+  // `--types`: the types file `generate:types` writes, once the sync has run. Loaded only then,
+  // so a sync that writes no types loads no generator.
+  if (options.types === true) {
+    const { writeConfiguredTypes } = await import("./generate-types");
+    const typesFile = await writeConfiguredTypes(
+      configResult,
+      options.cwd ?? process.cwd(),
+      logger
+    );
+    logger.success(`Generated types → ${typesFile}`);
+  }
 
   // Step 5: Auto-sync schema to database (development mode only)
   const autoSyncEnabled = options.autoSync !== false;
