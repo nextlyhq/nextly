@@ -26,6 +26,7 @@ import { isPluginFieldTypeOnSurface } from "nextly";
 
 import { BUILT_IN_FORM_FIELD_TYPES } from "../types";
 import type { FormConfig, FormField, FormFieldType } from "../types";
+import { OTHER_VALUE, otherChoiceOf } from "../utils/other-choice";
 import { parseRedirectReference } from "../utils/redirect-reference";
 
 import { warnIfWebhooksConfigured } from "./removed-options";
@@ -63,6 +64,7 @@ export type FormValidationErrorCode =
   | "MIN_LENGTH_GREATER_THAN_MAX"
   | "FILE_MAX_SIZE_INVALID"
   | "CONSENT_TEXT_REQUIRED"
+  | "OTHER_VALUE_TAKEN"
   // Conditional logic errors
   | "CONDITIONS_REQUIRED"
   | "CONDITION_FIELD_REQUIRED"
@@ -346,6 +348,34 @@ function validateOptions(
       code: "OPTIONS_EMPTY",
     });
   }
+
+  errors.push(...otherValueCollisions(field, path));
+}
+
+/**
+ * Why a field's choices collide with its Other choice, if they do: the Other
+ * tick sends `OTHER_VALUE`, which a post folds into the typed answer, so a
+ * choice sending it too would be taken for Other. One rule for a form in
+ * code (`validateFormConfig`) and one saved from the admin (the forms
+ * collection's writes).
+ */
+export function otherValueCollisions(
+  field: FormField,
+  path: string
+): FormValidationError[] {
+  const options = (field as { options?: unknown }).options;
+  if (otherChoiceOf(field) === undefined || !Array.isArray(options)) return [];
+  return options.some(
+    option => (option as { value?: unknown } | null)?.value === OTHER_VALUE
+  )
+    ? [
+        {
+          path: `${path}.options`,
+          message: `A choice's value can't be "${OTHER_VALUE}" while the field offers Other`,
+          code: "OTHER_VALUE_TAKEN",
+        },
+      ]
+    : [];
 }
 
 /**

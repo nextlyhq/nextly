@@ -12,7 +12,7 @@
  */
 import { expect, type Browser, type Page } from "@playwright/test";
 
-import { test } from "./support/test";
+import { includingHidden, test } from "./support/test";
 
 const API = "/admin/api";
 
@@ -165,7 +165,9 @@ test.describe("a page form's files, with JavaScript on", () => {
       await visitorPage
         .getByRole("button", { name: "Remove first.pdf" })
         .click();
-      await expect(visitorPage.getByText("first.pdf")).toHaveCount(0);
+      await expect(
+        includingHidden(visitorPage).getByText("first.pdf")
+      ).toHaveCount(0);
 
       await expect(
         visitorPage.getByRole("listitem").filter({ hasText: "second.pdf" })

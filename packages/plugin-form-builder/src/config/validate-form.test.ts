@@ -82,3 +82,35 @@ describe("redirect settings", () => {
     expect(result.valid).toBe(true);
   });
 });
+
+describe("a choice field offering Other", () => {
+  const fieldCodes = (field: Record<string, unknown>) =>
+    validateFormConfig({
+      name: "Survey",
+      slug: "survey",
+      fields: [field],
+    } as unknown as FormConfig).errors.map(error => error.code);
+
+  it("refuses a choice whose value is what the Other tick sends", () => {
+    // The tick's value is folded into the typed answer, so a choice sending
+    // it would be taken for Other.
+    expect(
+      fieldCodes({
+        type: "radio",
+        name: "colour",
+        label: "Colour",
+        otherChoice: {},
+        options: [{ label: "Odd", value: "__other" }],
+      })
+    ).toContain("OTHER_VALUE_TAKEN");
+    // The control: without Other, the value is an ordinary one.
+    expect(
+      fieldCodes({
+        type: "radio",
+        name: "colour",
+        label: "Colour",
+        options: [{ label: "Odd", value: "__other" }],
+      })
+    ).toEqual([]);
+  });
+});

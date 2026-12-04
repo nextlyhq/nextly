@@ -19,7 +19,9 @@
  */
 import type { CSSProperties, ReactElement, ReactNode } from "react";
 
-import type { FormFieldDrawing } from "../context";
+import type { FormFieldDrawing, ResolvedIcon, ResolvedMedia } from "../context";
+
+import { renderIconSvg } from "./icon";
 
 /** What a send was answered with, as the fragment the visitor comes back to says. */
 const FORM_OUTCOMES = ["sent", "invalid", "closed", "error"] as const;
@@ -187,8 +189,17 @@ export const FORM_ROW_STYLE_KEY = "nx-form-rows";
  */
 export function drawFieldRows(
   fields: readonly FormFieldDrawing[],
-  { stem, partClass }: { stem: string; partClass: (part: string) => string }
-): { drawn: ReactElement[]; rows: boolean } {
+  {
+    stem,
+    partClass,
+    pictures = NO_PICTURES,
+  }: {
+    stem: string;
+    partClass: (part: string) => string;
+    /** The choices' pictures, read ahead (`choicePicturesOf`). */
+    pictures?: ChoicePictures;
+  }
+): { drawn: ReactElement[]; rows: boolean; choices: boolean } {
   const items = fields.map((field, index) => ({ field, index }));
   const takesRoom = (each: (typeof items)[number]) =>
     each.field.kind !== "hidden";
@@ -197,7 +208,11 @@ export function drawFieldRows(
     takesRoom(each) ? { type: each.field.kind, width: each.field.width } : null
   ).flatMap(row => {
     const draw = (each: (typeof items)[number]) =>
-      drawField(each.field, { id: `${stem}-field-${each.index}`, partClass });
+      drawField(each.field, {
+        id: `${stem}-field-${each.index}`,
+        partClass,
+        pictures,
+      });
     const placed = row.filter(takesRoom);
     const shares = placed.map(each =>
       formRowShare({ type: each.field.kind, width: each.field.width })
@@ -221,7 +236,7 @@ export function drawFieldRows(
       ...row.filter(each => !takesRoom(each)).map(draw),
     ];
   });
-  return { drawn, rows };
+  return { drawn, rows, choices: fields.some(drawsChoiceExtras) };
 }
 
 /** The id of the message for `outcome`, which the receiver's fragment names. */
@@ -234,7 +249,112 @@ export interface FieldDrawArgs {
   /** The id its control is drawn with; its help and error ids follow it. */
   readonly id: string;
   readonly partClass: (part: string) => string;
+  /** The choices' pictures, read ahead; none where absent. */
+  readonly pictures?: ChoicePictures;
 }
+
+/**
+ * The pictures a form's choices are drawn with, read before the form is
+ * drawn: each image by its media id and each icon by its id, `null` where
+ * it can't be read, so that choice draws its label alone.
+ */
+export interface ChoicePictures {
+  readonly images: ReadonlyMap<string, ResolvedMedia | null>;
+  readonly icons: ReadonlyMap<string, ResolvedIcon | null>;
+}
+
+/** No pictures read: every choice draws its label alone. */
+const NO_PICTURES: ChoicePictures = { images: new Map(), icons: new Map() };
+
+/** One choice as a field describes it. */
+type ChoiceOption = NonNullable<FormFieldDrawing["options"]>[number];
+
+/**
+ * The media ids and icon ids a form's choices draw, for the page to read
+ * before it draws them: only those of a radio or a checkbox group, where a
+ * picture is drawn.
+ */
+export function choicePictureIds(fields: readonly FormFieldDrawing[]): {
+  readonly images: readonly string[];
+  readonly icons: readonly string[];
+} {
+  const images = new Set<string>();
+  const icons = new Set<string>();
+  for (const field of fields) {
+    if (!drawsChoices(field)) continue;
+    for (const option of field.options ?? []) {
+      if (nonEmpty(option.image)) images.add(option.image);
+      else if (nonEmpty(option.icon)) icons.add(option.icon);
+    }
+  }
+  return { images: [...images], icons: [...icons] };
+}
+
+/** Text with something in it. */
+function nonEmpty(value: unknown): value is string {
+  return typeof value === "string" && value.trim() !== "";
+}
+
+/** Whether a field is drawn as a group of radios or checkboxes. */
+function drawsChoices(field: FormFieldDrawing): boolean {
+  return (
+    field.kind === "radio" ||
+    (field.kind === "checkbox" && field.options !== undefined)
+  );
+}
+
+/** A choice field's layout, where it is anything but one under another. */
+function laidOut(field: FormFieldDrawing): ChoiceLayout | undefined {
+  return field.layout === "2-columns" ||
+    field.layout === "3-columns" ||
+    field.layout === "inline"
+    ? field.layout
+    : undefined;
+}
+
+type ChoiceLayout = "2-columns" | "3-columns" | "inline";
+
+/** Whether a choice field draws a picture with any of its choices. */
+function pictured(field: FormFieldDrawing): boolean {
+  return (field.options ?? []).some(
+    option => nonEmpty(option.image) || nonEmpty(option.icon)
+  );
+}
+
+/**
+ * Whether a field draws its choices in a wrapper the choice rules lay out:
+ * a layout, or pictures. A field with neither is drawn exactly as before.
+ */
+function drawsChoiceExtras(field: FormFieldDrawing): boolean {
+  return (
+    drawsChoices(field) && (laidOut(field) !== undefined || pictured(field))
+  );
+}
+
+/**
+ * How a field's choices sit and how a picture card shows it is chosen, with
+ * no script. Columns from 640 px of form width, as fields share a row; one
+ * under another below. A row of choices wraps, each choice whole. A chosen
+ * card's border takes the site's primary colour and grows, and a card whose
+ * control has keyboard focus draws a ring in the text colour, so neither is
+ * said by colour alone and both read in light and dark. Hoisted once per
+ * page, drawn only by a form with such a field.
+ */
+export const FORM_CHOICE_CSS: string = [
+  // The container the columns read; a form with a row of fields sets it too.
+  "form[data-nx-form-choices]{container:nx-form/inline-size;min-inline-size:min(100%,20rem)}",
+  "[data-nx-choices]{display:grid;gap:0.5rem 1rem;align-items:stretch}",
+  "[data-nx-choices]>*{min-width:0}",
+  '@container nx-form (min-width:640px){[data-nx-choices="2-columns"]{grid-template-columns:repeat(2,minmax(0,1fr))}[data-nx-choices="3-columns"]{grid-template-columns:repeat(3,minmax(0,1fr))}}',
+  '[data-nx-choices="inline"]{display:flex;flex-wrap:wrap;gap:0.5rem 1.5rem;align-items:center}',
+  '[data-nx-choices="inline"]>*{flex:0 1 auto}',
+  "[data-nx-choice-card] img{display:block;max-width:100%;height:auto;border-radius:4px}",
+  "[data-nx-choice-card]:has(:checked){border-color:var(--site-color-primary,currentColor);box-shadow:inset 0 0 0 1px var(--site-color-primary,currentColor)}",
+  "[data-nx-choice-card]:has(:focus-visible){outline:2px solid var(--site-color-text,currentColor);outline-offset:2px}",
+].join("");
+
+/** The key the choice rules are hoisted under, once per page. */
+export const FORM_CHOICE_STYLE_KEY = "nx-form-choices";
 
 /** A `data-*` name a provider may write: lower case words, never ours. */
 const PROVIDER_DATA = /^[a-z][a-z0-9-]{0,40}$/;
@@ -357,6 +477,14 @@ function drawChoices(
 ): ReactElement {
   const { id, partClass } = args;
   const type = field.kind === "radio" ? "radio" : "checkbox";
+  const cards = pictured(field);
+  const choices = [
+    ...(field.options ?? []).map((option, index) =>
+      drawChoice(field, option, { ...args, id: `${id}-${index}` }, type, cards)
+    ),
+    ...(field.other === undefined ? [] : [drawOther(field, args, type)]),
+  ];
+  const layout = laidOut(field);
   return (
     <fieldset
       key={id}
@@ -365,52 +493,194 @@ function drawChoices(
       {...providerData(field)}
     >
       <legend>{labelWords(field, partClass)}</legend>
-      {(field.options ?? []).map((option, index) => {
-        const description = describedChoice(option, `${id}-${index}`);
-        return (
-          <label key={`${id}-${index}`} className={partClass("choice")}>
-            <input
-              type={type}
-              name={field.name}
-              value={option.value}
-              className={partClass("tick")}
-              {...(description === undefined
-                ? {}
-                : { "aria-describedby": description.id })}
-              // Ticked where the form's author made it the default.
-              {...(defaultsOf(field).includes(option.value)
-                ? { defaultChecked: true }
-                : {})}
-              // One required radio makes the group required, which the browser
-              // checks. A group of checkboxes cannot say "at least one" without
-              // script, so its provider checks that on the server.
-              required={type === "radio" && field.required === true}
-            />
-            {description === undefined ? (
-              option.label
-            ) : (
-              <span className={partClass("choice-label")}>
-                {option.label}
-                {/*
-                Inside the label, so pressing it picks the choice too; hidden
-                from the label's words and named by the control's
-                `aria-describedby`, so a screen reader says it once, as the
-                choice's description.
-              */}
-                <span
-                  id={description.id}
-                  className={partClass("choice-description")}
-                  aria-hidden="true"
-                >
-                  {description.words}
-                </span>
-              </span>
-            )}
-          </label>
-        );
-      })}
+      {/*
+        Laid out by the choice rules where the field asks for columns, a row,
+        or pictures; drawn as before otherwise.
+      */}
+      {drawsChoiceExtras(field) ? (
+        <div data-nx-choices={layout ?? "list"}>{choices}</div>
+      ) : (
+        choices
+      )}
       {fieldEnd(field, args)}
     </fieldset>
+  );
+}
+
+/**
+ * Whether the browser itself asks for a pick: a required radio group's, but
+ * not one offering Other, whose box may hold the answer with nothing picked,
+ * which the browser would refuse before it is sent. Its provider checks the
+ * requirement then, and the label says "(required)" either way.
+ */
+function nativelyRequired(
+  field: FormFieldDrawing,
+  type: "radio" | "checkbox"
+): boolean {
+  return (
+    type === "radio" && field.required === true && field.other === undefined
+  );
+}
+
+/**
+ * One choice: its control and its words, with its description under them
+ * and, as a card, its picture above them. `args.id` is the choice's own.
+ */
+function drawChoice(
+  field: FormFieldDrawing,
+  option: ChoiceOption,
+  args: FieldDrawArgs,
+  type: "radio" | "checkbox",
+  card: boolean
+): ReactElement {
+  const { id, partClass } = args;
+  const description = describedChoice(option, id);
+  const picture = card ? pictureOf(option, args) : null;
+  const input = (
+    <input
+      type={type}
+      name={field.name}
+      value={option.value}
+      className={partClass("tick")}
+      {...(description === undefined
+        ? {}
+        : { "aria-describedby": description.id })}
+      // Ticked where the form's author made it the default.
+      {...(defaultsOf(field).includes(option.value)
+        ? { defaultChecked: true }
+        : {})}
+      // One required radio makes the group required, which the browser
+      // checks. A group of checkboxes cannot say "at least one" without
+      // script, so its provider checks that on the server.
+      required={nativelyRequired(field, type)}
+    />
+  );
+  const words =
+    description === undefined && picture === null ? (
+      option.label
+    ) : (
+      <span className={partClass("choice-label")}>
+        {picture}
+        {option.label}
+        {description === undefined ? null : (
+          /*
+            Inside the label, so pressing it picks the choice too; hidden
+            from the label's words and named by the control's
+            `aria-describedby`, so a screen reader says it once, as the
+            choice's description.
+          */
+          <span
+            id={description.id}
+            className={partClass("choice-description")}
+            aria-hidden="true"
+          >
+            {description.words}
+          </span>
+        )}
+      </span>
+    );
+  if (!card) {
+    return (
+      <label key={id} className={partClass("choice")}>
+        {input}
+        {words}
+      </label>
+    );
+  }
+  // A card: the whole of it picks the choice, the control kept in sight so
+  // the choice says it is chosen by more than its border.
+  return (
+    <label key={id} className={partClass("choice-card")} data-nx-choice-card="">
+      {input}
+      {words}
+    </label>
+  );
+}
+
+/**
+ * A choice's picture, read ahead: its image, drawn as decoration since its
+ * label names it, or its icon. `null` where it has none, or it can't be
+ * read, so the choice draws its label alone rather than a broken image.
+ */
+function pictureOf(option: ChoiceOption, args: FieldDrawArgs): ReactNode {
+  const { partClass, pictures = NO_PICTURES } = args;
+  const drawn = nonEmpty(option.image)
+    ? imageOf(pictures.images.get(option.image) ?? null)
+    : nonEmpty(option.icon)
+      ? iconOf(pictures.icons.get(option.icon) ?? null)
+      : null;
+  if (drawn === null) return null;
+  return (
+    <span className={partClass("choice-picture")} aria-hidden="true">
+      {drawn}
+    </span>
+  );
+}
+
+/** A choice's image as read, decoration only, or `null` where it can't be read. */
+function imageOf(image: ResolvedMedia | null): ReactElement | null {
+  if (image === null || image.url === "") return null;
+  return (
+    <img
+      src={image.url}
+      alt=""
+      {...(image.width === undefined ? {} : { width: image.width })}
+      {...(image.height === undefined ? {} : { height: image.height })}
+      loading="lazy"
+      decoding="async"
+    />
+  );
+}
+
+/** A choice's icon as read, or `null` where the page doesn't draw it. */
+function iconOf(icon: ResolvedIcon | null): ReactElement | null {
+  return icon === null ? null : renderIconSvg(icon);
+}
+
+/**
+ * The "Other" choice, last: its control and words, and the box for the
+ * visitor's own answer beside it, always shown, so it works with no script.
+ * The box is named by the choice's words. What was typed is the provider's to
+ * fold into the answer.
+ */
+function drawOther(
+  field: FormFieldDrawing,
+  args: FieldDrawArgs,
+  type: "radio" | "checkbox"
+): ReactElement {
+  const { id, partClass } = args;
+  const other = field.other;
+  if (other === undefined) return <></>;
+  const wordsId = `${id}-other`;
+  return (
+    <div
+      key={wordsId}
+      className={partClass("choice-other")}
+      data-nx-choice-other=""
+    >
+      <label className={partClass("choice")}>
+        <input
+          type={type}
+          name={field.name}
+          value={other.value}
+          className={partClass("tick")}
+          {...(defaultsOf(field).includes(other.value)
+            ? { defaultChecked: true }
+            : {})}
+          required={nativelyRequired(field, type)}
+        />
+        <span id={wordsId}>{other.label}</span>
+      </label>
+      <input
+        type="text"
+        name={other.textName}
+        className={partClass("control")}
+        aria-labelledby={wordsId}
+        {...(other.placeholder === undefined || other.placeholder === ""
+          ? {}
+          : { placeholder: other.placeholder })}
+      />
+    </div>
   );
 }
 
@@ -542,9 +812,7 @@ function drawField(field: FormFieldDrawing, args: FieldDrawArgs): ReactElement {
       />
     );
   }
-  if (field.kind === "radio" || (field.kind === "checkbox" && field.options)) {
-    return drawChoices(field, args);
-  }
+  if (drawsChoices(field)) return drawChoices(field, args);
   if (field.kind === "checkbox") return drawCheckbox(field, args);
   return (
     <div key={id} className={partClass("field")}>

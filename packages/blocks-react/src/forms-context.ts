@@ -101,7 +101,33 @@ export interface FormFieldDrawing {
     readonly label: string;
     /** A second line under a radio's or a checkbox's label. */
     readonly description?: string;
+    /**
+     * A media item drawn above a radio's or a checkbox's label, by id, read
+     * as an Image block reads one; its label alone where it can't be read.
+     */
+    readonly image?: string;
+    /** An icon drawn above a radio's or a checkbox's label (`"lucide:star"`). */
+    readonly icon?: string;
   }[];
+  /**
+   * How a radio's or a checkbox's choices sit: one under another (`list`,
+   * where absent), in two or three columns, or side by side, wrapping.
+   *
+   * @experimental Settles with the form provider contract.
+   */
+  readonly layout?: "list" | "2-columns" | "3-columns" | "inline";
+  /**
+   * A radio's or a checkbox's "Other" choice: drawn last, sending `value`,
+   * with its box beside it, always shown, posted under `textName`.
+   *
+   * @experimental Settles with the form provider contract.
+   */
+  readonly other?: {
+    readonly label: string;
+    readonly placeholder?: string;
+    readonly value: string;
+    readonly textName: string;
+  };
   /** The file types a `file` field takes. */
   readonly accept?: string;
   /** The largest file, in bytes, a `file` field takes. */

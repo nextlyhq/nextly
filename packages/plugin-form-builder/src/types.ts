@@ -863,7 +863,9 @@ export interface TextareaFormField extends Omit<BaseFormField, "type"> {
 /**
  * Select dropdown field.
  */
-export interface SelectFormField extends Omit<BaseFormField, "type"> {
+export interface SelectFormField
+  extends Omit<BaseFormField, "type">,
+    ChoiceExtras {
   type: "select";
   /**
    * Its choices. A `description` is drawn only where the dropdown takes
@@ -888,6 +890,58 @@ export interface ChoiceOption {
   value: string;
   /** A second line under the label, on a radio list or a set of checkboxes. */
   description?: string;
+  /**
+   * The media item drawn above the label, by id, where the field's
+   * `choicePictures` is `"images"`. A choice without one, or one whose image
+   * can't be read, draws its label alone.
+   *
+   * @experimental
+   */
+  image?: string;
+  /**
+   * The icon drawn above the label (`"lucide:star"`), where the field's
+   * `choicePictures` is `"icons"`.
+   *
+   * @experimental
+   */
+  icon?: string;
+}
+
+/**
+ * How a radio list's or a set of checkboxes' choices sit: one under another
+ * (`list`, the default), in two or three columns, or side by side, wrapping
+ * (`inline`). Columns become one while the form is narrower than 640 px.
+ *
+ * @experimental
+ */
+export type ChoiceLayout = "list" | "2-columns" | "3-columns" | "inline";
+
+/**
+ * An "Other" choice, last in the list, with a box for the visitor's own
+ * answer, which is stored as what they typed.
+ *
+ * @experimental
+ */
+export interface OtherChoice {
+  /** The choice's words. "Other" where none are set. */
+  label?: string;
+  /** Example text in its box. "Please say" where none is set. */
+  placeholder?: string;
+}
+
+/**
+ * What a radio list and a set of checkboxes (a dropdown taking several) may
+ * add to their choices. A one-choice dropdown draws none of them.
+ *
+ * @experimental
+ */
+export interface ChoiceExtras {
+  /** Draw each choice with its image or its icon, above its label. */
+  choicePictures?: "images" | "icons";
+  /** Offer "Other" with a box for the visitor's own answer. */
+  otherChoice?: OtherChoice;
+  /** How the choices sit. One under another where absent. */
+  choiceLayout?: ChoiceLayout;
 }
 
 /**
@@ -901,7 +955,9 @@ export interface CheckboxFormField extends Omit<BaseFormField, "type"> {
 /**
  * Radio group field.
  */
-export interface RadioFormField extends Omit<BaseFormField, "type"> {
+export interface RadioFormField
+  extends Omit<BaseFormField, "type">,
+    ChoiceExtras {
   type: "radio";
   options: Array<ChoiceOption>;
   defaultValue?: string;

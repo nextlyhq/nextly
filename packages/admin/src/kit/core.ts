@@ -165,6 +165,10 @@ export {
 // media route, which the signed-in session reaches.
 export { adminMediaSrc } from "../lib/media-utils";
 
+// The icon set the admin's icon fields load, on demand, for a plugin drawing
+// an icon by id with ui's IconGlyph, so it loads the same chunk once.
+export { loadLucideIcons } from "../components/features/entries/fields/special/lucide-icon-source";
+
 // Dashboard hooks
 export { useDashboardStats } from "../hooks/queries/useDashboardStats";
 
