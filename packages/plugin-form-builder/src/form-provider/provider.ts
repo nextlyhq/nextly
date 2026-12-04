@@ -53,7 +53,12 @@ import {
 } from "../utils/form-settings";
 import { transformFormData } from "../utils/generate-schema";
 import { foldOtherAnswer } from "../utils/other-choice";
-import { visitorWordsFor, type VisitorWords } from "../utils/visitor-words";
+import { visitorWordsCacheTags } from "../utils/saved-visitor-words";
+import {
+  visitorWordsFor,
+  type SiteVisitorWords,
+  type VisitorWords,
+} from "../utils/visitor-words";
 
 import { BOT_CHECK_SCRIPT_PATH } from "./bot-check-script";
 import { describeField } from "./describe-fields";
@@ -86,6 +91,8 @@ export interface FormsProviderParts {
   readonly config: ResolvedFormBuilderConfig;
   /** The plugin's context from `init`, once the plugin has started. */
   readonly context: () => PluginContext;
+  /** The words authors saved in the admin, per language; none where absent. */
+  readonly savedWords?: () => Promise<SiteVisitorWords>;
 }
 
 /** The forms and submissions collections, under the names this site installed them. */
@@ -583,10 +590,14 @@ export function formsProvider(parts: FormsProviderParts): FormProvider {
   ): Promise<FormDescription | FormUnavailable> => {
     const row = await formById(parts, ref, options.access, options.locale);
     // The words its author did not write, in the language it is read in: a
-    // page in the site's default language names none, so that is asked.
+    // page in the site's default language names none, so that is asked. The
+    // words authors saved come first; a reader that fails costs only them.
     const words = visitorWordsFor(
       options.locale ?? (await defaultLanguageOf(parts)),
-      parts.config.words
+      parts.config.words,
+      parts.savedWords === undefined
+        ? {}
+        : await parts.savedWords().catch((): SiteVisitorWords => ({}))
     );
     // A draft reaches the public as no form at all, as at the JSON address.
     const byStatus = formAvailability(row);
@@ -661,8 +672,11 @@ export function formsProvider(parts: FormsProviderParts): FormProvider {
     // edit, a publish or unpublish, a close and a delete. A page keeps the
     // form's description under it, so each of those refreshes the pages
     // drawing the form at once. A blank reference names no row, and no tag.
+    // The saved visitor words' tag too, so a save of them refreshes them.
     cacheTags(ref) {
-      return ref.trim() === "" ? [] : [entryIdTag(slugsOf(parts).forms, ref)];
+      return ref.trim() === ""
+        ? []
+        : [entryIdTag(slugsOf(parts).forms, ref), ...visitorWordsCacheTags()];
     },
     async accept(ref, post): Promise<FormAcceptResult> {
       const described = await describe(ref, {
