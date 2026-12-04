@@ -22,10 +22,10 @@ import {
   ProtocolErrorCode,
   type CallToolResult,
   type Server,
-  type StandardSchemaV1,
   type Tool,
 } from "@modelcontextprotocol/server";
 import { NextlyError } from "nextly/errors";
+import { z } from "nextly/zod";
 
 import {
   answerText,
@@ -566,17 +566,18 @@ function answerContext(
 
 /**
  * The refusal for an answer over the cap. A read says how to ask for less. A
- * tool that changes something has already run when its answer is measured, so
- * it says so, and points to checking what changed rather than calling again,
- * which would make the change twice.
+ * tool that changes something, or starts a background run, has already run
+ * when its answer is measured, so it says so, and points away from calling
+ * again, which would make the change twice or start a second run.
  */
 function answerTooLarge(tool: ServedTool): NextlyError {
   const limit = `${MAX_ANSWER_CHARACTERS} characters`;
   return new NextlyError({
     code: "PAYLOAD_TOO_LARGE",
-    publicMessage: tool.annotations.readOnlyHint
-      ? `The answer would be longer than ${limit}, so none of it was sent.`
-      : `The action ran, but its answer would be longer than ${limit}, so none of it was sent.`,
+    publicMessage:
+      afterRunNext(tool) === undefined
+        ? `The answer would be longer than ${limit}, so none of it was sent.`
+        : `The action ran, but its answer would be longer than ${limit}, so none of it was sent.`,
   });
 }
 
@@ -584,11 +585,32 @@ function answerTooLarge(tool: ServedTool): NextlyError {
 const ALREADY_RAN =
   "The action already ran, so don't call it again to see the answer: check what changed with a read tool instead.";
 
-/** What to do after an answer over the cap, for a read and for a tool that changes something. */
+/** What to do after a long tool's run has started but an answer about it couldn't be sent. */
+const RUN_STARTED =
+  "The background run has already started, so don't call this tool again: that starts another run. Follow this one with the status tool instead.";
+
+/**
+ * What every refusal after `tool` has run says to do next, or undefined for
+ * a read, which can be called again. A long tool's run has started whatever
+ * its hints say, so calling it again would start another.
+ */
+function afterRunNext(tool: ServedTool): string | undefined {
+  if (tool.operation.long === true) return RUN_STARTED;
+  return tool.annotations.readOnlyHint ? undefined : ALREADY_RAN;
+}
+
+/** What to do after an answer over the cap: ask for less from a read; otherwise, what `afterRunNext` says. */
 function answerTooLargeNext(tool: ServedTool): string {
-  return tool.annotations.readOnlyHint
-    ? `Ask for less: name fewer fields with \`fields\`, set a smaller \`${LIMIT_KEY}\`, add a filter, or use \`format: "concise"\`, then call again.`
-    : ALREADY_RAN;
+  return (
+    afterRunNext(tool) ??
+    `Ask for less: name fewer fields with \`fields\`, set a smaller \`${LIMIT_KEY}\`, add a filter, or use \`format: "concise"\`, then call again.`
+  );
+}
+
+/** The `next` every refusal after `tool` has run carries, as `refuse` takes it. */
+function afterRunOf(tool: ServedTool): { readonly next?: string } {
+  const next = afterRunNext(tool);
+  return next === undefined ? {} : { next };
 }
 
 /**
@@ -680,36 +702,42 @@ function jobToolsOf(tools: readonly ServedTool[]): JobToolSet | undefined {
 }
 
 /**
- * Why `tools` can't be served on `door`, as far as background runs go: a
- * long tool answers with the tools that follow its run, so a door serving
- * one must serve both, or its answer would name a tool the app can't call.
+ * Why `tools` can't be served on `door`, as far as background runs go:
+ * - a long tool answers with the tools that follow its run, so a door
+ *   serving one must serve both, or its answer would name a tool the app
+ *   can't call;
+ * - a long tool's result comes whole when its run ends, with no page to
+ *   carry, so a long tool may not page.
  */
 function jobToolProblems(
   tools: readonly ServedTool[],
   jobTools: JobToolSet | undefined,
   door: Door
 ): string[] {
-  if (jobTools || !tools.some(tool => tool.operation.long === true)) return [];
-  const long = tools
-    .filter(tool => tool.operation.long === true)
-    .map(tool => `"${tool.name}"`)
-    .join(", ");
-  return [
-    `The long tools ${long} need the operations "${JOB_STATUS_OPERATION}" and "${JOB_CANCEL_OPERATION}" served on the "${door}" door too, to follow their runs`,
-  ];
+  const long = tools.filter(tool => tool.operation.long === true);
+  const problems = long
+    .filter(tool => tool.paged)
+    .map(
+      tool =>
+        `The long tool "${tool.name}" pages, taking \`${LIMIT_KEY}\` and \`${AFTER_KEY}\`: a long operation's result comes whole when its run ends, so it may not page`
+    );
+  if (!jobTools && long.length > 0) {
+    const names = long.map(tool => `"${tool.name}"`).join(", ");
+    problems.push(
+      `The long tools ${names} need the operations "${JOB_STATUS_OPERATION}" and "${JOB_CANCEL_OPERATION}" served on the "${door}" door too, to follow their runs`
+    );
+  }
+  return problems;
 }
 
-/** The params every Tasks request names its task by. */
-const TASK_PARAMS: StandardSchemaV1<unknown, { readonly taskId: string }> = {
-  "~standard": {
-    version: 1,
-    vendor: "@nextlyhq/mcp",
-    validate: value =>
-      isRecord(value) && typeof value.taskId === "string"
-        ? { value: { taskId: value.taskId } }
-        : { issues: [{ message: "`taskId` must be the task's ID, as text." }] },
-  },
-};
+/**
+ * The params every Tasks request names its task by, parsed at the boundary
+ * with the Zod copy Nextly depends on. Anything else a request carries, an
+ * update's responses included, is left out: no Tasks request here reads it.
+ */
+const TASK_PARAMS = z.object({
+  taskId: z.string({ error: "`taskId` must be the task's ID, as text." }),
+});
 
 /**
  * Refuses a Tasks request whose own `_meta` envelope doesn't declare the
@@ -884,10 +912,10 @@ export function toolSetWithTable<Caller>(
     } catch (error) {
       return refuse(error);
     }
-    // From here the operation has run: a tool that changes something must not
-    // be told to try again whatever goes wrong now, or the change is made
-    // twice.
-    const afterRun = tool.annotations.readOnlyHint ? {} : { next: ALREADY_RAN };
+    // From here the operation has run: a tool that changes something, or
+    // starts a background run, must not be told to try again whatever goes
+    // wrong now, or the change is made twice, or a second run starts.
+    const afterRun = afterRunOf(tool);
     if (tool.operation.long === true) {
       try {
         return startedAnswer(
@@ -1028,8 +1056,9 @@ export function toolSetWithTable<Caller>(
         tool: tool.name,
         ...extra,
       });
-    // The run changed what it changed long ago: never told to try again.
-    const afterRun = tool.annotations.readOnlyHint ? {} : { next: ALREADY_RAN };
+    // The run has ended: never told to call the tool again, which would
+    // start another.
+    const afterRun = afterRunOf(tool);
     try {
       return await answerFor(
         server,
@@ -1066,7 +1095,10 @@ export function toolSetWithTable<Caller>(
       taskId: string
     ): { readonly tool: ServedTool; readonly jobId: string } => {
       const parts = taskIdParts(taskId);
-      const tool = parts ? byName.get(parts.tool) : undefined;
+      // Through the name map, so a task started under a tool's old name is
+      // still followed after the tool is renamed.
+      const resolved = parts ? nameMap.resolve(parts.tool) : undefined;
+      const tool = resolved ? byName.get(resolved.name) : undefined;
       if (
         !parts ||
         !tool ||

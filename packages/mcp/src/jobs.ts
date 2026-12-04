@@ -174,7 +174,10 @@ export function jobAnswerLines(
   const id = JSON.stringify({ id: job.id });
   const progress = progressText(job);
   return [
-    `This runs in the background as ${codeSpan(job.id)}, which is ${codeSpan(job.state)}${progress === undefined ? "" : ` (${progress})`}.`,
+    // The progress is the engine's text, which can carry anything a run's
+    // data does, so it is written as inline code, never as the answer's own
+    // Markdown.
+    `This runs in the background as ${codeSpan(job.id)}, which is ${codeSpan(job.state)}${progress === undefined ? "" : ` (${codeSpan(progress)})`}.`,
     "",
     `Call ${codeSpan(tools.status)} with ${codeSpan(id)} to see its progress and, once it ends, its outcome; call ${codeSpan(tools.cancel)} with the same to stop it. Don't call this tool again to check on it: that starts another run.`,
   ];
