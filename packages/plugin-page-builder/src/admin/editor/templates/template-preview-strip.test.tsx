@@ -9,7 +9,7 @@
  * and presses, so the preview is a plain object whose `step` and `choose`
  * are watched.
  *
- * @module admin/editor/template-preview-strip.test
+ * @module admin/editor/templates/template-preview-strip.test
  */
 import type { PreviewedEntry } from "@nextlyhq/builder/shell";
 import { ShortcutProvider, TooltipProvider } from "@nextlyhq/ui";
@@ -24,7 +24,7 @@ import {
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { PreviewEntryItem } from "../../templates/template-preview-contract";
+import type { PreviewEntryItem } from "../../../templates/template-preview-contract";
 
 import type { TemplatePreview } from "./use-template-preview";
 
@@ -51,7 +51,7 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
 
 // A search asks the server; here it finds one other post.
 const listPreviewEntries = vi.hoisted(() => vi.fn());
-vi.mock("../template-preview-client", () => ({
+vi.mock("../../template-preview-client", () => ({
   listPreviewEntries,
   readPreviewEntry: vi.fn(),
 }));

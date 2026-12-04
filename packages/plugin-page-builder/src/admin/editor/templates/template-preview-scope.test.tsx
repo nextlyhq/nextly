@@ -13,7 +13,7 @@
  * watches that each is asked once and that the preview settles on the entry
  * in the collection's own words.
  *
- * @module admin/editor/template-preview-scope.test
+ * @module admin/editor/templates/template-preview-scope.test
  */
 import {
   ENTRY_CONTENT_TYPE,
@@ -33,13 +33,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   PreviewEntriesResponse,
   PreviewEntryResponse,
-} from "../../templates/template-preview-contract";
+} from "../../../templates/template-preview-contract";
 
 import type { TemplatePreview } from "./use-template-preview";
 
 const listPreviewEntries = vi.hoisted(() => vi.fn());
 const readPreviewEntry = vi.hoisted(() => vi.fn());
-vi.mock("../template-preview-client", () => ({
+vi.mock("../../template-preview-client", () => ({
   listPreviewEntries,
   readPreviewEntry,
 }));
@@ -48,8 +48,8 @@ vi.mock("../template-preview-client", () => ({
 const writePluginRoute = vi.hoisted(() => vi.fn());
 // The change check has its own tests; here it would share the mocked route
 // with the read under test.
-vi.mock("./canvas/canvas-source-check", async importOriginal => ({
-  ...(await importOriginal<typeof import("./canvas/canvas-source-check")>()),
+vi.mock("../canvas/canvas-source-check", async importOriginal => ({
+  ...(await importOriginal<typeof import("../canvas/canvas-source-check")>()),
   useCanvasSourceCheck: () => undefined,
 }));
 // The Pages panel's templates read, which the bar's count comes from.
@@ -86,7 +86,7 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
 
 const { TemplatePreviewScope, useDrawnTemplate, useTemplatePreviewState } =
   await import("./template-preview-strip");
-const { useCanvasBindings } = await import("../canvas-bindings-client");
+const { useCanvasBindings } = await import("../../canvas-bindings-client");
 
 const ARTICLE_TITLE = "Building a content model that lasts";
 

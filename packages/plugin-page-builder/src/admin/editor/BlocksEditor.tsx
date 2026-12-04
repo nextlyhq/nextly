@@ -141,7 +141,7 @@ import {
   TemplatePreviewScope,
   useDrawnTemplate,
   useTemplatePreviewState,
-} from "./template-preview-strip";
+} from "./templates/template-preview-strip";
 import { useGoToPlaces } from "./top-bar/editor-go-to";
 import { EditorSearch } from "./top-bar/editor-search";
 import { useEditorTopBar } from "./top-bar/editor-top-bar";

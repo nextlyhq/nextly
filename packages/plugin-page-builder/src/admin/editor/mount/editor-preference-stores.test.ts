@@ -46,7 +46,7 @@ import {
   shellPreferenceStore,
 } from "./editor-preference-stores";
 import { recentPagesStore } from "../top-bar/recent-pages";
-import { templatePreviewStore } from "../template-preview-memory";
+import { templatePreviewStore } from "../templates/template-preview-memory";
 
 /** Every key in the browser's storage, both kinds. */
 function browserKeys(): string[] {

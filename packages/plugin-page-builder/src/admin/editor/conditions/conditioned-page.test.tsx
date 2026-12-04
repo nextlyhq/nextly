@@ -21,7 +21,10 @@ import { renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { useConditionedPage } from "./conditioned-page";
-import type { PreviewChip, TemplatePreview } from "../use-template-preview";
+import type {
+  PreviewChip,
+  TemplatePreview,
+} from "../templates/use-template-preview";
 
 /** The articles template: Entry content drawing Body, unconditioned. */
 const TEMPLATE: BlockDocument = {

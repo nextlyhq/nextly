@@ -27,7 +27,7 @@ import type {
 import {
   useOwnDesignEntry,
   useTemplateCollection,
-} from "./template-preview-strip";
+} from "./templates/template-preview-strip";
 
 /** What the dialog draws the place with. */
 export interface SettingsPlace {

@@ -10,7 +10,7 @@
  * test holds, so each case says what the server answers and watches what
  * the editor asks.
  *
- * @module admin/editor/use-template-preview.test
+ * @module admin/editor/templates/use-template-preview.test
  */
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -18,11 +18,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   PreviewEntriesResponse,
   PreviewEntryItem,
-} from "../../templates/template-preview-contract";
+} from "../../../templates/template-preview-contract";
 
 const listPreviewEntries = vi.hoisted(() => vi.fn());
 const readPreviewEntry = vi.hoisted(() => vi.fn());
-vi.mock("../template-preview-client", () => ({
+vi.mock("../../template-preview-client", () => ({
   listPreviewEntries,
   readPreviewEntry,
 }));

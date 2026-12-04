@@ -15,7 +15,7 @@ import type { PreferenceStore } from "@nextlyhq/builder";
 import { devicePreferenceStore } from "@nextlyhq/plugin-sdk/admin";
 import { z } from "nextly/zod";
 
-import { readStoredList } from "./top-bar/recent-pages";
+import { readStoredList } from "../top-bar/recent-pages";
 
 /** The storage key, one per user. */
 const KEY = "nextly:page-builder:template-preview";

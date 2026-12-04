@@ -21,7 +21,7 @@ import type { ContentServices } from "../editor-services";
 import {
   TemplatePreviewStrip,
   type useTemplatePreviewState,
-} from "../template-preview-strip";
+} from "../templates/template-preview-strip";
 import {
   focusPreviewMenu,
   type VisitorPreview,

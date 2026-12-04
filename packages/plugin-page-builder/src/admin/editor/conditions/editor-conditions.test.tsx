@@ -42,7 +42,7 @@ vi.mock("./page-conditions-read", () => ({
   },
 }));
 
-vi.mock("../template-preview-strip", () => ({
+vi.mock("../templates/template-preview-strip", () => ({
   TemplatePreviewStrip: ({ visitor }: { visitor?: React.ReactNode }) => (
     <div data-testid="previewing">
       Previewing

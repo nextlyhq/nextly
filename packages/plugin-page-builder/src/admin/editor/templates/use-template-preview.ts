@@ -29,14 +29,14 @@ import type {
   PreviewEntryItem,
   PreviewEntryResponse,
   PreviewEntryStatus,
-} from "../../templates/template-preview-contract";
-import type { TemplateUse } from "../../templates/templates-panel-contract";
+} from "../../../templates/template-preview-contract";
+import type { TemplateUse } from "../../../templates/templates-panel-contract";
 import {
   listPreviewEntries,
   readPreviewEntry,
-} from "../template-preview-client";
+} from "../../template-preview-client";
+import type { CanvasEntryRead } from "../canvas/canvas-entry";
 
-import type { CanvasEntryRead } from "./canvas/canvas-entry";
 import {
   rememberedEntry,
   rememberEntry,

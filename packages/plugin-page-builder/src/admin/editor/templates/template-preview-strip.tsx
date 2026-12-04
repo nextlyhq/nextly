@@ -98,28 +98,28 @@ import {
   type Path,
 } from "react-hook-form";
 
-import { PAGE_BUILDER_PLUGIN_NAME } from "../../library-contract";
+import { PAGE_BUILDER_PLUGIN_NAME } from "../../../library-contract";
 import {
   TEMPLATE_ENTRY_ID_FIELD,
   TEMPLATE_TARGET_FIELDS,
   type PreviewCollectionLabels,
   type PreviewEntryItem,
-} from "../../templates/template-preview-contract";
+} from "../../../templates/template-preview-contract";
 import {
   TEMPLATES_PANEL_ROUTE_PATH,
   type TemplatesPanelResponse,
   type TemplateUse,
-} from "../../templates/templates-panel-contract";
-import { inSentence } from "../entry-designs-client";
-import { StatusPill } from "../status-pill";
-import { listPreviewEntries } from "../template-preview-client";
-
+} from "../../../templates/templates-panel-contract";
+import { inSentence } from "../../entry-designs-client";
+import { StatusPill } from "../../status-pill";
+import { listPreviewEntries } from "../../template-preview-client";
 import {
   CanvasEntryProvider,
   type CanvasEntryRead,
-} from "./canvas/canvas-entry";
-import { entryCreatePath, entryEditPath } from "./mount/builder-address";
-import { repeatedTextHintStoreFor } from "./mount/editor-preference-stores";
+} from "../canvas/canvas-entry";
+import { entryCreatePath, entryEditPath } from "../mount/builder-address";
+import { repeatedTextHintStoreFor } from "../mount/editor-preference-stores";
+
 import {
   followingCanvas,
   useRefreshOnFocus,

@@ -42,7 +42,10 @@ import { viewServices } from "../editor-services";
 import type { EditorView } from "../editor-view";
 import { EmptyRegionBandsOverlay } from "../empty-region-bands";
 import { PAGE_PLACEHOLDER_WORDS } from "../set-words";
-import { TemplateTextHint, typedValueOf } from "../template-preview-strip";
+import {
+  TemplateTextHint,
+  typedValueOf,
+} from "../templates/template-preview-strip";
 
 import { CanvasFirstAddChoosers } from "./canvas-first-add-choosers";
 import { CanvasFormStates } from "./canvas-form-states";
