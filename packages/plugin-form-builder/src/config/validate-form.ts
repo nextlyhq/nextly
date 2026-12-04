@@ -66,6 +66,7 @@ export type FormValidationErrorCode =
   | "CONSENT_TEXT_REQUIRED"
   | "OTHER_VALUE_TAKEN"
   | "CHOICE_LIMITS_INVALID"
+  | "KEEP_IN_PLACE_INVALID"
   // Conditional logic errors
   | "CONDITIONS_REQUIRED"
   | "CONDITION_FIELD_REQUIRED"
@@ -352,6 +353,33 @@ function validateOptions(
 
   errors.push(...otherValueCollisions(field, path));
   errors.push(...choiceLimitProblems(field, path));
+  errors.push(...keepInPlaceProblems(field, path));
+}
+
+/**
+ * Why a choice's place can't be kept, if it can't: it is a yes or a no, or
+ * not set. Checked whether the list is shuffled or not, since a list that
+ * isn't keeps it, unread, for when it is. One rule for a form in code and
+ * one saved from the admin.
+ */
+export function keepInPlaceProblems(
+  field: FormField,
+  path: string
+): FormValidationError[] {
+  const options = (field as { options?: unknown }).options;
+  if (!Array.isArray(options)) return [];
+  return options.flatMap((option, index) => {
+    const kept = (option as { keepInPlace?: unknown } | null)?.keepInPlace;
+    return kept === undefined || typeof kept === "boolean"
+      ? []
+      : [
+          {
+            path: `${path}.options.${String(index)}.keepInPlace`,
+            message: "Whether a choice keeps its place must be true or false",
+            code: "KEEP_IN_PLACE_INVALID",
+          },
+        ];
+  });
 }
 
 /** A whole number of at least one, or nothing set. */

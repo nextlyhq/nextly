@@ -24,6 +24,7 @@ import {
 
 import {
   choiceLimitProblems,
+  keepInPlaceProblems,
   otherValueCollisions,
 } from "../config/validate-form";
 import { FORM_EDITOR_VIEW } from "../form-pages";
@@ -146,8 +147,9 @@ function withHostHooks<T>(
 
 /**
  * Refuse a write whose fields give a choice the value the Other tick sends,
- * or limits on picks that can't be met, by the same rules a form in code is
- * checked by. A write that sets no fields
+ * limits on picks that can't be met, or a choice's place that isn't a yes or
+ * a no, by the same rules a form in code is checked by. A write that sets no
+ * fields
  * changes none, and is let through.
  */
 function refuseOtherValueCollisions(data: unknown): void {
@@ -156,6 +158,7 @@ function refuseOtherValueCollisions(data: unknown): void {
   const errors = fields.flatMap((field, index) => [
     ...otherValueCollisions(field as FormField, `fields.${String(index)}`),
     ...choiceLimitProblems(field as FormField, `fields.${String(index)}`),
+    ...keepInPlaceProblems(field as FormField, `fields.${String(index)}`),
   ]);
   if (errors.length === 0) return;
   throw NextlyError.validation({
