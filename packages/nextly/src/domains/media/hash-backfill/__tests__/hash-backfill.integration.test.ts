@@ -483,6 +483,31 @@ describe.each(getConfiguredTestDialects())(
       expect(report?.finishedAt).toEqual(expect.any(String));
     });
 
+    it("looks again for a record written in the place of one it could not read", async () => {
+      const adapter = await adapterFor("local");
+      const records = await earlierLibrary(adapter, 3);
+      const broken = records[1];
+      const storage = failingFor(adapter, broken.filename, () => true);
+      await passesUntilFinished(storage);
+      expect(await readMediaHashBackfillReport(t.adapter)).toMatchObject({
+        unreadableCount: 1,
+      });
+      // The unreadable record goes, and an older release writes another
+      // without a fingerprint: the count of such records is still one.
+      await t.adapter.delete("media", {
+        and: [{ column: "id", op: "=", value: broken.id }],
+      });
+      const later = await earlierRecord(adapter, "in-its-place");
+      const day = 24 * 60 * 60 * 1000;
+
+      await pass(storage, PER_PASS, { startAt: day + 1_000 });
+
+      expect((await hashes()).get(later.id)).toBe(contentHashOf(later.bytes));
+      expect(await readMediaHashBackfillReport(t.adapter)).toMatchObject({
+        unreadableCount: 0,
+      });
+    });
+
     it("goes round again for a record written behind its place", async () => {
       const adapter = await adapterFor("local");
       const records = await earlierLibrary(adapter, 10);

@@ -27,11 +27,12 @@
  * an older release mid-deploy, say) send it round again from the start, up
  * to `MAX_LAPS` times. Then the report is marked finished and logged, and
  * later passes read only that row: a missing file is not read again on every
- * pass for ever. Once a day a finished walk counts the records without a
- * fingerprint, and starts again when there are more than its report explains
- * (an older release still writing them, say). Records written after the walk
- * carry their fingerprint from their upload, and an export computes one for
- * any record still without (`hash-when-missing`).
+ * pass for ever. Once a day a finished walk looks for records without a
+ * fingerprint that its report does not name, and starts again when there
+ * are any (an older release still writing them, say). Records written after
+ * the walk carry their fingerprint from their upload, and a caller that
+ * needs one at once computes it for a record still without
+ * (`hash-when-missing`).
  *
  * Idempotent: each record's fingerprint is written only while it has none
  * and still names the file that was read (`keepMediaHash`), so a pass
@@ -214,11 +215,25 @@ async function unexplainedRemain(
   db: BackfillDb,
   report: MediaHashBackfillReport
 ): Promise<boolean> {
-  // Counted in the database: a library with a great many missing files would
-  // otherwise read that many rows here.
-  const left = await db.count("media", {
-    where: { and: [{ column: "sha256", op: "IS NULL" }] },
-  });
+  const missing = { column: "sha256", op: "IS NULL" } as const;
+  // While the report names every file it could not read, any other record
+  // without one is unexplained, including one that took a named record's
+  // place after it was deleted, which a count alone would not see.
+  if (report.unreadable.length === report.unreadableCount) {
+    const named = report.unreadable.map(file => file.id);
+    const others = await db.count("media", {
+      where: {
+        and: named.length
+          ? [missing, { column: "id", op: "NOT IN", value: named }]
+          : [missing],
+      },
+    });
+    return others > 0;
+  }
+  // Past `NAMED_UNREADABLE` files, counted against the report's total: a
+  // library with a great many missing files would otherwise read that many
+  // rows here.
+  const left = await db.count("media", { where: { and: [missing] } });
   return left > report.unreadableCount;
 }
 

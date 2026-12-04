@@ -1,13 +1,15 @@
 /**
- * A media record's fingerprint when something needs it now: an export's media
- * step asks for every item it writes, whether or not the background fill has
- * reached it yet.
+ * A media record's fingerprint when something needs it now, whether or not
+ * the background fill has reached the record yet. (Not an archive's key: an
+ * export hashes the bytes it writes, since a record's kept value can be
+ * stale after a rollback and a Replace.)
  *
  * What separates the right answer from the plausible wrong ones:
  * - an item that has its fingerprint is answered from the record, with no
- *   read of storage (an export of a large library must not read every file);
+ *   read of storage (a caller asking about a large library must not read
+ *   every file);
  * - one without is answered from its stored bytes, never skipped, and the
- *   answer is kept on the record, so the next export does not read it again;
+ *   answer is kept on the record, so the next caller does not read it again;
  * - keeping it never overwrites a fingerprint written meanwhile, or one for
  *   another file: a Replace between the read and the write points the record
  *   at a new file with its own fingerprint;

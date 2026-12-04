@@ -4,7 +4,7 @@
  *
  * One definition, used by every path that gives a record its fingerprint: an
  * upload and a Replace hash the bytes they store, and the background fill and
- * an export's "hash when missing" hash what storage holds. Two spellings of
+ * "hash when missing" hash what storage holds. Two spellings of
  * "the fingerprint of a file" (another digest, upper-case hex, a hash of the
  * bytes before an SVG was sanitized) would let two records of one file look
  * like two files, which is what the fingerprint exists to rule out.
@@ -161,7 +161,7 @@ async function hashOfStream(
     // Checked before each read as well as raced during it: a read that
     // answers at once would beat a timer of no time left.
     if (left !== undefined && left <= 0) {
-      await reader.cancel().catch(() => undefined);
+      cancelWithoutWaiting(reader);
       throw pastDeadline(filePath);
     }
     const read = reader.read();
@@ -170,12 +170,21 @@ async function hashOfStream(
       // The read left pending settles when the stream is cancelled; its
       // outcome no longer matters to anyone.
       void read.catch(() => undefined);
-      await reader.cancel().catch(() => undefined);
+      cancelWithoutWaiting(reader);
       throw pastDeadline(filePath);
     }
     if (next.done) return hash.digest("hex");
     hash.update(next.value);
   }
+}
+
+/**
+ * Asks the stream to stop, without waiting for it to: a stream's cancel
+ * settles only once its source has stopped, which a stalled source may
+ * never do, and the refusal must not wait past the deadline for it.
+ */
+function cancelWithoutWaiting(reader: ReadableStreamDefaultReader<Uint8Array>) {
+  void reader.cancel().catch(() => undefined);
 }
 
 /** The refusal of a read still going when its time ran out. */

@@ -162,6 +162,60 @@ describe("hashOfStoredFile", () => {
     expect(Date.now() - startedAt).toBeLessThan(2_000);
   });
 
+  describe("refuses at its deadline though the stream's cancel never settles", () => {
+    /** The refusal's code, or "still waiting" if none comes within a second. */
+    async function outcome(pending: Promise<unknown>): Promise<unknown> {
+      const waited = new Promise(resolve => {
+        setTimeout(() => resolve("still waiting"), 1_000).unref?.();
+      });
+      return Promise.race([
+        pending.then(
+          () => "answered",
+          (error: { code?: string }) => error.code
+        ),
+        waited,
+      ]);
+    }
+    const neverSettles = () => new Promise<void>(() => undefined);
+
+    it("when the time is already spent before a read", async () => {
+      let now = 0;
+      const slow = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          now += 1_000;
+          controller.enqueue(new Uint8Array([1, 2, 3]));
+        },
+        cancel: neverSettles,
+      });
+
+      expect(
+        await outcome(
+          hashOfStoredFile({ readStream: async () => slow }, "media/a.mp4", {
+            deadline: 3_000,
+            clock: () => now,
+          })
+        )
+      ).toBe("INTERNAL_ERROR");
+    });
+
+    it("when the time runs out during a read", async () => {
+      const stalled = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new Uint8Array([1, 2, 3]));
+        },
+        cancel: neverSettles,
+      });
+
+      expect(
+        await outcome(
+          hashOfStoredFile({ readStream: async () => stalled }, "media/b.mp4", {
+            deadline: Date.now() + 50,
+          })
+        )
+      ).toBe("INTERNAL_ERROR");
+    });
+  });
+
   it("answers null when nothing is stored at the path", async () => {
     expect(
       await hashOfStoredFile({ readStream: async () => null }, "gone.bin")

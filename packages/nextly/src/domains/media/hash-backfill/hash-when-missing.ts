@@ -3,10 +3,16 @@
  *
  * Records stored before fingerprints existed get theirs from the background
  * fill (`backfill-job`), which may not have reached a given record yet. A
- * caller that needs the fingerprint at once, such as an export that stores
- * each file once by its fingerprint, asks here: the record's own when it has
- * one, otherwise the hash of what storage holds, kept on the record so the
- * next caller does not read the file again. The background fill reads and
+ * caller that needs the fingerprint at once, to find the records that share
+ * one stored file, say, asks here: the record's own when it has one,
+ * otherwise the hash of what storage holds, kept on the record so the next
+ * caller does not read the file again.
+ *
+ * Not an archive's key. The record's own value is answered without reading
+ * storage, and after a rollback to an earlier release and a Replace there
+ * it can describe the file the record held before. A writer that stores
+ * files by their fingerprint, such as an export, hashes the bytes it writes
+ * and never trusts this answer for them. The background fill reads and
  * keeps the fingerprint with the same two steps (`hashOfRecordFile`,
  * `keepMediaHash`), so the two can never give one file two fingerprints.
  *
