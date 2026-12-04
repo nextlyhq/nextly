@@ -287,36 +287,35 @@ export function publishControl(page: Page): Locator {
 }
 
 /**
- * Publish held until the note is approved, as the header draws it: greyed, yet
- * an enabled button read with its reason, never `aria-disabled`, since pressed
- * it opens "Ready to publish?", which Escape closes again. Its look is held
- * to WCAG 2.2 AA by {@link expectEditorAccessible} like any enabled control.
+ * Publish held until the note is approved, as the header draws it: an enabled
+ * button with a lock, never `disabled` or `aria-disabled`, so it stays in the
+ * Tab order, described by its reason. Pressed, by keyboard or pointer, it
+ * shows that reason beside it and publishes nothing; Escape closes the reason
+ * and focus stays on the press. Its look is held to WCAG 2.2 AA by
+ * {@link expectEditorAccessible} like any enabled control.
  */
 export async function expectPublishHeldForReview(
   page: Page,
   reason: RegExp
 ): Promise<void> {
   const held = publishControl(page);
-  await expect(held).toHaveAttribute("data-review-held", "true");
-  // A press that opens something is not unavailable: neither the native
-  // `disabled`, which would take it out of the Tab order, nor `aria-disabled`.
+  await expect(held).toHaveAttribute("data-held", "");
   await expect(held).toBeEnabled();
   await expect(held).not.toHaveAttribute("aria-disabled");
   await held.focus();
   await expect(held).toBeFocused();
   await expect(held).toHaveAccessibleDescription(reason);
-  const ready = page
-    .locator("[data-publish-parts-dialog]")
-    .getByRole("region", { name: "Ready to publish?" });
+  const said = page.getByRole("dialog").filter({ hasText: reason });
   // Pressed by keyboard, as a person reaching it by Tab would, then by pointer.
   await page.keyboard.press("Enter");
-  await expect(ready).toBeVisible();
+  await expect(said).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(ready).toBeHidden();
+  await expect(said).toBeHidden();
+  await expect(held).toBeFocused();
   await held.click();
-  await expect(ready).toBeVisible();
+  await expect(said).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(ready).toBeHidden();
+  await expect(said).toBeHidden();
 }
 
 /**

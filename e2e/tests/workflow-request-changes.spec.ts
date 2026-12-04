@@ -8,6 +8,7 @@
 import { expect } from "@playwright/test";
 
 import { expectNoAxeViolations } from "./support/axe";
+import { saveFromBar } from "./support/document-bar";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 import {
@@ -92,7 +93,16 @@ test("a reviewer asks for changes with a comment, and the writer changes the not
     // Changes it, saves it, and submits it again.
     const summary = writer.page.getByRole("textbox", { name: "Summary" });
     await summary.fill(`Two sentences now, ${stamp}.`);
-    await writer.page.locator('[data-action="save"]').click();
+    // The editor reads the review state again once the save lands; the step
+    // sends the revision it read, so it waits for that read.
+    const reread = writer.page.waitForResponse(
+      response =>
+        response.url().includes("/workflows/review-state") &&
+        response.request().method() === "GET"
+    );
+    // Save is a row of the main button's menu while a step leads.
+    await saveFromBar(writer.page);
+    await reread;
     await expect
       .poll(
         async () => {

@@ -2,11 +2,12 @@
  * Workflows by keyboard alone, one person at a time, with focus shown at every stop:
  *
  * - a writer reaches Submit for review by Tab and submits with Enter;
- * - a reviewer assigns the note to themself and unassigns it from the Review section, focus
- *   staying on the press that replaces the one pressed; opens Request changes, leaves it with
- *   Escape (focus back on the press), then sends a comment, focus landing in the editor;
- * - a publisher reaches the held Publish, hears why it is held, opens "Ready to publish?" with
- *   Enter and leaves it with Escape; once the note is approved, publishes it with Enter;
+ * - a reviewer assigns the note to themself and unassigns it from the Review section's Assign…
+ *   picker, focus back on Assign… each time; opens Request changes, leaves it with Escape
+ *   (focus back on the press), then sends a comment, focus landing in the editor;
+ * - a publisher reaches the held Publish, hears why it is held, opens that reason with Enter
+ *   and leaves it with Escape, focus back on Publish; once the note is approved, publishes it
+ *   with Enter;
  * - a person who may publish without review opens "Choose what to publish…" from the arrow's
  *   menu, gives a reason and publishes.
  */
@@ -42,6 +43,21 @@ function focusedName(page: Page): Promise<string> {
       ""
     );
   });
+}
+
+/**
+ * Opens the menu of the control that has focus with Enter, moves down to the
+ * row named `name` and chooses it with Enter.
+ */
+async function chooseByKeyboard(page: Page, name: string): Promise<void> {
+  await page.keyboard.press("Enter");
+  const row = page.getByRole("menuitem", { name, exact: true });
+  await expect(row).toBeVisible();
+  for (let presses = 0; presses < 12 && !(await focused(row)); presses++) {
+    await page.keyboard.press("ArrowDown");
+  }
+  await expect.poll(() => focused(row)).toBe(true);
+  await page.keyboard.press("Enter");
 }
 
 /** Whether `target` holds the keyboard's focus now. */
@@ -161,20 +177,19 @@ test("each person's part of a workflow is done by keyboard alone, with focus sho
 
     // The reviewer assigns the note to themself, then unassigns it, from the Review section.
     await openNote(reviewer.page, id);
-    const review = reviewer.page.getByRole("region", { name: "Review" });
+    const review = reviewer.page.getByRole("region", {
+      name: "Review",
+      exact: true,
+    });
+    const assign = review.getByRole("button", { name: "Assign…" });
     await fromTheTop(reviewer.page);
-    await tabTo(
-      reviewer.page,
-      review.getByRole("button", { name: "Assign to me" })
-    );
-    await reviewer.page.keyboard.press("Enter");
-    const unassign = review.getByRole("button", { name: "Unassign" });
-    await expect(unassign).toBeVisible();
-    // The press gave way to the one that undoes it, and focus went with it.
-    await expect.poll(() => focused(unassign)).toBe(true);
-    await reviewer.page.keyboard.press("Enter");
-    const assign = review.getByRole("button", { name: "Assign to me" });
-    await expect(assign).toBeVisible();
+    await tabTo(reviewer.page, assign);
+    await chooseByKeyboard(reviewer.page, "Me");
+    await expect(review).not.toHaveText(/Assigned\s*Nobody/);
+    // The menu gave focus back to Assign…, and the assignment kept it there.
+    await expect.poll(() => focused(assign)).toBe(true);
+    await chooseByKeyboard(reviewer.page, "Unassign");
+    await expect(review).toHaveText(/Assigned\s*Nobody/);
     await expect.poll(() => focused(assign)).toBe(true);
 
     // Request changes: opened and left with Escape, focus back on it; then sent with a comment.
@@ -213,12 +228,12 @@ test("each person's part of a workflow is done by keyboard alone, with focus sho
     await tabTo(publisher.page, publish);
     await expect(publish).toHaveAccessibleDescription(/^Needs approval: /);
     await publisher.page.keyboard.press("Enter");
-    const ready = publisher.page
-      .locator("[data-publish-parts-dialog]")
-      .getByRole("region", { name: "Ready to publish?" });
-    await expect(ready).toBeVisible();
+    const why = publisher.page
+      .getByRole("dialog")
+      .filter({ hasText: /^Needs approval: / });
+    await expect(why).toBeVisible();
     await publisher.page.keyboard.press("Escape");
-    await expect(ready).toBeHidden();
+    await expect(why).toBeHidden();
     await expect.poll(() => focused(publish)).toBe(true);
     await leaveNote(publisher, page, held);
 
@@ -229,7 +244,7 @@ test("each person's part of a workflow is done by keyboard alone, with focus sho
     await fromTheTop(publisher.page);
     await tabTo(publisher.page, publishControl(publisher.page));
     await expect(publishControl(publisher.page)).not.toHaveAttribute(
-      "data-review-held"
+      "data-held"
     );
     await publisher.page.keyboard.press("Enter");
     await expectLive(page, held);

@@ -11,6 +11,7 @@ import { expect } from "@playwright/test";
 
 import { gotoAdmin } from "./support/admin";
 import { expectNoAxeViolations } from "./support/axe";
+import { saveFromBar } from "./support/document-bar";
 import { LOCK } from "./support/locks";
 import { cancel, readRelease, release, schedule } from "./support/releases-api";
 import { test } from "./support/test";
@@ -54,7 +55,8 @@ test("an edit that withdraws an approval stops the release holding the note, bef
     await page
       .getByRole("textbox", { name: "Summary" })
       .fill(`Changed after the release was scheduled, ${stamp}.`);
-    await page.locator('[data-action="save"]').click();
+    // Save is a row of the main button's menu while a step leads.
+    await saveFromBar(page);
     await expectStage(page, id, "inReview");
 
     // The save has the release checked again, and the runner stops it.

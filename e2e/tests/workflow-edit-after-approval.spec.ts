@@ -9,6 +9,7 @@ import { expect } from "@playwright/test";
 
 import { gotoAdmin } from "./support/admin";
 import { expectNoAxeViolations } from "./support/axe";
+import { saveFromBar } from "./support/document-bar";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 import {
@@ -67,7 +68,8 @@ test("an edit to an approved note sends it back to review and holds Publish, and
     await writer.page
       .getByRole("textbox", { name: "Summary" })
       .fill(`Changed after the approval, ${stamp}.`);
-    await writer.page.locator('[data-action="save"]').click();
+    // Save is a row of the main button's menu while a step leads.
+    await saveFromBar(writer.page);
     await expectStage(writer, id, "inReview");
     await expect(statusLine(writer.page)).toContainText(
       "Draft · In review · waiting for "

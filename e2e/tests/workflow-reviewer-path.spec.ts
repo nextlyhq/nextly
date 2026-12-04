@@ -7,6 +7,7 @@
  */
 import { expect } from "@playwright/test";
 
+import { saveFromBar } from "./support/document-bar";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 import { expectNoAxeViolations } from "./support/axe";
@@ -107,13 +108,23 @@ test("a reviewer opens a submitted note at its changes and approves what they re
     });
     expect(published.ok(), await published.text()).toBe(true);
     await expectStage(page, id, null);
-    const changed = await page.request.patch(`${NOTES}/${id}`, {
-      data: {
-        summary: `The summary under review, ${stamp}.`,
-        _overwrite: true,
-      },
-    });
-    expect(changed.ok(), await changed.text()).toBe(true);
+    // Changed in the editor, as an author does, which stores a working draft
+    // over the live note.
+    await openNote(page, id);
+    await page
+      .getByRole("textbox", { name: "Summary" })
+      .fill(`The summary under review, ${stamp}.`);
+    await saveFromBar(page);
+    await expect
+      .poll(
+        async () => {
+          const read = await page.request.get(`${NOTES}/${id}?draft=true`);
+          return ((await read.json()) as { summary?: string }).summary;
+        },
+        { message: "the change is saved", timeout: 30_000 }
+      )
+      .toBe(`The summary under review, ${stamp}.`);
+    await leaveNote({ page }, page, id);
     await step(page, id, "submit");
 
     // The reviewer opens it at its changes, compared with the published version.
