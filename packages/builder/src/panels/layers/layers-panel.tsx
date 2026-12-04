@@ -100,14 +100,14 @@ import {
 } from "lucide-react";
 import * as React from "react";
 
-import { BlockIconMark } from "../../block-icon";
+import { BlockIconMark } from "../../shared/block-icon";
 import { DRAG_SOURCE_ATTRIBUTE } from "../../canvas/canvas";
 import { useHoveredBlockSetter } from "../../canvas/hovered-block";
 import type { MoveDirection } from "../../canvas/keyboard-move";
 import { revealNode } from "../../canvas/reveal-node";
-import type { EditorState } from "../../editor-state";
-import { EDITOR_WORDS } from "../../editor-words";
-import { FieldsOfDocument, useDraftFieldEdit } from "../../field-edit";
+import type { EditorState } from "../../store/editor-state";
+import { EDITOR_WORDS } from "../../glossary/editor-words";
+import { FieldsOfDocument, useDraftFieldEdit } from "../../store/field-edit";
 import { HAS_CUSTOM_CSS } from "../../inspector/custom-css";
 import {
   layersLockChangeable,
@@ -116,8 +116,8 @@ import {
   lockViewOf,
   renameOp,
 } from "../../inspector/inspector";
-import { lockRefusalWording } from "../../lock-refusal";
-import { refusalAnnouncement } from "../../move-refusal";
+import { lockRefusalWording } from "../../store/lock-refusal";
+import { refusalAnnouncement } from "../../store/move-refusal";
 import type { BuilderOp } from "../../op-vocabulary";
 import { deviceLabel } from "../../shell/breakpoint-switcher";
 import { keyHint } from "../../shell/key-hint";
@@ -137,6 +137,7 @@ import {
   type RowKeyAction,
 } from "./layer-row-actions";
 import { LayerRowMenu, type RowMenuItem } from "./layer-row-menu";
+import { RowName } from "./layer-row-name";
 import { rowIdOf, RowShortcuts } from "./layer-row-shortcuts";
 import {
   ancestorIds,
@@ -571,9 +572,7 @@ function LayerRow({
           every paragraph is "Text" — so it is the one stable way to find a
           given block's row, the Layers counterpart of the canvas's
           `data-nx-node`. */
-        <span className="nx-layer-row__label" data-nx-layer={node.id}>
-          {node.label}
-        </span>
+        <RowName id={node.id} label={node.label} copyText={node.copyText} />
       )}
       <ComponentTag node={node} />
       <EntryContentRowFact facts={view.entryContent.get(node.id)} />

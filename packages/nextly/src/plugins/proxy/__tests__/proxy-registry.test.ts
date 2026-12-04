@@ -4,6 +4,7 @@ import type { PluginContext, PluginDefinition } from "../../plugin-context";
 import {
   answerProxyRequest,
   clearProxyHandlers,
+  combineProxyAnswers,
   collectProxyHandlers,
   hasProxyHandlers,
   registerProxyHandler,
@@ -61,6 +62,11 @@ describe("collecting proxy handlers", () => {
     [
       "a claims that is not a function",
       [{ name: "x", handle: noop, claims: true }],
+      "invalid-proxy-handler",
+    ],
+    [
+      "an answerBeforeStart that is not a function",
+      [{ name: "x", handle: noop, answerBeforeStart: "/copy" }],
       "invalid-proxy-handler",
     ],
     [
@@ -209,5 +215,61 @@ describe("putting a request to every handler", () => {
     expect(hasProxyHandlers()).toBe(true);
     clearProxyHandlers();
     expect(hasProxyHandlers()).toBe(false);
+  });
+});
+
+describe("a rewrite among the handlers' answers", () => {
+  it("answers with the first final answer in plugin order, a rewrite as much as a response", () => {
+    const response = new Response("gone", { status: 410 });
+
+    const rewriteFirst = combineProxyAnswers(request, [
+      { rewrite: "/files/a?x=1", headers: { "x-a": "1" } },
+      { response },
+    ]);
+    // Made whole against the request's own address.
+    expect(rewriteFirst.rewrite?.href).toBe("https://example.com/files/a?x=1");
+    expect(rewriteFirst.response).toBeUndefined();
+    expect(rewriteFirst.headers).toEqual({ "x-a": "1" });
+
+    const responseFirst = combineProxyAnswers(request, [
+      { response },
+      { rewrite: "/files/a" },
+    ]);
+    expect(responseFirst.response).toBe(response);
+    expect(responseFirst.rewrite).toBeUndefined();
+  });
+
+  it.each([
+    ["an absolute address on another host", "https://other.example/x"],
+    ["a scheme-relative path", "//other.example/x"],
+    ["a backslash read as a slash", "/\\other.example/x"],
+    ["another scheme", "http://example.com/x"],
+  ])(
+    "passes over a rewrite to another origin (%s), the next final answer standing",
+    (_, rewrite) => {
+      const later = combineProxyAnswers(request, [
+        { rewrite },
+        { rewrite: "/files/b" },
+      ]);
+      expect(later.rewrite?.href).toBe("https://example.com/files/b");
+
+      expect(
+        combineProxyAnswers(request, [{ rewrite }]).rewrite
+      ).toBeUndefined();
+    }
+  );
+
+  it("is what putting a request to the registered handlers answers", async () => {
+    registerProxyHandler(
+      {
+        pluginName: "a",
+        handler: { name: "h", handle: () => ({ rewrite: "/files/a" }) },
+      },
+      contextNamed("a").ctx
+    );
+
+    const answer = await answerProxyRequest(request);
+
+    expect(answer.rewrite?.href).toBe("https://example.com/files/a");
   });
 });

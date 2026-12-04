@@ -21,6 +21,7 @@
  *
  * @module retired-words.test
  */
+import { execFileSync } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
@@ -32,6 +33,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { parseSource, walk } from "@nextlyhq/module-specifiers/parse-source";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -50,6 +52,7 @@ import {
   SCANNED,
   addedPending,
   findRetired,
+  movedSince,
   pendingAt,
   pendingBase,
   refusedAdditions,
@@ -84,7 +87,7 @@ const ALLOWED = [
   },
   {
     place:
-      "packages/plugin-page-builder/src/admin/editor/site-code-settings.tsx",
+      "packages/plugin-page-builder/src/admin/editor/site-settings/site-code-settings.tsx",
     rules: ["element"],
     why: "The site's own code box, counting the HTML elements its code holds.",
   },
@@ -92,6 +95,16 @@ const ALLOWED = [
     place: "packages/plugin-page-builder/src/site-style-record.ts",
     rules: ["token", "breakpoint", "viewport", "colour"],
     why: "The stored style record's checks, read by a developer writing the record, which name its stored keys (tokens, breakpoints, viewport, colour values).",
+  },
+  {
+    place: "packages/plugin-page-builder/src/site-style-storage.ts",
+    rules: ["token", "viewport"],
+    why: "The stored site style's field descriptions, read by a developer writing the record, which spell its stored keys (tokens, $token, viewport) in the shapes they document.",
+  },
+  {
+    place: "packages/plugin-page-builder/src/default-layout/seed-names.ts",
+    rules: ["header-footer-main"],
+    why: "The seeded header & footer's stored title. Wherever the default is picked or listed it reads Site default; this name is shown only in its own settings.",
   },
   {
     place: "packages/plugin-page-builder/src/starter-pages/",
@@ -152,12 +165,26 @@ const FAILS = {
     "Give the header & footer set a name.",
     "Header sets",
   ],
+  "header-footer-areas": [
+    "Choose the header & footer's areas",
+    "Two rows both fill the header area",
+  ],
+  "header-footer-layouts": [
+    "Edit the header & footer layout",
+    "Header and footer layouts",
+  ],
+  "header-footer-main": [
+    "From the Main header & footer.",
+    'For example "Main" and "Landing" headers and footers',
+  ],
   look: [
     "Keep the look on this block only",
     "A look for {…} blocks",
     "Default · every {…} starts from this look; other looks are laid on top",
     "{…} look",
     "Button look",
+    "Change how the button look works",
+    "Pick how a {…} look applies",
     "by {…}'s built-in look",
     "Rename look",
     "Looks",
@@ -197,7 +224,7 @@ const FAILS = {
 const FAILS_IN_PLACE = [
   {
     rule: "header-footer-set",
-    file: "packages/plugin-page-builder/src/admin/editor/editor-top-bar.tsx",
+    file: "packages/plugin-page-builder/src/admin/editor/top-bar/editor-top-bar.tsx",
     texts: [
       "Untitled set",
       "Make another set the default before deleting it.",
@@ -206,6 +233,21 @@ const FAILS_IN_PLACE = [
       "{…} is this set's own {…} now.",
       "Sets",
     ],
+  },
+  {
+    rule: "header-footer-areas",
+    file: "packages/plugin-page-builder/src/admin/editor/header-footer/set-settings-panel.tsx",
+    texts: ["Areas", "No areas yet"],
+  },
+  {
+    rule: "header-footer-layouts",
+    file: "packages/plugin-page-builder/src/admin/editor/header-footer/header-footer-group.tsx",
+    texts: ["Layouts", "Delete layout"],
+  },
+  {
+    rule: "header-footer-main",
+    file: "packages/plugin-page-builder/src/default-layout/ensure-default.ts",
+    texts: ["Main", "Copy of Main"],
   },
   {
     rule: "component-fields",
@@ -225,7 +267,7 @@ const FAILS_IN_PLACE = [
   },
   {
     rule: "fields-tab",
-    file: "packages/plugin-page-builder/src/admin/editor/settings-dialog.tsx",
+    file: "packages/plugin-page-builder/src/admin/editor/page-settings/settings-dialog.tsx",
     texts: ["Fields"],
   },
 ];
@@ -267,11 +309,18 @@ const PASSES = [
   "Your image looks",
   "spacing looks",
   "See how your page looks",
+  "Design how each post looks",
+  "Design how each {…} looks",
+  "See how each block looks",
   "It looks",
   "The footer sets its own color",
   "The value is bound by its parent",
   "The space between the paragraphs of rich text.",
   "The space between columns, and between gallery images.",
+  "The area it sits in fixes this.",
+  "Some locked areas can’t be repaired here",
+  "Choose a layout",
+  "Skip to main content",
 ];
 
 const BUILDER_FILE = "packages/builder/src/probe.tsx";
@@ -286,9 +335,9 @@ describe("the retired words", () => {
     ).map(file => repoPath(ROOT, file));
     expect(files).toEqual(
       expect.arrayContaining([
-        "packages/builder/src/editor-words.ts",
+        "packages/builder/src/glossary/editor-words.ts",
         "packages/builder/src/shell/shell-top-bar.tsx",
-        "packages/plugin-page-builder/src/admin/editor/settings-dialog.tsx",
+        "packages/plugin-page-builder/src/admin/editor/page-settings/settings-dialog.tsx",
         "packages/admin/src/components/features/api-keys/CreateApiKeyForm.tsx",
         "packages/blocks-engine/src/style/site-tokens.ts",
       ])
@@ -299,6 +348,56 @@ describe("the retired words", () => {
         /\.test\.|\.fixture\.|\/__tests__\/|\/migrations\//.test(file)
       )
     ).toEqual([]);
+  });
+
+  // The Design panel's newer controls draw their words from editor-words.ts
+  // and from text of their own. The scan itself is run over a copy of the
+  // places it reads, a retired word planted at each of their paths, so a
+  // change to what the scan reads cannot drop one of them unnoticed.
+  it("reads the Design panel's newer controls", () => {
+    const DESIGN_FILES = [
+      "packages/builder/src/panels/design/paste-colours.tsx",
+      "packages/builder/src/panels/design/colour-selection-bar.tsx",
+      "packages/builder/src/panels/design/colour-move-items.tsx",
+      "packages/builder/src/panels/design/variables-transfer.tsx",
+      "packages/builder/src/panels/design/variables-transfer-colours.tsx",
+      "packages/builder/src/panels/design/block-looks-group.tsx",
+      "packages/builder/src/panels/design/block-style-start-from.tsx",
+      "packages/builder/src/panels/design/starter-values.tsx",
+      "packages/builder/src/styles/block-style-actions.ts",
+      "packages/builder/src/inspector/look-inspector.tsx",
+      "packages/builder/src/specimen/style-sample.tsx",
+      "packages/builder/src/specimen/sample-frame.tsx",
+      "packages/builder/src/style-guide/style-guide-view.tsx",
+      "packages/builder/src/style-guide/style-guide-body.tsx",
+      "packages/builder/src/style-guide/style-guide-button.tsx",
+    ];
+    const root = mkdtempSync(join(tmpdir(), "retired-words-"));
+    try {
+      // Every place the scan reads, so it reads this copy as it reads the
+      // repository: a folder, or a file of no text.
+      for (const place of SCANNED) {
+        if (/\.[cm]?[jt]sx?$/.test(place)) {
+          mkdirSync(join(root, dirname(place)), { recursive: true });
+          writeFileSync(join(root, place), "");
+        } else {
+          mkdirSync(join(root, place), { recursive: true });
+        }
+      }
+      for (const file of DESIGN_FILES) {
+        mkdirSync(join(root, dirname(file)), { recursive: true });
+        writeFileSync(
+          join(root, file),
+          'export const shown = { label: "Insert a block" };\n'
+        );
+      }
+      const found = new Set(
+        findRetired(root, RETIRED_WORDS).map(finding => finding.file)
+      );
+      expect(DESIGN_FILES.filter(file => !found.has(file))).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("are said nowhere but the places allowed and the texts still to rename", () => {
@@ -396,6 +495,86 @@ describe("the retired words", () => {
     expect(
       addedPending(base, { "packages/builder/src/a.tsx": ["Inspector"] })
     ).toEqual([]);
+  });
+
+  it("follows a file the change only moved, and still refuses what it adds there", () => {
+    const base = {
+      "packages/builder/src/a.tsx": ["Insert a block", "Inspector"],
+    };
+    const moved = new Map([
+      ["packages/builder/src/a.tsx", "packages/builder/src/shell/a.tsx"],
+    ]);
+    // The same texts under the file's new path are the entries it had.
+    expect(
+      addedPending(
+        base,
+        { "packages/builder/src/shell/a.tsx": ["Insert a block", "Inspector"] },
+        moved
+      )
+    ).toEqual([]);
+    // A text the moved file did not list before is an addition all the same.
+    expect(
+      addedPending(
+        base,
+        {
+          "packages/builder/src/shell/a.tsx": [
+            "Insert a block",
+            "Edit breakpoints",
+          ],
+        },
+        moved
+      )
+    ).toEqual(["packages/builder/src/shell/a.tsx: Edit breakpoints"]);
+    // So is an entry in a file that did not move.
+    expect(
+      addedPending(
+        base,
+        {
+          "packages/builder/src/shell/a.tsx": ["Insert a block", "Inspector"],
+          "packages/builder/src/b.tsx": ["Inspector"],
+        },
+        moved
+      )
+    ).toEqual(["packages/builder/src/b.tsx: Inspector"]);
+    // Without the move, the entries under the new path are all additions.
+    expect(
+      addedPending(base, {
+        "packages/builder/src/shell/a.tsx": ["Insert a block", "Inspector"],
+      })
+    ).toEqual([
+      "packages/builder/src/shell/a.tsx: Insert a block",
+      "packages/builder/src/shell/a.tsx: Inspector",
+    ]);
+  });
+
+  it("reads the files a change moved from git, and only those", () => {
+    const root = mkdtempSync(join(tmpdir(), "retired-words-moves-"));
+    try {
+      const run = args =>
+        execFileSync("git", args, { cwd: root, stdio: "ignore" });
+      run(["init", "-q"]);
+      run(["config", "user.email", "test@example.com"]);
+      run(["config", "user.name", "Test"]);
+      mkdirSync(join(root, "src"));
+      writeFileSync(join(root, "src/a.tsx"), "export const a = 'Inspector';\n");
+      writeFileSync(join(root, "src/b.tsx"), "export const b = 'Insert';\n");
+      run(["add", "-A"]);
+      run(["commit", "-q", "-m", "base"]);
+      const base = execFileSync("git", ["rev-parse", "HEAD"], {
+        cwd: root,
+        encoding: "utf8",
+      }).trim();
+      mkdirSync(join(root, "src/shell"));
+      run(["mv", "src/a.tsx", "src/shell/a.tsx"]);
+      writeFileSync(join(root, "src/b.tsx"), "export const b = 'Inserted';\n");
+      run(["add", "-A"]);
+      run(["commit", "-q", "-m", "move"]);
+      expect([...movedSince(root, base)]).toEqual([
+        ["src/a.tsx", "src/shell/a.tsx"],
+      ]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("keeps a content field's words on a component's own screens", () => {
@@ -548,10 +727,9 @@ describe("the retired words", () => {
       'const CODES = ["binding-prop-missing"];',
       'const pick = (s) => (s === "tokens" ? 1 : 2);',
     ].join("\n");
-    expect(shownTexts(source, "packages/builder/src/editor-words.ts")).toEqual([
-      "colour",
-      "size",
-    ]);
+    expect(
+      shownTexts(source, "packages/builder/src/glossary/editor-words.ts")
+    ).toEqual(["colour", "size"]);
     expect(shownTexts(source, "packages/builder/src/probe.ts")).toEqual([]);
     // The list of retired words holds rules, not words.
     expect(
@@ -672,15 +850,15 @@ describe("the retired words", () => {
  * The glossary's words that are drawn today, each in the file that draws
  * it. A rename that changes the glossary and not its place, or the place and
  * not the glossary, fails here; a place switched to read the glossary still
- * passes, since it then draws the same word.
+ * passes, since it then draws the same word: it maps its keyword to the
+ * glossary entry (`maps`), read from its code, where a comment is no node,
+ * so a reference left in a comment can't stand in for a label that is gone.
+ * Read from source, as the rest of this suite is, so it needs no build.
  */
 const DRAWN_TODAY = [
-  ...[
-    POSITION_WORDS.relative,
-    POSITION_WORDS.absolute,
-    POSITION_WORDS.sticky,
-  ].map(word => ({
-    word,
+  ...["relative", "absolute", "sticky"].map(key => ({
+    word: POSITION_WORDS[key],
+    maps: { key, entry: ["POSITION_WORDS", key] },
     file: "packages/builder/src/inspector/style-inspector/style-keyword-labels.ts",
   })),
   {
@@ -705,12 +883,45 @@ const DRAWN_TODAY = [
   },
 ];
 
+/**
+ * Whether a file's code maps `key` to the glossary entry `object.property`:
+ * a property `key: object.property` in an object literal. Read from its
+ * syntax tree, where comments are no nodes.
+ */
+function mapsToEntry(source, fileName, key, [object, property]) {
+  const { program } = parseSource(source, fileName);
+  let found = false;
+  walk(program, node => {
+    if (node.type !== "Property" || node.computed) return;
+    const name =
+      node.key.type === "Identifier" ? node.key.name : node.key.value;
+    const value = node.value;
+    if (
+      name === key &&
+      value.type === "MemberExpression" &&
+      !value.computed &&
+      value.object.type === "Identifier" &&
+      value.object.name === object &&
+      value.property.name === property
+    ) {
+      found = true;
+    }
+  });
+  return found;
+}
+
 describe("the glossary's words", () => {
   it.each(DRAWN_TODAY.map(drawn => [drawn.word, drawn]))(
     "says %s where it is drawn",
-    (_word, { word, file }) => {
-      const shown = shownTexts(readFileSync(join(ROOT, file), "utf8"), file);
-      expect(shown, `${file} says ${word}`).toContain(word);
+    (_word, { word, maps, file }) => {
+      const source = readFileSync(join(ROOT, file), "utf8");
+      // A place that writes the word shows it; one that reads the glossary
+      // maps its keyword to the entry that spells it.
+      const says =
+        maps === undefined
+          ? shownTexts(source, file).includes(word)
+          : mapsToEntry(source, file, maps.key, maps.entry);
+      expect(says, `${file} says ${word}`).toBe(true);
     }
   );
 });

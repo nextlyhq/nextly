@@ -139,16 +139,19 @@ test.describe("the top bar's far end", () => {
   }) => {
     const id = await openDraftPage(page);
 
-    // The panel buttons first, then search, Preview with its arrow, and
-    // Save and Publish, the bar ending on the page's own verbs.
+    // The panel buttons first, then search, Preview with its arrow, the
+    // Page checks count, and Save and Publish, the bar ending on the page's
+    // own verbs. The page has two texts and no main heading, which the
+    // count says.
     await expect
-      .poll(async () => (await endButtons(page)).slice(0, 7))
+      .poll(async () => (await endButtons(page)).slice(0, 8))
       .toEqual([
         "Left panel",
-        "Inspector",
+        "Right panel",
         "Search and commands",
         "Preview",
         "Preview options",
+        "1 check",
         "Saved",
         "Publish",
       ]);

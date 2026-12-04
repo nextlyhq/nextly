@@ -4,7 +4,9 @@
  * A submission's answers as its page reads them: each by the label it was
  * asked under, an option by its label, a date in words, an address or a
  * phone number as a link, a file as a file (name, size, download), and a
- * field its conditions hid as not asked.
+ * field its conditions hid as not asked. A visitor's file is a private file
+ * (`PrivateFileCard`); one from before those were private is read from the
+ * media library.
  *
  * @module admin/components/submissions/SubmissionAnswers
  */
@@ -17,6 +19,13 @@ import type { AskedField, AskedSnapshot } from "../../../utils/asked-fields";
 import { isConsentAnswer } from "../../../utils/consent";
 import { formatExportValue, optionLabels } from "../../../utils/export-formats";
 
+import {
+  extensionOf,
+  fileSize,
+  LoadingFileCard,
+  PrivateFileCard,
+  useSubmissionFiles,
+} from "./PrivateFileCard";
 import { ConsentValue } from "./submission-fields";
 
 /** A file in the Media library, as the page shows it. */
@@ -32,14 +41,6 @@ interface MediaItem {
 const muted = (text: string) => (
   <span className="text-muted-foreground">{text}</span>
 );
-
-/** A file's size in the units a person reads. */
-function fileSize(bytes: number | undefined): string {
-  if (bytes === undefined || !Number.isFinite(bytes)) return "";
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
 
 /** A date answer in words, "Tue 24 Nov 2026"; the stored text otherwise. */
 function dateInWords(value: string): string {
@@ -93,14 +94,20 @@ function fileLines(
   };
 }
 
-/** A file's type as its card's badge: its extension, at most four letters. */
-function extensionOf(name: string): string {
-  const extension = name.includes(".") ? name.split(".").pop() : undefined;
-  return extension ? extension.slice(0, 4).toUpperCase() : "FILE";
+/**
+ * A file answer: the submission's private file of that id, or, where it holds
+ * none, a media item from before visitors' files were private.
+ */
+function FileAnswer({ id }: { id: string }): JSX.Element {
+  const files = useSubmissionFiles();
+  const own = files.byId.get(id);
+  if (own) return <PrivateFileCard file={own} />;
+  if (files.loading) return <LoadingFileCard />;
+  return <MediaFileAnswer id={id} />;
 }
 
-/** A file answer: its name, type, size, and a download link. */
-function FileAnswer({ id }: { id: string }): JSX.Element {
+/** A file answer naming a media item: its name, type, size, and a download link. */
+function MediaFileAnswer({ id }: { id: string }): JSX.Element {
   const { data: item, isLoading } = useMediaItem(id);
   const name = item?.originalFilename || item?.filename || id;
   const lines = fileLines(item, isLoading, name);

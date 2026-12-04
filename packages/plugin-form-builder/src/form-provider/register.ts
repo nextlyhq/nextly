@@ -18,7 +18,9 @@ const PAGE_BUILDER = "@nextlyhq/plugin-page-builder";
 const FORM_SERVICE = "forms";
 
 /** The page builder's `forms` service, where this site offers one. */
-function formService(context: PluginContext): FormProviderService | undefined {
+function formService(
+  context: Pick<PluginContext, "services">
+): FormProviderService | undefined {
   // Read defensively: a context built by hand, as a host's own tests build
   // one, may offer no plugins' services at all.
   const plugins = context.services?.plugins as
@@ -29,6 +31,21 @@ function formService(context: PluginContext): FormProviderService | undefined {
     service !== null &&
     typeof (service as { register?: unknown }).register === "function"
     ? (service as FormProviderService)
+    : undefined;
+}
+
+/**
+ * The page builder's `forms` service where it can say where a form is
+ * placed: absent without the page builder, and with one from before it
+ * could, so the Forms admin shows nothing rather than a wrong count.
+ */
+export function placementService(
+  context: Pick<PluginContext, "services">
+): FormProviderService | undefined {
+  const service = formService(context);
+  return typeof service?.placementsOf === "function" &&
+    typeof service.countPlacements === "function"
+    ? service
     : undefined;
 }
 

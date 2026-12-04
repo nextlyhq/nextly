@@ -14,22 +14,33 @@ import type {
   PluginProxyHandler,
   ProxyAnswer,
 } from "../../plugins/proxy/proxy-types";
+import { REWRITE_HEADER } from "../../plugins/proxy/rewritten-request";
 import { createNextlyProxy, type NextlyProxyDeps } from "../proxy";
 
 const config = {} as SanitizedNextlyConfig;
 const ctx = { logger: { error: vi.fn() } } as unknown as PluginContext;
 
-/** A stand-in for `NextResponse.next`, recording what it was given. */
+/**
+ * Stand-ins for `NextResponse.next` and `NextResponse.rewrite`, recording
+ * what each was given.
+ */
 function fakeNext() {
   const calls: { request?: { headers: Headers } }[] = [];
+  const rewrites: { url: string; request?: { headers: Headers } }[] = [];
   const deps: NextlyProxyDeps = {
     next: () => init => {
       calls.push(init ?? {});
       return new Response(null, { headers: { "x-middleware-next": "1" } });
     },
+    rewrite: () => (url, init) => {
+      rewrites.push({ url: url.href, ...init });
+      return new Response(null, {
+        headers: { "x-middleware-rewrite": url.href },
+      });
+    },
     start: async () => undefined,
   };
-  return { deps, calls };
+  return { deps, calls, rewrites };
 }
 
 /** A handler answering `answer`, registered and ready, as a finished start leaves it. */
@@ -250,5 +261,163 @@ describe("the site's Proxy", () => {
         deps
       )(new Request("https://example.com/blog/hello.md"))
     ).toBeUndefined();
+  });
+});
+
+/** A copy handler that serves `.md` addresses from a route, with nothing started. */
+const rewritingHandler: PluginProxyHandler = {
+  name: "copies",
+  answerBeforeStart: request =>
+    new URL(request.url).pathname.endsWith(".md")
+      ? { rewrite: `/admin/api/copies?path=${new URL(request.url).pathname}` }
+      : undefined,
+  handle: () => undefined,
+};
+
+describe("a handler's rewrite", () => {
+  it("serves the request from the address it names, with every handler's headers", async () => {
+    answering({
+      rewrite: "/admin/api/copies?path=/old",
+      headers: { "x-robots-tag": "noindex" },
+      requestHeaders: { "x-asked-for": "/old" },
+    });
+    const { deps, calls, rewrites } = fakeNext();
+
+    const response = await createNextlyProxy(config, deps)(request());
+
+    expect(rewrites).toHaveLength(1);
+    expect(rewrites[0]?.url).toBe(
+      "https://example.com/admin/api/copies?path=/old"
+    );
+    // The request's own headers go on beside the added ones.
+    expect(rewrites[0]?.request?.headers.get("x-asked-for")).toBe("/old");
+    expect(rewrites[0]?.request?.headers.get("cookie")).toBe("a=1");
+    // The address it names, for the route Next.js hands the visitor's own.
+    expect(rewrites[0]?.request?.headers.get(REWRITE_HEADER)).toBe(
+      "/admin/api/copies?path=/old"
+    );
+    expect(response?.headers.get("x-middleware-rewrite")).toBe(
+      "https://example.com/admin/api/copies?path=/old"
+    );
+    expect(response?.headers.get("x-robots-tag")).toBe("noindex");
+    // Never the page as well.
+    expect(calls).toEqual([]);
+  });
+
+  it("names its address on the request over any the visitor sent", async () => {
+    answering({ rewrite: "/admin/api/copies?path=/old" });
+    const { deps, rewrites } = fakeNext();
+
+    await createNextlyProxy(
+      config,
+      deps
+    )(
+      new Request("https://example.com/old", {
+        headers: { [REWRITE_HEADER]: "/admin/api/copies?path=/secret" },
+      })
+    );
+
+    expect(rewrites[0]?.request?.headers.get(REWRITE_HEADER)).toBe(
+      "/admin/api/copies?path=/old"
+    );
+  });
+
+  it("names nothing on a request it serves as the page", async () => {
+    answering({ requestHeaders: { "x-asked-for": "/old" } });
+    const { deps, calls } = fakeNext();
+
+    await createNextlyProxy(config, deps)(request());
+
+    expect(calls[0]?.request?.headers.has(REWRITE_HEADER)).toBe(false);
+  });
+
+  it("passes over a rewrite to another origin, serving the page", async () => {
+    answering({ rewrite: "https://other.example/steal" });
+    const { deps, calls, rewrites } = fakeNext();
+
+    expect(await createNextlyProxy(config, deps)(request())).toBeUndefined();
+    expect(rewrites).toEqual([]);
+    expect(calls).toEqual([]);
+  });
+
+  it("is answered before the start, at once, where a handler answers from the request alone", async () => {
+    const { deps, calls, rewrites } = fakeNext();
+    // A start that never finishes: the answer does not wait for it.
+    const start = vi.fn(() => new Promise<never>(() => {}));
+    deps.start = start;
+    const waitUntil = vi.fn();
+
+    const response = await createNextlyProxy(
+      configWith(rewritingHandler),
+      deps
+    )(new Request("https://example.com/blog/hello.md"), { waitUntil });
+
+    expect(rewrites.map(each => each.url)).toEqual([
+      "https://example.com/admin/api/copies?path=/blog/hello.md",
+    ]);
+    expect(response?.headers.get("x-middleware-rewrite")).toBe(
+      "https://example.com/admin/api/copies?path=/blog/hello.md"
+    );
+    expect(calls).toEqual([]);
+    // The start is still begun, and kept running past the answer.
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(waitUntil).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves a request the early answer says nothing of as any other before the start", async () => {
+    const { deps, rewrites } = fakeNext();
+    deps.start = () => new Promise<never>(() => {});
+
+    expect(
+      await createNextlyProxy(
+        configWith(rewritingHandler),
+        deps
+      )(new Request("https://example.com/blog/hello"))
+    ).toBeUndefined();
+    expect(rewrites).toEqual([]);
+  });
+
+  it("takes an early answer that throws as none, the claim still waiting for the start", async () => {
+    const { deps, rewrites } = fakeNext();
+    const throwing: PluginProxyHandler = {
+      ...copyHandler,
+      answerBeforeStart: () => {
+        throw new Error("broken early answer");
+      },
+    };
+    const { start, finish } = startOnCue(throwing);
+    deps.start = start;
+
+    const answering = createNextlyProxy(
+      configWith(throwing),
+      deps
+    )(new Request("https://example.com/blog/hello.md"));
+    await Promise.resolve();
+    finish();
+    const response = await answering;
+
+    expect(await response?.text()).toBe("the copy");
+    expect(rewrites).toEqual([]);
+  });
+
+  it("is never asked for once Nextly has started: handle answers, in plugin order", async () => {
+    const early = vi.fn(() => ({ rewrite: "/admin/api/early" }));
+    const handler: PluginProxyHandler = {
+      name: "h",
+      answerBeforeStart: early,
+      handle: () => ({ response: new Response("from handle") }),
+    };
+    registerProxyHandler({ pluginName: "p", handler }, ctx);
+    markProxyHandlersReady();
+    const { deps, rewrites } = fakeNext();
+
+    const response = await createNextlyProxy(
+      configWith(handler),
+      deps
+    )(new Request("https://example.com/blog/hello.md"));
+
+    expect(await response?.text()).toBe("from handle");
+    expect(early).not.toHaveBeenCalled();
+    expect(rewrites).toEqual([]);
   });
 });

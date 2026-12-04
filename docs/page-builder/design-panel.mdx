@@ -12,7 +12,7 @@ page that uses it, on the canvas and on the live site.
 
 At the top of the panel are the title, **Design**, and its **⋯** menu (see
 [More design actions](#more-design-actions)). Under them are four tabs:
-**Colours**, **Type**, **Spacing** and **Styles**. The search box under the tabs
+**Colors**, **Text**, **Spacing** and **Styles**. The search box under the tabs
 searches all four. While you search, each tab's name shows how many of its rows
 match.
 
@@ -48,8 +48,12 @@ A row's **⋯** menu holds **Rename**, **Duplicate**, **Move to group…**, **Ad
 dark value** (or **Remove dark value**) and **Remove**. A built-in colour has no
 **Remove**: its **Reset to built-in** puts back a value you changed.
 
-**+ Add colour**, at the end of each group, adds a colour to that group and
-opens it. **+ New group** adds a group at the end of the tab. A group's **⋯**
+**+ Add color**, at the end of each open group, adds a colour to that group and
+opens it. **+ Add color** and **+ New group** also stay pinned at the foot of
+the tab. That **+ Add color** opens an editor beside the panel: the name, the
+group (any group, folded or not), the light value, a dark one under **Different
+color in dark mode**, and the contrast. Nothing is added until its **Add
+color**. **+ New group** adds a group at the end of the tab. A group's **⋯**
 menu holds **Rename group** and **Remove group**. Groups and their order are
 only how the colours are shown: moving a colour never changes its code name or
 the CSS it writes.
@@ -67,7 +71,7 @@ Above the colours, three filters choose which are listed:
 - **Used on this page**, the colours the page you have open and its components
   use, unsaved changes included.
 
-**Clean up unused…**, under the filters, opens **Clean up unused colours**:
+**Clean up unused…**, under the filters, opens **Clean up unused colors**:
 every colour you added that nothing uses, each ticked. **Remove**, which names
 how many, takes the ticked ones away in one step. A colour that became used
 meanwhile is kept, and the dialog says so. Built-in colours are never listed:
@@ -82,10 +86,10 @@ colour picker. As the setting says, "Hidden colours still work where core blocks
 use them": they are still written on every page. A built-in colour that
 something uses stays listed, marked **Built-in**.
 
-## Type
+## Text
 
-The Type tab sets your site's text: the **Body font** and **Headings font**,
-**Site text**, the type sizes and fluid sizes, the font and weight variables,
+The Text tab sets your site's text: the **Body font** and **Headings font**,
+**Default text**, the type sizes and fluid sizes, the font and weight variables,
 and **Text styles**. **How text works**, near the top of the tab, opens
 [How text works](/docs/page-builder/how-text-works), which explains each of
 them.
@@ -111,36 +115,49 @@ with a line that says which is which.
 
 ### Block styles
 
-"Saved looks for one kind of block. ★ is the look a block has until you pick
-another."
+"Saved styles for one kind of block. ★ Default is the style a block has until
+you pick another."
 
 The styles are listed by kind of block, under the block's name, which folds like
-any group. The block's own style comes first, then its other styles: the
-built-in ones a block or a plugin brings, and the ones you made. **★ Default**
-marks the style a block has until you pick another, which at first is its own
-style. Each row is drawn as a small block of its kind.
+any group. A folded kind shows its default style, such as "★ Primary". The
+block's own style comes first, then its other styles: the built-in ones a block
+or a plugin brings, and the ones you made. Each style is a card drawn as a small
+block of its kind, with its name in full. **★ Default** marks the style a block
+has until you pick another, which at first is its own style.
 
-Choose a row to edit that style in the inspector, with no block selected. The
+Point at a card, or move to it with the keyboard, to see how widely it is used:
+"Used on 6 blocks on 2 pages", "Not used" or "Not counted yet". The block's own
+style says "Every button starts from this style", since every other style of
+the kind is laid over it.
+
+Choose a card to edit that style in the right panel, with no block selected. The
 **State** menu there switches between **Normal**, **Hover**, **Focus** and
-**Pressed**.
+**Pressed**. A Button style's menu also has **Disabled**: the look of a Button set
+to Disabled, which visitors can't press.
 
-A row's **⋯** menu holds what that style offers:
+A card's **⋯** menu starts with the same line about its use, then holds what
+that style offers. An action that doesn't fit the style stays in the menu,
+grayed, with the reason under it:
 
-| Style            | Its ⋯ menu                                                               |
-| ---------------- | ------------------------------------------------------------------------ |
-| The block's own  | **Edit** and **Set as default ★**                                        |
-| A built-in style | **Edit**, **Set as default ★**, **Duplicate** and **Hide** (or **Show**) |
-| A style you made | **Edit**, **Set as default ★**, **Rename**, **Duplicate** and **Remove** |
+| Style            | Its ⋯ menu                                                             |
+| ---------------- | ---------------------------------------------------------------------- |
+| The block's own  | **Edit** and **Set as default**                                        |
+| A built-in style | **Edit**, **Set as default**, **Duplicate** and **Hide** (or **Show**) |
+| A style you made | **Edit**, **Set as default**, **Rename**, **Duplicate** and **Remove** |
 
 A hidden style is marked **Hidden**. It is no longer offered in the block
 panel's styles, and blocks that already wear it keep it. A built-in style can't
 be renamed or removed; hide it instead.
 
-Each kind's list ends with its add row, such as **+ New button style**. Type a
-name and press Enter: the new style starts from the ★ style's look. A style a
-page still uses can't be removed, and the editor says where it is used.
+Each kind's cards end with a card that makes a new style, such as **New button
+style**. It asks for a name and what to **Start from:**: every style that kind
+of block has, each drawn as itself, and **Blank**. The default style is chosen
+to begin with. The new style takes the chosen style's values as its own, and
+**Blank** gives it no values of its own, so the block's base style shows. Choose
+**Create style** and the new style opens in the right panel. A style a page still
+uses can't be removed, and the editor says where it is used.
 
-In the inspector, **Edit block styles**, under a block's style tiles, opens this
+In the right panel, **Edit block styles**, under a block's style tiles, opens this
 section at that kind of block.
 
 ### Shared styles
@@ -157,14 +174,14 @@ shared styles nothing uses.
 **More design actions**, the **⋯** beside the panel's title, moves the site's
 variables in and out:
 
-- **Import design tokens…** reads one or more design token files (`.json` or
-  `.tokens`). Before anything changes, **Import variables** shows what the files
+- **Import variables…** reads one or more variables files in the DTCG format
+  (`.json` or `.tokens`). Before anything changes, **Import variables** shows what the files
   hold: **New**, **Updated**, **Different from this site**, with **Keep mine**
   or **Use imported** for each, **Names used twice** and **Skipped**. **Import**
   brings them in and **Cancel** leaves the site as it was. Only someone who can
   change the site's design sees it.
-- **Export design tokens (.json)** saves the variables as a design token file
-  (DTCG 2025.10). When some variable has a dark value, a second file carries the
+- **Export variables (.json)** saves the variables as one file in the DTCG
+  format (DTCG 2025.10). When some variable has a dark value, a second file carries the
   dark mode.
 - **Export for Figma** saves one file for each mode, as Figma's variable import
   asks.
@@ -215,9 +232,9 @@ settings**.
 
 ## Related
 
-- [How text works](/docs/page-builder/how-text-works): Site text, type sizes,
+- [How text works](/docs/page-builder/how-text-works): Default text, type sizes,
   fluid sizes, text styles and fonts
-- [Using the editor](/docs/page-builder/editor): the rail, the inspector and
+- [Using the editor](/docs/page-builder/editor): the rail, the right panel and
   Settings
 - [Custom CSS](/docs/page-builder/custom-css): CSS of your own, which can use
   the site's variables

@@ -173,7 +173,7 @@ describe("the editor's unbind plan", () => {
           },
         })
       )
-    ).toThrow(/Only an unbind/);
+    ).toThrow(/Only a disconnect/);
     expect(() => unbindPlanRequestOf(body({ document: "nodes" }))).toThrow(
       /not a document/
     );

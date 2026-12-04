@@ -6,8 +6,9 @@
  *   drawn in the site's own colours after the Primary colour is changed;
  * - a page made from it holds a copy of its blocks under new ids, with the
  *   header and footer the dialog chose;
- * - an empty page in the builder starts from it on the start area's row,
- *   and one Undo empties the page again;
+ * - an empty page in the builder starts from it once its ready-made pages
+ *   are opened from the start area's one line, and one Undo empties the
+ *   page again, the start area folded as before;
  * - made and opened with every other site out of reach, no image is broken
  *   and nothing is asked of another site.
  *
@@ -217,9 +218,18 @@ test.describe("starter pages", () => {
       timeout: 60_000,
     });
     const area = page.locator(".nx-page-start");
-    await expect(area.getByText("or start from a page")).toBeVisible({
-      timeout: 60_000,
+    // Folded behind one line: no starter tile until it is pressed.
+    const line = area.getByRole("button", {
+      name: /^Or start from a ready-made page \(\d+\)$/,
     });
+    await expect(line).toBeVisible({ timeout: 60_000 });
+    await expect(area.getByRole("button", { name: STARTER.label })).toHaveCount(
+      0
+    );
+    await line.click();
+    await expect(
+      area.getByRole("button", { name: "Hide ready-made pages" })
+    ).toHaveAttribute("aria-expanded", "true");
     await area.getByRole("button", { name: STARTER.label }).click();
 
     const canvas = await canvasRoot(page);
@@ -229,8 +239,11 @@ test.describe("starter pages", () => {
     // One step: a single Undo, and the page is empty again.
     await page.getByRole("button", { name: "Undo" }).click();
     await expect(canvas.getByText(STARTER.heading)).toHaveCount(0);
+    // Back, the start area opens folded again.
     await expect(
-      page.locator(".nx-page-start").getByText("or start from a page")
+      page.locator(".nx-page-start").getByRole("button", {
+        name: /^Or start from a ready-made page \(\d+\)$/,
+      })
     ).toBeVisible();
     await expect(page.getByRole("button", { name: "Undo" })).toBeDisabled();
   });

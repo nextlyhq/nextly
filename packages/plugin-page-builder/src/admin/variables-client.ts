@@ -44,7 +44,7 @@ import { withTakenBack } from "../variables-without";
 import {
   documentBuilderPath,
   singleBuilderPath,
-} from "./editor/builder-address";
+} from "./editor/mount/builder-address";
 import {
   countSiteUsage,
   usesPageFrom,
@@ -266,7 +266,7 @@ async function sendCleanUp(ids: readonly string[]): Promise<Sent> {
       : { answer: answer.item };
   } catch (refused) {
     return {
-      refused: apiErrorMessage(refused, "The colours could not be removed."),
+      refused: apiErrorMessage(refused, "The colors could not be removed."),
     };
   }
 }

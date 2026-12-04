@@ -43,6 +43,7 @@ import type { EmailProviderRecord } from "../../schemas/email-providers/types";
 import type { EmailTemplateRecord } from "../../schemas/email-templates/types";
 import type { UserFieldDefinitionRecord } from "../../schemas/user-field-definitions/types";
 import type { UpdateEmailTemplateInput } from "../../services/email/email-template-service";
+import { refuseSchemaChangeInProduction } from "../../shared/builder-refusal";
 import type {
   ApplyEmailTemplateUpdateArgs,
   CompareEmailTemplateArgs,
@@ -906,6 +907,10 @@ export function createUserFieldsNamespace(
     async create(
       args: CreateUserFieldArgs
     ): Promise<MutationResult<UserFieldDefinitionRecord>> {
+      // A user field's definition is schema, which reaches production only
+      // through migrations: refused there before anything else, as the
+      // builder's own changes are, whoever the caller is.
+      refuseSchemaChangeInProduction("userFields.create");
       await checkWrite(
         ctx.defaultConfig,
         args,
@@ -929,6 +934,8 @@ export function createUserFieldsNamespace(
     async update(
       args: UpdateUserFieldArgs
     ): Promise<MutationResult<UserFieldDefinitionRecord>> {
+      // Refused in production, as `create` is.
+      refuseSchemaChangeInProduction("userFields.update");
       await checkWrite(
         ctx.defaultConfig,
         args,
@@ -944,6 +951,8 @@ export function createUserFieldsNamespace(
     async delete(
       args: DeleteUserFieldArgs
     ): Promise<MutationResult<{ id: string }>> {
+      // Refused in production, as `create` is.
+      refuseSchemaChangeInProduction("userFields.delete");
       await checkWrite(
         ctx.defaultConfig,
         args,
@@ -959,6 +968,9 @@ export function createUserFieldsNamespace(
     async reorder(
       args: ReorderUserFieldsArgs
     ): Promise<UserFieldDefinitionRecord[]> {
+      // Refused in production, as `create` is: the order is part of the
+      // definitions.
+      refuseSchemaChangeInProduction("userFields.reorder");
       await checkWrite(
         ctx.defaultConfig,
         args,

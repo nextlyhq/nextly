@@ -1,6 +1,6 @@
 import type { NextConfig } from "next";
 
-import { nextlyHtmlLimitedBots } from "nextly/next";
+import { nextlyHtmlLimitedBots, nextlyUploadHeaders } from "nextly/next";
 
 import { playgroundCacheComponents } from "./cache-components";
 
@@ -61,6 +61,13 @@ const nextConfig: NextConfig = {
   // Search engines and AI crawlers read each page's whole head in the first
   // HTML, as a Nextly site's config sets it.
   htmlLimitedBots: nextlyHtmlLimitedBots,
+  // Uploads Next.js serves as static files from `public/uploads` (kept there
+  // only until `nextly media move-uploads` moves them to `.nextly/uploads`)
+  // carry the headers Nextly's uploads route sends: nosniff, and on an SVG
+  // the policy that stops it running script when opened directly.
+  async headers() {
+    return nextlyUploadHeaders();
+  },
   ...(CACHE_COMPONENTS
     ? { cacheComponents: true, partialPrefetching: true }
     : { cacheComponents: false }),

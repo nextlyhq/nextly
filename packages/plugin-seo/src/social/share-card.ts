@@ -19,6 +19,7 @@
  */
 import type { PageMetadataImage } from "@nextlyhq/plugin-sdk";
 
+import { API_MOUNT } from "../api-mount";
 import { SEO_PLUGIN_NAME } from "../settings/contract";
 
 import {
@@ -29,13 +30,6 @@ import {
 
 /** Where the card route answers, under the plugin's routes. */
 export const SHARE_CARD_ROUTE_PATH = "/share-card";
-
-/**
- * Where the site's Nextly handler is mounted, as a scaffolded project mounts
- * it (`src/app/admin/api/[[...params]]/route.ts`): the half of the card's
- * address the plugin's own route path does not say.
- */
-const API_MOUNT = "/admin/api";
 
 /** A media item as the card reads it: what it is, and what a cut is made from. */
 export interface CardSource {

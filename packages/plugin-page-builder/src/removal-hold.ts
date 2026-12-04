@@ -599,7 +599,7 @@ export function registerPublishRecount(args: {
             path: args.componentField,
             code: REMOVAL_RECOUNT,
             message:
-              "This component's removed fields are waiting to be published, and can't be published as part of a batch or import. Publish the component on its own.",
+              "This component's removed properties are waiting to be published, and can't be published as part of a batch or import. Publish the component on its own.",
           },
         ],
       });
@@ -618,7 +618,7 @@ export function registerPublishRecount(args: {
         {
           path: args.componentField,
           code: REMOVAL_RECOUNT,
-          message: `More documents place this component than when its removed fields were confirmed: ${now.complete ? "" : "at least "}${String(now.documents)} now. Publish again to review the new count.`,
+          message: `More documents place this component than when its removed properties were confirmed: ${now.complete ? "" : "at least "}${String(now.documents)} now. Publish again to review the new count.`,
         },
       ],
     });
@@ -777,7 +777,7 @@ function* eachHold(
 
 /** The refusal's words. */
 function refusal(title: string): string {
-  return `A field of the component “${title}” is being removed right now, so it can’t be given a value here. Save again in a moment; it won’t be part of the component after that.`;
+  return `A property of the component “${title}” is being removed right now, so it can’t be given a value here. Save again in a moment; it won’t be part of the component after that.`;
 }
 
 /**

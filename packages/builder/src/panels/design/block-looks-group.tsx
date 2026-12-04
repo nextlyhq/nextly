@@ -1,13 +1,17 @@
 /**
  * The Styles tab's Block styles section: every block type's block styles,
- * the block's own style first, each drawn as a small block of its type. A
- * type's styles fold under its name and end with "+ New <block> style".
- * Choosing a row edits that style in the style editor, with no block
- * selected; its ⋯ menu holds the style's other actions.
+ * the block's own style first, each a card drawn as a small block of its
+ * type with its name in full and "★ Default" on the type's default. A
+ * type's cards fold under its name, showing "★ <default>" while folded, and
+ * end with "+ New <block> style", which asks for a name and what to start
+ * from (`block-style-start-from`). Hovering or focusing a card says how
+ * widely the style is used; choosing it edits the style in the style
+ * editor, with no block selected; its ⋯ menu holds the style's other
+ * actions under the same use line.
  *
- * Keyboard: Enter or Space on a row edits it, F2 renames a style the site
+ * Keyboard: Enter or Space on a card edits it, F2 renames a style the site
  * made, and the menu key or Shift+F10 opens its ⋯ menu. Escape in a name
- * field puts it down and hands focus back to the row it came from.
+ * field puts it down and hands focus back to the card it came from.
  *
  * @module block-looks-group
  * @experimental Settles with the Styles tab's Block styles.
@@ -18,24 +22,26 @@ import type {
   SiteTokenSet,
   TokenMode,
 } from "@nextlyhq/blocks-engine";
+import { TooltipProvider } from "@nextlyhq/ui";
 import * as React from "react";
 
+import { ChromeTooltip } from "../../shared/chrome-tooltip";
 import { LookSpecimen } from "../../inspector/style-inspector/look-tiles-view";
 import {
   BLOCK_STYLE_WORDS,
-  newStyleWords,
   type BlockStyleActions,
   type BlockStyleMade,
 } from "../../styles/block-style-actions";
-import {
-  sharedStyleReachSentence,
-  type BlocksOnThisPage,
-  type SharedStyleReach,
+import type {
+  BlocksOnThisPage,
+  SharedStyleReach,
 } from "../../styles/shared-style-library";
 import { blockLabel } from "../add/inserter";
 
 import {
-  ownLookDescription,
+  blockLookGroups,
+  blockStyleUseLine,
+  lookKeyOf,
   sameLook,
   siteBaseOf,
   type BlockLookGroup,
@@ -50,6 +56,7 @@ import {
   type BlockStyleMenuActions,
   type BlockStyleOffers,
 } from "./block-style-row-menu";
+import { NewBlockStyle, type StartChoice } from "./block-style-start-from";
 import { GroupToggle } from "./design-group-toggle";
 import type { GroupFolds } from "./tokens-panel";
 
@@ -128,7 +135,55 @@ function foldedOf(panel: BlockLooksGroupProps, id: string): boolean {
   return panel.searching !== true && panel.folds?.folded.has(id) === true;
 }
 
-/** One block type's styles under its folding heading, then its add row. */
+/**
+ * Every style a type has, for "Start from:", whatever a search narrows the
+ * cards to. While a search is on, the type's styles are read again from the
+ * library; a style the search left out then says no kind, since only the
+ * cards listed say which are built in.
+ */
+function startRowsOf(
+  group: BlockLookGroup,
+  panel: BlockLooksGroupProps
+): readonly { readonly row: BlockLookRow; readonly known: boolean }[] {
+  if (panel.searching !== true) {
+    return group.rows.map(row => ({ row, known: true }));
+  }
+  const listed = new Map(
+    panel.groups.flatMap(each => each.rows).map(row => [lookKeyOf(row), row])
+  );
+  const supplied = new Set(
+    [...listed.values()].filter(row => row.inCode).map(row => row.id)
+  );
+  const whole = blockLookGroups(panel.library, supplied).find(
+    each => each.blockType === group.blockType
+  );
+  return (whole?.rows ?? group.rows).map(row => ({
+    row,
+    known: listed.has(lookKeyOf(row)),
+  }));
+}
+
+/** A type's styles as "Start from:" offers them, its default chosen first. */
+function startChoicesOf(
+  group: BlockLookGroup,
+  panel: BlockLooksGroupProps
+): StartChoice[] {
+  return startRowsOf(group, panel).map(({ row, known }) => ({
+    key: lookKeyOf(row),
+    name: row.name,
+    start: row.own ? { from: "own" } : { from: "style", id: row.id },
+    starred: row.starred,
+    kind: known
+      ? row.inCode
+        ? BLOCK_STYLE_WORDS.builtIn
+        : BLOCK_STYLE_WORDS.yourOwn
+      : undefined,
+    // The own style is the base itself; every other is drawn over it.
+    styles: row.own ? undefined : row.styles,
+  }));
+}
+
+/** One block type's cards under its folding heading, then its add card. */
 function TypeGroup({
   group,
   panel,
@@ -141,137 +196,105 @@ function TypeGroup({
   const id = blockStyleFoldId(group.blockType);
   const folded = foldedOf(panel, id);
   const folds = panel.searching === true ? undefined : panel.folds;
+  const starred = group.rows.find(row => row.starred);
   return (
     <div
       className="nx-block-styles__type"
       data-group={id}
       data-block-type={group.blockType}
     >
-      <h4 className="nx-block-styles__type-head">
-        <GroupToggle
-          heading={title}
-          count={group.rows.length}
-          open={!folded}
-          onToggle={
-            folds === undefined ? undefined : () => folds.onFold(id, !folded)
-          }
-        />
-      </h4>
+      <div className="nx-vars__group-head nx-block-styles__type-head">
+        <h4 className="nx-block-styles__type-name">
+          <GroupToggle
+            heading={title}
+            count={group.rows.length}
+            open={!folded}
+            onToggle={
+              folds === undefined ? undefined : () => folds.onFold(id, !folded)
+            }
+          />
+        </h4>
+        {/* Folded, the type shows its default style, for sight: opening it
+            lists every card. */}
+        {folded && starred !== undefined ? (
+          <span className="nx-vars__group-summary" aria-hidden="true">
+            {`★ ${starred.name}`}
+          </span>
+        ) : null}
+      </div>
       {folded ? null : (
-        <>
-          <ul className="nx-block-styles__rows" aria-label={`${title} styles`}>
-            {group.rows.map(row => (
-              <li key={row.id}>
-                <StyleRow
-                  row={row}
-                  title={title}
-                  panel={panel}
-                  specimen={
-                    <LookSpecimen
-                      blockType={group.blockType}
-                      // The own style's specimen is the site's base itself;
-                      // every other style is drawn over it.
-                      base={base}
-                      styles={row.own ? undefined : row.styles}
-                      tokens={panel.tokens}
-                      mode={panel.mode}
-                    />
-                  }
-                />
-              </li>
-            ))}
-          </ul>
+        <ul className="nx-block-styles__cards" aria-label={`${title} styles`}>
+          {group.rows.map(row => (
+            <li key={row.id} className="nx-block-styles__cell">
+              <StyleCard
+                row={row}
+                title={title}
+                panel={panel}
+                specimen={
+                  <LookSpecimen
+                    blockType={group.blockType}
+                    // The own style's specimen is the site's base itself;
+                    // every other style is drawn over it.
+                    base={base}
+                    styles={row.own ? undefined : row.styles}
+                    tokens={panel.tokens}
+                    mode={panel.mode}
+                  />
+                }
+              />
+            </li>
+          ))}
           {writableOf(panel) ? (
-            <NewStyleRow
-              blockType={group.blockType}
-              title={title}
-              panel={panel}
-            />
+            <li className="nx-block-styles__cell">
+              <NewBlockStyle
+                blockType={group.blockType}
+                title={title}
+                choices={startChoicesOf(group, panel)}
+                base={base}
+                library={panel.library}
+                tokens={panel.tokens}
+                mode={panel.mode}
+                onCreate={async (name, start) => {
+                  const made = await panel.actions?.create(
+                    group.blockType,
+                    name,
+                    start
+                  );
+                  if (made === undefined) return undefined;
+                  if (!made.ok) return made.reason;
+                  // Opened in the style editor, as the new style's first edit.
+                  panel.onEdit?.({ id: made.id, blockType: group.blockType });
+                  return undefined;
+                }}
+              />
+            </li>
           ) : null}
-        </>
+        </ul>
       )}
     </div>
   );
 }
 
-/** Focus a button once the field that took its place is gone. */
-function focusLater(target: React.RefObject<HTMLElement | null>): void {
-  requestAnimationFrame(() => target.current?.focus());
-}
-
-/** "+ New <block> style", then the field its name is typed in. */
-function NewStyleRow({
-  blockType,
-  title,
-  panel,
-}: {
-  readonly blockType: string;
-  readonly title: string;
-  readonly panel: BlockLooksGroupProps;
-}): React.JSX.Element {
-  const [naming, setNaming] = React.useState(false);
-  const button = React.useRef<HTMLButtonElement>(null);
-  const words = newStyleWords(title);
-  if (naming) {
-    return (
-      <BlockStyleNameField
-        label={`${words.slice(2)} name`}
-        initial=""
-        onCommit={async name => {
-          const made = await panel.actions?.create(blockType, name);
-          if (made === undefined) return undefined;
-          if (!made.ok) return made.reason;
-          setNaming(false);
-          // Opened in the style editor, as the new style's first edit.
-          panel.onEdit?.({ id: made.id, blockType });
-          return undefined;
-        }}
-        onCancel={() => {
-          setNaming(false);
-          focusLater(button);
-        }}
-      />
-    );
-  }
+/** A card's badges, ★ Default and Hidden, under its name. */
+function Badges({ row }: { readonly row: BlockLookRow }): React.JSX.Element {
+  // Hidden from assistive technology: the card's name says each in words.
   return (
-    <button
-      ref={button}
-      type="button"
-      className="nx-block-styles__add"
-      onClick={() => setNaming(true)}
-    >
-      {words}
-    </button>
-  );
-}
-
-/** A row's chips: ★ Default and Hidden, then how widely it is used. */
-function Chips({
-  row,
-  reach,
-  chip,
-}: {
-  readonly row: BlockLookRow;
-  readonly reach: SharedStyleReach | undefined;
-  readonly chip: (reach: SharedStyleReach) => React.ReactNode;
-}): React.JSX.Element {
-  // Hidden from assistive technology: the row's name says each in words.
-  return (
-    <span className="nx-block-styles__chips" aria-hidden="true">
+    <span className="nx-block-styles__badges" aria-hidden="true">
       {row.starred ? (
-        <span className="nx-vars__chip nx-block-styles__star">
+        <span className="nx-block-styles__badge">
           {BLOCK_STYLE_WORDS.defaultChip}
         </span>
       ) : null}
       {row.hidden ? (
-        <span className="nx-vars__chip">{BLOCK_STYLE_WORDS.hidden}</span>
+        <span className="nx-block-styles__badge" data-quiet="">
+          {BLOCK_STYLE_WORDS.hidden}
+        </span>
       ) : null}
-      {reach === undefined ? null : chip(reach)}
     </span>
   );
 }
 
-/** What a row is called: its name, what it is, and its reach in words. */
+/** What a card is called: its name, what it is, and how widely it is used. */
 function rowName(row: BlockLookRow, sentence: string): string {
   return [
     row.name,
@@ -369,7 +392,43 @@ function rowKeys(
   };
 }
 
-function StyleRow({
+/**
+ * A card's tooltip: the style's whole name, then how widely it is used.
+ * Closed while the card's menu is open, so the focus the menu hands back as
+ * it closes opens no tooltip over the list.
+ */
+function CardTip({
+  name,
+  useLine,
+  quiet,
+  children,
+}: {
+  readonly name: string;
+  readonly useLine: string;
+  readonly quiet: boolean;
+  readonly children: React.ReactElement;
+}): React.JSX.Element {
+  return (
+    <TooltipProvider delayDuration={300}>
+      <ChromeTooltip
+        side="top"
+        align="start"
+        className="nx-vars__tip"
+        content={
+          <>
+            <span className="nx-vars__tip-name">{name}</span>
+            <span className="nx-vars__tip-usage">{useLine}</span>
+          </>
+        }
+        popupOpen={quiet}
+      >
+        {children}
+      </ChromeTooltip>
+    </TooltipProvider>
+  );
+}
+
+function StyleCard({
   row,
   title,
   panel,
@@ -381,16 +440,30 @@ function StyleRow({
   readonly specimen: React.ReactNode;
 }): React.JSX.Element {
   const [menuOpen, setMenuOpen] = React.useState(false);
-  // Set while the menu was opened from the row by its keys, so closing it
+  // Set while the menu was opened from the card by its keys, so closing it
   // returns there; a ref, since the close reads it after the last render.
   const returnTo = React.useRef<HTMLElement | null>(null);
   const [renaming, setRenaming] = React.useState(false);
   const [refusal, setRefusal] = React.useState<string | null>(null);
-  const rowRef = React.useRef<HTMLButtonElement>(null);
-  const reach = row.own ? undefined : panel.reachOf(row);
-  const sentence = sharedStyleReachSentence(
+  const cardRef = React.useRef<HTMLButtonElement>(null);
+  // Set as a rename ends, so the card takes focus once it is drawn again in
+  // the field's place. An effect rather than a frame: a frame can come
+  // before React draws the card, and then finds nothing to focus.
+  const refocus = React.useRef(false);
+  React.useEffect(() => {
+    if (renaming || !refocus.current) return;
+    refocus.current = false;
+    cardRef.current?.focus();
+  }, [renaming]);
+  const endRename = () => {
+    refocus.current = true;
+    setRenaming(false);
+  };
+  const useLine = blockStyleUseLine(
+    row,
     row.own ? undefined : panel.blocksOf(row),
-    reach
+    row.own ? undefined : panel.reachOf(row),
+    title
   );
   const offers = blockStyleOffers(
     {
@@ -399,7 +472,8 @@ function StyleRow({
       starred: row.starred,
       hidden: row.hidden,
     },
-    !writableOf(panel)
+    !writableOf(panel),
+    title
   );
   const run = (write: Write | undefined): void => {
     if (write === undefined) return;
@@ -410,7 +484,7 @@ function StyleRow({
     setRenaming(true);
   };
   // Drawn only while the section may still write: a role that loses the
-  // right with the field open is shown the row again.
+  // right with the field open is shown the card again.
   if (renaming && writableOf(panel)) {
     return (
       <BlockStyleNameField
@@ -419,53 +493,52 @@ function StyleRow({
         onCommit={async name => {
           if (!writableOf(panel)) return undefined;
           const refused = await panel.actions?.rename(row.id, name);
-          if (refused === undefined) {
-            setRenaming(false);
-            focusLater(rowRef);
-          }
+          if (refused === undefined) endRename();
           return refused;
         }}
-        onCancel={() => {
-          setRenaming(false);
-          focusLater(rowRef);
-        }}
+        onCancel={endRename}
       />
     );
   }
   return (
     <div
-      className="nx-vars__line nx-block-styles__item"
+      className="nx-vars__line nx-block-styles__card nx-block-styles__item"
       data-hidden={row.hidden ? "" : undefined}
     >
-      <button
-        ref={rowRef}
-        type="button"
-        className="nx-vars__row nx-block-styles__row"
-        aria-pressed={
-          panel.onEdit === undefined ? undefined : sameLook(row, panel.editing)
-        }
-        aria-description={row.own ? ownLookDescription(title) : undefined}
-        title={sentence === "" ? undefined : sentence}
-        data-block-look={row.id}
-        onClick={() => panel.onEdit?.({ id: row.id, blockType: row.blockType })}
-        onKeyDown={rowKeys(offers, startRename, () => {
-          returnTo.current = rowRef.current;
-          setMenuOpen(true);
-        })}
-      >
-        <span className="nx-block-looks__specimen">{specimen}</span>
-        <span className="nx-vars__name" title={row.name} aria-hidden="true">
-          {row.name}
-        </span>
-        <Chips row={row} reach={reach} chip={panel.chip} />
-        {/* The row's name, in one element: its name, what it is and its
-            reach. Text rather than an aria-label, which would have to hold
-            every drawn word, the specimen's and the chips' included. */}
-        <span className="nx-sr-only">{rowName(row, sentence)}</span>
-      </button>
+      <CardTip name={row.name} useLine={useLine} quiet={menuOpen}>
+        <button
+          ref={cardRef}
+          type="button"
+          className="nx-block-styles__pick"
+          aria-pressed={
+            panel.onEdit === undefined
+              ? undefined
+              : sameLook(row, panel.editing)
+          }
+          data-block-look={row.id}
+          onClick={() =>
+            panel.onEdit?.({ id: row.id, blockType: row.blockType })
+          }
+          onKeyDown={rowKeys(offers, startRename, () => {
+            returnTo.current = cardRef.current;
+            setMenuOpen(true);
+          })}
+        >
+          <span className="nx-block-styles__preview">{specimen}</span>
+          <span className="nx-block-styles__meta" aria-hidden="true">
+            <span className="nx-block-styles__name">{row.name}</span>
+            <Badges row={row} />
+          </span>
+          {/* The card's name, in one element: its name, what it is and how
+              widely it is used. Text rather than an aria-label, which would
+              have to hold every drawn word, the specimen's included. */}
+          <span className="nx-sr-only">{rowName(row, useLine)}</span>
+        </button>
+      </CardTip>
       {offersAny(offers) ? (
         <BlockStyleMenu
           name={row.name}
+          useLine={useLine}
           offers={offers}
           actions={menuActionsOf(row, panel, run, startRename)}
           open={menuOpen}

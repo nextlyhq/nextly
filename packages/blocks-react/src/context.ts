@@ -22,6 +22,7 @@ export type {
   FormFieldKind,
   FormReference,
   FormUnavailableDrawing,
+  FormWordsDrawing,
   PageForms,
 } from "./forms-context";
 
@@ -788,6 +789,23 @@ export interface PageContext {
    */
   resolveIcon?: (id: string) => Promise<ResolvedIcon | null>;
   /**
+   * The icon the block styles a block wears carry, if any: the style it
+   * wears of its type, else its type's ★ style, over its type's own style.
+   * A block's own icon goes over it (`drawnIcon`).
+   *
+   * Set by `PageRenderer` from the site's styles the page is compiled with,
+   * so the published page, a preview and the canvas draw the same icon.
+   * Absent where no style carries an icon.
+   *
+   * @experimental
+   */
+  styleIcon?: (block: {
+    readonly type: string;
+    readonly classes?: readonly string[] | undefined;
+  }) =>
+    | { readonly icon: string; readonly iconPlace: "before" | "after" }
+    | undefined;
+  /**
    * Resolve an entry reference to a path, or `null` when it has none.
    *
    * Async for the same reason: the path depends on the referenced entry's slug
@@ -798,6 +816,29 @@ export interface PageContext {
     id: string,
     claim?: ReadClaim
   ): Promise<string | null>;
+  /**
+   * Resolve many entry references at once to the address each is served at
+   * and its title, as a visitor reads the entry: `null` for one the visitor
+   * may not read (a draft, a deleted entry, one its collection's read access
+   * withholds) or that is served at no address. Answered in the order asked.
+   *
+   * For a block that names its links by their entries' titles, such as a
+   * Menu. The entries are read in one batch per collection, not one read per
+   * link, so a long menu costs a page few reads. The title is the field the
+   * collection names its entries with (its `useAsTitle`, else the
+   * conventional names the admin falls back to); absent where it has none.
+   *
+   * Optional: a host without it is asked `resolveEntryPath` for each link,
+   * and the links carry no titles.
+   *
+   * @experimental
+   */
+  resolveEntryLinks?(
+    refs: readonly { readonly collection: string; readonly id: string }[],
+    claim?: ReadClaim
+  ): Promise<
+    readonly ({ readonly path: string; readonly title?: string } | null)[]
+  >;
   /**
    * What a collection list reads ahead for the entries it draws. Absent, each
    * entry's reads are made as it is drawn.
@@ -943,6 +984,17 @@ export interface PageContext {
    */
   firstBlockId?: string;
   /**
+   * The ids of the blocks the container they sit in lines up as a row, set
+   * by that container beside its children (`childImageContext`), so an
+   * Image among them draws as one in a row does. A render is handed no
+   * parent, so the row's layout reaches its children this way.
+   *
+   * Absent outside a row.
+   *
+   * @experimental
+   */
+  rowItems?: readonly string[];
+  /**
    * The class the page's root carries beside `nx-pb-page` when its rules are
    * scoped (a page drawn inside its Layout), so a block writing a rule of its
    * own anchors it as the page's rules are. Set by the renderer, only on a
@@ -1026,6 +1078,16 @@ export interface PageContext {
    * @experimental
    */
   listNoteActions?: boolean;
+  /**
+   * The editor's canvas, where a block is selected by a click on it. Unlike
+   * {@link diagnostics}, absent in a preview of a working draft, which must
+   * behave as the published page does. A disabled Button is drawn
+   * `aria-disabled` here rather than `disabled`, since a disabled control
+   * receives no clicks and could not be selected.
+   *
+   * @experimental
+   */
+  canvas?: boolean;
   /**
    * The page of the page's paginated list this render draws, and where each
    * of its pages is served. Given by a route that serves a list's pages at
@@ -1132,6 +1194,23 @@ export interface EntryContentNote {
   /** Drawn in the page's full ink before {@link words}: the entry's title. */
   readonly lead?: string;
   readonly words: string;
+  /**
+   * The one thing the note offers to do about it, drawn as a button after
+   * its words. The canvas acts on a press of it by its `kind`.
+   */
+  readonly action?: EntryContentNoteAction;
+}
+
+/**
+ * What an Entry content block's note offers on the canvas: `use-rich-text`
+ * puts a Rich text block, connected to the collection's rich-text field, in
+ * the block's place. `label` is the button's words.
+ *
+ * @experimental Settles when collection templates ship.
+ */
+export interface EntryContentNoteAction {
+  readonly kind: "use-rich-text";
+  readonly label: string;
 }
 
 /**
@@ -1300,106 +1379,13 @@ export function isBindingIssue(issue: PageIssue): issue is BindingIssue {
   return !("kind" in issue && issue.kind === "condition");
 }
 
-/**
- * Reads one page render may perform when the route was given no number.
- *
- * Generous for a page and small against a database: a document would have to
- * nest loops to approach it, which is the shape the budget exists to bound. A
- * page that exceeds it renders what it could reach rather than failing, so the
- * cost of the default being low is visible content, while the cost of having no
- * default at all is an unbounded read amplification reachable by URL.
- *
- * @experimental
- */
-export const DEFAULT_MAX_QUERIES = 500;
-
-/**
- * A budget for ONE page render: `max` reads, then none.
- *
- * Here rather than beside the route, so every surface that draws a page
- * bounds its reads the same way: the published route and the editor's
- * canvas alike.
- *
- * Created per render rather than per route: the counter is spent, so a single
- * budget shared across requests would exhaust on the first few pages and serve
- * every later request truncated — a fault that grows with uptime and disappears
- * on restart, which is the hardest kind to attribute.
- */
-export function createQueryBudget(
-  max: number = DEFAULT_MAX_QUERIES,
-  options: QueryBudgetOptions = {}
-): QueryBudget & { remaining(): number; report(): PageReadReport } {
-  // `NaN` is what `Number(process.env.MAX_QUERIES)` produces for an unset or
-  // malformed variable, and every comparison against it is false — so
-  // `remaining <= 0` never fires and the budget silently becomes unlimited.
-  // That is the failure this exists to prevent, reached by a configuration
-  // mistake rather than by a document.
-  // A count of reads is a whole number, not below zero, so `take`,
-  // `remaining` and `report` agree on what a fractional or negative cap
-  // allows: 2.7 allows 2, and -1 none. Unlimited stays unlimited.
-  const cap = Number.isNaN(max)
-    ? DEFAULT_MAX_QUERIES
-    : max === Infinity
-      ? Infinity
-      : Math.max(0, Math.floor(max));
-  let remaining = cap;
-  // What was counted, for the editor's meter and the overrun warning. The
-  // count is the sum of the kinds, every granted claim adding to one, so the
-  // total and its breakdown cannot disagree.
-  let refused = 0;
-  const byKind: Partial<Record<ReadKind, number>> = {};
-  const unread = new Map<string, UnreadBlock>();
-  return {
-    remaining: () => Math.max(0, remaining),
-    take: (claim: ReadClaim = {}) => {
-      const kind = claim.kind ?? "page";
-      if (remaining <= 0) {
-        refused += 1;
-        noteUnread(unread, claim.nodeId, kind);
-        for (const nodeId of claim.nodeIds ?? []) {
-          noteUnread(unread, nodeId, kind);
-        }
-        options.onRefused?.(claim);
-        return false;
-      }
-      remaining -= 1;
-      byKind[kind] = (byKind[kind] ?? 0) + 1;
-      return true;
-    },
-    report: () => ({
-      cap,
-      used: sumOf(byKind),
-      refused,
-      byKind: { ...byKind },
-      unread: [...unread.values()],
-    }),
-  };
-}
-
-/** A refused block, kept once per block and kind, in the order it asked. */
-function noteUnread(
-  unread: Map<string, UnreadBlock>,
-  nodeId: string | undefined,
-  what: ReadKind
-): void {
-  if (nodeId === undefined) return;
-  const key = `${nodeId}\u0000${what}`;
-  if (!unread.has(key)) unread.set(key, { nodeId, what });
-}
-
-/** Options for {@link createQueryBudget}. */
-export interface QueryBudgetOptions {
-  /**
-   * Told of each claim refused, as it is refused: what a route logs the
-   * overrun from.
-   */
-  readonly onRefused?: (claim: ReadClaim) => void;
-}
-
-/** The reads counted, by kind, added up. */
-function sumOf(byKind: Partial<Record<ReadKind, number>>): number {
-  return Object.values(byKind).reduce((total, count) => total + count, 0);
-}
+// The budget for one page render lives in its own module; it is exported
+// from here too, where every caller has always found it.
+export {
+  createQueryBudget,
+  DEFAULT_MAX_QUERIES,
+  type QueryBudgetOptions,
+} from "./query-budget";
 
 /**
  * Which page of its list a render draws, and the address of each.

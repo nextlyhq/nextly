@@ -47,6 +47,30 @@ function instantOf(value: unknown): number | undefined {
 }
 
 /**
+ * Who stood behind a save, as far as its row's actor phrase says it: the agent
+ * and its session, the door, where an approval was decided and what was
+ * decided, and the deployment. Saves the row would word differently (approved
+ * on a phone, then refused there) stay apart, since a run shows its newest
+ * save's words for every save it counts.
+ */
+const RUN_ATTRIBUTION = [
+  "agentName",
+  "agentSessionId",
+  "door",
+  "approvedVia",
+  "approvalDecision",
+  "deploymentHost",
+  "deploymentCommit",
+] as const;
+
+/**
+ * How many parts a run key has, for the check that a key handed back is one
+ * `runKeyOf` wrote: kind, reference, everything `RUN_ATTRIBUTION` names,
+ * subject kind, collection and entry.
+ */
+export const RUN_KEY_PARTS = 5 + RUN_ATTRIBUTION.length;
+
+/**
  * Who saved which document, for a row that may join a run; `undefined` for
  * one that never does.
  *
@@ -61,7 +85,11 @@ function instantOf(value: unknown): number | undefined {
  * nothing: it cannot show it was not a publish, and a run would hide one if it
  * was. A Single's rows written before they recorded either still join, as they
  * always have. The actor is the kind and the reference together, as a row
- * written before the kind was recorded is a person's.
+ * written before the kind was recorded is a person's, with the agent that
+ * acted for them and its session: a person's own saves and their agent's are
+ * the same actor's, and only these keep the agent's edits from being shown as
+ * the person's own. The agent's name is in the key too, so an agent whose
+ * session was not recorded is still not taken for the person.
  */
 export function runKeyOf(row: Record<string, unknown>): string | undefined {
   if (row.action !== "update") return undefined;
@@ -75,6 +103,7 @@ export function runKeyOf(row: Record<string, unknown>): string | undefined {
   return JSON.stringify([
     row.actorType ?? "user",
     row.userId,
+    ...RUN_ATTRIBUTION.map(field => row[field] ?? null),
     row.subjectKind ?? null,
     row.collection,
     row.entryId,

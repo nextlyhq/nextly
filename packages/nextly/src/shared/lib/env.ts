@@ -55,6 +55,10 @@ const _poolSettingsObject = z.object({
   DB_POOL_MAX: z.coerce.number().int().min(1).optional(),
   DB_POOL_MIN: z.coerce.number().int().min(0).optional(),
   DB_POOL_IDLE_TIMEOUT: z.coerce.number().int().min(1000).optional(),
+  // How long a request waits for a free connection, and a new connection gets
+  // to open (`pool.connectionTimeoutMs`). Unset, the adapter picks by where it
+  // runs: a server, a Vercel function, or `next build`.
+  DB_POOL_CONNECTION_TIMEOUT: z.coerce.number().int().min(1000).optional(),
   DB_QUERY_TIMEOUT: z.coerce.number().int().min(1000).optional(),
 });
 

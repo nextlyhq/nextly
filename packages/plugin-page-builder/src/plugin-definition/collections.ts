@@ -20,6 +20,7 @@ import { pageBuilderSettingsSingle } from "../default-layout/settings-single";
 import { hostFetchPolicy } from "../host-policy";
 import { layoutFenceFloor } from "../layout-removal/page-reference-guard";
 import { siteCodeSingle } from "../site-code/storage";
+import { firstTokensOf } from "../site-style-starter";
 import { siteStyleSingle } from "../site-style-storage";
 
 import type { BreakpointRemovalParts } from "./breakpoints";
@@ -122,7 +123,9 @@ export function pluginSingles(
       // removed, which the site still defines while that write is judged.
       () => removalService().openRemovalAsSaved(),
       // A write dropping a variable is judged by the remove route's check.
-      () => state.variablesInUse
+      () => state.variablesInUse,
+      // A new site's record is first created with the starter values.
+      firstTokensOf(state, configStyle)
     ),
     // Where the site's default Layout is recorded. Contributed whether or
     // not any Layout exists yet, because the repair writes it on a site

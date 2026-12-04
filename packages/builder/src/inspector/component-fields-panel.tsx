@@ -45,6 +45,7 @@ import {
   Image as ImageIcon,
   Link2,
   List,
+  Palette,
   SquareDashed,
   Trash2,
   Type,
@@ -52,8 +53,15 @@ import {
 } from "lucide-react";
 import * as React from "react";
 
-import { ChromeTooltip } from "../chrome-tooltip";
-import type { EditorState } from "../editor-state";
+import { ChromeTooltip } from "../shared/chrome-tooltip";
+import type { EditorState } from "../store/editor-state";
+import {
+  letEachPageChange,
+  MESSAGE_WORDS,
+  PROPERTY_WORDS,
+  propertyCount,
+  STYLE_PROPERTY_WORDS,
+} from "../glossary/words";
 import {
   editedComponent,
   EXPOSURE_TYPE_LABEL,
@@ -61,6 +69,7 @@ import {
   exposedSlotIds,
   exposeOffer,
   exposeProp,
+  exposeStyle,
   exposeVisibility,
   fieldSource,
   idsIn,
@@ -70,12 +79,13 @@ import {
   renameField,
   reservedIds,
   slotSource,
+  styleExposure,
   visibilityExposure,
   applyFieldEdit,
   type ComponentFieldsHost,
   type FieldEditContext,
 } from "../panels/components/component-fields";
-import { useStoredDraft } from "../stored-draft";
+import { useStoredDraft } from "../store/stored-draft";
 
 import { commitOnEnter } from "./commit-on-enter";
 import { propLabel, type EditableProp } from "./inspector";
@@ -213,6 +223,7 @@ const TYPE_ICON: Readonly<Record<ExposedProperty["type"], LucideIcon>> = {
   link: Link2,
   visibility: Eye,
   select: List,
+  style: Palette,
 };
 
 /**
@@ -286,8 +297,8 @@ function ExposeToggle({
   );
 }
 
-/** What the dashed row's "Field" label says on hover. */
-const FIELD_HINT = "The name each page’s editor shows for this field.";
+/** What the dashed row's "Property" label says on hover. */
+const FIELD_HINT = "The name each page’s editor shows for this property.";
 
 /**
  * Under a property, once it is exposed: the dashed row naming the field
@@ -315,7 +326,7 @@ function ExposedFieldName({
         title={FIELD_HINT}
       >
         <Component size={13} />
-        Field
+        Property
       </span>
       <span id={hintId} className="nx-sr-only">
         {FIELD_HINT}
@@ -487,6 +498,76 @@ export function VisibilityExposeControl({
   );
 }
 
+/**
+ * Under a block's style tiles while a component is edited: its Style row,
+ * with the same icon, letting each page choose the block's block style among
+ * its type's. The style the block wears now is the component's own, which a
+ * page shows until it or its variant chooses another.
+ */
+export function StyleExposeControl({
+  binding,
+  nodeId,
+}: {
+  binding: ComponentFieldsBinding;
+  nodeId: string;
+}): React.JSX.Element {
+  const { context, requestRemoval } = binding;
+  const field = styleExposure(context.component, nodeId);
+  const [problem, setProblem] = useEditProblem();
+  const reasonId = React.useId();
+  const name = STYLE_PROPERTY_WORDS.style;
+
+  const press = () => {
+    if (field !== undefined) {
+      requestRemoval({ kind: "field", id: field.id, label: field.label });
+      return;
+    }
+    const outcome = exposeStyle(context, nodeId, name);
+    setProblem(outcome.applied ? undefined : outcome.reason);
+  };
+
+  return (
+    <div
+      className="nx-expose"
+      data-exposed={field === undefined ? undefined : ""}
+      data-expose-style=""
+      aria-describedby={problem === undefined ? undefined : reasonId}
+    >
+      <p className="nx-expose__shown">
+        <span className="nx-expose__shown-label">{name}</span>
+        <span className="nx-expose__shown-value">
+          {field === undefined
+            ? STYLE_PROPERTY_WORDS.sameOnEveryPage
+            : STYLE_PROPERTY_WORDS.eachUseChooses}
+        </span>
+      </p>
+      <ExposeToggle
+        label={letEachPageChange(name)}
+        pressed={field !== undefined}
+        held={undefined}
+        title={
+          field === undefined
+            ? STYLE_PROPERTY_WORDS.turnOnTip
+            : STYLE_PROPERTY_WORDS.turnOffTip
+        }
+        onPress={press}
+      />
+      {field === undefined ? null : (
+        <ExposedFieldName
+          binding={binding}
+          field={field}
+          label={`Name pages see for ${name}`}
+        />
+      )}
+      {problem === undefined ? null : (
+        <p id={reasonId} className="nx-expose__reason" role="alert">
+          {problem}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /** A field's name, renamed on blur or Enter. Its id never changes. */
 function FieldName({
   binding,
@@ -543,14 +624,16 @@ function FieldName({
   );
 }
 
-/** "Component · 5 fields · 2 variants", or "Component · no fields yet". */
+/**
+ * "Component · 5 properties · 2 variants", or "Component · no properties
+ * yet": what each use of it may change is its properties.
+ */
 function holdsSentence(fieldCount: number, variantCount: number): string {
-  const parts = ["Component"];
-  parts.push(
+  const parts = [
     fieldCount === 0
-      ? "no fields yet"
-      : `${fieldCount} ${fieldCount === 1 ? "field" : "fields"}`
-  );
+      ? "Component · no properties yet"
+      : propertyCount("Component", fieldCount),
+  ];
   if (variantCount > 0) {
     parts.push(
       `${variantCount} ${variantCount === 1 ? "variant" : "variants"}`
@@ -593,7 +676,7 @@ function ComponentHeader({
 function NoFieldsYet(): React.JSX.Element {
   return (
     <div className="nx-component-fields__empty">
-      <p className="nx-component-fields__empty-title">No fields yet</p>
+      <p className="nx-component-fields__empty-title">No properties yet</p>
       <p className="nx-component-fields__empty-text">
         Select a block, then use{" "}
         <span
@@ -639,7 +722,7 @@ export function ExposedFieldsList({
       />
       <section aria-labelledby={headingId} className="nx-component-fields">
         <h3 id={headingId} className="nx-inspector__heading">
-          Fields
+          {PROPERTY_WORDS.properties}
         </h3>
         {fields.length === 0 && slots.length === 0 ? (
           <NoFieldsYet />
@@ -735,7 +818,7 @@ function ExposedFieldRow({
         <FieldName
           binding={binding}
           field={field}
-          label={`Name of the field ${field.label}`}
+          label={`Name of the property ${field.label}`}
           className="nx-component-field__name"
         />
         <span className="nx-component-field__source">
@@ -745,8 +828,8 @@ function ExposedFieldRow({
       <RowActions
         selectLabel={`Select the block ${field.label} comes from`}
         onSelect={() => editor.select(field.nodeId)}
-        removeLabel={`Remove the field ${field.label}`}
-        removeTitle="Remove field"
+        removeLabel={`Remove the property ${field.label}`}
+        removeTitle="Remove property"
         onRemove={() =>
           binding.requestRemoval({
             kind: "field",
@@ -775,8 +858,8 @@ function ExposedSlotRow({
       <span
         className="nx-component-field__type"
         role="img"
-        aria-label="Blocks each use adds"
-        title="Blocks each use adds"
+        aria-label={MESSAGE_WORDS.slotWhereEachPageAdds}
+        title={MESSAGE_WORDS.slotWhereEachPageAdds}
       >
         <SquareDashed size={15} aria-hidden="true" />
       </span>
@@ -793,8 +876,8 @@ function ExposedSlotRow({
         onSelect={() => {
           if (slot !== undefined) editor.select(slot.nodeId);
         }}
-        removeLabel={`Remove the field ${label}`}
-        removeTitle="Remove field"
+        removeLabel={`Remove the property ${label}`}
+        removeTitle="Remove property"
         onRemove={() =>
           binding.requestRemoval({ kind: "slot", id: slotId, label })
         }
@@ -822,7 +905,7 @@ function RemoveFieldDialog({
 }): React.JSX.Element {
   const planned = planFieldRemoval(component, removal, editor.limits);
   const [problem, setProblem] = useEditProblem();
-  const noun = removal.kind === "field" ? "field" : "slot";
+  const noun = removal.kind === "field" ? "property" : "slot";
   const confirm = () => {
     const outcome = applyFieldEdit(editor, component, planned);
     if (outcome.applied) onClose();
@@ -883,7 +966,7 @@ function PrunedVariants({
   if (removal.kind === "slot") return null;
   const { variants } = removalSentences(edit, removal, undefined);
   if (variants.length === 0) {
-    return <p className="nx-inspector__note">No variant sets this field.</p>;
+    return <p className="nx-inspector__note">No variant sets this property.</p>;
   }
   return (
     <div className="nx-remove-field__variants">

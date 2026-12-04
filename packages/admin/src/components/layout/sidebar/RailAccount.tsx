@@ -2,36 +2,35 @@
 
 /**
  * The foot of the icon rail: plugins' own items placed there, the reader's
- * Inbox (notifications, with the unread count) and their account menu.
+ * Inbox (notifications, with the unread count), the Help item and their
+ * account menu, in that order, so Help stands directly above the avatar.
  *
  * They lived at the right end of the top bar on every page. At the rail's
  * foot they stay in one place whatever the page, and the bar is left to the
- * page's own breadcrumb and actions. Docs, GitHub, Discord and the theme are
- * in the account menu.
+ * page's own breadcrumb and actions. Docs, GitHub and Discord are in Help;
+ * the theme is in the account menu.
  */
 import type { JSX } from "react";
 
-import { NotificationBell } from "@admin/components/features/notifications";
+import { InboxButton } from "@admin/components/features/notifications";
 import {
   useBranding,
   useBrandingStatus,
 } from "@admin/context/providers/BrandingProvider";
-import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
 import { useDashboardUser } from "@admin/hooks/useDashboardUser";
 import { useLogout } from "@admin/hooks/useLogout";
 import { cn } from "@admin/lib/utils";
 
 import {
   computeHiddenHeaderButtons,
-  headerControlsSettled,
   pluginHeaderItems,
   pluginUserMenuItems,
-  type HeaderAnswersPending,
 } from "../header/header-visibility";
 import { shellAnswersMarker } from "../lib/shell-answers";
 
 import { RailFootGhost } from "./RailColumn";
 import { RailFootPluginPlace } from "./RailFootPluginItems";
+import { RailHelp } from "./RailHelp";
 import { useNextDevOverlay } from "./use-next-dev-overlay";
 import { UserProfileDropdown } from "./UserProfileDropdown";
 
@@ -48,47 +47,15 @@ export function RailAccount({
   className?: string;
   placement?: AccountPlacement;
 }): JSX.Element {
-  const branding = useBranding();
-  const hidden = computeHiddenHeaderButtons(branding?.plugins);
+  // Only the workspace answer decides what the foot holds: the plugins hide
+  // and add its items. Nothing in it reads the reader's permissions, so its
+  // first paint never waits on them.
   const { isPending: workspacePending } = useBrandingStatus();
-  const bellOffered = !hidden.has("notifications");
-
-  return bellOffered ? (
-    <AwaitingPermissions
-      className={className}
-      placement={placement}
-      workspacePending={workspacePending}
-    />
-  ) : (
-    <RailAccountItems
-      className={className}
-      placement={placement}
-      pending={{ workspace: workspacePending, permissions: false }}
-      bellOffered={false}
-    />
-  );
-}
-
-/**
- * The bell is the one item that waits on the reader's permissions, so they are
- * read only where it is offered; elsewhere nothing would use the answer.
- */
-function AwaitingPermissions({
-  className,
-  placement,
-  workspacePending,
-}: {
-  className?: string;
-  placement: AccountPlacement;
-  workspacePending: boolean;
-}): JSX.Element {
-  const { isLoading } = useCurrentUserPermissions();
   return (
     <RailAccountItems
       className={className}
       placement={placement}
-      pending={{ workspace: workspacePending, permissions: isLoading }}
-      bellOffered
+      settled={!workspacePending}
     />
   );
 }
@@ -139,8 +106,9 @@ function useAccountFrameClass(
 }
 
 /**
- * The rail's foot before the reader is known: the Inbox's and the avatar's
- * shapes, in the foot's own box, so the real foot replaces them in place.
+ * The rail's foot before the reader is known: the Inbox's, Help's and the
+ * avatar's shapes, in the foot's own box, so the real foot replaces them in
+ * place.
  */
 export function RailAccountOutline({
   className,
@@ -160,22 +128,22 @@ export function RailAccountOutline({
 function RailAccountItems({
   className,
   placement,
-  pending,
-  bellOffered,
+  settled,
 }: {
   className?: string;
   placement: AccountPlacement;
-  pending: HeaderAnswersPending;
-  bellOffered: boolean;
+  /**
+   * The workspace answer is in. Until then nothing is drawn, so neither the
+   * Inbox, Help nor the avatar arrives after the rest and moves the foot.
+   */
+  settled: boolean;
 }): JSX.Element {
   const { user } = useDashboardUser();
   const logout = useLogout();
   const branding = useBranding();
   const hidden = computeHiddenHeaderButtons(branding?.plugins);
-  const journalOffered = branding?.showBuilder !== false;
-  // Drawn only once every answer it depends on is in, so neither the bell nor
-  // the avatar arrives after the rest and moves the foot.
-  const settled = headerControlsSettled(pending, bellOffered);
+  const inboxOffered = !hidden.has("notifications");
+  const pluginItems = pluginUserMenuItems(branding?.plugins);
   const { flow, side, testId } = ACCOUNT_LAYOUT[placement];
   const inRail = placement === "rail";
   const footItemsShown = railFootItemsShown(
@@ -197,26 +165,26 @@ function RailAccountItems({
       data-testid={testId}
       data-shell-answers={shellAnswersMarker(settled)}
     >
-      {/* In the rail, the Inbox's and the avatar's shapes hold the foot
-          until both can be drawn, so the rail never reads as missing them. */}
+      {/* In the rail, the Inbox's, Help's and the avatar's shapes hold the
+          foot until they can be drawn, so the rail never reads as missing
+          them. */}
       {!settled && inRail ? <RailFootGhost /> : null}
       <div hidden={!settled} className={settled ? flow : undefined}>
         {/* Plugins' own items in the bar, before the Inbox. */}
         {!inRail && <RailFootPluginPlace />}
-        {bellOffered && (
-          <NotificationBell
-            journalOffered={journalOffered}
-            side={side}
-            align="end"
-          />
-        )}
+        {inboxOffered && <InboxButton side={side} align="end" />}
+        <RailHelp
+          hidden={hidden}
+          pluginItems={pluginItems}
+          side={side}
+          align="end"
+        />
         <UserProfileDropdown
           user={user}
           onLogout={() => {
             void logout();
           }}
-          hidden={hidden}
-          pluginItems={pluginUserMenuItems(branding?.plugins)}
+          pluginItems={pluginItems}
           side={side}
           align="end"
         />

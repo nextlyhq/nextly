@@ -149,6 +149,11 @@ import {
 } from "./plugin-consent";
 import { currentDependencies } from "./plugin-dependencies";
 import { createPluginFetchFor } from "./plugin-fetch-provider";
+import {
+  createPluginFiles,
+  declaresFiles,
+  type PluginFilesApi,
+} from "./plugin-files";
 import { mediaForPlugin, type PluginMediaService } from "./plugin-media";
 import {
   pluginPublicAddresses,
@@ -193,7 +198,6 @@ import {
   createPluginReceivedWebhooks,
   type ReceivedWebhooksAdapter,
 } from "./security/received-webhooks";
-import { isWellFormed } from "./security/well-formed";
 import type { PluginSelf } from "./self";
 import { resolvePluginSelf } from "./self";
 import { methodFacade } from "./service-facade";
@@ -693,6 +697,15 @@ export type PluginUserService = Pick<
 >;
 /** @experimental `ctx.services.media`. */
 export type { PluginMediaService } from "./plugin-media";
+// `ctx.files` and what its calls take and answer, under the names the
+// package exports.
+export type {
+  PluginFilesApi,
+  PrivateFileStorageInfo,
+  StoredFileContent,
+  StoredFileInfo,
+  StoreFileInput,
+} from "./plugin-files";
 /** @experimental `ctx.services.email`. */
 export type PluginEmailService = Pick<
   EmailService,
@@ -1100,6 +1113,17 @@ export interface PluginContext {
    * stored would be the worse outcome.
    */
   audit?: PluginAuditApi;
+
+  /**
+   * @experimental Storing, reading and deleting files in this plugin's own
+   * collections of private files, as trusted server code: `store` judges the
+   * bytes by the collection's `accept` and `maxSize` and keeps them as a
+   * ready file, `read` answers a ready file's bytes, `delete` removes the
+   * entry and its bytes. Any collection but the plugin's own is refused.
+   *
+   * Present only when the plugin declares a collection with `files`.
+   */
+  files?: PluginFilesApi;
 
   /**
    * @experimental Recognising a person of this plugin's own kinds of
@@ -1682,67 +1706,15 @@ export interface PluginDefinition<W extends AnyWidget = AnyWidget> {
 // Helper Functions
 // ============================================================
 
-/**
- * Define a plugin with type safety.
- *
- * This is a helper function that provides TypeScript autocomplete
- * when defining plugins. It simply returns the definition as-is.
- *
- * @param definition - Plugin definition
- * @returns The same definition (for type inference)
- *
- * @example
- * ```typescript
- * import { definePlugin } from 'nextly';
- *
- * export const myPlugin = definePlugin({
- *   name: 'my-plugin',
- *   version: '1.0.0',
- *
- *   async init(nextly) {
- *     // Full TypeScript autocomplete available
- *     nextly.services.collections.listCollections();
- *   }
- * });
- * ```
- */
 export type {
   PluginConfig,
   PluginEmailSettings,
   PluginSummary,
 } from "./plugin-config-view";
 
-// Generic over the widgets only, inferred from `contributes.dashboard.widgets`, so each keeps its
-// id, component path and props for the site's config and the admin component map generated from
-// it. Not over the whole definition: inferring that would narrow every field of every plugin,
-// and a variable holding one plugin could no longer be given another. With no dashboard, `W`
-// has nothing to infer from and stays any widget, which is today's type.
-export function definePlugin<W extends AnyWidget = AnyWidget>(
-  definition: PluginDefinition<W>
-): PluginDefinition<W> {
-  // A plugin's name keys what it stores (its secrets, digests and settings). A name holding a lone
-  // surrogate encodes to UTF-8 as a replacement character, so two such names would key alike and
-  // reach each other's values: refused here, where every keyed use of the name begins.
-  if (typeof definition.name === "string" && !isWellFormed(definition.name)) {
-    throw NextlyError.configuration({
-      logMessage:
-        "A plugin's name must be well-formed Unicode: it holds a lone surrogate, which would key its stored values alike with another name's.",
-      logContext: { reason: "plugin-name-ill-formed" },
-    });
-  }
-  const withRename: PluginDefinition<W> = {
-    ...definition,
-    // Framework remap: returns a NEW definition with the rename map
-    // merged. The original is left untouched (pure); chainable.
-    rename(map: Record<string, string>): PluginDefinition<W> {
-      return definePlugin({
-        ...withRename,
-        renameMap: { ...(withRename.renameMap ?? {}), ...map },
-      });
-    },
-  };
-  return withRename;
-}
+// `definePlugin` lives in a module of its own, so that a file defining a plugin
+// does not load this one; re-exported here for every import that names it here.
+export { definePlugin } from "./define-plugin";
 
 /**
  * Create a PluginContext from the DI container.
@@ -3170,8 +3142,14 @@ export function createPluginContext(
       // A plugin's keys are its own: scoped to its name, so two plugins, or a
       // plugin and the site, never name one send with the same key.
       email: Object.freeze({
+        // Its sends attach private files from its own collections only, the
+        // ones `ctx.files` reaches: `self` names both, so they agree.
         ...methodFacade(
-          scopedSender(emailService, emailScope),
+          scopedSender(
+            emailService,
+            emailScope,
+            Object.values(self.collections)
+          ),
           PLUGIN_EMAIL_METHODS
         ),
         // Its own queued emails only, and its own digests, by its scope.
@@ -3274,6 +3252,7 @@ export function createPluginContext(
       onTeardown: undo => {
         if (pluginName) recordPluginSubscription(pluginName, undo);
       },
+      config,
     }),
     filters: pluginFilters,
     actions: pluginActions,
@@ -3357,6 +3336,9 @@ export function createPluginContext(
       : {}),
     ...(pluginFetch ? { fetch: pluginFetch } : {}),
     ...(plugin?.contributes?.audit ? { audit: createPluginAudit(plugin) } : {}),
+    // Only for a plugin with a collection of files, bound to the collections
+    // `self` names, so `ctx.files` reaches exactly the plugin's own.
+    ...(declaresFiles(plugin) ? { files: createPluginFiles(self, owner) } : {}),
     // Only for a plugin that registers kinds: a context with nothing of its
     // own to recognise has no use for it, as one with no settings has none
     // for `settings`.

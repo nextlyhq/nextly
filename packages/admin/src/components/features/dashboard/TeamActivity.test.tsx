@@ -8,7 +8,7 @@
  */
 import type { SizeTier } from "@nextlyhq/ui/format";
 import type { CoreListWidgetData } from "nextly/core-widget-data";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { render, screen, within } from "@admin/__tests__/utils";
 import { inFrame } from "@admin/components/features/widgets/__tests__/in-frame";
@@ -30,6 +30,24 @@ vi.mock("@admin/context/providers/BrandingProvider", async importOriginal => ({
 }));
 afterEach(() => {
   mockBranding = {};
+});
+
+/**
+ * The screen as wide as `wide` says: whether the query for the whole phrase (Tailwind's `xl`,
+ * 80rem) matches. The setup's stub matches nothing, so each test says which it means; the
+ * cards below are drawn wide unless a test says otherwise.
+ */
+const setupMatchMedia = window.matchMedia;
+function screenIsWide(wide: boolean) {
+  window.matchMedia = (query: string): MediaQueryList =>
+    ({
+      ...setupMatchMedia(query),
+      matches: wide && query === "(min-width: 80rem)",
+    }) as MediaQueryList;
+}
+beforeEach(() => screenIsWide(true));
+afterEach(() => {
+  window.matchMedia = setupMatchMedia;
 });
 
 /**
@@ -293,6 +311,146 @@ describe("the Team activity card", () => {
       "Blog Posts"
     );
     expect(only).not.toHaveTextContent("blog_posts");
+  });
+
+  it("names the agent that acted for the person, with the approval beside them", () => {
+    draw([
+      row(1, {
+        agentName: "Claude Code",
+        door: "command",
+        approvedVia: "phone",
+      }),
+      row(2, { door: "local" }),
+      row(3, {
+        actorType: "system",
+        userId: "deployment",
+        userName: null,
+        userEmail: null,
+        door: "deploy",
+        deploymentHost: "Vercel build",
+        deploymentCommit: "3f2a1c9d8e7b",
+      }),
+      row(4),
+      // A name with a comma of its own takes none after it: nothing was added.
+      row(5, { userName: "Malik, Sara" }),
+    ]);
+    const said = screen
+      .getAllByTestId("entity-row-title")
+      .map(title => title.textContent);
+    expect(said).toEqual([
+      // The clauses about the actor close with a comma, so the verb reads
+      // as theirs.
+      expect.stringContaining(
+        "Claude Code, for Ana, approved on phone, saved Doc 1"
+      ),
+      expect.stringContaining("Ana, from the command line, saved Doc 2"),
+      // A deployment's own commas are inside its name.
+      expect.stringContaining(
+        "Deployment (Vercel build, commit 3f2a1c9) saved Doc 3"
+      ),
+      expect.stringContaining("Ana saved Doc 4"),
+      expect.stringContaining("Malik, Sara saved Doc 5"),
+    ]);
+    // Wide, the clauses stay in the title: the meta line names the collection alone, and a row
+    // that reads well as seen has no separate spoken form.
+    const entries = screen.getAllByTestId("entity-row");
+    expect(
+      entries.map(
+        entry => within(entry).queryByTestId("entity-row-meta")?.textContent
+      )
+    ).toEqual(["posts", "posts", "posts", "posts", "posts"]);
+    expect(entries.map(entry => entry.querySelector(".sr-only"))).toEqual([
+      null,
+      null,
+      null,
+      null,
+      null,
+    ]);
+  });
+
+  describe("below the width that holds the whole phrase", () => {
+    beforeEach(() => screenIsWide(false));
+
+    /** Each drawn row's title, meta line and spoken form, in order. */
+    const rowsSaid = () =>
+      screen.getAllByTestId("entity-row").map(entry => ({
+        title: within(entry).getByTestId("entity-row-title").textContent,
+        meta: within(entry).queryByTestId("entity-row-meta")?.textContent,
+        spoken: entry.querySelector(".sr-only")?.textContent,
+      }));
+
+    it("keeps who acted in the title and moves how it arrived to the meta line, saying it all aloud", () => {
+      draw([
+        row(1, {
+          agentName: "Claude Code",
+          door: "command",
+          approvedVia: "phone",
+        }),
+        row(2, { door: "local" }),
+        row(3, {
+          actorType: "system",
+          userId: "deployment",
+          userName: null,
+          userEmail: null,
+          door: "deploy",
+          deploymentHost: "Vercel build",
+          deploymentCommit: "3f2a1c9d8e7b",
+          approvedVia: "admin",
+        }),
+        row(4),
+      ]);
+      const said = rowsSaid();
+      expect(said.map(r => r.title)).toEqual([
+        // The agent leads its own sentence; who it acted for goes beneath.
+        expect.stringContaining("Claude Code saved Doc 1"),
+        expect.stringContaining("Ana saved Doc 2"),
+        expect.stringContaining(
+          "Deployment (Vercel build, commit 3f2a1c9) saved Doc 3"
+        ),
+        expect.stringContaining("Ana saved Doc 4"),
+      ]);
+      expect(said.map(r => r.meta)).toEqual([
+        "for Ana · approved on phone · posts",
+        "from the command line · posts",
+        "approved in the admin · posts",
+        "posts",
+      ]);
+      // Heard as the whole sentence, clauses in place; a row with none reads well as seen.
+      // Heard with the collection and when after it, which the hidden row text would have said.
+      const thenSaid = /, posts, \S.*$/;
+      expect(
+        said.map(r => r.spoken?.replace(thenSaid, ", posts, <when>"))
+      ).toEqual([
+        "Claude Code, for Ana, approved on phone, saved Doc 1, posts, <when>",
+        "Ana, from the command line, saved Doc 2, posts, <when>",
+        "Deployment (Vercel build, commit 3f2a1c9), approved in the admin, saved Doc 3, posts, <when>",
+        undefined,
+      ]);
+    });
+
+    it("says a run's count in the title and aloud, with the clauses heard in place", () => {
+      draw([row(1, { door: "local", count: 3 })]);
+      const [said] = rowsSaid();
+      expect(said?.title).toContain("Ana saved Doc 1 · 3 times");
+      expect(said?.meta).toBe("from the command line · posts");
+      expect(said?.spoken).toMatch(
+        /^Ana, from the command line, saved Doc 1, 3 times, posts, \S/
+      );
+    });
+
+    it("keeps the whole phrase in a large card's table, which has the room", () => {
+      draw([row(1, { agentName: "Claude Code", approvedVia: "phone" })], {
+        tier: "large",
+      });
+      const [tableRow] = screen.getAllByTestId("list-card-table-row");
+      expect(tableRow).toHaveTextContent(
+        "Claude Code, for Ana, approved on phone, saved Doc 1"
+      );
+      // No column for the clauses the title already says.
+      expect(
+        screen.queryByRole("columnheader", { name: "How" })
+      ).not.toBeInTheDocument();
+    });
   });
 
   describe("a deletion", () => {

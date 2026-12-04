@@ -231,6 +231,8 @@ vi.mock("./publish-offer", () => ({
   usePublishOffer: () => null,
   useFormPublishOffer: () => null,
   usePublishQuestion: () => ({ offer: () => Promise.resolve(), dialog: null }),
+  // No other blocks field of the document's: the editor stores its own.
+  useBlocksDocuments: () => null,
   // Page checks asks which parts aren't published; answered as unknown, so
   // it lists none and these tests stay on what they test.
   askReadiness: async () => null,

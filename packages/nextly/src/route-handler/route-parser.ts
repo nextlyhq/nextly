@@ -3404,11 +3404,39 @@ function parseWebhookRoutes(
 // ============================================================================
 
 /**
+ * Parse the AI routes.
+ *
+ *   GET /api/ai/status → getAIStatus
+ *
+ * The handler owns its own auth: any signed-in caller, judged on their own
+ * grants.
+ */
+function parseAIRoutes(
+  id: string | undefined,
+  extra: readonly unknown[],
+  httpMethod: string,
+  routeParams: Record<string, string>
+): ParsedRoute | null {
+  // Only the documented path: a trailing segment is a different path.
+  if (extra.some(segment => segment !== undefined)) return null;
+  if (httpMethod !== "GET" || id !== "status") return null;
+  return {
+    service: "ai",
+    operation: "single",
+    method: "getAIStatus",
+    routeParams,
+  };
+}
+
+/**
  * Parse the notices routes: the signed-in person's own notices.
  *
  *   GET  /api/notices        → getNotices
  *   GET  /api/notices/count  → getNoticeCount
  *   POST /api/notices/read   → markNoticesRead
+ *   POST /api/notices/unread → markNoticesUnread
+ *   POST /api/notices/done   → markNoticesDone
+ *   POST /api/notices/undone → markNoticesUndone
  *
  * The handler owns its own auth: the person is always the signed-in user, so
  * no route carries a user.
@@ -3419,13 +3447,16 @@ function parseNoticeRoutes(
   httpMethod: string,
   routeParams: Record<string, string>
 ): ParsedRoute | null {
-  // Only the three documented paths: a trailing segment is a different path,
+  // Only the documented paths: a trailing segment is a different path,
   // and `POST /api/notices/read/anything` must not mark anything read.
   if (extra.some(segment => segment !== undefined)) return null;
   const routes: Record<string, { operation: OperationType; method: string }> = {
     "GET ": { operation: "list", method: "getNotices" },
     "GET count": { operation: "count", method: "getNoticeCount" },
     "POST read": { operation: "update", method: "markNoticesRead" },
+    "POST unread": { operation: "update", method: "markNoticesUnread" },
+    "POST done": { operation: "update", method: "markNoticesDone" },
+    "POST undone": { operation: "update", method: "markNoticesUndone" },
   };
   const route = routes[`${httpMethod} ${id ?? ""}`];
   return route === undefined
@@ -3632,10 +3663,15 @@ function parseDocumentLockRoutes(
  *   POST /files/:slug/uploads               → startFileUpload
  *   POST /files/:slug/uploads/:id/complete  → completeFileUpload
  *   GET  /files/:slug/:id/download          → downloadFile
+ *   PUT  /files/local/:token                → receiveLocalFile
+ *   GET  /files/local/:token                → sendLocalFile
  *
  * Exact paths only: anything longer or of another method is no route, so a
  * mistyped path 404s rather than being taken for a near one. The handler owns
- * its authentication, which judges staff and signed-in people alike.
+ * its authentication, which judges staff and signed-in people alike. The two
+ * `local` routes are the ends of the local disk's signed private-file links,
+ * judged by their token alone; neither shape is one a collection's own routes
+ * take, so a collection named `local` keeps all of its routes.
  */
 function parseFileRoutes(
   slug: string | undefined,
@@ -3646,6 +3682,15 @@ function parseFileRoutes(
   routeParams: Record<string, string>
 ): ParsedRoute | null {
   if (!slug || subresource === undefined) return null;
+  const localLink = parseLocalFileLink(
+    slug,
+    subresource,
+    uploadId,
+    rest,
+    httpMethod,
+    routeParams
+  );
+  if (localLink !== null) return localLink;
   if (httpMethod === "GET") {
     return uploadId === "download" && rest.length === 0
       ? {
@@ -3671,6 +3716,38 @@ function parseFileRoutes(
       operation: "update",
       method: "completeFileUpload",
       routeParams: { ...routeParams, slug, uploadId },
+    };
+  }
+  return null;
+}
+
+/**
+ * A signed link of the local disk's private store: `PUT` sends a file's
+ * bytes, `GET` fetches them, both at `/files/local/:token` exactly.
+ */
+function parseLocalFileLink(
+  slug: string,
+  token: string,
+  next: string | undefined,
+  rest: string[],
+  httpMethod: string,
+  routeParams: Record<string, string>
+): ParsedRoute | null {
+  if (slug !== "local" || next !== undefined || rest.length > 0) return null;
+  if (httpMethod === "PUT") {
+    return {
+      service: "files",
+      operation: "update",
+      method: "receiveLocalFile",
+      routeParams: { ...routeParams, token },
+    };
+  }
+  if (httpMethod === "GET") {
+    return {
+      service: "files",
+      operation: "single",
+      method: "sendLocalFile",
+      routeParams: { ...routeParams, token },
     };
   }
   return null;
@@ -4046,6 +4123,17 @@ export function parseRestRoute(
   // Handle the background job trigger
   if (resource === "jobs") {
     const result = parseJobRoutes(id, subresource, httpMethod, routeParams);
+    if (result) return result;
+  }
+
+  // Handle the AI routes
+  if (resource === "ai") {
+    const result = parseAIRoutes(
+      id,
+      [subresource, subId, ...additionalParams],
+      httpMethod,
+      routeParams
+    );
     if (result) return result;
   }
 

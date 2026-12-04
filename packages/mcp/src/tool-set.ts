@@ -1,0 +1,737 @@
+/**
+ * The adapter: a door's MCP tools, built once from the operations marked for
+ * agents, and served per request for one caller.
+ *
+ * `buildToolSet` runs when the door starts. It names every tool, gives it a
+ * title, a description, its input and output JSON Schemas and its four hints,
+ * and checks the names against the adapter's table; any problem stops the
+ * door from starting, naming the tool. Nothing about a tool's definition is
+ * computed again.
+ *
+ * `serve` runs per request. It binds the caller, filters the prebuilt list to
+ * the tools the caller may use, and answers `tools/list` and `tools/call` on
+ * the protocol library's `Server`. A tool the caller may not use is refused
+ * exactly as one that doesn't exist. Old names of renamed tools are accepted
+ * but never listed.
+ *
+ * @module tool-set
+ * @experimental
+ */
+import {
+  ProtocolError,
+  ProtocolErrorCode,
+  type CallToolResult,
+  type Server,
+  type Tool,
+} from "@modelcontextprotocol/server";
+import { NextlyError } from "nextly/errors";
+
+import {
+  answerText,
+  conciseCut,
+  MAX_ANSWER_CHARACTERS,
+  type AnswerContext,
+} from "./answers";
+import { decodeCursor, encodeCursor } from "./cursors";
+import {
+  errorAnswer,
+  logSafely,
+  nearestNames,
+  newRequestId,
+  type ToolLogger,
+} from "./errors";
+import { hintsFor, type ToolHints } from "./hints";
+import {
+  nameMapOf,
+  startUpRefusal,
+  TOOL_TABLE,
+  type ResolvedName,
+  type ToolTableRow,
+} from "./names";
+import type {
+  AgentOperation,
+  Door,
+  OperationOutcome,
+  OperationPage,
+  OperationSource,
+  SchemaResult,
+} from "./operation";
+import {
+  AFTER_KEY,
+  DEFAULT_PAGE_SIZE,
+  FORMAT_KEY,
+  FORMATS,
+  LIMIT_KEY,
+  MAX_PAGE_SIZE,
+  PAGE_KEY,
+  propertiesOf,
+  toolSchemas,
+  type AnswerFormat,
+} from "./schemas";
+
+/** The most elements (array entries and object keys) one call's arguments may hold. */
+export const DEFAULT_MAX_INPUT_ELEMENTS = 10_000;
+
+/** One tool as the door serves it, built once. */
+export interface ServedTool {
+  readonly name: string;
+  readonly title: string;
+  readonly description: string;
+  readonly inputSchema: Readonly<Record<string, unknown>>;
+  readonly outputSchema: Readonly<Record<string, unknown>>;
+  readonly annotations: ToolHints;
+  /** Whether it pages, taking `limit` and `after` and answering with `page`. */
+  readonly paged: boolean;
+  /** The old names it still answers to, unlisted. */
+  readonly oldNames: readonly string[];
+  readonly operation: AgentOperation;
+  /** The tool's entry in `tools/list`, the same object for every request. */
+  readonly definition: Tool;
+}
+
+/** What a door decides when it builds its tools. */
+export interface ToolSetOptions {
+  /** The door these tools are for; only operations that run on it are served. */
+  readonly door: Door;
+  /** The most elements one call's arguments may hold. */
+  readonly maxInputElements?: number;
+}
+
+/** What one request binds: who is calling, and what they may use. */
+export interface ToolBinding<Caller> {
+  readonly caller: Caller;
+  /**
+   * Whether this caller may use `operation`. Leaving it out allows every
+   * served tool; the operation engine still checks permission on each run.
+   */
+  allows?(operation: AgentOperation): boolean;
+  /** The site's address, such as `https://example.com`, for admin links. */
+  readonly adminOrigin?: string;
+  readonly logger: ToolLogger;
+  /** This request's ID; a fresh one per call when left out. */
+  requestId?(): string;
+}
+
+/** A door's tools, built once. */
+export interface ToolSet<Caller> {
+  readonly door: Door;
+  /** Every tool the door serves, in the order the operations were given. */
+  readonly tools: readonly ServedTool[];
+  /**
+   * Answers `tools/list` and `tools/call` on `server` for one caller. Call it
+   * before the server connects; it declares the tools capability.
+   */
+  serve(server: Server, binding: ToolBinding<Caller>): void;
+}
+
+/** Whether `operation` is marked for agents and runs on `door`. */
+function servedOn(operation: AgentOperation, door: Door): boolean {
+  return operation.chatExposed && operation.doors.includes(door);
+}
+
+/** The operation's summary without a closing full stop, as a title. */
+function titleOf(operation: AgentOperation): string {
+  return operation.summary.replace(/\.\s*$/, "");
+}
+
+/** One tool's definition, built once, or the problems that stop it being served. */
+function servedTool(
+  name: string,
+  operation: AgentOperation
+): ServedTool | { readonly problems: readonly string[] } {
+  const schemas = toolSchemas(name, operation);
+  if ("problems" in schemas) return schemas;
+  const title = titleOf(operation);
+  const annotations = Object.freeze(hintsFor(operation));
+  const definition: Tool = Object.freeze({
+    name,
+    title,
+    description: operation.description,
+    inputSchema: schemas.input as Tool["inputSchema"],
+    outputSchema: schemas.output,
+    annotations,
+  });
+  return Object.freeze({
+    name,
+    title,
+    description: operation.description,
+    inputSchema: schemas.input,
+    outputSchema: schemas.output,
+    annotations,
+    paged: schemas.paged,
+    oldNames: Object.freeze(
+      (operation.toolNameAliases ?? []).map(alias => alias.name)
+    ),
+    operation,
+    definition,
+  });
+}
+
+/** How many elements `value` holds, counting past `max` no further. */
+function elementCount(value: unknown, max: number): number {
+  let count = 0;
+  const stack: unknown[] = [value];
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (node === null || typeof node !== "object") continue;
+    const children: unknown[] = Array.isArray(node)
+      ? node
+      : Object.keys(node).map(key => (node as Record<string, unknown>)[key]);
+    for (const child of children) {
+      count++;
+      if (count > max) return count;
+      if (child !== null && typeof child === "object") stack.push(child);
+    }
+  }
+  return count;
+}
+
+function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** A validation refusal for one input, in core's validation shape. */
+function inputRefusal(path: string, message: string): NextlyError {
+  return NextlyError.validation({
+    errors: [{ path, code: "INVALID_INPUT", message }],
+  });
+}
+
+/** An issue's path as dotted text, a keyed segment (`{ key }`) by its key. */
+function issuePath(path: Issue["path"]): string {
+  return (path ?? [])
+    .map(part => String(typeof part === "object" ? part.key : part))
+    .join(".");
+}
+
+/** Standard Schema issues as core's validation refusal. */
+type Issue = Extract<SchemaResult, { issues: unknown }>["issues"][number];
+
+function issuesRefusal(issues: readonly Issue[]): NextlyError {
+  return NextlyError.validation({
+    errors: issues.map(issue => ({
+      path: issuePath(issue.path),
+      code: "INVALID",
+      message: issue.message.endsWith(".")
+        ? issue.message
+        : `${issue.message}.`,
+    })),
+  });
+}
+
+/** What the call's arguments ask of the adapter, and what goes to the operation. */
+interface PreparedCall {
+  /**
+   * The input as the operation's schema parsed it, whatever value that is: a
+   * schema may transform the object it checks into something else.
+   */
+  readonly input: unknown;
+  /**
+   * The inputs as the caller sent them, before the operation's schema parsed
+   * them: what a cursor is fingerprinted on, both when it is handed out and
+   * when it comes back, so defaults a schema fills in can't make the two
+   * differ.
+   */
+  readonly query: Readonly<Record<string, unknown>>;
+  readonly format: AnswerFormat;
+}
+
+/** A call refused before its operation runs, with the names to suggest. */
+interface RefusedCall {
+  readonly refused: NextlyError;
+  readonly suggestions?: readonly string[];
+}
+
+function isRefused(value: object): value is RefusedCall {
+  return "refused" in value;
+}
+
+/** The refusal for arguments that are too large or not an object, if they are. */
+function shapeRefusal(
+  args: unknown,
+  maxElements: number
+): RefusedCall | undefined {
+  if (elementCount(args, maxElements) > maxElements) {
+    return {
+      refused: new NextlyError({
+        code: "PAYLOAD_TOO_LARGE",
+        publicMessage: `The arguments hold more than ${maxElements} elements, the most one call may send.`,
+      }),
+    };
+  }
+  if (args !== undefined && !isRecord(args)) {
+    return { refused: inputRefusal("", "The arguments must be an object.") };
+  }
+  return undefined;
+}
+
+/** The refusal for an input the tool doesn't take, with the close names it does. */
+function unknownKeyRefusal(
+  tool: ServedTool,
+  raw: Readonly<Record<string, unknown>>
+): RefusedCall | undefined {
+  if (tool.inputSchema.additionalProperties !== false) return undefined;
+  const known = Object.keys(propertiesOf(tool.inputSchema) ?? {});
+  const unknownKey = Object.keys(raw).find(key => !known.includes(key));
+  if (unknownKey === undefined) return undefined;
+  return {
+    refused: NextlyError.validation({
+      errors: [
+        {
+          path: unknownKey,
+          code: "UNKNOWN_KEY",
+          message: "This tool takes no input by this name.",
+        },
+      ],
+    }),
+    suggestions: nearestNames(unknownKey, known),
+  };
+}
+
+/** The answer format the call asks for, the default when it names none. */
+function formatOf(
+  raw: Readonly<Record<string, unknown>>
+): AnswerFormat | RefusedCall {
+  // Only a missing value takes the default: an explicit null is refused.
+  const format = raw[FORMAT_KEY] === undefined ? FORMATS[0] : raw[FORMAT_KEY];
+  return format === "concise" || format === "detailed"
+    ? format
+    : { refused: inputRefusal(FORMAT_KEY, 'Must be "concise" or "detailed".') };
+}
+
+/** The page size the call asks for, the default when it names none. */
+function limitOf(
+  input: Readonly<Record<string, unknown>>
+): number | RefusedCall {
+  // Only a missing value takes the default: an explicit null is refused.
+  const asked =
+    input[LIMIT_KEY] === undefined ? DEFAULT_PAGE_SIZE : input[LIMIT_KEY];
+  const valid =
+    typeof asked === "number" &&
+    Number.isInteger(asked) &&
+    asked >= 1 &&
+    asked <= MAX_PAGE_SIZE;
+  return valid
+    ? asked
+    : {
+        refused: inputRefusal(
+          LIMIT_KEY,
+          `Must be a whole number from 1 to ${MAX_PAGE_SIZE}.`
+        ),
+      };
+}
+
+/**
+ * The operation's own cursor inside the call's `after`, or `undefined` when
+ * the call sent none.
+ */
+function cursorOf(
+  tool: ServedTool,
+  input: Readonly<Record<string, unknown>>
+): { readonly next: string } | RefusedCall | undefined {
+  const after = input[AFTER_KEY];
+  if (after === undefined) return undefined;
+  if (typeof after !== "string") {
+    return {
+      refused: inputRefusal(
+        AFTER_KEY,
+        "Must be the `page.next` cursor from an earlier answer."
+      ),
+    };
+  }
+  const decoded = decodeCursor(after, tool.name, input);
+  if (!("problem" in decoded)) return decoded;
+  return {
+    refused: inputRefusal(
+      AFTER_KEY,
+      `The cursor ${decoded.problem}; send \`page.next\` from the previous answer of this tool, with the same other inputs.`
+    ),
+  };
+}
+
+/** For a list tool, sets the call's page size and unwraps its cursor, or answers the refusal. */
+function paging(
+  tool: ServedTool,
+  input: Record<string, unknown>
+): RefusedCall | undefined {
+  if (!tool.paged) return undefined;
+  const limit = limitOf(input);
+  if (typeof limit !== "number") return limit;
+  input[LIMIT_KEY] = limit;
+  const cursor = cursorOf(tool, input);
+  if (cursor && isRefused(cursor)) return cursor;
+  if (cursor) input[AFTER_KEY] = cursor.next;
+  return undefined;
+}
+
+/** The call's arguments checked and split, or why they were refused. */
+async function prepareCall(
+  tool: ServedTool,
+  args: unknown,
+  maxElements: number
+): Promise<PreparedCall | RefusedCall> {
+  const shape = shapeRefusal(args, maxElements);
+  if (shape) return shape;
+  const raw: Readonly<Record<string, unknown>> = isRecord(args) ? args : {};
+  const unknownKey = unknownKeyRefusal(tool, raw);
+  if (unknownKey) return unknownKey;
+  const format = formatOf(raw);
+  if (typeof format !== "string") return format;
+  const input: Record<string, unknown> = { ...raw };
+  delete input[FORMAT_KEY];
+  const pagingRefusal = paging(tool, input);
+  if (pagingRefusal) return pagingRefusal;
+  const checked = await tool.operation.input["~standard"].validate(input);
+  if (checked.issues) return { refused: issuesRefusal(checked.issues) };
+  return {
+    input: checked.value,
+    query: input,
+    format,
+  };
+}
+
+/**
+ * The result as the operation's own output schema parsed it, when the outcome
+ * keeps the operation's contract: its result meets that schema, and a list
+ * tool's outcome says where the list stands. One that doesn't is a defect:
+ * logged by what was wrong, never by its values, and answered as an internal
+ * error rather than sent on. A list answered with no page would otherwise read
+ * as complete, hiding every row after the first page. The parsed value is what
+ * the answer carries, so a schema that fills in a default sends it.
+ */
+async function validResult(
+  tool: ServedTool,
+  outcome: OperationOutcome,
+  logger: ToolLogger,
+  requestId: string
+): Promise<{ readonly result: unknown } | undefined> {
+  const context = { requestId, tool: tool.name, operation: tool.operation.id };
+  if (tool.paged && outcome.page === undefined) {
+    logSafely(
+      logger,
+      "@nextlyhq/mcp: a list operation answered without its page",
+      context
+    );
+    return undefined;
+  }
+  const checked = await tool.operation.output["~standard"].validate(
+    outcome.result
+  );
+  if (!checked.issues) return { result: checked.value };
+  logSafely(
+    logger,
+    "@nextlyhq/mcp: an operation's result failed its output schema",
+    {
+      ...context,
+      paths: checked.issues.map(issue => issuePath(issue.path)),
+    }
+  );
+  return undefined;
+}
+
+/**
+ * The result in the format the call asked for, and the format it is in: the
+ * concise cut, or the full result (so `detailed`) whenever the cut would not
+ * pass the operation's own schema, or the full result when `detailed` was
+ * asked for. The answer's words follow the format the data is in.
+ */
+async function inFormat(
+  tool: ServedTool,
+  result: unknown,
+  format: AnswerFormat
+): Promise<{ readonly data: unknown; readonly format: AnswerFormat }> {
+  if (format !== "concise") return { data: result, format };
+  const cut = conciseCut(result, tool.outputSchema);
+  const checked = await tool.operation.output["~standard"].validate(cut);
+  return checked.issues
+    ? { data: result, format: "detailed" }
+    : { data: cut, format };
+}
+
+/**
+ * The `page` a list answer carries: the operation's cursor wrapped for this
+ * tool and query, the page size the operation used, and its total and
+ * truncation when it gave them.
+ */
+function pageData(
+  tool: string,
+  page: OperationPage,
+  query: Readonly<Record<string, unknown>>
+): Record<string, unknown> {
+  const optional = Object.entries({
+    total: page.total,
+    truncated: page.truncated,
+  }).filter(([, value]) => value !== undefined);
+  return {
+    next: page.next === null ? null : encodeCursor(tool, query, page.next),
+    limit: page.limit,
+    ...Object.fromEntries(optional),
+  };
+}
+
+/** The data an answer carries, and its format: the result in its format, with a list tool's page beside it. */
+async function answerData(
+  tool: ServedTool,
+  result: unknown,
+  page: OperationPage | undefined,
+  prepared: PreparedCall
+): Promise<{ readonly data: unknown; readonly format: AnswerFormat }> {
+  const formatted = await inFormat(tool, result, prepared.format);
+  // A list outcome always has its page here: `validResult` refused any without one.
+  if (!tool.paged || !isRecord(formatted.data) || !page) return formatted;
+  return {
+    data: {
+      ...formatted.data,
+      [PAGE_KEY]: pageData(tool.name, page, prepared.query),
+    },
+    format: formatted.format,
+  };
+}
+
+/** What the Markdown answer needs besides the data. */
+function answerContext(
+  tool: ServedTool,
+  format: AnswerFormat,
+  adminOrigin: string | undefined,
+  resolved: ResolvedName
+): AnswerContext {
+  const renamed =
+    resolved.renamedFrom === undefined
+      ? undefined
+      : {
+          from: resolved.renamedFrom,
+          to: resolved.name,
+          removableFrom: resolved.removableFrom ?? "",
+        };
+  return {
+    title: tool.title,
+    format,
+    paged: tool.paged,
+    ...(adminOrigin === undefined ? {} : { adminOrigin }),
+    ...(renamed ? { renamed } : {}),
+  };
+}
+
+/**
+ * The refusal for an answer over the cap. A read says how to ask for less. A
+ * tool that changes something has already run when its answer is measured, so
+ * it says so, and points to checking what changed rather than calling again,
+ * which would make the change twice.
+ */
+function answerTooLarge(tool: ServedTool): NextlyError {
+  const limit = `${MAX_ANSWER_CHARACTERS} characters`;
+  return new NextlyError({
+    code: "PAYLOAD_TOO_LARGE",
+    publicMessage: tool.annotations.readOnlyHint
+      ? `The answer would be longer than ${limit}, so none of it was sent.`
+      : `The action ran, but its answer would be longer than ${limit}, so none of it was sent.`,
+  });
+}
+
+/** What to do after a tool that changes something has run but its answer couldn't be sent. */
+const ALREADY_RAN =
+  "The action already ran, so don't call it again to see the answer: check what changed with a read tool instead.";
+
+/** What to do after an answer over the cap, for a read and for a tool that changes something. */
+function answerTooLargeNext(tool: ServedTool): string {
+  return tool.annotations.readOnlyHint
+    ? `Ask for less: name fewer fields with \`fields\`, set a smaller \`${LIMIT_KEY}\`, add a filter, or use \`format: "concise"\`, then call again.`
+    : ALREADY_RAN;
+}
+
+/**
+ * This call's request ID: the door's, or a fresh one when the door gives none,
+ * gives something that isn't text, or throws. The door's function runs before
+ * anything can be answered, so a throw from it, or a value the answer can't
+ * write, would reach the protocol library, which sends the thrown message to
+ * the agent.
+ */
+function requestIdFor(binding: ToolBinding<unknown>): string {
+  try {
+    const given: unknown = binding.requestId?.();
+    return typeof given === "string" ? given : newRequestId();
+  } catch {
+    return newRequestId();
+  }
+}
+
+/**
+ * Builds a door's tools from `source`, once. Throws (`INVALID_INPUT`) with
+ * every problem found when any tool can't be served: no row in the table, a
+ * bad name, a schema that can't describe itself. Every tool is checked
+ * against the adapter's own table, which no door can replace.
+ */
+export function buildToolSet<Caller>(
+  source: OperationSource<Caller>,
+  options: ToolSetOptions
+): ToolSet<Caller> {
+  return toolSetWithTable(source, options, TOOL_TABLE);
+}
+
+/**
+ * {@link buildToolSet} against `table` instead of the adapter's own, for the
+ * package's tests, whose fixture operations have no row there. The package's
+ * entry point doesn't export it, so a door can't serve a tool the reviewed
+ * table doesn't name.
+ */
+export function toolSetWithTable<Caller>(
+  source: OperationSource<Caller>,
+  options: ToolSetOptions,
+  table: readonly ToolTableRow[]
+): ToolSet<Caller> {
+  const maxInputElements =
+    options.maxInputElements ?? DEFAULT_MAX_INPUT_ELEMENTS;
+  const named = source.operations
+    .filter(operation => servedOn(operation, options.door))
+    .map(operation => ({ name: source.toolNameOf(operation), operation }));
+
+  const names = nameMapOf(named, table);
+  const problems = [...names.problems];
+  const tools: ServedTool[] = [];
+  for (const { name, operation } of named) {
+    const tool = servedTool(name, operation);
+    if ("problems" in tool) problems.push(...tool.problems);
+    else tools.push(tool);
+  }
+  if (problems.length > 0) throw startUpRefusal(problems);
+  const nameMap = names.map;
+  const byName = new Map(tools.map(tool => [tool.name, tool]));
+
+  /** Runs `tool` for `binding`'s caller and answers, or answers the refusal. */
+  async function call(
+    server: Server,
+    binding: ToolBinding<Caller>,
+    resolved: ResolvedName,
+    tool: ServedTool,
+    args: unknown
+  ): Promise<CallToolResult> {
+    const requestId = requestIdFor(binding);
+    const refuse = (
+      error: unknown,
+      extra: {
+        readonly next?: string;
+        readonly suggestions?: readonly string[];
+      } = {}
+    ): CallToolResult =>
+      errorAnswer(error, {
+        requestId,
+        logger: binding.logger,
+        tool: tool.name,
+        ...extra,
+      });
+    let prepared: PreparedCall;
+    let outcome: OperationOutcome;
+    try {
+      const checked = await prepareCall(tool, args, maxInputElements);
+      if (isRefused(checked)) {
+        return refuse(checked.refused, {
+          ...(checked.suggestions ? { suggestions: checked.suggestions } : {}),
+        });
+      }
+      prepared = checked;
+      outcome = await source.run(
+        tool.operation,
+        prepared.input,
+        binding.caller
+      );
+    } catch (error) {
+      return refuse(error);
+    }
+    // From here the operation has run: a tool that changes something must not
+    // be told to try again whatever goes wrong now, or the change is made
+    // twice.
+    const afterRun = tool.annotations.readOnlyHint ? {} : { next: ALREADY_RAN };
+    try {
+      return await answerFor(
+        server,
+        { binding, resolved, tool, prepared, outcome, requestId },
+        refuse,
+        afterRun
+      );
+    } catch (error) {
+      return refuse(error, afterRun);
+    }
+  }
+
+  /**
+   * The answer for an operation that has run: its result checked against its
+   * own schema, put in the asked format, measured against the cap, and sent.
+   * Every refusal here carries `afterRun`, so a tool that changed something is
+   * never told to try again.
+   */
+  async function answerFor(
+    server: Server,
+    run: {
+      readonly binding: ToolBinding<Caller>;
+      readonly resolved: ResolvedName;
+      readonly tool: ServedTool;
+      readonly prepared: PreparedCall;
+      readonly outcome: OperationOutcome;
+      readonly requestId: string;
+    },
+    refuse: (
+      error: unknown,
+      extra?: { readonly next?: string }
+    ) => CallToolResult,
+    afterRun: { readonly next?: string }
+  ): Promise<CallToolResult> {
+    const { binding, resolved, tool, prepared, outcome, requestId } = run;
+    const valid = await validResult(tool, outcome, binding.logger, requestId);
+    if (!valid) return refuse(NextlyError.internal(), afterRun);
+    const { data, format } = await answerData(
+      tool,
+      valid.result,
+      outcome.page,
+      prepared
+    );
+    const text = answerText(
+      data,
+      answerContext(tool, format, binding.adminOrigin, resolved)
+    );
+    if (text.length > MAX_ANSWER_CHARACTERS) {
+      return refuse(answerTooLarge(tool), { next: answerTooLargeNext(tool) });
+    }
+    return server.projectCallToolResult(
+      {
+        content: [{ type: "text", text }],
+        // Every JSON value, not only objects: the protocol library wraps a
+        // list or a single value for the revisions that need an object.
+        structuredContent: data,
+      },
+      tool.outputSchema
+    );
+  }
+
+  return Object.freeze({
+    door: options.door,
+    tools: Object.freeze(tools),
+    serve(server: Server, binding: ToolBinding<Caller>): void {
+      // Filtered once for this request: the definitions themselves are the
+      // ones built at start-up.
+      const visible = tools.filter(
+        tool => binding.allows?.(tool.operation) ?? true
+      );
+      const visibleNames = new Set(visible.map(tool => tool.name));
+      server.registerCapabilities({ tools: { listChanged: false } });
+      server.setRequestHandler("tools/list", () => ({
+        tools: visible.map(tool => tool.definition),
+      }));
+      server.setRequestHandler("tools/call", async request => {
+        const resolved = nameMap.resolve(request.params.name);
+        const tool = resolved ? byName.get(resolved.name) : undefined;
+        if (!resolved || !tool || !visibleNames.has(tool.name)) {
+          // One answer for a tool that doesn't exist and one this caller may
+          // not use, so a refusal tells nobody what else the door serves.
+          const close = nearestNames(request.params.name, [...visibleNames]);
+          throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            close.length > 0
+              ? `Unknown tool. Close names you may use: ${close.join(", ")}. Call tools/list for every tool you may use.`
+              : "Unknown tool. Call tools/list for every tool you may use."
+          );
+        }
+        return call(server, binding, resolved, tool, request.params.arguments);
+      });
+    },
+  });
+}

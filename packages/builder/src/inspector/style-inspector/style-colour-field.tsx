@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * The colour field: its picker, trigger, custom colour and colour variables,
+ * The colour field: its picker, trigger, custom colour and the site's colours,
  * the contrast note against its partner colour, and the rules for how the
  * picker closes when another control writes the same value.
  *
@@ -17,18 +17,22 @@ import {
   type StyleLeaf,
   type StyleValue,
 } from "@nextlyhq/blocks-engine";
-import { ColorPicker, Popover, PopoverTrigger } from "@nextlyhq/ui";
+import { Popover, PopoverTrigger, TooltipProvider } from "@nextlyhq/ui";
 import { ChevronDown } from "lucide-react";
 import * as React from "react";
 
 import { isElement } from "../../canvas/dom-kind";
-import { ChoiceList } from "../../choice-list";
-import { useLiveGesture } from "../../live-gesture";
+import { ChromeTooltip } from "../../shared/chrome-tooltip";
+import {
+  COLOUR_PICKER_WORDS,
+  CONTRAST_DETAIL_WORDS,
+  DARK_MODE_NOTE_WORDS,
+} from "../../glossary/editor-words";
+import { useLiveGesture } from "../../shared/live-gesture";
 import { HiddenColours } from "../../panels/design/built-in-colours";
 import {
   RecentColoursStore,
   rememberColour,
-  useRecentColours,
 } from "../../panels/design/recent-colours";
 import {
   focusAfterUnlink,
@@ -36,7 +40,7 @@ import {
   VariableTipped,
   variableTip,
 } from "../../panels/design/variable-choice";
-import { ColourPair, swatchStyle } from "../../panels/design/variable-swatch";
+import { contrastWords } from "../../panels/design/variable-contrast";
 import { BuilderPopoverContent } from "../../popups/builder-popover";
 import type { PreferenceStore } from "../../shell-state";
 import {
@@ -48,16 +52,29 @@ import {
   variablesFor,
   contrastAtLeaf,
   contrastPartnerOf,
-  contrastRatioText,
+  contrastRoleOf,
+  offersNoColour,
   type SiteVariable,
 } from "../../styles/style-colour";
 import type { StyleControl } from "../../styles/style-controls";
 import { readStyleValue, type StyleAddress } from "../../styles/style-values";
 import { useFieldDescription } from "../css-hint";
 
-import { InheritedValue } from "./inherited-value";
+import {
+  ColourChoices,
+  CustomColour,
+  type ColourListing,
+} from "./colour-picker-choices";
+import { InheritedName, InheritedValue } from "./inherited-value";
 import type { CommitOutcome } from "./style-field-surroundings";
 import { useDraft, TextField, useTypesLive } from "./style-text-field";
+import {
+  connectSuggestion,
+  TypedRefusalLine,
+  useTypedColourCommit,
+  useTypedRefusal,
+} from "./typed-colour-commit";
+import { TypedColourSuggestions } from "./typed-colour-suggestions";
 
 /**
  * Whether Control held with a primary press means a CONTEXT MENU here.
@@ -314,9 +331,13 @@ export function ColourField({
   onType?: ((value: StyleValue | null) => CommitOutcome) | undefined;
 }): React.JSX.Element {
   const noteId = React.useId();
+  // Whether the box writes as it is typed: the text field's own answer, which
+  // is no for a shared style, written once when the edit ends.
+  const typesLive = useTypesLive();
   // Lifted out of the text field because two controls edit one value: a draft
   // private to the field would leave the swatch painting a superseded one.
   const { draft, setDraft, edited, reset, live } = useDraft(stored);
+  const { refused, setRefused, refusalId } = useTypedRefusal(draft);
   const commitColour = rememberingCommit(
     onCommit,
     React.useContext(RecentColoursStore)
@@ -332,12 +353,32 @@ export function ColourField({
   );
   // A keystroke's and a picker move's write.
   const typed = typedOrCommitted(onType, onCommit);
-  const { commitInstead, closed, onColour } = usePickerWrites({
+  const typedCommit = useTypedColourCommit({
+    choices,
+    stored,
+    draft,
+    typesLive,
+    onCommit,
+    commitColour,
+    setRefused,
+  });
+  const picker = usePickerWrites({
     commitColour,
     onMove: typed,
     reset,
     setDraft,
   });
+  // Every other way of writing the value ends what the box refused: the
+  // picker, a recent colour, a suggestion and Unlink alike.
+  const commitInstead = (value: StyleValue | null): CommitOutcome => {
+    setRefused(undefined);
+    return picker.commitInstead(value);
+  };
+  const onColour = (value: string): void => {
+    setRefused(undefined);
+    picker.onColour(value);
+  };
+  const { closed } = picker;
   // What the surface is currently SHOWING: the draft while a literal is being
   // typed, so the swatch follows the field, and the stored value for a
   // reference, which no field is editing. Named once and resolved once, rather
@@ -366,9 +407,12 @@ export function ColourField({
     tokens,
     mode,
     obscuredBy,
-    describedBy,
+    describedBy: describedByAll(refusalId, describedBy),
     noteId,
   });
+  // Refused by the box itself or by the write: either way the text was not
+  // taken, and the box says so.
+  const invalid = describedBy !== undefined || refused !== undefined;
 
   return (
     <>
@@ -383,12 +427,16 @@ export function ColourField({
       >
         <ColourPicker
           shown={shown}
-          choices={choices}
-          tokensRead={tokens !== undefined}
+          listing={{
+            choices,
+            tokens,
+            read: tokens !== undefined,
+            stored,
+            offersNone: offersNoColour(control.leaf),
+          }}
           reference={reference}
           referenceLabel={storedLabel}
           referenceTip={heldTip(held, storedLabel, tokens)}
-          customFirst={writtenAsValue(stored)}
           actionName={actionName}
           describedBy={describes}
           invalid={describedBy !== undefined}
@@ -406,9 +454,9 @@ export function ColourField({
            * that has no way to hand a ref down here.
            */
           supersededBy={target => supersedes(target, id)}
-          // A variable, or a recent colour, is one discrete choice rather
-          // than a gesture, so it commits immediately, exactly as the select
-          // and toggle controls do.
+          // A site colour, a recent one, "Not set" or "None" is one discrete
+          // choice rather than a gesture, so it commits immediately, exactly
+          // as the select and toggle controls do.
           onChoose={commitInstead}
         />
         {reference === null ? (
@@ -418,22 +466,47 @@ export function ColourField({
           // what the document holds are one contract — and a second copy of it
           // beside the first is what drifts, silently, in the direction of
           // losing an edit.
-          <TextField
-            id={id}
-            control={control}
-            stored={stored}
+          <TypedColourSuggestions
+            fieldId={id}
             draft={draft}
-            setDraft={setDraft}
-            tokens={tokens}
-            describedBy={describes}
-            // The REFUSAL alone. `describes` also carries the contrast verdict,
-            // which is supplementary text and never a complaint.
-            invalid={describedBy !== undefined}
-            live={live}
-            // Remembered among Recent colours once, when the edit ends.
-            onType={typed}
-            onCommit={commitColour}
-          />
+            offered={choices}
+            onChoose={variable =>
+              connectSuggestion(variable, {
+                fieldId: id,
+                typesLive,
+                live,
+                commitColour,
+                commitInstead,
+                clearRefusal: () => setRefused(undefined),
+              })
+            }
+          >
+            {/* Unset, the field names the colour it inherits by its
+                variable ("Primary"), grayed, as a connected field names
+                its own; the swatch beside it is painted in it. */}
+            <InheritedNameHint>
+              <TextField
+                id={id}
+                control={control}
+                stored={stored}
+                draft={draft}
+                setDraft={value => {
+                  // Typed in again: the box's refusal no longer describes it.
+                  setRefused(undefined);
+                  setDraft(value);
+                }}
+                tokens={tokens}
+                describedBy={describes}
+                // The REFUSAL alone. `describes` also carries the contrast
+                // verdict, which is supplementary text and never a complaint.
+                invalid={invalid}
+                live={live}
+                // Remembered among Recent colours once, when the edit ends.
+                onType={typed}
+                onCommit={typedCommit}
+              />
+            </InheritedNameHint>
+          </TypedColourSuggestions>
         ) : (
           <ColourUnlink
             held={held}
@@ -447,21 +520,58 @@ export function ColourField({
           />
         )}
       </div>
-      <ContrastNote id={noteId} contrast={contrast} />
-      <RawColourNote stored={stored} />
+      <TypedRefusalLine
+        id={refusalId}
+        refused={refused}
+        connected={reference !== null}
+      />
+      {/*
+       * The notes a change can bring, in room kept for them, so a note that
+       * appears moves nothing below: a line for the dark-mode note on every
+       * colour, and one more for the contrast readout on a colour with a
+       * partner to be read against.
+       */}
+      <div
+        className="nx-style-inspector__colour-notes"
+        data-reserve={contrastRoleOf(control.leaf) === undefined ? "1" : "2"}
+      >
+        <ContrastNote id={noteId} contrast={contrast} />
+        {/* Advice about the stored colour, not about text that was refused. */}
+        {invalid ? null : <RawColourNote stored={stored} />}
+      </div>
     </>
   );
 }
 
 /**
- * The trigger, and the surface it opens onto: the site's colour variables
- * first, then the author's Recent colours, and a custom colour behind its own
- * button at the end.
+ * The hint a colour field's text shows while unset: the name of the variable
+ * an inherited colour reads, where one does, in place of its value.
+ */
+function InheritedNameHint({
+  children,
+}: {
+  children: React.ReactNode;
+}): React.JSX.Element {
+  const name = React.useContext(InheritedName);
+  const value = React.useContext(InheritedValue);
+  return (
+    <InheritedValue.Provider value={name ?? value}>
+      {children}
+    </InheritedValue.Provider>
+  );
+}
+
+/**
+ * The trigger, and the surface it opens onto: the search, the author's Recent
+ * colours, "Not set", "None (transparent)" where it is offered, the site's
+ * colours in their groups, and "Custom color…" folded at the end
+ * (`colour-picker-choices.tsx`).
  *
- * The variables lead because a variable carries a light and a dark value and a
- * colour written as a value carries one, which the visitor's dark mode cannot
- * change. So the list an author meets first is the one that keeps a page right
- * in both modes, by the names the Variables tab gives them, each with its pair.
+ * The site's colours fill the list because a site colour carries a light and
+ * a dark value and a colour written as a value carries one, which the
+ * visitor's dark mode cannot change. So the list an author meets is the one
+ * that keeps a page right in both modes, by the names the Variables tab gives
+ * them, each with its pair.
  *
  * Its own component because CHOOSING a colour is a different question from
  * showing one: the row owns the stored value and its text, and this owns the
@@ -474,12 +584,10 @@ export function ColourField({
  */
 function ColourPicker({
   shown,
-  choices,
-  tokensRead,
+  listing,
   reference,
   referenceLabel,
   referenceTip,
-  customFirst,
   actionName,
   describedBy,
   invalid,
@@ -491,17 +599,14 @@ function ColourPicker({
 }: {
   /** The resolved colour, or `undefined` when nothing here can resolve one. */
   shown: string | undefined;
-  choices: readonly SiteVariable[];
-  /** Whether the site's variables have arrived; until then the list waits. */
-  tokensRead: boolean;
+  /** What the list offers, and what the field holds, marked in it. */
+  listing: ColourListing;
   /** The identity the value refers to, or `null` for a value or none. */
   reference: string | null;
   /** What that reference is called, for the trigger. */
   referenceLabel: string;
   /** What the held variable is, for the trigger's tooltip; see `variableTip`. */
   referenceTip: string | undefined;
-  /** Whether the custom colour opens already showing. */
-  customFirst: boolean;
   actionName: string;
   /** Everything describing the control: a refusal, a contrast verdict, or both. */
   describedBy: string | undefined;
@@ -535,10 +640,10 @@ function ColourPicker({
    */
   supersededBy: (target: EventTarget | null) => boolean;
   /**
-   * A discrete choice: a variable, as a reference to its identity, or a
-   * recent colour, as it is listed.
+   * A discrete choice: a site colour, as a reference to its identity; a
+   * colour, as it is listed; or `null` for "Not set", which clears the field.
    */
-  onChoose: (value: StyleValue) => void;
+  onChoose: (value: StyleValue | null) => void;
 }): React.JSX.Element {
   // The refusal, and the CSS names while they are shown.
   const described = useFieldDescription(describedBy);
@@ -547,7 +652,9 @@ function ColourPicker({
   // into the next open.
   const superseded = React.useRef(false);
   const [open, setOpen] = React.useState(false);
-  const [custom, setCustom] = React.useState(customFirst);
+  // Folded whenever the picker opens, whatever the field holds: a typed
+  // colour stored here is no reason to cover the site's colours.
+  const [custom, setCustom] = React.useState(false);
   // A colour inherited from another tier is painted while none is set here,
   // and marked so the swatch reads as inherited rather than chosen. Through
   // the same projection as a stored colour, so a site variable or
@@ -558,16 +665,9 @@ function ColourPicker({
   return (
     <Popover
       open={open}
-      onOpenChange={next => {
-        setOpen(next);
-        if (next) {
-          setCustom(customFirst);
-          return;
-        }
-        const own = superseded.current;
-        superseded.current = false;
-        onClosed(own ? "superseded" : "committed");
-      }}
+      onOpenChange={next =>
+        openChanged(next, { setOpen, setCustom, superseded, onClosed })
+      }
     >
       <PickerTrigger
         painted={painted}
@@ -586,11 +686,9 @@ function ColourPicker({
         // so its hex field does not inherit the tab's setting, and a colour
         // code is no more a word than a length is.
         spellCheck={false}
-        // The list takes focus itself, on its search or on its entries; with
-        // no list, the first control, Custom colour, takes it as usual.
-        onOpenAutoFocus={event => {
-          if (choices.length > 0) event.preventDefault();
-        }}
+        // The list takes focus itself, on its search, which every picker
+        // has.
+        onOpenAutoFocus={event => event.preventDefault()}
         /*
          * A PRESS, not any dismissal whose target happens to be such a control.
          *
@@ -613,21 +711,12 @@ function ColourPicker({
             activates(event.detail.originalEvent) && supersededBy(event.target);
         }}
       >
-        <ColourVariables
-          choices={choices}
-          read={tokensRead}
-          current={reference}
-          onPick={identity => {
-            // One discrete choice, committed at once; the close that follows
-            // has nothing left to write.
-            onChoose({ $token: identity });
-            setOpen(false);
-          }}
-        />
-        <RecentColourChoices
-          onPick={onChoose}
-          // One discrete choice, as a variable is: the picker closes.
-          onPicked={setOpen}
+        <ColourChoices
+          listing={listing}
+          // One discrete choice, committed at once; the close that follows
+          // has nothing left to write.
+          onChoose={onChoose}
+          onChosen={() => setOpen(false)}
         />
         <CustomColour
           open={custom}
@@ -636,11 +725,42 @@ function ColourPicker({
           // adjustment starts from what the author sees.
           shown={painted}
           unrepresented={unrepresented}
+          fallback={PICKER_FALLBACK}
           onColour={onColour}
         />
       </BuilderPopoverContent>
     </Popover>
   );
+}
+
+/**
+ * The picker opened or closed. Opened, Custom color is folded again; closed,
+ * the gesture ends as superseded when a control writing this field itself
+ * dismissed it, and as committed otherwise, the mark read once and reset so
+ * it cannot leak into the next open.
+ */
+function openChanged(
+  next: boolean,
+  {
+    setOpen,
+    setCustom,
+    superseded,
+    onClosed,
+  }: {
+    setOpen: (open: boolean) => void;
+    setCustom: (custom: boolean) => void;
+    superseded: { current: boolean };
+    onClosed: (outcome: PickerClose) => void;
+  }
+): void {
+  setOpen(next);
+  if (next) {
+    setCustom(false);
+    return;
+  }
+  const own = superseded.current;
+  superseded.current = false;
+  onClosed(own ? "superseded" : "committed");
 }
 
 /**
@@ -719,7 +839,7 @@ function usePickerWrites({
   reset: () => void;
   setDraft: (value: string) => void;
 }): {
-  commitInstead: (value: StyleValue | null) => void;
+  commitInstead: (value: StyleValue | null) => CommitOutcome;
   closed: (outcome: PickerClose) => void;
   onColour: (value: string) => void;
 } {
@@ -741,14 +861,22 @@ function usePickerWrites({
    * the gesture produced — so clearing it first leaves that close with nothing
    * to write, and the discrete choice is the only edit. One rule expressed
    * once: a second expression of it is what drifts. A recent colour is one
-   * such choice, and joins the front of Recent colours again; a variable or
-   * a clear is no colour of its own and is not remembered.
+   * such choice, and joins the front of Recent colours again, as a site
+   * colour chosen does; a clear, or "None", is no colour and is not
+   * remembered.
    */
-  const commitInstead = (value: StyleValue | null): void => {
+  const commitInstead = (value: StyleValue | null): CommitOutcome => {
     pending.current = null;
+    // Answered back, so a choice whose write is refused can leave focus where
+    // it was. "unchanged" stands only if the gesture ran no write at all.
+    const answer: { outcome: CommitOutcome } = { outcome: "unchanged" };
     // In the gesture's run, so the moves before it and the choice are one
     // step.
-    gesture.end(() => settle(commitColour(value), reset));
+    gesture.end(() => {
+      answer.outcome = commitColour(value);
+      settle(answer.outcome, reset);
+    });
+    return answer.outcome;
   };
   /*
    * The picker closed, whichever outcome that close had.
@@ -842,9 +970,9 @@ function usePickerWrites({
 }
 
 /**
- * A field's commit that also remembers the raw colour it wrote, or chose
- * again, among the author's Recent colours; a refused value is not one, nor
- * a variable or a clear.
+ * A field's commit that also remembers the colour it wrote, or chose again,
+ * among the author's Recent colours, a site colour as the site colour; a
+ * refused value is not one, nor a clear or "None".
  */
 function rememberingCommit(
   onCommit: (value: StyleValue | null) => CommitOutcome,
@@ -855,67 +983,6 @@ function rememberingCommit(
     if (outcome !== "refused") rememberColour(store, value);
     return outcome;
   };
-}
-
-/**
- * Recent colours, between the variables and Custom colour: the last colours
- * this author typed or picked, each a swatch named by its value. Shown while
- * there are none too, saying what will appear, so the place is known.
- */
-function RecentColourChoices({
-  onPick,
-  onPicked,
-}: {
-  onPick: (colour: string) => void;
-  /** Called with `false` once a colour is picked, to close the picker. */
-  onPicked: (open: false) => void;
-}): React.JSX.Element {
-  const headingId = React.useId();
-  const [colours] = useRecentColours();
-  return (
-    <div
-      className="nx-style-inspector__recent"
-      role="group"
-      aria-labelledby={headingId}
-    >
-      <p className="nx-style-inspector__recent-heading" id={headingId}>
-        Recent colours
-      </p>
-      {colours.length === 0 ? (
-        <p className="nx-vars__note nx-style-inspector__recent-none">
-          Colours you type or pick show here.
-        </p>
-      ) : (
-        <div className="nx-style-inspector__recent-list">
-          {colours.map(colour => (
-            <button
-              key={colour}
-              type="button"
-              className="nx-style-inspector__swatch"
-              aria-label={colour}
-              title={colour}
-              // A colour written as a value paints the same anywhere, so it
-              // is painted as it is listed; no variable is ever listed here.
-              style={{ "--nx-swatch": colour } as React.CSSProperties}
-              onClick={() => {
-                onPick(colour);
-                onPicked(false);
-              }}
-            />
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-/**
- * Whether a stored colour is written as a value rather than as a variable: the
- * picker then opens with the controls that made it showing, under the
- * variables. Nothing stored, or a variable, opens on the variables alone.
- */
-function writtenAsValue(stored: StyleValue | undefined): boolean {
-  return stored !== undefined && !isTokenRef(stored);
 }
 
 /**
@@ -954,7 +1021,7 @@ function ColourTrigger({
         {...trigger}
         type="button"
         className="nx-style-inspector__swatch"
-        aria-label={`Colour for ${actionName}`}
+        aria-label={`${COLOUR_PICKER_WORDS.trigger} ${actionName}`}
         {...paint}
       />
     );
@@ -964,7 +1031,7 @@ function ColourTrigger({
       {...trigger}
       type="button"
       className="nx-font-pick__trigger nx-style-inspector__colour-pick"
-      aria-label={`Colour for ${actionName}: ${referenceLabel}`}
+      aria-label={`${COLOUR_PICKER_WORDS.trigger} ${actionName}: ${referenceLabel}`}
       // Green, as every value that comes from a variable is.
       data-bound=""
       {...paint}
@@ -1014,148 +1081,6 @@ function PickerTrigger({
         />
       </PopoverTrigger>
     </VariableTipped>
-  );
-}
-
-/**
- * Custom colour, at the end of the picker: a button that opens the raw
- * picker in place, for the exception a variable does not cover.
- */
-function CustomColour({
-  open,
-  onToggle,
-  shown,
-  unrepresented,
-  onColour,
-}: {
-  open: boolean;
-  onToggle: () => void;
-  /** The resolved colour, or `undefined` when nothing here can resolve one. */
-  shown: string | undefined;
-  /** Whether the stored value is one the picker cannot show. */
-  unrepresented: boolean;
-  onColour: (hex: string) => void;
-}): React.JSX.Element {
-  const regionId = React.useId();
-  return (
-    <div className="nx-style-inspector__custom">
-      <button
-        type="button"
-        className="nx-style-inspector__custom-toggle"
-        aria-expanded={open}
-        aria-controls={regionId}
-        onClick={onToggle}
-      >
-        <span>Custom colour</span>
-        <ChevronDown aria-hidden="true" size={14} />
-      </button>
-      {open ? (
-        <div className="nx-style-inspector__custom-body" id={regionId}>
-          {unrepresented ? (
-            <p className="nx-inspector__note">
-              This value cannot be shown on the picker. Choosing here replaces
-              it.
-            </p>
-          ) : null}
-          <ColorPicker
-            // A fallback only where nothing could be resolved, and it is
-            // never WRITTEN by being shown: the picker reports a colour only
-            // once the author moves something, so opening it over a value it
-            // cannot represent changes nothing.
-            color={shown ?? PICKER_FALLBACK}
-            showAlpha
-            onColorChange={onColour}
-          />
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-/** One colour variable as the picker lists it. */
-interface ColourChoice {
-  readonly key: string;
-  readonly label: string;
-  readonly token: SiteVariable;
-}
-
-/**
- * The site's colour variables, by name, each with its swatch and its light
- * and dark pair; or, for a site with none, a line saying so.
- */
-function ColourVariables({
-  choices,
-  read,
-  current,
-  onPick,
-}: {
-  choices: readonly SiteVariable[];
-  /** Whether the site's variables have arrived. */
-  read: boolean;
-  /** The identity the value refers to, marked in the list. */
-  current: string | null;
-  onPick: (identity: string) => void;
-}): React.JSX.Element {
-  if (!read) {
-    // Not yet arrived is not the same as none: saying "no variables" while
-    // the site's style is still on its way would be wrong for a moment.
-    return (
-      <p
-        className="nx-vars__note nx-style-inspector__no-variables"
-        role="status"
-      >
-        Reading this site&rsquo;s colour variables&hellip;
-      </p>
-    );
-  }
-  if (choices.length === 0) {
-    return (
-      <p className="nx-vars__note nx-style-inspector__no-variables">
-        This site has no colour variables yet.
-      </p>
-    );
-  }
-  const listed: ColourChoice[] = choices.map(token => ({
-    // The IDENTITY as the key, which is what keeps the list stable across a
-    // rename: a key built from the label would remount every renamed
-    // variable's row, and would collide between a renamed variable and a new
-    // one that took its old name.
-    key: token.identity,
-    // Qualified with the identity only where another listed variable shares
-    // this name: two under one name with equal colours are otherwise
-    // indistinguishable, and choosing either stores an identity the author
-    // could not have predicted.
-    label: variableLabel(token, choices),
-    token,
-  }));
-  return (
-    <div className="nx-style-inspector__variables">
-      <ChoiceList
-        choices={listed}
-        currentKey={current ?? undefined}
-        onPick={choice => onPick(choice.token.identity)}
-        label="Colour variables"
-        searchLabel="Search colour variables"
-        noMatch="No colour variables match this search."
-        choiceClassName="nx-style-inspector__variable"
-        renderChoice={choice => (
-          <>
-            <span
-              className="nx-vars__swatch nx-vars__swatch--main"
-              aria-hidden="true"
-              // The RESOLVED colour in the mode the canvas shows, never the
-              // raw value: `var(--brand)` or `currentcolor` painted here would
-              // resolve against the inspector rather than the canvas.
-              style={swatchStyle(choice.token.swatch)}
-            />
-            <span className="nx-style-inspector__variable-name">
-              {choice.label}
-            </span>
-            <ColourPair {...choice.token.pair} />
-          </>
-        )}
-      />
-    </div>
   );
 }
 
@@ -1263,9 +1188,16 @@ function RawColourNote({
   stored: StyleValue | undefined;
 }): React.JSX.Element | null {
   if (!isRawColour(stored)) return null;
+  // One line in its row, the advice in its tooltip and, for a screen reader
+  // reading on, after it.
   return (
     <p className="nx-inspector__note">
-      Not adapted to dark mode. Choose a variable to follow light and dark.
+      <TooltipProvider delayDuration={300}>
+        <ChromeTooltip content={DARK_MODE_NOTE_WORDS.advice}>
+          <span>{DARK_MODE_NOTE_WORDS.note}</span>
+        </ChromeTooltip>
+      </TooltipProvider>
+      <span className="nx-sr-only"> {DARK_MODE_NOTE_WORDS.advice}</span>
     </p>
   );
 }
@@ -1297,13 +1229,31 @@ function ContrastNote({
       // out of the accessibility tree and stop it announcing at all.
       {...(contrast === undefined ? {} : { "data-level": contrast.level })}
     >
-      {contrast === undefined
-        ? ""
-        : `Contrast ${contrastRatioText(contrast)} — ${
-            contrast.passesBodyText
-              ? `passes AA for body text (${contrast.level})`
-              : "below AA for body text"
-          }`}
+      {contrast === undefined ? null : <ContrastWords contrast={contrast} />}
     </p>
+  );
+}
+
+/**
+ * A verdict in the Design panel's words, the ratio after them ("Low contrast
+ * · 1.30:1"), read through the one wording both panels share, with the WCAG
+ * detail in its tooltip and, for a screen reader, after it.
+ */
+function ContrastWords({
+  contrast,
+}: {
+  contrast: ContrastResult;
+}): React.JSX.Element {
+  const { band, ratio } = contrastWords(contrast);
+  const detail = CONTRAST_DETAIL_WORDS[contrast.level];
+  return (
+    <>
+      <TooltipProvider delayDuration={300}>
+        <ChromeTooltip content={detail}>
+          <span data-contrast-words="">{`${band} · ${ratio}`}</span>
+        </ChromeTooltip>
+      </TooltipProvider>
+      <span className="nx-sr-only"> {detail}</span>
+    </>
   );
 }

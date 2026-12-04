@@ -47,6 +47,8 @@ export const PLUGIN_MEDIA_READS = [
   "getImageDimensions",
   // Whether anything uses an item, for a plugin freeing its own uploads.
   "isInUse",
+  // An item's stored bytes, capped, for a plugin copying a file elsewhere.
+  "readBytes",
   // A resized copy of an image, for a plugin showing it at a known width.
   "copyOf",
   "copiesOf",

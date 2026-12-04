@@ -54,97 +54,110 @@ import {
 } from "../site-style-client";
 import { valueAtPath } from "../snapshot-merge";
 
-import { useBlockCustomCss } from "./block-custom-css";
-import type { OpenAt } from "./builder-address";
-import { useCanvasEntryIdentity } from "./canvas-entry";
-import { listEntryCollectionOf } from "./canvas-page-context";
-import { useDropKeptReadsOnSave } from "./canvas-source-check";
+import { useCanvasEntryIdentity } from "./canvas/canvas-entry";
+import { listEntryCollectionOf } from "./canvas/canvas-page-context";
+import { useDropKeptReadsOnSave } from "./canvas/canvas-source-check";
+import { editorCanvasRegion } from "./canvas/editor-canvas-region";
+import { useReveal } from "./canvas/reveal-hidden";
+import {
+  useBoundCanvasRender,
+  useCanvasInputs,
+  useSiteStyleInputs,
+} from "./canvas/use-render-inputs";
+import {
+  drawnNodesOf,
+  useFollowApplied,
+  useItemsJudgedRender,
+  useListsAsVisitor,
+} from "./canvas/visitor-lists";
 import {
   useHeldComponentSettings,
   useLeavingWithHeldSettings,
-} from "./component-setting-hold";
-import { useConditionedPage } from "./conditioned-page";
-import { useCopySource } from "./copy-source";
-import { editorCanvasRegion } from "./editor-canvas-region";
+} from "./components/component-setting-hold";
+import { useCopySource } from "./components/copy-source";
+import {
+  useComponentView,
+  type ComponentView,
+} from "./components/use-component-view";
+import { useConditionedPage } from "./conditions/conditioned-page";
 import {
   editorStrip,
   pageConditionsSourceOf,
   useAppliedConditionsSwitch,
   useConditionServices,
-} from "./editor-conditions";
-import { editorInspector } from "./editor-inspector";
+} from "./conditions/editor-conditions";
+import { EditorColourSaving } from "./design/colour-saving";
+import { EditorHiddenColours } from "./design/hidden-colours";
+import { recentColoursStore } from "./design/recent-colours-store";
 import {
-  EditorInsertPicker,
-  editorPanelRenderer,
-  useEditorPanels,
-  type EditorPanels,
-} from "./editor-panels";
-import { insertCountsStoreFor } from "./editor-preference-stores";
-import { EditorSearch } from "./editor-search";
-import { useEditorSettings, usePageFacts } from "./editor-settings";
-import { useEditorTopBar } from "./editor-top-bar";
+  ConnectStyleHistoryContext,
+  StyleRevisionContext,
+  useSiteStyleHistory,
+} from "./design/site-style-history";
+import { offerableTokens } from "./design/site-style-studios";
+import { UsageHereField } from "./design/usage-here";
 import type { CardVerbs, EditorView } from "./editor-view";
-import { EditorHiddenColours } from "./hidden-colours";
-import {
-  useMediaSearchReader,
-  useMediaSummaryReader,
-} from "./media-summary-reader";
-import { usePageCheckFacts } from "./page-check-facts";
-import { usePageDataCount } from "./page-read-meter";
-import { useProvidedChecks } from "./provided-checks";
-import { useReadBack } from "./read-back";
-import { recentColoursStore } from "./recent-colours-store";
-import { regionRefusal } from "./region-card";
+import { regionRefusal } from "./header-footer/region-card";
 import {
   inspectedBindingsOf,
   pageInlineOf,
   useRegionEditing,
   useRegionsAsEdited,
   type RegionEditingHost,
-} from "./region-editing";
-import { useReveal } from "./reveal-hidden";
-import type { SelectedRegion } from "./selected-region";
-import type { SetMode } from "./set-regions";
-import { SET_HAS_NO_PAGE, SET_TRAIL_ROOT, setRegionRefusal } from "./set-words";
-import { useSettingsPlace } from "./settings-place";
+} from "./header-footer/region-editing";
+import type { SelectedRegion } from "./header-footer/selected-region";
+import type { SetMode } from "./header-footer/set-regions";
 import {
-  SettingsTabRequestContext,
-  useSettingsTabRequestState,
-} from "./settings-tab-request";
+  SET_HAS_NO_PAGE,
+  SET_TRAIL_ROOT,
+  setRegionRefusal,
+} from "./header-footer/set-words";
+import { useTwoRegionsNotice } from "./header-footer/two-regions-notice";
+import { useBlockCustomCss } from "./inspector/block-custom-css";
+import { editorInspector } from "./inspector/editor-inspector";
 import {
-  ConnectStyleHistoryContext,
-  StyleRevisionContext,
-  useSiteStyleHistory,
-} from "./site-style-history";
-import { offerableTokens } from "./site-style-studios";
-import { documentFrom } from "./stored-document";
-import {
-  TemplatePreviewScope,
-  useDrawnTemplate,
-  useTemplatePreviewState,
-} from "./template-preview-strip";
-import { useTwoRegionsNotice } from "./two-regions-notice";
-import { UsageHereField } from "./usage-here";
-import { useComponentView, type ComponentView } from "./use-component-view";
-import { useEditorMount, type EditorMount } from "./use-editor-mount";
+  useMediaSearchReader,
+  useMediaSummaryReader,
+} from "./inspector/media-summary-reader";
+import type { OpenAt } from "./mount/builder-address";
+import { insertCountsStoreFor } from "./mount/editor-preference-stores";
+import { useReadBack } from "./mount/read-back";
+import { documentFrom } from "./mount/stored-document";
+import { useEditorMount, type EditorMount } from "./mount/use-editor-mount";
 import {
   hasUnsavedWork,
   useDocumentDirty,
   useHostCommit,
   useSavePoint,
-} from "./use-host-commit";
-import { useOpenAtSection } from "./use-open-at-section";
+} from "./mount/use-host-commit";
+import { useOpenAtSection } from "./mount/use-open-at-section";
+import { usePageCheckFacts } from "./page-checks/page-check-facts";
+import { usePageDataCount } from "./page-checks/page-read-meter";
+import { useProvidedChecks } from "./page-checks/provided-checks";
 import {
-  useBoundCanvasRender,
-  useCanvasInputs,
-  useSiteStyleInputs,
-} from "./use-render-inputs";
+  useEditorSettings,
+  usePageFacts,
+} from "./page-settings/editor-settings";
+import { useSettingsPlace } from "./page-settings/settings-place";
 import {
-  drawnNodesOf,
-  useFollowApplied,
-  useItemsJudgedRender,
-  useListsAsVisitor,
-} from "./visitor-lists";
+  SettingsTabRequestContext,
+  useSettingsTabRequestState,
+} from "./page-settings/settings-tab-request";
+import {
+  EditorInsertPicker,
+  editorPanelRenderer,
+  useEditorPanels,
+  type EditorPanels,
+} from "./panels/editor-panels";
+import { FieldAllowContext, type FieldAllow } from "./panels/field-allow";
+import {
+  TemplatePreviewScope,
+  useDrawnTemplate,
+  useTemplatePreviewState,
+} from "./templates/template-preview-strip";
+import { useGoToPlaces } from "./top-bar/editor-go-to";
+import { EditorSearch } from "./top-bar/editor-search";
+import { useEditorTopBar } from "./top-bar/editor-top-bar";
 
 /**
  * The onboarding checklist, rendered only while it has somewhere to go:
@@ -174,6 +187,11 @@ interface BlocksEditorProps<TFieldValues extends FieldValues> {
   initialValue: unknown;
   /** The kinds the field accepts, so a seeded document is one it will take. */
   kinds: readonly DocumentKind[] | undefined;
+  /**
+   * The blocks the field accepts (`blocks.allow`), or undefined for every
+   * block: the panels offer only what the field's save accepts.
+   */
+  allow?: FieldAllow;
   onCommit: (value: BlockDocument) => void;
   onClose: () => void;
   /**
@@ -256,18 +274,25 @@ export function BlocksEditor<TFieldValues extends FieldValues = FieldValues>(
               */}
               <UsageHereField.Provider value={props.name}>
                 {/*
+                The field's allow-list, read by the panels that offer blocks,
+                components and saved sections, so nothing offered is refused
+                on save.
+              */}
+                <FieldAllowContext.Provider value={props.allow}>
+                  {/*
                 A template is drawn with an entry of the collection it names,
                 chosen in the strip above its canvas: read around the editor,
                 so the canvas, the inspector and the strip all read the one
                 answer. Any other document is drawn as itself.
               */}
-                {isTemplate ? (
-                  <TemplatePreviewScope control={props.control}>
+                  {isTemplate ? (
+                    <TemplatePreviewScope control={props.control}>
+                      <EditorBody {...props} place={fieldPlace(props)} />
+                    </TemplatePreviewScope>
+                  ) : (
                     <EditorBody {...props} place={fieldPlace(props)} />
-                  </TemplatePreviewScope>
-                ) : (
-                  <EditorBody {...props} place={fieldPlace(props)} />
-                )}
+                  )}
+                </FieldAllowContext.Provider>
               </UsageHereField.Provider>
             </CanvasFrameProvider>
           </ConnectStyleHistoryContext.Provider>
@@ -319,6 +344,8 @@ function searchInsertSources(
   return {
     components: panels.offered.components,
     componentDefinitions: panels.offered.definitions,
+    // The blocks the field accepts, where it names them.
+    ...(panels.palette === undefined ? {} : { definitions: panels.palette }),
     ...(panels.insertInside === undefined
       ? {}
       : { inside: panels.insertInside }),
@@ -521,6 +548,9 @@ function EditorBody<TFieldValues extends FieldValues>({
     // Said by the banner's Back in the view a placement here opens.
     here: page.title,
     inline,
+    // The site's styles as the inspector reads them, which the canvas's
+    // compile context does not carry: it draws them through the site sheet.
+    library: style.classes.library,
   });
   // The canvas's render inputs with the sources its bindings read, asked of
   // the tree the canvas draws (in a component's view, the open variant's)
@@ -747,6 +777,12 @@ function EditorBody<TFieldValues extends FieldValues>({
   } = view;
   // Page settings opened at a plugin check's tab, and heard closing.
   const settingsTabs = useSettingsTabRequestState(view.pages.openSettings);
+  // The command search's "Go to" places, Site settings among them where
+  // the editor draws Settings: a set's own screen draws none (below).
+  const goTo = useGoToPlaces(
+    view,
+    set === undefined ? settingsTabs.askSite : undefined
+  );
   // The stored entry this field's document is, which Save as section and
   // Turn into component name, so the CSS it holds is no change to either.
   const copySource = useCopySource(place.address);
@@ -950,6 +986,7 @@ function EditorBody<TFieldValues extends FieldValues>({
                 // The Add panel's own sources, so search offers what it offers.
                 insert={searchInsertSources(panels)}
                 componentTitle={componentLibrary.titleOf}
+                goTo={goTo}
                 open={panels.search.open}
                 onOpenChange={panels.search.setOpen}
               />
@@ -1039,9 +1076,12 @@ function selectedRegionKeys(
 } {
   const area = region.selection.area;
   if (area === null) return {};
-  // On a set's own screen, the header is the set's to change, not a page's.
+  // On a set's own screen, the header is the set's to change, not a page's;
+  // on a Single, which always shows the default, the list of sets'.
   const refusal =
-    set === undefined ? regionRefusal(area) : setRegionRefusal(area);
+    set === undefined
+      ? regionRefusal(area, { single: region.card?.single === true })
+      : setRegionRefusal(area);
   return { selectedRegion: { refusal } };
 }
 
@@ -1121,6 +1161,11 @@ function usePageChecking<TFieldValues extends FieldValues>({
     currentPage: view.pages.currentPage,
     pageData,
     layout,
+    // The header's and footer's menus are checked with the page's.
+    regions: view.canvasRegions,
+    // A Menu inside a component the page places is read as the checks draw it.
+    definitions: view.canvasRender.definitions,
+    locale: mount.locale,
   });
   return { pageChecks, twoRegions, pageFacts };
 }
@@ -1216,8 +1261,9 @@ function shellExit(
  * The editor's area: the whole of it for a page, and under the banner for a
  * component's own view, so the banner takes its height and the shell the rest.
  * The author's Recent colours are provided here, around the whole editor, so
- * the Design panel's colour pickers and the inspector's read one list; and
- * the built-in colours the site hides, which every one of them leaves out.
+ * the Design panel's colour pickers and the inspector's read one list; the
+ * built-in colours the site hides, which every one of them leaves out; and
+ * where a block's picker stores a colour saved as one of the site's.
  */
 function EditorFrame({
   banner,
@@ -1239,7 +1285,9 @@ function EditorFrame({
   const body = (
     <RecentColoursStore.Provider value={recentColours}>
       <InsertUsageContext.Provider value={insertCounts}>
-        <EditorHiddenColours view={view}>{children}</EditorHiddenColours>
+        <EditorHiddenColours view={view}>
+          <EditorColourSaving view={view}>{children}</EditorColourSaving>
+        </EditorHiddenColours>
       </InsertUsageContext.Provider>
     </RecentColoursStore.Provider>
   );

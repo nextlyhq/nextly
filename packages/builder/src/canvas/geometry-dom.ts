@@ -893,6 +893,27 @@ export function layoutFragments(element: Element): number {
 }
 
 /**
+ * The nearest ancestor that lays an element out, past boxless wrappers.
+ *
+ * A `display: contents` element generates no box, so it neither sizes what it
+ * holds nor places it: its children are laid out by the first ancestor that
+ * draws one. That box is what a size is measured against and what a child's
+ * self-alignment resolves against. `null` past the document's root.
+ */
+export function layoutParentOf(element: Element | null): Element | null {
+  const view = element?.ownerDocument.defaultView ?? null;
+  if (view === null) return null;
+  for (
+    let node = element?.parentElement ?? null;
+    node !== null;
+    node = node.parentElement
+  ) {
+    if (view.getComputedStyle(node).display !== "contents") return node;
+  }
+  return null;
+}
+
+/**
  * The elements that draw an element's boxes: itself when it generates one, its
  * children's drawing when it is `display: contents` (which generates no box of
  * its own and leaves its children on the page), nothing when it is hidden or

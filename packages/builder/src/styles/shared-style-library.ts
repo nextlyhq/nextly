@@ -21,7 +21,7 @@ import {
   type StyleCompileContext,
 } from "@nextlyhq/blocks-engine";
 
-import { EDITOR_WORDS } from "../editor-words";
+import { EDITOR_WORDS } from "../glossary/editor-words";
 import type { TokenMode } from "../panels/design/font-library";
 
 import {
@@ -650,7 +650,7 @@ const KIND_WORDS: Record<SharedStyleKind, readonly [string, string]> = {
   pages: ["page", "pages"],
   components: ["component", "components"],
   patterns: ["saved section", "saved sections"],
-  layouts: ["header & footer set", "header & footer sets"],
+  layouts: ["header & footer", "headers & footers"],
 };
 
 /** A kind as a document is labelled in a list: "Page", "Component". */

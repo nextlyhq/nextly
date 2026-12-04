@@ -132,6 +132,7 @@ export type {
   BeforeDocumentAction,
   DocumentActionOutcome,
   DocumentSaveState,
+  GoingLiveStep,
   StoreReadiness,
 } from "../components/features/entries/EntryForm/useDocumentActionBindings";
 
@@ -164,6 +165,26 @@ export {
   useDocumentLifeStage,
   type DocumentLifeStage,
 } from "../components/features/entries/EntryForm/DocumentSavePublish";
+
+/**
+ * What a status-carrying Save and Publish read, decided apart from drawing
+ * them: Save's "Save", "Saving…", "Retry save" or a quiet "✓ Saved", and
+ * Publish's "Publishing…", "Scheduled", "Publish", "Publish changes" or a
+ * quiet "Published", each first match wins, with the lifecycle Publish is
+ * decided from. Exported for the plugin surface, so a Save and Publish that
+ * store something other than the document (a header edited in place) read
+ * their states by the same rules as the document's own, rather than by a
+ * copy.
+ */
+export {
+  publishButtonView,
+  saveButtonView,
+  type PublishButtonInput,
+  type PublishButtonView,
+  type SaveButtonInput,
+  type SaveButtonView,
+} from "../components/features/entries/EntryForm/save-publish-state";
+export type { DocumentLifecycle } from "../components/features/entries/EntryForm/useDocumentActionBindings";
 
 /**
  * How a document view restores its own field from a recovery point, as an edit
@@ -230,11 +251,33 @@ export type { DocumentLockGates } from "../components/features/entries/EntryForm
  * plugin's own page draws the contributions sent to a place it declared with
  * the parts core's pages use.
  */
+// What a plugin adds to "Choose what to publish…": a section drawn under the
+// chosen parts, and a step run before they go live.
+export {
+  useBeforePublishParts,
+  usePublishPartsSection,
+  type BeforePublishParts,
+  type PublishPartsChosen,
+  type PublishPartsDocument,
+  type PublishPartsSection,
+  type PublishPartsSectionProps,
+} from "../components/features/entries/publish-parts/publish-parts-sections";
+
+// What a plugin draws once per document editor for a field type it owns.
+export {
+  registerFieldTypeCompanion,
+  type FieldTypeCompanion,
+  type FieldTypeCompanionProps,
+} from "../lib/plugins/field-type-companions";
+
 // A document's live values, for a plugin's component inside the editor.
 export {
   useDocumentField,
+  useDocumentFieldsOfType,
   useDocumentValues,
   type DocumentField,
+  type DocumentFieldOfType,
+  type DocumentFieldsOfTypeRead,
 } from "../components/features/entries/EntryForm/document-values";
 
 /**

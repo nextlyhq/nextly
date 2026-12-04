@@ -210,39 +210,27 @@ describe("an inherited colour's swatch", () => {
   });
 });
 
-describe("an inherited value's source", () => {
-  it("sits muted at the end of the label's row, wrapping to two lines before it is cut", () => {
+describe("an inherited value's source tag", () => {
+  it("is a muted pill on the label's line, cut before the label is", () => {
     // Always shown, unlike the dot: it is half of what the greyed value in
-    // the control means. One line in the 7rem label column cut "From section
-    // · Tablet" to "From se…"; two hold it, and a longer one ends in an
-    // ellipsis with the whole sentence in its tooltip.
-    const source = ruleBody(".nx-style-inspector__provenance-source");
-    expect(source).toContain("margin-inline-start: auto");
-    expect(source).toContain("color: var(--nx-builder-text-muted)");
-    expect(source).toContain("font-size: var(--text-xs)");
-    expect(source).toContain("text-overflow: ellipsis");
-    expect(source).toContain("-webkit-line-clamp: 2");
-    expect(source).toContain("overflow-wrap: anywhere");
-    expect(source).not.toContain("white-space: nowrap");
-    expect(source).not.toContain("opacity: 0");
+    // the control means. One line, so the row stays one line; it gives way
+    // first, its whole source in its tooltip and name.
+    const tag = ruleBody(".nx-style-inspector__source-tag");
+    expect(tag).toContain("color: var(--nx-builder-text-muted)");
+    expect(tag).toContain("border-radius: 999px");
+    expect(tag).toContain("white-space: nowrap");
+    expect(tag).toContain("text-overflow: ellipsis");
+    expect(tag).toContain("flex: 0 100 auto");
+    expect(tag).not.toContain("opacity: 0");
   });
 
-  it("takes a line of its own under the label in the wide layout", () => {
-    // Beside its control the label has a 7rem column, which the label and
-    // its source cannot share on one line.
+  it("keeps the label's words and the tag on one line", () => {
+    // The caption that took a line of its own under the label is gone, and
+    // with it the label's wrapping.
+    expect(FLAT).not.toContain(".nx-style-inspector__provenance-source");
     expect(
       ruleBody(".nx-style-inspector .nx-inspector__field > label")
-    ).toContain("flex-wrap: wrap");
-    expect(FLAT).toContain(
-      ".nx-style-inspector .nx-inspector__field > label > .nx-style-inspector__provenance-source { flex-basis: 100%; margin-inline-start: 0; }"
-    );
-    // Stacked, the label has the row to itself, so the source shares it.
-    const narrow = atRuleBodies(
-      "@container nx-inspector-fields (max-width: 17rem)"
-    ).join(" ");
-    expect(narrow).toContain(
-      ".nx-style-inspector .nx-inspector__field > label > .nx-style-inspector__provenance-source { flex-basis: auto; margin-inline-start: auto; }"
-    );
+    ).toContain("flex-wrap: nowrap");
   });
 });
 
@@ -352,7 +340,7 @@ describe("a style field's row", () => {
     /*
      * One line per row, as the design draws it: stacking every label over its
      * control at the default 1440 panel (about 18.5rem of fields) doubled the
-     * inspector's height. The label column is at most 7rem, so the widest icon
+     * inspector's height. The label column is at most 7.5rem, so the widest icon
      * strip (five icons and More) beside it still starts where the other
      * controls do at 1440, and it gives way to
      * a control that needs the room, since an icon strip never shrinks; the
@@ -360,7 +348,7 @@ describe("a style field's row", () => {
      * every control ends at one edge.
      */
     expect(FLAT).toContain(
-      ".nx-style-inspector .nx-inspector__field { grid-template-columns: minmax(0, 7rem) minmax(min-content, 1fr) 1.5rem; }"
+      ".nx-style-inspector .nx-inspector__field { grid-template-columns: minmax(0, 7.5rem) minmax(min-content, 1fr) 1.5rem; }"
     );
     // Placed by name, so the shared rule below 18rem, which sends every child
     // to column 1, does not stack a style row the panel still has room for.
@@ -738,7 +726,7 @@ describe("a row's actions", () => {
     // Opacity, not visibility or display: the button keeps its place, its
     // keyboard stop and its spoken name.
     const atRest = ruleBody(
-      ':is(.nx-binding-row, .nx-list-sort):not(:hover, :focus-within) :is(.nx-binding-row__bind, .nx-list-sort__more):not( [data-open], [data-state="open"] )'
+      ':is( .nx-binding-row, .nx-list-sort, .nx-vars__line, .nx-vars__group-head, .nx-menu-links__head ):not(:hover, :focus-within) :is(.nx-binding-row__bind, .nx-list-sort__more, .nx-vars__more):not( [data-open], [data-state="open"] )'
     );
     expect(atRest).toContain("opacity: 0");
     expect(atRest).not.toMatch(/visibility|display/);
@@ -751,7 +739,7 @@ describe("a row's actions", () => {
       "opacity: 0.5"
     );
     expect(FLAT.indexOf(".nx-binding-row__bind:disabled {")).toBeGreaterThan(
-      FLAT.indexOf(":is(.nx-binding-row, .nx-list-sort):not(:hover")
+      FLAT.indexOf(":is(.nx-binding-row, .nx-list-sort,")
     );
   });
 });

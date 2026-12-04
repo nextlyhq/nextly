@@ -1,13 +1,17 @@
 // @vitest-environment jsdom
 
 /**
- * The Style tab's words and marks: the site's variables are reached through
- * each field's own value menu, so no ◇ is drawn anywhere in it, as text or as
- * an icon, and no button is drawn for variables alone beside a menu.
+ * The Style tab's words and marks: a ◇ is drawn only as a size field's
+ * saved-values button ("◇ 4"), beside a field that saved values fit, and
+ * nowhere else, as text or as an icon. The earlier rule was no ◇ at all, with
+ * saved values first in each field's own menu; the unit menu now holds units
+ * only, so the saved values have this button instead, and a field holding
+ * one shows its chip rather than a ◇.
  *
  * Rendered with every kind of field that offers variables, empty and holding
- * one, so a ◇ any of them drew would show here; and read from the source too,
- * since a field this panel does not reach here could still import the icon.
+ * one, so a stray ◇ any of them drew would show here; and read from the
+ * source too, since a field this panel does not reach here could still
+ * import the icon.
  *
  * @module style-tab-words.test
  */
@@ -28,7 +32,7 @@ import { cleanup, fireEvent, render } from "@testing-library/react";
 import * as React from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import type { EditorState } from "./editor-state";
+import type { EditorState } from "./store/editor-state";
 import { StyleInspectorPanel } from "./inspector/style-inspector/style-inspector-panel";
 
 afterEach(() => {
@@ -137,10 +141,17 @@ function diamondsInEverySection(): string[] {
   return found;
 }
 
-/** What the tab draws that could be a ◇: its text, its icons, its titles. */
+/**
+ * What the tab draws that could be a ◇ outside a saved-values button: its
+ * text with those buttons left out, its icons, its titles, its names.
+ */
 function diamondsDrawn(): string[] {
   const found: string[] = [];
-  if (document.body.textContent?.includes("◇") === true) found.push("text");
+  const text = document.body.cloneNode(true) as HTMLElement;
+  for (const button of text.querySelectorAll(".nx-saved-values")) {
+    button.remove();
+  }
+  if (text.textContent?.includes("◇") === true) found.push("text");
   for (const icon of document.querySelectorAll(".lucide-diamond")) {
     found.push(icon.outerHTML);
   }
@@ -157,15 +168,26 @@ function diamondsDrawn(): string[] {
   return found;
 }
 
-describe("the Style tab draws no ◇", () => {
-  it("on fields that offer variables and hold none", () => {
+/** The saved-values button a field draws, if it draws one. */
+function savedValuesOf(property: string): HTMLElement | null {
+  return document.querySelector<HTMLElement>(
+    `[data-property="${property}"] .nx-saved-values`
+  );
+}
+
+describe("the Style tab draws a ◇ only as a field's saved-values button", () => {
+  it("on fields that offer saved values and hold none", () => {
     mount({});
     expect(diamondsInEverySection()).toEqual([]);
-    // The fields were there to draw one, so its absence is not an empty tab.
-    expect(document.querySelector('[data-property="fontSize"]')).not.toBeNull();
-    expect(
-      document.querySelector('[aria-label="Variables for Line height"]')
-    ).not.toBeNull();
+    // The fields saved values fit draw the button, its ◇ and their count.
+    expect(savedValuesOf("fontSize")?.textContent).toMatch(/^\d+$/);
+    expect(savedValuesOf("lineHeight")?.getAttribute("aria-label")).toMatch(
+      /^Saved line heights: \d+$/
+    );
+    // A field none fit draws none: no saved value fits an opacity here.
+    expect(document.querySelector('[data-property="opacity"]')).not.toBeNull();
+    expect(savedValuesOf("opacity")).toBeNull();
+    // The unit menu stays a unit menu.
     expect(
       document.querySelector('[aria-label="Unit for Font size"]')
     ).not.toBeNull();
@@ -182,10 +204,13 @@ describe("the Style tab draws no ◇", () => {
       boxShadow: { $token: "shadow.soft" },
     });
     expect(diamondsInEverySection()).toEqual([]);
-    // Each held variable is a chip naming it, so the fields were drawn.
+    // Each held variable is a chip naming it, so the fields were drawn, and
+    // a field holding one shows its chip, not the button.
     expect(
       document.querySelectorAll(".nx-variable-chip").length
     ).toBeGreaterThanOrEqual(3);
+    expect(savedValuesOf("fontSize")).toBeNull();
+    expect(savedValuesOf("lineHeight")).toBeNull();
   });
 
   it("in its source: no field imports the ◇ icon", () => {

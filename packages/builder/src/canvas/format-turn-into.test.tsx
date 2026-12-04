@@ -24,7 +24,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
 
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import { runTurnInto, turnIntoOffers } from "./turn-into-verb";
 
 import { formatBar } from "./format-bar-state";

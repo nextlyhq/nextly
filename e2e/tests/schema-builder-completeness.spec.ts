@@ -57,7 +57,7 @@ test("fixes the error and saves", async ({ page }) => {
     await values.nth(1).fill("news");
 
     // The error, in each place it is shown.
-    const message = /"kind" has two options with the value "news"/;
+    const message = /"Kind" has two options with the value "news"/;
     await expect(kindRow).toContainText("Has an error");
     const notice = page.getByRole("alert").filter({ hasText: message });
     await expect(notice).toBeVisible();

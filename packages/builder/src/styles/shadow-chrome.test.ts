@@ -1,7 +1,8 @@
 /**
- * The shadow control's styles: two sizes to a row so a layer fits the panel
- * at its narrowest, admin tokens for every colour and corner, and a preview
- * card that wears only the shadow it shows.
+ * The shadow control's styles: one size a row, its slider beside its number,
+ * so a layer fits the panel at its narrowest; a block's shadow row stacked in
+ * the Style tab; admin tokens for every colour and corner, and a preview card
+ * that wears only the shadow it shows.
  */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -27,13 +28,39 @@ describe("the shadow control's styles", () => {
     expect(shadowRules().length).toBeGreaterThan(0);
   });
 
-  it("lays a layer's sizes out two to a row, each free to shrink", () => {
+  it("lays a layer's sizes out one to a row, a slider beside its number, each free to shrink", () => {
     const sizes = shadowRules().find(
       rule => rule.selector === ".nx-shadow__sizes"
     );
-    expect(sizes?.body).toMatch(
-      /grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/
+    expect(sizes?.body).toMatch(/grid-template-columns:\s*minmax\(0,\s*1fr\);/);
+    // The slider takes what is left beside the number, and neither holds the
+    // row wider than the panel.
+    const field = shadowRules().find(
+      rule => rule.selector === ".nx-shadow__sizes .nx-shadow__field"
     );
+    expect(field?.body).toMatch(
+      /grid-template-columns:\s*minmax\(0,\s*1fr\)\s+minmax\(0,\s*[\d.]+rem\)/
+    );
+  });
+
+  it("stacks a block's shadow row in the Style tab at every width, its label above the builder", () => {
+    // Beside a label, each size's number kept its width and its slider shrank
+    // to nothing; stacked, the builder has the row.
+    const rule = (selector: string) =>
+      shadowRules().find(
+        each => each.selector.replace(/\s+/g, " ") === selector
+      );
+    const row =
+      ".nx-style-inspector .nx-inspector__field:has(.nx-shadow-field)";
+    expect(rule(row)?.body).toMatch(
+      /grid-template-columns:\s*minmax\(0,\s*1fr\)\s+1\.5rem;/
+    );
+    expect(rule(`${row} > *`)?.body).toMatch(/grid-column:\s*1;/);
+    expect(
+      rule(
+        `${row} > .nx-style-inspector__breakpoint-action[data-action="reset"]`
+      )?.body
+    ).toMatch(/grid-column:\s*2;[\s\S]*grid-row:\s*2;/);
   });
 
   it("writes no colour or corner of its own, only the admin's tokens", () => {

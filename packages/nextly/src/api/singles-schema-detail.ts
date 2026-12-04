@@ -25,6 +25,7 @@ import type { FieldConfig } from "@nextly/collections";
 import { getService } from "../di";
 import { SCHEMA_CHANGE_PERMISSIONS } from "../domains/auth/system-write-policy";
 import { refuseFieldGroupFieldsChangedInHost } from "../domains/field-groups/field-group-fields-read-only";
+import { singlePreviewLinkLanguage } from "../domains/preview/single-link-language";
 import { withSchemaChangeExcluded } from "../domains/schema/services/schema-change-exclusion";
 import { calculateSchemaHash } from "../domains/schema/services/schema-hash";
 import {
@@ -129,12 +130,18 @@ export const GET = withErrorHandler(
       ...single,
       fields: enrichedFields,
       ...draftSplitResponseFields(draftSplit),
+      // Which of `title` and `slug` are the author's own fields, as the
+      // dispatcher's read names them.
+      ownIdentityFields: registry.getOwnIdentityFields(slug),
       // The workflow that holds this Single's publishing, as the dispatcher's
       // read names it.
       workflow: await shownWorkflowSummary(
         "single",
         String((single as { slug?: string }).slug ?? "")
       ),
+      // Whether a preview link names a language, as the mint decides it, so
+      // the admin never mints one the route refuses.
+      previewLinkLanguage: await singlePreviewLinkLanguage(slug),
     } as unknown as typeof single);
   }
 );

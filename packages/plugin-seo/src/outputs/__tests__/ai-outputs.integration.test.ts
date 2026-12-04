@@ -8,7 +8,6 @@ process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
   "test-secret-must-be-at-least-32-characters-long!!";
 
-import type { SanitizedNextlyConfig } from "nextly";
 import {
   createTestNextly,
   getConfiguredTestDialects,
@@ -25,11 +24,10 @@ import {
 import {
   contentPageMetadata,
   createDynamicHandlers,
-  createNextlyProxy,
   type ContentEntry,
 } from "nextly/runtime";
 import type { PluginContext } from "@nextlyhq/plugin-sdk";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   catchUp,
@@ -39,8 +37,11 @@ import {
 import { seoPlugin } from "../../plugin";
 import type { ReadRules } from "../../resolver/provider";
 import { SEO_SETTINGS_SLUG } from "../../settings/contract";
+import { recordRouteValues } from "../../route-values/store";
 import { readSeoRules } from "../../settings/rules";
 import { llmsFullTxtOf } from "../ai-outputs";
+
+import { servedSite, siteAnswersFetches } from "./served-site";
 
 /** How many pages' plain-text copies have been built since last reset. */
 const copies = vi.hoisted(() => ({ built: 0 }));
@@ -83,11 +84,15 @@ const body = (...children: unknown[]) => ({
  * The SEO plugin as the site configures it, keeping the context it starts
  * with, so a test can call an output with the plugin's own reads.
  */
-function seoHandingOverContext(): ReturnType<typeof seoPlugin> {
+function seoHandingOverContext(
+  baseUrl: string | undefined,
+  sitemap = true
+): ReturnType<typeof seoPlugin> {
   const plugin = seoPlugin({
     collections: ["posts", "members", "guides"],
     singles: ["home"],
-    baseUrl: SITE,
+    ...(baseUrl === undefined ? {} : { baseUrl }),
+    ...(sitemap ? {} : { sitemap: false }),
   });
   return {
     ...plugin,
@@ -98,12 +103,20 @@ function seoHandingOverContext(): ReturnType<typeof seoPlugin> {
   };
 }
 
-async function boot(dialect: TestDialect) {
+async function boot(
+  dialect: TestDialect,
+  // Whether the plugin is given the site's address (`baseUrl`), and whether
+  // it serves the sitemap.
+  {
+    addressed = true,
+    sitemap = true,
+  }: { addressed?: boolean; sitemap?: boolean } = {}
+) {
   current = await createTestNextly({
     dialect,
     // The Public role a real boot makes, which judges every visitor's read.
     seedPublic: true,
-    plugins: [seoHandingOverContext()],
+    plugins: [seoHandingOverContext(addressed ? SITE : undefined, sitemap)],
     collections: [
       defineCollection({
         slug: "posts",
@@ -155,6 +168,14 @@ async function boot(dialect: TestDialect) {
         fields: [text({ name: "title" })],
         publicAddress: "/index.html",
       }),
+      // A Single declaring no title: Nextly keeps one, its label.
+      defineSingle({
+        slug: "journal",
+        label: { singular: "Blog Page" },
+        access: open,
+        fields: [richText({ name: "intro" })],
+        publicAddress: "/journal",
+      }),
       // A page whose own address is the one `/blog/hello`'s copy would have.
       defineSingle({
         slug: "hello-notes",
@@ -193,10 +214,20 @@ async function llmsLinks(): Promise<string[]> {
   return [...file.matchAll(/^- \[[^\]]*\]\(([^)]*)\)/gm)].map(m => m[1] ?? "");
 }
 
-/** The site's Proxy, as an app wires it, on the Nextly the test started. */
-const proxy = createNextlyProxy({} as SanitizedNextlyConfig, {
-  start: async () => undefined,
-  next: () => () => new Response("the page", { status: 200 }),
+/**
+ * The site's Proxy, as an app wires it, on the Nextly the test started, with
+ * the rewrite to a copy's route followed as Next.js follows it.
+ */
+const proxy = servedSite();
+
+// The page at a copy's address, which the copy route asks for where it
+// serves no copy, is the site's, as the Proxy passes it on.
+beforeEach(() => {
+  siteAnswersFetches(SITE, proxy);
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 /** What the site's Proxy answers for `path`, as a given reader asks. */
@@ -329,8 +360,9 @@ describe.each(getConfiguredTestDialects())(
       expect(await llmsLinks()).not.toContain(`${SITE}/blog/hidden`);
       expect(file.body).toContain("# Acme\n\n> Acme makes rockets.\n");
       expect(file.body).toContain("## Blog posts\n");
+      // Each page by its own name, without the site's name its title ends with.
       expect(file.body).toContain(
-        `- [Post hello | Acme](${SITE}/blog/hello): A short hello.`
+        `- [Post hello](${SITE}/blog/hello): A short hello.`
       );
 
       await switches(t, { llmsTxt: false });
@@ -413,7 +445,11 @@ describe.each(getConfiguredTestDialects())(
       expect((await ask("/blog/hello")).body).toBe("the page");
       // The home page's copy is at index.md, and at index.html.md too.
       const home = await ask("/index.md");
-      expect(withoutFrontMatter(home.body)).toBe("# Welcome\n");
+      // Named by its whole title, as structured data names a home page, its
+      // description beneath where it has no other words.
+      expect(withoutFrontMatter(home.body)).toBe(
+        "# Welcome \\| Acme\n\nAcme makes rockets.\n"
+      );
       expect(home.body).toContain(`\nurl: ${SITE}/\n`);
       expect(home.link).toBe(`<${SITE}/>; rel="canonical"`);
       expect(await ask("/index.html.md")).toEqual(home);
@@ -493,10 +529,10 @@ describe.each(getConfiguredTestDialects())(
       await switches(t, { plainTextCopies: true, llmsTxt: true });
 
       expect(withoutFrontMatter((await ask("/index.html.md")).body)).toBe(
-        "# Old index\n"
+        "# Old index\n\nAcme makes rockets.\n"
       );
       expect(withoutFrontMatter((await ask("/index.md")).body)).toBe(
-        "# Welcome\n"
+        "# Welcome \\| Acme\n\nAcme makes rockets.\n"
       );
       const links = await llmsLinks();
       expect(links).toContain(`${SITE}/index.html.md`);
@@ -545,7 +581,7 @@ describe.each(getConfiguredTestDialects())(
       await switches(t, { plainTextCopies: true, productionAddresses: [SITE] });
       expect(await servedWith("/blog/hello.md")).toEqual({
         vary: "Accept",
-        cache: "public, max-age=300",
+        cache: "public, max-age=300, s-maxage=300, stale-while-revalidate=300",
         robots: "noindex",
       });
 
@@ -557,6 +593,58 @@ describe.each(getConfiguredTestDialects())(
       expect((await ask("/blog/hello.md")).link).toBe(
         `<${SITE}/blog/hello>; rel="canonical", <${SITE}/llms.txt>; rel="describedby"; type="text/plain"`
       );
+    });
+
+    it("keeps a copy naming the host a request named out of every cache", async () => {
+      // No address of the site's own: the copy names the page at the host
+      // the request reached, which anyone sending the request chooses.
+      const t = await boot(dialect, { addressed: false });
+      await post(t, "hello", "published");
+      await switches(t, { plainTextCopies: true });
+
+      expect((await ask("/blog/hello.md")).link).toBe(
+        `<${SITE}/blog/hello>; rel="canonical"`
+      );
+      expect(await servedWith("/blog/hello.md")).toEqual({
+        vary: "Accept",
+        cache: "no-store",
+        robots: "noindex",
+      });
+    });
+
+    it("names the site by baseUrl in a copy with the sitemap off, so the copy is cached", async () => {
+      // No production address, only baseUrl: a site that serves its own
+      // sitemap still has its address for every other output.
+      const t = await boot(dialect, { sitemap: false });
+      await post(t, "hello", "published");
+      await switches(t, { plainTextCopies: true, llmsTxt: true });
+
+      expect((await ask("/blog/hello.md")).link).toBe(
+        `<${SITE}/blog/hello>; rel="canonical", <${SITE}/llms.txt>; rel="describedby"; type="text/plain"`
+      );
+      expect((await servedWith("/blog/hello.md")).cache).toBe(
+        "public, max-age=300, s-maxage=300, stale-while-revalidate=300"
+      );
+    });
+
+    it("answers HEAD at a copy's own address with the copy's headers and no body", async () => {
+      const t = await boot(dialect);
+      await post(t, "hello", "published");
+      await switches(t, { plainTextCopies: true, productionAddresses: [SITE] });
+
+      const head = await proxy(
+        new Request(`${SITE}/blog/hello.md`, { method: "HEAD" })
+      );
+      expect(head?.status).toBe(200);
+      expect(head?.headers.get("content-type")).toBe(
+        "text/markdown; charset=utf-8"
+      );
+      expect(head?.headers.get("cache-control")).toBe(
+        "public, max-age=300, s-maxage=300, stale-while-revalidate=300"
+      );
+      expect(await head?.text()).toBe("");
+      // GET of the same address carries the copy.
+      expect((await ask("/blog/hello.md")).body).toContain("# Post hello");
     });
 
     it("answers a page's own address with its copy only where Markdown is asked for over HTML", async () => {
@@ -703,7 +791,7 @@ describe.each(getConfiguredTestDialects())(
         )
       ).toBe(true);
       expect(full.body).toContain(
-        `# Post hello | Acme\n\nSource: ${SITE}/blog/hello\n\nA short hello.\n\nRockets go up.`
+        `# Post hello\n\nSource: ${SITE}/blog/hello\n\nA short hello.\n\nRockets go up.`
       );
       // What the public may not read is named by its address alone.
       expect(full.body).toContain(`Source: ${SITE}/members/plans`);
@@ -718,6 +806,80 @@ describe.each(getConfiguredTestDialects())(
       // Not without llms.txt, though its own switch is on.
       await switches(t, { llmsTxt: false, llmsFullTxt: true });
       expect((await rootFile("llms-full.txt")).status).toBe(404);
+    });
+
+    it("names a Single by its route's title over the label Nextly keeps for it, with no markup and no site name", async () => {
+      const t = await boot(dialect);
+      await t.nextly.updateSingle({
+        slug: "journal",
+        data: {
+          _overwrite: true,
+          intro: body(paragraph(words("What I think."))),
+        },
+      });
+      // What the Single's route gave its head, as the head records it.
+      const ctx = seoContext;
+      if (ctx === undefined) throw new Error("no SEO plugin context");
+      await recordRouteValues(
+        ctx,
+        {
+          type: "single:journal",
+          id: "",
+          language: await ctx.publicAddresses.defaultLanguage(),
+        },
+        { title: "Thoughts & <span>Insights</span> | Acme" }
+      );
+      await switches(t, {
+        llmsTxt: true,
+        llmsFullTxt: true,
+        plainTextCopies: true,
+      });
+
+      const list = (await rootFile("llms.txt")).body;
+      expect(list).toContain(`- [Thoughts & Insights](${SITE}/journal.md)`);
+      expect(list).not.toContain("Blog Page");
+      const full = (await rootFile("llms-full.txt")).body;
+      expect(full).toContain(
+        `# Thoughts & Insights\n\nSource: ${SITE}/journal\n\nWhat I think.\n`
+      );
+      expect(full).not.toContain("Blog Page");
+      const copy = withoutFrontMatter((await ask("/journal.md")).body);
+      expect(copy).toBe("# Thoughts \\& Insights\n\nWhat I think.\n");
+    });
+
+    it("names an entry by the name its route gives it in structured data, as structured data does", async () => {
+      const t = await boot(dialect);
+      const id = await post(t, "jasper", "published");
+      const ctx = seoContext;
+      if (ctx === undefined) throw new Error("no SEO plugin context");
+      // What the entry's route gave its head, its name among it.
+      await recordRouteValues(
+        ctx,
+        {
+          type: "posts",
+          id,
+          language: await ctx.publicAddresses.defaultLanguage(),
+        },
+        { title: "Jasper vs Rext AI | Acme" },
+        { name: "Jasper or Rext AI?" }
+      );
+      // The head's own call, which tells no name, keeps it.
+      await recordRouteValues(
+        ctx,
+        {
+          type: "posts",
+          id,
+          language: await ctx.publicAddresses.defaultLanguage(),
+        },
+        { title: "Jasper vs Rext AI | Acme" }
+      );
+      await switches(t, { llmsTxt: true, plainTextCopies: true });
+
+      const list = (await rootFile("llms.txt")).body;
+      expect(list).toContain(`- [Jasper or Rext AI?](${SITE}/blog/jasper.md)`);
+      expect(withoutFrontMatter((await ask("/blog/jasper.md")).body)).toBe(
+        "# Jasper or Rext AI?\n\nAcme makes rockets.\n"
+      );
     });
 
     it("builds no page's words past where llms-full.txt stops short", async () => {

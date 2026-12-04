@@ -28,10 +28,12 @@ import {
   type BlockNode,
   type PropSchema,
 } from "@nextlyhq/blocks-engine";
+import { menuLabelProp, menuLinksOf } from "@nextlyhq/blocks-react";
 
-import { lockBlockingEdit } from "../locking";
+import { lockBlockingEdit } from "../store/locking";
 
 import {
+  holdsMenuLinks,
   inlinePropKindAt,
   inlineSchemaAt,
   type InlinePropKind,
@@ -81,8 +83,9 @@ export function inlinePropsOfKind(
 
 /**
  * The names a node's canvas values go by, in the order the block declared its
- * props: each prop's own, and for a list of words each item it holds now
- * (`items.0`, `items.1`), so every item is a line of its own.
+ * props: each prop's own, for a list of words each item it holds now
+ * (`items.0`, `items.1`), so every item is a line of its own, and for a
+ * Menu's links each link's label (`links#<id>`).
  */
 function inlineNamesOf(
   node: BlockNode,
@@ -90,6 +93,11 @@ function inlineNamesOf(
 ): string[] {
   const names: string[] = [];
   for (const name of Object.keys(props)) {
+    // A Menu's links: each label, top link then its sub-links, by its link.
+    if (name === "links" && holdsMenuLinks(props)) {
+      names.push(...menuLabelNames(node));
+      continue;
+    }
     if (!isInlineItemsProp(props[name])) {
       names.push(name);
       continue;
@@ -101,6 +109,13 @@ function inlineNamesOf(
     }
   }
   return names;
+}
+
+/** A Menu's link labels' names, each top link then its sub-links. */
+function menuLabelNames(node: BlockNode): string[] {
+  return menuLinksOf(node.props?.links)
+    .flatMap(link => [link, ...link.children])
+    .map(link => menuLabelProp(link.id));
 }
 
 /**

@@ -3,13 +3,14 @@
  * size, a line height, a gap, a radius, a shadow; and showing one once it is
  * chosen.
  *
- * The site's variables are reached through the field's own value menu, never
- * through a button of their own beside it:
+ * The site's saved values are reached through a small button beside the
+ * field, never through its unit menu, which holds units only:
  *
- * - a field with a unit menu lists them first in that menu
- *   ({@link VariableSelectItems}: "Your spacing", "Your sizes", then units);
- * - a field with no menu of its own (a line height, a shadow, a width) draws
- *   one, a chevron at its end, that opens the list ({@link VariableChoice});
+ * - a size field shows a ◇ with how many saved values fit it ("◇ 4", named
+ *   "Saved spacing: 4"), and only where some do; it opens the list below the
+ *   field, ending with "Manage in Design › Spacing" ({@link VariableChoice});
+ * - a list of options that takes variables too (a font weight) lists them
+ *   first in its own menu ({@link VariableSelectItems});
  * - a field holding a variable shows it as a green chip
  *   ({@link VariableChip}): its name opens the same list to choose another,
  *   its tooltip says what the variable is, and "Unlink" keeps its value as a
@@ -50,10 +51,12 @@ import { ChevronDown, Unlink2 } from "lucide-react";
 import * as React from "react";
 
 import { useCanvasTokenMode } from "../../canvas/prefers-dark";
-import { ChoiceList } from "../../choice-list";
-import { ChromeTooltip } from "../../chrome-tooltip";
+import { ChoiceList } from "../../shared/choice-list";
+import { ChromeTooltip } from "../../shared/chrome-tooltip";
+import { EDITOR_WORDS, SAVED_VALUES_WORDS } from "../../glossary/editor-words";
 import { BuilderPopoverContent } from "../../popups/builder-popover";
 import {
+  isContentWidth,
   variableFor,
   variableLabel,
   variablesFor,
@@ -61,17 +64,79 @@ import {
 } from "../../styles/style-colour";
 import { measurementOfText } from "../../styles/style-numeric";
 import {
+  suitsField,
   variableSample,
   variableValueText,
+  variableValueTitle,
 } from "../../styles/style-variables";
 
 import { pickedTypeSize } from "./site-text-rows";
 import {
+  DESIGN_TAB_GROUPS,
   lengthFamilyOf,
   variableGroupHeadings,
   variableGroupOf,
+  type DesignTab,
   type VariableGroup,
 } from "./tokens-studio";
+
+/**
+ * Opens the Design panel at one of its tabs, for the "Manage in Design ›"
+ * row that ends a field's saved values. Lent by the shell; absent outside
+ * one, where that row is not drawn.
+ */
+export const OpenDesignTabContext: React.Context<
+  ((tab: DesignTab) => void) | undefined
+> = React.createContext<((tab: DesignTab) => void) | undefined>(undefined);
+
+/** Each Design group's saved values, in the words the button is named with. */
+const SAVED_GROUP_KINDS: Readonly<Record<VariableGroup, string>> = {
+  colours: SAVED_VALUES_WORDS.kinds.colours,
+  type: SAVED_VALUES_WORDS.kinds.typeSizes,
+  fonts: SAVED_VALUES_WORDS.kinds.fonts,
+  spacing: SAVED_VALUES_WORDS.kinds.spacing,
+  radius: SAVED_VALUES_WORDS.kinds.radius,
+  shadows: SAVED_VALUES_WORDS.kinds.shadows,
+  content: SAVED_VALUES_WORDS.kinds.content,
+  other: SAVED_VALUES_WORDS.kinds.other,
+};
+
+/**
+ * What one saved value is, in the words the button is named with: its Design
+ * group's, told apart where a group holds two kinds (a line height among the
+ * type sizes, a weight among the fonts), and a site's own content width as a
+ * width.
+ */
+function savedKindOfOne(variable: SiteVariable): string {
+  const { kinds } = SAVED_VALUES_WORDS;
+  if (isContentWidth(variable)) return kinds.content;
+  if (lengthFamilyOf(variable) === "line-height") return kinds.lineHeights;
+  if (variable.kind === "fontWeight") return kinds.weights;
+  return SAVED_GROUP_KINDS[variableGroupOf(variable)];
+}
+
+/**
+ * What the saved values a field offers are, for the button's name ("Saved
+ * spacing: 4"): their one kind, or plainly "values" where they are of more
+ * than one.
+ */
+function savedKindOf(offered: readonly SiteVariable[]): string {
+  const kinds = new Set(offered.map(savedKindOfOne));
+  const [only] = kinds;
+  return kinds.size === 1 && only !== undefined
+    ? only
+    : SAVED_VALUES_WORDS.kinds.other;
+}
+
+/** The Design tab the saved values are kept on, read from the first's group. */
+function designTabOf(offered: readonly SiteVariable[]): DesignTab | undefined {
+  const [first] = offered;
+  if (first === undefined) return undefined;
+  const group = variableGroupOf(first);
+  return (Object.keys(DESIGN_TAB_GROUPS) as DesignTab[]).find(tab =>
+    DESIGN_TAB_GROUPS[tab].includes(group)
+  );
+}
 
 /** What {@link VariableChoice} is given. */
 export interface VariableChoiceProps {
@@ -154,7 +219,7 @@ function variableKindWord(variable: SiteVariable): string {
 
 /** Each group's variable in words; type and fonts are told apart above. */
 const GROUP_KIND_WORDS: Readonly<Record<VariableGroup, string>> = {
-  colours: "Colour",
+  colours: "Color",
   type: "Type size",
   fonts: "Font",
   spacing: "Spacing",
@@ -167,7 +232,8 @@ const GROUP_KIND_WORDS: Readonly<Record<VariableGroup, string>> = {
 /**
  * A held variable's tooltip: what kind it is, its name, its value and the
  * CSS custom property the page reads it from, as
- * "Spacing variable XL · 64px · --nx-space-xl".
+ * "Spacing variable XL · 64px · --nx-space-xl"; a fluid value in full, "16 px
+ * on small screens, growing to 48 px on large ones".
  *
  * The custom property is the engine's own spelling for the site's prefix,
  * so it is the name an author finds in the page's CSS.
@@ -179,7 +245,7 @@ export function variableTip(
 ): string {
   const { prefix } = resolveTokenPrefix(tokens?.prefix);
   const css = tokenCustomProperty(variable.identity, prefix);
-  return `${variableKindWord(variable)} variable ${name} · ${variable.value} · ${css}`;
+  return `${variableKindWord(variable)} variable ${name} · ${variableValueTitle(variable)} · ${css}`;
 }
 
 /**
@@ -289,21 +355,35 @@ export function VariableChoice({
   tip,
 }: VariableChoiceProps): React.JSX.Element | null {
   const offered = useOfferedVariables(leaf, tokens);
+  const openDesignTab = React.useContext(OpenDesignTabContext);
   const [open, setOpen] = React.useState(false);
   const trigger = React.useRef<HTMLButtonElement>(null);
+  const fieldNameId = React.useId();
   // The trigger's ancestors at the moment of a pick, nearest first; `null`
   // while no pick is waiting for the list to close.
   const pickedFrom = React.useRef<readonly Element[] | null>(null);
   if (offered.length === 0) return null;
+  // The saved values that fit the field, as a ◇ and their count beside it.
+  const savedName = SAVED_VALUES_WORDS.name(
+    savedKindOf(offered),
+    offered.length
+  );
+  const manageTab = designTabOf(offered);
   const button =
     named === undefined ? (
       <button
         ref={trigger}
         type="button"
-        className="nx-variable-menu"
-        aria-label={`Variables for ${label}`}
+        className="nx-variable-menu nx-saved-values"
+        aria-label={savedName}
+        // The field it fills, said after its name, so four sides' buttons,
+        // each "Saved spacing: 4", are told apart: "Padding block start".
+        aria-describedby={fieldNameId}
       >
-        <ChevronDown aria-hidden="true" size={14} />
+        {/* The count alone is its text, which its name holds ("Saved
+            spacing: 4"); the ◇ before it is drawn by its style, a mark
+            that is not read. */}
+        {String(offered.length)}
       </button>
     ) : (
       <button
@@ -313,49 +393,72 @@ export function VariableChoice({
         // Named as a colour's trigger is: the field, then what it holds.
         aria-label={`Variables for ${label}: ${named}`}
       >
-        <span className="nx-variable-chip__name">{named}</span>
+        <ChipNameText name={named} />
         <ChevronDown aria-hidden="true" size={12} />
       </button>
     );
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <VariableTipped tip={tip ?? "Choose a variable"}>
-        <PopoverTrigger asChild>{button}</PopoverTrigger>
-      </VariableTipped>
-      <BuilderPopoverContent
-        align="end"
-        className="nx-style-inspector__picker"
-        // The list puts focus on its search or its entries itself.
-        onOpenAutoFocus={event => event.preventDefault()}
-        /*
-         * Where focus goes once a pick closes the list.
-         *
-         * A pick usually REPLACES the field that drew this trigger — a typed
-         * value becomes a held variable — so the trigger focus would return
-         * to is gone and focus would fall to the page. It is handed instead
-         * to the trigger the field draws now, found from the nearest ancestor
-         * still on the page, after that field has drawn. A close without a
-         * pick returns to the trigger as usual.
-         */
-        onCloseAutoFocus={event => {
-          const chain = pickedFrom.current;
-          pickedFrom.current = null;
-          if (chain === null) return;
-          event.preventDefault();
-          requestAnimationFrame(() => focusAfterPick(trigger.current, chain));
-        }}
-      >
-        <VariableList
-          offered={offered}
-          current={current}
-          onPick={identity => {
-            pickedFrom.current = ancestorsOf(trigger.current);
-            onPick(identity);
-            setOpen(false);
+    <>
+      <Popover open={open} onOpenChange={setOpen}>
+        <VariableTipped tip={tip ?? savedName}>
+          <PopoverTrigger asChild>{button}</PopoverTrigger>
+        </VariableTipped>
+        <BuilderPopoverContent
+          align="end"
+          className="nx-style-inspector__picker"
+          // The list puts focus on its search or its entries itself.
+          onOpenAutoFocus={event => event.preventDefault()}
+          /*
+           * Where focus goes once a pick closes the list.
+           *
+           * A pick usually REPLACES the field that drew this trigger — a typed
+           * value becomes a held variable — so the trigger focus would return
+           * to is gone and focus would fall to the page. It is handed instead
+           * to the trigger the field draws now, found from the nearest ancestor
+           * still on the page, after that field has drawn. A close without a
+           * pick returns to the trigger as usual.
+           */
+          onCloseAutoFocus={event => {
+            const chain = pickedFrom.current;
+            pickedFrom.current = null;
+            if (chain === null) return;
+            event.preventDefault();
+            requestAnimationFrame(() => focusAfterPick(trigger.current, chain));
           }}
-        />
-      </BuilderPopoverContent>
-    </Popover>
+        >
+          <VariableList
+            offered={offered}
+            current={current}
+            cssProperty={leaf.cssProperty}
+            onPick={identity => {
+              pickedFrom.current = ancestorsOf(trigger.current);
+              onPick(identity);
+              setOpen(false);
+            }}
+          />
+          {/* Last, the way to where these values are kept and edited. */}
+          {openDesignTab === undefined || manageTab === undefined ? null : (
+            <button
+              type="button"
+              className="nx-saved-values__manage"
+              onClick={() => {
+                setOpen(false);
+                openDesignTab(manageTab);
+              }}
+            >
+              {SAVED_VALUES_WORDS.manage(EDITOR_WORDS[manageTab])}
+            </button>
+          )}
+        </BuilderPopoverContent>
+      </Popover>
+      {/* Beside the button, not in it, so its words are the button's
+        description and never part of its name or text. */}
+      {named === undefined ? (
+        <span id={fieldNameId} hidden>
+          {label}
+        </span>
+      ) : null}
+    </>
   );
 }
 
@@ -443,11 +546,16 @@ export function VariableSelectItems({
   );
 }
 
+/** The groups a list split by what suits the field is drawn under. */
+const SUGGESTED_GROUP = "suggested";
+const MORE_GROUP = "more";
+
 /** One variable as the list holds it. */
 interface VariableEntry {
   readonly key: string;
   readonly label: string;
-  readonly group: VariableGroup;
+  /** A Design group, or the suggested/more split of one family. */
+  readonly group: VariableGroup | typeof SUGGESTED_GROUP | typeof MORE_GROUP;
   readonly variable: SiteVariable;
 }
 
@@ -458,26 +566,44 @@ interface VariableEntry {
 function VariableList({
   offered,
   current,
+  cssProperty,
   onPick,
 }: {
   offered: readonly SiteVariable[];
   current: string | undefined;
+  /** The property the field writes, whose own values are listed first. */
+  cssProperty?: string;
   onPick: (identity: string) => void;
 }): React.JSX.Element {
+  // The values made for this field (a gap's on a gap) first, under
+  // "Suggested", and the rest of their family under "More", where some are
+  // and some are not.
+  const suits = (variable: SiteVariable): boolean =>
+    cssProperty !== undefined && suitsField(variable, cssProperty);
+  const suited = offered.filter(suits).length;
+  const split = suited > 0 && suited < offered.length;
   const entries: VariableEntry[] = offered.map(variable => ({
     // The identity, which a rename leaves alone, so a renamed row keeps its
     // place and its key never collides with a new variable's.
     key: variable.identity,
     // Qualified only where two listed variables share a name.
     label: variableLabel(variable, offered),
-    group: variableGroupOf(variable),
+    group: split
+      ? suits(variable)
+        ? SUGGESTED_GROUP
+        : MORE_GROUP
+      : variableGroupOf(variable),
     variable,
   }));
   const present = new Set(entries.map(entry => entry.group));
   // Headings only where they tell groups apart: one group under its own
   // heading is a heading saying nothing.
-  const groups =
-    present.size > 1
+  const groups = split
+    ? [
+        { group: SUGGESTED_GROUP, heading: SAVED_VALUES_WORDS.suggested },
+        { group: MORE_GROUP, heading: SAVED_VALUES_WORDS.more },
+      ]
+    : present.size > 1
       ? variableGroupHeadings().filter(({ group }) => present.has(group))
       : undefined;
   return (
@@ -494,7 +620,9 @@ function VariableList({
         renderChoice={entry => <VariableRow entry={entry} />}
         // The whole name and value on the row, which never collapses, where
         // the value itself may be cut short or given way entirely.
-        choiceTitle={entry => `${entry.label} ${entry.variable.value}`}
+        choiceTitle={entry =>
+          `${entry.label} ${variableValueTitle(entry.variable)}`
+        }
       />
     </div>
   );
@@ -727,6 +855,50 @@ export function VariableChip({
 }
 
 /**
+ * A saved value's name split where it is cut: everything but its last word,
+ * which gives way first, and its last word, which stays, so siblings that
+ * share a start ("QA Radius sm", "QA Radius md") stay told apart on a narrow
+ * chip ("QA Ra…md"). `undefined` for a name of one word, or one that already
+ * reads with a value after it ("H2 · 28 / 1.2", "Space × 2"), which is cut
+ * whole at its end.
+ */
+export function nameEnds(
+  name: string
+): { readonly head: string; readonly tail: string } | undefined {
+  if (/[·×]/.test(name)) return undefined;
+  const split = /^(.*\S)(\s+)(\S+)$/.exec(name);
+  if (split === null) return undefined;
+  return { head: `${split[1] ?? ""}${split[2] ?? ""}`, tail: split[3] ?? "" };
+}
+
+/**
+ * A held variable's name on its chip, its end kept in sight when it is cut
+ * ({@link nameEnds}). The text is the whole name, which its tooltip and its
+ * accessible name say too.
+ */
+function ChipNameText({ name }: { name: string }): React.JSX.Element {
+  const ends = nameEnds(name);
+  return (
+    <span
+      className={
+        ends === undefined
+          ? "nx-variable-chip__name"
+          : "nx-variable-chip__name nx-variable-chip__name--ends"
+      }
+    >
+      {ends === undefined ? (
+        name
+      ) : (
+        <>
+          <span className="nx-variable-chip__name-head">{ends.head}</span>
+          <span className="nx-variable-chip__name-tail">{ends.tail}</span>
+        </>
+      )}
+    </span>
+  );
+}
+
+/**
  * A held variable's control with its tooltip saying what the variable is, or
  * none while nothing is held. Kept mounted without one, so the control stays
  * one element and keeps its focus as a variable comes and goes.
@@ -778,7 +950,7 @@ function ChipName({
 }): React.JSX.Element {
   return (
     <VariableTipped tip={tip}>
-      <span className="nx-variable-chip__name">{name}</span>
+      <ChipNameText name={name} />
     </VariableTipped>
   );
 }
