@@ -23,6 +23,15 @@
  */
 @import "@nextlyhq/builder/styles.css";
 
+/*
+ * The editor's own areas, one sheet each, beside the folders of
+ * `src/admin/editor/` they style. Imported here, after the builder's sheet and
+ * before any rule, so this file stays the one stylesheet a host loads.
+ */
+@import "./editor/pages-panel.css";
+@import "./editor/settings.css";
+@import "./editor/site-code.css";
+
 /* ------------------------------------------------------------------ shell */
 .nx-pb-editor {
   display: flex;

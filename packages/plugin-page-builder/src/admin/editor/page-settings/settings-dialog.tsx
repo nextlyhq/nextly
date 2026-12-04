@@ -289,7 +289,8 @@ export function SettingsDialog({
         <DialogContent
           // One height for every tab, so moving between them never resizes
           // the dialog under the pointer.
-          className="flex h-[min(85vh,720px)] max-w-[680px] flex-col gap-0 p-0"
+          // The builder's tokens: the code tab draws site code's parts with them.
+          className="nx-builder-tokens flex h-[min(85vh,720px)] max-w-[680px] flex-col gap-0 p-0"
           data-page-settings=""
           onKeyDown={keepEnterFromThePage}
           onEscapeKeyDown={leaveEscapeToItsControl}

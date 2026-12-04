@@ -80,6 +80,54 @@ describe("the words visitors see, in the page's language", () => {
   });
 });
 
+describe("the words an author saved, before the site's option", () => {
+  const site = { fr: { choose: "Choisissez…", submit: "Soumettre" } };
+
+  it("come first for the page's language, then the site's option, then the plugin's", () => {
+    const words = visitorWordsFor("fr", site, {
+      fr: { choose: "Faites votre choix…" },
+    });
+    expect(words.choose).toBe("Faites votre choix…");
+    expect(words.submit).toBe("Soumettre");
+    expect(words.other).toBe("Autre");
+  });
+
+  it("change nothing where none are saved, or only blank ones", () => {
+    expect(visitorWordsFor("fr", site, {})).toEqual(
+      visitorWordsFor("fr", site)
+    );
+    expect(visitorWordsFor("fr", site, { fr: { choose: " " } }).choose).toBe(
+      "Choisissez…"
+    );
+  });
+
+  it("are read for a regional code before its base language's, both before the site's", () => {
+    const saved = {
+      fr: { choose: "Votre choix…" },
+      "fr-CA": { other: "Autre chose" },
+    };
+    const words = visitorWordsFor(
+      "fr-CA",
+      { "fr-CA": { choose: "Choisissez…", other: "Autres" } },
+      saved
+    );
+    expect(words.other).toBe("Autre chose");
+    // The author's French comes before the developer's Canadian French.
+    expect(words.choose).toBe("Votre choix…");
+  });
+
+  it("never lend one language's words to another", () => {
+    const words = visitorWordsFor("fr", {}, { en: { choose: "Pick one…" } });
+    expect(words.choose).toBe("Sélectionnez…");
+  });
+
+  it("are read under a language with no shipped words, English for the rest", () => {
+    const words = visitorWordsFor("pl", {}, { pl: { other: "Inne" } });
+    expect(words.other).toBe("Inne");
+    expect(words.choose).toBe("Choose…");
+  });
+});
+
 describe("the words option", () => {
   it("takes words per language code", () => {
     const words = {

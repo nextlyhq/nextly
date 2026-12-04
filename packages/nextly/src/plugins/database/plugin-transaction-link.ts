@@ -20,6 +20,7 @@ import { AsyncResource } from "node:async_hooks";
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
 import { NextlyError } from "../../errors/nextly-error";
+import { outsideHandler } from "../../shared/lib/run-adapter-transaction";
 import type { StatementKind } from "../transaction-scope";
 
 /** What core code needs from a plugin's open transaction. */
@@ -121,8 +122,10 @@ export function linkPluginTransaction(
       // Bound to the caller's context as it registers, so the effect runs
       // with the caller's stores (who is asking, a request's scope, an
       // event's cause), not the transaction opener's: the transaction only
-      // decides when it runs.
-      const inCaller = AsyncResource.bind(effect);
+      // decides when it runs. The one store it leaves is the in-transaction
+      // handler's: the effect runs after the commit, so a call it makes is
+      // not that handler's to warn about.
+      const inCaller = AsyncResource.bind(() => outsideHandler(effect));
       inTransaction(() => onCommit(inCaller));
     },
   });
