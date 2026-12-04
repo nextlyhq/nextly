@@ -15,6 +15,10 @@
 import { container } from "../../di/container";
 import { toPaginationMeta } from "../../dispatcher/helpers/service-envelope";
 import type {
+  NoticeSetting,
+  NoticeSettingChange,
+} from "../../domains/notices/notice-settings";
+import type {
   InboxCounts,
   NoticesService,
   NoticeTab,
@@ -64,6 +68,25 @@ export interface NoticesNamespace {
    * @experimental
    */
   kinds(args: { userId: string }): Promise<ReceivableNoticeKind[]>;
+  /**
+   * This person's notification settings: per kind they may receive, whether
+   * its items show in their Inbox and whether its email is sent to them.
+   *
+   * @experimental
+   */
+  settings: {
+    /** One row per kind they may receive, with their two switches. */
+    get(args: { userId: string }): Promise<NoticeSetting[]>;
+    /**
+     * Change one kind's switches. Refused for a kind they may not receive,
+     * Email on a kind that can't be emailed, and both off on a critical kind.
+     */
+    update(
+      args: { userId: string; kind: string } & NoticeSettingChange
+    ): Promise<MutationResult<NoticeSetting>>;
+    /** Every kind back at its defaults. */
+    reset(args: { userId: string }): Promise<MutationResult<{ reset: number }>>;
+  };
   /**
    * The Inbox's counts in one answer: unread in both tabs and in For you,
    * the open alerts, and the open critical ones.
@@ -137,6 +160,17 @@ export function createNoticesNamespace(): NoticesNamespace {
     },
     count: args => service().count(args),
     kinds: args => service().kinds(args.userId),
+    settings: {
+      get: args => service().settingsOf(args.userId),
+      update: async ({ userId, kind, ...change }) => ({
+        message: "Notification setting saved.",
+        item: await service().updateSetting(userId, kind, change),
+      }),
+      reset: async args => ({
+        message: "Notification settings reset to defaults.",
+        item: { reset: await service().resetSettings(args.userId) },
+      }),
+    },
     counts: args => service().counts(args.userId),
     // The mutation envelope every Direct API write returns.
     markRead: async args => {

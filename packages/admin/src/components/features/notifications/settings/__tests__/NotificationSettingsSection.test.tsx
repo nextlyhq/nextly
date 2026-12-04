@@ -1,0 +1,266 @@
+/**
+ * Account settings › Notifications: the rows a person is offered, the words
+ * under Email, the locks and their reasons, the site's own switch, the names
+ * each switch is given, and saving and resetting at once.
+ *
+ * The admin's API client is replaced by a small server that answers with the
+ * rows given and records every request, so "saves at once" is asked of what
+ * was sent, not of which function ran.
+ *
+ * @module components/features/notifications/settings/__tests__/NotificationSettingsSection.test
+ */
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { ReactElement, ReactNode } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { NoticeSetting } from "../notice-settings-api";
+
+const server = vi.hoisted(() => ({
+  rows: [] as NoticeSetting[],
+  /** Every request, as `VERB /path body`. */
+  asked: [] as string[],
+}));
+
+vi.mock("@admin/lib/api/protectedApi", () => ({
+  protectedApi: {
+    get: vi.fn(async (path: string) => {
+      server.asked.push(`GET ${path}`);
+      if (path === "/notices/settings") {
+        return { items: server.rows.map(row => ({ ...row })) };
+      }
+      throw new Error(`no such route: ${path}`);
+    }),
+    patch: vi.fn(async (path: string, body: Record<string, unknown>) => {
+      server.asked.push(`PATCH ${path} ${JSON.stringify(body)}`);
+      const row = server.rows.find(each => each.kind === body.kind)!;
+      if (typeof body.inApp === "boolean") row.inApp = body.inApp;
+      if (typeof body.email === "boolean") row.email = body.email;
+      return { message: "Saved.", item: { ...row } };
+    }),
+    delete: vi.fn(async (path: string) => {
+      server.asked.push(`DELETE ${path}`);
+      for (const row of server.rows) {
+        row.inApp = row.defaults.inApp;
+        row.email = row.defaults.email;
+      }
+      return { message: "Reset.", reset: 1 };
+    }),
+  },
+}));
+
+vi.mock("@admin/components/ui/toaster", async () => {
+  const actual = await vi.importActual<
+    typeof import("@admin/components/ui/toaster")
+  >("@admin/components/ui/toaster");
+  return { ...actual, toast: { ...actual.toast, error: vi.fn() } };
+});
+
+import { NotificationSettingsSection } from "../NotificationSettingsSection";
+
+function row(
+  kind: string,
+  label: string,
+  options: Partial<NoticeSetting> = {}
+): NoticeSetting {
+  return {
+    kind,
+    label,
+    tab: "for-you",
+    critical: false,
+    inApp: true,
+    email: true,
+    defaults: { inApp: true, email: true },
+    emailTiming: "ifUnread",
+    locked: { inApp: false, email: false },
+    siteEmail: "on",
+    ...options,
+  };
+}
+
+const ASSIGNED = row("workflows.assigned", "Assigned to you");
+const STOPPED = row("releases.stopped", "Release stopped", {
+  tab: "alerts",
+  critical: true,
+  emailTiming: "immediate",
+});
+const JOBS = row("jobs.failed", "Background job failed", {
+  tab: "alerts",
+  emailTiming: "hourly",
+});
+const TRANSLATIONS = row("translations.stale", "Translations out of date", {
+  emailTiming: "daily",
+});
+const NOT_SENDING = row("email.not-sending", "Email isn't sending", {
+  tab: "alerts",
+  critical: true,
+  email: false,
+  defaults: { inApp: true, email: false },
+  emailTiming: null,
+  locked: { inApp: true, email: true },
+});
+
+function wrapper(): (props: { children: ReactNode }) => ReactElement {
+  const client = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false, gcTime: 0, refetchOnWindowFocus: false },
+    },
+  });
+  return ({ children }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+}
+
+function renderSection(rows: NoticeSetting[]): void {
+  server.rows = rows.map(each => ({
+    ...each,
+    defaults: { ...each.defaults },
+    locked: { ...each.locked },
+  }));
+  render(<NotificationSettingsSection />, { wrapper: wrapper() });
+}
+
+/** The kinds a group's table lists, by the group's heading. */
+async function kindsIn(heading: string): Promise<string[]> {
+  const table = await screen.findByRole("table", { name: heading });
+  return within(table)
+    .getAllByRole("rowheader")
+    .map(cell => cell.textContent ?? "");
+}
+
+beforeEach(() => {
+  server.asked = [];
+});
+
+describe("the Notifications section", () => {
+  it.each([
+    ["an editor", [ASSIGNED], ["Assigned to you"], null],
+    [
+      "a super admin",
+      [ASSIGNED, TRANSLATIONS, STOPPED, JOBS],
+      ["Assigned to you", "Translations out of date"],
+      ["Release stopped(critical)", "Background job failed"],
+    ],
+  ])(
+    "shows %s the kinds they receive, under For you and Alerts",
+    async (_, rows, forYou, alerts) => {
+      renderSection(rows);
+      expect(await kindsIn("For you")).toEqual(forYou);
+      if (alerts === null) {
+        expect(screen.queryByRole("table", { name: "Alerts" })).toBeNull();
+      } else {
+        expect(await kindsIn("Alerts")).toEqual(alerts);
+      }
+    }
+  );
+
+  it("says under Email how each kind is sent, in words", async () => {
+    renderSection([ASSIGNED, STOPPED, JOBS, TRANSLATIONS]);
+    for (const words of [
+      "if unread after 1 hour",
+      "at once",
+      "at most hourly",
+      "daily summary",
+    ]) {
+      expect(await screen.findByText(words)).toBeVisible();
+    }
+  });
+
+  it("names each switch by its kind and channel", async () => {
+    renderSection([ASSIGNED]);
+    expect(
+      await screen.findByRole("switch", { name: "Assigned to you: In the app" })
+    ).toBeChecked();
+    expect(
+      screen.getByRole("switch", { name: "Assigned to you: Email" })
+    ).toBeChecked();
+  });
+
+  it("saves a change at once, for the one kind", async () => {
+    renderSection([ASSIGNED]);
+    await userEvent.click(
+      await screen.findByRole("switch", { name: "Assigned to you: Email" })
+    );
+    await waitFor(() =>
+      expect(server.asked).toContain(
+        'PATCH /notices/settings {"kind":"workflows.assigned","email":false}'
+      )
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole("switch", { name: "Assigned to you: Email" })
+      ).not.toBeChecked()
+    );
+  });
+
+  it("locks a critical kind's last switch on, saying why", async () => {
+    renderSection([
+      {
+        ...STOPPED,
+        email: false,
+        locked: { inApp: true, email: false },
+      },
+    ]);
+    const inApp = await screen.findByRole("switch", {
+      name: "Release stopped: In the app",
+    });
+    expect(inApp).toBeChecked();
+    expect(inApp).toBeDisabled();
+    expect(
+      screen.getByText("Critical alerts always reach you one way")
+    ).toBeVisible();
+    expect(
+      screen.getByRole("switch", { name: "Release stopped: Email" })
+    ).toBeEnabled();
+  });
+
+  it("shows a kind that can't be emailed as always in the app, with no switch to press", async () => {
+    renderSection([NOT_SENDING]);
+    const table = await screen.findByRole("table", { name: "Alerts" });
+    expect(within(table).queryAllByRole("switch")).toEqual([]);
+    expect(
+      within(table).getByText("Email isn't sending: In the app:", {
+        exact: false,
+      }).parentElement?.textContent
+    ).toContain("always");
+    expect(within(table).getByText("can't email this one")).toBeVisible();
+  });
+
+  it.each([
+    ["off", "Turned off for this site"],
+    ["partly-off", "Turned off for some workflows"],
+  ] as const)(
+    "says where the site turned the email %s",
+    async (siteEmail, words) => {
+      renderSection([{ ...ASSIGNED, siteEmail }]);
+      expect(await screen.findByText(words)).toBeVisible();
+    }
+  );
+
+  it("says nothing of the site where it leaves the email on", async () => {
+    renderSection([ASSIGNED]);
+    await screen.findByRole("table", { name: "For you" });
+    expect(screen.queryByText(/Turned off for/)).toBeNull();
+  });
+
+  it("puts every kind back at its defaults, offered only once one differs", async () => {
+    renderSection([{ ...ASSIGNED, email: false }]);
+    const reset = await screen.findByRole("button", {
+      name: "Reset to defaults",
+    });
+    expect(reset).toHaveAttribute("aria-disabled", "false");
+    await userEvent.click(reset);
+    await waitFor(() =>
+      expect(server.asked).toContain("DELETE /notices/settings")
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole("switch", { name: "Assigned to you: Email" })
+      ).toBeChecked()
+    );
+    expect(
+      screen.getByRole("button", { name: "Reset to defaults" })
+    ).toHaveAttribute("aria-disabled", "true");
+  });
+});

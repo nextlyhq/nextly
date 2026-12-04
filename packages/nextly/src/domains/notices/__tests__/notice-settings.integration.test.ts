@@ -1,0 +1,399 @@
+/**
+ * Each person's notification settings, against a real database on every
+ * dialect.
+ *
+ * What only a database can show: that a choice is stored for its person alone
+ * and read back by another session, and a choice equal to the defaults leaves
+ * no row; that the rules a critical kind and a never-emailed kind carry are
+ * held by the write; that In the app off hides a kind from the person's list,
+ * counts, marks and kind filter while its email still goes, and Email off
+ * stops the email as it is sent; that only kinds the person may receive are
+ * offered, a stored choice for any other is ignored; and that a person's
+ * settings go with their account.
+ *
+ * Runs against whichever dialects the integration run configures; CI covers
+ * SQLite, PostgreSQL and MySQL.
+ */
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { z } from "zod";
+
+import { defineCollection, text } from "../../../config";
+import {
+  createTestNextly,
+  getConfiguredTestDialects,
+  type TestDialect,
+  type TestNextly,
+} from "../../../plugins/test-nextly";
+import { NOTICE_SETTINGS_TABLE } from "../../../schemas/notice-settings/table-name";
+import { ServiceContainer } from "../../../services";
+import { sendNoticeEmail, type NoticeEmail } from "../notice-email";
+import {
+  clearNoticeKindsForTests,
+  defineNoticeKind,
+  registerNoticeKind,
+} from "../notice-kinds";
+import { NoticesService, type NoticesDb } from "../notices-service";
+
+let current: TestNextly | undefined;
+
+afterEach(async () => {
+  await current?.destroy();
+  current = undefined;
+  clearNoticeKindsForTests();
+});
+
+/** What a person did that involves the reader: in the app and by email. */
+const assigned = defineNoticeKind({
+  key: "test.assigned",
+  intent: "activity",
+  label: "Assigned to you",
+  subjectType: "thing",
+  data: z.object({ title: z.string() }),
+  render: data => ({ title: `${data.title} was assigned to you` }),
+  channels: { inApp: true, email: true, emailTiming: "ifUnread" },
+});
+
+/** A critical alert: never both channels off. */
+const stopped = defineNoticeKind({
+  key: "test.stopped",
+  intent: "operational",
+  critical: true,
+  label: "Stopped",
+  subjectType: "thing",
+  data: z.object({ title: z.string() }),
+  render: data => ({ title: `${data.title} stopped` }),
+  channels: { inApp: true, email: true, emailTiming: "immediate" },
+});
+
+/** A critical alert that is never emailed, so always in the app. */
+const silent = defineNoticeKind({
+  key: "test.silent",
+  intent: "operational",
+  critical: true,
+  label: "Not sending",
+  subjectType: "site",
+  data: z.object({ waiting: z.number() }),
+  render: data => ({ title: `${data.waiting} waiting` }),
+  channels: { inApp: true, email: "never" },
+});
+
+/** What only those who may read posts receive. */
+const postsReady = defineNoticeKind({
+  key: "test.posts-ready",
+  intent: "activity",
+  label: "Posts ready",
+  subjectType: "site",
+  data: z.object({ waiting: z.number() }),
+  render: data => ({ title: `${data.waiting} posts are ready` }),
+  audience: { action: "read", resource: "posts" },
+});
+
+const KINDS = [assigned, stopped, silent, postsReady];
+
+beforeEach(() => {
+  for (const kind of KINDS) registerNoticeKind(kind);
+});
+
+const POSTS = defineCollection({
+  slug: "posts",
+  fields: [text({ name: "title" })],
+});
+
+/** The instance and its people; the first account made is its super admin. */
+async function boot(
+  dialect: TestDialect
+): Promise<{ notices: NoticesService; people: Record<string, string> }> {
+  current = await createTestNextly({ dialect, collections: [POSTS] });
+  const nextly = current.nextly as unknown as {
+    users: {
+      create: (a: { data: Record<string, unknown> }) => Promise<{
+        item: { id: string };
+      }>;
+    };
+  };
+  const people: Record<string, string> = {};
+  for (const name of ["root", "alice", "bob"]) {
+    const made = await nextly.users.create({
+      data: {
+        email: `${name}@example.com`,
+        password: "Password123!",
+        name,
+        isActive: true,
+      },
+    });
+    people[name] = made.item.id;
+  }
+  return {
+    notices: current.getService("noticesService") as NoticesService,
+    people,
+  };
+}
+
+/** Another session's view: a new service over the same database. */
+function secondSession(): NoticesService {
+  return new NoticesService({
+    db: current!.adapter as unknown as NoticesDb,
+  });
+}
+
+/** This person's settings rows, by kind, for the kinds of this file. */
+async function rowsOf(
+  notices: NoticesService,
+  userId: string
+): Promise<Record<string, [boolean, boolean]>> {
+  const rows = await notices.settingsOf(userId);
+  return Object.fromEntries(
+    rows
+      .filter(row => row.kind.startsWith("test."))
+      .map(row => [row.kind, [row.inApp, row.email]])
+  );
+}
+
+/** How many choices are stored, for anyone. */
+async function storedCount(): Promise<number> {
+  return current!.adapter.count(NOTICE_SETTINGS_TABLE);
+}
+
+/** A notice email that would send any notice, through a capturing sender. */
+const TEST_EMAIL: NoticeEmail = {
+  slug: "test:notice-email",
+  name: "test",
+  message: notice => ({
+    subject: `About ${notice.kind}`,
+    html: "<p>hi</p>",
+    plainText: "hi",
+  }),
+};
+
+/** Send a notice's email as its job would, and say whether it was handed over. */
+async function emailed(noticeId: string): Promise<boolean> {
+  let sent = false;
+  await sendNoticeEmail(
+    TEST_EMAIL,
+    {
+      db: current!.adapter as unknown as NoticesDb,
+      email: {
+        isConfigured: async () => true,
+        send: async () => {
+          sent = true;
+          return { success: true, messageId: "captured" } as never;
+        },
+      },
+    },
+    noticeId
+  );
+  return sent;
+}
+
+describe.each(getConfiguredTestDialects())(
+  "notification settings (%s)",
+  dialect => {
+    it("saves a choice for its person alone, reads it back in another session, and resets", async () => {
+      const { notices, people } = await boot(dialect);
+      const [alice, bob] = [people.alice!, people.bob!];
+      expect((await rowsOf(notices, alice))["test.assigned"]).toEqual([
+        true,
+        true,
+      ]);
+
+      const saved = await notices.updateSetting(alice, "test.assigned", {
+        inApp: false,
+      });
+      expect([saved.inApp, saved.email]).toEqual([false, true]);
+      expect((await rowsOf(secondSession(), alice))["test.assigned"]).toEqual([
+        false,
+        true,
+      ]);
+      // Bob's are his own.
+      expect((await rowsOf(secondSession(), bob))["test.assigned"]).toEqual([
+        true,
+        true,
+      ]);
+
+      await notices.updateSetting(alice, "test.stopped", { email: false });
+      expect(await storedCount()).toBe(2);
+      expect(await notices.resetSettings(alice)).toBe(2);
+      expect(await storedCount()).toBe(0);
+      expect(await rowsOf(secondSession(), alice)).toMatchObject({
+        "test.assigned": [true, true],
+        "test.stopped": [true, true],
+      });
+    });
+
+    it("keeps no row for a choice equal to the kind's defaults", async () => {
+      const { notices, people } = await boot(dialect);
+      const alice = people.alice!;
+      await notices.updateSetting(alice, "test.assigned", { email: false });
+      expect(await storedCount()).toBe(1);
+      await notices.updateSetting(alice, "test.assigned", { email: true });
+      expect(await storedCount()).toBe(0);
+    });
+
+    it("never lets a critical kind have both off, locking the one left, and never emails a kind that can't be", async () => {
+      const { notices, people } = await boot(dialect);
+      const alice = people.alice!;
+      const off = await notices.updateSetting(alice, "test.stopped", {
+        email: false,
+      });
+      expect([off.inApp, off.email, off.locked]).toEqual([
+        true,
+        false,
+        { inApp: true, email: false },
+      ]);
+      await expect(
+        notices.updateSetting(alice, "test.stopped", { inApp: false })
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+      await expect(
+        notices.updateSetting(alice, "test.stopped", {
+          inApp: false,
+          email: false,
+        })
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+      // The refused writes changed nothing.
+      expect((await rowsOf(notices, alice))["test.stopped"]).toEqual([
+        true,
+        false,
+      ]);
+
+      // Never emailed: Email off and locked, In the app on and locked.
+      const [row] = (await notices.settingsOf(alice)).filter(
+        each => each.kind === "test.silent"
+      );
+      expect([row?.inApp, row?.email, row?.emailTiming, row?.locked]).toEqual([
+        true,
+        false,
+        null,
+        { inApp: true, email: true },
+      ]);
+      await expect(
+        notices.updateSetting(alice, "test.silent", { email: true })
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+      await expect(
+        notices.updateSetting(alice, "test.silent", { inApp: false })
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+      expect(await storedCount()).toBe(0);
+    });
+
+    it.each([
+      [true, true],
+      [true, false],
+      [false, true],
+      [false, false],
+    ])(
+      "with In the app %s and Email %s, shows and emails the kind as they say",
+      async (inApp, email) => {
+        const { notices, people } = await boot(dialect);
+        const alice = people.alice!;
+        await notices.updateSetting(alice, "test.assigned", { inApp, email });
+        const { id } = await notices.record({
+          kind: assigned,
+          userId: alice,
+          subjectId: "d1",
+          occurrence: "1",
+          data: { title: "Spring" },
+        });
+        const listed = (await notices.find({ userId: alice })).total;
+        const counts = await notices.counts(alice);
+        const offered = (await notices.kinds(alice)).map(kind => kind.key);
+        expect([listed, counts.total, counts.forYou]).toEqual(
+          inApp ? [1, 1, 1] : [0, 0, 0]
+        );
+        expect(offered.includes("test.assigned")).toBe(inApp);
+        // Hidden, it cannot be marked either.
+        expect(await notices.markRead({ userId: alice, ids: [id!] })).toBe(
+          inApp ? 1 : 0
+        );
+        // The item is still recorded, and its email follows Email alone.
+        expect(await emailed(id!)).toBe(email);
+        // Turned back on, the item is there again, its read state kept.
+        await notices.updateSetting(alice, "test.assigned", { inApp: true });
+        const [row] = (await notices.find({ userId: alice })).rows;
+        expect(row?.id).toBe(id);
+        expect(row?.readAt !== null).toBe(inApp);
+      }
+    );
+
+    it("offers only the kinds the person may receive, and ignores a stored choice for any other", async () => {
+      const { notices, people } = await boot(dialect);
+      const [root, alice] = [people.root!, people.alice!];
+      // The super admin may receive the posts kind; Alice may not.
+      expect(Object.keys(await rowsOf(notices, root))).toContain(
+        "test.posts-ready"
+      );
+      expect(Object.keys(await rowsOf(notices, alice))).not.toContain(
+        "test.posts-ready"
+      );
+      await expect(
+        notices.updateSetting(alice, "test.posts-ready", { email: false })
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
+
+      // Root's stored choice for a kind that is then unregistered, as a
+      // removed plugin's would be: kept out of the section, and out of reach.
+      await notices.updateSetting(root, "test.posts-ready", { email: false });
+      clearNoticeKindsForTests();
+      for (const kind of [assigned, stopped, silent]) registerNoticeKind(kind);
+      expect(Object.keys(await rowsOf(notices, root))).toEqual([
+        "test.assigned",
+        "test.stopped",
+        "test.silent",
+      ]);
+      await expect(
+        notices.updateSetting(root, "test.posts-ready", { email: true })
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    });
+
+    it("follows a person's roles: a kind they lose stops being offered, and their choice for it holds again when it returns", async () => {
+      const { notices, people } = await boot(dialect);
+      const alice = people.alice!;
+      const nextly = current!.nextly as unknown as {
+        permissions: {
+          find: (a: { limit: number }) => Promise<{
+            items: { id: string; slug: string }[];
+          }>;
+        };
+        roles: {
+          create: (a: { data: Record<string, unknown> }) => Promise<{
+            item: { id: string };
+          }>;
+        };
+      };
+      const read = (await nextly.permissions.find({ limit: 300 })).items.find(
+        p => p.slug === "read-posts"
+      );
+      const role = await nextly.roles.create({
+        data: { name: "Reader", slug: "reader", permissionIds: [read!.id] },
+      });
+      const roles = new ServiceContainer(current!.adapter).userRoles;
+      await roles.assignRoleToUser(alice, role.item.id);
+      await notices.updateSetting(alice, "test.posts-ready", { email: false });
+      expect((await rowsOf(notices, alice))["test.posts-ready"]).toEqual([
+        true,
+        false,
+      ]);
+
+      await roles.unassignRoleFromUser(alice, role.item.id);
+      expect(Object.keys(await rowsOf(notices, alice))).not.toContain(
+        "test.posts-ready"
+      );
+      await roles.assignRoleToUser(alice, role.item.id);
+      expect((await rowsOf(notices, alice))["test.posts-ready"]).toEqual([
+        true,
+        false,
+      ]);
+    });
+
+    it("deletes a person's settings with their account, and no one else's", async () => {
+      const { notices, people } = await boot(dialect);
+      const [alice, bob] = [people.alice!, people.bob!];
+      await notices.updateSetting(alice, "test.assigned", { email: false });
+      await notices.updateSetting(bob, "test.assigned", { email: false });
+      expect(await storedCount()).toBe(2);
+      await current!.nextly.users.delete({ id: alice });
+      const left = await current!.adapter.select<{ userId: string }>(
+        NOTICE_SETTINGS_TABLE,
+        { columns: ["userId"] }
+      );
+      expect(left.map(row => row.userId)).toEqual([bob]);
+    });
+  }
+);

@@ -262,6 +262,10 @@ describe("the Inbox page", () => {
       screen.getByText("Read when you open an item · Kept 90 days")
     ).toBeVisible();
     expect(INBOX_RULES).toBe("Read when you open an item · Kept 90 days");
+    // Beside it, the way to the person's notification settings.
+    expect(
+      screen.getByRole("link", { name: "Notification settings" })
+    ).toHaveAttribute("href", "/admin/account#notifications");
   });
 
   it("opens over three unread items and leaves all three unread on the server", async () => {

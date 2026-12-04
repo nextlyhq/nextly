@@ -69,6 +69,11 @@ import {
   type NoticeRow,
   type NoticeTab,
 } from "./notice-query";
+import {
+  NoticeSettings,
+  type NoticeSetting,
+  type NoticeSettingChange,
+} from "./notice-settings";
 
 export { NOTICE_TABS, type NoticeTab } from "./notice-query";
 
@@ -362,6 +367,9 @@ export class NoticesService {
   private tableKnownPresent = false;
   private warnedMissing = false;
 
+  /** Each person's notification settings, read and written on the same db. */
+  private readonly settings: NoticeSettings;
+
   constructor(
     private readonly deps: {
       db: NoticesDb;
@@ -369,7 +377,9 @@ export class NoticesService {
       /** Everyone holding an audience's permission now (`notice-audience`). */
       audienceHolders?: (audience: NoticeAudience) => Promise<string[]>;
     }
-  ) {}
+  ) {
+    this.settings = new NoticeSettings(deps.db);
+  }
 
   /**
    * Whether the notices table exists, probed now if it has not been seen.
@@ -689,12 +699,77 @@ export class NoticesService {
    * @experimental
    */
   async kinds(userId: string): Promise<ReceivableNoticeKind[]> {
-    return (await visibleKinds(userId)).map(kind => ({
+    // Only kinds shown in their Inbox: one turned off in the app would only
+    // ever list nothing.
+    const shown = await this.settings.shownInApp(
+      userId,
+      await visibleKinds(userId)
+    );
+    return shown.map(kind => ({
       key: kind.key,
       label: kind.label,
       // The tab that lists its items, by the one intent-to-tab mapping.
       tab: tabOfIntent(kind.intent),
     }));
+  }
+
+  /**
+   * This person's notification settings: one row per kind they may receive,
+   * in the order kinds were registered, with their two switches, the kind's
+   * defaults, how its email goes, what is locked, and the site's own switch.
+   *
+   * @experimental
+   */
+  async settingsOf(userId: string): Promise<NoticeSetting[]> {
+    return this.settings.list(userId, await visibleKinds(userId));
+  }
+
+  /**
+   * Change one kind's switches for this person. A kind they may not receive
+   * is refused as one that does not exist, and so are the changes its rules
+   * forbid (Email on a kind never emailed, both off on a critical one).
+   *
+   * @returns the kind's row as it now stands
+   * @experimental
+   */
+  async updateSetting(
+    userId: string,
+    kindKey: string,
+    change: NoticeSettingChange
+  ): Promise<NoticeSetting> {
+    const kind = (await visibleKinds(userId)).find(
+      each => each.key === kindKey
+    );
+    if (kind === undefined) {
+      throw NextlyError.notFound({
+        message: "There is no such notification setting.",
+        logContext: { reason: "notice-setting-unknown-kind", kind: kindKey },
+      });
+    }
+    return this.settings.update(userId, kind, change);
+  }
+
+  /**
+   * Every one of this person's kinds back at its defaults.
+   *
+   * @returns how many stored choices were removed
+   * @experimental
+   */
+  async resetSettings(userId: string): Promise<number> {
+    return this.settings.reset(userId);
+  }
+
+  /**
+   * Whether this person's Email is on for a kind: what a notice's email asks
+   * as it is sent, so turning it off stops one already queued.
+   *
+   * @experimental
+   */
+  async emailWanted(
+    userId: string,
+    kind: NoticeKind<unknown>
+  ): Promise<boolean> {
+    return this.settings.emailOn(userId, kind);
   }
 
   /**
@@ -1122,7 +1197,12 @@ export class NoticesService {
    */
   private async kindsFor(userId: string): Promise<string[] | null> {
     if (!(await this.tablePresent())) return null;
-    const kinds = (await visibleKinds(userId)).map(kind => kind.key);
+    // Those they receive, less those they turned off in the app: hidden from
+    // their Inbox, counts and marks, though still recorded (and emailed,
+    // where their Email is on).
+    const kinds = (
+      await this.settings.shownInApp(userId, await visibleKinds(userId))
+    ).map(kind => kind.key);
     return kinds.length === 0 ? null : kinds;
   }
 

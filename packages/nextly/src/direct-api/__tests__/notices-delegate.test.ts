@@ -10,17 +10,21 @@ import { createNoticesNamespace } from "../namespaces/notices";
 import { nextly } from "../nextly";
 
 describe("the exported nextly.notices delegate", () => {
-  it("offers every call the notices namespace has", () => {
-    const calls = Object.keys(createNoticesNamespace());
-    // The namespace was read: an empty list would pass as a clean one.
+  it("offers every call the notices namespace has, nested ones included", () => {
+    /** Every call's path, `settings.get` for one in a group. */
+    const callsOf = (value: object, prefix = ""): string[] =>
+      Object.entries(value).flatMap(([name, entry]) =>
+        typeof entry === "function"
+          ? [`${prefix}${name}`]
+          : typeof entry === "object" && entry !== null
+            ? callsOf(entry, `${prefix}${name}.`)
+            : []
+      );
+    const calls = callsOf(createNoticesNamespace());
+    // The namespace was read, groups included: an empty list would pass as a
+    // clean one.
     expect(calls).toContain("markRead");
-    expect(
-      calls.filter(
-        name =>
-          typeof (nextly.notices as unknown as Record<string, unknown>)[
-            name
-          ] !== "function"
-      )
-    ).toEqual([]);
+    expect(calls).toContain("settings.update");
+    expect(callsOf(nextly.notices).sort()).toEqual([...calls].sort());
   });
 });

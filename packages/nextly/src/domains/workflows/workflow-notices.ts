@@ -51,13 +51,17 @@ import {
 import {
   defineNoticeKind,
   type NoticeKind,
+  type NoticeSiteEmail,
   type NoticeRenderContext,
   type NoticeText,
   type NoticeToJudge,
 } from "../notices/notice-kinds";
 
+import { registeredWorkflows } from "./registry";
 import type { ReviewDocument } from "./review-state-repository";
 import { MAX_STEP_COMMENT_LENGTH } from "./step-comment";
+import type { WorkflowEmailSettings } from "./workflow-settings-api";
+import { readWorkflowSettings } from "./workflow-settings-repository";
 
 /** What every workflow notice keeps of its document and the move, so it reads after a deletion. */
 const workflowNoticeData = z.object({
@@ -461,10 +465,32 @@ const who = (data: WorkflowNoticeData): string => data.actor ?? "Someone";
 const withStep = (data: WorkflowNoticeData, word: string): string =>
   data.step === null ? "" : ` ${word} “${data.step}”`;
 
+/**
+ * The site's own switch over a trigger's email, across every registered
+ * workflow: on where no workflow turns it off, off where every one does, and
+ * partly off between. What a person's settings say beside their own Email
+ * switch; the email itself is still held back where it is queued.
+ */
+async function triggerSiteEmail(
+  trigger: keyof WorkflowEmailSettings
+): Promise<NoticeSiteEmail> {
+  const workflows = registeredWorkflows();
+  if (workflows.length === 0 || !container.has("adapter")) return "on";
+  const adapter = container.get<DrizzleAdapter>("adapter");
+  let off = 0;
+  for (const { workflow } of workflows) {
+    const stored = await readWorkflowSettings(adapter, workflow.slug);
+    if (stored?.settings.emails?.[trigger] === false) off += 1;
+  }
+  if (off === 0) return "on";
+  return off === workflows.length ? "off" : "partly-off";
+}
+
 /** One workflow notice kind, every one sharing the snapshot, the link and the subject. */
 function workflowNoticeKind(
   key: string,
   label: string,
+  trigger: keyof WorkflowEmailSettings,
   data: z.ZodType<WorkflowNoticeData>,
   render: (data: WorkflowNoticeData) => { title: string; sentence: string }
 ): NoticeKind<WorkflowNoticeData> {
@@ -472,6 +498,11 @@ function workflowNoticeKind(
     key,
     // What a person did that involves the reader: listed in For you.
     intent: "activity",
+    // In the app, and by email if still unread after an hour.
+    channels: { inApp: true, email: true, emailTiming: "ifUnread" },
+    // Its email goes only where the workflow's own switch for the trigger
+    // is on too; this reports that switch to the person's settings.
+    siteEmail: () => triggerSiteEmail(trigger),
     label,
     subjectType: DOCUMENT_SUBJECT,
     data,
@@ -492,6 +523,7 @@ function workflowNoticeKind(
 export const WORKFLOW_ASSIGNED_NOTICE = workflowNoticeKind(
   "workflows.assigned",
   "Assigned to you",
+  "assigned",
   withoutCommentData,
   data => ({
     title: `${titled(data, true)} was assigned to you`,
@@ -503,6 +535,7 @@ export const WORKFLOW_ASSIGNED_NOTICE = workflowNoticeKind(
 export const WORKFLOW_APPROVED_NOTICE = workflowNoticeKind(
   "workflows.approved",
   "Approved",
+  "approved",
   withoutCommentData,
   data => ({
     title: `${titled(data, true)} was approved`,
@@ -514,6 +547,7 @@ export const WORKFLOW_APPROVED_NOTICE = workflowNoticeKind(
 export const WORKFLOW_CHANGES_REQUESTED_NOTICE = workflowNoticeKind(
   "workflows.changes-requested",
   "Changes requested",
+  "changesRequested",
   changesRequestedData,
   data => ({
     title: `Changes were requested on ${titled(data)}`,
