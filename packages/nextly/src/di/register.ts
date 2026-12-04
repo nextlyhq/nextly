@@ -115,6 +115,7 @@ import type { LimitStore } from "../domains/limits/limit-store";
 import { limitsInMemoryWarning } from "../domains/limits/limits-in-memory-warning";
 import { selectLimitStore } from "../domains/limits/select-limit-store";
 import { stopDeleteWindowTimers } from "../domains/media/delete-window-timers";
+import { publishJsonMediaReferences } from "../domains/media/usage/json-media-references";
 import type { MetaService } from "../domains/meta";
 import { readStoredClosedMarks } from "../domains/meta/closed-to-super-admin-marks";
 import type { NoticesService } from "../domains/notices/notices-service";
@@ -384,6 +385,8 @@ import type {
 } from "../shared/types/config";
 import { DEFAULT_MIGRATIONS_DIR } from "../shared/types/migrations-dir-default";
 import type { SingleConfig } from "../singles/config/types";
+import { asLocalStorageAdapter } from "../storage/adapters/local-adapter";
+import { uploadsAwaitingMove } from "../storage/adapters/local-uploads-location";
 import type { ImageProcessor } from "../storage/image-processor";
 import { initializeMediaStorage, type MediaStorage } from "../storage/storage";
 import type { IStorageAdapter, StoragePlugin } from "../storage/types";
@@ -1057,6 +1060,10 @@ async function registerServicesOnce(
   // Before any plugin context exists to read them: the dependencies `ctx.db`
   // grants table access by are the ones this boot's plugins declare.
   publishPluginDependencies(transformedPlugins);
+  // The media each collection's and Single's own `json` fields declare they
+  // name by id: functions, which the registry keeps no copy of, so the usage
+  // record reads them from this boot's configuration, a plugin's included.
+  publishJsonMediaReferences(transformedConfig);
 
   const {
     adapter: providedAdapter,
@@ -3044,11 +3051,38 @@ async function recordBootParticipation(
 }
 
 /**
+ * Say, once per start, that a site's media is still in `public/uploads`,
+ * served there as static files, and name the command that moves it. Asked in
+ * the background: the start does not wait on reading a folder for it, and a
+ * folder that cannot be read says nothing.
+ */
+function noticeUploadsAwaitingMove(
+  mediaStorage: MediaStorage,
+  logger: Logger
+): void {
+  const folders = asLocalStorageAdapter(
+    mediaStorage.getAdapterOrNull("media")
+  )?.getFolders();
+  if (folders?.previous === undefined) return;
+  const { current, previous } = folders;
+  void uploadsAwaitingMove(current, previous)
+    .then(awaiting => {
+      if (!awaiting) return;
+      logger.info?.(
+        `[Nextly] Media uploads are still in ${previous}, where Next.js serves them as static files without checking who may read them. Run \`nextly media move-uploads --dry-run\`, then \`nextly media move-uploads\`, to move them to ${current}; their addresses don't change.`
+      );
+    })
+    .catch(() => undefined);
+}
+
+/**
  * Layer 2.5: Initialize Media Storage, and its default adapter if any. The
  * local disk a collection with no storage plugin uploads to is
- * `public/uploads` below `basePath`: the app's root, the working directory
- * unless one is given. A collection of private files with no storage plugin
- * is kept in `.nextly/private` below it instead, outside `public/`.
+ * `.nextly/uploads` below `basePath`: the app's root, the working directory
+ * unless one is given. It is outside `public/`, so Nextly's uploads route
+ * serves every file; `public/uploads`, where uploads were kept before, is
+ * read until its files are moved. A collection of private files with no
+ * storage plugin is kept in `.nextly/private` beside it.
  */
 function registerBootMediaStorage(
   storagePlugins: NextlyServiceConfig["storagePlugins"],
@@ -3066,13 +3100,15 @@ function registerBootMediaStorage(
   const mediaStorage = initializeMediaStorage({
     plugins: storagePlugins,
     local: {
-      uploadDir: join(basePath, "public", "uploads"),
+      uploadDir: join(basePath, ".nextly", "uploads"),
+      previousUploadDir: join(basePath, "public", "uploads"),
       privateDir: join(basePath, ".nextly", "private"),
     },
     privateCollections,
   });
   for (const slug of privateCollections) mediaStorage.getPrivateFiles(slug);
   logStorageConfiguration(mediaStorage, storagePlugins, logger);
+  noticeUploadsAwaitingMove(mediaStorage, logger);
   container.registerSingleton<MediaStorage>("mediaStorage", () => mediaStorage);
 
   // Storage adapter resolves from MediaStorage's default adapter.

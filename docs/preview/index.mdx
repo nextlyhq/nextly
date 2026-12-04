@@ -238,6 +238,17 @@ before.
 They can read the one entry the link names, in the locale it names, as it
 stands right now — including unpublished edits to an already-published page.
 
+A Single's link names one language whenever the Single keeps a value per
+language. Every site keeps translatable fields per language, so that is any
+Single with a text field, translated or not: a link naming no language would
+open every language's draft, and is refused. Share and Preview name the language
+being edited, or the site's default, which is `en` on a site that declares no
+languages. A Single whose fields are all shared needs no language. To mint one
+yourself, read the Single's schema (`GET /admin/api/singles/:slug/schema`):
+`previewLinkLanguage.required` says whether the link must name a language, and
+`previewLinkLanguage.defaultLocale` names the default. This field is
+`@experimental`.
+
 They cannot browse to other drafts. Every refusal — an expired token, a revoked
 one, a forged one, an entry since deleted — answers with the same bare `404`,
 with no cookie and no draft mode. That uniformity is intentional: a different

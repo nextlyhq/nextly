@@ -21,7 +21,7 @@ import {
   mkdir,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
@@ -189,10 +189,18 @@ describe("the local private store", () => {
       recursive: true,
       withFileTypes: true,
     }).catch(() => []);
-    return entries
-      .filter(entry => entry.isFile())
-      .map(entry => join(entry.parentPath, entry.name).slice(root.length + 1))
-      .sort();
+    return (
+      entries
+        .filter(entry => entry.isFile())
+        // As storage keys, which always use `/`: on Windows the path joined
+        // here uses `\`, and a key compared with it would never match.
+        .map(entry =>
+          relative(root, join(entry.parentPath, entry.name))
+            .split(sep)
+            .join("/")
+        )
+        .sort()
+    );
   }
 
   /** A request body that sends `chunks`, then ends. */

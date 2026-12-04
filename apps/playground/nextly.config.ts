@@ -43,6 +43,7 @@ import { Authors } from "./src/collections/authors";
 import { BlockPages } from "./src/collections/block-pages";
 import { BoundEntries } from "./src/collections/bound-entries";
 import { BuilderFirstPages } from "./src/collections/builder-first-pages";
+import { FoldedBlocksPages } from "./src/collections/folded-blocks-pages";
 import { EntryArticles } from "./src/collections/entry-articles";
 import { ContributionStories } from "./src/collections/contribution-stories";
 import { ListStories } from "./src/collections/list-stories";
@@ -370,6 +371,12 @@ export default definePlaygroundConfig({
     // by the same switch.
     ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1"
       ? [BuilderFirstPages]
+      : []),
+    // A collection whose blocks fields are all folded out of sight, for the
+    // browser test of the publish question asked about fields not drawn;
+    // registered for the e2e run only, by the same switch.
+    ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1"
+      ? [FoldedBlocksPages]
       : []),
     // A collection embedding field groups that hold a relationship and an
     // upload, for the browser test of a related item the editor cannot read

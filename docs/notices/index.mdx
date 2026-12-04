@@ -92,6 +92,22 @@ dashboard's Needs attention, so an alert and Needs attention agree. One exceptio
 to the exact time it already missed is listed in Needs attention again, but its fixed "missed its time"
 alert doesn't reopen. A release that misses any other time gets a new alert as usual.
 
+### Who an API key alert reaches
+
+When an API key with an expiry date is 14 days from expiring, the person who created it and every
+super admin get an alert, each their own: "API key "Zapier" expires in 14 days", linked to the key.
+At 3 days the same alert is rewritten to say so, back at the top and unread again, rather than a
+second one arriving. Once the key has expired, it says "API key "Zapier" expired" and stays open.
+Other people, editors included, get none. The number of days is counted when you read the alert, so
+it stays true between checks.
+
+The site's jobs check keys on every run, so an alert arrives on the first run after a key passes
+14 or 3 days. A person made super admin while a key is near its expiry is told on the next run.
+
+The alert is fixed for everyone when the key is revoked. It is also fixed when the key no longer
+expires within 14 days, or no longer exists, on the next jobs run or as soon as someone opens their
+alerts. It is not critical, so it doesn't put the red mark on the Inbox button.
+
 ### Done
 
 You can file a notice away as **Done**, so it leaves both tabs and every count. An alert that is

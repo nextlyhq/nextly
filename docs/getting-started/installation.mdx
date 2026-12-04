@@ -87,7 +87,7 @@ Enter your name, an email and a password. The first account gets the Super Admin
 
 ### Default storage is local disk
 
-Out of the box, Nextly uses your project's `./public/uploads/` directory as the media store -- no env vars, no cloud account, no credentials. Files you upload through the admin's media library land there and are served at `/uploads/...` by your app, including under `next start`, where a route in `src/app/uploads/` serves the files uploaded since the server started. When you're ready to move to S3, Vercel Blob, or Uploadthing, see [Media & Storage](/docs/guides/media-storage).
+Out of the box, Nextly uses your project's `./.nextly/uploads/` directory as the media store -- no env vars, no cloud account, no credentials. Files you upload through the admin's media library land there and are served at `/uploads/...` by a route in `src/app/uploads/`. Persist and back up `.nextly/`. When you're ready to move to S3, Vercel Blob, or Uploadthing, see [Media & Storage](/docs/guides/media-storage).
 
 ## Option B: Add to an Existing Next.js Project
 
@@ -211,7 +211,7 @@ onlyBuiltDependencies:
 
 pnpm 11 reads `allowBuilds`, pnpm 10.6+ reads `onlyBuiltDependencies`. On pnpm 10.0 to 10.5, put the same list in `package.json` instead, as `"pnpm": { "onlyBuiltDependencies": ["better-sqlite3", "esbuild", "sharp", "unrs-resolver"] }`, or upgrade pnpm. npm, yarn and bun need none of this.
 
-Cloud storage is optional -- Nextly's default is local disk under `./public/uploads/`. Install a storage adapter only if you need one:
+Cloud storage is optional -- Nextly's default is local disk under `./.nextly/uploads/`. Install a storage adapter only if you need one:
 
 <Tabs items={["S3 / R2 / DigitalOcean Spaces", "Vercel Blob", "Uploadthing"]}>
 <Tab value="S3 / R2 / DigitalOcean Spaces">

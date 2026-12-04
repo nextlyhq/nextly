@@ -28,7 +28,7 @@ import {
   vi,
 } from "vitest";
 
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import type { StyleStateBinding } from "./inspector-panel-types";
 import { InspectorPanel } from "./inspector-panel";
 import { siteOrientationOf } from "../styles/side-orientation";

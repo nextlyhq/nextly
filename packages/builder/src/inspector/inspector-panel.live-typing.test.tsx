@@ -39,8 +39,8 @@ import {
   vi,
 } from "vitest";
 
-import { useEditorState, type EditorState } from "../editor-state";
-import { escapeFieldEdit, finishFieldEdit } from "../field-edit";
+import { useEditorState, type EditorState } from "../store/editor-state";
+import { escapeFieldEdit, finishFieldEdit } from "../store/field-edit";
 import { InspectorPanel } from "./inspector-panel";
 
 beforeAll(() => {

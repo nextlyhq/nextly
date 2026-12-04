@@ -71,7 +71,7 @@ import {
   CanvasTokenModeProvider,
   useCanvasTokenModeAt,
 } from "../../canvas/prefers-dark";
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import {
   FontChoicesContext,
   type FontChoices,

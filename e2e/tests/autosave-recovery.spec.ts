@@ -244,8 +244,17 @@ test("offers nothing after the work has actually been saved", async ({
     .fill("typed, then saved for real");
   expect((await written).status()).toBeLessThan(400);
 
-  // The real save. This is what must supersede the recovery point.
-  await page.getByRole("button", { name: /save/i }).first().click();
+  // The real save. This is what must supersede the recovery point. Made as
+  // an author makes it: the bar's main button, or its menu's Save where
+  // Publish leads, and waited for, so the reload below follows the save.
+  const saved = page.waitForResponse(
+    r =>
+      /\/admin\/api\/collections\/posts\/entries\//.test(r.url()) &&
+      r.request().method() === "PATCH",
+    { timeout: 30_000 }
+  );
+  await saveFromBar(page);
+  expect((await saved).status()).toBeLessThan(400);
   await expect(page.locator("main")).toBeVisible({ timeout: 30_000 });
 
   await page.reload();

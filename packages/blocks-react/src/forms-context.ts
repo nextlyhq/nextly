@@ -101,7 +101,44 @@ export interface FormFieldDrawing {
     readonly label: string;
     /** A second line under a radio's or a checkbox's label. */
     readonly description?: string;
+    /**
+     * A media item drawn above a radio's or a checkbox's label, by id, read
+     * as an Image block reads one; its label alone where it can't be read.
+     */
+    readonly image?: string;
+    /** An icon drawn above a radio's or a checkbox's label (`"lucide:star"`). */
+    readonly icon?: string;
+    readonly keepInPlace?: boolean;
   }[];
+  /**
+   * How a radio's or a checkbox's choices sit: one under another (`list`,
+   * where absent), in two or three columns, or side by side, wrapping.
+   *
+   * @experimental Settles with the form provider contract.
+   */
+  readonly layout?: "list" | "2-columns" | "3-columns" | "inline";
+  /**
+   * A radio's or a checkbox's "Other" choice: drawn last, sending `value`,
+   * with its box beside it, always shown, posted under `textName`.
+   *
+   * @experimental Settles with the form provider contract.
+   */
+  /**
+   * Whether the provider's script puts a radio's or a checkbox's choices in
+   * a new order for each visitor; drawn in the order given, kept from sight
+   * until ordered, and in sight where no script runs.
+   *
+   * @experimental Settles with the form provider contract.
+   */
+  readonly shuffle?: boolean;
+  readonly other?: {
+    readonly label: string;
+    readonly placeholder?: string;
+    readonly value: string;
+    readonly textName: string;
+    /** The most characters the box takes, as its `maxlength`. */
+    readonly maxLength?: number;
+  };
   /** The file types a `file` field takes. */
   readonly accept?: string;
   /** The largest file, in bytes, a `file` field takes. */
@@ -113,6 +150,14 @@ export interface FormFieldDrawing {
   readonly pattern?: string;
   /** Opaque values the provider's own script reads, drawn as `data-*`. */
   readonly provider?: Readonly<Record<string, string>>;
+  /**
+   * Why the server may refuse this field's answer, beside it, once a send
+   * with no script comes back refused for it. The form's `refused` words
+   * where absent.
+   *
+   * @experimental Settles with the form provider contract.
+   */
+  readonly refusal?: string;
   /**
    * The field's share of its row: fields flow in order and share a row while
    * their widths fit; a field with none is full width. Every field is full
@@ -146,6 +191,38 @@ export interface FormDrawing {
   readonly encoding: "urlencoded" | "multipart";
   /** A module the provider's form needs, drawn only on pages that draw it. */
   readonly script?: { readonly module: string; readonly reason: string };
+  /**
+   * The words the block writes itself, in the page's language. Each one
+   * absent is drawn in English.
+   *
+   * @experimental Settles with the form provider contract.
+   */
+  readonly words?: FormWordsDrawing;
+}
+
+/**
+ * The words a Form block writes itself, which a provider gives in the
+ * page's language.
+ *
+ * @experimental Settles with the form provider contract.
+ */
+export interface FormWordsDrawing {
+  /** A dropdown's empty first choice, with no placeholder ("Choose…"). */
+  readonly choose?: string;
+  /** Said to a screen reader after a required field's label ("required"). */
+  readonly required?: string;
+  /** Above the fields, after the `*` marking required ones ("Required"). */
+  readonly requiredNote?: string;
+  /** Once a send is accepted, where nothing else was chosen. */
+  readonly sent?: string;
+  /** Above the form, when some of its answers were refused. */
+  readonly invalid?: string;
+  /** When the form takes no answers now. */
+  readonly closed?: string;
+  /** When a send could not be taken for any other reason. */
+  readonly error?: string;
+  /** Beside a refused field that has no `refusal` of its own. */
+  readonly refused?: string;
 }
 
 /**

@@ -32,7 +32,7 @@ import {
   vi,
 } from "vitest";
 
-import { labelNotInName } from "../../label-in-name.fixture";
+import { labelNotInName } from "../../shared/label-in-name.fixture";
 import { useVariablesTransfer } from "./variables-transfer";
 
 /** The menu and its dialogs, hosted as the Design panel hosts them. */

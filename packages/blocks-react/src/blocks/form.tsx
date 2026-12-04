@@ -38,14 +38,21 @@ import type {
 
 import { INTERACTIVE } from "./categories";
 import {
+  type ChoicePictures,
+  choicePictureIds,
   drawFieldRows,
   drawResults,
+  FORM_CHOICE_CSS,
+  FORM_CHOICE_STYLE_KEY,
   FORM_REFUSALS,
   FORM_RESULT_CSS,
   FORM_RESULT_STYLE_KEY,
   FORM_ROW_CSS,
   FORM_ROW_STYLE_KEY,
   FORM_SENT_MESSAGE,
+  FORM_WORDS,
+  formWords,
+  type FormWordsDrawn,
 } from "./form-draw";
 import {
   FORM_FIELD_TYPES,
@@ -54,7 +61,14 @@ import {
   type FormFieldSpec,
 } from "./form-fields";
 import { FORM_BASE_STYLES, FORM_PARTS } from "./form-parts";
-import { LINK_PROPS, oneOf, text, url } from "./props";
+import {
+  fetchableUrl,
+  LINK_PROPS,
+  oneOf,
+  readClaimOf,
+  text,
+  url,
+} from "./props";
 
 export {
   FORM_FIELD_TYPES,
@@ -198,6 +212,10 @@ interface FormSpec {
   readonly sentMessage: string;
   readonly multipart: boolean;
   readonly script?: FormDrawing["script"];
+  /** The choices' pictures, read ahead; none where absent. */
+  readonly pictures?: ChoicePictures;
+  /** The words the block writes itself; English where absent. */
+  readonly words?: FormWordsDrawn;
 }
 
 /**
@@ -276,7 +294,13 @@ function drawForm(
   // each copy's ids its own, and is the fragment a send comes back to.
   const stem =
     ctx.itemPosition === undefined ? node.id : `${node.id}-${ctx.itemPosition}`;
-  const fields = drawFieldRows(spec.fields, { stem, partClass });
+  const blockWords = spec.words ?? FORM_WORDS;
+  const fields = drawFieldRows(spec.fields, {
+    stem,
+    partClass,
+    words: blockWords,
+    ...(spec.pictures === undefined ? {} : { pictures: spec.pictures }),
+  });
   return (
     <form
       className={className}
@@ -284,6 +308,9 @@ function drawForm(
       // The form is the width its rows read (`FORM_ROW_CSS`), only where it
       // has a row of fields side by side.
       {...(fields.rows ? { "data-nx-form-widths": "" } : {})}
+      // And the width its choices' columns read (`FORM_CHOICE_CSS`), only
+      // where a field lays its choices out.
+      {...(fields.choices ? { "data-nx-form-choices": "" } : {})}
     >
       {/* Hoisted and deduped by React: one copy per page. */}
       <style href={FORM_RESULT_STYLE_KEY} precedence="default">
@@ -294,16 +321,22 @@ function drawForm(
           {FORM_ROW_CSS}
         </style>
       ) : null}
+      {fields.choices ? (
+        <style href={FORM_CHOICE_STYLE_KEY} precedence="default">
+          {FORM_CHOICE_CSS}
+        </style>
+      ) : null}
       {drawResults({
         anchor: stem,
         sentMessage: spec.sentMessage,
         partClass,
+        words: blockWords,
       })}
       {spec.fields.some(field => field.required === true) ? (
         // Each required field says "required" to a screen reader itself, so
         // this line is for the eye only.
         <p className={partClass("note")} aria-hidden="true">
-          * Required
+          {`* ${blockWords.requiredNote}`}
         </p>
       ) : null}
       {fields.drawn}
@@ -323,13 +356,20 @@ function words(value: unknown, fallback: string): string {
   return written === "" ? fallback : written;
 }
 
-/** The message a provider's form shows once sent, the block's choice first. */
-function providerSentMessage(props: FormProps, drawing: FormDrawing): string {
+/**
+ * The message a provider's form shows once sent, the block's choice first;
+ * the provider's `sent` words, in the page's language, where none is written.
+ */
+function providerSentMessage(
+  props: FormProps,
+  drawing: FormDrawing,
+  sent: string
+): string {
   const chosen = oneOf(props.afterSending, FORM_AFTER_SENDING, "form");
-  if (chosen === "message") return words(props.message, FORM_SENT_MESSAGE);
+  if (chosen === "message") return words(props.message, sent);
   return drawing.afterSending.kind === "message"
-    ? words(drawing.afterSending.message, FORM_SENT_MESSAGE)
-    : FORM_SENT_MESSAGE;
+    ? words(drawing.afterSending.message, sent)
+    : sent;
 }
 
 /**
@@ -395,16 +435,56 @@ async function renderPicked(
       </div>
     );
   }
+  const drawnWords = formWords(drawing.words);
   return drawForm(
     {
       fields: drawing.fields,
       submitText: words(drawing.submitText, "Send"),
-      sentMessage: providerSentMessage(props, drawing),
+      sentMessage: providerSentMessage(props, drawing, drawnWords.sent),
+      words: drawnWords,
       multipart: drawing.encoding === "multipart",
       ...(drawing.script === undefined ? {} : { script: drawing.script }),
+      pictures: await readChoicePictures(drawing.fields, args),
     },
     args
   );
+}
+
+/**
+ * The pictures a form's choices draw, each read once: an image as an Image
+ * block reads its own, claimed as this block's, and an icon from the page's
+ * set. One that fails, or isn't there, reads as `null`, so its choice draws
+ * its label alone and the page still renders.
+ */
+async function readChoicePictures(
+  fields: readonly FormFieldDrawing[],
+  { ctx, node, hostPolicy }: BlockRenderArgs<FormProps>
+): Promise<ChoicePictures> {
+  const { images, icons } = choicePictureIds(fields);
+  const claim = readClaimOf(node);
+  // Only from where the site lets a page load, by the rule an Image block
+  // follows: an address it refuses is never requested, and its choice draws
+  // the label alone.
+  const fetchable = async (id: string) => {
+    const media = await ctx.resolveMedia(id, claim).catch(() => null);
+    const src = fetchableUrl(media?.url, hostPolicy?.remotePatterns);
+    return media === null || src === undefined ? null : { ...media, url: src };
+  };
+  const [readImages, readIcons] = await Promise.all([
+    Promise.all(images.map(async id => [id, await fetchable(id)] as const)),
+    Promise.all(
+      icons.map(
+        async id =>
+          [
+            id,
+            ctx.resolveIcon === undefined
+              ? null
+              : await ctx.resolveIcon(id).catch(() => null),
+          ] as const
+      )
+    ),
+  ]);
+  return { images: new Map(readImages), icons: new Map(readIcons) };
 }
 
 /**

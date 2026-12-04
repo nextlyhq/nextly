@@ -15,7 +15,7 @@ import {
 import * as React from "react";
 
 import { isElement } from "../../canvas/dom-kind";
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import type { BuilderOp } from "../../op-vocabulary";
 import { useSurvivingReport } from "../../shell/builder-notices";
 import {

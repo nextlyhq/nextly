@@ -22,6 +22,7 @@ export type {
   FormFieldKind,
   FormReference,
   FormUnavailableDrawing,
+  FormWordsDrawing,
   PageForms,
 } from "./forms-context";
 

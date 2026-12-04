@@ -45,7 +45,7 @@ import {
   CanvasFrameProvider,
   CanvasFrameShortcuts,
 } from "./canvas-frame-context";
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import { BlockKeyboardActions } from "../shell/keyboard-actions";
 import { StyleInspectorPanel } from "../inspector/style-inspector/style-inspector-panel";
 

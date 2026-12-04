@@ -70,7 +70,8 @@ export default function SingleVersionsPage({
     <VersionComparePage
       scope={{ kind: "single", slug, documentId: String(documentId) }}
       documentHref={buildRoute(ROUTES.SINGLE_EDIT, { slug })}
-      documentTitle={documentTitle}
+      documentTitle={documentTitle.title}
+      trailKnown={documentTitle.known}
       entityLocalized={entityLocalized}
       // Reaching this page needs `read-${slug}`; the single's own editor needs
       // `update-${slug}`. `/admin/singles` is NOT the readable alternative it

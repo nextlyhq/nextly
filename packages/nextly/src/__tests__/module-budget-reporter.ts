@@ -198,6 +198,17 @@ export const JUDGED_PROJECT = "nextly (isolated)";
  * runs. The widget declarations' tests and the list, Single and collection
  * dispatchers' went back under the heavy line: 100 and 1,503 measured. The
  * tail mean's pin holds at 1,520, its measurement within the margin.
+ * The pins rose to 107 and 1,564 when CI measured 104 and 1,529 with no new
+ * edge. Four files joined the heavy list. The AI tasks' refusal before
+ * connecting boots the service registry on purpose, since what it proves is
+ * that a boot refuses before any connection opens. The other three, the data
+ * loss judgement's and the never-waits-for-input CLI tests and the Single
+ * dispatcher's response shapes, hold the chains they held at the last pin:
+ * through the migrate commands (`migrate`, `migrate-down`, `prune`, the zoned
+ * dates' conversion and the Single metadata service's save) to the registry,
+ * and through `schema-version` and `create-admin`'s database entry to the
+ * dialects' tables. They crossed the line on modules those chains gained,
+ * none of them an import of their own: each now loads 1,263 to 1,367.
  * Each
  * pin is the higher measurement plus its margin, at
  * most the lower measurement plus it, so it holds on both. A run that
@@ -205,7 +216,7 @@ export const JUDGED_PROJECT = "nextly (isolated)";
  * the list is refreshed with them. The pins are edited by hand so that a
  * change to one is a line a reviewer reads; only the list has a command.
  */
-export const BUDGET = { heavyFiles: 103, tailMeanModules: 1_520 };
+export const BUDGET = { heavyFiles: 107, tailMeanModules: 1_564 };
 const MARGIN = { heavyFiles: 3, tailMeanModules: 35 };
 const PINNED_HEAVY_FILES = new URL(
   "./module-budget-heavy-files.json",

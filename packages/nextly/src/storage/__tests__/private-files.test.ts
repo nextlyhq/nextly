@@ -217,6 +217,36 @@ describe("routing for a private collection fails closed", () => {
     expect(accepted.getPrivateFiles("contracts").collection).toBe("contracts");
   });
 
+  it("says where a private collection's files are kept, as routing sends them", async () => {
+    const storage = new MediaStorage({
+      plugins: [plugin(privateCapable(true), { contracts: true })],
+      privateCollections: ["contracts", "notes"],
+    });
+    // A storage plugin lists it: that storage, not this server's disk.
+    expect(storage.privateStorageOf("contracts")).toEqual({
+      type: "s3",
+      local: false,
+    });
+    // No plugin lists it: the local private folder.
+    expect(storage.privateStorageOf("notes")).toEqual({
+      type: "local",
+      local: true,
+    });
+    // Refused as the store itself is: not private, or not kept private.
+    expect(
+      isConfigurationError(await thrown(() => storage.privateStorageOf("x")))
+    ).toBe(true);
+    const publicBucket = new MediaStorage({
+      plugins: [plugin(privateCapable(false), { contracts: true })],
+      privateCollections: ["contracts"],
+    });
+    expect(
+      isConfigurationError(
+        await thrown(() => publicBucket.privateStorageOf("contracts"))
+      )
+    ).toBe(true);
+  });
+
   it("refuses storage that says it keeps files private but lacks a private call", async () => {
     const { putPrivate: _dropped, ...partial } = privateCapable(true);
     const storage = new MediaStorage({
@@ -526,5 +556,151 @@ describe("attachmentDisposition", () => {
       `filename="b.pdf"`
     );
     expect(attachmentDisposition("dir/")).toContain(`filename="file"`);
+  });
+});
+
+describe("a storage plugin as the home of private files", () => {
+  /** A plugin that takes every private collection no plugin lists. */
+  function home(
+    adapter: IStorageAdapter,
+    collections: CollectionStorageMap = {},
+    name = "test-storage"
+  ): StoragePlugin {
+    return {
+      ...plugin(adapter, collections),
+      name,
+      defaultForPrivateFiles: true,
+    };
+  }
+
+  it("takes a private collection no plugin lists, instead of the local folder", async () => {
+    const bucket = privateCapable();
+    const storage = new MediaStorage({
+      plugins: [home(bucket)],
+      privateCollections: ["form-files"],
+    });
+    const files = storage.getPrivateFiles("form-files");
+    const key = files.newKey();
+    await files.put(key, Buffer.from("x"), { mimeType: "text/plain" });
+    expect(bucket.putPrivate).toHaveBeenCalledWith(key, Buffer.from("x"), {
+      mimeType: "text/plain",
+    });
+    expect(storage.getAdapterOrNull("form-files")?.getType()).toBe("s3");
+
+    // Control: an ordinary collection no plugin lists still goes to the
+    // public uploads folder, not to the home of private files.
+    expect(storage.getAdapterForCollection("posts")).toBe(
+      storage.getDefaultAdapter()
+    );
+  });
+
+  it("leaves a private collection a plugin lists with that plugin", async () => {
+    const listed = privateCapable();
+    const fallback = privateCapable();
+    const storage = new MediaStorage({
+      plugins: [plugin(listed, { contracts: true }), home(fallback)],
+      privateCollections: ["contracts", "form-files"],
+    });
+    const contracts = storage.getPrivateFiles("contracts");
+    await contracts.put(contracts.newKey(), Buffer.from("a"), {
+      mimeType: "text/plain",
+    });
+    const forms = storage.getPrivateFiles("form-files");
+    await forms.put(forms.newKey(), Buffer.from("b"), {
+      mimeType: "text/plain",
+    });
+    expect(listed.putPrivate).toHaveBeenCalledTimes(1);
+    expect(fallback.putPrivate).toHaveBeenCalledTimes(1);
+    expect(fallback.putPrivate).toHaveBeenCalledWith(
+      expect.stringMatching(/^files\/form-files\//),
+      Buffer.from("b"),
+      { mimeType: "text/plain" }
+    );
+  });
+
+  it("is refused at start when two plugins both declare it, naming both", async () => {
+    const error = await thrown(
+      () =>
+        new MediaStorage({
+          plugins: [
+            home(privateCapable(), {}, "first-store"),
+            home(privateCapable(), {}, "second-store"),
+          ],
+        })
+    );
+    expect(isConfigurationError(error)).toBe(true);
+    const logMessage = (error as NextlyError).logMessage ?? "";
+    expect(logMessage).toContain("first-store");
+    expect(logMessage).toContain("second-store");
+    expect(logMessage).toContain("defaultForPrivateFiles");
+
+    // Control: one such plugin is accepted.
+    expect(
+      await thrown(
+        () => new MediaStorage({ plugins: [home(privateCapable())] })
+      )
+    ).toBeUndefined();
+  });
+
+  it("ignores a disabled plugin's declaration", async () => {
+    const disabled: StoragePlugin = {
+      ...home(privateCapable()),
+      adapter: null as unknown as IStorageAdapter,
+    };
+    const bucket = privateCapable();
+    const storage = new MediaStorage({
+      plugins: [disabled, home(bucket, {}, "enabled-store")],
+      privateCollections: ["form-files"],
+    });
+    const files = storage.getPrivateFiles("form-files");
+    await files.put(files.newKey(), Buffer.from("x"), {
+      mimeType: "text/plain",
+    });
+    expect(bucket.putPrivate).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses a private collection on a home that cannot keep files private", async () => {
+    const storage = new MediaStorage({
+      plugins: [home(privateCapable(false))],
+      privateCollections: ["form-files"],
+    });
+    expect(
+      isConfigurationError(
+        await thrown(() => storage.getPrivateFiles("form-files"))
+      )
+    ).toBe(true);
+  });
+});
+
+describe("the refusal says how to fix the storage", () => {
+  it("carries the storage's own hint when it gives one", async () => {
+    const bucket = privateCapable(false);
+    const hinted: IStorageAdapter = {
+      ...bucket,
+      getInfo: () => ({
+        ...bucket.getInfo(),
+        privateFilesHint: "Remove publicUrl from this storage.",
+      }),
+    };
+    const storage = new MediaStorage({
+      plugins: [plugin(hinted, { contracts: true })],
+      privateCollections: ["contracts"],
+    });
+    const error = await thrown(() => storage.getPrivateFiles("contracts"));
+    expect(isConfigurationError(error)).toBe(true);
+    expect((error as NextlyError).logMessage).toContain(
+      "Remove publicUrl from this storage."
+    );
+  });
+
+  it("says what is needed in general when the storage gives no hint", async () => {
+    const storage = new MediaStorage({
+      plugins: [plugin(privateCapable(false), { contracts: true })],
+      privateCollections: ["contracts"],
+    });
+    const error = await thrown(() => storage.getPrivateFiles("contracts"));
+    const logMessage = (error as NextlyError).logMessage ?? "";
+    expect(logMessage).toContain("cannot keep files private");
+    expect(logMessage).not.toContain("publicUrl");
   });
 });

@@ -30,7 +30,10 @@ import {
 import { validationIssues } from "@admin/lib/api/parseApiError";
 
 import { submitMoved, type SubmitOutcome } from "../EntryForm/submit-outcome";
-import type { DocumentActionOutcome } from "../EntryForm/useDocumentActionBindings";
+import type {
+  DocumentActionOutcome,
+  GoingLive,
+} from "../EntryForm/useDocumentActionBindings";
 
 import { defaultPartsChoice, type PartsChoice } from "./publish-parts-choice";
 import {
@@ -51,6 +54,13 @@ export interface SmartPublishHost {
   unsaved: () => boolean;
   /** Whether that unsaved work changes a field every language shares. */
   sharedEdited: () => boolean;
+  /**
+   * The steps run right before the language on screen goes live
+   * (`StoreReadiness.beforeGoingLive`): run before a one-click publish, after
+   * any store made first, and never where the choice of what goes live is
+   * opened instead, which asks of what it publishes itself.
+   */
+  goingLive: GoingLive;
 }
 
 /** The editor's Publish, for the document the page shows. */
@@ -153,14 +163,24 @@ async function decidedFrom(args: {
 }
 
 /**
- * Publishes the language on screen in one click. `onPublished` is told only where it was published
- * and the language is still on screen: what it is told is about that language.
+ * Publishes the language on screen in one click, once the steps run before it goes live let it.
+ * `onPublished` is told only where it was published and the language is still on screen: what it
+ * is told is about that language. A step that stops it after the press saved the work says the
+ * work is saved (`stored`), so the save is not taken for a failed one.
  */
 async function publishOnScreen(
   host: SmartPublishHost,
   stillHere: () => boolean,
-  onPublished: () => void
-): Promise<SubmitOutcome> {
+  onPublished: () => void,
+  moved: DocumentActionOutcome = submitMoved,
+  stored = false
+): Promise<DocumentActionOutcome> {
+  const refused = await host.goingLive();
+  if (refused !== null) {
+    return stored && !refused.ok ? { ...refused, stored: true } : refused;
+  }
+  // The steps may have asked the author a question: moved meanwhile, nothing is published.
+  if (!stillHere()) return moved;
   const outcome = await host.publish();
   if (outcome.ok && stillHere()) onPublished();
   return outcome;
@@ -214,11 +234,13 @@ export function useSmartPublish({
 
   const smartPublish = useCallback<SmartPublish>(
     async host => {
-      if (target === undefined || currentLocale === undefined) {
-        return host.publish();
-      }
       const startedIn = visit.current;
       const stillHere = () => visit.current === startedIn;
+      // Before the document is known: published as it is, unless the editor
+      // moved while a step asked the author something.
+      if (target === undefined || currentLocale === undefined) {
+        return publishOnScreen(host, stillHere, () => {});
+      }
       const work = await storedWork(host, live);
       if (work.saved?.ok === false) return work.saved;
       const stored = work.saved !== undefined;
@@ -244,8 +266,12 @@ export function useSmartPublish({
       // Unsaved work a document can only store by publishing it (a live one that keeps no
       // drafts) is published as it always was: there is no stored change to choose from.
       if (path.kind === "one-click" || (unstored && host.save === undefined)) {
-        return publishOnScreen(host, stillHere, () =>
-          onPublished({ published: [currentLocale] })
+        return publishOnScreen(
+          host,
+          stillHere,
+          () => onPublished({ published: [currentLocale] }),
+          moved,
+          stored
         );
       }
 

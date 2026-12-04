@@ -40,7 +40,7 @@ import {
   type SlotDefaultSource,
 } from "@nextlyhq/blocks-engine";
 
-import { factsOfBreak, type LockRefusalFacts } from "../../lock-refusal";
+import { factsOfBreak, type LockRefusalFacts } from "../../store/lock-refusal";
 import type { BuilderOp, OpPosition } from "../../op-vocabulary";
 
 /** What the lock rules are read from: the editor's own lock sources. */

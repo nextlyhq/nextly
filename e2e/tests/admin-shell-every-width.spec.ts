@@ -627,7 +627,7 @@ test.describe("the shell by keyboard", () => {
     expect(names).toEqual(
       expect.arrayContaining([
         "User profile menu",
-        expect.stringMatching(/^Notifications/),
+        expect.stringMatching(/^Inbox/),
       ])
     );
 

@@ -27,14 +27,14 @@ import {
   ChoiceList,
   type ChoiceGroup,
   type ListedChoice,
-} from "../choice-list";
+} from "../shared/choice-list";
 import type { ContentServices } from "../inspector/content/content-controls";
 import {
   fieldLabel,
   propLabel,
   type EditableProp,
 } from "../inspector/inspector";
-import { withArticle } from "../with-article";
+import { withArticle } from "../shared/with-article";
 
 import { defaultFormatFor, previewWithFormat } from "./binding-format-field";
 import { bindOp } from "./binding-ops";

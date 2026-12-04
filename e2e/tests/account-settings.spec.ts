@@ -95,7 +95,7 @@ test.describe("Account settings", () => {
       .getByTestId("rail-account")
       .getByRole("button", { name: "User profile menu" })
       .click();
-    await page.getByRole("menuitem", { name: "My Account" }).click();
+    await page.getByRole("menuitem", { name: "Account settings" }).click();
 
     await expect(page).toHaveURL(/\/admin\/account$/);
     await expect(

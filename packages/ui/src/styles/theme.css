@@ -830,7 +830,7 @@
    * light enough to read as text on the page is too light for white text, so
    * success splits the fill and destructive flips its ink to black instead.
    * The on-color token is what varies, not just the fill. */
-  /* A deeper red than the palette's red-500 (#e54b4f), which read at 3.73:1
+  /* A deeper red than the palette's red-500, which read at 3.73:1
    * as text and 3.84:1 under a white label; GitHub Primer's danger red is
    * about the same. It reads at 4.93:1 on muted, the darkest light surface
    * this ink lands on, 4.98:1 on the danger surface a highlighted destructive

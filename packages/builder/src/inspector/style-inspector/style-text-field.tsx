@@ -20,8 +20,8 @@ import * as React from "react";
 
 import { isElement } from "../../canvas/dom-kind";
 import { useCanvasTokenMode } from "../../canvas/prefers-dark";
-import { typedStyleText, useLiveDraft, type LiveDraft } from "../../live-draft";
-import { fieldStep, scrubModifiersOf } from "../../scrub-gesture";
+import { typedStyleText, useLiveDraft, type LiveDraft } from "../../store/live-draft";
+import { fieldStep, scrubModifiersOf } from "../../shared/scrub-gesture";
 import type {
   StyleControl,
   StyleControlKind,

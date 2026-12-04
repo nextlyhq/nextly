@@ -61,6 +61,12 @@ export {
   type NextCacheModule,
   type CachedFindOptions,
 } from "./runtime/cache";
+// @experimental A media item's own file by the address that names its
+// current version, and the item a `/raw` address names: what a route uses
+// to draw a stored `/api/media/<id>/raw` reference so that a replaced file
+// gets a new address.
+export { mediaRawAddress } from "./domains/media/copies/copy-rules";
+export { mediaIdOfRawAddress } from "./domains/media/media-route-address";
 // Whether a value says Cache Components is on, for code an app bundles: it
 // reads `process.env.__NEXT_CACHE_COMPONENTS`, which Next.js inlines there,
 // and asks this the question nextly itself asks of that value.

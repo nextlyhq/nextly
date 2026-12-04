@@ -25,6 +25,7 @@ import type { FieldConfig } from "@nextly/collections";
 import { getService } from "../di";
 import { SCHEMA_CHANGE_PERMISSIONS } from "../domains/auth/system-write-policy";
 import { refuseFieldGroupFieldsChangedInHost } from "../domains/field-groups/field-group-fields-read-only";
+import { singlePreviewLinkLanguage } from "../domains/preview/single-link-language";
 import { withSchemaChangeExcluded } from "../domains/schema/services/schema-change-exclusion";
 import { calculateSchemaHash } from "../domains/schema/services/schema-hash";
 import {
@@ -138,6 +139,9 @@ export const GET = withErrorHandler(
         "single",
         String((single as { slug?: string }).slug ?? "")
       ),
+      // Whether a preview link names a language, as the mint decides it, so
+      // the admin never mints one the route refuses.
+      previewLinkLanguage: await singlePreviewLinkLanguage(slug),
     } as unknown as typeof single);
   }
 );
