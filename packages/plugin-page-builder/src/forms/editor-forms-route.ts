@@ -25,6 +25,7 @@ import type {
   FormListing,
   FormOtherChoice,
   FormProvider,
+  FormWords,
 } from "@nextlyhq/plugin-sdk/blocks";
 import { respondList } from "nextly";
 import { z } from "nextly/zod";
@@ -160,6 +161,9 @@ const FORM_FIELD_DRAWING = z.object({
   max: z.number().optional(),
   pattern: z.string().max(2000).optional(),
   provider: z.record(z.string(), z.string()).optional(),
+  // Why the field may be refused; one that can't be read is left out, and
+  // the form's own words stand in.
+  refusal: z.string().max(500).optional().catch(undefined),
   // A field's share of its row. One the canvas cannot read is left out, so
   // the field draws full width rather than the whole form being refused.
   width: z
@@ -181,6 +185,21 @@ const FORM_DRAWING = z.object({
   script: z
     .object({ module: z.string().max(2048), reason: z.string().max(500) })
     .optional(),
+  // The words the block writes itself, in the form's language. Words that
+  // can't be read are left out, and the block draws its English ones.
+  words: z
+    .object({
+      choose: z.string().max(500).optional(),
+      required: z.string().max(500).optional(),
+      requiredNote: z.string().max(500).optional(),
+      sent: z.string().max(2000).optional(),
+      invalid: z.string().max(2000).optional(),
+      closed: z.string().max(2000).optional(),
+      error: z.string().max(2000).optional(),
+      refused: z.string().max(500).optional(),
+    } satisfies Record<keyof FormWords, z.ZodType>)
+    .optional()
+    .catch(undefined),
 });
 
 /** `drawing` as the canvas may draw it; throws where it doesn't read as one. */
