@@ -684,12 +684,7 @@ function drawChoice(
         )}
       </span>
     );
-  // Held at its place by the provider's script while the others move; said
-  // only in a shuffled list, so any other is drawn as it always was.
-  const kept =
-    shuffled(field) && option.keepInPlace === true
-      ? { "data-nx-choice-kept": "" }
-      : {};
+  const kept = keptMark(field, option);
   if (!card) {
     return (
       <label key={id} className={partClass("choice")} {...kept}>
@@ -711,6 +706,19 @@ function drawChoice(
       {words}
     </label>
   );
+}
+
+/**
+ * A choice held at its place by the provider's script while the others move,
+ * marked only in a shuffled list, so any other is drawn as it always was.
+ */
+function keptMark(
+  field: FormFieldDrawing,
+  option: ChoiceOption
+): { "data-nx-choice-kept"?: "" } {
+  return shuffled(field) && option.keepInPlace === true
+    ? { "data-nx-choice-kept": "" }
+    : {};
 }
 
 /**

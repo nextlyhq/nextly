@@ -709,8 +709,6 @@ function SortableOptionRow({
       </div>
     );
   }
-  // The picture and the description sit under the label, lined up with it
-  // past the handle.
   return (
     <div
       ref={setNodeRef}
@@ -718,33 +716,61 @@ function SortableOptionRow({
       className="group flex flex-col gap-1.5 rounded-md border border-border bg-background p-2"
     >
       <div className="flex items-center gap-2">{line}</div>
-      <div className="flex flex-col gap-1.5 pl-8 pr-9">
-        {pictures === undefined ? null : (
-          <OptionPicture
+      <OptionUnderLine
+        option={option}
+        disabled={disabled}
+        onDescriptionChange={onDescriptionChange}
+        pictures={pictures}
+        onKeepInPlaceChange={onKeepInPlaceChange}
+      />
+    </div>
+  );
+}
+
+/**
+ * What sits under an option's label, lined up with it past the handle: its
+ * picture, then its description and whether it keeps its place, sharing a
+ * line. An open description takes the line whole, and the box wraps under it.
+ */
+function OptionUnderLine({
+  option,
+  disabled,
+  onDescriptionChange,
+  pictures,
+  onKeepInPlaceChange,
+}: Pick<
+  SortableOptionRowProps,
+  | "option"
+  | "disabled"
+  | "onDescriptionChange"
+  | "pictures"
+  | "onKeepInPlaceChange"
+>): JSX.Element {
+  return (
+    <div className="flex flex-col gap-1.5 pl-8 pr-9">
+      {pictures === undefined ? null : (
+        <OptionPicture
+          option={option}
+          disabled={disabled}
+          kind={pictures.kind}
+          onChange={pictures.onChange}
+        />
+      )}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+        {onDescriptionChange === undefined ? null : (
+          <OptionDescription
             option={option}
             disabled={disabled}
-            kind={pictures.kind}
-            onChange={pictures.onChange}
+            onChange={onDescriptionChange}
           />
         )}
-        {/* "Add description" and "Keep in place" share a line; an open
-            description takes it whole, and the box wraps under it. */}
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
-          {onDescriptionChange === undefined ? null : (
-            <OptionDescription
-              option={option}
-              disabled={disabled}
-              onChange={onDescriptionChange}
-            />
-          )}
-          {onKeepInPlaceChange === undefined ? null : (
-            <OptionKeepInPlace
-              option={option}
-              disabled={disabled}
-              onChange={onKeepInPlaceChange}
-            />
-          )}
-        </div>
+        {onKeepInPlaceChange === undefined ? null : (
+          <OptionKeepInPlace
+            option={option}
+            disabled={disabled}
+            onChange={onKeepInPlaceChange}
+          />
+        )}
       </div>
     </div>
   );

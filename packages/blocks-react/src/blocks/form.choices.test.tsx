@@ -360,7 +360,13 @@ describe("shuffled choices", () => {
       { value: "none", label: "None of these", keepInPlace: true },
     ];
     const shuffled = await drawn([
-      { name: "colour", label: "Colour", kind: "radio", options, shuffle: true },
+      {
+        name: "colour",
+        label: "Colour",
+        kind: "radio",
+        options,
+        shuffle: true,
+      },
     ]);
     expect(shuffled).toMatch(
       /<label class="[^"]*" data-nx-choice-kept=""><input type="radio" class="[^"]*" name="colour" value="none"/

@@ -149,26 +149,29 @@ describe("shuffled choices", () => {
     ["first", ["a!", "b", "c", "d", "e"], 0],
     ["in the middle", ["a", "b", "c!", "d", "e"], 2],
     ["last", ["a", "b", "c", "d", "e!"], 4],
-  ])("keeps a choice kept in place %s where it is stored", async (_, values, at) => {
-    const kept = values[at]!.replace("!", "");
-    const moved = new Set<string>();
-    for (const draws of RUNS) {
-      const order = await shownWith(values, draws, true);
-      // Must-be-found: every choice is shown, once.
-      expect([...order].sort()).toEqual(
-        ["__other", ...values.map(value => value.replace("!", ""))].sort()
-      );
-      expect(order[at]).toBe(kept);
-      expect(order.at(-1)).toBe("__other");
-      order.slice(0, 5).forEach((value, index) => {
-        if (value !== values[index]!.replace("!", "")) moved.add(value);
-      });
-      vi.restoreAllMocks();
+  ])(
+    "keeps a choice kept in place %s where it is stored",
+    async (_, values, at) => {
+      const kept = values[at]!.replace("!", "");
+      const moved = new Set<string>();
+      for (const draws of RUNS) {
+        const order = await shownWith(values, draws, true);
+        // Must-be-found: every choice is shown, once.
+        expect([...order].sort()).toEqual(
+          ["__other", ...values.map(value => value.replace("!", ""))].sort()
+        );
+        expect(order[at]).toBe(kept);
+        expect(order.at(-1)).toBe("__other");
+        order.slice(0, 5).forEach((value, index) => {
+          if (value !== values[index]!.replace("!", "")) moved.add(value);
+        });
+        vi.restoreAllMocks();
+      }
+      // The rest are shuffled around it.
+      expect(moved.size).toBeGreaterThan(1);
+      expect(moved.has(kept)).toBe(false);
     }
-    // The rest are shuffled around it.
-    expect(moved.size).toBeGreaterThan(1);
-    expect(moved.has(kept)).toBe(false);
-  });
+  );
 
   it("keeps two kept choices where they are, shuffling the rest between them", async () => {
     for (const draws of RUNS) {

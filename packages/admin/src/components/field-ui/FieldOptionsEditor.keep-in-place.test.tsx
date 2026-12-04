@@ -81,9 +81,9 @@ describe("keeping an option in place", () => {
   it("offers nothing where the surface doesn't ask, the option's place kept", () => {
     render(<FieldOptionsEditor options={OPTIONS} onOptionsChange={() => {}} />);
     // Must-be-found: the rows are drawn.
-    expect(screen.getAllByRole("textbox", { name: "Option label" })).toHaveLength(
-      2
-    );
+    expect(
+      screen.getAllByRole("textbox", { name: "Option label" })
+    ).toHaveLength(2);
     expect(screen.queryByText("Keep in place")).toBeNull();
     expect(screen.queryByRole("checkbox")).toBeNull();
   });

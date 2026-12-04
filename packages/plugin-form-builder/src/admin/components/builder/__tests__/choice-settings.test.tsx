@@ -492,9 +492,9 @@ describe("a choice field's shuffle and number of picks", () => {
         },
       ],
     });
-    expect(
-      (saved()[0] as { options: object[] }).options[0]
-    ).not.toHaveProperty("keepInPlace");
+    expect((saved()[0] as { options: object[] }).options[0]).not.toHaveProperty(
+      "keepInPlace"
+    );
 
     // Shuffle off: the box is gone, and the choice's place kept, unread,
     // for when the choices shuffle again.

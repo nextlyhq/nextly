@@ -88,10 +88,18 @@ function optionsOf(
         label: typeof label === "string" ? label : value,
         ...(line === undefined ? {} : { description: line }),
         ...pictureOf(pictures, image, icon),
-        ...(shuffled && keepInPlace === true ? { keepInPlace: true } : {}),
+        ...keptInPlace(shuffled, keepInPlace),
       },
     ];
   });
+}
+
+/** That a choice keeps its place, where its list is shuffled at all. */
+function keptInPlace(
+  shuffled: boolean,
+  keepInPlace: unknown
+): { keepInPlace?: true } {
+  return shuffled && keepInPlace === true ? { keepInPlace: true } : {};
 }
 
 /** A choice's picture of the kind its field draws, or nothing. */
