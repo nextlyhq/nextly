@@ -13,7 +13,7 @@ import type { NamedClass } from "@nextlyhq/blocks-engine";
 import { TooltipProvider } from "@nextlyhq/ui";
 import * as React from "react";
 
-import { ChromeTooltip } from "../../chrome-tooltip";
+import { ChromeTooltip } from "../../shared/chrome-tooltip";
 import { sharedStyleKindName } from "../../styles/shared-style-library";
 import { blockLabel } from "../add/inserter";
 

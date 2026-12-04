@@ -64,6 +64,7 @@ import { createAdapterFromEnv, validateDatabaseEnv } from "../database/factory";
 import { resolveRelations } from "../database/resolve-relations";
 import type { SchemaRegistry } from "../database/schema-registry";
 import { requireNextly } from "../direct-api/nextly";
+import { refuseAIPluginsUnderLock } from "../domains/ai/ai-switch";
 import { resealPrincipalDigestKeyAtBoot } from "../domains/audit/erase-principal";
 import type { ResolvedAuditRetentionConfig } from "../domains/audit/retention-config";
 import type { ApiKeyService } from "../domains/auth/services/api-key-service";
@@ -115,6 +116,7 @@ import type { LimitStore } from "../domains/limits/limit-store";
 import { limitsInMemoryWarning } from "../domains/limits/limits-in-memory-warning";
 import { selectLimitStore } from "../domains/limits/select-limit-store";
 import { stopDeleteWindowTimers } from "../domains/media/delete-window-timers";
+import { publishJsonMediaReferences } from "../domains/media/usage/json-media-references";
 import type { MetaService } from "../domains/meta";
 import { readStoredClosedMarks } from "../domains/meta/closed-to-super-admin-marks";
 import type { NoticesService } from "../domains/notices/notices-service";
@@ -124,6 +126,7 @@ import { resolvePreviewRoute } from "../domains/preview/route-config";
 import { startAddressPhase } from "../domains/public-addresses/address-phase";
 import { assertConfiguredPublicAddresses } from "../domains/public-addresses/distinct-public-addresses";
 import { clearParticipants } from "../domains/public-addresses/participants";
+import { clearSiteRoot } from "../domains/public-addresses/site-root";
 import type { ReleasesService } from "../domains/releases/services/releases-service";
 import { publishRetentionPolicies } from "../domains/retention/published-policies";
 import type { ExtensionSchema } from "../domains/schema/extension/build-extension-schema";
@@ -383,6 +386,8 @@ import type {
 } from "../shared/types/config";
 import { DEFAULT_MIGRATIONS_DIR } from "../shared/types/migrations-dir-default";
 import type { SingleConfig } from "../singles/config/types";
+import { asLocalStorageAdapter } from "../storage/adapters/local-adapter";
+import { uploadsAwaitingMove } from "../storage/adapters/local-uploads-location";
 import type { ImageProcessor } from "../storage/image-processor";
 import { initializeMediaStorage, type MediaStorage } from "../storage/storage";
 import type { IStorageAdapter, StoragePlugin } from "../storage/types";
@@ -1056,6 +1061,10 @@ async function registerServicesOnce(
   // Before any plugin context exists to read them: the dependencies `ctx.db`
   // grants table access by are the ones this boot's plugins declare.
   publishPluginDependencies(transformedPlugins);
+  // The media each collection's and Single's own `json` fields declare they
+  // name by id: functions, which the registry keeps no copy of, so the usage
+  // record reads them from this boot's configuration, a plugin's included.
+  publishJsonMediaReferences(transformedConfig);
 
   const {
     adapter: providedAdapter,
@@ -3043,10 +3052,38 @@ async function recordBootParticipation(
 }
 
 /**
+ * Say, once per start, that a site's media is still in `public/uploads`,
+ * served there as static files, and name the command that moves it. Asked in
+ * the background: the start does not wait on reading a folder for it, and a
+ * folder that cannot be read says nothing.
+ */
+function noticeUploadsAwaitingMove(
+  mediaStorage: MediaStorage,
+  logger: Logger
+): void {
+  const folders = asLocalStorageAdapter(
+    mediaStorage.getAdapterOrNull("media")
+  )?.getFolders();
+  if (folders?.previous === undefined) return;
+  const { current, previous } = folders;
+  void uploadsAwaitingMove(current, previous)
+    .then(awaiting => {
+      if (!awaiting) return;
+      logger.info?.(
+        `[Nextly] Media uploads are still in ${previous}, where Next.js serves them as static files without checking who may read them. Run \`nextly media move-uploads --dry-run\`, then \`nextly media move-uploads\`, to move them to ${current}; their addresses don't change.`
+      );
+    })
+    .catch(() => undefined);
+}
+
+/**
  * Layer 2.5: Initialize Media Storage, and its default adapter if any. The
  * local disk a collection with no storage plugin uploads to is
- * `public/uploads` below `basePath`: the app's root, the working directory
- * unless one is given.
+ * `.nextly/uploads` below `basePath`: the app's root, the working directory
+ * unless one is given. It is outside `public/`, so Nextly's uploads route
+ * serves every file; `public/uploads`, where uploads were kept before, is
+ * read until its files are moved. A collection of private files with no
+ * storage plugin is kept in `.nextly/private` beside it.
  */
 function registerBootMediaStorage(
   storagePlugins: NextlyServiceConfig["storagePlugins"],
@@ -3056,18 +3093,23 @@ function registerBootMediaStorage(
 ): { mediaStorage: MediaStorage; storage: IStorageAdapter | null } {
   // A collection with `files` keeps private files: its storage is routed fail
   // closed, and the start is refused here, before anything is served, when
-  // that storage cannot keep files private (no storage plugin takes the
-  // collection, or its plugin has a public URL in front of it).
+  // the storage plugin that takes it cannot keep files private (a public URL
+  // in front of its bucket). One no plugin takes goes to the private folder.
   const privateCollections = collections
     .filter(collection => collection.files !== undefined)
     .map(collection => collection.slug);
   const mediaStorage = initializeMediaStorage({
     plugins: storagePlugins,
-    local: { uploadDir: join(basePath, "public", "uploads") },
+    local: {
+      uploadDir: join(basePath, ".nextly", "uploads"),
+      previousUploadDir: join(basePath, "public", "uploads"),
+      privateDir: join(basePath, ".nextly", "private"),
+    },
     privateCollections,
   });
   for (const slug of privateCollections) mediaStorage.getPrivateFiles(slug);
   logStorageConfiguration(mediaStorage, storagePlugins, logger);
+  noticeUploadsAwaitingMove(mediaStorage, logger);
   container.registerSingleton<MediaStorage>("mediaStorage", () => mediaStorage);
 
   // Storage adapter resolves from MediaStorage's default adapter.
@@ -3811,6 +3853,14 @@ export async function resolveBootPlugins(config: NextlyServiceConfig): Promise<{
   // BOTH setup here and init later in the boot. Runs over all plugins
   // (including disabled ones) so the schema stays deterministic.
   //
+  // AI locked off (`NEXTLY_AI=off`, or the config's `ai: "off"`) stops a start
+  // that configures an AI-providing plugin, here and before anything else, so
+  // the plugin's `setup` and `init` never run and it registers nothing.
+  refuseAIPluginsUnderLock(config.plugins ?? [], {
+    environment: process.env,
+    configuration: config.ai === "off",
+  });
+
   // The consent is read once, here, from the config as the app passed it,
   // and held as a frozen copy: the re-resolution below runs against the SAME
   // grants, and a `setup` transformer, which is plugin code, neither receives
@@ -3866,6 +3916,13 @@ export async function resolveBootPlugins(config: NextlyServiceConfig): Promise<{
     coreVersion: getCoreVersion(),
     consent: pluginConsent,
     declared: preSetup,
+  });
+  // A `setup` transformer can add a plugin; the lock is read again over the
+  // final list, before any plugin's `init`, so one it added that provides AI
+  // is refused as a declared one is.
+  refuseAIPluginsUnderLock(transformed.config.plugins ?? [], {
+    environment: process.env,
+    configuration: config.ai === "off",
   });
   // The unmatched-consent warnings are judged against the FINAL list — the
   // configuration that actually runs and receives the grants. Judged on the
@@ -6349,6 +6406,7 @@ function clearActiveHookRegistry(): void {
   getActiveHookRegistry().clear();
   // Participants were added by the plugins torn down with these hooks.
   clearParticipants();
+  clearSiteRoot();
   setActiveHookRegistry(undefined);
   // Nothing is initialized in a process whose services have been cleared, and a
   // stale list would let the next reload treat a plugin as started.

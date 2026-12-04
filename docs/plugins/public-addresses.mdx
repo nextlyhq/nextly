@@ -157,3 +157,36 @@ export const withCatchUp = definePlugin({
 - `ctx.publicAddresses.languages()` lists the languages an address is held in: the site's languages as they are now, a list set in Settings included, its default first; or `["en"]`, its one language, on a site with none. Walk a page's languages with it rather than with the `localization` block in code, which a list set in Settings never reaches.
 
 Where two documents clash after a deploy, the one already holding the address keeps it.
+
+## Choosing the home root
+
+A plugin whose collection holds the site's pages (`siteContent: true`, with a `publicAddress`) can choose which of its entries is the site's homepage (`@experimental`). Nextly then answers the home root as that entry's address everywhere it answers one: `/`, formed in each language by the site's [language addresses](/docs/localization#each-languages-address) (`/de` under a prefix). That covers its canonical link, what its saves hold, and the sitemap.
+
+```ts
+import { definePlugin } from "@nextlyhq/plugin-sdk";
+
+// Your own store of the choice: the entry chosen in `locale`, read on
+// `transaction` where one is given.
+declare function chosenEntry(
+  locale: string,
+  transaction: unknown
+): Promise<string | null>;
+
+export const homeRoot = definePlugin({
+  name: "acme-pages",
+  version: "1.0.0",
+  nextly: ">=0.0.2",
+  init(ctx) {
+    ctx.publicAddresses.siteRoot({
+      collection: "pages",
+      holderIn: (locale, { transaction }) => chosenEntry(locale, transaction),
+    });
+  },
+});
+```
+
+- `holderIn` answers the chosen entry's id in a language, or null where none is chosen. Nextly asks it once for a whole batch of entries, never once per entry. Inside a save it hands you the save's `transaction`, so read your store on it. Without one, read what is committed.
+- Only the plugin that contributes the collection with `siteContent: true` may answer for it, and a site has one home root, so only one collection can. Anything else is refused when the site starts, and the reason is written to the server log.
+- When the choice changes, call `ctx.publicAddresses.recheck(documents, transaction)` on the transaction that changes it, with the old entry and the new one as stored. Nextly works out what each holds now, exactly as a save of it would: the old entry its own addresses, the new one the root. It then tells every participant, as `move` does, and answers the refused updates.
+- A plugin reading many entries' addresses one at a time outside a transaction, as a sitemap does through its page heads, wraps that work in `withSiteRootsRead(work)` from `@nextlyhq/plugin-sdk`. `holderIn` is then asked once per collection and language for the whole scope, not once per entry. A read on a transaction is never answered from it.
+- Your choice holds your store's locks and then tells the participants, which take their own; a save of the same entry takes them in the other order. If the database ends your transaction as a deadlock, `isRetryableConflict(ctx.dialect, error)` from `@nextlyhq/plugin-sdk/schema` says so, and you can run the choice again as a new transaction.

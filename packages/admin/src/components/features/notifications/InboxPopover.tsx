@@ -11,6 +11,9 @@
  * chosen once per opening, so marking items read while it is open never moves
  * the person to the other tab. Showing items marks none of them read.
  *
+ * At its foot, "Open Inbox" leads to the Inbox page, where every item is
+ * kept, paged and filtered; following it closes the popover.
+ *
  * @module components/features/notifications/InboxPopover
  */
 import { Button } from "@nextlyhq/ui";
@@ -18,6 +21,8 @@ import { Content, List, Root, Trigger } from "@radix-ui/react-tabs";
 import type { JSX } from "react";
 import { useState } from "react";
 
+import { Link } from "@admin/components/ui/link";
+import { ROUTES } from "@admin/constants/routes";
 import { cn } from "@admin/lib/utils";
 
 import { InboxRow } from "./InboxRow";
@@ -154,6 +159,15 @@ export function InboxPopover({
           ))}
         </Root>
       )}
+      <div className="flex items-center border-t border-border px-4 py-2">
+        <Link
+          href={ROUTES.INBOX}
+          onClick={onFollowLink}
+          className="rounded-sm text-sm font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        >
+          Open Inbox <span aria-hidden="true">→</span>
+        </Link>
+      </div>
     </div>
   );
 }

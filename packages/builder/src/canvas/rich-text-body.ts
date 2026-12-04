@@ -25,7 +25,7 @@ import {
   retypedNode,
 } from "@nextlyhq/blocks-engine";
 
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 
 /** The block type Entry content is replaced with. */
 const RICH_TEXT_TYPE = "core/rich-text";

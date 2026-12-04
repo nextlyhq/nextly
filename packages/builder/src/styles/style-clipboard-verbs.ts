@@ -18,7 +18,7 @@ import { findNode } from "@nextlyhq/blocks-engine";
 import * as React from "react";
 
 import { subjectOf } from "../canvas/selection-ops";
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import { designReadOnlyReason, lockViewOf } from "../inspector/inspector";
 import {
   lockSentence,

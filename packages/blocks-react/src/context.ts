@@ -22,6 +22,11 @@ export type {
   FormFieldKind,
   FormReference,
   FormUnavailableDrawing,
+  FormWordsDrawing,
+  FormRefusedAnswer,
+  FormSendAction,
+  FormSendState,
+  PageFormSend,
   PageForms,
 } from "./forms-context";
 

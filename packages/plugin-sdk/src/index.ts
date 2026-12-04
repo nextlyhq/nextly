@@ -443,6 +443,25 @@ export type {
 } from "nextly";
 
 /**
+ * Private files in a plugin's own collections.
+ * @experimental `CollectionFilesConfig`, the `files` option a plugin's
+ *   collection may declare as an app's may (`visibility: "private"`,
+ *   `accept`, `maxSize`, ...); `PluginFilesApi` (`ctx.files`), present when
+ *   the plugin declares such a collection, with `StoreFileInput`,
+ *   `StoredFileInfo`, `StoredFileContent` and `PrivateFileStorageInfo`
+ *   (what `ctx.files.storageOf` answers). Held experimental until the
+ *   private files feature is complete (see STABILITY.md).
+ */
+export type {
+  CollectionFilesConfig,
+  PluginFilesApi,
+  StoreFileInput,
+  StoredFileInfo,
+  StoredFileContent,
+  PrivateFileStorageInfo,
+} from "nextly";
+
+/**
  * Kinds of signed-in person a plugin defines: a shop's customers, a site's
  * members, anyone who signs in without being staff.
  * @experimental `PrincipalKindDefinition` and `PrincipalKindContribution`
@@ -673,13 +692,51 @@ export type { ExtensionSwitch } from "nextly";
  * one entry's public address, from the address its type declares in code
  * (`publicAddress`) or, for a type made in the Schema Builder, from the
  * `publicAddress.template` seam a plugin answers; a type with neither has no
- * address, never a guessed one. `typesWithoutAddress` lists the site's types
- * that have none yet.
+ * address, never a guessed one. `publicAddressesOf` answers many entries of
+ * one type at once, reading what they share once, for a reader such as a
+ * sitemap. `typesWithoutAddress` lists the site's types that have none yet.
+ *
+ * Intended to become stable: experimental until the SEO plugin ships on it,
+ * then changed only with a major version.
  *
  * @experimental
  */
-export { publicAddressOf, typesWithoutAddress } from "nextly";
+export {
+  publicAddressOf,
+  publicAddressesOf,
+  typesWithoutAddress,
+} from "nextly";
 export type { PublicAddress, PublicAddressType } from "nextly";
+
+/**
+ * Why a `publicAddress` cannot be the address of a type of `kind` with
+ * `fields`, as one sentence naming the fix, or null where it can (or where
+ * it is undefined): the rule a start judges every declaration by. A plugin
+ * that derives its collection's address from its host's options asks first,
+ * and leaves out an address the start would refuse rather than fail the
+ * start.
+ *
+ * Intended to become stable: experimental until the Page Builder ships on
+ * it, then changed only with a major version.
+ *
+ * @experimental
+ */
+export { publicAddressProblem } from "nextly";
+export type { PublicAddressKind } from "nextly";
+
+/**
+ * Run work with the entry each home root serves (`ctx.publicAddresses.siteRoot`)
+ * read once per collection and language, as last committed, however many
+ * entries' addresses it asks: for a reader of many entries outside a
+ * transaction, such as a sitemap. A read on a transaction is never answered
+ * from it.
+ *
+ * Intended to become stable: experimental until the SEO plugin's sitemap
+ * ships on it, then changed only with a major version.
+ *
+ * @experimental
+ */
+export { withSiteRootsRead } from "nextly";
 
 /**
  * The paths every robots.txt of a Nextly site keeps crawlers out of: the
@@ -721,7 +778,9 @@ export type { KeptAddress } from "nextly";
  * with a `PublicAddressParticipant`: core asks every participant, inside each
  * save, whether another page holds an address the saved document now holds,
  * refuses the save where one does, and otherwise tells every participant what
- * the document holds. Core keeps no record of its own.
+ * the document holds. Core keeps no record of its own. A plugin whose
+ * collection holds the site's pages chooses which of them is served at the
+ * site's home root with `ctx.publicAddresses.siteRoot` (`SiteRootProvider`).
  *
  * Intended to become stable: experimental until the SEO plugin and Page
  * Builder both ship on it, then changed only with a major version.
@@ -736,7 +795,9 @@ export type {
   ParticipantTransaction,
   PluginPublicAddresses,
   PublicAddressParticipant,
+  RecheckedDocument,
   RefusedAddressUpdate,
+  SiteRootProvider,
 } from "nextly";
 
 /**

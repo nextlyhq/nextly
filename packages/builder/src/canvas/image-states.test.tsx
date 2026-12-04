@@ -46,7 +46,7 @@ import type {
   MediaPickerProps,
   PickedMedia,
 } from "../inspector/content/content-services";
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import { CANVAS_ROOT_CLASS } from "../shell-state";
 
 const loads = vi.fn<(address: string) => Promise<boolean>>();

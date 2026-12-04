@@ -37,6 +37,16 @@
       "import": "./dist/environment.mjs",
       "default": "./dist/environment.mjs"
     },
+    "./form-state": {
+      "types": "./dist/form-state.d.ts",
+      "import": "./dist/form-state.mjs",
+      "default": "./dist/form-state.mjs"
+    },
+    "./form-send": {
+      "types": "./dist/form-send.d.ts",
+      "import": "./dist/form-send.mjs",
+      "default": "./dist/form-send.mjs"
+    },
     "./icons/lucide": {
       "types": "./dist/icons/lucide.d.ts",
       "import": "./dist/icons/lucide.mjs",

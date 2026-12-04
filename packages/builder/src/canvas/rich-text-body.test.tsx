@@ -22,7 +22,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
 
-import { useEditorState } from "../editor-state";
+import { useEditorState } from "../store/editor-state";
 
 import { replaceWithRichTextBody } from "./rich-text-body";
 

@@ -22,7 +22,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import * as React from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { styleControlsFor } from "../../styles/style-controls";
 import { InheritedTag, InheritedValue } from "./inherited-value";
 import { RenderedLengths } from "./rendered-lengths";

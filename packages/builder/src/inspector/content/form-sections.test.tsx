@@ -26,8 +26,8 @@ import {
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { ContentServices } from "./content-controls";
-import type { EditorState } from "../../editor-state";
-import { finishFieldEdit } from "../../field-edit";
+import type { EditorState } from "../../store/editor-state";
+import { finishFieldEdit } from "../../store/field-edit";
 import { moved, openAfterMove } from "./form-fields-control";
 import { InspectorPanel } from "../inspector-panel";
 

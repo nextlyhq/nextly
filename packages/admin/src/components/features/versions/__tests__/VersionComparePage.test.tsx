@@ -194,6 +194,35 @@ describe("VersionComparePage — the way back", () => {
     );
   });
 
+  /**
+   * A stand-in name replaced by the real one changes width and moves every
+   * crumb after it, so until the names are final the row is held blank. The
+   * control is the test above: with them final, the same props draw the
+   * trail whole.
+   */
+  it("holds the trail's row blank until its names are final", () => {
+    canMock.mockReturnValue(true);
+    render(
+      <VersionComparePage
+        scope={collection("e1")}
+        documentHref="/admin/collections/posts/e1"
+        readOnlyHref="/admin/collections/posts"
+        documentTitle="posts · e1"
+        listCrumb={{ label: "posts", href: "/admin/collections/posts" }}
+        trailKnown={false}
+      />
+    );
+
+    expect(screen.queryByText("posts · e1")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("navigation", { name: /breadcrumb/i })
+    ).not.toBeInTheDocument();
+    // The row is still there, as tall as the trail and hidden from both
+    // sight and assistive technology, so the heading under it stays put.
+    const held = document.querySelector('[aria-hidden="true"].invisible');
+    expect(held?.querySelector("nav ol li")).not.toBeNull();
+  });
+
   it("asks about the permission the edit route actually guards", () => {
     render(
       <VersionComparePage

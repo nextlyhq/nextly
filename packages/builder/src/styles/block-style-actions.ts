@@ -17,7 +17,7 @@
 
 import type { NamedClass } from "@nextlyhq/blocks-engine";
 
-import { EDITOR_WORDS } from "../editor-words";
+import { EDITOR_WORDS } from "../glossary/editor-words";
 import { blockLabel } from "../panels/add/inserter";
 
 import {

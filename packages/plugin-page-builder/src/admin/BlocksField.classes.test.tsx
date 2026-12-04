@@ -189,7 +189,7 @@ vi.mock("@nextlyhq/builder/shell", async importOriginal => {
 
 // Counts the Settings dialog's mounts: its breakpoint section holds its own
 // draft, so a style step undone or redone has to mount it afresh.
-vi.mock("./editor/settings-dialog", () => ({
+vi.mock("./editor/page-settings/settings-dialog", () => ({
   SettingsDialog: (): null => {
     React.useEffect(() => {
       managerMounts += 1;
@@ -247,6 +247,8 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
   useDocumentIdentity: () => null,
   // The template's live address, read by the publish question: none here.
   useDocumentValues: () => null,
+  useDocumentFieldsOfType: () => null,
+  usePublishPartsSection: () => undefined,
   navigateTo: vi.fn(),
   // Nor a language the field could know: the component read asks for the
   // app default.
@@ -303,7 +305,7 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
 }));
 
 const { PageBuilderView } = await import("./editor/PageBuilderView");
-const { useClassSurface } = await import("./editor/site-style-studios");
+const { useClassSurface } = await import("./editor/design/site-style-studios");
 const { SiteStyleHistoryContext } = await import("./site-style-client");
 
 /**

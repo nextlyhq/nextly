@@ -43,7 +43,7 @@ import {
   type RefObject,
 } from "react";
 
-import { ManageSetsContext } from "./editor/manage-sets";
+import { ManageSetsContext } from "./editor/header-footer/manage-sets";
 import {
   OWN_HEADER_VALUE,
   SITE_DEFAULT_VALUE,

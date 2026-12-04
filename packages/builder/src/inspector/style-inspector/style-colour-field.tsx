@@ -22,13 +22,13 @@ import { ChevronDown } from "lucide-react";
 import * as React from "react";
 
 import { isElement } from "../../canvas/dom-kind";
-import { ChromeTooltip } from "../../chrome-tooltip";
+import { ChromeTooltip } from "../../shared/chrome-tooltip";
 import {
   COLOUR_PICKER_WORDS,
   CONTRAST_DETAIL_WORDS,
   DARK_MODE_NOTE_WORDS,
-} from "../../editor-words";
-import { useLiveGesture } from "../../live-gesture";
+} from "../../glossary/editor-words";
+import { useLiveGesture } from "../../shared/live-gesture";
 import { HiddenColours } from "../../panels/design/built-in-colours";
 import {
   RecentColoursStore,

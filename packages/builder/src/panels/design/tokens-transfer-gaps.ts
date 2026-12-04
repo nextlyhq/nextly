@@ -13,7 +13,7 @@ import {
   type TokenKind,
 } from "@nextlyhq/blocks-engine";
 
-import { DESIGN_ACTION_WORDS } from "../../editor-words";
+import { DESIGN_ACTION_WORDS } from "../../glossary/editor-words";
 import { sharedStyleName } from "../../styles/shared-style-library";
 
 /** One variable a file did not write as other tools read it, and why. */

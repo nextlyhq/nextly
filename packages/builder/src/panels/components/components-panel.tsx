@@ -36,9 +36,9 @@ import { Input } from "@nextlyhq/ui";
 import { CornerDownRight, PencilLine } from "lucide-react";
 import * as React from "react";
 
-import { BlockIconMark, ReuseMark } from "../../block-icon";
-import type { EditorState } from "../../editor-state";
-import { EDITOR_WORDS } from "../../editor-words";
+import { BlockIconMark, ReuseMark } from "../../shared/block-icon";
+import type { EditorState } from "../../store/editor-state";
+import { EDITOR_WORDS } from "../../glossary/editor-words";
 import { REUSE_FAMILY_WORDS } from "../../glossary/words";
 import {
   beginEntryDrag,

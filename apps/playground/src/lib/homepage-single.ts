@@ -15,6 +15,7 @@
  * @module lib/homepage-single
  */
 import { createSinglePage } from "@nextlyhq/blocks-react/next";
+import { pageBuilderLayouts } from "@nextlyhq/plugin-page-builder";
 
 import {
   siteReader,
@@ -37,5 +38,8 @@ export const homepageSingle = createSinglePage({
   locale: "en",
   styleContext: SITE_STYLE_CONTEXT,
   siteStyles: SITE_STYLES,
+  // The site's default header and footer, as the homepage page wears them,
+  // so `/` keeps them whichever of the two draws it.
+  layouts: pageBuilderLayouts({ nextly: siteReader }),
   metadata: singleMetadata,
 });

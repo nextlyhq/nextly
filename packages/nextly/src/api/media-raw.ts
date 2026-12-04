@@ -65,17 +65,6 @@ export const PUBLIC_SERVE_MIME_TYPES: ReadonlySet<string> = new Set(
 );
 
 /**
- * A year, and `immutable` alongside it.
- *
- * Sound for exactly the types above: a font is written once and never
- * regenerated. An image is left out: its stored files have been rewritten in
- * place under the same id before, and a header promising a year cannot be
- * taken back. If this set ever grows to cover a type that IS rewritten, this
- * header stops being true before the new type does.
- */
-const IMMUTABLE_FOR_A_YEAR = "public, max-age=31536000, immutable";
-
-/**
  * The collection whose adapter serves these bytes.
  *
  * Named rather than passed as `undefined`, because the manager resolves an
@@ -223,23 +212,58 @@ export async function handleServeMediaBytes(
     return notFound(request);
   }
 
-  return new Response(new Uint8Array(bytes), {
-    status: 200,
-    headers: {
-      // The CANONICAL type, so a row stored under a legacy spelling is served
-      // under the name a browser expects.
-      "Content-Type": servedType,
-      "Content-Length": String(bytes.byteLength),
-      "Cache-Control": IMMUTABLE_FOR_A_YEAR,
-      /*
-       * The type is already one of two known font types, so there is nothing
-       * for a browser to guess at — but a route that serves stored bytes should
-       * say so regardless, because the header stops being redundant the moment
-       * the set above changes.
-       */
-      "X-Content-Type-Options": "nosniff",
-    },
+  /*
+   * Cached as any item's own file is: a font's file can be replaced under the
+   * same id, so only an address naming the current file's version is kept
+   * for a year, and any other is revalidated by the version as its
+   * validator. A stored key is written once (every adapter puts a fresh UUID
+   * or random suffix in it, or refuses a key that exists), so new bytes always
+   * mean a new version.
+   *
+   * Always `public`, on the admin mount too: this branch answers before any
+   * gate, to anyone, so there is no reader a shared cache could hand it to
+   * that the route would have refused. It is reached only by a row of the
+   * media library (`mediaService`, read through the `media` adapter); a
+   * private file is kept in its own store with no media row, so it never
+   * comes here.
+   */
+  const tag = `"${copyVersionOf(media.filename)}"`;
+  const headers = new Headers({
+    // The CANONICAL type, so a row stored under a legacy spelling is served
+    // under the name a browser expects.
+    "Content-Type": servedType,
+    "Cache-Control": rawCacheControl(media, request, false),
+    ETag: tag,
+    /*
+     * The type is already one of two known font types, so there is nothing
+     * for a browser to guess at — but a route that serves stored bytes should
+     * say so regardless, because the header stops being redundant the moment
+     * the set above changes.
+     */
+    "X-Content-Type-Options": "nosniff",
   });
+  // Answered after the bytes are read and checked, so a revalidation is told
+  // "not modified" exactly where a full request would be served the font.
+  const unchanged = notModifiedAnswer(request, tag, headers);
+  if (unchanged !== null) return unchanged;
+  headers.set("Content-Length", String(bytes.byteLength));
+  return new Response(new Uint8Array(bytes), { status: 200, headers });
+}
+
+/**
+ * The answer to a client whose copy carries the file's current validator
+ * (`tag`): "not modified", with the headers a full answer would carry but
+ * its type, or `null` when the client must be sent the file.
+ */
+function notModifiedAnswer(
+  request: Request,
+  tag: string,
+  headers: Headers
+): Response | null {
+  const noneMatch = request.headers.get("if-none-match");
+  if (noneMatch === null || !noneMatchHits(noneMatch, tag)) return null;
+  headers.delete("Content-Type");
+  return new Response(null, { status: 304, headers });
 }
 
 /**
@@ -311,11 +335,8 @@ async function serveOriginal(
   const headers = servedFileHeaders(type);
   headers.set("ETag", tag);
   headers.set("Cache-Control", cacheControl);
-  const noneMatch = request.headers.get("if-none-match");
-  if (noneMatch !== null && noneMatchHits(noneMatch, tag)) {
-    headers.delete("Content-Type");
-    return new Response(null, { status: 304, headers });
-  }
+  const unchanged = notModifiedAnswer(request, tag, headers);
+  if (unchanged !== null) return unchanged;
   // Bounded by the object, as a font's read is (see above).
   const bytes = await readStoredMediaBytes(
     adapter,

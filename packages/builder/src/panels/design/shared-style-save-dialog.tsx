@@ -33,7 +33,7 @@ import {
 } from "@nextlyhq/ui";
 import * as React from "react";
 
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { lockViewOf } from "../../inspector/inspector";
 import { sharedStyleSlug } from "../../styles/shared-style-library";
 import {

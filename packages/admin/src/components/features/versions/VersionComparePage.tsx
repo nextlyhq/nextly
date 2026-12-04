@@ -92,6 +92,12 @@ export interface VersionComparePageProps {
    */
   listCrumb?: { label: string; href: string };
   /**
+   * Whether the trail's names are final. Until they are, the trail's row is
+   * held empty at its own height and drawn once whole: a stand-in name
+   * replaced by the real one changes width and moves every crumb after it.
+   */
+  trailKnown?: boolean;
+  /**
    * Whether the collection or Single is translated, from its schema: the
    * Languages choice is offered by this, never by the versions loaded, since
    * a page of shared-field saves holds no language to tell it by.
@@ -377,6 +383,7 @@ export function VersionComparePage({
   readOnlyHref,
   documentTitle,
   listCrumb,
+  trailKnown = true,
   entityLocalized = false,
   from,
   to,
@@ -742,7 +749,15 @@ export function VersionComparePage({
   return (
     <div className={HISTORY_FRAME}>
       <div className={HISTORY_COLUMN}>
-        <Breadcrumbs items={trail} placement="inline" />
+        {trailKnown ? (
+          <Breadcrumbs items={trail} placement="inline" />
+        ) : (
+          // The trail's own markup with one blank crumb, so the row is
+          // exactly as tall as the trail that replaces it.
+          <div aria-hidden="true" className="invisible">
+            <Breadcrumbs items={[{ label: "\u00a0" }]} placement="inline" />
+          </div>
+        )}
         <div
           data-frame-part="history-head"
           className="flex flex-wrap items-center gap-3"

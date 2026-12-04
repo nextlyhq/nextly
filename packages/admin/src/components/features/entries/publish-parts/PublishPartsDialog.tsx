@@ -20,8 +20,14 @@
  * @module components/features/entries/publish-parts/PublishPartsDialog
  */
 
-import type { JSX } from "react";
-import { useId, useState } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type JSX,
+  type RefObject,
+} from "react";
 
 import { AlertTriangle, Loader2 } from "@admin/components/icons";
 import {
@@ -81,6 +87,10 @@ import {
   withLanguage,
   type PartsChoice,
 } from "./publish-parts-choice";
+import {
+  usePartsSections,
+  type PublishPartsChosen,
+} from "./publish-parts-sections";
 import {
   describedPastReview,
   readyProblems,
@@ -202,6 +212,15 @@ function answerOf(query: {
   data: PublishPartsResult | undefined;
 }): PublishPartsResult | undefined {
   return query.isError ? undefined : query.data;
+}
+
+/** Whether `error` is an `AbortError`: a step the person called off. */
+function isAbort(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (error as { name?: unknown }).name === "AbortError"
+  );
 }
 
 /** Whether the server refuses to publish a chosen language without the shared fields. */
@@ -419,9 +438,12 @@ function usePartsMove({
   onPublished,
   onOpenChange,
   onRefused,
+  before,
   choice,
   request,
+  moved,
   parts,
+  confirming,
 }: Pick<
   PublishPartsDialogProps,
   | "target"
@@ -433,10 +455,19 @@ function usePartsMove({
   | "onOpenChange"
 > & {
   onRefused: () => void;
+  /**
+   * The steps the dialog's sections give (`useBeforePublishParts`), run with
+   * the parts as sent before a publish moves them.
+   */
+  before: (chosen: PublishPartsChosen, signal: AbortSignal) => Promise<void>;
   /** The parts as the person chose them. */
   choice: PartsChoice;
   /** What is sent: the choice, less what is not offered. */
   request: PartsChoice;
+  /** What goes live: what is sent, and the shared fields a first publish takes with it. */
+  moved: PartsChoice;
+  /** The confirm under way, aborted when the dialog closes: it then sends nothing. */
+  confirming: RefObject<AbortController | null>;
   /** The parts as the server describes them, and so what is sent was made of. */
   parts: DescribedParts;
 }): {
@@ -453,7 +484,41 @@ function usePartsMove({
     choice: PartsChoice;
     marks: PartMarks | undefined;
   } | null>(null);
+  // What a section's step refused the publish with, and whether the steps
+  // are running: the confirm is held while they do.
+  const [stepRefusal, setStepRefusal] = useState<Error | null>(null);
+  const [stepping, setStepping] = useState(false);
+  /**
+   * The sections' steps, before a publish: true to go on. A step called off
+   * keeps the dialog open with nothing published and nothing said, as the
+   * person's own answer; one that fails says why, in the dialog.
+   */
+  const stepsLetPublish = async (signal: AbortSignal): Promise<boolean> => {
+    if (direction !== "publish") return true;
+    setStepRefusal(null);
+    setStepping(true);
+    try {
+      await before({ locales: moved.locales, shared: moved.shared }, signal);
+      return true;
+    } catch (error) {
+      if (!isAbort(error)) {
+        setStepRefusal(
+          error instanceof Error ? error : new Error(String(error))
+        );
+      }
+      return false;
+    } finally {
+      setStepping(false);
+    }
+  };
   const confirm = async (withoutReview?: string): Promise<void> => {
+    const controller = new AbortController();
+    confirming.current?.abort();
+    confirming.current = controller;
+    if (!(await stepsLetPublish(controller.signal))) return;
+    // Closed while the steps ran: the person called it off before anything
+    // was sent.
+    if (controller.signal.aborted) return;
     // As they were when the person confirmed them, past a review the server refuses to describe
     // too: it says what it described them from.
     // A server that said neither leaves what publishing every language was described from.
@@ -495,10 +560,13 @@ function usePartsMove({
   const ofThisChoice = refused !== null && sameParts(refused.choice, choice);
   return {
     confirm,
-    pending: move.isPending,
-    error: ofThisChoice ? move.error : null,
+    pending: move.isPending || stepping,
+    error: stepRefusal ?? (ofThisChoice ? move.error : null),
     refusedMarks: ofThisChoice ? refused.marks : undefined,
-    forgetRefusal: () => setRefused(null),
+    forgetRefusal: () => {
+      setRefused(null);
+      setStepRefusal(null);
+    },
   };
 }
 
@@ -600,6 +668,33 @@ function focusMainButton(event: Event): void {
   main.focus();
 }
 
+/**
+ * The confirm under way, aborted on a close, when the dialog leaves the page,
+ * and when the parts chosen change: a confirm still waiting on a section's
+ * step, and the step, then know it was called off, made for the dialog and
+ * the parts as they were.
+ */
+function useConfirming(
+  open: boolean,
+  choice: PartsChoice
+): RefObject<AbortController | null> {
+  const confirming = useRef<AbortController | null>(null);
+  useEffect(() => {
+    if (!open) confirming.current?.abort();
+  }, [open]);
+  const chosenKey = `${choice.locales.join(",")}|${String(choice.shared)}`;
+  useEffect(() => {
+    confirming.current?.abort();
+  }, [chosenKey]);
+  useEffect(
+    () => () => {
+      confirming.current?.abort();
+    },
+    []
+  );
+  return confirming;
+}
+
 export function PublishPartsDialog(
   props: PublishPartsDialogProps
 ): JSX.Element {
@@ -622,11 +717,21 @@ export function PublishPartsDialog(
   const { request } = parts;
   const { rows, facts } = useDrawnParts({ ...props, choice, parts });
   const describeAgain = useDescribePartsAgain(props.target);
+  // What plugins add to a publish: drawn under the parts, and asked before
+  // they go live.
+  const sections = usePartsSections();
+  // What goes live, a first publish's shared fields among it: what a section
+  // is asked about, though the request leaves them to the server.
+  const moved = movedParts(request, { languages, ...parts });
+  const confirming = useConfirming(open, choice);
   const move = usePartsMove({
     ...props,
     choice,
     request,
+    moved,
+    confirming,
     parts,
+    before: sections.before,
     onRefused: () => setReason(null),
   });
   // What the server refuses, by part: from the move when it was refused, else from the
@@ -636,7 +741,7 @@ export function PublishPartsDialog(
   // What holds Publish where a workflow governs the document, each with its fix. A field it
   // lists is said there, and not again among the general refusals.
   const problems = problemsOf(review, direction, {
-    choice: movedParts(request, { languages, ...parts }),
+    choice: moved,
     refusal,
     translated,
     labelOf,
@@ -695,6 +800,13 @@ export function PublishPartsDialog(
           />
         </fieldset>
         <Facts facts={facts} />
+        {direction === "publish"
+          ? sections.draw({
+              document: props.target,
+              locales: moved.locales,
+              shared: moved.shared,
+            })
+          : null}
 
         {review === undefined ? null : (
           <ReadyToPublish

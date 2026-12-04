@@ -24,6 +24,8 @@ import {
   mediaApplyOutsideProject,
   mediaConfigOutsideProject,
   mediaReindexOutsideProject,
+  mediaUploadsMoveRefused,
+  mediaUploadsMoveUnfinished,
   mediaStorageUnlistable,
   mediaThumbnailsNotRemoved,
   packageInstallFailed,
@@ -91,6 +93,12 @@ export const COMMAND_CASES = {
     mediaConfigOutsideProject("../other-project/nextly.config.ts", PROJECT),
   MEDIA_APPLY_OUTSIDE_PROJECT: () => mediaApplyOutsideProject(PROJECT),
   MEDIA_REINDEX_OUTSIDE_PROJECT: () => mediaReindexOutsideProject(PROJECT),
+  MEDIA_UPLOADS_MOVE_REFUSED: () =>
+    mediaUploadsMoveRefused([
+      "public/uploads is a mounted disk of its own. Files moved off it are no longer on that disk. Mount it at .nextly/uploads instead (or copy its files there), or keep this folder by setting the local storage's basePath to it.",
+    ]),
+  MEDIA_UPLOADS_MOVE_UNFINISHED: () =>
+    mediaUploadsMoveUnfinished(["2025/02/two-versions.pdf"], ".nextly/uploads"),
   SETUP_IN_PROGRESS: () => setupInProgress("setup-token"),
   SETUP_ALREADY_COMPLETE: () => setupAlreadyComplete("users:create-admin"),
   SETUP_TOKEN_SET_BY_ENV: () => setupTokenSetByEnv("NEXTLY_SETUP_TOKEN"),
