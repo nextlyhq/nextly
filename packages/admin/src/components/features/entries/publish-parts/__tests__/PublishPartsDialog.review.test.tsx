@@ -672,7 +672,7 @@ describe("Publish without review", () => {
   it("says a fix taken from Ready to publish? to assistive technology", async () => {
     const user = userEvent.setup();
     open(review([part({}), APPROVED_SHARED]));
-    await screen.findByText("Goes live for the first time.");
+    await screen.findByText(FIRST_TIME_IN_SPANISH);
     const ready = screen.getByRole("region", { name: "Ready to publish?" });
     await user.click(
       within(ready).getByRole("button", { name: "Submit for review" })
@@ -685,7 +685,7 @@ describe("Publish without review", () => {
   it("moves focus to the reason it asks for, and Back gives it to Publish without review… again", async () => {
     const user = userEvent.setup();
     open(review([IN_REVIEW_ES], true));
-    await screen.findByText("Goes live for the first time.");
+    await screen.findByText(FIRST_TIME_IN_SPANISH);
     await user.click(
       screen.getByRole("button", { name: "Publish without review…" })
     );
@@ -707,7 +707,7 @@ describe("Publish without review", () => {
       name: "Choose what to publish…",
     });
     await user.click(opener);
-    await screen.findByText("Goes live for the first time.");
+    await screen.findByText(FIRST_TIME_IN_SPANISH);
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await waitFor(() => expect(opener).toHaveFocus());

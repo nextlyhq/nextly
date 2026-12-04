@@ -573,8 +573,10 @@ describe("ReviewSection", () => {
 
   it("says a step taken to assistive technology, not only in a toast", async () => {
     stepSpy.mockResolvedValue({ message: "Step taken.", item: {} });
-    fetchSpy.mockResolvedValue(answer(part()));
-    render(<ReviewSection document={post} />);
+    // A step only the panel offers: the header offers none where one of the
+    // parts it moves together may not take it.
+    fetchSpy.mockResolvedValue(panelOnlyApprove());
+    render(<ReviewSection document={post} locale="de" />);
     const section = await screen.findByRole("region", { name: "Review" });
     await userEvent.click(
       within(section).getByRole("button", { name: "Approve" })
@@ -584,8 +586,10 @@ describe("ReviewSection", () => {
 
   it("says a refused step to assistive technology once, through its alert in place", async () => {
     stepSpy.mockRejectedValue(new Error("Someone else moved it first."));
-    fetchSpy.mockResolvedValue(answer(part()));
-    render(<ReviewSection document={post} />);
+    // A step only the panel offers: the header offers none where one of the
+    // parts it moves together may not take it.
+    fetchSpy.mockResolvedValue(panelOnlyApprove());
+    render(<ReviewSection document={post} locale="de" />);
     const section = await screen.findByRole("region", { name: "Review" });
     await userEvent.click(
       within(section).getByRole("button", { name: "Approve" })
@@ -603,6 +607,26 @@ describe("ReviewSection", () => {
     ).toBe(false);
   });
 });
+
+/**
+ * The language waiting for this person's approval beside shared fields they
+ * may not approve, so the panel, not the header, offers Approve.
+ */
+function panelOnlyApprove() {
+  const approve = (mayTake: boolean) => ({
+    name: "approve",
+    label: "Approve",
+    kind: "approve" as const,
+    to: "approved",
+    mayTake,
+    primary: true,
+    commentRequired: false,
+  });
+  return answer(
+    part({ part: "de", steps: [approve(true)] }),
+    part({ part: null, steps: [approve(false)] })
+  );
+}
 
 /** What every polite status region on the page says now. */
 function announced(): string[] {
