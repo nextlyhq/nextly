@@ -1026,18 +1026,30 @@ describe.each(getConfiguredTestDialects())("Inbox alerts (%s)", dialect => {
         data: { address: "orders.example.com" },
       });
     }
-    const [head] = (await notices.find({ userId: alice, tab: "alerts" })).rows;
-    expect(head?.group?.count).toBe(2);
-    // The head is fixed but still unread, so it still stands for the group,
-    // whose other member is open.
-    await notices.resolve({ kind: failed, subjectId: head!.subject.id });
+    const [first] = (await notices.find({ userId: alice, tab: "alerts" })).rows;
+    expect(first?.group?.count).toBe(2);
+    // The newer one fixed but still unread: it stays in the group, which is
+    // now shown by its open member, the problem not yet over.
+    await notices.resolve({ kind: failed, subjectId: first!.subject.id });
+    const [row] = (await notices.find({ userId: alice, tab: "alerts" })).rows;
+    expect([row?.resolvedAt, row?.group?.count]).toEqual([null, 2]);
 
+    // The row the group is shown by is refused Done, the whole of it.
     await expect(
-      notices.markDone({ userId: alice, ids: [head!.id] })
+      notices.markDone({ userId: alice, ids: [row!.id] })
     ).rejects.toMatchObject({ code: "CONFLICT" });
     expect(
       (await notices.find({ userId: alice, tab: "alerts", done: true })).total
     ).toBe(0);
+    // The fixed one, named on its own (from a list read before it was
+    // fixed), no longer stands for the group: it alone is filed away, and
+    // the open one stays.
+    expect(await notices.markDone({ userId: alice, ids: [first!.id] })).toBe(1);
+    expect(
+      (
+        await notices.find({ userId: alice, tab: "alerts", open: true })
+      ).rows.map(r => r.id)
+    ).toEqual([row!.id]);
   });
 
   it("reads a group's unread members when its head, an open alert, was already read", async () => {

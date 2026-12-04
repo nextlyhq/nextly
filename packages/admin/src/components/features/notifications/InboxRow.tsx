@@ -149,7 +149,7 @@ export function InboxRow({
 }
 
 /** What a row says: the unread mark, the item's text, and when and where from. */
-function InboxRowContent({
+export function InboxRowContent({
   notice,
   unread,
 }: {
@@ -196,15 +196,24 @@ function InboxRowContent({
 }
 
 /** An alert whose problem is not over yet. */
-function isOpenAlert(notice: Notice): boolean {
+export function isOpenAlert(notice: Notice): boolean {
   return notice.intent === "operational" && notice.resolvedAt === null;
+}
+
+/**
+ * Whether an item may be marked Done: anything in For you, and an alert once
+ * it is fixed. An open alert stays until its problem is over.
+ */
+export function canBeDone(notice: Notice): boolean {
+  return notice.doneAt === null && !isOpenAlert(notice);
 }
 
 /**
  * What a row says of when: how long ago it was last written, or for an open
  * alert standing alone, since when the problem has lasted; then "grouped" for
- * a row standing for several items, and "stays until fixed" for an open
- * alert, read or not.
+ * a row standing for several items, "stays until fixed" for an open alert,
+ * read or not, and "Fixed" with when for an alert whose problem is over, as
+ * the Inbox page keeps it.
  */
 function whenLine(notice: Notice): string[] {
   const grouped = notice.group !== null && notice.group.count > 1;
@@ -216,6 +225,9 @@ function whenLine(notice: Notice): string[] {
   ];
   if (grouped) parts.push("grouped");
   if (open) parts.push("stays until fixed");
+  if (notice.intent === "operational" && notice.resolvedAt !== null) {
+    parts.push(`Fixed ${formatRelativeTime(notice.resolvedAt)}`);
+  }
   return parts;
 }
 

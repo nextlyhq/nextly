@@ -20,6 +20,18 @@ const { barProps, paneProps, branding, translating } = vi.hoisted(() => ({
   translating: { current: false },
 }));
 
+// The panel's details read, answered with nothing, so the panel is drawn on
+// the first render: holding it until the read answers is the sidebar's own
+// test.
+vi.mock(
+  "@admin/components/features/entries/EntryForm/entry-details-read",
+  async importOriginal => ({
+    ...(await importOriginal<
+      typeof import("@admin/components/features/entries/EntryForm/entry-details-read")
+    >()),
+    useEntryDetailsRead: () => ({ details: undefined, settled: true }),
+  })
+);
 vi.mock("../DocumentBar", () => ({
   DocumentBar: (props: Record<string, unknown>) => {
     barProps(props);
