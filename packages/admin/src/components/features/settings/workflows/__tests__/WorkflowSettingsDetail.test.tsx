@@ -281,6 +281,35 @@ describe("a workflow in Settings", () => {
     ).toBe(true);
   });
 
+  it("keeps the step's dialog within the window, its roles scrolling between the title and Save", async () => {
+    const user = userEvent.setup();
+    await open();
+    await user.click(
+      screen.getByRole("button", { name: "Change who takes Clear" })
+    );
+    const dialog = await screen.findByRole("dialog");
+    const roles = within(dialog).getByRole("group", {
+      name: "Roles that take Clear",
+    });
+
+    // A site with many roles lists more than a window holds: the dialog is
+    // capped, and a box around the role list is the part that scrolls (a
+    // plain box, since Chrome does not scroll a fieldset's rows as one).
+    expect(dialog.className).toContain("max-h-[85vh]");
+    expect(dialog.className).toContain("flex-col");
+    const scroller = roles.parentElement as HTMLElement;
+    expect(scroller.tagName).toBe("DIV");
+    expect(scroller.className).toContain("overflow-y-auto");
+    expect(scroller.className).toContain("min-h-0");
+    // What the save changes, and Save itself, stay outside the scrolling
+    // part, so neither is scrolled out of reach.
+    const save = within(dialog).getByRole("button", { name: "Save" });
+    expect(scroller.contains(save)).toBe(false);
+    expect(scroller.contains(within(dialog).getByText(/Also changes/))).toBe(
+      false
+    );
+  });
+
   it("offers as default reviewer only those holding the stage's primary step", async () => {
     await open();
 
