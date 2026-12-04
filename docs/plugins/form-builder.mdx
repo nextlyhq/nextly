@@ -140,8 +140,8 @@ languages reads English.
 The experimental `words` option gives your own, for any language code, word by word; yours
 come first, then the plugin's. The words are `submit`, `choose`, `required` (said to a
 screen reader after a required field's label), `requiredNote` (after the `*` above a form),
-`sent`, `invalid`, `closed`, `error`, `refused` (beside a refused field with no reason of
-its own), `other`, `otherPlaceholder`, `otherEmpty` and `atLeastOne`. A word the plugin has
+`sent`, `invalid` (also over the list of refused answers a page shows after a refused
+send), `closed`, `error`, `refused` (beside a refused field with no reason of its own), `other`, `otherPlaceholder`, `otherEmpty` and `atLeastOne`. A word the plugin has
 no place for, or one that isn't text, stops the app at start-up with the option named.
 Words a form's author wrote (a placeholder, an Other choice's words, the button, the
 confirmation message) always come first, in each language the form is written in.
@@ -1005,8 +1005,10 @@ same validation, storage, emails, honeypot, rate limit, bot check and one-respon
   whose condition does not hold, as it does for every submission.
 - A form with a **bot check** loads one small script of this plugin's own on pages that
   draw it, which renders the Turnstile or reCAPTCHA widget, and holds a send until its
-  token is made. Without JavaScript no token is
-  sent, and the submission is kept as spam, as at the JSON address.
+  token is made. A token is used by one send: once a send goes, the script clears it and
+  asks for a new one, so a send refused and answered on the page goes again with a fresh
+  token. Without JavaScript no token is sent, and the submission is kept as spam, as at the
+  JSON address.
 - A form with a **file** field is sent with its files in one plain post, with or without
   JavaScript. Each file goes through the same checks as this plugin's upload route
   (`POST /api/forms/:slug/upload`): uploads switched on, the visitor's upload limit, the
@@ -1026,8 +1028,11 @@ same validation, storage, emails, honeypot, rate limit, bot check and one-respon
 - The words the form shows that its author didn't write follow the page's language (see
   [Words visitors see in their language](#words-visitors-see-in-their-language)).
 - A send refused for an answer the browser can't check itself (a required set of
-  checkboxes with none ticked, or Other picked and its box left empty) comes back with the
-  reason beside that field, with no JavaScript.
+  checkboxes with none ticked, or Other picked and its box left empty) comes back with every
+  refused field's reason beside it, a list of them above the form, and the visitor's
+  answers kept, with or without JavaScript (see [A refused send](/docs/page-builder/forms#a-refused-send)).
+  A form with a file field comes back to its first refused field alone, its answers not
+  kept.
 
 The JSON address, `POST /api/forms/:slug/submit`, is unchanged. The two plugins reach each
 other only through the page builder's `forms` service and the plugin SDK's form provider

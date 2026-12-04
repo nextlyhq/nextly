@@ -19,6 +19,7 @@ import type {
   NoticesService,
   NoticeTab,
   NoticeView,
+  ReceivableNoticeKind,
 } from "../../domains/notices/notices-service";
 import type { ListResult, MutationResult } from "../types/shared";
 
@@ -28,11 +29,16 @@ export interface NoticesNamespace {
    * `{ items, meta }`. `tab` (experimental) narrows it to the Inbox's "For
    * you" or "Alerts"; `open` (experimental) to alerts still open; `done`
    * (experimental) lists the Done ones instead. A kind's live items of one
-   * group are one row, with their count.
+   * group are one row, with their count. `kind` (experimental) keeps one
+   * kind's items, a kind the person may not see reading as empty; with it,
+   * `group` (experimental) lists the members of one of its groups apart, by
+   * the key a collapsed row carries.
    */
   find(args: {
     userId: string;
     tab?: NoticeTab;
+    kind?: string;
+    group?: string;
     unread?: boolean;
     open?: boolean;
     done?: boolean;
@@ -41,14 +47,23 @@ export interface NoticesNamespace {
   }): Promise<ListResult<NoticeView>>;
   /**
    * How many notices this person has, or how many are unread, in both tabs
-   * or, with `tab` (experimental), in one.
+   * or, with `tab` (experimental), in one; with `kind` (experimental), of
+   * one kind.
    */
   count(args: {
     userId: string;
     tab?: NoticeTab;
+    kind?: string;
     unread?: boolean;
     open?: boolean;
   }): Promise<number>;
+  /**
+   * The kinds this person may receive now, each with its label and the tab
+   * its items are listed in: what the Inbox page's kind filter offers.
+   *
+   * @experimental
+   */
+  kinds(args: { userId: string }): Promise<ReceivableNoticeKind[]>;
   /**
    * The Inbox's counts in one answer: unread in both tabs and in For you,
    * the open alerts, and the open critical ones.
@@ -121,6 +136,7 @@ export function createNoticesNamespace(): NoticesNamespace {
       };
     },
     count: args => service().count(args),
+    kinds: args => service().kinds(args.userId),
     counts: args => service().counts(args.userId),
     // The mutation envelope every Direct API write returns.
     markRead: async args => {

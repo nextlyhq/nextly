@@ -873,13 +873,17 @@ export function HistoryOutline(): JSX.Element {
   return (
     <ScreenOutline className={HISTORY_FRAME}>
       <div className={HISTORY_COLUMN}>
-        {/* The trail, then the title row with its two actions. */}
-        <OutlineBar soft className="h-3 w-[220px]" />
+        {/* The trail, in a row as tall as the trail's own line and with its
+            margin, then the title row with its two actions, each as tall as
+            the small buttons the page draws there. */}
+        <div className="mb-2 flex h-5 items-center">
+          <OutlineBar soft className="h-3 w-[220px]" />
+        </div>
         <div data-frame-part="history-head" className="flex items-center gap-3">
           <OutlineBar className="h-5 w-[180px]" />
           <div className="ml-auto flex gap-2">
-            <OutlineBar soft className="h-8 w-24" />
-            <OutlineBar soft className="h-8 w-32" />
+            <OutlineBar soft className="h-[var(--nx-control-height-md)] w-24" />
+            <OutlineBar soft className="h-[var(--nx-control-height-md)] w-32" />
           </div>
         </div>
         <div className={HISTORY_PICKER}>

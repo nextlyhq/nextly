@@ -313,9 +313,9 @@ test.describe("the Releases calendar", () => {
     await expect(cell.getByRole("link")).toHaveCount(2);
     await expect(chip(cell, titles[0])).toBeVisible();
     await expect(chip(cell, titles[1])).toBeVisible();
-    await expect(page.locator(`[data-day="${day}"]`)).toHaveAttribute(
-      "aria-label",
-      /7 releases$/
+    // The day is named by what it draws, the count among it.
+    await expect(page.locator(`[data-day="${day}"]`)).toHaveAccessibleName(
+      /\b7 releases$/
     );
 
     await cell.getByRole("button", { name: /^\+5 more/ }).click();
@@ -470,7 +470,10 @@ test.describe("the Releases calendar", () => {
     // The grid's one tab stop opens on today, and says so.
     const opened = page.locator(":focus");
     await expect(opened).toHaveAttribute("aria-current", "date");
-    await expect(opened).toHaveAccessibleName(/, today, /);
+    // The name joins the date it draws with words kept for assistive
+    // technology, and the browser may set a space where the two meet, before
+    // a comma, which a screen reader does not read.
+    await expect(opened).toHaveAccessibleName(/,\s?today\s?,/);
     await expectNoAxeViolations(page);
 
     // Page Down to the releases' month, then arrows to their day.
