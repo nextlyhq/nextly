@@ -45,11 +45,17 @@ function boot(
   adapter?: TestNextly["adapter"]
 ): Promise<TestNextly> {
   return createTestNextly({
-    ...(dialect === "sqlite" ? {} : { dialect }),
+    // A start on an earlier start's adapter is handed that adapter alone: given
+    // a dialect too, it would provision a database of its own and release the
+    // earlier start's, dropping it under the adapter both share.
+    ...(adapter !== undefined
+      ? { adapter }
+      : dialect === "sqlite"
+        ? {}
+        : { dialect }),
     plugins,
     // The start's permission and preset seeding, as a real start runs it.
     seedPublic: true,
-    ...(adapter === undefined ? {} : { adapter }),
   });
 }
 
