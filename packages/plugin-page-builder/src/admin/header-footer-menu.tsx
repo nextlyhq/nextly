@@ -328,8 +328,10 @@ export function PictureMenuPopover({
       <BuilderPopoverContent
         align="start"
         // As wide as the trigger, and never narrower than a name and its
-        // note read comfortably. Portalled outside the editor's chrome, so it
-        // carries the builder's token scope its rows and tiles read.
+        // note read comfortably. Its own token scope for the builder tokens
+        // its rows and tiles read: in the editor the shell's overlay host
+        // gives one too, but the same menu opens in the content editor's
+        // form, where nothing does.
         className="nx-builder-tokens w-[var(--radix-popover-trigger-width)] min-w-64 p-0"
         onOpenAutoFocus={event => {
           // Into the list, so the arrow keys move through it at once: the

@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 /**
- * A menu with pictures opens in a popover, which renders outside the editor's
- * chrome. Its rows and the "+ Create" tile read the builder's tokens
- * (`--nx-builder-border` and the component list's colours), which resolve only
- * under `.nx-builder-tokens`, so the popover's root carries that scope.
+ * A menu with pictures opens in a popover. Its rows and the "+" tile read the
+ * builder's tokens (`--nx-builder-border` and the component list's colours),
+ * which resolve only under `.nx-builder-tokens`. In the editor the shell's
+ * overlay host gives that scope; the same menu also opens in the content
+ * editor's form, outside any, so the popover's root carries it itself.
  */
 import { cleanup, render, screen } from "@testing-library/react";
 import { createRef } from "react";
