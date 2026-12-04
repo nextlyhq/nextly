@@ -333,6 +333,33 @@ describe("the forms plugin as a provider", () => {
       });
     });
 
+    it("reads a page with no language in the site's default language", async () => {
+      // A site whose default language is French: its default pages name none.
+      const { forms } = provider(
+        [UNWORDED],
+        {},
+        {
+          publicAddresses: { defaultLanguage: async () => "fr" },
+        }
+      );
+      const described = await forms.describe("f1", PUBLIC);
+      if ("unavailable" in described) throw new Error("described as gone");
+      expect(described.submitText).toBe("Envoyer");
+    });
+
+    it("takes the site's English words on a site with no languages", async () => {
+      const { forms } = provider(
+        [UNWORDED],
+        { words: { en: { submit: "Ask us" } } },
+        {
+          publicAddresses: { defaultLanguage: async () => "en" },
+        }
+      );
+      const described = await forms.describe("f1", PUBLIC);
+      if ("unavailable" in described) throw new Error("described as gone");
+      expect(described.submitText).toBe("Ask us");
+    });
+
     it("gives a required radio list offering Other no reason of its own", async () => {
       const { forms } = provider([
         {

@@ -202,9 +202,12 @@ function codeOf(locale: string): string {
   return locale.trim().toLowerCase().replace(/_/g, "-");
 }
 
-/** The codes a locale is read under, most exact first: `fr-ca`, then `fr`. */
+/**
+ * The codes a locale is read under, most exact first: `fr-ca`, then `fr`.
+ * No language reads as English, the plugin's own language.
+ */
 function codesFor(locale: string | undefined): string[] {
-  if (locale === undefined || locale.trim() === "") return [];
+  if (locale === undefined || locale.trim() === "") return ["en"];
   const code = codeOf(locale);
   const base = code.split("-")[0] ?? code;
   return base === code ? [code] : [code, base];

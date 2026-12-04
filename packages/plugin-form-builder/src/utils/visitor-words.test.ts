@@ -47,6 +47,15 @@ describe("the words visitors see, in the page's language", () => {
     expect(words.choose).toBe("Choose…");
   });
 
+  it("read no language as English, the site's English words included", () => {
+    expect(
+      visitorWordsFor(undefined, { en: { submit: "Ask us" } }).submit
+    ).toBe("Ask us");
+    expect(visitorWordsFor("  ", { en: { submit: "Ask us" } }).submit).toBe(
+      "Ask us"
+    );
+  });
+
   it("ignore a blank word the site gives", () => {
     expect(visitorWordsFor("fr", { fr: { other: "  " } }).other).toBe("Autre");
   });

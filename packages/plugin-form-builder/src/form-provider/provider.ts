@@ -122,6 +122,21 @@ function textOf(value: unknown): string | undefined {
 }
 
 /**
+ * The site's default language, which a page in it names no language for:
+ * one chosen in Settings included, `"en"` on a site with no languages, and
+ * English where it can't be read, as the words fall back to it anyway.
+ */
+async function defaultLanguageOf(
+  parts: FormsProviderParts
+): Promise<string | undefined> {
+  try {
+    return await parts.context().publicAddresses.defaultLanguage();
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * A setting's words as the form's author wrote them, if any: read from the
  * stored settings, which the normalized ones fill with English defaults.
  * The Form Builder saves those defaults with every form, so a stored value
@@ -558,8 +573,12 @@ export function formsProvider(parts: FormsProviderParts): FormProvider {
     options: { readonly access: FormAccess; readonly locale?: string }
   ): Promise<FormDescription | FormUnavailable> => {
     const row = await formById(parts, ref, options.access, options.locale);
-    // The words its author did not write, in the language it is read in.
-    const words = visitorWordsFor(options.locale, parts.config.words);
+    // The words its author did not write, in the language it is read in: a
+    // page in the site's default language names none, so that is asked.
+    const words = visitorWordsFor(
+      options.locale ?? (await defaultLanguageOf(parts)),
+      parts.config.words
+    );
     // A draft reaches the public as no form at all, as at the JSON address.
     const byStatus = formAvailability(row);
     if (row === undefined) return { unavailable: "missing" };
