@@ -176,6 +176,21 @@ function nextOpen(
   return undefined;
 }
 
+/**
+ * Where focus goes after a Restore: the restored step's own button; or, when the step is gone
+ * from this read (its last Single removed, say), the first open step still drawn, or "You're
+ * all set".
+ */
+function restoredFocus(
+  root: HTMLElement,
+  steps: readonly SetupStep[],
+  line: Element | null,
+  allSet: HTMLElement | null
+): HTMLElement | null {
+  if (line === null) return nextOpen(root, steps, -1)?.control ?? allSet;
+  return ownControl(line) ?? namedControl(line, "Skip");
+}
+
 /** Where focus goes and what is said, once `pending` shows in `steps`. */
 function shownChange(
   root: HTMLElement,
@@ -188,13 +203,10 @@ function shownChange(
   const line = root.querySelector(`[data-setup-step="${pending.kind}"]`);
   const allSet = root.querySelector<HTMLElement>("[data-setup-all-set-title]");
   if (pending.change === "restore") {
-    // The restored step's own button; or, when the step is gone from this read (its last
-    // Single removed, say), the first open step still drawn, or "You're all set".
-    const focus =
-      line === null
-        ? (nextOpen(root, steps, -1)?.control ?? allSet)
-        : (ownControl(line) ?? namedControl(line, "Skip"));
-    return { focus, announce: `${label} restored.` };
+    return {
+      focus: restoredFocus(root, steps, line, allSet),
+      announce: `${label} restored.`,
+    };
   }
   const said =
     pending.change === "skip" ? `${label} skipped.` : "Image storage works.";
