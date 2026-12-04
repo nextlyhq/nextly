@@ -346,7 +346,8 @@ async function confirmFirstSeen(
 ): Promise<void> {
   const found = await answerTo(request);
   context.draw(key, found);
-  if (found.status === "found" && found.readiness.dependencies.length > 0) {
+  // Parts not live, or missing: either is put to the author first.
+  if (found.status === "found" && !allLive(found.readiness)) {
     throw new DOMException("Check what goes live with it.", "AbortError");
   }
 }

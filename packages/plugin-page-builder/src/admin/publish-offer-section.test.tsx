@@ -449,6 +449,23 @@ describe("the publish question in the choice of what to publish", () => {
     ).toBeTruthy();
   });
 
+  it("asks for another confirm when a check still on its way finds only missing components", async () => {
+    blocksFields = [{ path: "content", value: {}, perLanguage: true }];
+    serve(answer([], 1));
+    const release = holdNextAnswer(answer([], 1));
+    openSection(BOTH);
+
+    const confirming = confirm(BOTH);
+    release();
+
+    await expect(confirming).rejects.toMatchObject({ name: "AbortError" });
+    expect(
+      await screen.findByText(
+        "A component these languages use no longer exists"
+      )
+    ).toBeTruthy();
+  });
+
   it("holds the choice of what to publish too while a confirm checks again", async () => {
     blocksFields = [{ path: "content", value: {}, perLanguage: true }];
     serve(answer([component("a")]));
