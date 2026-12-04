@@ -132,9 +132,12 @@ function namedControl(line: Element | null, word: string): HTMLElement | null {
   );
 }
 
-/** Whether the steps drawn now show `pending` as done. */
+/**
+ * Whether the steps drawn now show `pending` as done. A step gone from a known answer shows any
+ * change: it landed, and what is drawn will not bring the step back to show it otherwise.
+ */
 function shows(step: SetupStep | undefined, pending: PendingChange): boolean {
-  if (step === undefined) return pending.change !== "restore";
+  if (step === undefined) return true;
   switch (pending.change) {
     case "skip":
       return step.status === "skipped";
@@ -185,10 +188,13 @@ function shownChange(
   const line = root.querySelector(`[data-setup-step="${pending.kind}"]`);
   const allSet = root.querySelector<HTMLElement>("[data-setup-all-set-title]");
   if (pending.change === "restore") {
-    return {
-      focus: ownControl(line) ?? namedControl(line, "Skip"),
-      announce: `${label} restored.`,
-    };
+    // The restored step's own button; or, when the step is gone from this read (its last
+    // Single removed, say), the first open step still drawn, or "You're all set".
+    const focus =
+      line === null
+        ? (nextOpen(root, steps, -1)?.control ?? allSet)
+        : (ownControl(line) ?? namedControl(line, "Skip"));
+    return { focus, announce: `${label} restored.` };
   }
   const said =
     pending.change === "skip" ? `${label} skipped.` : "Image storage works.";
@@ -211,11 +217,12 @@ function shownChange(
  * - after a Skip, or a storage check that passed, to the next open step's own button, or to
  *   "You're all set" when none is left: never onto another Skip, so a second Enter cannot skip a
  *   second step ("Pick a style", with no button of its own, keeps focus on its Restore);
- * - after a Restore, to the restored step's own button.
+ * - after a Restore, to the restored step's own button, or, when the step is gone from the
+ *   read, to the first open step still drawn.
  *
  * Answers the ref the card's root takes, and the words its live region says.
  */
-export function useFocusAfterChange(steps: readonly SetupStep[]): {
+export function useFocusAfterChange(steps: readonly SetupStep[] | undefined): {
   container: RefObject<HTMLDivElement | null>;
   announcement: string;
 } {
@@ -225,7 +232,8 @@ export function useFocusAfterChange(steps: readonly SetupStep[]): {
   useEffect(() => {
     const pending = pendingChanges.get(queryClient);
     const root = container.current;
-    if (pending === undefined || root === null) return;
+    // Steps not known yet show nothing, gone or not: the change waits for a known answer.
+    if (pending === undefined || root === null || steps === undefined) return;
     if (
       !shows(
         steps.find(step => step.kind === pending.kind),

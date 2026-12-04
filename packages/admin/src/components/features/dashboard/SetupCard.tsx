@@ -585,7 +585,7 @@ function AllSet({
   const done = setup.known ? setup.done : 0;
   const counted = setup.known ? setup.skipped : 0;
   const { container, announcement } = useFocusAfterChange(
-    setup.known ? setup.steps : []
+    setup.known ? setup.steps : undefined
   );
   return (
     <div
