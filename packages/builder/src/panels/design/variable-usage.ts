@@ -248,7 +248,24 @@ export function combinedReach(
     sharedStyles: [...new Set(read.flatMap(reach => reach.sharedStyles))],
     blockDefaults: [...new Set(read.flatMap(reach => reach.blockDefaults))],
     complete: read.every(reach => reach.complete),
+    ...countingOfFloors(read),
   };
+}
+
+/**
+ * Whether the floors among some reaches may still grow: still counting where
+ * any of them is, for good only where every one says so; unsaid where one
+ * does not say and none is counting.
+ */
+function countingOfFloors(
+  reaches: readonly VariableReach[]
+): Pick<VariableReach, "counting"> {
+  const floors = reaches.filter(reach => !reach.complete);
+  if (floors.length === 0) return {};
+  if (floors.some(reach => reach.counting === true)) return { counting: true };
+  return floors.every(reach => reach.counting === false)
+    ? { counting: false }
+    : {};
 }
 
 /**
