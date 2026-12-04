@@ -9,7 +9,8 @@
  * counts, marks and kind filter while its email still goes, and Email off
  * stops the email as it is sent; that only kinds the person may receive are
  * offered, a stored choice for any other is ignored; and that a person's
- * settings go with their account.
+ * settings go with their account, even on a SQLite database whose foreign
+ * keys are off, where the table's cascade never runs.
  *
  * Runs against whichever dialects the integration run configures; CI covers
  * SQLite, PostgreSQL and MySQL.
@@ -18,6 +19,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 
 import { defineCollection, text } from "../../../config";
+import { createAdapter } from "../../../database/factory";
 import {
   createTestNextly,
   getConfiguredTestDialects,
@@ -101,9 +103,15 @@ const POSTS = defineCollection({
 
 /** The instance and its people; the first account made is its super admin. */
 async function boot(
-  dialect: TestDialect
+  dialect: TestDialect,
+  adapter?: Awaited<ReturnType<typeof createAdapter>>
 ): Promise<{ notices: NoticesService; people: Record<string, string> }> {
-  current = await createTestNextly({ dialect, collections: [POSTS] });
+  // A supplied adapter is the database the test chose, booted as given.
+  current = await createTestNextly({
+    dialect,
+    collections: [POSTS],
+    ...(adapter ? { adapter } : {}),
+  });
   const nextly = current.nextly as unknown as {
     users: {
       create: (a: { data: Record<string, unknown> }) => Promise<{
@@ -384,17 +392,38 @@ describe.each(getConfiguredTestDialects())(
     });
 
     it("deletes a person's settings with their account, and no one else's", async () => {
-      const { notices, people } = await boot(dialect);
-      const [alice, bob] = [people.alice!, people.bob!];
-      await notices.updateSetting(alice, "test.assigned", { email: false });
-      await notices.updateSetting(bob, "test.assigned", { email: false });
-      expect(await storedCount()).toBe(2);
-      await current!.nextly.users.delete({ id: alice });
-      const left = await current!.adapter.select<{ userId: string }>(
-        NOTICE_SETTINGS_TABLE,
-        { columns: ["userId"] }
-      );
-      expect(left.map(row => row.userId)).toEqual([bob]);
+      await expectDeletionTakesOnlyTheirs(await boot(dialect));
     });
   }
 );
+
+describe("notification settings on SQLite with its foreign keys off", () => {
+  // `foreignKeys: false` is a setting a site may choose, and with it the
+  // table's cascade never runs: the account deletion has to remove the
+  // person's settings itself.
+  it("still deletes a person's settings with their account, and no one else's", async () => {
+    const adapter = await createAdapter({
+      type: "sqlite",
+      memory: true,
+      foreignKeys: false,
+    } as Parameters<typeof createAdapter>[0]);
+    await expectDeletionTakesOnlyTheirs(await boot("sqlite", adapter));
+  });
+});
+
+/** Alice's account goes, and with it her settings; Bob's stay. */
+async function expectDeletionTakesOnlyTheirs({
+  notices,
+  people,
+}: Awaited<ReturnType<typeof boot>>): Promise<void> {
+  const [alice, bob] = [people.alice!, people.bob!];
+  await notices.updateSetting(alice, "test.assigned", { email: false });
+  await notices.updateSetting(bob, "test.assigned", { email: false });
+  expect(await storedCount()).toBe(2);
+  await current!.nextly.users.delete({ id: alice });
+  const left = await current!.adapter.select<{ userId: string }>(
+    NOTICE_SETTINGS_TABLE,
+    { columns: ["userId"] }
+  );
+  expect(left.map(row => row.userId)).toEqual([bob]);
+}
