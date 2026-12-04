@@ -185,6 +185,7 @@ export const pageBuilder = (
   const pageForms = siteForms({
     providers: formProviders,
     componentStore: componentStoreOf(opts),
+    ...(opts.limits === undefined ? {} : { limits: opts.limits }),
   });
   const { state, templateAddresses, configStyle, configClassIds, fonts } = def;
   // The site's CSS as this page builder's routes read it, once its boot has
@@ -326,7 +327,7 @@ export const pageBuilder = (
       startFormProviders(ctx.services);
       // And this boot's page check providers, the same way.
       startPageCheckProviders(ctx.services);
-      pageForms.start(ctx.self);
+      pageForms.start(ctx.self, ctx);
       // The site's named queries and the ones plugins declare, into a
       // registry emptied for this boot.
       state.namedQueries = registerNamedQueriesAtBoot(ctx, opts.namedQueries);

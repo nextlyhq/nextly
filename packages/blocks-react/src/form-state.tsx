@@ -1,0 +1,288 @@
+"use client";
+
+/**
+ * `@nextlyhq/blocks-react/form-state` — a form that posts to its own page,
+ * and the parts of it that draw what a refused post came to.
+ *
+ * A form on a page whose route can take its post (`PageForms.send`) posts
+ * there, through React's form actions. With no script, the browser posts
+ * the form and the page answers with itself drawn again: the result reaches
+ * {@link SendingForm} as its first state (`useActionState`'s permalink), and
+ * every field refused says why beside it, its answer kept, under a summary
+ * of them all that takes focus. With a script, the same post is sent without
+ * leaving the page, and the form is drawn again in place. Every other
+ * outcome goes where the receiver's own answer goes: the page's own message
+ * for a form sent, closed or failing, through the address's fragment, or
+ * another page.
+ *
+ * Its own entry, and a client one: React's form state lives in client
+ * components, and the block's server render hands each control here as
+ * plain props.
+ *
+ * @module form-state
+ */
+
+import {
+  createContext,
+  createElement,
+  useActionState,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from "react";
+
+import {
+  FORM_SCRIPT_FIELD,
+  type FormRefusedAnswer,
+  type FormSendAction,
+  type FormSendState,
+} from "./forms-context";
+
+/** What the form's last post came to, for the controls drawn inside it. */
+const SentState = createContext<FormSendState>(null);
+
+/** A field of the form, as its summary of refusals names it. */
+export interface SummaryField {
+  /** The field's place among those the form draws. */
+  readonly field: number;
+  readonly label: string;
+  /** The id of the control a link to the field moves to. */
+  readonly control: string;
+  /** The field's own refusal words, where its form gives them. */
+  readonly refusal?: string;
+}
+
+/** What {@link SendingForm} takes. */
+export interface SendingFormProps {
+  /** The page's server function taking the post. */
+  readonly send: FormSendAction;
+  /** The page's address, as a browser reaches it. */
+  readonly page: string;
+  /** The form's fragment stem, `<node>` or `<node>-<item>`. */
+  readonly stem: string;
+  /** The form element's own attributes: its class and `data-*` marks. */
+  readonly attributes: Readonly<Record<string, string>>;
+  /** The summary of refusals drawn at the form's top. */
+  readonly summary: {
+    readonly className: string;
+    /** The words over the list. */
+    readonly heading: string;
+    /** The words for a refused field whose form gives no reason. */
+    readonly refused: string;
+    readonly fields: readonly SummaryField[];
+  };
+  readonly children?: ReactNode;
+}
+
+/**
+ * The id of the summary of refusals: the fragment a post with no script
+ * comes back to, so the browser moves to it.
+ */
+function summaryId(stem: string): string {
+  return `form-${stem}-invalid`;
+}
+
+/**
+ * Why a field was refused, as the form says it: its own refusal words
+ * first, in the page's language; then the reason its provider gave; then
+ * the form's general words.
+ */
+export function refusalWords(
+  ownWords: string | undefined,
+  refused: FormRefusedAnswer,
+  general: string
+): string {
+  if (ownWords !== undefined && ownWords.trim() !== "") return ownWords;
+  return refused.message.trim() === "" ? general : refused.message;
+}
+
+/** A form posting to its own page, drawing what its last post came to. */
+export function SendingForm({
+  send,
+  page,
+  stem,
+  attributes,
+  summary,
+  children,
+}: SendingFormProps): ReactElement {
+  // The permalink is the address a post with no script is sent to, the
+  // summary's fragment on it, and the key the post's result is matched to
+  // this form by: each form on the page has its own.
+  const [state, action] = useActionState(
+    send,
+    null,
+    `${page}#${summaryId(stem)}`
+  );
+  // Set once the page runs script: the post then says so, and is answered
+  // with where to go rather than a redirect.
+  const [scripted, setScripted] = useState(false);
+  useEffect(() => setScripted(true), []);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (state?.kind === "refused") box.current?.focus();
+    // Where the receiver's own answer goes, as a page load or a move to the
+    // form's own message: exactly as a post with no script ends.
+    if (state?.kind === "go") window.location.assign(state.location);
+  }, [state]);
+  return (
+    <form {...attributes} action={action}>
+      <SentState value={state}>
+        {state?.kind === "refused" ? (
+          <div
+            ref={box}
+            id={summaryId(stem)}
+            className={summary.className}
+            data-nx-form-problems=""
+            tabIndex={-1}
+          >
+            <p>{summary.heading}</p>
+            <ul>
+              {state.refused.flatMap(each => {
+                const field = summary.fields.find(f => f.field === each.field);
+                if (field === undefined) return [];
+                return [
+                  <li key={each.field}>
+                    <a href={`#${field.control}`}>
+                      {`${field.label}: ${refusalWords(field.refusal, each, summary.refused)}`}
+                    </a>
+                  </li>,
+                ];
+              })}
+            </ul>
+          </div>
+        ) : null}
+        {children}
+        {scripted ? (
+          <input type="hidden" name={FORM_SCRIPT_FIELD} value="1" />
+        ) : null}
+      </SentState>
+    </form>
+  );
+}
+
+/** The answer a refused post's control draws again. */
+export type KeptAnswer =
+  /** Its text: an input's or a textarea's. */
+  | { readonly kind: "text"; readonly name: string }
+  /** Whether it is ticked: a radio's or a checkbox's, by its own value. */
+  | { readonly kind: "checked"; readonly name: string; readonly value: string }
+  /** What is chosen: a select's. */
+  | { readonly kind: "chosen"; readonly name: string };
+
+/** What {@link KeptControl} takes. */
+export interface KeptControlProps {
+  readonly as: "input" | "select" | "textarea" | "fieldset";
+  /** Its attributes, as the form draws it before any post. */
+  readonly attributes: Readonly<Record<string, unknown>>;
+  /** The answer it draws again after a refused post. */
+  readonly keep?: KeptAnswer;
+  /**
+   * The field it stands for, marked refused after a post refused for it,
+   * and described by its reason (`refusalId`).
+   */
+  readonly refusedFor?: string;
+  readonly refusalId?: string;
+  readonly children?: ReactNode;
+}
+
+/**
+ * A control, or a group's fieldset, as the form draws it; after a refused
+ * post, with the visitor's answer and, for a refused field, marked invalid
+ * and described by its reason, which is then in sight. Answers are drawn as
+ * values React writes, never as markup.
+ */
+export function KeptControl({
+  as,
+  attributes,
+  keep,
+  refusedFor,
+  refusalId,
+  children,
+}: KeptControlProps): ReactElement {
+  const state = useContext(SentState);
+  if (state?.kind !== "refused") {
+    return createElement(as, attributes, children);
+  }
+  const refused =
+    refusedFor !== undefined &&
+    state.refused.some(each => each.name === refusedFor);
+  return createElement(
+    as,
+    {
+      ...attributes,
+      ...(keep === undefined ? {} : keptAnswer(keep, state.answers)),
+      ...(refused ? refusedMarks(attributes, refusalId) : {}),
+    },
+    children
+  );
+}
+
+/**
+ * The answer a control draws again: a field the post sent nothing for was
+ * left empty or unticked. A select takes a new default only as it is first
+ * drawn, and the form is reset to its defaults once its post is answered, so
+ * it is drawn afresh (a `key`) for each answer it keeps.
+ */
+function keptAnswer(
+  keep: KeptAnswer,
+  answers: Readonly<Record<string, readonly string[]>>
+): Record<string, unknown> {
+  const sent = answers[keep.name] ?? [];
+  if (keep.kind === "text") return { defaultValue: sent[0] ?? "" };
+  if (keep.kind === "checked") {
+    return { defaultChecked: sent.includes(keep.value) };
+  }
+  return { defaultValue: sent[0] ?? "", key: `kept:${sent.join("\n")}` };
+}
+
+/** A refused control's marks: invalid, and described by its reason. */
+function refusedMarks(
+  attributes: Readonly<Record<string, unknown>>,
+  refusalId: string | undefined
+): Record<string, unknown> {
+  if (refusalId === undefined) return { "aria-invalid": true };
+  const described = attributes["aria-describedby"];
+  return {
+    "aria-invalid": true,
+    "aria-describedby":
+      typeof described === "string" && described !== ""
+        ? `${described} ${refusalId}`
+        : refusalId,
+  };
+}
+
+/** What {@link FieldRefusal} takes. */
+export interface FieldRefusalProps {
+  readonly name: string;
+  readonly id: string;
+  readonly className: string;
+  /** The field's own refusal words, where its form gives them. */
+  readonly refusal?: string;
+  /** The form's general words for a refused answer. */
+  readonly refused: string;
+}
+
+/**
+ * Why a field was refused, in sight beside it after a post refused for it;
+ * nothing otherwise.
+ */
+export function FieldRefusal({
+  name,
+  id,
+  className,
+  refusal,
+  refused,
+}: FieldRefusalProps): ReactElement | null {
+  const state = useContext(SentState);
+  if (state?.kind !== "refused") return null;
+  const found = state.refused.find(each => each.name === name);
+  if (found === undefined) return null;
+  return (
+    <p id={id} className={className} data-nx-form-refused="">
+      {refusalWords(refusal, found, refused)}
+    </p>
+  );
+}
