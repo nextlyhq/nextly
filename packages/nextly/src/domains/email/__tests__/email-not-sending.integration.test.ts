@@ -45,6 +45,7 @@ import { ATTENTION_SOURCE_ID } from "../../widgets/system-source-ids";
 import {
   checkEmailSending,
   EMAIL_NOT_SENDING_NOTICE,
+  EMAIL_SENDING_CHECK_JOB,
   installedSendingDeps,
 } from "../email-not-sending";
 import { type EmailFailure, httpFailure, smtpFailure } from "../failure";
@@ -211,9 +212,9 @@ async function queueOne(t: TestNextly): Promise<string> {
 }
 
 /** One queued email stored and not attempted, as a stopped trigger leaves it. */
-async function storeOne(t: TestNextly): Promise<void> {
+async function storeOne(t: TestNextly): Promise<string> {
   const dialect = t.adapter.getCapabilities().dialect;
-  await t.adapter.transaction(ctx =>
+  const stored = await t.adapter.transaction(ctx =>
     storeQueuedEmail(ctx, {
       scope: "site",
       message: { kind: "message", send: message },
@@ -224,6 +225,7 @@ async function storeOne(t: TestNextly): Promise<void> {
       now: new Date(),
     })
   );
+  return stored.id;
 }
 
 /** One jobs trigger, `ahead` past now: past any backoff when it is long. */
@@ -521,6 +523,26 @@ describe.each(getConfiguredTestDialects())(
       expect(bandOf(nine)).toBe("ten");
       expect(nine.readAt).not.toBeNull();
       expect(await needsAttention(admin)).toBe(9);
+    });
+
+    it("is checked on every jobs run, so the alert closes once the stuck emails are cancelled, though nothing is sent", async () => {
+      const t = await boot(dialect);
+      const { admin } = await people(t);
+      const sweeps = container.get<JobRegistry>("jobRegistry").sweeps();
+      expect(sweeps.map(job => job.slug)).toContain(EMAIL_SENDING_CHECK_JOB);
+
+      const id = await storeOne(t);
+      await checkAt(new Date(Date.now() + 30 * MINUTE));
+      expect(await openAlertOf(t, admin)).toBeDefined();
+
+      // A cancel runs no check, and the cancelled email's job ends without
+      // an attempt: only the run's own check can notice nothing is waiting.
+      await t.nextly.email.cancelQueued({ id });
+      expect(await allFixed(t, admin)).toBe(false);
+
+      await trigger(t);
+      expect(await allFixed(t, admin)).toBe(true);
+      expect(calls).toHaveLength(0);
     });
   }
 );
