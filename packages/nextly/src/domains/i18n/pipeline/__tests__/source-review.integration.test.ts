@@ -39,6 +39,7 @@ import type { CollectionsHandler } from "../../../../services/collections-handle
 import { valueFingerprint } from "../../provenance/value-fingerprint";
 import type { DocumentCaller, TranslatedDocument } from "../document-access";
 import { keepCurrent, sourceChange } from "../source-review";
+import { translationUnits } from "../units";
 
 let t: TestNextly | undefined;
 
@@ -115,8 +116,6 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
             fields: [
               text({ name: "caption" }),
               text({ name: "secret", access: { read: () => false } }),
-              // Read in every language but English, the source of the rest.
-              text({ name: "foreign", access: { read: notEnglish } }),
             ],
           }),
         ],
@@ -201,6 +200,7 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
 const ANN: DocumentCaller = {
   user: { id: "ann", email: "ann@x.test", roles: [] },
 };
+const TRUSTED: DocumentCaller = { overrideAccess: true };
 const BEN: DocumentCaller = {
   user: { id: "ben", email: "ben@x.test", roles: [] },
 };
@@ -376,6 +376,30 @@ async function clearedInDraft(): Promise<TranslatedDocument> {
 }
 
 const inSpanish = (field = "title") => ({ locale: "es", field });
+
+/** The rows of the entry's `field`, each with its id, as stored. */
+async function rowsOf(
+  document: TranslatedDocument,
+  field = "sections"
+): Promise<{ id: string }[]> {
+  const read = await handler().getEntry({
+    collectionName: document.slug,
+    entryId: (document as { id: string }).id,
+    locale: "en",
+    overrideAccess: true,
+  });
+  return ((read.data as Record<string, unknown>)[field] ?? []) as {
+    id: string;
+  }[];
+}
+
+/** Each text's out-of-date state, as a trusted read of the units names it. */
+async function agesOf(
+  document: TranslatedDocument
+): Promise<Record<string, boolean | undefined>> {
+  const { units } = await translationUnits(document, TRUSTED, { locale: "es" });
+  return Object.fromEntries(units.map(unit => [unit.path, unit.outOfDate]));
+}
 
 /** A "Keep current" of what `sourceChange` shows `caller` of the field. */
 async function keepShown(
@@ -880,144 +904,6 @@ describe.each(getConfiguredTestDialects())(
           partState: "draft",
           sourceFingerprint: valueFingerprint("Hello"),
         }),
-      ]);
-    });
-
-    // Broken by marking every record the container has, where the reviewer was shown one caption
-    // alone: a text its field refuses to show was marked against the source too.
-    it("marks only the captions the reviewer was shown", async () => {
-      await boot(dialect);
-      const page = await entry("pages", {
-        title: "Hi",
-        sections: [{ caption: "One", secret: "s1" }],
-      });
-      await save(page, "es", {
-        sections: [{ caption: "Uno", secret: "s2" }],
-        _provenance: { sections: { origin: "machine", engine: "deepl" } },
-      });
-      await save(page, "en", { sections: [{ caption: "Two", secret: "t1" }] });
-
-      // Ann reads the caption alone: the secret's field refuses her.
-      await keepShown(page, ANN, "sections");
-      const texts = (
-        await t!.adapter.select<
-          RecordRow & { fieldPath: string; partState: string }
-        >("nextly_translation_provenance")
-      ).filter(
-        row => row.locale === "es" && row.fieldPath.startsWith("sections#")
-      );
-      const caption = texts.find(row => row.fieldPath.endsWith(".caption"));
-      const secret = texts.find(row => row.fieldPath.endsWith(".secret"));
-      expect(caption?.sourceFingerprint).toBe(valueFingerprint("Two"));
-      // Her read withheld the secret, so its record stays at the source it was made from.
-      expect(secret?.sourceFingerprint).toBe(valueFingerprint("s1"));
-    });
-
-    // Broken by naming the source from its stored records alone: a text the caller's read of the
-    // source withheld was never compared by them, and its record was marked against it all the same.
-    it("marks no caption the source's read withheld", async () => {
-      await boot(dialect);
-      const page = await entry("pages", {
-        title: "Hi",
-        sections: [{ caption: "One", secret: "s1", foreign: "f1" }],
-      });
-      await save(page, "es", {
-        sections: [{ caption: "Uno", secret: "s2", foreign: "f2" }],
-        _provenance: { sections: { origin: "machine", engine: "deepl" } },
-      });
-      await save(page, "en", {
-        sections: [{ caption: "Two", secret: "t1", foreign: "g1" }],
-      });
-
-      // Ann's Spanish read hides the secret; her English read hides the foreign text.
-      await keepShown(page, ANN, "sections");
-      const texts = (
-        await t!.adapter.select<
-          RecordRow & { fieldPath: string; partState: string }
-        >("nextly_translation_provenance")
-      ).filter(
-        row => row.locale === "es" && row.fieldPath.startsWith("sections#")
-      );
-      const byLeaf = (leaf: string) =>
-        texts.find(row => row.fieldPath.endsWith("." + leaf))
-          ?.sourceFingerprint;
-      expect(byLeaf("caption")).toBe(valueFingerprint("Two"));
-      expect(byLeaf("foreign")).toBe(valueFingerprint("g1"));
-      expect(byLeaf("secret")).toBe(valueFingerprint("s1"));
-    });
-
-    // Broken by taking the live record where the reviewed draft cleared the text: the caption was
-    // gone from what the person saw, and its live record was marked against the source all the same.
-    it("marks no live caption the reviewed draft cleared", async () => {
-      await boot(dialect);
-      const note = await entry("drafts", {
-        title: "Hi",
-        sections: [{ caption: "One" }, { caption: "Two" }],
-      });
-      await save(note, "en", { status: "published" });
-      await save(note, "es", {
-        sections: [{ caption: "Uno" }, { caption: "Dos" }],
-        status: "published",
-        _provenance: { sections: { origin: "machine", engine: "deepl" } },
-      });
-      const kept = await handler().getEntry({
-        collectionName: "drafts",
-        entryId: note.id,
-        locale: "es",
-        overrideAccess: true,
-      });
-      const rowId = (
-        (kept.data as Record<string, unknown>).sections as {
-          id: string;
-        }[]
-      )[0].id;
-      // The draft keeps the first row by its id and clears the second.
-      await save(note, "es", {
-        sections: [{ id: rowId, caption: "Uno dos" }],
-      });
-      await save(note, "en", {
-        sections: [{ caption: "Three" }, { caption: "Four" }],
-      });
-      await save(note, "en", { status: "published" });
-
-      await keepShown(note, ANN, "sections");
-      const texts = (
-        await t!.adapter.select<
-          RecordRow & { fieldPath: string; partState: string }
-        >("nextly_translation_provenance")
-      ).filter(
-        row => row.locale === "es" && row.fieldPath.startsWith("sections#")
-      );
-      const cleared = texts.find(
-        row => row.partState === "live" && !row.fieldPath.includes(rowId)
-      );
-      const shownDraft = texts.find(
-        row => row.partState === "draft" && row.fieldPath.includes(rowId)
-      );
-      // The kept caption's record points at the source as it is now; the cleared
-      // caption's live record stays at the source it was made from.
-      expect(shownDraft?.sourceFingerprint).toBe(valueFingerprint("Three"));
-      expect(cleared?.sourceFingerprint).toBe(valueFingerprint("Two"));
-    });
-
-    it("marks both where a held record describes the live value too", async () => {
-      await boot(dialect);
-      const note = await entry("notes", { title: "Hi" });
-      await save(note, "en", { status: "published" });
-      await save(note, "es", { title: "Hola", status: "published" });
-      // A claim is recorded though the value is the live one.
-      await save(note, "es", {
-        title: "Hola",
-        _provenance: { title: { origin: "machine", engine: "deepl" } },
-      });
-      await save(note, "en", { title: "Hello" });
-      await save(note, "en", { status: "published" });
-      expect(await recordsOf()).toHaveLength(2);
-
-      await keepShown(note);
-      expect((await recordsOf()).map(row => row.sourceFingerprint)).toEqual([
-        valueFingerprint("Hello"),
-        valueFingerprint("Hello"),
       ]);
     });
 

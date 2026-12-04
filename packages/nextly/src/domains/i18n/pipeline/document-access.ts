@@ -292,7 +292,10 @@ export async function editablePaths(
 /**
  * Which of `paths` the caller may read: the same field rules a read judges, run over the read with
  * groups nothing was written in laid out, so a rule answers for a text that has no value too.
- * Asked before anything is told of a text a suggestion names.
+ * `judged` names those the rules ran for at all — a text of the document; `readable` names those
+ * they let through. A path of neither is one no read holds a place for, whose suggestion stays
+ * told so that accepting it names the text gone and dismissing it finds it. Asked before anything
+ * is told of a text a suggestion names.
  */
 export async function readablePaths(
   document: TranslatedDocument,
@@ -301,9 +304,12 @@ export async function readablePaths(
   written: Readonly<Record<string, unknown>>,
   fields: TranslatableFields,
   paths: readonly FieldPath[]
-): Promise<FieldPath[]> {
-  if (caller.overrideAccess === true) return [...paths];
+): Promise<{ judged: FieldPath[]; readable: FieldPath[] }> {
+  if (caller.overrideAccess === true) {
+    return { judged: [...paths], readable: [...paths] };
+  }
   const data = laidOutUnwrittenGroups({ ...written }, fields);
+  const judged = paths.filter(path => holdsPath(data, path));
   await withRuleLanguage(registeredReadLanguagesFor(locale, false), () =>
     applyFieldReadAccess({
       kind: document.kind,
@@ -314,7 +320,7 @@ export async function readablePaths(
       overrideAccess: caller.overrideAccess === true,
     })
   );
-  return paths.filter(path => holdsPath(data, path));
+  return { judged, readable: judged.filter(path => holdsPath(data, path)) };
 }
 
 /**

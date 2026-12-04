@@ -204,27 +204,32 @@ export async function readableSuggestions(
   // no read of the group ever ran one: the rules are asked over the read with
   // such groups laid out, and a suggestion whose text does not survive is not
   // the caller's to see.
-  const readable = new Set(
-    (
-      await readablePaths(
-        origin,
-        caller,
-        languages.target,
-        document.written,
-        document.fields,
-        [...open].map(([, { address }]) => address as unknown as FieldPath)
-      )
-    ).map(path => unitKey(path as UnitAddress))
+  const { judged, readable } = await readablePaths(
+    origin,
+    caller,
+    languages.target,
+    document.written,
+    document.fields,
+    [...open].map(([, { address }]) => address as unknown as FieldPath)
+  );
+  const judgedKeys = new Set(judged.map(path => unitKey(path as UnitAddress)));
+  const readableKeys = new Set(
+    readable.map(path => unitKey(path as UnitAddress))
   );
   // A source that has since been unpublished, emptied or changed is still one
   // the caller may read, and the suggestion made from it still stands.
   return new Map(
-    [...open].filter(
-      ([, { address, sourceLocale }]) =>
-        readable.has(unitKey(address)) &&
+    [...open].filter(([, { address, sourceLocale }]) => {
+      const key = unitKey(address);
+      // A text the rules judged and refused is not the caller's to see; one
+      // no read holds a place for any more is still named, so accepting it
+      // names the text gone and dismissing it finds it.
+      if (judgedKeys.has(key) && !readableKeys.has(key)) return false;
+      return (
         !unitWithheld(document.written, address) &&
         unknownSource(reading, address, sourceLocale) === null
-    )
+      );
+    })
   );
 }
 

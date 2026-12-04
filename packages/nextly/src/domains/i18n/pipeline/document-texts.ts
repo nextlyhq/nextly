@@ -52,9 +52,23 @@ export function laidOutUnwrittenGroups(
   written: Record<string, unknown>,
   fields: TranslatableFields
 ): Record<string, unknown> {
+  const laidOutGroup = (
+    shape: SharedStructureShape
+  ): Record<string, unknown> => {
+    // Its own keys are laid out, so a rule is asked for each text and each
+    // inner container the shape has, where no value would have left the read
+    // with nothing to ask about.
+    const out: Record<string, unknown> = Object.fromEntries(
+      shape.texts.map(field => [field, undefined])
+    );
+    for (const [field, inner] of Object.entries(shape.inner)) {
+      out[field] = inner.kind === "group" ? laidOutGroup(inner) : [];
+    }
+    return out;
+  };
   const laidOut = (value: unknown, shape: SharedStructureShape): unknown => {
     if (shape.kind === "group") {
-      if (value === null || value === undefined) return {};
+      if (value === null || value === undefined) return laidOutGroup(shape);
       if (!isPlainObject(value)) return value;
       const row = shapeOfRow(value, shape);
       return Object.fromEntries(
@@ -233,10 +247,7 @@ export function shownTextValues(
   ): void => {
     for (const field of atShape.texts) {
       if (Object.hasOwn(at, field)) {
-        shown.set(
-          unitProvenancePath([...prefix, { field }]),
-          parsedValue(at[field])
-        );
+        shown.set(unitProvenancePath([...prefix, { field }]), at[field]);
       }
     }
     for (const [field, inner] of Object.entries(atShape.inner)) {

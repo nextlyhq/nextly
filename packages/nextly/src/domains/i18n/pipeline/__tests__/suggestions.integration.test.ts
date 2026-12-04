@@ -10,6 +10,7 @@ process.env.NEXTLY_SECRET =
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { discardWorkingDraftForDocument } from "../../../../dispatcher/handlers/versions-methods";
+import { resolveSingleDocumentId } from "../../../../domains/singles/services/single-document-access";
 
 import {
   grantTo,
@@ -1583,9 +1584,10 @@ describe.each(SITES)(
       await discardWorkingDraftForDocument({
         scopeKind: kind,
         slug: SLUGS[kind].drafts,
-        ...(kind === "collection"
-          ? { entryId: (document as { id: string }).id }
-          : {}),
+        entryId:
+          kind === "collection"
+            ? (document as { id: string }).id
+            : ((await resolveSingleDocumentId(SLUGS[kind].drafts)) ?? ""),
         user: { id: "ann" },
         version: { _overwrite: true },
         params: { locale: "es" },

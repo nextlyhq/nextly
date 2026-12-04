@@ -113,6 +113,20 @@ export async function reviewTexts(
       .filter(each => each.locale === sourceLocale && each.partState === "live")
       .map(each => [each.fieldPath, each.valueFingerprint])
   );
+  console.log(
+    "PROBE-RT",
+    "sourceShown=",
+    JSON.stringify([...(field.sourceShown ?? new Map()).entries()]),
+    "| records=",
+    JSON.stringify(
+      records.map(r => [
+        r.locale,
+        r.partState,
+        r.fieldPath.slice(0, 26),
+        r.valueFingerprint.slice(0, 8),
+      ])
+    )
+  );
   const made = new Map<string, RecordedSource>();
   for (const record of shownTexts(
     records.filter(
