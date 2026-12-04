@@ -86,7 +86,9 @@ export const keys: TableDefinition<"keys", KeysColumns> = defineTable<
   {
     id: col.id(),
     provider: col.varchar(PROVIDER_ID),
-    encryptedValue: col.text(),
+    // Unbounded: a sealed key is longer than the key, about 280 characters
+    // for a 164-character key today, and `text` is `varchar(255)` on MySQL.
+    encryptedValue: col.longText(),
     lastFour: col.varchar(4),
     setBy: col.varchar(PERSON_ID, { nullable: true }),
     setAt: col.timestamp(),

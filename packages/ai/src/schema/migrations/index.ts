@@ -5,6 +5,6 @@
  */
 import type { PluginMigration } from "@nextlyhq/plugin-sdk/schema";
 
-import migration0 from "./20261203_124737_534_create_ai_tables";
+import migration0 from "./20261204_091557_028_create_ai_tables";
 
 export const migrations: PluginMigration[] = [migration0];

@@ -5,9 +5,9 @@
 import type { PluginMigration } from "@nextlyhq/plugin-sdk/schema";
 
 export default {
-  name: "20261203_124737_534_create_ai_tables",
+  name: "20261204_091557_028_create_ai_tables",
   schemaVersion: 1,
-  checksum: "236f585e44dfd35350a416b515fc1c0e2d9d85be5fce8ed314f97ac231e48db4",
+  checksum: "d68d8d49c80ba31bf896eee4b68519ea9fc1e4ad98b914342fe635e5fe61c863",
   dialects: {
     postgresql: {
       up: [
@@ -30,7 +30,7 @@ export default {
     mysql: {
       up: [
         "CREATE TABLE `ai__cache` (\n  `id` varchar(36) PRIMARY KEY NOT NULL,\n  `cache_key` char(64) NOT NULL,\n  `task_owner` varchar(214) NOT NULL,\n  `task_name` varchar(100) NOT NULL,\n  `output` json NOT NULL,\n  `last_used_at` timestamp NOT NULL,\n  `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,\n  `updated_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP\n);\nCREATE UNIQUE INDEX `uq_ai__cache_cache_key` ON `ai__cache` (`cache_key`);\nCREATE INDEX `idx_ai__cache_task_owner_task_name_09lmtq5` ON `ai__cache` (`task_owner`, `task_name`);\nCREATE INDEX `idx_ai__cache_last_used_at` ON `ai__cache` (`last_used_at`)",
-        "CREATE TABLE `ai__keys` (\n  `id` varchar(36) PRIMARY KEY NOT NULL,\n  `provider` varchar(40) NOT NULL,\n  `encrypted_value` varchar(255) NOT NULL,\n  `last_four` varchar(4) NOT NULL,\n  `set_by` varchar(36),\n  `set_at` timestamp NOT NULL\n);\nCREATE UNIQUE INDEX `uq_ai__keys_provider` ON `ai__keys` (`provider`)",
+        "CREATE TABLE `ai__keys` (\n  `id` varchar(36) PRIMARY KEY NOT NULL,\n  `provider` varchar(40) NOT NULL,\n  `encrypted_value` text NOT NULL,\n  `last_four` varchar(4) NOT NULL,\n  `set_by` varchar(36),\n  `set_at` timestamp NOT NULL\n);\nCREATE UNIQUE INDEX `uq_ai__keys_provider` ON `ai__keys` (`provider`)",
         "CREATE TABLE `ai__settings` (\n  `id` varchar(36) PRIMARY KEY NOT NULL,\n  `key` varchar(100) NOT NULL,\n  `value` json NOT NULL,\n  `updated_by` varchar(36),\n  `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,\n  `updated_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP\n);\nCREATE UNIQUE INDEX `uq_ai__settings_key` ON `ai__settings` (`key`)",
         "CREATE TABLE `ai__suggestions` (\n  `id` varchar(36) PRIMARY KEY NOT NULL,\n  `collection` varchar(100) NOT NULL,\n  `entry_id` varchar(64) NOT NULL,\n  `field` varchar(200) NOT NULL,\n  `language` varchar(35),\n  `proposed_value` json NOT NULL,\n  `content_hash` varchar(64) NOT NULL,\n  `task_owner` varchar(214) NOT NULL,\n  `task_name` varchar(100) NOT NULL,\n  `run_id` varchar(36),\n  `state` varchar(20) NOT NULL,\n  `reviewer_id` varchar(36),\n  `reviewed_at` timestamp,\n  `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,\n  `updated_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP\n);\nCREATE INDEX `idx_ai__suggestions_collection_entry_id_18w0uij` ON `ai__suggestions` (`collection`, `entry_id`);\nCREATE INDEX `idx_ai__suggestions_state_created_at_01aqx1a` ON `ai__suggestions` (`state`, `created_at`)",
         "CREATE TABLE `ai__usage` (\n  `id` varchar(36) PRIMARY KEY NOT NULL,\n  `at` timestamp NOT NULL,\n  `month` varchar(7) NOT NULL,\n  `task_owner` varchar(214) NOT NULL,\n  `task_name` varchar(100) NOT NULL,\n  `task_version` int,\n  `provider` varchar(40),\n  `model` varchar(200),\n  `role` varchar(20) NOT NULL,\n  `tokens_in` int NOT NULL,\n  `tokens_out` int NOT NULL,\n  `cost_micro_usd` bigint,\n  `person_id` varchar(36),\n  `agent_id` varchar(64),\n  `started_by` varchar(20) NOT NULL,\n  `job_id` varchar(64),\n  `result` varchar(20) NOT NULL\n);\nCREATE INDEX `idx_ai__usage_month_person_id_033ti2y` ON `ai__usage` (`month`, `person_id`);\nCREATE INDEX `idx_ai__usage_month_task_owner_task_name_04b02vf` ON `ai__usage` (`month`, `task_owner`, `task_name`);\nCREATE INDEX `idx_ai__usage_at` ON `ai__usage` (`at`)",
@@ -576,7 +576,7 @@ export default {
             },
             {
               name: "encrypted_value",
-              type: "varchar(255)",
+              type: "text",
               nullable: false,
             },
             {
