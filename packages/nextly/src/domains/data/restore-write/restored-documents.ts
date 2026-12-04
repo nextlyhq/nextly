@@ -10,6 +10,7 @@
  *
  * @module domains/data/restore-write/restored-documents
  */
+import { isFieldGroupField } from "../../../collections/fields/guards";
 import type { SanitizedLocalizationConfig } from "../../i18n/config/types";
 
 import type { RestoredEntry, RestoredLanguage, RestoreIssue } from "./types";
@@ -74,6 +75,64 @@ function historyIssues(
 }
 
 /**
+ * Which values belong where for a collection or Single with `companion`: the
+ * fields it keeps per language, and those with its field groups, which keep
+ * their values per language in their own tables.
+ */
+export function restoreBuckets(
+  companion: { localizedFields: readonly { name: string }[] } | null,
+  fields: readonly unknown[]
+):
+  | { localized: ReadonlySet<string>; perLanguage: ReadonlySet<string> }
+  | undefined {
+  if (!companion) return undefined;
+  const localized = new Set(companion.localizedFields.map(field => field.name));
+  const groups = (fields as { name?: unknown }[])
+    .filter(field => isFieldGroupField(field as never))
+    .map(field => String(field.name));
+  return { localized, perLanguage: new Set([...localized, ...groups]) };
+}
+
+/**
+ * Each value given where the write would not store it: a translated field in
+ * the values shared by every language, which no language would keep, or a
+ * shared field in one language's values, which that language's row would
+ * drop.
+ */
+function bucketIssues(
+  entry: RestoredEntry,
+  buckets:
+    | { localized: ReadonlySet<string>; perLanguage: ReadonlySet<string> }
+    | undefined
+): RestoreIssue[] {
+  if (!buckets) return [];
+  return [
+    ...Object.keys(entry.values)
+      .filter(key => buckets.localized.has(key))
+      .map(key =>
+        entryIssue(
+          key,
+          "TRANSLATED",
+          "This value is kept per language. Give it in each language's values.",
+          null
+        )
+      ),
+    ...Object.entries(entry.languages).flatMap(([locale, language]) =>
+      Object.keys(language.values)
+        .filter(key => !buckets.perLanguage.has(key))
+        .map(key =>
+          entryIssue(
+            key,
+            "NOT_TRANSLATED",
+            "This value is the same in every language. Give it with the values shared by every language.",
+            locale
+          )
+        )
+    ),
+  ];
+}
+
+/**
  * The entry's documents, the default language's first, or the issues that
  * keep it from being written.
  */
@@ -82,7 +141,14 @@ export function restoredDocuments(
   /** The site's languages; null for a site with none. */
   localization: SanitizedLocalizationConfig | null | undefined,
   /** Whether the collection keeps its values per language. */
-  translated: boolean
+  translated: boolean,
+  /**
+   * Which values belong where: `localized`, the fields kept per language,
+   * which only each language's values may carry; `perLanguage`, every field a
+   * language's values may carry (those, and field groups, kept per language
+   * in their own tables). Absent for a collection with no languages.
+   */
+  buckets?: { localized: ReadonlySet<string>; perLanguage: ReadonlySet<string> }
 ): { documents: RestoredDocument[] } | { issues: RestoreIssue[] } {
   const given = Object.keys(entry.languages);
   if (!translated || !localization) {
@@ -125,7 +191,11 @@ export function restoredDocuments(
     );
   }
   issues.push(
-    ...historyIssues(entry, locale => locale !== null && configured.has(locale))
+    ...historyIssues(
+      entry,
+      locale => locale !== null && configured.has(locale)
+    ),
+    ...bucketIssues(entry, buckets)
   );
   if (issues.length > 0) return { issues };
   const ordered = [

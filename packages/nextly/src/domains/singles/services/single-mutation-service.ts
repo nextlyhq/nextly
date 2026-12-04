@@ -158,6 +158,7 @@ import {
 } from "../../data/restore-write/restored-columns";
 import {
   documentsAfterHooks,
+  restoreBuckets,
   restoredDocuments,
   type RestoredDocument,
 } from "../../data/restore-write/restored-documents";
@@ -7250,17 +7251,23 @@ export class SingleMutationService extends BaseService {
         },
       });
     }
-    const shaped = restoredDocuments(entry, this.localization, !!companion);
+    const shaped = restoredDocuments(
+      entry,
+      this.localization,
+      !!companion,
+      restoreBuckets(companion, singleMeta.fields)
+    );
     if ("issues" in shaped) return refused(shaped.issues);
     const historyTaken = await historyClashes(
       tx,
       { scopeKind: "single", scopeSlug: slug, entryId: id },
       entry.versions
     );
-    const statuses = restoredStatusIssues(
-      entry,
-      workflowAttachedTo("single", slug) !== undefined
-    );
+    const statuses = restoredStatusIssues(entry, {
+      governed: workflowAttachedTo("single", slug) !== undefined,
+      lifecycle: hasLifecycle(singleMeta),
+      perLanguage: companion?.hasStatus === true,
+    });
     if (historyTaken.length + statuses.length > 0) {
       return refused([...historyTaken, ...statuses]);
     }
@@ -7790,12 +7797,23 @@ export class SingleMutationService extends BaseService {
       hookCall,
       data
     );
+    const fieldHook = (phase: "beforeValidate" | "beforeChange") =>
+      runFieldHooks({
+        kind: "single",
+        slug: hookCall.slug,
+        phase,
+        data,
+        operation: "update",
+        user: hookCall.user,
+      });
+    await fieldHook("beforeValidate");
     data = await runSingleBeforeHooks(
       this.hookRegistry,
       "beforeChange",
       hookCall,
       data
     );
+    await fieldHook("beforeChange");
     return documentsAfterHooks(documents, data);
   }
 
@@ -7988,7 +8006,11 @@ export class SingleMutationService extends BaseService {
           ...(args.locale === null ? {} : { locale: args.locale }),
         },
         data: document,
-        previous: null,
+        // The document the restore replaced, as the hooks were handed it.
+        previous:
+          Object.keys(hookCall.originalData).length > 0
+            ? hookCall.originalData
+            : null,
         fields: await expandComponentFields(
           singleMeta.fields,
           async componentSlug =>
@@ -8010,6 +8032,17 @@ export class SingleMutationService extends BaseService {
       context: hookCall.context,
       req: hookCall.req,
     });
+    // Once the write is durable, as a Single's save runs them.
+    await this.afterCommitOver(document, committed =>
+      runFieldHooks({
+        kind: "single",
+        slug,
+        phase: "afterChange",
+        data: committed,
+        operation: "update",
+        user: person,
+      })
+    );
   }
 
   /**

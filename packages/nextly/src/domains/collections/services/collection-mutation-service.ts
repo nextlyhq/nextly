@@ -233,6 +233,7 @@ import {
 } from "../../data/restore-write/restored-columns";
 import {
   documentsAfterHooks,
+  restoreBuckets,
   restoredDocuments,
   type RestoredDocument,
 } from "../../data/restore-write/restored-documents";
@@ -24120,7 +24121,12 @@ export class CollectionMutationService extends BaseService {
         },
       });
     }
-    const shaped = restoredDocuments(entry, this.localization, !!companion);
+    const shaped = restoredDocuments(
+      entry,
+      this.localization,
+      !!companion,
+      restoreBuckets(companion, fields)
+    );
     if ("issues" in shaped) return refused(shaped.issues);
     const clashes = await this.restoredEntryClashes(tx, {
       tableName,
@@ -24132,10 +24138,11 @@ export class CollectionMutationService extends BaseService {
       { scopeKind: "collection", scopeSlug: slug, entryId: id },
       entry.versions
     );
-    const statuses = restoredStatusIssues(
-      entry,
-      workflowAttachedTo("collection", slug) !== undefined
-    );
+    const statuses = restoredStatusIssues(entry, {
+      governed: workflowAttachedTo("collection", slug) !== undefined,
+      lifecycle: hasLifecycle(collection),
+      perLanguage: companion?.hasStatus === true,
+    });
     if (clashes.length + historyTaken.length + statuses.length > 0) {
       return refused([...clashes, ...historyTaken, ...statuses]);
     }

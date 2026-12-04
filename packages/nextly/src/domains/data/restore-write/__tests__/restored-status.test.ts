@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { restoredStatusIssues } from "../restored-status";
+import { restoredStatusIssues, type StatusRule } from "../restored-status";
 import type { RestoredEntry, RestoredLanguage } from "../types";
 
 const at = new Date("2024-01-01T00:00:00.000Z");
@@ -35,9 +35,19 @@ const entry = (
   languages,
 });
 
+/** A status rule: governed, lifecycle and per-language statuses off unless named. */
+const rule = (over: Partial<StatusRule>): StatusRule => ({
+  governed: false,
+  lifecycle: false,
+  perLanguage: false,
+  ...over,
+});
+
 describe("the statuses a restore refuses", () => {
   it("refuses a status a workflow does not know, naming it", () => {
-    expect(restoredStatusIssues(entry("archived"), true)).toEqual([
+    expect(
+      restoredStatusIssues(entry("archived"), rule({ governed: true }))
+    ).toEqual([
       expect.objectContaining({
         path: "status",
         code: "UNKNOWN_STATUS",
@@ -50,7 +60,7 @@ describe("the statuses a restore refuses", () => {
     expect(
       restoredStatusIssues(
         entry("draft", { en: language("published"), de: language("archived") }),
-        true
+        rule({ governed: true })
       )
     ).toEqual([
       expect.objectContaining({
@@ -65,12 +75,47 @@ describe("the statuses a restore refuses", () => {
     expect(
       restoredStatusIssues(
         entry("published", { en: language("draft"), de: language(null) }),
-        true
+        rule({ governed: true })
       )
     ).toEqual([]);
   });
 
   it("CONTROL: where no workflow governs, refuses nothing, as a create does", () => {
-    expect(restoredStatusIssues(entry("archived"), false)).toEqual([]);
+    expect(
+      restoredStatusIssues(entry("archived"), rule({ governed: false }))
+    ).toEqual([]);
+  });
+
+  it("refuses a missing status where the entry's own row holds one", () => {
+    expect(
+      restoredStatusIssues(entry(null), rule({ lifecycle: true }))
+    ).toEqual([
+      expect.objectContaining({
+        path: "status",
+        code: "REQUIRED",
+        locale: null,
+      }),
+    ]);
+  });
+
+  it("refuses a language's missing status where each language holds one", () => {
+    expect(
+      restoredStatusIssues(
+        entry("draft", { en: language("published"), de: language(null) }),
+        rule({ lifecycle: true, perLanguage: true })
+      )
+    ).toEqual([
+      expect.objectContaining({
+        path: "status",
+        code: "REQUIRED",
+        locale: "de",
+      }),
+    ]);
+  });
+
+  it("CONTROL: a missing status where no row holds one is no refusal", () => {
+    expect(
+      restoredStatusIssues(entry(null, { de: language(null) }), rule({}))
+    ).toEqual([]);
   });
 });

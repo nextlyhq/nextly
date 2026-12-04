@@ -52,6 +52,15 @@ const LANGUAGES = { locales: ["en", "de"], defaultLocale: "en" };
 /** The run, for the site's first person: its super-admin. */
 let run: RestoreRun | undefined;
 
+/** The field hook phases the Single's `headline` ran, in order. */
+const singleFieldHooks: string[] = [];
+const recordFieldHook =
+  (phase: string) =>
+  ({ value }: { value: unknown }) => {
+    singleFieldHooks.push(phase);
+    return value;
+  };
+
 let current: TestNextly | undefined;
 afterEach(async () => {
   await current?.destroy();
@@ -79,7 +88,16 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
         // language is only all there if the restore prunes none of them.
         versions: { drafts: true, maxPerDoc: 1 },
         fields: [
-          text({ name: "headline", localized: true }),
+          text({
+            name: "headline",
+            localized: true,
+            // Records each field hook phase a save of the Single runs.
+            hooks: {
+              beforeValidate: [recordFieldHook("beforeValidate")],
+              beforeChange: [recordFieldHook("beforeChange")],
+              afterChange: [recordFieldHook("afterChange")],
+            },
+          }),
           number({ name: "year", required: true }),
         ],
       }),
@@ -1032,5 +1050,45 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
         where: { and: [{ column: "id", op: "=", value: id }] },
       })
     ).toEqual([]);
+  });
+
+  it("runs a Single's field hooks and names the document it replaced in its event", async () => {
+    const t = await boot(dialect);
+    const base = postInTwoLanguages("9a0b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d");
+    const { createdBy: _author, versions: _none, ...rest } = base;
+    const single = (id: string, headline: string): RestoredEntry => ({
+      ...rest,
+      id,
+      kind: "single",
+      slug: SITE,
+      values: { title: "Site", slug: SITE, year: 2024 },
+      languages: { en: { ...base.languages.en, values: { headline } } },
+    });
+    expect(
+      await restore(t, single("9a0b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d", "First"))
+    ).toMatchObject({ restored: true });
+    singleFieldHooks.length = 0;
+    const second = "0b1c2d3e-4f5a-4b6c-9d7e-8f9a0b1c2d3e";
+
+    expect(await restore(t, single(second, "Second"))).toMatchObject({
+      restored: true,
+    });
+
+    expect(singleFieldHooks).toEqual([
+      "beforeValidate",
+      "beforeChange",
+      "afterChange",
+    ]);
+    const events = await t.adapter.select<{
+      type: string;
+      resourceId: unknown;
+      payload: unknown;
+    }>("nextly_events");
+    const updated = events.find(
+      event => event.resourceId === second && event.type === "single.updated"
+    );
+    // The replaced document's headline is in the event, beside the new one.
+    expect(JSON.stringify(updated?.payload)).toContain("First");
+    expect(JSON.stringify(updated?.payload)).toContain("Second");
   });
 });
