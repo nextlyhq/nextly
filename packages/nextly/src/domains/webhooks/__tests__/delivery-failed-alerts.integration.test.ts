@@ -328,6 +328,34 @@ describe.each(getConfiguredTestDialects())(
       expect(await stored(t)).toEqual([]);
     });
 
+    it("alerts nobody when a deleted webhook's last attempt throws, though its flag is still on", async () => {
+      const t = await boot(dialect);
+      await people(t);
+      const hook = await webhook(t);
+      await queueDelivery(t, hook, DEFAULT_MAX_ATTEMPTS - 1);
+      // Deleted as a tombstone, its `enabled` flag left on: only the delete
+      // says it no longer delivers.
+      await t.adapter.update(
+        "nextly_webhooks",
+        { deleted_at: new Date() },
+        { and: [{ column: "id", op: "=", value: hook }] }
+      );
+
+      // A key with no bytes makes signing throw, so the last attempt ends in
+      // the engine's recovery from an unexpected failure, which raises the
+      // alert itself.
+      const result = await deliverDueDeliveries({
+        db: t.adapter as never,
+        decryptSecret: () => "whsec_",
+        transport: answering(200),
+        now: () => new Date(),
+      });
+
+      // Positive control: the attempt reached that recovery and ended there.
+      expect(result).toMatchObject({ attempted: 1, failed: 1 });
+      expect(await stored(t)).toEqual([]);
+    });
+
     it("closes when a later delivery to the webhook arrives, and leaves another webhook's open", async () => {
       const t = await boot(dialect);
       const { admin, keeper } = await people(t);
