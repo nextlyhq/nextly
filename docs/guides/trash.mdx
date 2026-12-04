@@ -1,0 +1,112 @@
+---
+title: Trash
+description: Deleted entries wait in a trash for 30 days, and can be restored as they were or removed for good.
+---
+
+<Callout type="warn">
+The trash is **experimental**. Its Direct API, REST routes and CLI commands may change before they are stable.
+</Callout>
+
+Deleting an entry moves it to a **trash**. It stays there for 30 days, and can be restored from there as it was, or removed for good.
+
+This covers every collection, a plugin's included, and every way of deleting: the admin, REST, the Direct API, a plugin's collection service, and batch and bulk deletes.
+
+## While an entry is in the trash
+
+A trashed entry is gone from every list, read, count, search and relation, and from the public site, exactly as a deleted entry is. Its slug answers "not found".
+
+The site's `entry.deleted` webhook event fires at the delete, as before.
+
+## Restoring
+
+Restoring brings the entry back:
+
+- under the same id;
+- in every language;
+- with its version history and its history events, which then read "Restored from the trash by …";
+- as a **draft**, where it had been published.
+
+The site's `entry.created` event fires for a restore, with one extra field, `restoredFrom: "trash"`. A plain create never carries that field.
+
+### When a value it held is taken
+
+While the entry was in the trash, another entry may have taken one of its unique values, typically its slug. In that case **the restore writes nothing**, and the entry stays in the trash. The restore names each field that is taken, and its value where you may read it.
+
+**For now, free the value first, then restore again.** Change the value on the entry that holds it now, and run the restore again. A restore does not take a new value for the restored entry; a call that gives one is refused.
+
+### What a restore cannot put back
+
+- **A published entry that has unpublished edits** cannot be restored yet. The restore is refused, and the entry stays in the trash.
+- **A collection deleted and made again** under the same slug is another collection: an entry trashed from the earlier one is not restored into it.
+- **Fields changed since the delete.** Suppose a stored column was removed, a required field was added, or a field group's field was renamed. Then the restore is refused, and nothing is written.
+- **Links to entries deleted since** are not put back. The answer counts them in `notPutBack`. A relation field of its own whose target was deleted since comes back empty.
+- **A release that would publish it.** A restored entry is a draft for a person to publish, so the restore takes it out of each release not yet out that would have published it. Each release records that change as its own, and the answer names the releases in `notPutBack.releases`. A release of that one entry on its own is cancelled instead, and keeps it as its record.
+
+## Emptying the trash
+
+Emptying removes trashed entries for good: all of them, those of one collection, or named ones.
+
+A daily job also removes each entry 30 days after it was trashed.
+
+## Who may do what
+
+Each collection has two permissions beside `delete`:
+
+| Permission | Name in the admin |
+|---|---|
+| `restore-<collection>` | Restore Posts from trash |
+| `empty-<collection>` | Empty trash for Posts |
+
+The preset roles get them the way they get `delete`: Admin and Editor may, Author and Viewer may not.
+
+A person sees only trashed entries they may read. Some collections' read rule is a function, which needs the entry to judge. For those, only a super admin sees the trashed entries.
+
+## Direct API
+
+```typescript
+// Trashed entries, newest first.
+const { items } = await nextly.trash.list({ collection: "posts" });
+
+// Restore by entry id (or by { trashId }).
+const { item } = await nextly.trash.restore({ collection: "posts", id });
+if (item.restored) {
+  item.notPutBack; // links, emptied relations and releases left, if any
+} else {
+  item.conflicts; // [{ field: "slug", value: "hello", locale?: "fr" }]
+  // Free each value named, then restore again.
+}
+
+// Remove for good: one collection's, or named ones with { ids }.
+const { item: emptied } = await nextly.trash.empty({ collection: "posts" });
+emptied.removed;
+```
+
+A restore names its record by exactly one of `id` and `trashId`.
+
+## REST
+
+| Route | Body | Answer |
+|---|---|---|
+| `GET /api/trash` | `?collection=&limit=&page=` | the trashed entries |
+| `POST /api/trash/restore` | `{ id, collection? }` or `{ trashId }` | `{ message, item }` |
+| `POST /api/trash/empty` | `{ collection?, ids? }` | `{ message, item: { removed } }` |
+
+A restore that meets a taken value answers **200** with `item: { restored: false, conflicts }`, not an error.
+
+## CLI
+
+```bash
+nextly trash list [--collection posts] [--limit 25] [--page 1]
+nextly trash restore <id> [--collection posts] [--dry-run]
+nextly trash empty [--collection posts] [--dry-run]
+```
+
+`restore` needs `--collection` only where two collections each have a trashed entry with that id.
+
+If a value is taken, `restore` names it, writes nothing, and ends with exit code 1. Free the value, then run the command again.
+
+`--dry-run` names what the command would do and changes nothing.
+
+## Before `nextly migrate`
+
+The trash keeps its entries in a new core table, `nextly_trash`, which `nextly migrate` creates. Until then, deleting an entry removes it for good, as before, and one warning names the command to run.

@@ -48,6 +48,7 @@ import { createReleasePublisherAlertsJob } from "../../domains/releases/release-
 import { createReleasesDrainJob } from "../../domains/releases/releases-drain-job";
 import { collectSchedules } from "../../domains/schedules/collect-schedules";
 import { scheduleWindows } from "../../domains/schedules/schedule-windows";
+import { createTrashPurgeJob } from "../../domains/trash/trash-purge-job";
 import {
   IN_PASS_DRAIN_BOUNDS,
   type RunWebhookDrainOptions,
@@ -266,6 +267,11 @@ export function registerJobServices(ctx: RegistrationContext): void {
 
     // A deleted private file's bytes storage refused at first, retried.
     registry.register(createDeleteObjectsJob());
+
+    // Trashed entries past their thirty days, removed for good.
+    registry.register(
+      createTrashPurgeJob({ adapter: () => container.get("adapter") })
+    );
 
     // Uploads of private files never confirmed: kept queued like the lock
     // sweep, so every pass of the job runner rejects those past their wait.

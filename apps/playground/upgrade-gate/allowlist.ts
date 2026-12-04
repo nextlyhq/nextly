@@ -65,6 +65,10 @@ export const UPGRADE_CONSENT: readonly string[] = [
 const TRANSLATION_SOURCES_KEPT =
   "The source text each translation is made from is kept from the first translation saved after the upgrade. The table is new, so nothing an installation held lives in it.";
 
+/** Why the trash's table is created. */
+const TRASH_CREATED =
+  "Deleted entries are kept in the trash for 30 days from the first delete after the upgrade. The table is new, so nothing an installation held lives in it, and until it exists deletes stay permanent as before.";
+
 /**
  * Why the attribution columns are added: on the activity and audit logs, the
  * agent that acted for the actor, the door, the credential, the agent session,
@@ -114,6 +118,10 @@ const INBOX_INDEX_ADDED =
   "Two indexes on the notices table back reading one person's open alerts and one tab of their Inbox, newest first. Building an index changes no row; the table's existing indexes stay.";
 
 export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
+  {
+    operation: "create table nextly_trash",
+    reason: TRASH_CREATED,
+  },
   {
     operation: "add column dc_forms_locales.settings: jsonb null",
     dialects: ["postgresql"],

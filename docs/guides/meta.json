@@ -10,6 +10,7 @@
     "private-files",
     "email",
     "draft-published-status",
+    "trash",
     "isr-caching",
     "routing-and-seo",
     "coding-agents"
