@@ -449,7 +449,10 @@ const DOOR = "http://localhost/mcp";
  * which the door's keeping nothing between requests allows. The current
  * protocol revision is served only this way.
  */
-function doorHandler(toolSet: ToolSet<FixtureCaller>): McpHttpHandler {
+function doorHandler(
+  toolSet: ToolSet<FixtureCaller>,
+  allows?: (operation: AgentOperation) => boolean
+): McpHttpHandler {
   return createMcpHandler(() => {
     const server = new Server(
       { name: "fixture", version: "0.0.0" },
@@ -458,6 +461,7 @@ function doorHandler(toolSet: ToolSet<FixtureCaller>): McpHttpHandler {
     toolSet.serve(server, {
       caller: { person: "sara" },
       logger: { error: () => undefined },
+      ...(allows ? { allows } : {}),
     });
     return server;
   });
@@ -1060,5 +1064,91 @@ describe("a task's status message", () => {
     expect(message.length).toBeLessThanOrEqual(200);
     expect(message).not.toContain("\n");
     expect(message.startsWith("Exporting")).toBe(true);
+  });
+});
+
+describe("a failed task's error", () => {
+  it("holds a bounded message and code, whatever the run's failure says", async () => {
+    const runs = new FixtureRuns();
+    const session = rawSession(doorHandler(jobTools(runs)));
+    const taskId = await startedTaskId(session);
+    runs.advance("run-1", {
+      state: "failed",
+      failure: { code: "C".repeat(1_000), message: "m".repeat(10_000) },
+    });
+    const read = await session.request(
+      "tasks/get",
+      { taskId },
+      { tasks: true }
+    );
+    const error = read.result?.error as
+      | { message?: string; data?: { code?: string } }
+      | undefined;
+    expect(read.result?.status).toBe("failed");
+    expect(error?.message?.length).toBeGreaterThan(0);
+    expect(error?.message?.length).toBeLessThanOrEqual(1_000);
+    expect(error?.data?.code?.length).toBeGreaterThan(0);
+    expect(error?.data?.code?.length).toBeLessThanOrEqual(100);
+  });
+});
+
+describe("a name the AI-app door withholds", () => {
+  it("refuses to start when a served tool answers to it too, naming both", () => {
+    // A critical operation, withheld here, with an old name that a served
+    // tool answers to: a call to it would otherwise run the served tool.
+    const purge: AgentOperation = {
+      ...EXPORT_ENTRIES,
+      id: "entries.purge",
+      long: false,
+      level: "critical",
+      toolNameAliases: [
+        { name: "get_job", addedIn: "1.2.0", removableFrom: "1.3.0" },
+      ],
+    };
+    const names = new Map(JOB_NAMES).set("entries.purge", "purge_entries");
+    const source = jobSource(new FixtureRuns(), [purge, GET_JOB, CANCEL_JOB]);
+    expect(() =>
+      toolSetWithTable(
+        {
+          ...source,
+          toolNameOf: operation => names.get(operation.id) ?? operation.id,
+        },
+        { door: "chat" },
+        [...names].map(([operation, name]) => ({ name, operation }))
+      )
+    ).toThrowError(/"get_job".*entries\.purge/);
+  });
+});
+
+describe("following a task, for a caller who may no longer start the long tool", () => {
+  it("is decided by the status and cancel operations, as the engine decides who may read or stop a run", async () => {
+    const runs = new FixtureRuns();
+    const tools = jobTools(runs);
+    const taskId = await startedTaskId(rawSession(doorHandler(tools)));
+    // The same person, now without the right to start an export.
+    const later = rawSession(
+      doorHandler(tools, operation => operation.id !== "entries.export")
+    );
+    const read = await later.request("tasks/get", { taskId }, { tasks: true });
+    expect(read.error).toBeUndefined();
+    expect(read.result).toMatchObject({ status: "working" });
+    const stopped = await later.request(
+      "tasks/cancel",
+      { taskId },
+      { tasks: true }
+    );
+    expect(stopped.error).toBeUndefined();
+    expect(runs.runs.get("run-1")?.state).toBe("cancelled");
+
+    // One who may not use the status operation can't read it.
+    const blind = rawSession(
+      doorHandler(tools, operation => operation.id !== "jobs.get")
+    );
+    const refused = await blind.request(
+      "tasks/get",
+      { taskId },
+      { tasks: true }
+    );
+    expect(refused.error?.code).toBe(-32602);
   });
 });
