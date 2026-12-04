@@ -26,19 +26,26 @@ function run(source: string, file = "app/page.ts"): CodemodResult {
   return result;
 }
 
-/** The line a plugin's file starts with: an import from Nextly. */
-const PLUGIN_IMPORT = `import type { PluginContext } from "@nextlyhq/plugin-sdk";\n`;
+/**
+ * The lines a plugin's file starts with: an import from Nextly, and `ctx`
+ * typed as the plugin's own context, as a hook's parameter is.
+ */
+const PLUGIN_IMPORT = `import type { PluginContext } from "@nextlyhq/plugin-sdk";\ndeclare const ctx: PluginContext;\n`;
+
+/** How many lines {@link PLUGIN_IMPORT} adds before a fixture's own. */
+const PLUGIN_IMPORT_LINES = PLUGIN_IMPORT.split("\n").length - 1;
 
 /**
- * Run `source` as a plugin's file, which imports from Nextly, so its
- * `.services` is read as `ctx.services`; output and lines are `source`'s own.
+ * Run `source` as a plugin's file, which imports from Nextly and holds the
+ * plugin's own `ctx`, so its `ctx.services` is the plugin's; output and lines
+ * are `source`'s own.
  */
 function runPlugin(source: string): CodemodResult {
   const result = run(PLUGIN_IMPORT + source);
   expect(result.output.startsWith(PLUGIN_IMPORT)).toBe(true);
   const own = <Site extends { line: number }>(site: Site): Site => ({
     ...site,
-    line: site.line - 1,
+    line: site.line - PLUGIN_IMPORT_LINES,
   });
   return {
     output: result.output.slice(PLUGIN_IMPORT.length),
@@ -410,8 +417,12 @@ describe("a plugin service call that relied on the trusted default", () => {
       `await ctx.services.collections.updateEntry(slug, id, data, { as: "system", context: { quiet: true } });`
     );
     expect(
-      runPlugin(`await services.media.delete(id, undefined);`).output
-    ).toBe(`await services.media.delete(id, { as: "system" });`);
+      runPlugin(
+        `const { services } = ctx;\nawait services.media.delete(id, undefined);`
+      ).output
+    ).toBe(
+      `const { services } = ctx;\nawait services.media.delete(id, { as: "system" });`
+    );
   });
 
   it("gives the user service and the media reads as: system where the plugin relied on trust", () => {
@@ -525,6 +536,36 @@ describe("a plugin service call that relied on the trusted default", () => {
         'await direct.listEntries(slug, undefined, { as: "system" });',
       ].join("\n")
     );
+  });
+
+  it("rewrites a service call only on a plugin's own context, and lists one on anything else", () => {
+    // Another API's container, in a file importing something of Nextly's:
+    // its arguments are not Nextly's to change.
+    const other = `import { Button } from "@nextlyhq/ui";\nawait client.services.users.findById(id);`;
+    const listed = run(other);
+    expect(listed.output).toBe(other);
+    expect(listed.rewritten).toEqual([]);
+    expect(listed.unrewritable.map(site => site.reason)).toEqual([
+      expect.stringContaining("plugin's context"),
+    ]);
+    // A context typed as the plugin's, a hook's parameter inside
+    // `definePlugin`, and a name a hook saved it under.
+    for (const [source, expected] of [
+      [
+        `import type { PluginContext } from "nextly";\nexport const read = (ctx: PluginContext) => ctx.services.users.findById(id, {});`,
+        `import type { PluginContext } from "nextly";\nexport const read = (ctx: PluginContext) => ctx.services.users.findById(id, { as: "system" });`,
+      ],
+      [
+        `import { definePlugin } from "nextly";\nexport default definePlugin({ init(context) { return context.services.users.findById(id, {}); } });`,
+        `import { definePlugin } from "nextly";\nexport default definePlugin({ init(context) { return context.services.users.findById(id, { as: "system" }); } });`,
+      ],
+      [
+        `import { definePlugin } from "nextly";\nlet saved;\nexport default definePlugin({ init(captured) { saved = captured; } });\nexport const read = () => saved.services.media.findById(id, {});`,
+        `import { definePlugin } from "nextly";\nlet saved;\nexport default definePlugin({ init(captured) { saved = captured; } });\nexport const read = () => saved.services.media.findById(id, { as: "system" });`,
+      ],
+    ]) {
+      expect(run(source).output, source).toBe(expected);
+    }
   });
 
   it("binds a name whatever order the file declares it in", () => {
@@ -902,18 +943,27 @@ describe("access the codemod cannot be sure of", () => {
         source
       ).toEqual([expect.stringContaining("imports nothing from Nextly")]);
     }
-    // A plugin's file imports from Nextly, a type import included.
+    // A plugin's file imports from Nextly, a type import included, and holds
+    // the plugin's own context.
     for (const line of [
       `import type { PluginContext } from "@nextlyhq/plugin-sdk";`,
       `import { defineCollection } from "nextly/config";`,
       `import { getNextly } from "nextly";`,
     ]) {
+      const held = `${line}\ndeclare const ctx: PluginContext;`;
       expect(
-        run(`${line}\nawait ctx.services.users.findById(id);`).output,
+        run(`${held}\nawait ctx.services.users.findById(id);`).output,
         line
       ).toBe(
-        `${line}\nawait ctx.services.users.findById(id, { as: "system" });`
+        `${held}\nawait ctx.services.users.findById(id, { as: "system" });`
       );
+      // A `ctx` the file never ties to a plugin's context is listed.
+      const unknown = `${line}\nawait ctx.services.users.findById(id);`;
+      expect(run(unknown).output, line).toBe(unknown);
+      expect(
+        run(unknown).unrewritable.map(site => site.reason),
+        line
+      ).toEqual([expect.stringContaining("plugin's context")]);
     }
   });
 

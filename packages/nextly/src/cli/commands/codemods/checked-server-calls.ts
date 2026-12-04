@@ -303,11 +303,18 @@ function onRequest(node: unknown): boolean {
 
 /** Whether `id` is declared with the type `Nextly`: `(api: Nextly) => …`. */
 function typedNextly(id: SyntaxNode): boolean {
+  return typeNameOf(id) === "Nextly";
+}
+
+/** The plain type name `id` is declared with: `Nextly` of `(api: Nextly) => …`. */
+function typeNameOf(id: SyntaxNode): string | undefined {
   const annotation = id.typeAnnotation;
   const type = isNode(annotation) ? annotation.typeAnnotation : undefined;
-  if (!isNode(type) || type.type !== "TSTypeReference") return false;
+  if (!isNode(type) || type.type !== "TSTypeReference") return undefined;
   const name = type.typeName;
-  return isNode(name) && name.type === "Identifier" && name.name === "Nextly";
+  return isNode(name) && name.type === "Identifier"
+    ? (name.name as string)
+    : undefined;
 }
 
 /** The names a file binds, and to what. */
@@ -341,6 +348,16 @@ interface Bound {
    * reached off `ctx.services`.
    */
   containers: Set<string>;
+  /**
+   * Names known to hold a plugin's own context: one typed `PluginContext`, a
+   * parameter of a function inside `definePlugin(…)`, or a name given one.
+   * A service is rewritten only where it is reached off one of these.
+   */
+  contexts: Set<string>;
+  /** Second names for the services container known to be a plugin's context's. */
+  provenContainers: Set<string>;
+  /** Names of a plugin service taken off a container known to be a plugin's context's. */
+  provenServices: Set<string>;
   /**
    * Names bound to the Direct API somewhere in the file that also name
    * something else in it (a parameter, another value, another import). The
@@ -616,21 +633,75 @@ function renamedProperty(
  * those it gives the container itself (`const { services: s } = ctx`).
  */
 function serviceBindings(id: SyntaxNode, init: unknown, bound: Bound): void {
-  // `const collections = ctx.services.collections`
   if (id.type === "Identifier") {
-    const service = serviceMember(init, bound.containers);
-    if (service !== undefined) bound.services.set(id.name as string, service);
+    bindServiceMember(id.name as string, init, bound);
     return;
   }
-  for (const name of containerNames(id)) bound.containers.add(name);
-  // `const { collections, media: files } = ctx.services`
+  // `const { services: s } = ctx`: a second name for the container.
+  const proven = isContext(init, bound);
+  for (const name of containerNames(id)) {
+    bound.containers.add(name);
+    if (proven) bound.provenContainers.add(name);
+  }
+  bindServicePattern(id, init, bound);
+}
+
+/** `const collections = ctx.services.collections`: one service, by name. */
+function bindServiceMember(name: string, init: unknown, bound: Bound): void {
+  const service = serviceMember(init, bound.containers);
+  if (service === undefined) return;
+  bound.services.set(name, service);
+  const container = (unwrapped(init) as SyntaxNode).object;
+  if (containerProven(container, bound)) bound.provenServices.add(name);
+}
+
+/** `const { collections, media: files } = ctx.services`: services, by the names given them. */
+function bindServicePattern(id: SyntaxNode, init: unknown, bound: Bound): void {
   if (id.type !== "ObjectPattern" || !isContainer(init, bound.containers))
     return;
+  const proven = containerProven(init, bound);
   for (const property of (id.properties as unknown[]) ?? []) {
     const named = renamedProperty(property);
     if (named) bound.services.set(named.value, named.key);
+    if (named && proven) bound.provenServices.add(named.value);
     for (const name of defaultedNames(property)) bound.defaulted.add(name);
   }
+}
+
+/** Whether `node` is a name known to hold a plugin's own context (`Bound.contexts`). */
+function isContext(node: unknown, bound: Bound): boolean {
+  const value = unwrapped(node);
+  return (
+    isNode(value) &&
+    value.type === "Identifier" &&
+    bound.contexts.has(value.name as string)
+  );
+}
+
+/**
+ * Whether `node` is the services container of a plugin's own context:
+ * `ctx.services` off a context, or a second name given one.
+ */
+function containerProven(node: unknown, bound: Bound): boolean {
+  const value = unwrapped(node);
+  if (!isNode(value)) return false;
+  if (value.type === "Identifier") {
+    return bound.provenContainers.has(value.name as string);
+  }
+  return memberName(value) === "services" && isContext(value.object, bound);
+}
+
+/**
+ * Whether a service call's owner is reached off a plugin's own context: a
+ * service name taken off one, or `<container>.<service>` of one.
+ */
+function ownerProven(owner: unknown, bound: Bound): boolean {
+  const value = unwrapped(owner);
+  if (!isNode(value)) return false;
+  if (value.type === "Identifier") {
+    return bound.provenServices.has(value.name as string);
+  }
+  return containerProven(value.object, bound);
 }
 
 /**
@@ -756,8 +827,14 @@ function readAssignment(
  * is a plugin service, which `serviceBindings` records.
  */
 function bindsServices(name: string, value: unknown, bound: Bound): boolean {
+  // `saved = captured`: a second name for a plugin's own context.
+  if (isContext(value, bound)) {
+    bound.contexts.add(name);
+    return true;
+  }
   if (isContainer(value, bound.containers)) {
     bound.containers.add(name);
+    if (containerProven(value, bound)) bound.provenContainers.add(name);
     return true;
   }
   return isNode(value) && isContainer(value.object, bound.containers);
@@ -882,6 +959,9 @@ function boundNames(root: SyntaxNode): Bound {
     services: new Map(),
     defaulted: new Set(),
     containers: new Set(),
+    contexts: new Set(),
+    provenContainers: new Set(),
+    provenServices: new Set(),
     ambiguous: new Set(),
     unknown: new Map(),
     namespaces: new Set(),
@@ -993,6 +1073,7 @@ function readBindings(
     readAssignment(node, bound, constructed, declaredElsewhere);
     for (const name of declaredNames(node)) declaredElsewhere.add(name);
     readImport(node, bound, declaredElsewhere);
+    readContexts(node, bound);
     // A parameter, or any other name, declared `Nextly`.
     if (node.type === "Identifier" && typedNextly(node)) {
       bound.typed.add(node.name as string);
@@ -1001,6 +1082,38 @@ function readBindings(
     readDestructure(node, bound, declaredElsewhere);
   });
   return declaredElsewhere;
+}
+
+/** The nodes that take parameters: a function, an arrow, or a method. */
+const FUNCTION_TYPES: ReadonlySet<string> = new Set([
+  "FunctionDeclaration",
+  "FunctionExpression",
+  "ArrowFunctionExpression",
+  "ObjectMethod",
+  "ClassMethod",
+]);
+
+/**
+ * The names `node` gives a plugin's own context: one typed `PluginContext`,
+ * or every parameter of a function inside a `definePlugin(…)` call, in a
+ * file that imports from Nextly, where each hook is handed the context.
+ */
+function readContexts(node: SyntaxNode, bound: Bound): void {
+  if (node.type === "Identifier" && typeNameOf(node) === "PluginContext") {
+    bound.contexts.add(node.name as string);
+    return;
+  }
+  if (!bound.importsFromNextly || node.type !== "CallExpression") return;
+  if (calleeName(node) !== "definePlugin") return;
+  for (const argument of (node.arguments as unknown[]) ?? []) {
+    if (!isNode(argument)) continue;
+    walk(argument, inner => {
+      if (!FUNCTION_TYPES.has(inner.type)) return;
+      for (const param of (inner.params as unknown[]) ?? []) {
+        for (const name of bindingNames(param)) bound.contexts.add(name);
+      }
+    });
+  }
 }
 
 /**
@@ -1016,6 +1129,9 @@ function boundSize(bound: Bound): number {
     bound.services,
     bound.defaulted,
     bound.containers,
+    bound.contexts,
+    bound.provenContainers,
+    bound.provenServices,
     bound.unknown,
     bound.namespaces,
     bound.imported,
@@ -1723,13 +1839,28 @@ function computedReachesServer(owner: unknown, bound: Bound): boolean {
  * `client.services.users.findById(id)` elsewhere may be another API's, whose
  * arguments are not Nextly's to change, so it is listed instead.
  */
-function inNextlyFile(decision: Decision, bound: Bound): Decision {
-  if (decision.kind !== "edit" || bound.importsFromNextly) return decision;
-  return {
-    kind: "list",
-    reason:
-      "it is a `.services` call in a file that imports nothing from Nextly, so it may be another API's: if it is a plugin's `ctx.services`, add `as: \"system\"` where the plugin acts for itself",
-  };
+function inNextlyFile(
+  decision: Decision,
+  owner: unknown,
+  bound: Bound
+): Decision {
+  if (decision.kind !== "edit") return decision;
+  if (!bound.importsFromNextly) {
+    return {
+      kind: "list",
+      reason:
+        "it is a `.services` call in a file that imports nothing from Nextly, so it may be another API's: if it is a plugin's `ctx.services`, add `as: \"system\"` where the plugin acts for itself",
+    };
+  }
+  // A container the file never ties to a plugin's own context may be another
+  // API's of the same shape, whatever else the file imports.
+  return ownerProven(owner, bound)
+    ? decision
+    : {
+        kind: "list",
+        reason:
+          "it reaches `.services` on something not known to be a plugin's context (one typed `PluginContext`, or a hook's parameter in `definePlugin`): if it is one, add `as: \"system\"` where the plugin acts for itself",
+      };
 }
 
 /** What the codemod does with a call to a plugin service, `owner.method(...)`. */
@@ -1751,6 +1882,7 @@ function serviceCallDecision(
         Object.hasOwn(MEDIA_READ_OPTIONS_AT, method));
     return inNextlyFile(
       serviceDecision(source, call, service.at, ignoredItsCaller),
+      owner,
       bound
     );
   }
