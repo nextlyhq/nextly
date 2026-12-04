@@ -104,11 +104,17 @@ type Route = "direct" | "rest";
  * keeps the record of where it came from: the save sends the title and slug
  * unchanged, so their records are read and not written again. Measured
  * without the hold as two fewer too, on SQLite and PostgreSQL (85 and 91).
+ *
+ * One more on every dialect and route (from 79/86, 85/93 and 89/96) since a
+ * publish keeps the forms the page places in step, so a form can name the
+ * pages it is placed on: it reads the page's rows in
+ * `page_builder__form_usage` once, as it reads the class, component and token
+ * usage beside it. Measured on each dialect, both fixtures and both routes.
  */
 const PINS: Readonly<Record<TestDialect, Readonly<Record<Route, number>>>> = {
-  sqlite: { direct: 79, rest: 86 },
-  postgresql: { direct: 85, rest: 93 },
-  mysql: { direct: 89, rest: 96 },
+  sqlite: { direct: 80, rest: 87 },
+  postgresql: { direct: 86, rest: 94 },
+  mysql: { direct: 90, rest: 97 },
 };
 
 /**
