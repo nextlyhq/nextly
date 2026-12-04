@@ -354,6 +354,32 @@ describe("shuffled choices", () => {
     );
   });
 
+  it("marks a choice kept in place for the script, inside a shuffled list only", async () => {
+    const options = [
+      { value: "red", label: "Red" },
+      { value: "none", label: "None of these", keepInPlace: true },
+    ];
+    const shuffled = await drawn([
+      {
+        name: "colour",
+        label: "Colour",
+        kind: "radio",
+        options,
+        shuffle: true,
+      },
+    ]);
+    expect(shuffled).toMatch(
+      /<label class="[^"]*" data-nx-choice-kept=""><input type="radio" class="[^"]*" name="colour" value="none"/
+    );
+    expect(shuffled.match(/data-nx-choice-kept/g)).toHaveLength(1);
+    // Not shuffled: drawn exactly as a list always was, the flag unread.
+    const kept = await drawn([
+      { name: "colour", label: "Colour", kind: "radio", options },
+    ]);
+    expect(kept).toContain('value="none"');
+    expect(kept).not.toContain("data-nx-choice-kept");
+  });
+
   it("draws a list that isn't shuffled as it always was", async () => {
     const out = await drawn([
       { name: "colour", label: "Colour", kind: "radio", options: OPTIONS },

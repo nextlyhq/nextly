@@ -8,7 +8,8 @@
  *   rule's own words, in the page's language. Its server checks the same.
  * - **A new order for each visitor.** A list the form shuffles
  *   (`[data-nx-shuffle]`, drawn by the Form block) is put in a new order,
- *   "Other" kept last, inside a shadow root of the script's own with manual
+ *   "Other" kept last and each choice kept in place
+ *   (`[data-nx-choice-kept]`) at the place it is stored at, inside a shadow root of the script's own with manual
  *   slots: the choices the page drew are never moved, so the framework that
  *   drew them finds them as it left them, however early this runs. The
  *   order shown, the order Tab moves in and the order a screen reader reads
@@ -61,8 +62,9 @@ function revealOrdered(host) {
     revealSheet.cssRules.length
   );
 }
-// A list's choices in a new order, "Other" last, through slots the script
-// owns. A browser without manual slots keeps the order stored.
+// A list's choices in a new order, "Other" last and each choice kept in place
+// where it is stored, through slots the script owns. A browser without manual
+// slots keeps the order stored.
 function readyShuffle(host) {
   choicesReady.add(host);
   if (host.shadowRoot || typeof host.attachShadow !== "function") return;
@@ -79,16 +81,23 @@ function readyShuffle(host) {
     const children = [...host.children];
     const last = children.filter(child => child.hasAttribute("data-nx-choice-other"));
     const choices = children.filter(child => !last.includes(child));
+    // A choice kept in place holds the place it is stored at; the rest move.
+    const moving = choices.filter(child => !child.hasAttribute("data-nx-choice-kept"));
     // Kept: the order a visitor was shown, a choice drawn later added at its end.
-    const kept = order.filter(child => choices.includes(child));
-    const added = choices.filter(child => !kept.includes(child));
+    const shown = order.filter(child => moving.includes(child));
+    const added = moving.filter(child => !shown.includes(child));
     for (let i = added.length - 1; i > 0; i -= 1) {
       const j = Math.floor(Math.random() * (i + 1));
       [added[i], added[j]] = [added[j], added[i]];
     }
-    order = kept.length === 0 ? added : [...kept, ...added];
+    order = shown.length === 0 ? added : [...shown, ...added];
+    // The moving choices fill the places the kept ones leave, in turn.
+    let next = 0;
+    const placed = choices.map(child =>
+      child.hasAttribute("data-nx-choice-kept") ? child : order[next++]
+    );
     for (const slot of root.querySelectorAll("slot")) slot.remove();
-    for (const child of [...order, ...last]) {
+    for (const child of [...placed, ...last]) {
       const slot = document.createElement("slot");
       root.append(slot);
       slot.assign(child);

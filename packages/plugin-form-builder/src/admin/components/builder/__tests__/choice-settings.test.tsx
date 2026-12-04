@@ -466,6 +466,49 @@ describe("a choice field's shuffle and number of picks", () => {
     expect(saved()[0]).not.toHaveProperty("shuffleChoices");
   });
 
+  it("keeps a choice in place from its row, offered only while the choices shuffle", async () => {
+    const { user, saved } = view([PLAN]);
+    await open(user, "Plan");
+    // Must-be-found: the choices are drawn, with no box while unshuffled.
+    expect(screen.getByDisplayValue("Fixed price")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("checkbox", { name: /^Keep in place/ })
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("checkbox", { name: /Shuffle choices/ }));
+    await user.click(
+      screen.getByRole("checkbox", { name: "Keep in place: Fixed price" })
+    );
+    await save(user);
+    expect(saved()[0]).toMatchObject({
+      shuffleChoices: true,
+      options: [
+        { label: "Pay by the hour", value: "hourly" },
+        {
+          label: "Fixed price",
+          value: "fixed",
+          description: "One price for the whole job",
+          keepInPlace: true,
+        },
+      ],
+    });
+    expect((saved()[0] as { options: object[] }).options[0]).not.toHaveProperty(
+      "keepInPlace"
+    );
+
+    // Shuffle off: the box is gone, and the choice's place kept, unread,
+    // for when the choices shuffle again.
+    await user.click(screen.getByRole("checkbox", { name: /Shuffle choices/ }));
+    expect(
+      screen.queryByRole("checkbox", { name: /^Keep in place/ })
+    ).not.toBeInTheDocument();
+    await save(user);
+    expect(saved()[0]).not.toHaveProperty("shuffleChoices");
+    expect((saved()[0] as { options: object[] }).options[1]).toMatchObject({
+      keepInPlace: true,
+    });
+  });
+
   it("saves the fewest and most picks a dropdown taking several asks for", async () => {
     const { user, saved } = view([DAYS]);
     await open(user, "Days");
