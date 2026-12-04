@@ -375,8 +375,12 @@ export function choiceLimitProblems(
   const raw = field as {
     choiceLimits?: unknown;
     options?: unknown;
+    allowMultiple?: unknown;
   };
   if (raw.choiceLimits === undefined || raw.choiceLimits === null) return [];
+  // Read only by a dropdown taking several; kept, unread, by one that stopped,
+  // so switching several choices off never makes a form unsavable.
+  if (field.type !== "select" || raw.allowMultiple !== true) return [];
   const limits = raw.choiceLimits as { min?: unknown; max?: unknown };
   const choices =
     (Array.isArray(raw.options) ? raw.options.length : 0) +

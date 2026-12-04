@@ -55,6 +55,13 @@ describe("the number of picks a set of checkboxes asks for", () => {
     );
   });
 
+  it("counts each choice once, however often it is sent", () => {
+    // A post can repeat a value the checkboxes would send once.
+    expect(refusal(toppings({ min: 2 }), ["ham", "ham"])).toBe(
+      "Please choose at least 2."
+    );
+  });
+
   it("lets an optional field be left with no picks, but holds any picks to the rule", () => {
     const field = toppings({ min: 2, max: 3 }, false);
     expect(refusal(field, [])).toBeUndefined();

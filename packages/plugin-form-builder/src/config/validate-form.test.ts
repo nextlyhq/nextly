@@ -146,6 +146,11 @@ describe("a set of checkboxes asking for a number of picks", () => {
     expect(codes({ max: 4 }, { otherChoice: {} })).toEqual([]);
   });
 
+  it("leaves the limits of a field taking one answer alone, which nothing reads", () => {
+    // Kept from when it took several, and read again if it does once more.
+    expect(codes({ min: 3, max: 2 }, { allowMultiple: false })).toEqual([]);
+  });
+
   it("refuses limits that can't be met, or aren't whole numbers from one", () => {
     for (const limits of [
       { min: 3, max: 2 },
