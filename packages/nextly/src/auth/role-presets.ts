@@ -199,7 +199,14 @@ export function resolvePreset<P extends PresetPermission>(
       permission.owner !== null &&
       permission.owner !== APP_OWNER &&
       opened !== undefined;
-    return preset.grants(permission, {
+    // A plugin may spell its action in any case ("Manage"); the preset's own
+    // meaning is written in lower case, so a named permission is judged by
+    // its action lower-cased, or an Author would take a "Manage" it never
+    // takes as "manage". The stored spelling is left as it is.
+    const judged = named
+      ? { ...permission, action: permission.action.toLowerCase() }
+      : permission;
+    return preset.grants(judged, {
       isSystem: isSystemResource(permission.resource),
       isPlugin: permission.owner !== null && !named,
       isWorkflow: isWorkflow(permission),
