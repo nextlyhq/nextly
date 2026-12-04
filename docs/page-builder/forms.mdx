@@ -77,6 +77,12 @@ A provider's form may give the words the block writes itself in the page's langu
 (`FormDescription.words`, experimental): the empty first choice of a dropdown, the
 required marks, and these messages. Each one it leaves out is drawn in English.
 
+A provider may ask for a radio list's or a set of checkboxes' choices in a new order for each
+visitor (`FormFieldDescription.shuffle`, experimental), which its own page script puts them
+in. The block draws them in the order given, out of sight until the script has ordered them,
+and in sight, in that order, where the page runs no script. A choice marked
+`keepInPlace` (experimental) stays at its place in the order given while the others move.
+
 The page stays cacheable: nothing in its HTML depends on a send. The block draws each
 message hidden, with an id the route's answer names in the address's fragment
 (`#form-<id>-sent`, `-invalid`, `-closed`, `-error`, or `-invalid-<n>` for the field at
