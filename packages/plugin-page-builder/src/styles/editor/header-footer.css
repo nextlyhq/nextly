@@ -269,10 +269,6 @@
 }
 
 /* --------------------------------------------------- "Use a component" */
-.nx-pb-use-component__button {
-  gap: 0.25rem;
-}
-
 .nx-pb-use-component__chevron {
   width: 0.875rem;
   height: 0.875rem;
@@ -342,7 +338,6 @@
   border-color: transparent;
   background-color: transparent;
   color: var(--nx-builder-text-muted);
-  box-shadow: none;
 }
 
 .nx-pb-hf-question__header {

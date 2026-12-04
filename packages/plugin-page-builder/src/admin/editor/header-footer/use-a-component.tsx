@@ -116,7 +116,6 @@ export function UseAComponent({
           aria-expanded={open}
           aria-controls={open ? listId : undefined}
           disabled={busy}
-          className="nx-pb-use-component__button"
         >
           Use a component
           <ChevronDown
