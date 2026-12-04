@@ -108,6 +108,7 @@ export interface FormFieldDrawing {
     readonly image?: string;
     /** An icon drawn above a radio's or a checkbox's label (`"lucide:star"`). */
     readonly icon?: string;
+    readonly keepInPlace?: boolean;
   }[];
   /**
    * How a radio's or a checkbox's choices sit: one under another (`list`,

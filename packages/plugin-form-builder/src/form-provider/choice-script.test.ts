@@ -21,13 +21,17 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-/** A set of checkboxes as the Form block draws a provider's. */
+/**
+ * A set of checkboxes as the Form block draws a provider's; a value ending
+ * in `!` is a choice kept in place, drawn as the block draws one.
+ */
 function choices(data: string, values: string[], other = false): string {
   const boxes = values
-    .map(
-      value =>
-        `<label class="choice"><input type="checkbox" name="toppings" value="${value}">${value}</label>`
-    )
+    .map(raw => {
+      const value = raw.replace(/!$/, "");
+      const kept = raw.endsWith("!") ? " data-nx-choice-kept" : "";
+      return `<label class="choice"${kept}><input type="checkbox" name="toppings" value="${value}">${value}</label>`;
+    })
     .join("");
   const last = other
     ? `<div data-nx-choice-other=""><label class="choice"><input type="checkbox" name="toppings" value="__other">Other</label><input type="text" name="toppings:other"></div>`
@@ -119,6 +123,76 @@ describe("shuffled choices", () => {
     expect(order.at(-1)).toBe("__other");
     // The page's own nodes are exactly as drawn.
     expect(document.body.innerHTML).toBe(drawn);
+  });
+
+  /** The order shown for these choices, with this run of draws. */
+  async function shownWith(values: string[], draws: number[], other = false) {
+    document.body.innerHTML = choices("data-forms-shuffle", values, other);
+    const drawn = document.body.innerHTML;
+    const left = [...draws];
+    vi.spyOn(Math, "random").mockImplementation(() => left.shift() ?? 0.5);
+    new Function(await servedModule())();
+    // The page's own nodes are exactly as drawn.
+    expect(document.body.innerHTML).toBe(drawn);
+    return shownOrder();
+  }
+
+  /** Runs of draws that move every choice of five somewhere else at least once. */
+  const RUNS = [
+    [0.1, 0.9, 0.3, 0.7, 0.5],
+    [0.0, 0.0, 0.0, 0.0],
+    [0.99, 0.99, 0.99, 0.99],
+    [0.6, 0.2, 0.8, 0.4],
+  ];
+
+  it.each([
+    ["first", ["a!", "b", "c", "d", "e"], 0],
+    ["in the middle", ["a", "b", "c!", "d", "e"], 2],
+    ["last", ["a", "b", "c", "d", "e!"], 4],
+  ])("keeps a choice kept in place %s where it is stored", async (_, values, at) => {
+    const kept = values[at]!.replace("!", "");
+    const moved = new Set<string>();
+    for (const draws of RUNS) {
+      const order = await shownWith(values, draws, true);
+      // Must-be-found: every choice is shown, once.
+      expect([...order].sort()).toEqual(
+        ["__other", ...values.map(value => value.replace("!", ""))].sort()
+      );
+      expect(order[at]).toBe(kept);
+      expect(order.at(-1)).toBe("__other");
+      order.slice(0, 5).forEach((value, index) => {
+        if (value !== values[index]!.replace("!", "")) moved.add(value);
+      });
+      vi.restoreAllMocks();
+    }
+    // The rest are shuffled around it.
+    expect(moved.size).toBeGreaterThan(1);
+    expect(moved.has(kept)).toBe(false);
+  });
+
+  it("keeps two kept choices where they are, shuffling the rest between them", async () => {
+    for (const draws of RUNS) {
+      const order = await shownWith(["a!", "b", "c", "d", "e!"], draws);
+      expect(order[0]).toBe("a");
+      expect(order[4]).toBe("e");
+      expect(order.slice(1, 4).sort()).toEqual(["b", "c", "d"]);
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("shows every choice where it is stored when all are kept, or only one isn't", async () => {
+    expect(await shownWith(["a!", "b!", "c!"], [0.1, 0.9], true)).toEqual([
+      "a",
+      "b",
+      "c",
+      "__other",
+    ]);
+    vi.restoreAllMocks();
+    expect(await shownWith(["a!", "b", "c!"], [0.1, 0.9])).toEqual([
+      "a",
+      "b",
+      "c",
+    ]);
   });
 
   it("shows the list once ordered, by a rule the document adopts", async () => {

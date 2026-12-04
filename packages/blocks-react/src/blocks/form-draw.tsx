@@ -684,9 +684,15 @@ function drawChoice(
         )}
       </span>
     );
+  // Held at its place by the provider's script while the others move; said
+  // only in a shuffled list, so any other is drawn as it always was.
+  const kept =
+    shuffled(field) && option.keepInPlace === true
+      ? { "data-nx-choice-kept": "" }
+      : {};
   if (!card) {
     return (
-      <label key={id} className={partClass("choice")}>
+      <label key={id} className={partClass("choice")} {...kept}>
         {input}
         {words}
       </label>
@@ -695,7 +701,12 @@ function drawChoice(
   // A card: the whole of it picks the choice, the control kept in sight so
   // the choice says it is chosen by more than its border.
   return (
-    <label key={id} className={partClass("choice-card")} data-nx-choice-card="">
+    <label
+      key={id}
+      className={partClass("choice-card")}
+      data-nx-choice-card=""
+      {...kept}
+    >
       {input}
       {words}
     </label>

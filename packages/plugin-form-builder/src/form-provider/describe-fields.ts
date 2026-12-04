@@ -74,12 +74,12 @@ function optionsOf(
   // Only the kind of picture the field draws, and only where its choices are
   // drawn one by one.
   const pictures = described ? field.choicePictures : undefined;
+  // A choice keeps its place only where the list is shuffled at all.
+  const shuffled = described && field.shuffleChoices === true;
   return stored.flatMap(option => {
     if (typeof option !== "object" || option === null) return [];
-    const { value, label, description, image, icon } = option as Record<
-      string,
-      unknown
-    >;
+    const { value, label, description, image, icon, keepInPlace } =
+      option as Record<string, unknown>;
     if (typeof value !== "string" || value === "") return [];
     const line = described ? words(description) : undefined;
     return [
@@ -88,6 +88,7 @@ function optionsOf(
         label: typeof label === "string" ? label : value,
         ...(line === undefined ? {} : { description: line }),
         ...pictureOf(pictures, image, icon),
+        ...(shuffled && keepInPlace === true ? { keepInPlace: true } : {}),
       },
     ];
   });

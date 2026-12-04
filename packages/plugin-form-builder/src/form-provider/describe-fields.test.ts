@@ -482,4 +482,25 @@ describe("a choice field's shuffle and number of picks", () => {
       } as AnyFormField)
     ).not.toHaveProperty("shuffle");
   });
+
+  it("tells the block which choices keep their place, only while they are shuffled", () => {
+    const kept = {
+      options: [
+        { label: "Mon", value: "mon" },
+        { label: "Tue", value: "tue", keepInPlace: true },
+        { label: "Wed", value: "wed", keepInPlace: false },
+      ],
+    };
+    expect(days({ ...kept, shuffleChoices: true })?.options).toEqual([
+      { label: "Mon", value: "mon" },
+      { label: "Tue", value: "tue", keepInPlace: true },
+      { label: "Wed", value: "wed" },
+    ]);
+    // Stored, unread, while the choices keep the stored order anyway.
+    expect(days(kept)?.options).toEqual([
+      { label: "Mon", value: "mon" },
+      { label: "Tue", value: "tue" },
+      { label: "Wed", value: "wed" },
+    ]);
+  });
 });
