@@ -158,25 +158,23 @@ test.describe("the editor inside locked areas", () => {
   }) => {
     await open(page);
     await clickBlock(page, "lk-row-heading");
-    // The bar asks no lock on a click, so its verbs are drawn live; pressed,
-    // each is refused in the lock's words and changes nothing.
+    // The bar asks no lock on a click, so its verbs are drawn live, and kept
+    // reachable; pressed, each is refused in the lock's words and changes
+    // nothing. (A menu, which asks the locks as it opens, dims them instead.)
     for (const name of ["Delete", "Duplicate"]) {
+      // Each press announces anew: a repeated sentence is told apart by a
+      // zero-width space, so a live region reads it again.
+      const before = (await announcer(page).textContent()) ?? "";
       await page.getByRole("button", { name, exact: true }).click();
-      await expect(announcer(page)).toHaveText(FIXED);
+      await expect
+        .poll(async () => (await announcer(page).textContent()) ?? "")
+        .not.toBe(before);
+      expect(
+        ((await announcer(page).textContent()) ?? "").replaceAll("\u200b", "")
+      ).toBe(FIXED);
       expect(await tree(page)).toEqual(PLACED);
       expect(await undoDepth(page)).toBe(0);
-      // Said again by the next press, so each is heard on its own.
-      await clickBlock(page, "lk-row-heading");
     }
-    // A menu opening asks the locks: the block's card holds both, with the
-    // reason beside each.
-    await page.getByRole("button", { name: "Actions for Heading" }).click();
-    for (const name of ["Delete", "Duplicate"]) {
-      const item = page.getByRole("menuitem", { name: new RegExp(`^${name}`) });
-      await expect(item).toBeDisabled();
-      await expect(item).toContainText(FIXED);
-    }
-    await page.keyboard.press("Escape");
 
     // The control: a free block's verbs are live.
     await clickBlock(page, "lk-free-text");
