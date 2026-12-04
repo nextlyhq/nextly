@@ -38,6 +38,7 @@ export const nextlyDataRunsSqlite = sqliteTable(
     siteRole: text("site_role"),
     backupId: text("backup_id"),
     runsIn: text("runs_in").$type<DataRunRunner>().notNull(),
+    runnerId: text("runner_id"),
     cancelRequestedAt: integer("cancel_requested_at", { mode: "timestamp" }),
     noRunnerAt: integer("no_runner_at", { mode: "timestamp" }),
     error: text("error"),

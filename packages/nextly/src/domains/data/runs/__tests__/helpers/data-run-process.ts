@@ -14,7 +14,6 @@ import { installRegistryResolver } from "../../../../../cli/utils/registry-resol
 import { createAdapter } from "../../../../../database/factory";
 import { registerEntityRuntimeTables } from "../../../../../di/register-runtime-tables";
 import { JobRegistry } from "../../../../jobs/job-registry";
-import { JobsRepository } from "../../../../jobs/jobs-repository";
 import { runJobsPass } from "../../../../jobs/jobs-runner";
 import { createDataRunJob } from "../../data-run-job";
 import { RunKindRegistry } from "../../run-kinds";
@@ -55,7 +54,6 @@ const jobs = new JobRegistry();
 jobs.register(
   createDataRunJob({
     db: () => adapter,
-    jobs: () => new JobsRepository(adapter),
     kinds,
     // Short steps and passes, so a kill lands in every part of a run.
     stepBudgetMs: 500,

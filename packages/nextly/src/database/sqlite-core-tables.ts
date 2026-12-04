@@ -919,6 +919,7 @@ export function generateSqliteCoreTableStatements(): string[] {
       "site_role" TEXT,
       "backup_id" TEXT,
       "runs_in" TEXT NOT NULL,
+      "runner_id" TEXT,
       "cancel_requested_at" INTEGER,
       "no_runner_at" INTEGER,
       "error" TEXT,

@@ -89,6 +89,8 @@ export async function runDataRunLocally(
       },
       {
         runId: run.id,
+        // This process holds the run while it takes its steps.
+        runnerId: crypto.randomUUID(),
         deadline: null,
         ...(deps.stepBudgetMs === undefined
           ? {}

@@ -65,6 +65,8 @@ export interface DataRunRow {
   siteRole: string | null;
   backupId: string | null;
   runsIn: DataRunRunner;
+  /** The runner allowed to take its steps while it runs; see `passOn`. */
+  runnerId: string | null;
   cancelRequestedAt: Date | null;
   noRunnerAt: Date | null;
   error: string | null;
@@ -102,6 +104,8 @@ export interface SavedStep {
 }
 
 const byId = (id: string) => ({ column: "id", op: "=", value: id }) as const;
+const heldBy = (runnerId: string) =>
+  ({ column: "runnerId", op: "=", value: runnerId }) as const;
 
 /** A fenced write: this run, at this step, in one of these states. */
 function fence(
@@ -116,6 +120,11 @@ function fence(
       { column: "state", op: "IN", value: [...states] },
     ],
   };
+}
+
+/** {@link fence}, and held by `runnerId`: a write only its runner may make. */
+function runnersFence(id: string, step: number, runnerId: string): WhereClause {
+  return { and: [fence(id, step, ["running"]), heldBy(runnerId)] };
 }
 
 export class RunsRepository {
@@ -147,6 +156,7 @@ export class RunsRepository {
         site_role: run.siteRole,
         backup_id: run.backupId,
         runs_in: run.runsIn,
+        runner_id: null,
         cancel_requested_at: null,
         no_runner_at: null,
         error: null,
@@ -189,19 +199,72 @@ export class RunsRepository {
   }
 
   /**
-   * Move a queued run to running, as a runner takes it up. Clears the
-   * no-runner mark: a runner has now picked it up.
+   * Move a queued run to running, held by `runnerId`, as a runner takes it
+   * up. Clears the no-runner mark: a runner has now picked it up.
+   *
+   * Fenced on no cancel having been asked for too: a cancel recorded after
+   * the runner read the run must stop it before its first step, not after.
    */
-  async markRunning(run: DataRunRow, now: Date): Promise<boolean> {
+  async markRunning(
+    run: DataRunRow,
+    runnerId: string,
+    now: Date
+  ): Promise<boolean> {
     const moved = await this.db.updateCount(
       DATA_RUNS_TABLE,
       {
         state: "running" satisfies DataRunState,
+        runner_id: runnerId,
         started_at: run.startedAt ?? now,
         no_runner_at: null,
         updated_at: now,
       },
-      fence(run.id, run.step, ["queued"])
+      {
+        and: [
+          fence(run.id, run.step, ["queued"]),
+          { column: "cancelRequestedAt", op: "IS NULL", value: null },
+        ],
+      }
+    );
+    return moved > 0;
+  }
+
+  /**
+   * Hand a run to the pass queued after this one, in the transaction that
+   * queues it: from a running run `from` holds, or a queued run nobody has
+   * taken up yet. False when neither holds: another runner has it, or it
+   * ended meanwhile.
+   *
+   * A pass that queued its successor and then died before its own job was
+   * marked done is run again by the jobs runner; it then finds the run held
+   * by the successor and leaves it, so the two never take the same step.
+   */
+  async passOn(
+    writer: Pick<TransactionContext, "updateCount">,
+    id: string,
+    from: string,
+    to: string,
+    now: Date
+  ): Promise<boolean> {
+    const moved = await writer.updateCount(
+      DATA_RUNS_TABLE,
+      { runner_id: to, updated_at: now },
+      {
+        and: [
+          byId(id),
+          {
+            or: [
+              {
+                and: [
+                  { column: "state", op: "=", value: "running" },
+                  heldBy(from),
+                ],
+              },
+              { column: "state", op: "=", value: "queued" },
+            ],
+          },
+        ],
+      }
     );
     return moved > 0;
   }
@@ -210,21 +273,23 @@ export class RunsRepository {
    * Commit a step: its database writes and its new position, in one
    * transaction, so they land together or not at all.
    *
-   * The position is saved FIRST, fenced on `fromStep`. When the run is no
-   * longer there (another runner saved a step from it, or it was cancelled
-   * or failed meanwhile), nothing is written and the answer is false. When
-   * the step's writes then fail, the transaction rolls the position back
-   * with them, and the error goes to the caller.
+   * The position is saved FIRST, fenced on `fromStep` and on `runnerId`
+   * holding the run. When the run is no longer there (another runner holds
+   * it, or it was cancelled or failed meanwhile), nothing is written and the
+   * answer is false. When the step's writes then fail, the transaction rolls
+   * the position back with them, and the error goes to the caller.
    */
   async commitStep(
     id: string,
     fromStep: number,
+    runnerId: string,
     saved: SavedStep,
     write: ((tx: TransactionContext) => Promise<void>) | undefined,
     now: Date
   ): Promise<boolean> {
     return this.db.transaction(async tx => {
-      if (!(await this.saveStep(tx, id, fromStep, saved, now))) return false;
+      const at = { id, fromStep, runnerId };
+      if (!(await this.saveStep(tx, at, saved, now))) return false;
       if (write !== undefined) await write(tx);
       return true;
     });
@@ -233,11 +298,11 @@ export class RunsRepository {
   /** The fenced position write {@link commitStep} makes. */
   private async saveStep(
     tx: Pick<TransactionContext, "updateCount">,
-    id: string,
-    fromStep: number,
+    at: { id: string; fromStep: number; runnerId: string },
     saved: SavedStep,
     now: Date
   ): Promise<boolean> {
+    const { id, fromStep } = at;
     const moved = await tx.updateCount(
       DATA_RUNS_TABLE,
       {
@@ -254,7 +319,7 @@ export class RunsRepository {
               ended_at: now,
             }),
       },
-      fence(id, fromStep, ["running"])
+      runnersFence(id, fromStep, at.runnerId)
     );
     return moved > 0;
   }
@@ -297,10 +362,11 @@ export class RunsRepository {
     return moved > 0;
   }
 
-  /** Mark a running run failed at `step`, with why. */
+  /** Mark a running run `runnerId` holds failed at `step`, with why. */
   async markFailed(
     id: string,
     step: number,
+    runnerId: string,
     error: string,
     now: Date
   ): Promise<boolean> {
@@ -312,7 +378,7 @@ export class RunsRepository {
         ended_at: now,
         updated_at: now,
       },
-      fence(id, step, ["running"])
+      runnersFence(id, step, runnerId)
     );
     return moved > 0;
   }
@@ -320,6 +386,11 @@ export class RunsRepository {
   /**
    * Queue a run again at its stored position, from `from` at `step`: a
    * resume. Takes the writer so the resume and its next pass commit together.
+   *
+   * Clears a cancel asked for before it stopped (a run can fail with one
+   * pending): resuming is the later word, and a request left set would
+   * cancel the run on its next pass instead of going on. Clears its runner
+   * too: the next one to take it up holds it.
    */
   async requeue(
     writer: Pick<TransactionContext, "updateCount">,
@@ -336,6 +407,8 @@ export class RunsRepository {
         error: null,
         ended_at: null,
         no_runner_at: null,
+        cancel_requested_at: null,
+        runner_id: null,
         updated_at: now,
       },
       fence(id, step, [from])

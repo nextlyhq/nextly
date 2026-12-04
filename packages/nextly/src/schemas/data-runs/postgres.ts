@@ -18,7 +18,11 @@
  *   was taken first. The people are ids without a foreign key: a run's record
  *   outlives an account deleted later, as an activity record does.
  * - `runs_in` is `jobs` (the site's jobs runner) or `local` (the CLI's own
- *   process).
+ *   process). `runner_id` names the one runner allowed to take its steps
+ *   while it runs: the jobs runner's pass (its job id) or the CLI process.
+ *   Taking the run up sets it, every step's save is fenced on it, and a pass
+ *   that runs out of time hands it to the next pass in the transaction that
+ *   queues that pass, so two passes never work one run at once.
  * - `cancel_requested_at` is when a person asked it to stop; the runner stops
  *   at the end of its current step. `no_runner_at` is when a queued run was
  *   found with no runner to start it; it clears once a runner does.
@@ -66,6 +70,7 @@ export const nextlyDataRunsPg = pgTable(
     siteRole: text("site_role"),
     backupId: text("backup_id"),
     runsIn: text("runs_in").$type<DataRunRunner>().notNull(),
+    runnerId: text("runner_id"),
     cancelRequestedAt: timestamp("cancel_requested_at", { withTimezone: true }),
     noRunnerAt: timestamp("no_runner_at", { withTimezone: true }),
     error: text("error"),

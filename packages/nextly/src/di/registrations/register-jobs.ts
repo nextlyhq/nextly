@@ -362,7 +362,6 @@ export function registerJobServices(ctx: RegistrationContext): void {
     registry.register(
       createDataRunJob({
         db: () => adapter,
-        jobs: () => container.get<JobsRepository>("jobsRepository"),
         kinds: coreRunKinds(),
       })
     );

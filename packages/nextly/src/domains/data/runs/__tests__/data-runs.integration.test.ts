@@ -29,7 +29,11 @@ import {
 import { JobRegistry } from "../../../jobs/job-registry";
 import { JobsRepository } from "../../../jobs/jobs-repository";
 import { runJobsPass } from "../../../jobs/jobs-runner";
-import { createDataRunJob, DATA_RUN_JOB_SLUG } from "../data-run-job";
+import {
+  createDataRunJob,
+  DATA_RUN_JOB_SLUG,
+  UNKNOWN_KIND_RETRY_MS,
+} from "../data-run-job";
 import { DataRuns, NO_RUNNER_AFTER_MS } from "../data-runs";
 import type { RunHeldEffects } from "../run-held-effects";
 import { RunKindRegistry, type RunStepContext } from "../run-kinds";
@@ -236,7 +240,7 @@ describe.each(getConfiguredTestDialects())("data runs (%s)", dialect => {
         kinds,
         heldEffects: { endEarly: async () => {} },
       },
-      { runId: started.id, deadline: null }
+      { runId: started.id, runnerId: "test-runner", deadline: null }
     );
 
     expect(seen).toHaveLength(1);
@@ -276,7 +280,6 @@ describe.each(getConfiguredTestDialects())("data runs (%s)", dialect => {
     registry.register(
       createDataRunJob({
         db: () => app.adapter,
-        jobs: () => new JobsRepository(app.adapter),
         kinds,
         now: clock.now,
         marginMs: 2_000,
@@ -471,7 +474,7 @@ describe.each(getConfiguredTestDialects())("data runs (%s)", dialect => {
         kinds,
         heldEffects: { endEarly: async () => {} },
       },
-      { runId: baseline.id, deadline: null }
+      { runId: baseline.id, runnerId: "baseline-runner", deadline: null }
     );
 
     const killedRun = await runs.get(killed.id);
@@ -506,7 +509,6 @@ describe.each(getConfiguredTestDialects())("data runs (%s)", dialect => {
     registry.register(
       createDataRunJob({
         db: () => app.adapter,
-        jobs: () => new JobsRepository(app.adapter),
         kinds,
         heldEffects,
       })
@@ -545,20 +547,22 @@ describe.each(getConfiguredTestDialects())("data runs (%s)", dialect => {
   it("picks a failed run up again where it stopped when resumed, and finishes it", async () => {
     const app = await boot(dialect);
     const dir = await folder();
-    // The third step fails once, as a step meeting a full disk would.
+    // The third step fails once, as a step meeting a full disk would, while
+    // a person asks the run to stop.
     let failed = false;
-    const kinds = kindsWith(context => {
+    let runs: DataRuns | undefined;
+    const kinds = kindsWith(async context => {
       if (context.step === 2 && !failed) {
         failed = true;
+        await runs!.cancel(context.runId);
         throw new Error("No space left on the device.");
       }
     });
-    const runs = runsOn(app, kinds);
+    runs = runsOn(app, kinds);
     const registry = new JobRegistry();
     registry.register(
       createDataRunJob({
         db: () => app.adapter,
-        jobs: () => new JobsRepository(app.adapter),
         kinds,
       })
     );
@@ -573,18 +577,22 @@ describe.each(getConfiguredTestDialects())("data runs (%s)", dialect => {
       step: 2,
       error: "No space left on the device.",
     });
+    expect(stopped!.cancelRequestedAt).toBeInstanceOf(Date);
     expect(await entriesIn(app, "dc_copied")).toEqual(
       expectedEntries(20).sort()
     );
     expect(await pendingPasses(app, run.id)).toEqual([]);
 
-    // Resumed: queued again at its position, with a pass to take it up.
+    // Resumed: queued again at its position, with a pass to take it up. The
+    // stop asked for before it failed is cleared: resuming is the later word.
     const resumed = await runs.resume(run.id);
     expect(resumed).toMatchObject({
       state: "queued",
       step: 2,
       error: null,
       endedAt: null,
+      cancelRequestedAt: null,
+      runnerId: null,
     });
     expect(await pendingPasses(app, run.id)).toHaveLength(1);
 
@@ -602,6 +610,155 @@ describe.each(getConfiguredTestDialects())("data runs (%s)", dialect => {
     await expect(runs.resume(run.id)).rejects.toMatchObject({
       code: "CONFLICT",
     });
+  });
+
+  it("leaves a run to the pass it was handed to when the pass before is run again", async () => {
+    const app = await boot(dialect);
+    const dir = await folder();
+    const clock = testClock("2026-12-03T10:00:00.000Z");
+    const kinds = kindsWith(() => clock.advance(3_000));
+    const runs = runsOn(app, kinds, { now: clock.now });
+    const registry = new JobRegistry();
+    registry.register(
+      createDataRunJob({
+        db: () => app.adapter,
+        kinds,
+        now: clock.now,
+        marginMs: 2_000,
+      })
+    );
+
+    // 30 steps of 3 s: seven to a 25-second pass.
+    const fixture = input(dir, { entries: 300, files: 30 });
+    const run = await runs.start({ kind: FIXTURE_KIND, input: fixture });
+    const [first] = await pendingPasses(app, run.id);
+    const pass = () =>
+      runJobsPass(app.adapter, registry, {
+        now: clock.now,
+        maxDurationMs: 25_000,
+        retentionMs: null,
+      });
+    await pass();
+
+    // The first pass handed the run to the second as it queued it.
+    const handed = await runs.get(run.id);
+    const [second] = await pendingPasses(app, run.id);
+    expect(handed).toMatchObject({ state: "running", step: 7 });
+    expect(second!.id).not.toBe(first!.id);
+    expect(handed!.runnerId).toBe(second!.id);
+
+    // The first pass run again, as the jobs runner does when a pass dies
+    // after queuing the next and before its own job is marked done: it
+    // takes no step, and queues nothing.
+    const again = await runSteps(
+      {
+        store: new RunsRepository(app.adapter),
+        kinds,
+        heldEffects: { endEarly: async () => {} },
+        now: clock.now,
+      },
+      {
+        runId: run.id,
+        runnerId: first!.id,
+        deadline: new Date(clock.now().getTime() + 25_000),
+      }
+    );
+    expect(again).toEqual({ outcome: "lost", steps: 0 });
+    expect((await runs.get(run.id))!.step).toBe(7);
+    expect(await pendingPasses(app, run.id)).toHaveLength(1);
+
+    // The second pass, and those after it, finish the run whole.
+    for (let n = 0; n < 10; n += 1) {
+      if ((await runs.get(run.id))!.state === "done") break;
+      await pass();
+    }
+    expect(await runs.get(run.id)).toMatchObject({ state: "done", step: 30 });
+    expect(await entriesIn(app, "dc_copied")).toEqual(
+      expectedEntries(300).sort()
+    );
+    expect(await filesIn(dir)).toEqual(expectedFiles(fixture));
+  });
+
+  it("waits, spending no attempts, for an instance that knows the run's kind", async () => {
+    const app = await boot(dialect);
+    const dir = await folder();
+    const clock = testClock("2026-12-03T10:00:00.000Z");
+    const kinds = kindsWith();
+    const runs = runsOn(app, kinds, { now: clock.now });
+    // An instance not replaced yet in a rolling deploy: it runs data run
+    // passes but does not know this kind.
+    const older = new JobRegistry();
+    older.register(
+      createDataRunJob({
+        db: () => app.adapter,
+        kinds: new RunKindRegistry(),
+        now: clock.now,
+      })
+    );
+    const newer = new JobRegistry();
+    newer.register(
+      createDataRunJob({ db: () => app.adapter, kinds, now: clock.now })
+    );
+    const pass = (registry: JobRegistry) =>
+      runJobsPass(app.adapter, registry, { now: clock.now, retentionMs: null });
+
+    const run = await runs.start({ kind: FIXTURE_KIND, input: input(dir) });
+    // More passes on older instances than a job has attempts.
+    for (let n = 0; n < 7; n += 1) {
+      await pass(older);
+      const [waiting] = await pendingPasses(app, run.id);
+      expect(waiting!.runAt).toEqual(
+        new Date(clock.now().getTime() + UNKNOWN_KIND_RETRY_MS)
+      );
+      expect(await pendingPasses(app, run.id)).toHaveLength(1);
+      expect(await runs.get(run.id)).toMatchObject({
+        state: "queued",
+        step: 0,
+      });
+      clock.advance(UNKNOWN_KIND_RETRY_MS);
+    }
+    // None of those passes failed: each queued the next and ended.
+    const passes = await new JobsRepository(app.adapter).listRecent({
+      limit: 50,
+      slug: DATA_RUN_JOB_SLUG,
+    });
+    expect(passes.filter(job => job.state === "failed")).toEqual([]);
+
+    // A newer instance takes it up and finishes it.
+    await pass(newer);
+    expect(await runs.get(run.id)).toMatchObject({ state: "done", step: 3 });
+    expect(await entriesIn(app, "dc_copied")).toEqual(
+      expectedEntries(30).sort()
+    );
+  });
+
+  it("does not start a queued run whose cancel was recorded after a runner read it", async () => {
+    const app = await boot(dialect);
+    const dir = await folder();
+    const kinds = kindsWith();
+    const runs = runsOn(app, kinds);
+    const repo = new RunsRepository(app.adapter);
+    const registry = new JobRegistry();
+    registry.register(createDataRunJob({ db: () => app.adapter, kinds }));
+
+    const run = await runs.start({ kind: FIXTURE_KIND, input: input(dir) });
+    // A runner reads the run; a person's cancel is recorded; the runner then
+    // tries to start it from what it read.
+    const read = (await repo.get(run.id))!;
+    expect(await repo.requestCancel(run.id, new Date())).toBe(true);
+    expect(await repo.markRunning(read, "late-runner", new Date())).toBe(false);
+    expect(await runs.get(run.id)).toMatchObject({
+      state: "queued",
+      runnerId: null,
+    });
+
+    // The pass then cancels it, having taken no step.
+    await runJobsPass(app.adapter, registry, { retentionMs: null });
+    expect(await runs.get(run.id)).toMatchObject({
+      state: "cancelled",
+      step: 0,
+    });
+    expect(await entriesIn(app, "dc_copied")).toEqual([]);
   });
 
   it("marks a run no runner has started after 10 minutes, and clears the mark once one does", async () => {
@@ -633,7 +790,6 @@ describe.each(getConfiguredTestDialects())("data runs (%s)", dialect => {
     registry.register(
       createDataRunJob({
         db: () => app.adapter,
-        jobs: () => new JobsRepository(app.adapter),
         kinds,
         now: clock.now,
       })

@@ -46,6 +46,7 @@ function row(overrides: Partial<DataRunRow> = {}): DataRunRow {
     siteRole: null,
     backupId: null,
     runsIn: "jobs",
+    runnerId: "runner-1",
     cancelRequestedAt: null,
     noRunnerAt: null,
     error: null,
@@ -64,19 +65,23 @@ function memoryStore(initial: DataRunRow) {
   const saved: SavedStep[] = [];
   const fenced = (step: number, states: readonly DataRunState[]) =>
     current.step === step && states.includes(current.state);
+  const held = (step: number, runnerId: string) =>
+    fenced(step, ["running"]) && current.runnerId === runnerId;
   const store: RunsStore = {
     get: async () => ({ ...current }),
-    markRunning: async (run, now) => {
+    markRunning: async (run, runnerId, now) => {
       if (!fenced(run.step, ["queued"])) return false;
+      if (current.cancelRequestedAt !== null) return false;
       current = {
         ...current,
         state: "running",
+        runnerId,
         startedAt: run.startedAt ?? now,
       };
       return true;
     },
-    commitStep: async (_id, fromStep, step, write) => {
-      if (!fenced(fromStep, ["running"])) return false;
+    commitStep: async (_id, fromStep, runnerId, step, write) => {
+      if (!held(fromStep, runnerId)) return false;
       // The kinds here write nothing to the database; the transaction a
       // write runs in is the integration suite's to show.
       if (write !== undefined) throw new Error("no kind here writes");
@@ -98,8 +103,8 @@ function memoryStore(initial: DataRunRow) {
       current = { ...current, state: "cancelled" };
       return true;
     },
-    markFailed: async (_id, step, error) => {
-      if (!fenced(step, ["running"])) return false;
+    markFailed: async (_id, step, runnerId, error) => {
+      if (!held(step, runnerId)) return false;
       current = { ...current, state: "failed", error };
       return true;
     },
@@ -165,7 +170,7 @@ describe("runSteps", () => {
         heldEffects: heldEffects(),
         now: time.now,
       },
-      { runId: "run-1", deadline: null }
+      { runId: "run-1", runnerId: "runner-1", deadline: null }
     );
 
     expect(result).toEqual({ outcome: "done", steps: 3 });
@@ -194,7 +199,7 @@ describe("runSteps", () => {
         heldEffects: heldEffects(),
         now: time.now,
       },
-      { runId: "run-1", deadline, marginMs: 2_000 }
+      { runId: "run-1", runnerId: "runner-1", deadline, marginMs: 2_000 }
     );
 
     // Steps start at 0, 3, ... 18 s; at 21 s only 2 s is left before the
@@ -226,6 +231,7 @@ describe("runSteps", () => {
       },
       {
         runId: "run-1",
+        runnerId: "runner-1",
         deadline: new Date(START + 4_000),
         marginMs: 1_000,
         stepBudgetMs: 10_000,
@@ -249,6 +255,7 @@ describe("runSteps", () => {
     expect(
       await runSteps(deps, {
         runId: "run-1",
+        runnerId: "runner-1",
         deadline: new Date(START + 2_500),
         marginMs: 2_000,
       })
@@ -256,6 +263,7 @@ describe("runSteps", () => {
     expect(
       await runSteps(deps, {
         runId: "run-1",
+        runnerId: "runner-1",
         deadline: new Date(START),
         marginMs: 2_000,
       })
@@ -273,7 +281,7 @@ describe("runSteps", () => {
 
     const result = await runSteps(
       { store: memory.store, kinds, heldEffects: heldEffects(), now: time.now },
-      { runId: "run-1", deadline: null }
+      { runId: "run-1", runnerId: "runner-1", deadline: null }
     );
 
     expect(result).toEqual({ outcome: "lost", steps: 0 });
@@ -295,7 +303,7 @@ describe("runSteps", () => {
 
     const result = await runSteps(
       { store: memory.store, kinds, heldEffects: effects, now: time.now },
-      { runId: "run-1", deadline: null }
+      { runId: "run-1", runnerId: "runner-1", deadline: null }
     );
 
     // Steps 0, 1 and the one the cancel arrived in (2) are kept; no fourth.
@@ -327,7 +335,7 @@ describe("runSteps", () => {
         heldEffects: effects,
         now: time.now,
       },
-      { runId: "run-1", deadline: null }
+      { runId: "run-1", runnerId: "runner-1", deadline: null }
     );
 
     expect(result).toEqual({ outcome: "cancelled", steps: 0 });
@@ -350,7 +358,7 @@ describe("runSteps", () => {
           heldEffects: heldEffects(),
           now: time.now,
         },
-        { runId: "run-1", deadline: null }
+        { runId: "run-1", runnerId: "runner-1", deadline: null }
       )
     ).toEqual({ outcome: "done", steps: 1 });
     expect(queued.read().startedAt).toEqual(new Date(START));
@@ -369,7 +377,7 @@ describe("runSteps", () => {
           heldEffects: heldEffects(),
           now: time.now,
         },
-        { runId: "run-1", deadline: null }
+        { runId: "run-1", runnerId: "runner-1", deadline: null }
       )
     ).toEqual({ outcome: "lost", steps: 0 });
     expect(taken.saved).toEqual([]);
@@ -384,7 +392,7 @@ describe("runSteps", () => {
 
     const result = await runSteps(
       { store: memory.store, kinds, heldEffects: heldEffects(), now: time.now },
-      { runId: "run-1", deadline: null }
+      { runId: "run-1", runnerId: "runner-1", deadline: null }
     );
 
     expect(result).toEqual({ outcome: "failed", steps: 2 });
@@ -410,7 +418,7 @@ describe("runSteps", () => {
 
     const result = await runSteps(
       { store: memory.store, kinds, heldEffects: heldEffects(), now: time.now },
-      { runId: "run-1", deadline: null }
+      { runId: "run-1", runnerId: "runner-1", deadline: null }
     );
 
     expect(result).toEqual({ outcome: "lost", steps: 2 });
@@ -439,7 +447,7 @@ describe("runSteps", () => {
             heldEffects: heldEffects(),
             now: time.now,
           },
-          { runId: "run-1", deadline: null }
+          { runId: "run-1", runnerId: "runner-1", deadline: null }
         )
       ).toEqual({ outcome: "idle", steps: 0 });
       expect(memory.saved).toEqual([]);
@@ -457,26 +465,79 @@ describe("runSteps", () => {
           heldEffects: heldEffects(),
           now: time.now,
         },
-        { runId: "run-1", deadline: null }
+        { runId: "run-1", runnerId: "runner-1", deadline: null }
       )
     ).toEqual({ outcome: "idle", steps: 0 });
   });
 
-  it("refuses a run whose kind this instance does not know, leaving it as it was", async () => {
+  it("takes no step of a run whose kind this instance does not know, leaving it as it was", async () => {
     const time = clock();
-    const memory = memoryStore(row({ kind: "not-here", state: "queued" }));
+    const memory = memoryStore(
+      row({ kind: "not-here", state: "queued", runnerId: null })
+    );
 
-    await expect(
-      runSteps(
-        {
-          store: memory.store,
-          kinds: countingKinds(time, 10),
-          heldEffects: heldEffects(),
-          now: time.now,
-        },
-        { runId: "run-1", deadline: null }
-      )
-    ).rejects.toMatchObject({ code: "CONFIGURATION_ERROR" });
-    expect(memory.read().state).toBe("queued");
+    const result = await runSteps(
+      {
+        store: memory.store,
+        kinds: countingKinds(time, 10),
+        heldEffects: heldEffects(),
+        now: time.now,
+      },
+      { runId: "run-1", runnerId: "runner-1", deadline: null }
+    );
+
+    expect(result).toEqual({ outcome: "no_kind", steps: 0 });
+    expect(memory.read()).toMatchObject({ state: "queued", runnerId: null });
+  });
+
+  it("leaves a running run another runner holds, taking none of its steps", async () => {
+    const time = clock();
+    const memory = memoryStore(row({ runnerId: "runner-2" }));
+    const during = vi.fn();
+
+    const result = await runSteps(
+      {
+        store: memory.store,
+        kinds: countingKinds(time, 10, during),
+        heldEffects: heldEffects(),
+        now: time.now,
+      },
+      { runId: "run-1", runnerId: "runner-1", deadline: null }
+    );
+
+    expect(result).toEqual({ outcome: "lost", steps: 0 });
+    expect(during).not.toHaveBeenCalled();
+    expect(memory.read()).toMatchObject({ step: 0, runnerId: "runner-2" });
+  });
+
+  it("does not start a queued run whose cancel was asked after it was read", async () => {
+    const time = clock();
+    const memory = memoryStore(
+      row({ state: "queued", startedAt: null, runnerId: null })
+    );
+    const during = vi.fn();
+    const store: RunsStore = {
+      ...memory.store,
+      // Read with no cancel; a person cancels before the runner starts it.
+      get: async id => {
+        const read = await memory.store.get(id);
+        memory.change({ cancelRequestedAt: time.now() });
+        return read;
+      },
+    };
+
+    const result = await runSteps(
+      {
+        store,
+        kinds: countingKinds(time, 10, during),
+        heldEffects: heldEffects(),
+        now: time.now,
+      },
+      { runId: "run-1", runnerId: "runner-1", deadline: null }
+    );
+
+    expect(result).toEqual({ outcome: "lost", steps: 0 });
+    expect(during).not.toHaveBeenCalled();
+    expect(memory.read()).toMatchObject({ state: "queued", runnerId: null });
   });
 });

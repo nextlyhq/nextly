@@ -17,10 +17,13 @@
  * The run's own record is read again after every step, so a cancel requested
  * from elsewhere (the admin, `nextly jobs cancel`) is seen at the next step.
  *
+ * One runner at a time: taking a queued run up records the runner that holds
+ * it (`runnerId`), every step's save and a failure are fenced on it, and a
+ * running run held by another runner is left alone. So two passes never take
+ * the same step, even where one was retried after queuing the other.
+ *
  * @module domains/data/runs/run-steps
  */
-
-import { NextlyError } from "../../../errors";
 
 import type { RunHeldEffects } from "./run-held-effects";
 import type { AnyRunKind, RunKindRegistry } from "./run-kinds";
@@ -46,6 +49,11 @@ export interface RunStepsDeps {
 
 export interface RunStepsInput {
   runId: string;
+  /**
+   * Who takes the steps: the jobs runner's pass (its job id) or the CLI
+   * process. Only the runner that holds a running run takes its steps.
+   */
+  runnerId: string;
   /** When this pass must have returned; `null` for no limit (the CLI). */
   deadline: Date | null;
   /** The most a single step is given. */
@@ -61,11 +69,13 @@ export interface RunStepsInput {
  * - `done`, `cancelled`, `failed`: the run reached that state here.
  * - `more`: the pass ran out of time with work left; the caller queues the
  *   next pass.
- * - `lost`: the run moved under this runner (another runner saved a step
- *   from the same position, or it was cancelled or failed meanwhile), so this
- *   runner stops and leaves it to whoever moved it.
+ * - `lost`: the run is not this runner's: another runner holds it, or it was
+ *   cancelled or failed meanwhile, so this runner leaves it to whoever has it.
  * - `idle`: there was nothing to do: the run is gone, over, paused or
  *   waiting for approval.
+ * - `no_kind`: this instance does not know the run's kind, so it took no
+ *   step and left the run as it was. During a rolling deploy an instance not
+ *   replaced yet can meet a kind added since; the caller tries again later.
  */
 export type RunStepsOutcome =
   | "done"
@@ -73,7 +83,8 @@ export type RunStepsOutcome =
   | "failed"
   | "more"
   | "lost"
-  | "idle";
+  | "idle"
+  | "no_kind";
 
 export interface RunStepsResult {
   outcome: RunStepsOutcome;
@@ -86,7 +97,7 @@ export async function runSteps(
   input: RunStepsInput
 ): Promise<RunStepsResult> {
   const now = deps.now ?? (() => new Date());
-  const taken = await takeUp(deps, input.runId, now);
+  const taken = await takeUp(deps, input, now);
   if ("outcome" in taken) return taken;
   const { kind } = taken;
   let { run } = taken;
@@ -101,7 +112,11 @@ export async function runSteps(
     const stepDeadline = nextStepDeadline(input, startedAt, steps, longestMs);
     if (stepDeadline === null) return { outcome: "more", steps };
 
-    const ended = await takeStep(deps, kind, run, stepDeadline, startedAt, now);
+    const ended = await takeStep(deps, kind, run, input.runnerId, {
+      stepDeadline,
+      startedAt,
+      now,
+    });
     if (ended !== null) return { outcome: ended, steps };
 
     steps += 1;
@@ -116,35 +131,34 @@ export async function runSteps(
 }
 
 /**
- * Read the run and its kind, and move a queued run to running. Gives back
- * the outcome instead when there is nothing for this runner to do.
+ * Read the run and its kind, and move a queued run to running, held by this
+ * runner. Gives back the outcome instead when there is nothing for this
+ * runner to do.
  */
 async function takeUp(
   deps: RunStepsDeps,
-  runId: string,
+  input: RunStepsInput,
   now: () => Date
 ): Promise<{ run: DataRunRow; kind: AnyRunKind } | RunStepsResult> {
-  const run = await deps.store.get(runId);
+  const run = await deps.store.get(input.runId);
   if (run === null) return { outcome: "idle", steps: 0 };
-
-  const kind = deps.kinds.get(run.kind);
-  if (kind === undefined) {
-    // Thrown rather than recorded as the run failing: during a rolling deploy
-    // an instance that does not know a new kind yet can take a pass, and the
-    // job retries on its own backoff until one that does.
-    throw NextlyError.configuration({
-      logMessage: `No data run kind is registered as "${run.kind}".`,
-      logContext: { runId: run.id, kind: run.kind },
-    });
+  // Another runner's: it takes the steps, cancel included.
+  if (run.state === "running" && run.runnerId !== input.runnerId) {
+    return { outcome: "lost", steps: 0 };
   }
+
+  // Not recorded as the run failing: the kind exists, on instances newer
+  // than this one, and the caller tries again on one of them.
+  const kind = deps.kinds.get(run.kind);
+  if (kind === undefined) return { outcome: "no_kind", steps: 0 };
 
   if (run.state !== "queued" || run.cancelRequestedAt !== null) {
     return { run, kind };
   }
-  if (!(await deps.store.markRunning(run, now()))) {
+  if (!(await deps.store.markRunning(run, input.runnerId, now()))) {
     return { outcome: "lost", steps: 0 };
   }
-  return { run: { ...run, state: "running" }, kind };
+  return { run: { ...run, state: "running", runnerId: input.runnerId }, kind };
 }
 
 /**
@@ -179,22 +193,23 @@ async function takeStep(
   deps: RunStepsDeps,
   kind: AnyRunKind,
   run: DataRunRow,
-  stepDeadline: Date,
-  startedAt: Date,
-  now: () => Date
+  runnerId: string,
+  time: { stepDeadline: Date; startedAt: Date; now: () => Date }
 ): Promise<"failed" | "lost" | null> {
+  const { now } = time;
   try {
     const outcome = await kind.step({
       runId: run.id,
       input: run.input ?? {},
       position: run.position ?? {},
       step: run.step,
-      stepDeadline,
-      now: startedAt,
+      stepDeadline: time.stepDeadline,
+      now: time.startedAt,
     });
     const committed = await deps.store.commitStep(
       run.id,
       run.step,
+      runnerId,
       {
         position: outcome.position,
         stage: outcome.stage,
@@ -215,6 +230,7 @@ async function takeStep(
     const failed = await deps.store.markFailed(
       run.id,
       run.step,
+      runnerId,
       message,
       now()
     );

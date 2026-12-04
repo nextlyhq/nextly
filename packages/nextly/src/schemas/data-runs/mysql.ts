@@ -34,7 +34,8 @@ export const nextlyDataRunsMysql = mysqlTable(
       .$defaultFn(() => crypto.randomUUID()),
     kind: varchar("kind", { length: 191 }).notNull(),
     state: varchar("state", { length: 32 }).$type<DataRunState>().notNull(),
-    stage: varchar("stage", { length: 191 }),
+    // Text, as on the other dialects: a kind names its stages freely.
+    stage: text("stage"),
     counts: json("counts"),
     position: json("position"),
     input: json("input"),
@@ -45,6 +46,8 @@ export const nextlyDataRunsMysql = mysqlTable(
     siteRole: varchar("site_role", { length: 191 }),
     backupId: varchar("backup_id", { length: 191 }),
     runsIn: varchar("runs_in", { length: 16 }).$type<DataRunRunner>().notNull(),
+    // A job id or a CLI process's id: both UUIDs.
+    runnerId: varchar("runner_id", { length: 36 }),
     cancelRequestedAt: datetime("cancel_requested_at", { fsp: 3 }),
     noRunnerAt: datetime("no_runner_at", { fsp: 3 }),
     error: text("error"),
