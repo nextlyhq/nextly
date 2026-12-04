@@ -142,11 +142,14 @@ function readOf(
   saved: SiteVisitorWords,
   version: string | null
 ): VisitorWordsRead {
-  // What visitors read with nothing saved, and what the plugin alone says:
-  // where the two differ, the site's developer set the word in code.
-  const fallback = visitorWordsFor(language, config.words);
-  const shipped = visitorWordsFor(language);
-  const own = saved[language] ?? {};
+  // What visitors read with this language's own words left empty: a word
+  // saved for its base language still counts, as it does on the page. Where
+  // that differs from the same read without the developer's option, the
+  // developer set the word in code.
+  const { [language]: ownEntry, ...inherited } = saved;
+  const fallback = visitorWordsFor(language, config.words, inherited);
+  const withoutCode = visitorWordsFor(language, {}, inherited);
+  const own = ownEntry ?? {};
   return {
     languages,
     language,
@@ -154,7 +157,7 @@ function readOf(
     words: WORD_KEYS.map(key => ({
       key,
       fallback: fallback[key],
-      fromCode: fallback[key] !== shipped[key],
+      fromCode: fallback[key] !== withoutCode[key],
       saved: own[key] ?? "",
     })),
   };

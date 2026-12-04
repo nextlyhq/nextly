@@ -73,13 +73,16 @@ function readOf(
   };
 }
 
+/** How the route answers a save. */
+interface Answered {
+  status: number;
+  body: unknown;
+}
+
 /** The admin's routes; `put` answers each save. */
 function server(
   reads: Record<string, VisitorWordsRead | { status: number; body: unknown }>,
-  put: (body: VisitorWordsSave) => {
-    status: number;
-    body: unknown;
-  } = body => ({
+  put: (body: VisitorWordsSave) => Answered | Promise<Answered> = body => ({
     status: 200,
     body: {
       message: "Visitor words saved.",
@@ -93,8 +96,9 @@ function server(
       if (init?.method === "PUT") {
         const body = JSON.parse(String(init.body)) as VisitorWordsSave;
         saves.push(body);
-        const answered = put(body);
-        return answer(answered.status, answered.body);
+        return Promise.resolve(put(body)).then(answered =>
+          answer(answered.status, answered.body)
+        );
       }
       const language = new URL(url, "http://x").searchParams.get("language");
       const read = reads[language ?? "default"];
@@ -223,6 +227,42 @@ describe("the Visitor words screen", () => {
         .getByRole("button", { name: "Save changes" })
         .hasAttribute("disabled")
     ).toBe(true);
+  });
+
+  it("holds the words and the language still while a save is under way", async () => {
+    let release: () => void = () => undefined;
+    const { user } = screenWith(
+      { default: readOf("en") },
+      body =>
+        new Promise<Answered>(resolve => {
+          release = () =>
+            resolve({
+              status: 200,
+              body: {
+                message: "Visitor words saved.",
+                item: readOf("en", body.words, "r2"),
+              },
+            });
+        })
+    );
+    const other = await box("Other choice");
+    await user.type(other, "Else");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    // Nothing typed now could be kept: the save's answer replaces the words.
+    await waitFor(() => expect(other.hasAttribute("readonly")).toBe(true));
+    expect(
+      screen
+        .getByRole("combobox", { name: "Words in English (en)" })
+        .hasAttribute("disabled")
+    ).toBe(true);
+    expect(
+      screen
+        .getByRole("button", { name: "Use default for Other choice" })
+        .hasAttribute("disabled")
+    ).toBe(true);
+    release();
+    await waitFor(() => expect(other.hasAttribute("readonly")).toBe(false));
+    expect(other).toHaveProperty("value", "Else");
   });
 
   it("says when someone else saved first, and reads the words again", async () => {

@@ -239,7 +239,11 @@ export function useVisitorWords(): VisitorWordsState {
       // read made after it could already be someone else's save.
       if (outcome.read === undefined) await readAgain(current.language);
       else {
-        setDraft(draftOf(outcome.read));
+        // Only over the draft of the language it saved.
+        const saved = outcome.read;
+        setDraft(now =>
+          now === null || now.language === saved.language ? draftOf(saved) : now
+        );
         read.refetch();
       }
     }

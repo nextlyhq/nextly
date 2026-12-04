@@ -84,6 +84,7 @@ export function VisitorWordsPage(): JSX.Element {
               languages={shown.languages}
               value={draft?.language ?? shown.language}
               onChange={state.choose}
+              disabled={state.saving}
             />
           ) : undefined
         }
@@ -163,6 +164,7 @@ function Editor({
         draft={draft}
         problems={state.problems}
         change={state.change}
+        locked={state.saving}
       />
       <FormActions
         dirty={count > 0}
@@ -193,13 +195,16 @@ function LanguageSelect({
   languages,
   value,
   onChange,
+  disabled,
 }: {
   languages: readonly string[];
   value: string;
   onChange: (language: string) => void;
+  /** While a save is under way: its answer is for the language shown. */
+  disabled: boolean;
 }): JSX.Element {
   return (
-    <Select value={value} onValueChange={onChange}>
+    <Select value={value} onValueChange={onChange} disabled={disabled}>
       {/* Named in full, as it reads: the trigger's own content names only
           the language. */}
       <SelectTrigger
@@ -228,11 +233,14 @@ function WordSections({
   draft,
   problems,
   change,
+  locked,
 }: {
   rows: readonly VisitorWordRow[];
   draft: Draft;
   problems: Words;
   change: (key: keyof VisitorWords, text: string) => void;
+  /** While a save is under way, whose answer replaces the words shown. */
+  locked: boolean;
 }): JSX.Element {
   const byKey = new Map(rows.map(row => [row.key, row]));
   return (
@@ -251,6 +259,7 @@ function WordSections({
                     text={draft.words[row.key] ?? ""}
                     problem={problems[row.key]}
                     change={text => change(row.key, text)}
+                    locked={locked}
                   />,
                 ];
           })}
@@ -267,12 +276,14 @@ function WordField({
   text,
   problem,
   change,
+  locked,
 }: {
   row: WordRow;
   read: VisitorWordRow;
   text: string;
   problem: string | undefined;
   change: (text: string) => void;
+  locked: boolean;
 }): JSX.Element {
   return (
     <FieldShell
@@ -299,6 +310,7 @@ function WordField({
             aria-describedby={field.describedBy}
             aria-invalid={field.invalid}
             value={text}
+            readOnly={locked}
             placeholder={read.fallback}
             onChange={event => change(event.target.value)}
           />
@@ -308,7 +320,7 @@ function WordField({
             type="button"
             variant="ghost"
             size="sm"
-            disabled={text === ""}
+            disabled={text === "" || locked}
             aria-label={`Use default for ${row.label}`}
             onClick={() => change("")}
           >

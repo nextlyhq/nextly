@@ -30,7 +30,8 @@ import {
 function setup(
   stored: unknown,
   options: Parameters<typeof formBuilder>[0] = {},
-  update?: VisitorWordsDirectApi["updateSingle"]
+  update?: VisitorWordsDirectApi["updateSingle"],
+  languages: string[] = ["en", "fr"]
 ) {
   const { config } = formBuilder(options);
   const nextly: VisitorWordsDirectApi = {
@@ -50,7 +51,7 @@ function setup(
     params: {},
     user: { id: "u1" },
     self: { singles: {} },
-    publicAddresses: { languages: async () => ["en", "fr"] },
+    publicAddresses: { languages: async () => languages },
     logger: { warn: vi.fn() },
   };
   const route = (method: string) => {
@@ -149,6 +150,32 @@ describe("reading one language's words", () => {
       saved: "",
     });
     expect(byKey.has("retired" as never)).toBe(false);
+  });
+
+  it("shows a regional language's default as visitors read it, a saved base-language word included", async () => {
+    const { get } = setup(
+      { fr: { choose: "Votre choix…" }, "fr-ca": { other: "Autre chose" } },
+      { words: { "fr-CA": { submit: "Soumettre" } } },
+      undefined,
+      ["fr", "fr-ca"]
+    );
+    const read = await get("?language=fr-CA");
+    const byKey = new Map(read.words.map(word => [word.key, word]));
+    // Left empty, the Canadian word is the saved French one.
+    expect(byKey.get("choose")).toMatchObject({
+      fallback: "Votre choix…",
+      fromCode: false,
+      saved: "",
+    });
+    // Its own saved word is not its default.
+    expect(byKey.get("other")).toMatchObject({
+      fallback: "Autre",
+      saved: "Autre chose",
+    });
+    expect(byKey.get("submit")).toMatchObject({
+      fallback: "Soumettre",
+      fromCode: true,
+    });
   });
 
   it("refuses a language the site does not serve", async () => {
