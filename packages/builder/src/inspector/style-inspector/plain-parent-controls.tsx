@@ -28,8 +28,8 @@ import { TooltipProvider } from "@nextlyhq/ui";
 import { RotateCcw } from "lucide-react";
 import * as React from "react";
 
-import { ChromeTooltip } from "../../shared/chrome-tooltip";
 import { blockLabel } from "../../panels/add/inserter";
+import { ChromeTooltip } from "../../shared/chrome-tooltip";
 import {
   childAxisRows,
   childPlaceHint,
