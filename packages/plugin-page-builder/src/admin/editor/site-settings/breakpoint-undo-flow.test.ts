@@ -3,11 +3,11 @@
  * sentence: each document an undo could not put back is named the way the
  * person can act on it, with why, the count first.
  *
- * @module admin/editor/breakpoint-undo-flow.test
+ * @module admin/editor/site-settings/breakpoint-undo-flow.test
  */
 import { describe, expect, it } from "vitest";
 
-import type { SiteBreakpointUndoSkipped } from "../../library-contract";
+import type { SiteBreakpointUndoSkipped } from "../../../library-contract";
 
 import {
   skippedLine,

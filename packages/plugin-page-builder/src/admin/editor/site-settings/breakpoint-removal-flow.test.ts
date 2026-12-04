@@ -2,7 +2,7 @@
  * What Settings says while a breakpoint is removed: which breakpoints a save
  * drops, when it asks before saving, and every sentence of each step.
  *
- * @module admin/editor/breakpoint-removal-flow.test
+ * @module admin/editor/site-settings/breakpoint-removal-flow.test
  */
 import { describe, expect, it } from "vitest";
 
@@ -10,8 +10,8 @@ import type {
   PlaceCount,
   RemovalPlace,
   RemovedBreakpoint,
-} from "../../breakpoint-removal/dry-run";
-import type { SiteBreakpointsDryRun } from "../../library-contract";
+} from "../../../breakpoint-removal/dry-run";
+import type { SiteBreakpointsDryRun } from "../../../library-contract";
 
 import {
   confirmWords,
@@ -447,8 +447,12 @@ describe("the Menus a removed screen size is used by", () => {
     expect(
       say(menusOnly(1), { viewport: [NOW.viewport[0]!], container: [] })?.[0]
         ?.rest
-    ).toBe("1 menu shows ☰ at Mobile; from now on its links show at every screen size.");
+    ).toBe(
+      "1 menu shows ☰ at Mobile; from now on its links show at every screen size."
+    );
     // None: no note.
-    expect(say(removed({ places: { pages: { documents: 1, styles: 1 } } }))).toEqual([]);
+    expect(
+      say(removed({ places: { pages: { documents: 1, styles: 1 } } }))
+    ).toEqual([]);
   });
 });

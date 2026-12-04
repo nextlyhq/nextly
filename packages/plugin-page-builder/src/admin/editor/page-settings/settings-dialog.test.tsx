@@ -106,7 +106,9 @@ const searchAsked: Record<string, unknown>[] = [];
 const navigateTo = vi.fn();
 
 // The Homepage setting reads its own routes; it is tested on its own.
-vi.mock("../settings-homepage", () => ({ HomepageSetting: () => null }));
+vi.mock("../site-settings/settings-homepage", () => ({
+  HomepageSetting: () => null,
+}));
 
 /** The site's homepage, as every surface reads it. */
 let homeRead: unknown = { state: "ready", mode: "pages", page: null };

@@ -9,7 +9,7 @@
  *
  * Every sentence comes from `breakpoint-undo-flow`; this draws them.
  *
- * @module admin/editor/breakpoint-undo-step
+ * @module admin/editor/site-settings/breakpoint-undo-step
  * @experimental
  */
 import { SCREEN_SIZE_WORDS } from "@nextlyhq/builder";

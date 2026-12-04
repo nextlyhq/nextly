@@ -2,7 +2,7 @@
  * Calling something again and again until it says to stop: how Settings
  * follows a removal, or an undo, through the route that carries it on.
  *
- * @module admin/editor/follow-loop
+ * @module admin/editor/site-settings/follow-loop
  * @experimental
  */
 

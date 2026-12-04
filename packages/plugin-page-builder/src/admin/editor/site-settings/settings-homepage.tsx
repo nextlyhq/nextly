@@ -8,7 +8,7 @@
  * Writes the same value as "Set as homepage…" in the Pages panel and the
  * Pages list, through the same route, so the three never disagree.
  *
- * @module admin/editor/settings-homepage
+ * @module admin/editor/site-settings/settings-homepage
  */
 import { readPluginRoute } from "@nextlyhq/plugin-sdk/admin";
 import {
@@ -28,15 +28,15 @@ import {
   HOME_PAGE_CHOSEN,
   HOMEPAGE_SETTING_HELP,
   HOMEPAGE_SETTING_LABEL,
-} from "../../home-page/words";
-import { PAGE_BUILDER_PLUGIN_NAME } from "../../library-contract";
+} from "../../../home-page/words";
+import { PAGE_BUILDER_PLUGIN_NAME } from "../../../library-contract";
 import {
   pagesSearchPath,
   PAGES_SEARCH_LIMIT_MAX,
   type PageItem,
   type PagesSearchResponse,
-} from "../../pages-search-contract";
-import { useHomePage, useSetHomePage } from "../home-page-client";
+} from "../../../pages-search-contract";
+import { useHomePage, useSetHomePage } from "../../home-page-client";
 
 /** A page the select offers: one published page of the Pages collection. */
 interface Choice {

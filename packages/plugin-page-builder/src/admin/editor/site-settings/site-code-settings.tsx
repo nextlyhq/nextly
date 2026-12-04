@@ -17,7 +17,7 @@
  * is saved only once the person says they understand; with no policy known
  * the person is told so before saving, rather than shown a pass.
  *
- * @module admin/editor/site-code-settings
+ * @module admin/editor/site-settings/site-code-settings
  * @experimental
  */
 import { SITE_CODE_POLICY_DOCS_HREF } from "@nextlyhq/builder/shell";
@@ -51,10 +51,10 @@ import {
   type SiteCodeChecked,
   type SiteCodeRead,
   type SiteCodeSaved,
-} from "../../library-contract";
-import type { CspAddition, CspFinding } from "../../site-code/csp";
-import { SITE_CODE_LIMITS } from "../../site-code/limits";
-import type { SiteCssRead } from "../../site-css-contract";
+} from "../../../library-contract";
+import type { CspAddition, CspFinding } from "../../../site-code/csp";
+import { SITE_CODE_LIMITS } from "../../../site-code/limits";
+import type { SiteCssRead } from "../../../site-css-contract";
 import {
   checkSiteCode,
   readLivePolicy,
@@ -62,8 +62,8 @@ import {
   saveSiteCode,
   saveSiteCss,
   type SiteCodeDraft,
-} from "../site-code-client";
-import { siteCssSaved } from "../site-css-read";
+} from "../../site-code-client";
+import { siteCssSaved } from "../../site-css-read";
 
 /** The two places site code goes, in the order a page has them. */
 export const PLACES = [
@@ -219,7 +219,7 @@ const CSS_SAVED_BY_SOMEONE_ELSE =
  */
 async function cssRefusalsIn(css: string): Promise<string[]> {
   const { checkCustomCss, customCssProblemText } = await import(
-    "../../site-code/css-check"
+    "../../../site-code/css-check"
   );
   return checkCustomCss(css, "site").map(customCssProblemText);
 }

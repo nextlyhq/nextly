@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 let homeRead: unknown;
 const setHomePage = vi.fn<(id: string | null) => Promise<unknown>>();
-vi.mock("../home-page-client", () => ({
+vi.mock("../../home-page-client", () => ({
   useHomePage: () => homeRead,
   useSetHomePage: (onRefused: (error: Error) => void) => (id: string | null) =>
     setHomePage(id).catch((error: Error) => {

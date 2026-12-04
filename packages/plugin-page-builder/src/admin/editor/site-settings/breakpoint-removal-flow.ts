@@ -7,7 +7,7 @@
  * Pure, so every sentence a step shows is tested apart from React; the steps
  * themselves are `use-breakpoint-removal` and `breakpoint-removal-step`.
  *
- * @module admin/editor/breakpoint-removal-flow
+ * @module admin/editor/site-settings/breakpoint-removal-flow
  * @experimental
  */
 import {
@@ -21,11 +21,11 @@ import type {
   PlaceCount,
   RemovalPlace,
   RemovedBreakpoint,
-} from "../../breakpoint-removal/dry-run";
+} from "../../../breakpoint-removal/dry-run";
 import type {
   SiteBreakpointRemovalStatus,
   SiteBreakpointsDryRun,
-} from "../../library-contract";
+} from "../../../library-contract";
 
 /** The ids `next` no longer defines that `current` does. */
 export function droppedIds(

@@ -6,7 +6,7 @@
  * says they understand, with what to add to the policy to copy; and no
  * policy said plainly, never shown as a pass.
  *
- * @module admin/editor/site-code-settings.test
+ * @module admin/editor/site-settings/site-code-settings.test
  */
 import {
   cleanup,
@@ -21,8 +21,8 @@ import type {
   SiteCodeChecked,
   SiteCodeRead,
   SiteCodeSaved,
-} from "../../library-contract";
-import type { SiteCssRead, SiteCssSaved } from "../../site-css-contract";
+} from "../../../library-contract";
+import type { SiteCssRead, SiteCssSaved } from "../../../site-css-contract";
 
 let codeRead: SiteCodeRead;
 const refetch = vi.fn();
@@ -113,7 +113,7 @@ vi.mock("@nextlyhq/builder/shell", () => ({
 }));
 
 const { SiteCodeSection } = await import("./site-code-settings");
-const { useDrawnSiteCss } = await import("../site-css-read");
+const { useDrawnSiteCss } = await import("../../site-css-read");
 
 /** A place with nothing refused, holding `elements`. */
 const judged = (elements = 1) => ({ refusals: [], notes: [], elements });

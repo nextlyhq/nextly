@@ -6,14 +6,14 @@
  * Pure, so each sentence is tested apart from React; the steps
  * (`breakpoint-undo-step`) only draw them.
  *
- * @module admin/editor/breakpoint-undo-flow
+ * @module admin/editor/site-settings/breakpoint-undo-flow
  * @experimental
  */
 import type {
   SiteBreakpointRemovalStatus,
   SiteBreakpointUndoSkipped,
   SiteBreakpointUndoable,
-} from "../../library-contract";
+} from "../../../library-contract";
 
 import { count, joinNames, type StatusWords } from "./breakpoint-removal-flow";
 

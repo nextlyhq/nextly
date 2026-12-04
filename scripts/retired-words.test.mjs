@@ -87,7 +87,7 @@ const ALLOWED = [
   },
   {
     place:
-      "packages/plugin-page-builder/src/admin/editor/site-code-settings.tsx",
+      "packages/plugin-page-builder/src/admin/editor/site-settings/site-code-settings.tsx",
     rules: ["element"],
     why: "The site's own code box, counting the HTML elements its code holds.",
   },

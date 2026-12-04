@@ -5,7 +5,7 @@
  * save, a removal followed to done or to what it left, a refusal and its
  * Reload, and a removal Settings finds still going when it opens.
  *
- * @module admin/editor/breakpoint-removal-step.test
+ * @module admin/editor/site-settings/breakpoint-removal-step.test
  */
 import {
   cleanup,
@@ -20,7 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   PlaceCount,
   RemovedBreakpoint,
-} from "../../breakpoint-removal/dry-run";
+} from "../../../breakpoint-removal/dry-run";
 import type { BreakpointRemoval } from "./use-breakpoint-removal";
 import type {
   SiteBreakpointRemovalStatus,
@@ -28,7 +28,7 @@ import type {
   SiteBreakpointRemovalsRead,
   SiteCodeRead,
   SiteSettingsRead,
-} from "../../library-contract";
+} from "../../../library-contract";
 
 const SET = {
   viewport: [

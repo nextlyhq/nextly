@@ -143,11 +143,11 @@ const DECIDED: readonly { word: string | RegExp; file: string }[] = [
   // Site settings → Code: its CSS box and the line under it.
   {
     word: "CSS",
-    file: "plugin-page-builder/src/admin/editor/site-code-settings.tsx",
+    file: "plugin-page-builder/src/admin/editor/site-settings/site-code-settings.tsx",
   },
   {
     word: /^CSS for every page of the site\. Write plain CSS; no \{…\} tags needed\.$/,
-    file: "plugin-page-builder/src/admin/editor/site-code-settings.tsx",
+    file: "plugin-page-builder/src/admin/editor/site-settings/site-code-settings.tsx",
   },
   // The checker's refusal of a pasted <style> tag, as either box says it.
   {

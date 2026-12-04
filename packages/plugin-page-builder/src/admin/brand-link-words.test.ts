@@ -123,7 +123,7 @@ const LINK_FILES: Record<string, number> = {
   "./RemoveLayoutMove.tsx": 1,
   "./DeleteComponentDialog.tsx": 1,
   "./TemplateDesignDetails.tsx": 1,
-  "./editor/breakpoint-undo-step.tsx": 1,
+  "./editor/site-settings/breakpoint-undo-step.tsx": 1,
 };
 
 /**

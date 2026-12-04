@@ -18,26 +18,26 @@
  * the set is stored, `null` to go back to the draft as it was, or a refusal
  * to show beside it.
  *
- * @module admin/editor/use-breakpoint-removal
+ * @module admin/editor/site-settings/use-breakpoint-removal
  * @experimental
  */
 import type { BreakpointSet } from "@nextlyhq/blocks-engine";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import type { RemovedBreakpoint } from "../../breakpoint-removal/dry-run";
+import type { RemovedBreakpoint } from "../../../breakpoint-removal/dry-run";
 import type {
   SiteBreakpointRemovalStatus,
   SiteBreakpointsDryRun,
   SiteBreakpointsSaved,
   SiteBreakpointUndoable,
-} from "../../library-contract";
+} from "../../../library-contract";
 import {
   askBreakpointRemoval,
   carryOnBreakpointRemoval,
   confirmBreakpointRemoval,
   readBreakpointRemoval,
   readRemovals,
-} from "../breakpoint-removal-client";
+} from "../../breakpoint-removal-client";
 
 import {
   droppedIds,

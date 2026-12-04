@@ -39,7 +39,7 @@ import {
   Review,
   stepAfter,
   type Step,
-} from "../site-code-settings";
+} from "../site-settings/site-code-settings";
 
 /** The tab's one line about what it is. */
 const PAGE_CODE_INTRO =

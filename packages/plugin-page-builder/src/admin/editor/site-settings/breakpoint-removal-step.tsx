@@ -8,7 +8,7 @@
  *
  * Every sentence comes from `breakpoint-removal-flow`; this draws them.
  *
- * @module admin/editor/breakpoint-removal-step
+ * @module admin/editor/site-settings/breakpoint-removal-step
  * @experimental
  */
 import type { BreakpointSet } from "@nextlyhq/blocks-engine";
@@ -17,7 +17,7 @@ import { Button } from "@nextlyhq/ui";
 import { Check, Loader2, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, type JSX, type Ref } from "react";
 
-import { DESTRUCTIVE_CONFIRM_CLASS } from "../destructive-confirm";
+import { DESTRUCTIVE_CONFIRM_CLASS } from "../../destructive-confirm";
 
 import {
   checkingWords,

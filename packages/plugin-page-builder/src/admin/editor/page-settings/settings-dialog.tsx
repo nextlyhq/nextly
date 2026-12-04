@@ -77,7 +77,7 @@ import {
   SiteSettingsDialog,
   type SettingsBreakpoints,
   type SiteSettingsQuery,
-} from "../settings-site";
+} from "../site-settings/settings-site";
 
 import { holdsPageCode, pageCodeShown } from "./page-code-shown";
 import type { SettingsAddress } from "./settings-address";

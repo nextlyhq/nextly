@@ -143,7 +143,7 @@ export const GROUPS = [
   {
     name: "site-code section",
     matches: source =>
-      /^packages\/plugin-page-builder\/src\/admin\/(editor\/site-code-settings\.tsx|site-code-client\.ts)$/.test(
+      /^packages\/plugin-page-builder\/src\/admin\/(editor\/site-settings\/site-code-settings\.tsx|site-code-client\.ts)$/.test(
         source
       ),
   },

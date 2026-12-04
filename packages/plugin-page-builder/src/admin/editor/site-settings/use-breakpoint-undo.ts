@@ -17,7 +17,7 @@
  * Beside the removal's own steps (`use-breakpoint-removal`), which leave an
  * undo's run to this.
  *
- * @module admin/editor/use-breakpoint-undo
+ * @module admin/editor/site-settings/use-breakpoint-undo
  * @experimental
  */
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -28,12 +28,12 @@ import {
   type SiteBreakpointRemovalStatus,
   type SiteBreakpointUndoable,
   type SiteBreakpointUndoSkipped,
-} from "../../library-contract";
+} from "../../../library-contract";
 import {
   carryOnBreakpointRemoval,
   readBreakpointRemoval,
   undoBreakpointRemoval,
-} from "../breakpoint-removal-client";
+} from "../../breakpoint-removal-client";
 
 import { followLoop } from "./follow-loop";
 

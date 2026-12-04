@@ -14,7 +14,7 @@
  * Where the site's code sets a prefix, the section shows it and says that a
  * prefix saved here replaces it.
  *
- * @module admin/editor/site-css-prefix-setting
+ * @module admin/editor/site-settings/site-css-prefix-setting
  */
 import { resolveTokenPrefix } from "@nextlyhq/blocks-engine";
 import { writePluginRoute } from "@nextlyhq/plugin-sdk/admin";
@@ -41,7 +41,7 @@ import {
   type SiteCssPrefixRead,
   type SiteCssPrefixRequest,
   type SiteCssPrefixSaved,
-} from "../../library-contract";
+} from "../../../library-contract";
 
 /** A mutation route's answer: its message and the item it carries. */
 interface Envelope<T> {

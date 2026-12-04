@@ -11,7 +11,7 @@
  * nothing closes while a save of either is in flight. Enter in a field never
  * saves the page: the dialog is drawn inside the page's form.
  *
- * @module admin/editor/settings-site
+ * @module admin/editor/site-settings/settings-site
  */
 import type { BreakpointSet } from "@nextlyhq/blocks-engine";
 import { SCREEN_SIZE_WORDS } from "@nextlyhq/builder";
@@ -48,17 +48,17 @@ import {
 import {
   PAGE_COLLECTION_ROUTE_PATH,
   type PageCollectionResponse,
-} from "../../layout-choices-contract";
+} from "../../../layout-choices-contract";
 import {
   PAGE_BUILDER_PLUGIN_NAME,
   type SiteSettingsRead,
-} from "../../library-contract";
-import { lazyPart } from "../lazy-part";
+} from "../../../library-contract";
+import { lazyPart } from "../../lazy-part";
+import { ManageSetsContext } from "../header-footer/manage-sets";
 
 import { RemovalStatusRow, RemovalStepPanel } from "./breakpoint-removal-step";
 import { undoableHint } from "./breakpoint-undo-flow";
 import { UndoStatusRow, UndoStepPanel } from "./breakpoint-undo-step";
-import { ManageSetsContext } from "./header-footer/manage-sets";
 import { HomepageSetting } from "./settings-homepage";
 import type { SiteCodeSection as SiteCodeSectionPart } from "./site-code-settings";
 import { SiteCssPrefixSetting } from "./site-css-prefix-setting";
