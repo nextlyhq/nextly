@@ -666,6 +666,18 @@ describe.each(getConfiguredTestDialects())("data runs (%s)", dialect => {
     expect(again).toEqual({ outcome: "lost", steps: 0 });
     expect((await runs.get(run.id))!.step).toBe(7);
     expect(await pendingPasses(app, run.id)).toHaveLength(1);
+    // Nor could its save land, had it read the run before the hand-over:
+    // a step's save is fenced on the runner that holds the run.
+    const stale = await new RunsRepository(app.adapter).commitStep(
+      run.id,
+      7,
+      first!.id,
+      { position: { entry: 80, file: 8 }, stage: "copying", counts: {} },
+      undefined,
+      clock.now()
+    );
+    expect(stale).toBe(false);
+    expect((await runs.get(run.id))!.step).toBe(7);
 
     // The second pass, and those after it, finish the run whole.
     for (let n = 0; n < 10; n += 1) {
