@@ -66,6 +66,13 @@ import {
 } from "./canvas/canvas-preview-mode";
 import type { CanvasInputs, SiteStyleInputs } from "./canvas/use-render-inputs";
 import {
+  offeredSelfOf,
+  withoutSelf,
+  withoutSelfPatterns,
+  type ComponentGraph,
+} from "./components/offered-library";
+import type { ComponentView } from "./components/use-component-view";
+import {
   DesignFonts,
   DesignPanel,
   DesignReveal,
@@ -91,12 +98,6 @@ import {
   designFoldsStoreFor,
 } from "./mount/editor-preference-stores";
 import type { EditorMount } from "./mount/use-editor-mount";
-import {
-  offeredSelfOf,
-  withoutSelf,
-  withoutSelfPatterns,
-  type ComponentGraph,
-} from "./offered-library";
 import { usePagesPanel, type PagesPanelMount } from "./pages-panel";
 import {
   useSectionPictures,
@@ -117,7 +118,6 @@ import {
   type OpenPage,
 } from "./site-style-studios";
 import type { TextStylesTab as TextStylesTabPart } from "./site-text-styles-tab";
-import type { ComponentView } from "./use-component-view";
 
 /**
  * The Fonts screen, fetched when it first opens over the Design panel rather

@@ -13,7 +13,7 @@ import type { RegionArea } from "@nextlyhq/blocks-engine";
 
 import { setBuilderPath } from "../../builder-view";
 
-import { addressWithReturn } from "./edit-component";
+import { addressWithReturn } from "./components/edit-component";
 import { addressWithoutSection } from "./mount/builder-address";
 
 /** The query key naming the part a set's screen opens with selected. */

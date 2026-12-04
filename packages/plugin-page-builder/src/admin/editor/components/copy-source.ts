@@ -17,7 +17,7 @@ import {
 } from "@nextlyhq/plugin-sdk/admin";
 import { useMemo } from "react";
 
-import type { CopySourceAddress } from "../../library-contract";
+import type { CopySourceAddress } from "../../../library-contract";
 
 /**
  * The stored entry the document in `field` is, or `undefined` for a

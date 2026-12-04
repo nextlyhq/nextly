@@ -4,7 +4,10 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { returnFromSearch, returnLabelFromSearch } from "./edit-component";
+import {
+  returnFromSearch,
+  returnLabelFromSearch,
+} from "./components/edit-component";
 import { setBuilderPath } from "../../builder-view";
 
 import { partFromSearch, setBuilderAddress } from "./set-address";

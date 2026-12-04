@@ -63,7 +63,7 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async importOriginal => ({
   useDocumentLocale: () => form.locale,
 }));
 
-import type { ComponentLibraryRead } from "../component-library-client";
+import type { ComponentLibraryRead } from "../../component-library-client";
 
 import {
   leavingWithHeldSettings,

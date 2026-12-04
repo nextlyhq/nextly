@@ -76,7 +76,7 @@ export {
   withoutSelf,
   withoutSelfPatterns,
   type ComponentGraph,
-} from "./editor/offered-library";
+} from "./editor/components/offered-library";
 
 export interface BlocksFieldProps<
   TFieldValues extends FieldValues = FieldValues,

@@ -19,7 +19,7 @@
  *   A refused write takes the page's binding back off as one edit, refuses
  *   this Save and offers to save again without it.
  *
- * @module admin/editor/component-setting-hold
+ * @module admin/editor/components/component-setting-hold
  */
 import {
   boundSettingId,
@@ -52,9 +52,9 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import {
   definitionActionPath,
   type DefinitionActionResult,
-} from "../../composition-actions-contract";
-import { PAGE_BUILDER_PLUGIN_NAME } from "../../library-contract";
-import type { ComponentLibraryRead } from "../component-library-client";
+} from "../../../composition-actions-contract";
+import { PAGE_BUILDER_PLUGIN_NAME } from "../../../library-contract";
+import type { ComponentLibraryRead } from "../../component-library-client";
 
 /**
  * One planned setting, held for the page's Save.

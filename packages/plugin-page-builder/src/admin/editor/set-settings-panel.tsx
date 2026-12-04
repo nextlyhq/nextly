@@ -51,7 +51,10 @@ import { useMakeDefaultFlow } from "../make-default-action";
 import { useAskChoicesAgain } from "../page-layout";
 import { useRemoveLayout } from "../RemoveLayoutAction";
 
-import { checkedAdminPath, returnFromSearch } from "./edit-component";
+import {
+  checkedAdminPath,
+  returnFromSearch,
+} from "./components/edit-component";
 import { setBuilderAddress } from "./set-address";
 import { SetAreaPicker } from "./set-area-picker";
 import { useSetStanding, type SetStanding } from "./set-reads";

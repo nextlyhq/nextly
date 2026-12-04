@@ -42,7 +42,7 @@ import {
   openDocument,
   returnFromSearch,
   returnLabelFromSearch,
-} from "./edit-component";
+} from "./components/edit-component";
 import { BuilderStartup } from "./mount/builder-startup";
 import { useSetStanding } from "./set-reads";
 import type { SetMode } from "./set-regions";

@@ -74,7 +74,12 @@ import { EditorColourSaving } from "./colour-saving";
 import {
   useHeldComponentSettings,
   useLeavingWithHeldSettings,
-} from "./component-setting-hold";
+} from "./components/component-setting-hold";
+import { useCopySource } from "./components/copy-source";
+import {
+  useComponentView,
+  type ComponentView,
+} from "./components/use-component-view";
 import { useConditionedPage } from "./conditions/conditioned-page";
 import {
   editorStrip,
@@ -82,7 +87,6 @@ import {
   useAppliedConditionsSwitch,
   useConditionServices,
 } from "./conditions/editor-conditions";
-import { useCopySource } from "./copy-source";
 import {
   EditorInsertPicker,
   editorPanelRenderer,
@@ -147,7 +151,6 @@ import { EditorSearch } from "./top-bar/editor-search";
 import { useEditorTopBar } from "./top-bar/editor-top-bar";
 import { useTwoRegionsNotice } from "./two-regions-notice";
 import { UsageHereField } from "./usage-here";
-import { useComponentView, type ComponentView } from "./use-component-view";
 
 /**
  * The onboarding checklist, rendered only while it has somewhere to go:

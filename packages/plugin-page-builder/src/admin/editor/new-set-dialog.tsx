@@ -37,7 +37,7 @@ import {
 } from "../../layout-writes-contract";
 import { PAGE_BUILDER_PLUGIN_NAME } from "../../library-contract";
 
-import { openDocument } from "./edit-component";
+import { openDocument } from "./components/edit-component";
 import { setBuilderAddress } from "./set-address";
 
 /** What the dialog needs to know of the site's sets. */

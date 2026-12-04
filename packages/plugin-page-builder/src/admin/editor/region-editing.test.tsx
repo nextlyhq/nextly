@@ -108,7 +108,7 @@ import {
   type RegionCardFacts,
 } from "../page-layout";
 
-import { offeredSelfOf } from "./offered-library";
+import { offeredSelfOf } from "./components/offered-library";
 import {
   inspectedBindingsOf,
   inspectedVariantsOf,

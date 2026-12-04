@@ -26,17 +26,16 @@
  * Leaving with unsaved work asks first: the admin's unsaved-changes guard
  * answers the load, as it does a reload.
  *
- * @module admin/editor/edit-component
+ * @module admin/editor/components/edit-component
  */
 import { useCallback, useEffect, useRef } from "react";
 
-import { useComponentEditing } from "../pattern-capability-client";
-
+import { useComponentEditing } from "../../pattern-capability-client";
 import {
   addressWithoutSection,
   documentBuilderPath,
   sectionAddress,
-} from "./mount/builder-address";
+} from "../mount/builder-address";
 
 /** The query parameter naming where the component view goes back to. */
 const RETURN_PARAM = "return";

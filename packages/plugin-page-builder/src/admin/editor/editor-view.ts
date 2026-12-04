@@ -20,7 +20,8 @@ import type {
   SiteStyleInputs,
   useBoundCanvasRender,
 } from "./canvas/use-render-inputs";
-import type { useComponentSettingHold } from "./component-setting-hold";
+import type { useComponentSettingHold } from "./components/component-setting-hold";
+import type { ComponentView } from "./components/use-component-view";
 import type { EditorPanels } from "./editor-panels";
 import type {
   ReadMediaSummary,
@@ -29,7 +30,6 @@ import type {
 import type { EditorMount } from "./mount/use-editor-mount";
 import type { RegionEditingHost } from "./region-editing";
 import type { SetMode } from "./set-regions";
-import type { ComponentView } from "./use-component-view";
 
 /** Everything the shell's slots are filled from. */
 export type EditorView = EditorMount &

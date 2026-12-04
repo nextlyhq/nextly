@@ -9,7 +9,7 @@
  * answers: the author's grant, the component library and the component's
  * facts, which the mount reads once and hands in.
  *
- * @module admin/editor/use-component-view
+ * @module admin/editor/components/use-component-view
  */
 import {
   isComponentDocument,
@@ -27,8 +27,8 @@ import { useDocumentIdentity } from "@nextlyhq/plugin-sdk/admin";
 import type * as React from "react";
 import { useCallback, useState, type JSX } from "react";
 
-import type { ComponentLibraryRead } from "../component-library-client";
-import { useComponentEditing } from "../pattern-capability-client";
+import type { ComponentLibraryRead } from "../../component-library-client";
+import { useComponentEditing } from "../../pattern-capability-client";
 
 import {
   isStoreRow,

@@ -2,7 +2,7 @@
  * Which saved components and patterns the insert panel may offer while a
  * component's own definition is being edited.
  *
- * @module @nextlyhq/plugin-page-builder/admin/editor/offered-library
+ * @module @nextlyhq/plugin-page-builder/admin/editor/components/offered-library
  */
 import {
   componentReach,

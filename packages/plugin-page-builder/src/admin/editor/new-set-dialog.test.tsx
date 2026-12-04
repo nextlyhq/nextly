@@ -17,8 +17,8 @@ const sdk = vi.hoisted(() => ({
 vi.mock("@nextlyhq/plugin-sdk/admin", () => sdk);
 
 const opened = vi.hoisted(() => ({ openDocument: vi.fn() }));
-vi.mock("./edit-component", async importOriginal => ({
-  ...(await importOriginal<typeof import("./edit-component")>()),
+vi.mock("./components/edit-component", async importOriginal => ({
+  ...(await importOriginal<typeof import("./components/edit-component")>()),
   openDocument: opened.openDocument,
 }));
 
