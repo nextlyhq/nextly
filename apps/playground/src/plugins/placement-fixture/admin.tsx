@@ -25,20 +25,20 @@ function pageName(): string {
 
 export function Page() {
   return (
-    <main data-testid="placement-fixture-page">
+    <section data-testid="placement-fixture-page">
       <h1>Placement fixture: {pageName()}</h1>
-    </main>
+    </section>
   );
 }
 
 export function Hub() {
   return (
-    <main data-testid="placement-fixture-page">
+    <section data-testid="placement-fixture-page">
       <h1>Placement fixture: {UNPLACED_PAGES.hub}</h1>
       <a href={pageHref(UNPLACED_SLUG, UNPLACED_PAGES.hidden)}>
         Open the hidden page
       </a>
-    </main>
+    </section>
   );
 }
 

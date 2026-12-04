@@ -196,6 +196,10 @@ test("sends someone who may not open the marked main page where the item would g
     await places.click();
     // The first of its panel's items they may open: the guide.
     await expect(fixturePage(page, "guide")).toBeVisible();
+    // Seeing the plugin's item grants nothing: the main page still refuses
+    // them by its own permission.
+    await gotoAdmin(page, `${PLACED}/main`);
+    await expect(fixturePage(page, "main")).toHaveCount(0);
   } finally {
     await page.close();
   }

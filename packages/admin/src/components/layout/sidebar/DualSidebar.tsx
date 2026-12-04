@@ -226,8 +226,13 @@ export function DualSidebar({
   );
 
   const visibleStandalonePlugins = useMemo(
-    () => standalonePluginsVisibleTo(standalonePlugins, capabilities),
-    [standalonePlugins, capabilities]
+    () =>
+      standalonePluginsVisibleTo(
+        standalonePlugins,
+        capabilities,
+        hasPermission
+      ),
+    [standalonePlugins, capabilities, hasPermission]
   );
 
   const visibleStandaloneIds = useMemo(
