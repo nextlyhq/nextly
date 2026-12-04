@@ -46,7 +46,7 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   devicePreferenceStore: () => ({ read: () => null, write: () => undefined }),
 }));
 
-vi.mock("../header-footer-pictures", () => ({
+vi.mock("../../header-footer-pictures", () => ({
   useDocumentPictures: () => (documents: readonly unknown[]) => (
     <span data-testid="template-picture">{documents.length}</span>
   ),
@@ -65,8 +65,8 @@ const actions = vi.hoisted(() => ({
     refusals: [],
   })),
 }));
-vi.mock("../entry-designs-client", async importOriginal => ({
-  ...(await importOriginal<typeof import("../entry-designs-client")>()),
+vi.mock("../../entry-designs-client", async importOriginal => ({
+  ...(await importOriginal<typeof import("../../entry-designs-client")>()),
   // A dry run, which the dialog asks as it opens, accepts and starts from
   // Article; anything else is the create, recorded.
   runTemplateAction: (action: { collection: string }, dryRun?: boolean) =>

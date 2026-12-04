@@ -9,7 +9,7 @@
  * props this file passes; what the panel does with them is the builder's
  * suite.
  *
- * @module admin/editor/editor-panels.components.test
+ * @module admin/editor/panels/editor-panels.components.test
  */
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -32,7 +32,7 @@ vi.mock("@nextlyhq/builder/shell", async importOriginal => {
   };
 });
 
-vi.mock("../pattern-library-client", async importOriginal => {
+vi.mock("../../pattern-library-client", async importOriginal => {
   const real = await importOriginal<Record<string, unknown>>();
   return {
     ...real,

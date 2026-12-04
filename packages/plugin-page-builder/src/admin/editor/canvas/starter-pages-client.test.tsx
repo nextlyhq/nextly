@@ -49,7 +49,7 @@ vi.mock("@nextlyhq/builder/shell", () => ({
   },
 }));
 
-vi.mock("../section-pictures", () => ({
+vi.mock("../panels/section-pictures", () => ({
   usePictureRender: () => () => null,
 }));
 

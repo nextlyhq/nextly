@@ -53,38 +53,38 @@ import {
   SET_HOMEPAGE_ACTION,
   setHomepageText,
   setHomepageTitle,
-} from "../../home-page/words";
-import { PAGE_BUILDER_PLUGIN_NAME } from "../../library-contract";
+} from "../../../home-page/words";
+import { PAGE_BUILDER_PLUGIN_NAME } from "../../../library-contract";
 import {
   pagesSearchPath,
   PAGES_SEARCH_LIMIT_MAX,
   type PageItem,
   type PageReference,
   type PagesSearchResponse,
-} from "../../pages-search-contract";
+} from "../../../pages-search-contract";
 import {
   HEADER_FOOTER_IN_CODE_LINE,
   useHeaderFooterInCode,
-} from "../header-footer-in-code";
+} from "../../header-footer-in-code";
 import {
   useHomePage,
   useSetHomePage,
   type HomePageState,
-} from "../home-page-client";
-import { useNewPageDialog } from "../new-page/new-page-dialog";
-import { deletePage, duplicatePage, renamePage } from "../pages-client";
+} from "../../home-page-client";
+import { useNewPageDialog } from "../../new-page/new-page-dialog";
+import { deletePage, duplicatePage, renamePage } from "../../pages-client";
+import { SITE_HEADER_FOOTER_DOCS_HREF } from "../double-header-notice";
+import { HeaderFooterGroup } from "../header-footer-group";
+import { builderAddress } from "../mount/builder-address";
+import { pagesFoldsStoreFor } from "../mount/editor-preference-stores";
+import { useGroupFolds } from "../shared/group-folds";
+import { RenameField } from "../shared/rename-field";
+import { whenDrawn } from "../shared/when-drawn";
 
 import {
   CollectionTemplatesGroup,
   TEMPLATES_GROUP,
 } from "./collection-templates-group";
-import { SITE_HEADER_FOOTER_DOCS_HREF } from "./double-header-notice";
-import { HeaderFooterGroup } from "./header-footer-group";
-import { builderAddress } from "./mount/builder-address";
-import { pagesFoldsStoreFor } from "./mount/editor-preference-stores";
-import { useGroupFolds } from "./shared/group-folds";
-import { RenameField } from "./shared/rename-field";
-import { whenDrawn } from "./shared/when-drawn";
 
 /** How long typing must pause before the list is searched. */
 const SEARCH_DEBOUNCE_MS = 150;

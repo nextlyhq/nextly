@@ -254,7 +254,7 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async importOriginal => ({
  */
 const unsavedWorkTold: boolean[] = [];
 
-vi.mock("./editor/pages-panel", () => ({
+vi.mock("./editor/panels/pages-panel", () => ({
   usePagesPanel: () => ({
     currentPage: null,
     settingsRequest: undefined,

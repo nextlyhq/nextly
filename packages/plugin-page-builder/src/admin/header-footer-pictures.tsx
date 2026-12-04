@@ -30,7 +30,7 @@ import { readSiteStyleRecord } from "../site-style-record";
 
 import { usePictureContext } from "./editor/canvas/canvas-page-context";
 import { PLUGIN_SOURCE } from "./editor/mount/stored-document";
-import { usePictureRender } from "./editor/section-pictures";
+import { usePictureRender } from "./editor/panels/section-pictures";
 import { useSiteStyle } from "./site-style-client";
 
 /** The icon a set's picture shows when it can't be drawn. */

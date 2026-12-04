@@ -11,7 +11,7 @@
  * here what it means on save: every `core/` block, and no placed component,
  * whose type is the engine's own `nextly/component-instance`.
  *
- * @module @nextlyhq/plugin-page-builder/admin/editor/field-allow
+ * @module @nextlyhq/plugin-page-builder/admin/editor/panels/field-allow
  */
 import {
   COMPONENT_INSTANCE_TYPE,

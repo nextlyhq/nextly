@@ -16,7 +16,7 @@
  * entry page's miniature is: a picture composed at the desktop width answers
  * its responsive rules for that width rather than the admin window's.
  *
- * @module @nextlyhq/plugin-page-builder/admin/editor/section-pictures
+ * @module @nextlyhq/plugin-page-builder/admin/editor/panels/section-pictures
  */
 import {
   previewContainerFor,
@@ -32,11 +32,10 @@ import {
 import { usePluginClientConfig } from "@nextlyhq/plugin-sdk/admin";
 import { useCallback, useId, useMemo, type ReactNode } from "react";
 
-import { siteSheet, type SiteStyleData } from "../../site-style";
-import { entryBlockResolver } from "../entry-block-resolver";
-import { pageRenderInputs, readDocumentLimits } from "../page-render-inputs";
-
-import { PLUGIN_SOURCE } from "./mount/stored-document";
+import { siteSheet, type SiteStyleData } from "../../../site-style";
+import { entryBlockResolver } from "../../entry-block-resolver";
+import { pageRenderInputs, readDocumentLimits } from "../../page-render-inputs";
+import { PLUGIN_SOURCE } from "../mount/stored-document";
 
 /** The icon a saved section's tile shows when its picture can't be drawn. */
 const SAVED_SECTION_ICON = "section";

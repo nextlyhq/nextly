@@ -23,7 +23,7 @@
  * Hidden from an author who may not read templates: the read is refused, and
  * the group is not drawn at all.
  *
- * @module admin/editor/collection-templates-group
+ * @module admin/editor/panels/collection-templates-group
  */
 import { ReuseMark } from "@nextlyhq/builder";
 import { GroupToggle, type GroupFolds } from "@nextlyhq/builder/shell";
@@ -40,30 +40,30 @@ import {
 import { Plus } from "lucide-react";
 import * as React from "react";
 
-import { PAGE_BUILDER_PLUGIN_NAME } from "../../library-contract";
+import { PAGE_BUILDER_PLUGIN_NAME } from "../../../library-contract";
 import {
   TEMPLATE_COLLECTION_CHOICES_ROUTE_PATH,
   type TemplateCollectionChoice,
   type TemplateCollectionChoicesResponse,
-} from "../../templates/template-actions-contract";
+} from "../../../templates/template-actions-contract";
 import {
   TEMPLATES_PANEL_ROUTE_PATH,
   type CollectionWithPages,
   type PanelTemplate,
   type TemplatesPanelResponse,
-} from "../../templates/templates-panel-contract";
+} from "../../../templates/templates-panel-contract";
 import {
   builderHref,
   OWN_DESIGN_WORDS,
   TEMPLATE_INTRO_WORDS,
-} from "../entry-designs-client";
-import { useDocumentPictures } from "../header-footer-pictures";
-import { useRefreshOnReturn } from "../refresh-on-return";
+} from "../../entry-designs-client";
+import { useDocumentPictures } from "../../header-footer-pictures";
+import { useRefreshOnReturn } from "../../refresh-on-return";
 import {
   TemplateCreateDialog,
   type TemplateCreateFacts,
-} from "../TemplateCreateDialog";
-import { TemplateIntro } from "../TemplateIntro";
+} from "../../TemplateCreateDialog";
+import { TemplateIntro } from "../../TemplateIntro";
 
 /** The group's key in the panel's fold memory, and where a reveal finds it. */
 export const TEMPLATES_GROUP = "collection-templates";

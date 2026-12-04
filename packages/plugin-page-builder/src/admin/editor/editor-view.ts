@@ -22,12 +22,12 @@ import type {
 } from "./canvas/use-render-inputs";
 import type { useComponentSettingHold } from "./components/component-setting-hold";
 import type { ComponentView } from "./components/use-component-view";
-import type { EditorPanels } from "./editor-panels";
 import type {
   ReadMediaSummary,
   SearchMediaSummaries,
 } from "./inspector/media-summary-reader";
 import type { EditorMount } from "./mount/use-editor-mount";
+import type { EditorPanels } from "./panels/editor-panels";
 import type { RegionEditingHost } from "./region-editing";
 import type { SetMode } from "./set-regions";
 

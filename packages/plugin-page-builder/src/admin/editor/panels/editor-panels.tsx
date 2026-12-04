@@ -5,7 +5,7 @@
  * that open one from elsewhere on the surface, and the library the Add panel
  * may offer.
  *
- * @module @nextlyhq/plugin-page-builder/admin/editor/editor-panels
+ * @module @nextlyhq/plugin-page-builder/admin/editor/panels/editor-panels
  */
 import {
   allBlocks,
@@ -51,27 +51,29 @@ import {
 } from "react";
 import type { Control, FieldValues } from "react-hook-form";
 
-import type { ComponentLibraryRead } from "../component-library-client";
-import { lazyPart } from "../lazy-part";
-import { usePageLayoutSettings, type RegionCardFacts } from "../page-layout";
+import type { ComponentLibraryRead } from "../../component-library-client";
+import { lazyPart } from "../../lazy-part";
+import { usePageLayoutSettings, type RegionCardFacts } from "../../page-layout";
 import {
   usePatternLibrary,
   type LibraryReadState,
-} from "../pattern-library-client";
-
-import { usePictureContext } from "./canvas/canvas-page-context";
+} from "../../pattern-library-client";
+import { usePictureContext } from "../canvas/canvas-page-context";
 import {
   useCanvasPreviewMode,
   type CanvasPreviewMode,
-} from "./canvas/canvas-preview-mode";
-import type { CanvasInputs, SiteStyleInputs } from "./canvas/use-render-inputs";
+} from "../canvas/canvas-preview-mode";
+import type {
+  CanvasInputs,
+  SiteStyleInputs,
+} from "../canvas/use-render-inputs";
 import {
   offeredSelfOf,
   withoutSelf,
   withoutSelfPatterns,
   type ComponentGraph,
-} from "./components/offered-library";
-import type { ComponentView } from "./components/use-component-view";
+} from "../components/offered-library";
+import type { ComponentView } from "../components/use-component-view";
 import {
   DesignFonts,
   DesignPanel,
@@ -80,33 +82,22 @@ import {
   ReportStylesMatches,
   type DesignRevealRequest,
   type DesignView,
-} from "./design-panel";
-import { readSiteHeaderFooter } from "./double-header-notice";
+} from "../design-panel";
+import { readSiteHeaderFooter } from "../double-header-notice";
 import {
   useEmptyRegionBands,
   type EmptyRegionBands,
-} from "./empty-region-bands";
-import {
-  admitsComponents,
-  allowedPalette,
-  patternsAdmitted,
-  useFieldAllow,
-} from "./field-allow";
-import { useLookEditing, type LookEditingState } from "./look-editing";
+} from "../empty-region-bands";
+import { useLookEditing, type LookEditingState } from "../look-editing";
 import {
   checklistStoreFor,
   designFoldsStoreFor,
-} from "./mount/editor-preference-stores";
-import type { EditorMount } from "./mount/use-editor-mount";
-import { usePagesPanel, type PagesPanelMount } from "./pages-panel";
-import {
-  useSectionPictures,
-  type SectionPictureInputs,
-} from "./section-pictures";
-import { usePageRegions, type SelectedRegion } from "./selected-region";
-import type { SetMode } from "./set-regions";
-import type { FontRolesTab as FontRolesTabPart } from "./site-font-roles-tab";
-import type { SiteFontsScreen as SiteFontsScreenPart } from "./site-style-fonts";
+} from "../mount/editor-preference-stores";
+import type { EditorMount } from "../mount/use-editor-mount";
+import { usePageRegions, type SelectedRegion } from "../selected-region";
+import type { SetMode } from "../set-regions";
+import type { FontRolesTab as FontRolesTabPart } from "../site-font-roles-tab";
+import type { SiteFontsScreen as SiteFontsScreenPart } from "../site-style-fonts";
 import {
   offerableFaces,
   offerableTokens,
@@ -116,8 +107,20 @@ import {
   TokensStudio,
   VariablesTab,
   type OpenPage,
-} from "./site-style-studios";
-import type { TextStylesTab as TextStylesTabPart } from "./site-text-styles-tab";
+} from "../site-style-studios";
+import type { TextStylesTab as TextStylesTabPart } from "../site-text-styles-tab";
+
+import {
+  admitsComponents,
+  allowedPalette,
+  patternsAdmitted,
+  useFieldAllow,
+} from "./field-allow";
+import { usePagesPanel, type PagesPanelMount } from "./pages-panel";
+import {
+  useSectionPictures,
+  type SectionPictureInputs,
+} from "./section-pictures";
 
 /**
  * The Fonts screen, fetched when it first opens over the Design panel rather
@@ -125,7 +128,7 @@ import type { TextStylesTab as TextStylesTabPart } from "./site-text-styles-tab"
  * author who never opens it.
  */
 const SiteFontsScreen: typeof SiteFontsScreenPart = lazyPart(() =>
-  import("./site-style-fonts").then(m => m.SiteFontsScreen)
+  import("../site-style-fonts").then(m => m.SiteFontsScreen)
 );
 
 /**
@@ -133,7 +136,7 @@ const SiteFontsScreen: typeof SiteFontsScreenPart = lazyPart(() =>
  * the tab first draws them, as the text styles are.
  */
 const FontRolesTab: typeof FontRolesTabPart = lazyPart(() =>
-  import("./site-font-roles-tab").then(m => m.FontRolesTab)
+  import("../site-font-roles-tab").then(m => m.FontRolesTab)
 );
 
 /**
@@ -141,7 +144,7 @@ const FontRolesTab: typeof FontRolesTabPart = lazyPart(() =>
  * Body and Headings fonts are.
  */
 const TextStylesTab: typeof TextStylesTabPart = lazyPart(() =>
-  import("./site-text-styles-tab").then(m => m.TextStylesTab)
+  import("../site-text-styles-tab").then(m => m.TextStylesTab)
 );
 
 /** A key for the document the editor has open, from its identity. */

@@ -22,7 +22,7 @@ vi.mock("./site-style-tokens-studio", async importOriginal => {
 
 // One import for the file: a module imported once is not imported again.
 beforeAll(async () => {
-  await import("./editor-panels");
+  await import("./panels/editor-panels");
 });
 
 describe("the editor's panels", () => {

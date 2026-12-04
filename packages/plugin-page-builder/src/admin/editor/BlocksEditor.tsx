@@ -87,15 +87,8 @@ import {
   useAppliedConditionsSwitch,
   useConditionServices,
 } from "./conditions/editor-conditions";
-import {
-  EditorInsertPicker,
-  editorPanelRenderer,
-  useEditorPanels,
-  type EditorPanels,
-} from "./editor-panels";
 import { useEditorSettings, usePageFacts } from "./editor-settings";
 import type { CardVerbs, EditorView } from "./editor-view";
-import { FieldAllowContext, type FieldAllow } from "./field-allow";
 import { EditorHiddenColours } from "./hidden-colours";
 import { useBlockCustomCss } from "./inspector/block-custom-css";
 import { editorInspector } from "./inspector/editor-inspector";
@@ -117,6 +110,13 @@ import {
 import { useOpenAtSection } from "./mount/use-open-at-section";
 import { usePageCheckFacts } from "./page-check-facts";
 import { usePageDataCount } from "./page-read-meter";
+import {
+  EditorInsertPicker,
+  editorPanelRenderer,
+  useEditorPanels,
+  type EditorPanels,
+} from "./panels/editor-panels";
+import { FieldAllowContext, type FieldAllow } from "./panels/field-allow";
 import { useProvidedChecks } from "./provided-checks";
 import { recentColoursStore } from "./recent-colours-store";
 import { regionRefusal } from "./region-card";

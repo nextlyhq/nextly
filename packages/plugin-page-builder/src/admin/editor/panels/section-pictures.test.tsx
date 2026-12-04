@@ -20,7 +20,7 @@
  *   one missing from them shows the saved section's icon, not a broken
  *   picture.
  *
- * @module admin/editor/section-pictures.test
+ * @module admin/editor/panels/section-pictures.test
  */
 import {
   COMPONENT_INSTANCE_TYPE,
@@ -37,14 +37,14 @@ import { act, cleanup, render } from "@testing-library/react";
 import type { JSX } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { SiteStyleData } from "../../site-style";
+import type { SiteStyleData } from "../../../site-style";
 
 import {
   useSectionPictures,
   type SectionPictureInputs,
 } from "./section-pictures";
 
-vi.mock("../entry-block-resolver", async () => {
+vi.mock("../../entry-block-resolver", async () => {
   const { createBlockResolver, defineBlock } = await import(
     "@nextlyhq/blocks-react"
   );

@@ -9,7 +9,7 @@
  * The tab's parts are read from what the editor hands the Design panel, not
  * drawn: what each part draws is the builder's suite.
  *
- * @module admin/editor/editor-panels.text-tab.test
+ * @module admin/editor/panels/editor-panels.text-tab.test
  */
 import type * as React from "react";
 import { describe, expect, it, vi } from "vitest";
@@ -18,16 +18,18 @@ import { describe, expect, it, vi } from "vitest";
  * Each part fetched later is drawn as a stand-in that keeps its fetch, so
  * the test can ask which part an element is.
  */
-vi.mock("../lazy-part", async importOriginal => ({
+vi.mock("../../lazy-part", async importOriginal => ({
   ...(await importOriginal<Record<string, unknown>>()),
   lazyPart: (load: () => Promise<unknown>) =>
     Object.assign(() => null, { load }),
 }));
 
 const { editorPanelRenderer } = await import("./editor-panels");
-const { FontRolesTab } = await import("./site-font-roles-tab");
-const { TextStylesTab } = await import("./site-text-styles-tab");
-const { PageVariablesTab, VariablesTab } = await import("./site-style-studios");
+const { FontRolesTab } = await import("../site-font-roles-tab");
+const { TextStylesTab } = await import("../site-text-styles-tab");
+const { PageVariablesTab, VariablesTab } = await import(
+  "../site-style-studios"
+);
 
 /** The page open in the editor, not yet saved. */
 const OPEN_DOCUMENT = { nodes: [] };

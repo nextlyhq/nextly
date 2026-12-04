@@ -15,7 +15,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { PageItem, PageReference } from "../../pages-search-contract";
+import type { PageItem, PageReference } from "../../../pages-search-contract";
 
 interface Read {
   plugin: string;
@@ -81,7 +81,7 @@ vi.mock("./collection-templates-group", () => ({
 }));
 
 // The Header & footer group reads its own routes; it is tested on its own.
-vi.mock("./header-footer-group", () => ({
+vi.mock("../header-footer-group", () => ({
   HeaderFooterGroup: () => (
     <section aria-label="Header & footer">
       <button type="button" aria-label="Header & footer, 2" />
@@ -99,7 +99,7 @@ const client = {
     vi.fn<(page: PageReference, title: string) => Promise<PageItem>>(),
   deletePage: vi.fn<(page: PageReference) => Promise<PageReference>>(),
 };
-vi.mock("../pages-client", () => ({
+vi.mock("../../pages-client", () => ({
   createPage: (request: { collection: string; title: string }) =>
     client.createPage(request),
   duplicatePage: (page: PageReference) => client.duplicatePage(page),
@@ -116,7 +116,7 @@ let homeRead: unknown = {
   pages: "pages",
 };
 const setHomePage = vi.fn<(id: string | null) => Promise<unknown>>();
-vi.mock("../home-page-client", () => ({
+vi.mock("../../home-page-client", () => ({
   useHomePage: () => homeRead,
   useSetHomePage: (onRefused: (error: Error) => void) => (id: string | null) =>
     setHomePage(id).catch((error: Error) => {
@@ -138,7 +138,7 @@ const newPage = {
   opened: [] as string[],
   onScreen: undefined as { unsavedWork: boolean; title: string } | undefined,
 };
-vi.mock("../new-page/new-page-dialog", () => ({
+vi.mock("../../new-page/new-page-dialog", () => ({
   useNewPageDialog: (onScreen: { unsavedWork: boolean; title: string }) => {
     newPage.onScreen = onScreen;
     return {

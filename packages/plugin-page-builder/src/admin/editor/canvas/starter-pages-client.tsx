@@ -33,7 +33,7 @@ import {
   type StarterPagesResponse,
 } from "../../../starter-pages/starter-pages-contract";
 import type { EditorView } from "../editor-view";
-import { usePictureRender } from "../section-pictures";
+import { usePictureRender } from "../panels/section-pictures";
 
 /** The icon a starter's tile shows when its picture can't be drawn. */
 const STARTER_ICON = "section";
