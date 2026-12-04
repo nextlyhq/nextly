@@ -25,6 +25,7 @@ import { warnAboutUnusableProviders } from "../domains/email/boot-check";
 import { warnAboutLateQueuedEmail } from "../domains/email/queued-email-warning";
 import { getEmailProviderRegistry } from "../domains/email/services/email-provider-registry";
 import { ownershipFromConfig } from "../domains/email/template-ownership";
+import { recordSiteFirstStarted } from "../domains/health/scheduled-work-times";
 import { provisionUserFieldStorage } from "../domains/users/services/provision-user-field-storage";
 
 import { isProductionStart } from "./production-start";
@@ -115,6 +116,7 @@ async function repairSqliteTimestampsOnce(building: boolean): Promise<void> {
  * Run idempotent post-initialization tasks after services are registered.
  *
  * - Seeds built-in email templates (welcome, password-reset, email-verification, layout)
+ * - Records when the site first started, once (`recordSiteFirstStarted`)
  *
  * The user fields are not here: the start waits for them
  * (`provisionUserFieldsAtStart`), for the reason given there.
@@ -150,6 +152,19 @@ export async function runPostInitTasks(): Promise<void> {
 
   // SQLite's timestamp repairs, once: see `repairSqliteTimestampsOnce`.
   await repairSqliteTimestampsOnce(building);
+
+  // When the site first started, written by the first start and kept, so the
+  // scheduled-work health read can give a new site an hour to set up its
+  // jobs trigger. A site that existed before this was recorded writes it now.
+  // Not in `next build`, which writes nothing: the first start after it does.
+  if (!building) {
+    try {
+      await recordSiteFirstStarted(getService("metaService"), new Date());
+    } catch {
+      // Meta may not be registered, or its table may not exist yet: the next
+      // start records it. Nothing here may stop the app starting.
+    }
+  }
 
   // Name each configured translated unique field whose per-language index is not there yet. The
   // boot never creates it, so until a migration or `db:sync` does, the rule is not enforced.

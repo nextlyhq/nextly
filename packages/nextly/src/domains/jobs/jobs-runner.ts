@@ -14,6 +14,7 @@ import { nextly } from "../../direct-api/nextly";
 import { NextlyError } from "../../errors";
 import { listRoleSlugsForUserStrict } from "../../services/lib/permissions";
 import type { RunAsDeps, RunAsUser } from "../../shared/lib/resolve-run-as";
+import { recordJobsPassStarted } from "../health/scheduled-work-times";
 
 import type { JobRegistry } from "./job-registry";
 import { DEFAULT_RETENTION_MS, resolveRetentionMs } from "./job-retention";
@@ -296,6 +297,13 @@ export async function runJobsPass(
   options?: RunJobsPassOptions
 ): Promise<RunJobsResult> {
   const repository = new JobsRepository(adapter);
+
+  // When this pass started, recorded first, before anything is claimed, so
+  // the health read can tell a running trigger from a stopped one. Only here:
+  // a job run on demand (`runJobNow`) says nothing about the schedule. A
+  // failed record never stops the pass: refusing the work over it would stop
+  // the very runner the record watches.
+  await recordJobsPassStarted(adapter, options).catch(() => undefined);
 
   // BEFORE the drain, so the pass that queues a sweep is also the pass that
   // runs it. Queueing afterwards would leave every sweep waiting for the NEXT
