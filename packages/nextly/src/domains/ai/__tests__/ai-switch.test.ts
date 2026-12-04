@@ -59,15 +59,25 @@ describe("an AI plugin while AI is locked off", () => {
       [aiPackage],
       { environment: { NEXTLY_AI: "on" } },
     ],
-    [
-      "the AI plugin is turned off",
-      [{ ...aiPackage, enabled: false }],
-      { environment: { NEXTLY_AI: "off" } },
-    ],
     ["no plugin provides AI", [seo], { environment: { NEXTLY_AI: "off" } }],
   ] as const)("lets the start go on when %s", (_label, plugins, sources) => {
     expect(
       refusalOf(() => refuseAIPluginsUnderLock([...plugins], sources))
     ).toBeUndefined();
+  });
+
+  it("stops the start for an AI plugin turned off too, whose setup still runs at a start", () => {
+    // A plugin definition as the config holds it, carrying its own switch.
+    const turnedOff = { ...aiPackage, enabled: false };
+    expect(
+      refusalOf(() =>
+        refuseAIPluginsUnderLock([turnedOff], {
+          environment: { NEXTLY_AI: "off" },
+        } as const)
+      )
+    ).toMatchObject({
+      reason: "ai-plugin-while-ai-off",
+      plugins: ["@nextlyhq/ai"],
+    });
   });
 });

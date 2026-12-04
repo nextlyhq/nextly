@@ -96,15 +96,22 @@ export function describeAILockAtStart(dialect: TestDialect): void {
         expect(fetched).not.toHaveBeenCalled();
       }, 180_000);
 
-      it("lets the start go on when the AI plugin is turned off", async () => {
+      it("stops the start for an AI plugin turned off too, before its setup runs", async () => {
+        // A turned-off plugin's `setup` runs at a start (the schema is the same
+        // either way), so it is refused like an enabled one.
         vi.stubEnv(AI_LOCK_VARIABLE, "off");
         const { ran, plugin } = watchedAIPlugin({ enabled: false });
-        const site = await boot(dialect, [plugin]);
-        try {
-          expect(ran.init).toBe(0);
-        } finally {
-          await site.destroy();
-        }
+        const refused = await boot(dialect, [plugin]).then(
+          async site => {
+            await site.destroy();
+            return undefined;
+          },
+          (error: unknown) => error
+        );
+        expect(
+          NextlyError.is(refused) ? refused.logContext : refused
+        ).toMatchObject({ reason: "ai-plugin-while-ai-off" });
+        expect(ran).toEqual({ setup: 0, init: 0, service: 0 });
       }, 180_000);
 
       it("starts the same plugin when AI isn't locked off", async () => {

@@ -42,7 +42,9 @@ The preset roles (Admin, Editor, Author, Viewer) apply their own rules to a decl
 permission: Admin takes every plugin permission, and Viewer a plugin's `read`. A permission
 can name the presets it is for instead (`@experimental`). Each one named takes it as its own
 meaning allows, so an Editor or an Author takes a plugin permission named for them, though
-an Author never takes a `manage` and a Viewer only a `read`. The grants are applied again at
+an Author never takes a `manage` and a Viewer only a `read`. On a collection's resource, a
+named role takes it only if the site opens that collection to the role too, so closing the
+collection closes the permission. The grants are applied again at
 every seeding, so a site that adds your plugin later, or upgrades, gets the same ones. A
 permission that opens private data names none, `presets: []`, so only a role an
 administrator grants it to holds it:

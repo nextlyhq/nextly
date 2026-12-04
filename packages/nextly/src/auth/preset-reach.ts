@@ -137,8 +137,11 @@ export interface PresetReachInputs {
  *   where neither does, none.
  * - A permission an app or a plugin declares with `presets` reaches those. A
  *   plugin's is also for them: each takes it as its own meaning allows, an
- *   Editor or an Author included (`resolvePreset`). One declared without them
- *   reaches every preset, as each one's rule decides (only Admin takes a
+ *   Editor or an Author included (`resolvePreset`). On a collection's
+ *   resource it reaches only those the collection is opened to as well, so a
+ *   site that closes the collection, by its own `grants.presets` or the
+ *   app's `presetGrants`, closes the permission too. One declared without
+ *   them reaches every preset, as each one's rule decides (only Admin takes a
  *   plugin's permission, and Viewer its read).
  * - Everything else, the framework's own resources and Singles among them,
  *   reaches every preset, as before.
@@ -155,20 +158,29 @@ export function presetReachOf(inputs: PresetReachInputs): PresetReach {
     }
     return set;
   };
+  // The presets a collection is opened to: the configuration's word, else the
+  // grandfather record's, else none. Read the same way for the collection's
+  // own permissions and for a declared one on its resource.
+  const openedTo = (slug: string): readonly string[] =>
+    declarations.collections.get(slug) ?? grandfathered.get(slug) ?? [];
   return {
     presetsFor(permission: PresetPermission) {
       if (permission.owner !== null) {
         const key = permissionKey(permission.action, permission.resource);
         const declared = declarations.permissions.get(key);
-        return declared === undefined
-          ? undefined
-          : setOf(`permission:${key}`, declared);
+        if (declared === undefined) return undefined;
+        if (!collections.has(permission.resource)) {
+          return setOf(`permission:${key}`, declared);
+        }
+        const opened = new Set(openedTo(permission.resource));
+        return setOf(
+          `permission:${key}`,
+          declared.filter(preset => opened.has(preset))
+        );
       }
       const slug = permission.resource;
       if (!collections.has(slug)) return undefined;
-      const opened =
-        declarations.collections.get(slug) ?? grandfathered.get(slug) ?? [];
-      return setOf(`collection:${slug}`, opened);
+      return setOf(`collection:${slug}`, openedTo(slug));
     },
   };
 }

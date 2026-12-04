@@ -3877,6 +3877,13 @@ export async function resolveBootPlugins(config: NextlyServiceConfig): Promise<{
     consent: pluginConsent,
     declared: preSetup,
   });
+  // A `setup` transformer can add a plugin; the lock is read again over the
+  // final list, before any plugin's `init`, so one it added that provides AI
+  // is refused as a declared one is.
+  refuseAIPluginsUnderLock(transformed.config.plugins ?? [], {
+    environment: process.env,
+    configuration: config.ai === "off",
+  });
   // The unmatched-consent warnings are judged against the FINAL list — the
   // configuration that actually runs and receives the grants. Judged on the
   // pre-transform list, a `setup` transformer removing a listed plugin

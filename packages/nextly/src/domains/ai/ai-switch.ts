@@ -47,10 +47,9 @@ export function aiLockedOff(sources: AILockSources): boolean {
   return aiLockSource(sources) !== null;
 }
 
-/** A plugin as the lock reads it: its name, whether it is on, what it provides. */
+/** A plugin as the lock reads it: its name and what it provides. */
 export interface LockedPlugin {
   name: string;
-  enabled?: boolean;
   provides?: readonly string[];
 }
 
@@ -58,10 +57,13 @@ export interface LockedPlugin {
  * Stops a start that configures an AI-providing plugin while AI is locked
  * off, naming the plugin and the switch that set the lock.
  *
- * Called when the start resolves its plugin list, before any plugin's `setup`
- * or `init` runs, so a refused plugin registers no task, permission or route
- * and makes no request. A plugin turned off (`enabled: false`) is left alone,
- * as everywhere else in the start; a plugin providing nothing AI is unaffected.
+ * Called where a plugin list is resolved, before any plugin's `setup` or
+ * `init` runs, and again over the list the `setup` transformers return, so a
+ * refused plugin registers no task, permission or route and makes no request.
+ * A plugin turned off (`enabled: false`) is refused too: its `setup` still
+ * runs at a start, which keeps the schema the same either way, so leaving it
+ * alone would run an AI plugin's code while AI is off. A plugin providing
+ * nothing AI is unaffected.
  */
 export function refuseAIPluginsUnderLock(
   plugins: readonly LockedPlugin[],
@@ -70,11 +72,7 @@ export function refuseAIPluginsUnderLock(
   const source = aiLockSource(sources);
   if (source === null) return;
   const providing = plugins
-    .filter(
-      plugin =>
-        plugin.enabled !== false &&
-        (plugin.provides ?? []).includes(AI_CAPABILITY)
-    )
+    .filter(plugin => (plugin.provides ?? []).includes(AI_CAPABILITY))
     .map(plugin => plugin.name);
   if (providing.length === 0) return;
   const by =
