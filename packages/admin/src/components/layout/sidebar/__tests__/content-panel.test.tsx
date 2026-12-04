@@ -45,6 +45,8 @@ type FixtureCollection = {
     order?: number;
   };
   workflow?: { slug: string; label: string } | null;
+  /** Marked as the server marks a collection removed from code. */
+  removedFromCode?: true;
 };
 type FixtureSingle = {
   id: string;
