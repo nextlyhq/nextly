@@ -28,6 +28,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
 import { defineCollection, defineConfig, number, text } from "../../../config";
 import { createAdapter } from "../../../database/factory";
+import { SchemaEventsRepository } from "../../../domains/schema/events/schema-events-repository";
 import { setNonInteractive } from "../../../domains/schema/migrate/can-prompt";
 import {
   createTestNextly,
@@ -273,9 +274,25 @@ describe.each(getConfiguredTestDialects())(
       expect(filesListed(report)).toEqual(filesOnDisk());
       for (const message of created.said) expect(message).not.toContain(dir);
 
-      // The files listed are the ones that run.
+      // The files listed are the ones that run: the ledger records each
+      // listed migration applied, with how long its statements took, which
+      // `migrate:status` shows.
       const applied = await migrate(first);
       expect(applied.refused, applied.said).toBe(false);
+      const ledger = await new SchemaEventsRepository(
+        instance!.adapter.getDrizzle(),
+        dialect
+      ).listFileApplies();
+      const appliedRows = ledger.filter(row => row.status === "applied");
+      expect(appliedRows.map(row => row.filename).sort()).toEqual(
+        filesListed(report)
+          .filter(path => path.endsWith(".sql"))
+          .map(path => path.slice("migrations/".length))
+      );
+      for (const row of appliedRows) {
+        expect(row.durationMs, row.filename ?? "").toEqual(expect.any(Number));
+        expect(row.durationMs).toBeGreaterThanOrEqual(0);
+      }
     });
 
     it("a deletion and a settings change are listed under their entity", async () => {
