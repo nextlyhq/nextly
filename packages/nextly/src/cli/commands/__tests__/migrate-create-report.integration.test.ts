@@ -12,6 +12,9 @@
  * file written but not listed, or listed but not written, is caught. The
  * first migration is then applied, so the files listed are the ones that run.
  *
+ * On per-language storage, as every installation keeps its translated fields: the
+ * translated collection's per-language table is a file of its own beside the migration.
+ *
  * The commands are driven themselves (`runMigrateCreate`, `runMigrate`)
  * against a project directory and a database of the test's own, as
  * `migrate-create-lists-deletions.integration.test.ts` drives them.
@@ -22,6 +25,7 @@ import { join, relative } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
 import { defineCollection, defineConfig, number, text } from "../../../config";
 import { createAdapter } from "../../../database/factory";
 import { setNonInteractive } from "../../../domains/schema/migrate/can-prompt";
@@ -38,6 +42,8 @@ import type { CommandContext } from "../../program";
 import { createLogger } from "../../utils/logger";
 import { runMigrate } from "../migrate";
 import { runMigrateCreate } from "../migrate-create";
+
+perLanguageStorageSuite();
 
 /** The config the commands load, set by each step before it runs them. */
 const loaded = vi.hoisted(() => ({

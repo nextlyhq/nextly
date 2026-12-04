@@ -255,6 +255,12 @@ import {
   startMovedError,
   underWriterHold,
 } from "./writer-hold";
+import {
+  besideFileCaptures,
+  type DeclaredEntity,
+  mainMigrationCaptures,
+  type WrittenFile,
+} from "./written-files";
 
 /**
  * A field as its entity declares it.
@@ -614,6 +620,12 @@ export interface GenerateResult {
   permissionChanges: PermissionChange[];
   /** What the migration deletes, as its header names it; empty when it deletes nothing. */
   deletions: Deletion[];
+  /**
+   * Every file the run writes, with what each migration captures (`written-files.ts`): the
+   * migration, its snapshot, then the files beside it in the order they are written. On a dry
+   * run, the ones it would write.
+   */
+  written: WrittenFile[];
 }
 
 /** The table an operation acts on (for correlating metadata upserts). */
@@ -1965,23 +1977,58 @@ export async function generateMigration(
     fieldGroupNaming,
   });
 
+  const writtenCompanions = companionFiles.map(({ spec, opts }) => ({
+    kind: opts.kind,
+    entity: opts.entity,
+    slug: spec.collection,
+    path: companionMigrationPath(args.migrationsDir, spec, opts),
+  }));
   return {
     sqlPath,
     snapshotPath,
     sqlContent,
-    companionFiles: companionFiles.map(({ spec, opts }) => ({
-      kind: opts.kind,
-      entity: opts.entity,
-      slug: spec.collection,
-      path: companionMigrationPath(args.migrationsDir, spec, opts),
-    })),
+    companionFiles: writtenCompanions,
     operationCount: operations.length,
     renamesAccepted:
       decisions.filter(d => d.accepted).length + groupRenames.accepted,
     settingsChanges: changedSettings,
     permissionChanges: changedPermissions,
     deletions: judged.all,
+    // What each file captures, from the operations and changes the files were written from.
+    written: [
+      {
+        path: sqlPath,
+        captures: mainMigrationCaptures({
+          operations,
+          tableOf: operationTableName,
+          moves: pendingChangesOf(planned).perLanguageMoves,
+          settings: changedSettings,
+          permissions: changedPermissions,
+          entities: [
+            ...args.collections.map(e => declaredEntity("collection", e)),
+            ...args.singles.map(e => declaredEntity("single", e)),
+            ...args.components.map(e => declaredEntity("fieldGroup", e)),
+          ],
+        }),
+      },
+      { path: snapshotPath, captures: [] },
+      ...writtenCompanions.map((file, i) => ({
+        path: file.path,
+        captures: besideFileCaptures({
+          ...file,
+          table: companionFiles[i].spec.mainTable,
+        }),
+      })),
+    ],
   };
+}
+
+/** An entity the run declares, by its kind, slug and own table. */
+function declaredEntity(
+  kind: I18nTransitionKind,
+  entity: MinimalConfigEntity
+): DeclaredEntity {
+  return { kind, slug: entity.slug, tableName: entity.tableName };
 }
 
 /**
@@ -2335,6 +2382,11 @@ async function writeUnchangedMigration(
     settingsChanges: [],
     permissionChanges: [],
     deletions: [],
+    // It changes nothing, so neither file captures a change.
+    written: [
+      { path: sqlPath, captures: [] },
+      { path: snapshotPath, captures: [] },
+    ],
   };
 }
 
