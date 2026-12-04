@@ -43,6 +43,7 @@ afterEach(async () => {
   await current?.destroy();
   current = undefined;
   during = null;
+  attempts = 0;
 });
 
 const POSTS = "posts";
@@ -68,6 +69,12 @@ let during:
   | { kind: "refuse" }
   | null = null;
 
+/**
+ * How many publishes reached the post's `beforeChange` while a case's hook
+ * was armed: proof the run got as far as the write it then refused.
+ */
+let attempts = 0;
+
 async function boot(dialect: TestDialect): Promise<TestNextly> {
   current = await createTestNextly({
     dialect,
@@ -80,6 +87,7 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
           beforeChange: [
             ({ data }: { data?: Record<string, unknown> }) => {
               if (data?.status !== "published") return data;
+              if (during !== null) attempts += 1;
               if (during?.kind === "rewrite") {
                 return { ...data, status: "draft" };
               }
@@ -331,6 +339,8 @@ describe.each(getConfiguredTestDialects())(
 
         await runScheduledPass();
 
+        // The run reached the write, which the hook then refused or rewrote.
+        expect(attempts).toBeGreaterThan(0);
         expect(await moves(t, POSTS, a)).toEqual([]);
       }
     );

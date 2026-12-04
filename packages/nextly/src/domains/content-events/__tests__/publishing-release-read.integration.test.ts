@@ -258,6 +258,35 @@ describe.each(getConfiguredTestDialects())(
       ).toEqual([]);
     });
 
+    it("does not name a Publish now pressed after the publish as who started it", async () => {
+      const t = await boot(dialect);
+      const ali = await firstUser(t, "Ali Hassan");
+      const post = await draft(t);
+      const id = await releaseOf(t, ali, post, "Autumn launch");
+      await scheduleAs(t, id, PAST, ali);
+      await runScheduledPass(t);
+      // Recorded right after the run's publish: on SQLite, which keeps whole
+      // seconds, usually in the same second, so only the order of the two
+      // events tells them apart.
+      await recordAsACaller(
+        t,
+        dialect,
+        {
+          subject: { kind: "release", id },
+          kind: "release-publish-now",
+          actor: { kind: "person", id: ali, name: "Dev User" },
+        },
+        [SECRET]
+      );
+
+      const [event] = await publishedAsReadBy(t, post, ali);
+
+      expect(event?.release?.startedBy).toEqual({
+        how: "scheduled",
+        name: "Ali Hassan",
+      });
+    });
+
     it("reads each release on a page once, however many of its events the page holds", async () => {
       const t = await boot(dialect);
       const ali = await firstUser(t, "Ali Hassan");

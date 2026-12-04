@@ -344,10 +344,7 @@ async function withPublishingReleases(
       ...event,
       release: {
         link: existing.has(event.actorId),
-        startedBy: startedBefore(
-          starters.get(event.actorId) ?? [],
-          event.occurredAt
-        ),
+        startedBy: startedBefore(starters.get(event.actorId) ?? [], event),
       },
     };
   });
@@ -368,14 +365,21 @@ async function runStartersOf(
   return items;
 }
 
-/** Who started the run that made an event at `at`: the last starter before it. */
+/**
+ * Who started the run that made `event`: the last starter recorded before it.
+ * Two events can share a timestamp (SQLite keeps whole seconds), so a tie is
+ * broken by the event ids, which are time-ordered: a Publish now pressed just
+ * after the event, in the same second, did not start it.
+ */
 function startedBefore(
   starters: readonly ContentEventRecord[],
-  at: Date
+  event: Pick<ContentEventRecord, "id" | "occurredAt">
 ): PublishingReleaseView["startedBy"] {
-  const starter = starters.find(
-    event => event.occurredAt.getTime() <= at.getTime()
-  );
+  const at = event.occurredAt.getTime();
+  const starter = starters.find(candidate => {
+    const when = candidate.occurredAt.getTime();
+    return when < at || (when === at && candidate.id < event.id);
+  });
   const how =
     starter === undefined ? undefined : RUN_STARTERS.get(starter.kind);
   if (starter === undefined || how === undefined) return null;

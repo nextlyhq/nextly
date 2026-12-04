@@ -41,7 +41,9 @@ async function expectPublishedByRelease(
   const row = list.getByRole("button", { name: new RegExp(title) }).first();
   await expect(row).toContainText(`Release “${title}”`);
   await expect(row).toContainText("Published");
-  await expect(row).toContainText(startedBy);
+  // Who started it sits under the row's button, with the release's link, so
+  // it is read from the list rather than from the button.
+  await expect(list).toContainText(startedBy);
   const pin = page.getByRole("button", { name: /Currently published/ });
   await expect(pin).toContainText(`By release “${title}”`);
   await expect(pin).not.toContainText("Publisher not recorded");
