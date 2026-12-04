@@ -23,8 +23,9 @@
 }
 
 /*
- * A set's row, or one of a one-header site's two. Its hover and open
- * grounds read `--nx-builder-hover`, as the collection templates' rows do.
+ * A set's row, or one of a one-header site's two. Hovered or open, it takes
+ * the muted ground the builder's own list rows take (Variables, font roles),
+ * as the collection templates' rows do.
  */
 .nx-pb-hf__row {
   display: flex;
@@ -37,7 +38,7 @@
 }
 
 .nx-pb-hf__row--open {
-  background-color: var(--nx-builder-hover);
+  background-color: var(--nx-muted);
 }
 
 /* The row's link, or its name being renamed in place. */
@@ -133,7 +134,7 @@
 
 @media (hover: hover) {
   .nx-pb-hf__row:hover {
-    background-color: var(--nx-builder-hover);
+    background-color: var(--nx-muted);
   }
 
   .nx-pb-hf__row--set:hover .nx-pb-hf__menu {

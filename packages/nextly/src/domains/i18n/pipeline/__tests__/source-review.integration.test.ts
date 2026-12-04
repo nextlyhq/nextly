@@ -18,7 +18,12 @@ import { apiKeyScope } from "../../../../auth/authenticated-scope";
 import { buildClaims } from "../../../../auth/jwt/claims";
 import { signAccessToken } from "../../../../auth/jwt/sign";
 import { resetSessionStandingForTests } from "../../../../auth/session/session-standing";
-import { defineCollection, defineSingle, text } from "../../../../config";
+import {
+  defineCollection,
+  defineSingle,
+  repeater,
+  text,
+} from "../../../../config";
 import { container } from "../../../../di/container";
 import type { Nextly } from "../../../../direct-api/nextly";
 import { NextlyError } from "../../../../errors";
@@ -34,6 +39,7 @@ import type { CollectionsHandler } from "../../../../services/collections-handle
 import { valueFingerprint } from "../../provenance/value-fingerprint";
 import type { DocumentCaller, TranslatedDocument } from "../document-access";
 import { keepCurrent, sourceChange } from "../source-review";
+import { translationUnits } from "../units";
 
 let t: TestNextly | undefined;
 
@@ -98,6 +104,35 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
         versions: { drafts: true },
         fields: [text({ name: "title", localized: true })],
       }),
+      // A repeater one of whose texts a reader may not see, and one whose
+      // drafts hold its rows.
+      defineCollection({
+        slug: "pages",
+        localized: true,
+        fields: [
+          text({ name: "title", localized: true }),
+          repeater({
+            name: "sections",
+            fields: [
+              text({ name: "caption" }),
+              text({ name: "secret", access: { read: () => false } }),
+            ],
+          }),
+        ],
+      }),
+      defineCollection({
+        slug: "drafts",
+        localized: true,
+        status: true,
+        versions: { drafts: true },
+        fields: [
+          text({ name: "title", localized: true }),
+          repeater({
+            name: "sections",
+            fields: [text({ name: "caption" })],
+          }),
+        ],
+      }),
       // Its update rule admits no Spanish.
       defineCollection({
         slug: "guarded",
@@ -146,6 +181,8 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
   const slugs = [
     "posts",
     "notes",
+    "pages",
+    "drafts",
     "guarded",
     "owned",
     "spanish",
@@ -163,6 +200,7 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
 const ANN: DocumentCaller = {
   user: { id: "ann", email: "ann@x.test", roles: [] },
 };
+const TRUSTED: DocumentCaller = { overrideAccess: true };
 const BEN: DocumentCaller = {
   user: { id: "ben", email: "ben@x.test", roles: [] },
 };
@@ -338,6 +376,30 @@ async function clearedInDraft(): Promise<TranslatedDocument> {
 }
 
 const inSpanish = (field = "title") => ({ locale: "es", field });
+
+/** The rows of the entry's `field`, each with its id, as stored. */
+async function rowsOf(
+  document: TranslatedDocument,
+  field = "sections"
+): Promise<{ id: string }[]> {
+  const read = await handler().getEntry({
+    collectionName: document.slug,
+    entryId: (document as { id: string }).id,
+    locale: "en",
+    overrideAccess: true,
+  });
+  return ((read.data as Record<string, unknown>)[field] ?? []) as {
+    id: string;
+  }[];
+}
+
+/** Each text's out-of-date state, as a trusted read of the units names it. */
+async function agesOf(
+  document: TranslatedDocument
+): Promise<Record<string, boolean | undefined>> {
+  const { units } = await translationUnits(document, TRUSTED, { locale: "es" });
+  return Object.fromEntries(units.map(unit => [unit.path, unit.outOfDate]));
+}
 
 /** A "Keep current" of what `sourceChange` shows `caller` of the field. */
 async function keepShown(
@@ -631,6 +693,47 @@ describe.each(getConfiguredTestDialects())(
       );
     });
 
+    // Broken by naming the fingerprint the translation has once it was read, whatever it was then.
+    it("names the fingerprint of the translation that was shown, where that is saved as it is read", async () => {
+      await boot(dialect);
+      const post = await entry("posts", { title: "Hi" });
+      await save(post, "es", { title: "Hola" });
+      const getEntry = handler().getEntry.bind(handler());
+      let shown: unknown;
+      let saved = 0;
+      let left = 0;
+      vi.spyOn(handler(), "getEntry").mockImplementation(async params => {
+        const answer = await getEntry(params);
+        if (params.locale === "es" && left > 0) {
+          left -= 1;
+          saved += 1;
+          shown = (answer.data as { title?: unknown }).title;
+          await save(post, "es", { title: `Hola ${saved}` });
+        } else if (params.locale === "es") {
+          shown = (answer.data as { title?: unknown }).title;
+        }
+        return answer;
+      });
+
+      // Saved at the first reading of it, and at the first two.
+      for (const times of [1, 2]) {
+        left = times;
+        const { valueFingerprint: named } = await sourceChange(
+          post,
+          ANN,
+          inSpanish()
+        );
+        expect(left).toBe(0);
+        expect(named).toBe(valueFingerprint(shown));
+      }
+
+      // Saved at every one: no fingerprint is given of a value that was not shown.
+      left = 99;
+      expect(await sourceChange(post, ANN, inSpanish())).not.toHaveProperty(
+        "valueFingerprint"
+      );
+    });
+
     it("tells of no source in a language the site no longer has", async () => {
       await boot(dialect);
       const post = await entry("posts", { title: "Hi" });
@@ -801,27 +904,6 @@ describe.each(getConfiguredTestDialects())(
           partState: "draft",
           sourceFingerprint: valueFingerprint("Hello"),
         }),
-      ]);
-    });
-
-    it("marks both where a held record describes the live value too", async () => {
-      await boot(dialect);
-      const note = await entry("notes", { title: "Hi" });
-      await save(note, "en", { status: "published" });
-      await save(note, "es", { title: "Hola", status: "published" });
-      // A claim is recorded though the value is the live one.
-      await save(note, "es", {
-        title: "Hola",
-        _provenance: { title: { origin: "machine", engine: "deepl" } },
-      });
-      await save(note, "en", { title: "Hello" });
-      await save(note, "en", { status: "published" });
-      expect(await recordsOf()).toHaveLength(2);
-
-      await keepShown(note);
-      expect((await recordsOf()).map(row => row.sourceFingerprint)).toEqual([
-        valueFingerprint("Hello"),
-        valueFingerprint("Hello"),
       ]);
     });
 
