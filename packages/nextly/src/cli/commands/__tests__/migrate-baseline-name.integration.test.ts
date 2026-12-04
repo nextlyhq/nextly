@@ -38,7 +38,7 @@ describe.each(getConfiguredTestDialects())(
       t = await createTestNextly({
         dialect,
         basePath,
-        db: { migrationsDir: "./migrations" },
+        db: { migrationsDir: "./migrations", uiSchemaFile: "./ui-schema.json" },
         collections: [
           defineCollection({
             slug: COLLECTION,
