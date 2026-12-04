@@ -18,8 +18,8 @@
  *   drops its word at a fixed width drops it while the short title is still
  *   whole.
  * - At 1280, 1366 and 1440 with the bar at its fullest (a published page, an
- *   unsaved change, and the last visit's changes on offer beside Save), no
- *   two controls overlap, each is what a pointer at its centre lands on, and
+ *   unsaved change, and the last visit's changes on offer beside Save), and
+ *   at 1280 with Retry save and twelve checks besides, no two controls overlap, each is what a pointer at its centre lands on, and
  *   Undo and Redo act on a real click. A bar whose start column cannot shrink
  *   enough spills Undo and Redo under the screen sizes beside it.
  * - At 1280×800 on an empty page, the canvas is at least 480px wide and the
@@ -348,19 +348,24 @@ test.describe("the top bar on a laptop", () => {
     expect(ordered, seen.join("\n")).toBeGreaterThan(0);
   });
 
-  test("keeps undo, redo and every other control reachable at 1280 with an unsaved change and earlier changes on offer", async ({
+  test("keeps undo, redo and every other control reachable at 1280 with an unsaved change, earlier changes on offer, Retry save and 12 checks", async ({
     page,
   }) => {
     // The bar at its fullest: a published page (its pill and "Publish
-    // changes" at their widest), an unsaved change, and the last visit's
-    // changes still on offer beside Save.
+    // changes" at their widest), an unsaved change, the last visit's changes
+    // still on offer beside Save, then a refused save ("Retry save") and
+    // twelve pictures with no alt text ("12 checks").
     const t = stamp();
     const id = await created(page.request, PAGES, {
       title: `Spring sale ${t}`,
       slug: `chrome-crowded-${t}`,
       status: "published",
       noHeaderFooter: true,
-      content: { formatVersion: 1, kind: "page", nodes: CONTENT },
+      content: {
+        formatVersion: 1,
+        kind: "page",
+        nodes: [...CONTENT, ...PICTURES],
+      },
     });
     await openBuilder(page, id, { width: 1440 });
     await openLeftPanel(page);
@@ -404,39 +409,33 @@ test.describe("the top bar on a laptop", () => {
 
     for (const width of [1440, 1366, 1280]) {
       await windowWidth(page, width);
-      const measured = await measureBar(topBar(page));
-      expect(measured.controls.length, `controls at ${width}`).toBeGreaterThan(
-        10
-      );
-      expect(outside(measured), `off the row at ${width}`).toEqual([]);
-      expect(overlaps(measured), `overlapping at ${width}`).toEqual([]);
-      // Each control is what a pointer at its centre lands on: the trial
-      // click runs the hit test a real click does, pressing nothing.
-      const controls = topBar(page).locator(
-        "button, [role=button], input, a[href]"
-      );
-      const unreachable: string[] = [];
-      for (let index = 0; index < (await controls.count()); index += 1) {
-        const control = controls.nth(index);
-        const box = await control.boundingBox();
-        if (box === null || box.width === 0 || box.height === 0) continue;
-        if (await control.isDisabled()) continue;
-        const reached = await control
-          .click({ trial: true, timeout: 2_000 })
-          .then(
-            () => true,
-            () => false
-          );
-        if (!reached) {
-          unreachable.push(
-            (await control.getAttribute("aria-label")) ??
-              (await control.textContent()) ??
-              `control ${index}`
-          );
-        }
-      }
-      expect(unreachable, `not reachable by pointer at ${width}`).toEqual([]);
+      await expectEveryControlReachable(page, `${width}`);
     }
+
+    // Fuller still at 1280: Save refused, so it reads Retry save, beside
+    // twelve checks. The bar sets the checks' word aside, keeping the count.
+    const write = new RegExp(`/collections/pages/entries/${id}(\\?|$)`);
+    await page.route(write, async route => {
+      try {
+        if (["PATCH", "PUT"].includes(route.request().method())) {
+          await route.abort("internetdisconnected");
+        } else {
+          await route.continue();
+        }
+      } catch {
+        // The page moved on; nothing is left to answer.
+      }
+    });
+    const save = topBar(page).locator('[data-action="save"]');
+    await save.click();
+    await expect(save).toHaveText("Retry save");
+    await expect(
+      topBar(page).getByRole("button", { name: /^(1[2-9]|[2-9]\d) checks$/ })
+    ).toBeVisible();
+    await expect(
+      topBar(page).getByRole("button", { name: /^Earlier changes/ })
+    ).toBeVisible();
+    await expectEveryControlReachable(page, "1280, Retry save and 12 checks");
 
     // At 1280, Undo and Redo take real clicks and act on the page.
     await undo.click();
@@ -444,12 +443,58 @@ test.describe("the top bar on a laptop", () => {
     await expect(redo).toBeEnabled();
     await redo.click();
     await expect(canvasBlock(page, HEADING)).toHaveCount(0);
+    await page.unroute(write);
     // The page's status keeps its name for a screen reader, drawn or not.
     await expect(topBar(page).locator("[data-status]")).toContainText(
       "Page status: Published"
     );
   });
 });
+
+/** Twelve pictures with no alt text: twelve page checks. */
+const PICTURES = Array.from({ length: 12 }, (_, index) => ({
+  id: `00000000-0000-4000-8000-0000001981${String(index).padStart(2, "0")}`,
+  type: "core/image",
+  version: 1,
+  props: { src: `https://images.example/picture-${index}.png` },
+}));
+
+/**
+ * Every top-bar control on one row inside the bar, overlapping no other,
+ * and what a pointer at its centre lands on: the trial click runs the hit
+ * test a real click does, pressing nothing.
+ */
+async function expectEveryControlReachable(
+  page: Page,
+  where: string
+): Promise<void> {
+  const measured = await measureBar(topBar(page));
+  expect(measured.controls.length, `controls at ${where}`).toBeGreaterThan(10);
+  expect(outside(measured), `off the row at ${where}`).toEqual([]);
+  expect(overlaps(measured), `overlapping at ${where}`).toEqual([]);
+  const controls = topBar(page).locator(
+    "button, [role=button], input, a[href]"
+  );
+  const unreachable: string[] = [];
+  for (let index = 0; index < (await controls.count()); index += 1) {
+    const control = controls.nth(index);
+    const box = await control.boundingBox();
+    if (box === null || box.width === 0 || box.height === 0) continue;
+    if (await control.isDisabled()) continue;
+    const reached = await control.click({ trial: true, timeout: 2_000 }).then(
+      () => true,
+      () => false
+    );
+    if (!reached) {
+      unreachable.push(
+        (await control.getAttribute("aria-label")) ??
+          (await control.textContent()) ??
+          `control ${index}`
+      );
+    }
+  }
+  expect(unreachable, `not reachable by pointer at ${where}`).toEqual([]);
+}
 
 /** A block on the canvas, by its id. */
 function canvasBlock(page: Page, id: string): Locator {
