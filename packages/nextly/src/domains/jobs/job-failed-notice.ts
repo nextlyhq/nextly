@@ -26,6 +26,7 @@ import { createHash } from "node:crypto";
 
 import { z } from "zod";
 
+import { batches } from "../../auth/access/retired-manage-permissions";
 import { container } from "../../di/container";
 import { NOTICES_TABLE } from "../../schemas/notices/table-name";
 import type { Logger } from "../../services/shared";
@@ -122,15 +123,6 @@ function reader(): Pick<VersionsDbApi, "select"> | undefined {
     : undefined;
 }
 
-/** `ids` in runs of {@link ID_CHUNK}. */
-function chunks<T>(ids: readonly T[]): T[][] {
-  const runs: T[][] = [];
-  for (let at = 0; at < ids.length; at += ID_CHUNK) {
-    runs.push(ids.slice(at, at + ID_CHUNK));
-  }
-  return runs;
-}
-
 /**
  * The items of these subjects, each with its job and its snapshot: the open
  * ones, or every one with `{ open: false }`. Read through the notices'
@@ -142,7 +134,7 @@ async function itemsOf(
   { open }: { open: boolean } = { open: true }
 ): Promise<{ subjectId: string; jobId: string; data: unknown }[]> {
   const items: { subjectId: string; jobId: string; data: unknown }[] = [];
-  for (const run of chunks([...new Set(subjects)])) {
+  for (const run of batches([...new Set(subjects)], ID_CHUNK)) {
     const rows = await db.select<{
       subjectId: unknown;
       occurrence: unknown;
@@ -207,13 +199,16 @@ async function failedWorkLinks(
  * its open items' failed jobs remains, so retention has removed them all. A
  * subject with no open item is over too.
  */
-export async function failedWorkGone(
+async function failedWorkGone(
   db: Pick<VersionsDbApi, "select">,
   subjects: readonly string[]
 ): Promise<Set<string>> {
   const items = await itemsOf(db, subjects);
   const remaining = new Set<string>();
-  for (const run of chunks([...new Set(items.map(item => item.jobId))])) {
+  for (const run of batches(
+    [...new Set(items.map(item => item.jobId))],
+    ID_CHUNK
+  )) {
     const rows = await db.select<{ id: unknown }>(JOBS_TABLE, {
       columns: ["id"],
       where: {
