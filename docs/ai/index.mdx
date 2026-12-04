@@ -93,6 +93,8 @@ The package adds three permissions:
 
 Super admins hold all three. Viewer and your custom roles get none of them until you grant them in [Permissions](/docs/permissions). These grants are made when the package is first added, and again when you upgrade, the same as Nextly's own presets. A site without the package has none of these permissions.
 
+If your site has a collection of its own with the slug `ai`, "Use AI" shares that collection's resource name, so it reaches only the roles the collection is opened to. With the collection opened to Admin alone, Editor and Author don't get "Use AI". Open the collection to them as well, or grant the permission by hand.
+
 ## Turn AI off
 
 Set `NEXTLY_AI=off` where the site is deployed, or `ai: "off"` in your Nextly config. While AI is off, a site whose `plugins` include `@nextlyhq/ai` doesn't start. The error names the package and the setting. The check comes before any of the package's code runs, so the package makes no request. Remove the package from `plugins`, or turn AI back on. See [Environment variables](/docs/configuration/environment) and [`nextly.config.ts`](/docs/configuration/nextly-config).
