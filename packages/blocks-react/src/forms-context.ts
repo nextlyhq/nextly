@@ -127,6 +127,8 @@ export interface FormFieldDrawing {
     readonly placeholder?: string;
     readonly value: string;
     readonly textName: string;
+    /** The most characters the box takes, as its `maxlength`. */
+    readonly maxLength?: number;
   };
   /** The file types a `file` field takes. */
   readonly accept?: string;

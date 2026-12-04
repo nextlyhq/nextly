@@ -545,6 +545,11 @@ export interface FormOtherChoice {
   readonly value: string;
   /** The name its box is posted under; no field of the form takes it. */
   readonly textName: string;
+  /**
+   * The most characters the box takes, as its `maxlength`, so a browser
+   * stops a longer answer before it is sent. None where absent.
+   */
+  readonly maxLength?: number;
 }
 
 /**

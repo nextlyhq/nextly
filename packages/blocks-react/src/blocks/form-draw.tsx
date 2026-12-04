@@ -766,6 +766,10 @@ function drawOther(
         {...(other.placeholder === undefined || other.placeholder === ""
           ? {}
           : { placeholder: other.placeholder })}
+        // The browser stops a longer answer, which the provider would refuse.
+        {...(other.maxLength === undefined || other.maxLength < 1
+          ? {}
+          : { maxLength: other.maxLength })}
       />
     </div>
   );

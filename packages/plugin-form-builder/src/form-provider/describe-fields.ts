@@ -18,6 +18,7 @@ import type {
 import { FILES_PER_FIELD } from "../handlers/visitor-upload";
 import type { AnyFormField } from "../types";
 import {
+  OTHER_ANSWER_LIMIT,
   OTHER_VALUE,
   otherChoiceOf,
   otherTextName,
@@ -143,6 +144,8 @@ function choiceExtrasOf(
             placeholder: other.placeholder,
             value: OTHER_VALUE,
             textName: otherTextName(field.name),
+            // The most an answer is kept with, so the box stops a longer one.
+            maxLength: OTHER_ANSWER_LIMIT,
           },
         }),
   };

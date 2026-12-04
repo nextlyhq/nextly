@@ -110,6 +110,7 @@ const FORM_OTHER_DRAWING = z.object({
   placeholder: z.string().max(500).optional(),
   value: z.string().min(1).max(500),
   textName: z.string().min(1).max(200),
+  maxLength: z.number().int().positive().optional().catch(undefined),
 } satisfies Record<keyof FormOtherChoice, z.ZodType>);
 
 /**
