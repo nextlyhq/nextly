@@ -56,6 +56,11 @@ const BACKGROUND_JOBS_PAGE = {
 
 const DEFAULT_WINDOW: JobWindowSize = 50;
 
+/** One kind of job as a query names it, or every kind when none is named. */
+function kindScope(slug: string | undefined): { slug?: string } {
+  return slug === undefined ? {} : { slug };
+}
+
 /**
  * What the table asks the server for.
  *
@@ -76,7 +81,7 @@ export function jobsQueryFor(
 ): ListJobsParams {
   // One kind's jobs are asked of the server too, for the same reason: the
   // window a busier kind filled would hide this kind's rows.
-  const kind = slug === undefined ? {} : { slug };
+  const kind = kindScope(slug);
   if (status === undefined) return { limit: windowSize, ...kind };
   return { limit: windowSize, states: storedStatesFor(status), ...kind };
 }
@@ -98,6 +103,66 @@ export function jobsFilterFromUrl(params: SearchParams): {
     ...(slug === "" ? {} : { slug }),
     ...(shown === undefined ? {} : { status: shown }),
   };
+}
+
+/**
+ * The line saying the screen shows one kind of job, with the way back to
+ * every kind. Nothing when no kind is named.
+ */
+function JobsKindNote({
+  slug,
+}: {
+  slug: string | undefined;
+}): React.JSX.Element | null {
+  if (slug === undefined) return null;
+  return (
+    <p className="text-sm text-muted-foreground" role="status">
+      Showing only <span className="font-medium text-foreground">{slug}</span>{" "}
+      jobs.{" "}
+      <Link
+        href={ROUTES.SETTINGS_BACKGROUND_JOBS}
+        className="font-medium underline underline-offset-4"
+      >
+        Show every kind
+      </Link>
+    </p>
+  );
+}
+
+/**
+ * What the window holds, said under the table: how many jobs it shows, that
+ * more exist when the server says so, and that finished jobs are pruned, so
+ * an absence is not read as a job that never ran.
+ */
+function JobsWindowNote({
+  status,
+  loaded,
+  shown,
+  hasMore,
+}: {
+  status: JobDisplayStatus | undefined;
+  loaded: number;
+  shown: number;
+  hasMore: boolean;
+}): React.JSX.Element {
+  return (
+    <p className="text-xs text-muted-foreground">
+      {status === undefined
+        ? `Showing ${loaded} of the most recently active jobs.`
+        : `Showing ${shown} of ${loaded} loaded jobs.`}{" "}
+      {hasMore && (
+        <>
+          More exist than this window holds — raise &ldquo;Show&rdquo; to load
+          them.{" "}
+        </>
+      )}
+      Finished jobs are pruned — after {DEFAULT_JOB_RETENTION_DAYS} days unless
+      this installation configured otherwise — so a job missing from this list
+      may have run and been cleaned up rather than never having run. Refreshes
+      every {Math.round(JOBS_POLL_INTERVAL_MS / 1000)} seconds while this tab is
+      open.
+    </p>
+  );
 }
 
 export const BackgroundJobsContent: React.FC = () => {
@@ -176,21 +241,10 @@ export const BackgroundJobsContent: React.FC = () => {
       <JobFailureSummary
         linkToMonitor={false}
         limit={windowSize}
-        {...(slug === undefined ? {} : { slug })}
+        {...kindScope(slug)}
       />
 
-      {slug !== undefined && (
-        <p className="text-sm text-muted-foreground" role="status">
-          Showing only{" "}
-          <span className="font-medium text-foreground">{slug}</span> jobs.{" "}
-          <Link
-            href={ROUTES.SETTINGS_BACKGROUND_JOBS}
-            className="font-medium underline underline-offset-4"
-          >
-            Show every kind
-          </Link>
-        </p>
-      )}
+      <JobsKindNote slug={slug} />
 
       <JobsTable
         rows={visible}
@@ -202,22 +256,12 @@ export const BackgroundJobsContent: React.FC = () => {
         onWindowSizeChange={setWindowSize}
       />
 
-      <p className="text-xs text-muted-foreground">
-        {status === undefined
-          ? `Showing ${items.length} of the most recently active jobs.`
-          : `Showing ${visible.length} of ${items.length} loaded jobs.`}{" "}
-        {data?.meta.hasNext === true && (
-          <>
-            More exist than this window holds — raise &ldquo;Show&rdquo; to load
-            them.{" "}
-          </>
-        )}
-        Finished jobs are pruned — after {DEFAULT_JOB_RETENTION_DAYS} days
-        unless this installation configured otherwise — so a job missing from
-        this list may have run and been cleaned up rather than never having run.
-        Refreshes every {Math.round(JOBS_POLL_INTERVAL_MS / 1000)} seconds while
-        this tab is open.
-      </p>
+      <JobsWindowNote
+        status={status}
+        loaded={items.length}
+        shown={visible.length}
+        hasMore={data?.meta.hasNext === true}
+      />
     </div>
   );
 };

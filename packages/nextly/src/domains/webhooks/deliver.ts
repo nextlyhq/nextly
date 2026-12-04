@@ -480,26 +480,22 @@ async function attemptDelivery(
     deps.logger?.warn(
       `webhook delivery ${row.id} undeliverable (webhook has no signing secret); marking failed`
     );
-    const landed = await finalizeDelivery(deps, row, now(), {
-      status: "failed",
-      attempt_count: attemptCount,
-      next_attempt_at: null,
-      last_error: "no signing secret",
-      attempts: appendAttempt(row.attempts, {
-        at: claimedAt.toISOString(),
-        outcome: "failed",
-        error: "no signing secret",
-      }),
-    });
-    if (landed) {
-      await alertsOf(deps).failed({
-        id: row.id,
-        webhookId: row.webhookId,
-        url: webhook.url,
-        problem: "no-signing-secret",
-      });
-    }
-    return finalized(landed, "failed");
+    return finalizeFailedForGood(
+      deps,
+      row,
+      now(),
+      {
+        attempt_count: attemptCount,
+        next_attempt_at: null,
+        last_error: "no signing secret",
+        attempts: appendAttempt(row.attempts, {
+          at: claimedAt.toISOString(),
+          outcome: "failed",
+          error: "no signing secret",
+        }),
+      },
+      { url: webhook.url, problem: "no-signing-secret" }
+    );
   }
 
   // Decrypt the active signing secrets (primary first) and build the Standard
@@ -515,26 +511,22 @@ async function attemptDelivery(
       `webhook delivery ${row.id} could not decrypt signing secret; marking failed`,
       err
     );
-    const landed = await finalizeDelivery(deps, row, now(), {
-      status: "failed",
-      attempt_count: attemptCount,
-      next_attempt_at: null,
-      last_error: `secret decrypt failed: ${message}`,
-      attempts: appendAttempt(row.attempts, {
-        at: claimedAt.toISOString(),
-        outcome: "failed",
-        error: "secret decrypt failed",
-      }),
-    });
-    if (landed) {
-      await alertsOf(deps).failed({
-        id: row.id,
-        webhookId: row.webhookId,
-        url: webhook.url,
-        problem: "unreadable-signing-secret",
-      });
-    }
-    return finalized(landed, "failed");
+    return finalizeFailedForGood(
+      deps,
+      row,
+      now(),
+      {
+        attempt_count: attemptCount,
+        next_attempt_at: null,
+        last_error: `secret decrypt failed: ${message}`,
+        attempts: appendAttempt(row.attempts, {
+          at: claimedAt.toISOString(),
+          outcome: "failed",
+          error: "secret decrypt failed",
+        }),
+      },
+      { url: webhook.url, problem: "unreadable-signing-secret" }
+    );
   }
 
   const signatureHeaders = buildSignatureHeaders({
@@ -608,15 +600,7 @@ async function attemptDelivery(
   };
 
   if (decision.status === "delivered") {
-    const landed = await finalizeDelivery(deps, row, now(), {
-      ...common,
-      status: "delivered",
-      next_attempt_at: null,
-    });
-    // A delivery that arrived means the webhook works again: its earlier
-    // failures are fixed.
-    if (landed) await alertsOf(deps).fixed(row.webhookId);
-    return finalized(landed, "delivered");
+    return finalizeDelivered(deps, row, now(), common);
   }
   if (decision.status === "retrying") {
     return finalized(
@@ -628,21 +612,58 @@ async function attemptDelivery(
       "retried"
     );
   }
-  const landed = await finalizeDelivery(deps, row, now(), {
-    ...common,
+  return finalizeFailedForGood(
+    deps,
+    row,
+    now(),
+    { ...common, next_attempt_at: null, last_error: decision.reason },
+    { url: webhook.url, ...finalProblem(outcome, statusCode) }
+  );
+}
+
+/**
+ * Record a delivery that failed for good on its webhook's account and, once
+ * that write landed, raise its alert. A write the fence refused is not
+ * reported: the row is another runner's now, and it reports what it records.
+ */
+async function finalizeFailedForGood(
+  deps: DeliverDeps,
+  row: DeliveryRow,
+  at: Date,
+  update: Record<string, unknown>,
+  failure: { url: string; problem: DeliveryProblem; status?: number }
+): Promise<OutcomeBucket> {
+  const landed = await finalizeDelivery(deps, row, at, {
+    ...update,
     status: "failed",
-    next_attempt_at: null,
-    last_error: decision.reason,
   });
   if (landed) {
     await alertsOf(deps).failed({
       id: row.id,
       webhookId: row.webhookId,
-      url: webhook.url,
-      ...finalProblem(outcome, statusCode),
+      ...failure,
     });
   }
   return finalized(landed, "failed");
+}
+
+/**
+ * Record a delivery that arrived and, once that write landed, fix its
+ * webhook's earlier failures: the webhook works again.
+ */
+async function finalizeDelivered(
+  deps: DeliverDeps,
+  row: DeliveryRow,
+  at: Date,
+  update: Record<string, unknown>
+): Promise<OutcomeBucket> {
+  const landed = await finalizeDelivery(deps, row, at, {
+    ...update,
+    status: "delivered",
+    next_attempt_at: null,
+  });
+  if (landed) await alertsOf(deps).fixed(row.webhookId);
+  return finalized(landed, "delivered");
 }
 
 /**
