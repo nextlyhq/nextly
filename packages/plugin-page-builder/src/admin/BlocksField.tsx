@@ -46,12 +46,12 @@ import {
   fieldBuilderAddress,
   openBuilderAfterSave,
   type BuilderAddress,
-} from "./editor/builder-address";
+} from "./editor/mount/builder-address";
 import {
   centreWhileSettling,
   claimBuilderReturn,
-} from "./editor/builder-return";
-import { documentFrom, PLUGIN_SOURCE } from "./editor/stored-document";
+} from "./editor/mount/builder-return";
+import { documentFrom, PLUGIN_SOURCE } from "./editor/mount/stored-document";
 import { useFilledDefaultNotice } from "./filled-default-notice";
 import {
   PageLayoutPicker,
@@ -71,12 +71,12 @@ import { useRestingPageRender } from "./use-resting-page-render";
  * Re-exported from where they now live, because this module is where their
  * tests and the package's own imports have always found them.
  */
-export { documentFrom } from "./editor/stored-document";
+export { documentFrom } from "./editor/mount/stored-document";
 export {
   withoutSelf,
   withoutSelfPatterns,
   type ComponentGraph,
-} from "./editor/offered-library";
+} from "./editor/components/offered-library";
 
 export interface BlocksFieldProps<
   TFieldValues extends FieldValues = FieldValues,

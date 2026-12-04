@@ -16,8 +16,10 @@ import {
   type TestNextly,
 } from "@nextlyhq/plugin-sdk/testing";
 import { NextlyError } from "nextly";
+import { createDynamicHandlers } from "nextly/runtime";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { FORM_FILES_SLUG } from "../collections/files";
 import { FORM_UPLOADS_SLUG } from "../collections/uploads";
 import { FORMS_PROVIDER_ID } from "../form-provider/provider";
 import { FILES_PER_FIELD } from "../handlers/visitor-upload";
@@ -192,26 +194,69 @@ describe.each(getConfiguredTestDialects())(
       const uploads = async () =>
         (await t.nextly.find({ collection: FORM_UPLOADS_SLUG, limit: 100 }))
           .items as unknown as {
-          media: string;
+          file: string;
           field: string;
           submission?: string | null;
         }[];
-      const mediaExists = async (id: string) => {
+      // Visitors' files are private files; the media library holds none.
+      const fileExists = async (id: string) => {
         try {
-          await probe!.services.media.findById(id, {});
+          await t.nextly.findByID({ collection: FORM_FILES_SLUG, id });
           return true;
         } catch (error) {
           if (NextlyError.isNotFound(error)) return false;
           throw error;
         }
       };
-      const mediaCount = async () =>
-        (await probe!.services.media.listMedia({ limit: 100 }, {})).data.length;
-      return { send, submissions, uploads, mediaExists, mediaCount };
+      const fileCount = async () => {
+        const media = await probe!.services.media.listMedia({ limit: 100 }, {});
+        expect(media.data).toHaveLength(0);
+        return (
+          await t.nextly.find({ collection: FORM_FILES_SLUG, limit: 100 })
+        ).items.length;
+      };
+      /**
+       * A file uploaded as a page's script uploads one when it is picked:
+       * through the form's upload route, from the same visitor. Its id.
+       */
+      const upload = async (field: string, file: File) => {
+        const body = new FormData();
+        body.append("field", field);
+        body.append("file", file);
+        const res = await createDynamicHandlers().POST(
+          new Request("http://localhost/api/forms/apply/upload", {
+            method: "POST",
+            body,
+            headers: { "x-forwarded-for": ip },
+          }),
+          { params: Promise.resolve({ params: ["forms", "apply", "upload"] }) }
+        );
+        expect(res.status).toBe(201);
+        return String(((await res.json()) as { fileId: unknown }).fileId);
+      };
+      /** A post naming uploaded files' ids in their fields, sending no bytes. */
+      const sendIds = (answers: Record<string, string[]>) =>
+        provider.accept(String(form.item.id), {
+          answers: new Map(Object.entries(answers)),
+          files: new Map(),
+          request: new Request(
+            "http://localhost/admin/api/plugins/x/forms/send",
+            { method: "POST", headers: { "x-forwarded-for": ip } }
+          ),
+        });
+      return {
+        send,
+        sendIds,
+        upload,
+        submissions,
+        uploads,
+        fileExists,
+        fileCount,
+      };
     }
 
     it("stores each file, records it, and the submission claims it", async () => {
-      const { send, submissions, uploads, mediaExists } = await boot();
+      const { send, submissions, uploads, fileExists } = await boot();
       const result = await send(
         { email: "ada@example.com" },
         { cv: [pdf("cv")], papers: [pdf("one"), pdf("two")] }
@@ -224,16 +269,41 @@ describe.each(getConfiguredTestDialects())(
       expect(typeof cv).toBe("string");
       expect(Array.isArray(papers) ? papers : []).toHaveLength(2);
       const ids = [cv, ...(papers as string[])] as string[];
-      for (const id of ids) expect(await mediaExists(id)).toBe(true);
+      for (const id of ids) expect(await fileExists(id)).toBe(true);
       const recorded = await uploads();
-      expect(recorded.map(row => row.media).sort()).toEqual([...ids].sort());
+      expect(recorded.map(row => row.file).sort()).toEqual([...ids].sort());
+      for (const row of recorded) {
+        expect(row.submission).toBe(submission?.id);
+      }
+    });
+
+    it("takes the files a page's script uploaded as they were picked, every one named", async () => {
+      const { sendIds, upload, submissions, uploads } = await boot();
+      const cv = await upload("cv", pdf("cv"));
+      const one = await upload("papers", pdf("one"));
+      const two = await upload("papers", pdf("two"));
+
+      const result = await sendIds({
+        email: ["ada@example.com"],
+        cv: [cv],
+        papers: [one, two],
+      });
+      expect(result).toEqual({ kind: "sent" });
+
+      const [submission] = await submissions();
+      expect(submission?.data.cv).toBe(cv);
+      expect(submission?.data.papers).toEqual([one, two]);
+      const recorded = await uploads();
+      expect(recorded.map(row => row.file).sort()).toEqual(
+        [cv, one, two].sort()
+      );
       for (const row of recorded) {
         expect(row.submission).toBe(submission?.id);
       }
     });
 
     it("refuses a file larger than its field takes, keeping nothing", async () => {
-      const { send, submissions, uploads, mediaCount } = await boot();
+      const { send, submissions, uploads, fileCount } = await boot();
       const large = new File(
         [`%PDF-1.4\n${"x".repeat(4096)}\n%%EOF\n`],
         "big.pdf",
@@ -248,11 +318,11 @@ describe.each(getConfiguredTestDialects())(
       });
       expect(await submissions()).toEqual([]);
       expect(await uploads()).toEqual([]);
-      expect(await mediaCount()).toBe(0);
+      expect(await fileCount()).toBe(0);
     });
 
     it("refuses a file whose contents are not the type it claims, keeping nothing", async () => {
-      const { send, submissions, uploads, mediaCount } = await boot();
+      const { send, submissions, uploads, fileCount } = await boot();
       const result = await send({ email: "a@b.co" }, { cv: [GIF_AS_PDF] });
 
       // Refused as a file, not as a file left out.
@@ -264,11 +334,11 @@ describe.each(getConfiguredTestDialects())(
       });
       expect(await submissions()).toEqual([]);
       expect(await uploads()).toEqual([]);
-      expect(await mediaCount()).toBe(0);
+      expect(await fileCount()).toBe(0);
     });
 
     it("refuses a program renamed to pass as a PDF, keeping nothing", async () => {
-      const { send, submissions, uploads, mediaCount } = await boot();
+      const { send, submissions, uploads, fileCount } = await boot();
       const result = await send({ email: "a@b.co" }, { cv: [EXE_AS_PDF] });
 
       expect(result).toMatchObject({
@@ -279,7 +349,7 @@ describe.each(getConfiguredTestDialects())(
       });
       expect(await submissions()).toEqual([]);
       expect(await uploads()).toEqual([]);
-      expect(await mediaCount()).toBe(0);
+      expect(await fileCount()).toBe(0);
     });
 
     it("keeps no file for a field a condition hides, and lets the post through", async () => {
@@ -310,7 +380,7 @@ describe.each(getConfiguredTestDialects())(
           },
         },
       ];
-      const { send, submissions, uploads, mediaCount } = await boot({
+      const { send, submissions, uploads, fileCount } = await boot({
         fields,
       });
       // A writer was never shown the portfolio: a file left in it, even one
@@ -323,7 +393,7 @@ describe.each(getConfiguredTestDialects())(
       const [stored] = await submissions();
       expect(stored?.data).not.toHaveProperty("portfolio");
       expect((await uploads()).map(row => row.field)).toEqual(["cv"]);
-      expect(await mediaCount()).toBe(1);
+      expect(await fileCount()).toBe(1);
 
       // Control: a designer was shown it, so the same file is judged.
       const designer = await send(
@@ -337,7 +407,7 @@ describe.each(getConfiguredTestDialects())(
     });
 
     it("refuses more files than a field takes, before keeping any", async () => {
-      const { send, uploads, mediaCount } = await boot();
+      const { send, uploads, fileCount } = await boot();
       const one = await send({ email: "a@b.co" }, { cv: [pdf("a"), pdf("b")] });
       const many = await send(
         { email: "a@b.co" },
@@ -363,7 +433,7 @@ describe.each(getConfiguredTestDialects())(
         ],
       });
       expect(await uploads()).toEqual([]);
-      expect(await mediaCount()).toBe(0);
+      expect(await fileCount()).toBe(0);
     });
 
     it("refuses a required file left out, as the JSON address does", async () => {
@@ -378,25 +448,25 @@ describe.each(getConfiguredTestDialects())(
     });
 
     it("takes back the files of a submission refused for another answer", async () => {
-      const { send, submissions, uploads, mediaCount } = await boot();
+      const { send, submissions, uploads, fileCount } = await boot();
       const result = await send({ email: "not-an-email" }, { cv: [pdf("cv")] });
 
       expect(result.kind).toBe("invalid");
       expect(await submissions()).toEqual([]);
       expect(await uploads()).toEqual([]);
-      expect(await mediaCount()).toBe(0);
+      expect(await fileCount()).toBe(0);
       // Control: the same file with a good answer is kept, so the refusal
       // above took back a file that was stored, not one never reached.
       expect(await send({ email: "a@b.co" }, { cv: [pdf("cv")] })).toEqual({
         kind: "sent",
       });
-      expect(await mediaCount()).toBe(1);
+      expect(await fileCount()).toBe(1);
     });
 
     it("takes back the file of a post the submission limit turned away", async () => {
       // One submission a minute: the second is answered as sent, to hide
       // the limit, and stores nothing, so its file must not stay either.
-      const { send, submissions, uploads, mediaCount } = await boot({
+      const { send, submissions, uploads, fileCount } = await boot({
         rateLimit: { maxSubmissions: 1, windowMs: 60_000 },
       });
       expect(await send({ email: "a@b.co" }, { cv: [pdf("one")] })).toEqual({
@@ -409,7 +479,7 @@ describe.each(getConfiguredTestDialects())(
       const [stored] = await submissions();
       expect(await submissions()).toHaveLength(1);
       // Only the stored submission's file is kept.
-      expect(await mediaCount()).toBe(1);
+      expect(await fileCount()).toBe(1);
       expect((await uploads()).map(row => row.submission)).toEqual([
         stored?.id,
       ]);
@@ -418,7 +488,7 @@ describe.each(getConfiguredTestDialects())(
     it("counts each file against the visitor's upload limit", async () => {
       // One submission a minute allows five uploads: the sixth file fails
       // the send, and the five kept for it are taken back.
-      const { send, uploads, mediaCount } = await boot({
+      const { send, uploads, fileCount } = await boot({
         rateLimit: { maxSubmissions: 1, windowMs: 60_000 },
       });
       const result = await send(
@@ -433,11 +503,11 @@ describe.each(getConfiguredTestDialects())(
 
       expect(result).toEqual({ kind: "failed" });
       expect(await uploads()).toEqual([]);
-      expect(await mediaCount()).toBe(0);
+      expect(await fileCount()).toBe(0);
     });
 
     it("keeps no file for a post whose bot check sent no token, kept as spam", async () => {
-      const { send, submissions, uploads, mediaCount } = await boot({
+      const { send, submissions, uploads, fileCount } = await boot({
         turnstile: true,
         settings: { botCheck: "turnstile" },
       });
@@ -448,7 +518,7 @@ describe.each(getConfiguredTestDialects())(
       const rows = await submissions();
       expect(rows.map(row => row.status)).toEqual(["spam"]);
       expect(await uploads()).toEqual([]);
-      expect(await mediaCount()).toBe(0);
+      expect(await fileCount()).toBe(0);
     });
   }
 );

@@ -156,9 +156,13 @@ vi.mock("@admin/hooks/useSidebarContentLists", async () => {
     }),
   };
 });
-const scope = vi.hoisted(() => ({ reviews: false }));
+const scope = vi.hoisted(() => ({ reviews: false, pending: false }));
 vi.mock("@admin/hooks/queries/useWaitingForMe", () => ({
-  useWaitingScope: () => ({ data: { reviews: scope.reviews, stages: 0 } }),
+  // A pending scope answers nothing yet, as a read on its way does.
+  useWaitingScope: () =>
+    scope.pending
+      ? { data: undefined, isPending: true }
+      : { data: { reviews: scope.reviews, stages: 0 }, isPending: false },
 }));
 vi.mock("@admin/context/providers/BrandingProvider", () => ({
   useBranding: () => lists.branding,
@@ -281,6 +285,7 @@ beforeEach(() => {
   lists.collectionsComplete = true;
   lists.branding = {};
   scope.reviews = false;
+  scope.pending = false;
 });
 
 afterEach(cleanup);
@@ -294,6 +299,28 @@ describe("ContentPanel — Waiting for my review", () => {
     expect(
       within(contentNav()).getByRole("link", { name: "Waiting for my review" })
     ).toHaveAttribute("href", "/admin/content/waiting");
+  });
+
+  it("holds its headings back while the review scope is on its way, then draws the link above them in one go", () => {
+    // The headings first and the link a moment later moved every heading down
+    // by the link's height: the panel keeps its neutral rows until both are known.
+    scope.reviews = true;
+    scope.pending = true;
+    const { rerender } = renderPanel();
+
+    expect(outline()).toEqual([]);
+    expect(
+      within(contentNav()).getAllByTestId("panel-ghost-row").length
+    ).toBeGreaterThan(0);
+
+    scope.pending = false;
+    rerender(<Panel />);
+
+    expect(outline()[0]).toBe("Waiting for my review");
+    expect(heading("Collections")).toBeInTheDocument();
+    expect(
+      within(contentNav()).queryAllByTestId("panel-ghost-row")
+    ).toHaveLength(0);
   });
 
   it("draws no Waiting for my review where nothing can wait for the reader", () => {

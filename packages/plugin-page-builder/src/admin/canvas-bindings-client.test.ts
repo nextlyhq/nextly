@@ -32,10 +32,12 @@ const firstMarks = vi.hoisted(() => [] as unknown[]);
 
 // The change check has its own tests; here it would share the mocked route
 // with the read under test, so only what it is handed is recorded.
-vi.mock("./editor/canvas-source-check", async importOriginal => ({
+vi.mock("./editor/canvas/canvas-source-check", async importOriginal => ({
   // The rule for when the first reads are in stays real; only the check
   // itself is watched.
-  ...(await importOriginal<typeof import("./editor/canvas-source-check")>()),
+  ...(await importOriginal<
+    typeof import("./editor/canvas/canvas-source-check")
+  >()),
   useCanvasSourceCheck: (
     asked: unknown,
     _userId: unknown,
@@ -60,7 +62,7 @@ const {
   siteTimeZoneFor,
   useCanvasBindings,
 } = await import("./canvas-bindings-client");
-const { CanvasEntryProvider } = await import("./editor/canvas-entry");
+const { CanvasEntryProvider } = await import("./editor/canvas/canvas-entry");
 const { canvasSourcesChanged } = await import("./canvas-sources");
 
 /** The retries the editor has asked for, which a wrapper hands the canvas. */

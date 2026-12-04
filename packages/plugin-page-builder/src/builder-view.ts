@@ -26,6 +26,11 @@ export const BUILDER_VIEW_COMPONENT =
  */
 export const SET_BUILDER_VIEW_PATH = "in-builder";
 
+/** A set's own screen in the builder, with no way back named. */
+export function setBuilderPath(collection: string, id: string): string {
+  return `/admin/collections/${encodeURIComponent(collection)}/${encodeURIComponent(id)}/${SET_BUILDER_VIEW_PATH}`;
+}
+
 /**
  * What the admin draws there: the set's header and footer around a
  * placeholder for the page, with the set's settings beside them.

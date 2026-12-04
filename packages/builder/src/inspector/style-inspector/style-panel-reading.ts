@@ -15,7 +15,7 @@ import type {
 import type { PageStyleCascade } from "@nextlyhq/blocks-react";
 
 import { breakpointsAtWidth } from "../../canvas/canvas-width";
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import {
   compiledViewportOrder,
   editedTierLive,

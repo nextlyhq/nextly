@@ -47,7 +47,7 @@ import {
 } from "lucide-react";
 import * as React from "react";
 
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { LINK_WORDS, offerAsTheLink } from "../../glossary/words";
 import { BuilderPopoverContent } from "../../popups/builder-popover";
 import { HeldByLock } from "../held-by-lock";

@@ -12,7 +12,7 @@ import { TooltipProvider } from "@nextlyhq/ui";
 import { CornerDownRight } from "lucide-react";
 import * as React from "react";
 
-import { ChromeTooltip } from "../../chrome-tooltip";
+import { ChromeTooltip } from "../../shared/chrome-tooltip";
 import { layerLabel } from "../layers/layers";
 
 import type { InsertionCandidate } from "./inserter";

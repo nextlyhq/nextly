@@ -33,7 +33,7 @@ import { Images, Search, X } from "lucide-react";
 import * as React from "react";
 
 import { CONNECT_WORDS, LINK_WORDS } from "../glossary/words";
-import { graphemesOf } from "../graphemes";
+import { graphemesOf } from "../shared/graphemes";
 import {
   useMediaSummary,
   type ContentServices,

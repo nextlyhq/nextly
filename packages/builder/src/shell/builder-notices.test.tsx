@@ -45,7 +45,7 @@ import {
   NoticeSinkProvider,
   useNoticeQueue,
 } from "./builder-notices";
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import { SharedStylesPanel } from "../panels/design/shared-styles-panel";
 import { ShellActiveContext } from "./shell-active";
 import { StyleInspectorPanel } from "../inspector/style-inspector/style-inspector-panel";

@@ -9,9 +9,12 @@
  * them in its own transaction; an update keeps the ids a submission already
  * holds; a write no request produced is trusted. Deleting a submission (by a
  * person, with its form, or by the nightly pass) deletes the files it held
- * once the deletion commits, unless the site uses one or another submission
- * still names it, and the nightly pass deletes the uploads no submission
- * claimed within a day.
+ * once the deletion commits, unless another submission still names one, and
+ * the nightly pass deletes the uploads no submission claimed within a day.
+ *
+ * A visitor's file is a private file of `form-files`. An upload recorded
+ * before those were private names a media item, and is claimed and deleted
+ * as before, kept while the site uses it.
  */
 import { definePlugin, type PluginContext } from "@nextlyhq/plugin-sdk";
 import {
@@ -25,6 +28,7 @@ import { defineCollection, text, upload } from "nextly/config";
 import { createDynamicHandlers } from "nextly/runtime";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { FORM_FILES_SLUG } from "../collections/files";
 import { FORM_UPLOADS_SLUG } from "../collections/uploads";
 import { UPLOAD_NOT_CLAIMABLE } from "../handlers/upload-claims";
 import { RETENTION_JOB } from "../handlers/retention";
@@ -84,7 +88,8 @@ function params(...segments: string[]) {
 
 interface UploadRow {
   id: string;
-  media: string;
+  file?: string | null;
+  media?: string | null;
   form: string;
   field: string;
   submission?: string | null;
@@ -188,7 +193,7 @@ async function boot(
     );
   };
 
-  /** The media id of a visitor's accepted upload. */
+  /** The file id of a visitor's accepted upload. */
   const uploaded = async (slug: string, field: string, marker = field) => {
     const res = await uploadTo(slug, field, {
       name: `${marker}.pdf`,
@@ -196,7 +201,7 @@ async function boot(
       bytes: pdf(marker),
     });
     expect(res.status).toBe(201);
-    return String(res.body.mediaId);
+    return String(res.body.fileId);
   };
 
   /** A visitor's submission to the form at `slug`. */
@@ -218,13 +223,41 @@ async function boot(
   const uploads = async () =>
     (await t.nextly.find({ collection: FORM_UPLOADS_SLUG, limit: 100 }))
       .items as unknown as UploadRow[];
-  const uploadOf = async (mediaId: string) =>
-    (await uploads()).find(row => row.media === mediaId);
+  const uploadOf = async (id: string) =>
+    (await uploads()).find(row => row.file === id || row.media === id);
 
   const submissionIds = async () =>
     (
       await t.nextly.find({ collection: "form-submissions", limit: 100 })
     ).items.map(item => String((item as { id: unknown }).id));
+
+  /** Whether the private file `id` is still kept. */
+  const fileExists = async (id: string) => {
+    try {
+      await t.nextly.findByID({ collection: FORM_FILES_SLUG, id });
+      return true;
+    } catch (error) {
+      if (NextlyError.isNotFound(error)) return false;
+      throw error;
+    }
+  };
+
+  /**
+   * An upload recorded before visitors' files were private: a media item,
+   * and its record naming it, unclaimed, for `field` of the form `formId`.
+   */
+  const legacyUpload = async (
+    formId: string,
+    field: string,
+    marker: string
+  ) => {
+    const mediaId = await libraryFile(marker);
+    await t.nextly.create({
+      collection: FORM_UPLOADS_SLUG,
+      data: { media: mediaId, form: formId, field, submission: null },
+    });
+    return mediaId;
+  };
 
   const mediaExists = async (id: string) => {
     try {
@@ -293,6 +326,8 @@ async function boot(
     uploadOf,
     submissionIds,
     mediaExists,
+    fileExists,
+    legacyUpload,
     libraryFile,
     requestEdit,
     age,
@@ -308,8 +343,9 @@ function refusedPaths(res: Answer): string[] {
 describe.each(getConfiguredTestDialects())(
   "the form upload route (%s)",
   dialect => {
-    it("stores a file for an open form's file field and records the upload", async () => {
-      const { applyId, uploadTo, uploads, mediaExists } = await boot(dialect);
+    it("stores a file for an open form's file field as a private file and records the upload", async () => {
+      const { applyId, uploadTo, uploads, fileExists, mediaExists } =
+        await boot(dialect);
 
       const res = await uploadTo("apply", "cv");
 
@@ -319,11 +355,14 @@ describe.each(getConfiguredTestDialects())(
         field: "cv",
         mimeType: "application/pdf",
       });
-      const mediaId = String(res.body.mediaId);
-      expect(await mediaExists(mediaId)).toBe(true);
+      const fileId = String(res.body.fileId);
+      // The id a form written before still reads, under its old name.
+      expect(res.body.mediaId).toBe(fileId);
+      expect(await fileExists(fileId)).toBe(true);
+      expect(await mediaExists(fileId)).toBe(false);
       expect(await uploads()).toEqual([
         expect.objectContaining({
-          media: mediaId,
+          file: fileId,
           form: applyId,
           field: "cv",
           submission: null,
@@ -405,8 +444,8 @@ describe.each(getConfiguredTestDialects())(
       expect(res.status).toBe(201);
       const id = String(res.body.submissionId);
       expect(await submissionIds()).toEqual([id]);
-      for (const mediaId of [cv, ...papers]) {
-        expect((await uploadOf(mediaId))?.submission).toBe(id);
+      for (const fileId of [cv, ...papers]) {
+        expect((await uploadOf(fileId))?.submission).toBe(id);
       }
     });
 
@@ -519,14 +558,42 @@ describe.each(getConfiguredTestDialects())(
 describe.each(getConfiguredTestDialects())(
   "deleting what holds files (%s)",
   dialect => {
-    it("deletes a submission's files after it is deleted, keeping one the site uses", async () => {
-      const { t, uploaded, submit, mediaExists, uploads } = await boot(dialect);
+    it("deletes a submission's files after it is deleted", async () => {
+      const { uploaded, submit, fileExists, uploads, t } = await boot(dialect);
       const cv = await uploaded("apply", "cv");
       const paper = await uploaded("apply", "papers");
       const id = String(
         (await submit("apply", { name: "Ada", cv, papers: [paper] })).body
           .submissionId
       );
+
+      await t.nextly.delete({ collection: "form-submissions", id });
+
+      expect(await fileExists(cv)).toBe(false);
+      expect(await fileExists(paper)).toBe(false);
+      expect(await uploads()).toEqual([]);
+    });
+
+    it("deletes a submission's media item from before files were private, keeping one the site uses", async () => {
+      const { t, applyId, legacyUpload, mediaExists, uploads } =
+        await boot(dialect);
+      const cv = await legacyUpload(applyId, "cv", "old-cv");
+      const paper = await legacyUpload(applyId, "papers", "old-paper");
+      // Stored as before the upgrade: by server code, claiming both.
+      const id = String(
+        (
+          await t.nextly.create({
+            collection: "form-submissions",
+            data: {
+              form: applyId,
+              data: { name: "Ada", cv, papers: [paper] },
+              status: "new",
+              submittedAt: new Date(),
+            },
+          })
+        ).item.id
+      );
+      expect((await uploads()).map(row => row.submission)).toEqual([id, id]);
       // The site puts the visitor's paper on a page.
       await t.nextly.create({
         collection: "fu_posts",
@@ -547,7 +614,7 @@ describe.each(getConfiguredTestDialects())(
     });
 
     it("keeps a file while another submission a trusted write stored still names it", async () => {
-      const { t, applyId, uploaded, submit, mediaExists, uploads } =
+      const { t, applyId, uploaded, submit, fileExists, uploads } =
         await boot(dialect);
       const cv = await uploaded("apply", "cv");
       const first = String(
@@ -570,18 +637,20 @@ describe.each(getConfiguredTestDialects())(
 
       await t.nextly.delete({ collection: "form-submissions", id: first });
 
-      expect(await mediaExists(cv)).toBe(true);
+      expect(await fileExists(cv)).toBe(true);
       expect((await uploads()).map(row => row.submission)).toEqual([second]);
+      // Recorded as the second submission's by the file's own id.
+      expect((await uploads())[0]?.file).toBe(cv);
 
       // The last submission naming it goes, and the file with it.
       await t.nextly.delete({ collection: "form-submissions", id: second });
 
-      expect(await mediaExists(cv)).toBe(false);
+      expect(await fileExists(cv)).toBe(false);
       expect(await uploads()).toEqual([]);
     });
 
     it("deletes the files of a form's submissions, and its unclaimed uploads, with the form", async () => {
-      const { t, applyId, uploaded, submit, mediaExists, uploads } =
+      const { t, applyId, uploaded, submit, fileExists, uploads } =
         await boot(dialect);
       const cv = await uploaded("apply", "cv");
       const unclaimed = await uploaded("apply", "papers");
@@ -590,10 +659,10 @@ describe.each(getConfiguredTestDialects())(
 
       await t.nextly.delete({ collection: "forms", id: applyId });
 
-      expect(await mediaExists(cv)).toBe(false);
-      expect(await mediaExists(unclaimed)).toBe(false);
-      expect(await mediaExists(kept)).toBe(true);
-      expect((await uploads()).map(row => row.media)).toEqual([kept]);
+      expect(await fileExists(cv)).toBe(false);
+      expect(await fileExists(unclaimed)).toBe(false);
+      expect(await fileExists(kept)).toBe(true);
+      expect((await uploads()).map(row => row.file)).toEqual([kept]);
     });
 
     it("deletes an aged submission's files in the nightly pass, and unclaimed uploads after a day", async () => {
@@ -602,7 +671,7 @@ describe.each(getConfiguredTestDialects())(
         applyId,
         uploaded,
         submit,
-        mediaExists,
+        fileExists,
         uploadOf,
         uploads,
         age,
@@ -615,16 +684,10 @@ describe.each(getConfiguredTestDialects())(
       });
       const oldCv = await uploaded("apply", "cv", "old");
       const newCv = await uploaded("apply", "cv", "new");
-      const used = await uploaded("apply", "papers", "used");
       const old = String(
-        (await submit("apply", { name: "Old", cv: oldCv, papers: [used] })).body
-          .submissionId
+        (await submit("apply", { name: "Old", cv: oldCv })).body.submissionId
       );
       await submit("apply", { name: "New", cv: newCv });
-      await t.nextly.create({
-        collection: "fu_posts",
-        data: { title: "Featured", cover: used },
-      });
       await age("dc_form_submissions", old, 40);
       const abandoned = await uploaded("apply", "papers", "abandoned");
       const fresh = await uploaded("apply", "papers", "fresh");
@@ -634,15 +697,13 @@ describe.each(getConfiguredTestDialects())(
       // A second run finds nothing more to do, and fails at nothing.
       await runRetention();
 
-      expect(await mediaExists(oldCv)).toBe(false);
-      expect(await mediaExists(abandoned)).toBe(false);
-      // Another submission's file, a file the site uses, and an upload made
-      // within the day all stay.
-      expect(await mediaExists(newCv)).toBe(true);
-      expect(await mediaExists(used)).toBe(true);
-      expect(await mediaExists(fresh)).toBe(true);
-      expect((await uploads()).map(row => row.media).sort()).toEqual(
-        [newCv, used, fresh].sort()
+      expect(await fileExists(oldCv)).toBe(false);
+      expect(await fileExists(abandoned)).toBe(false);
+      // Another submission's file and an upload made within the day stay.
+      expect(await fileExists(newCv)).toBe(true);
+      expect(await fileExists(fresh)).toBe(true);
+      expect((await uploads()).map(row => row.file).sort()).toEqual(
+        [newCv, fresh].sort()
       );
     });
 
@@ -653,9 +714,9 @@ describe.each(getConfiguredTestDialects())(
       const id = String(
         (await submit("apply", { name: "Ada", cv })).body.submissionId
       );
-      // The file deleted from the library first, then the submission, as a
-      // run that stopped between deleting a file and its record leaves it.
-      await probe!.services.media.delete(cv, { as: "system" });
+      // The file deleted first, then the submission, as a run that stopped
+      // between deleting a file and its record leaves it.
+      await t.nextly.delete({ collection: FORM_FILES_SLUG, id: cv });
       await t.nextly.delete({ collection: "form-submissions", id });
 
       await runRetention();

@@ -24,7 +24,10 @@ import type {
   OwnerChange as Change,
   OwnerChangeChoice as ChangeChoice,
 } from "../../domains/email/template-merge";
-import type { EmailAttachmentInput } from "../../domains/email/types";
+import type {
+  EmailAttachmentInput,
+  EmailSendAttachmentInput,
+} from "../../domains/email/types";
 import type {
   TemplateFormat,
   WrittenDocument,
@@ -38,7 +41,7 @@ import type {
 
 import type { DirectAPIConfig } from "./shared";
 
-export type { EmailAttachmentInput };
+export type { EmailAttachmentInput, EmailSendAttachmentInput };
 
 // What the template ownership methods return, and the types their arguments
 // are built from, so code calling them can name each. Declared here rather
@@ -488,8 +491,10 @@ export interface SendEmailArgs extends DirectAPIConfig {
    * Attachments sourced from the media library.
    * Each entry references a media record by ID; Nextly loads the bytes
    * from storage and forwards to the provider.
+   * @experimental An entry may instead name a collection's private file
+   * (`{ file: { collection, id } }`), read when the email is sent.
    */
-  attachments?: EmailAttachmentInput[];
+  attachments?: EmailSendAttachmentInput[];
   /**
    * @experimental The person the first `to` address belongs to, by kind and
    * id: a staff user (`{ kind: "staff", id }`) or a plugin-defined person.
@@ -545,8 +550,10 @@ export interface SendTemplateEmailArgs extends DirectAPIConfig {
   /**
    * Attachments sourced from the media library. Merged with the
    * template's default attachments at send-time (Phase 2).
+   * @experimental An entry may instead name a collection's private file
+   * (`{ file: { collection, id } }`); a template's defaults never do.
    */
-  attachments?: EmailAttachmentInput[];
+  attachments?: EmailSendAttachmentInput[];
   /**
    * @experimental The person the first `to` address belongs to, by kind and
    * id: a staff user (`{ kind: "staff", id }`) or a plugin-defined person.

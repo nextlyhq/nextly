@@ -47,7 +47,7 @@ import * as React from "react";
 import { useMenuShownHolders } from "../../canvas/hovered-block";
 import { RowMenuFrame } from "../../panels/design/block-style-row-menu";
 import { DesignMenuItem } from "../../panels/design/design-menu-item";
-import { useStoredDraft } from "../../stored-draft";
+import { useStoredDraft } from "../../store/stored-draft";
 import { OPEN_ITEM_EVENT } from "../asked-setting";
 import type { EditableProp } from "../inspector";
 

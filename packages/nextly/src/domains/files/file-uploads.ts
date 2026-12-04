@@ -119,9 +119,10 @@ function refuseClaim(code: string, message: string, collection: string): never {
  * written: a plain file name with no blocked extension, a type the collection
  * accepts, and a size within its limit. Where the type is one Nextly knows
  * the extensions of, the name must carry one of them, so a file saved under
- * its name opens as what it was checked to be.
+ * its name opens as what it was checked to be. Exported so a file trusted
+ * code stores (`stored-files`) is judged by this same rule.
  */
-function judgeClaim(
+export function judgeClaim(
   body: StartUploadBody,
   { slug, policy }: FilesCollection
 ): { filename: string; mimeType: string; size: number } {

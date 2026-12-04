@@ -33,7 +33,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { Canvas, CANVAS_ROOT_CLASS } from "./canvas";
 import { useCanvasDrag } from "./canvas-drag";
 import { CanvasFrameProvider } from "./canvas-frame-context";
-import { useEditorState, type EditorState } from "../editor-state";
+import { useEditorState, type EditorState } from "../store/editor-state";
 import { registrySlotSource } from "../panels/add/inserter";
 
 afterEach(async () => {

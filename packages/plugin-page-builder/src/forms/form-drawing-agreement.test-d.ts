@@ -15,11 +15,13 @@ import type {
   FormDrawing,
   FormFieldDrawing,
   FormUnavailableDrawing,
+  FormWordsDrawing,
 } from "@nextlyhq/blocks-react";
 import type {
   FormDescription,
   FormFieldDescription,
   FormUnavailable,
+  FormWords,
 } from "@nextlyhq/plugin-sdk/blocks";
 
 /** True when `A` is assignable to `B`. */
@@ -58,3 +60,6 @@ export const describedFieldsAreDrawnWhole: SameKeys<
   FormFieldDescription,
   FormFieldDrawing
 > = true;
+
+/** Every word a provider can give is one the block draws. */
+export const givenWordsAreDrawn: SameKeys<FormWords, FormWordsDrawing> = true;

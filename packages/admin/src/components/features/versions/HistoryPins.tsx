@@ -22,6 +22,7 @@ import type { PinnedDraft, PinnedPublished } from "./history-story";
 import {
   changeSummary,
   eventActor,
+  eventRelease,
   fieldLabels,
   timeOfDay,
   versionActor,
@@ -146,6 +147,27 @@ function PinLine({
   );
 }
 
+/**
+ * Who published what is live: a release by its recorded name ("By release
+ * “Spring launch”"), anyone else by name, or, for a publish made before
+ * publishes were recorded, that it was not recorded. The pin is itself a
+ * button, so the release's name is text here rather than a link.
+ */
+function PublishedBy({
+  event,
+}: {
+  event: PinnedPublished["publishedBy"];
+}): JSX.Element {
+  if (!event) return <>Publisher not recorded</>;
+  const release = eventRelease(event);
+  if (release) return <>By release “{release.name}”</>;
+  return (
+    <>
+      By <StoryActorName actor={eventActor(event)} />
+    </>
+  );
+}
+
 export function HistoryPins({
   scope,
   drafts,
@@ -204,13 +226,7 @@ export function HistoryPins({
               part={partsLabel(row.parts)}
             >
               <span className="text-xs">
-                {row.publishedBy ? (
-                  <>
-                    By <StoryActorName actor={eventActor(row.publishedBy)} />
-                  </>
-                ) : (
-                  "Publisher not recorded"
-                )}
+                <PublishedBy event={row.publishedBy} />
                 {" · "}
                 {formatDateTime(row.at)}
               </span>

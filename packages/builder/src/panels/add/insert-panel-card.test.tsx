@@ -38,7 +38,7 @@ import {
   useInsertionPreview,
   type InsertionPreview,
 } from "../../canvas/insertion-preview";
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { chromeStylesheetSource } from "../../styles/chrome-stylesheet";
 import { InsertPanel } from "./insert-panel";
 

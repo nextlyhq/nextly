@@ -28,6 +28,7 @@ import {
   ExternalLink,
   Settings,
 } from "@admin/components/icons";
+import { adminMediaSrc } from "@admin/lib/media-utils";
 import { cn } from "@admin/lib/utils";
 
 // ============================================================
@@ -236,9 +237,11 @@ export function UploadPreview({
   // thumbnailUrl null for them, so always serve the full URL. For
   // other images, prefer the generated thumbnail and fall back to
   // the full URL if it's missing or fails to load (see onError below).
-  const thumbnailSrc = isSvg
+  const stored = isSvg
     ? file.url
     : file.thumbnailUrl || (isImage ? file.url : undefined);
+  // Drawn through the admin's own media route, which its session reaches.
+  const thumbnailSrc = adminMediaSrc(stored);
   const dimensions = formatDimensions(file.width, file.height);
   const fileSize = formatFileSize(file.filesize);
 
@@ -247,7 +250,7 @@ export function UploadPreview({
    */
   const handlePreviewClick = () => {
     if (file.url) {
-      window.open(file.url, "_blank", "noopener,noreferrer");
+      window.open(adminMediaSrc(file.url), "_blank", "noopener,noreferrer");
     }
   };
 
@@ -279,10 +282,16 @@ export function UploadPreview({
             onError={e => {
               // If the generated thumbnail 404s (e.g., the storage
               // adapter never produced one), fall back to the full
-              // URL. Guard against an infinite loop if the full URL
-              // is also broken.
-              if (file.url && e.currentTarget.src !== file.url) {
-                e.currentTarget.src = file.url;
+              // URL, drawn through the admin's own media route as the
+              // thumbnail was. Compared as written, not as the browser
+              // resolved it, so an original that also fails is not
+              // retried forever.
+              const original = adminMediaSrc(file.url);
+              if (
+                original &&
+                e.currentTarget.getAttribute("src") !== original
+              ) {
+                e.currentTarget.src = original;
               }
             }}
           />

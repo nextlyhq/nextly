@@ -15,9 +15,9 @@ import {
 } from "./visitor-upload";
 import { formBuilder } from "../plugin";
 
-/** Upload records by media id, and the services over them. */
+/** Upload records by file id, and the services over them. */
 function services(
-  records: { id: string; media: string; submission?: string }[],
+  records: { id: string; file: string; submission?: string }[],
   failing: ReadonlySet<string> = new Set()
 ) {
   const deleted: string[] = [];
@@ -26,14 +26,14 @@ function services(
     self: { name: "@nextlyhq/plugin-form-builder", collections: {} },
     services: {
       ownCollections: {
-        // Reads the query as the database would: by media id, and by whether
+        // Reads the query as the database would: by file id, and by whether
         // a submission holds the upload only where the query asks it.
         listEntries: vi.fn(
           async (
             _slug: string,
             query: {
               where: {
-                media: { in: string[] };
+                file: { in: string[] };
                 submission?: { exists?: boolean };
               };
             }
@@ -41,7 +41,7 @@ function services(
             data: kept.filter(row => {
               const claimed = query.where.submission?.exists;
               return (
-                query.where.media.in.includes(row.media) &&
+                query.where.file.in.includes(row.file) &&
                 (claimed === undefined ||
                   (row.submission !== undefined) === claimed)
               );
@@ -58,12 +58,12 @@ function services(
           );
         }),
       },
-      media: {
-        delete: vi.fn(async (id: string) => {
-          if (failing.has(id)) throw new Error("storage is down");
-          deleted.push(`media:${id}`);
-        }),
-      },
+    },
+    files: {
+      delete: vi.fn(async (_collection: string, id: string) => {
+        if (failing.has(id)) throw new Error("storage is down");
+        deleted.push(`file:${id}`);
+      }),
     },
   };
   return { ctx: ctx as unknown as VisitorUploadContext, deleted, kept };
@@ -72,39 +72,39 @@ function services(
 describe("taking back a post's uploads", () => {
   it("deletes each unclaimed upload's file, then its record", async () => {
     const { ctx, deleted, kept } = services([
-      { id: "u1", media: "m1" },
-      { id: "u2", media: "m2" },
+      { id: "u1", file: "f1" },
+      { id: "u2", file: "f2" },
     ]);
-    await discardUploads(ctx, ["m1", "m2"]);
+    await discardUploads(ctx, ["f1", "f2"]);
 
-    expect(deleted).toEqual(["media:m1", "record:u1", "media:m2", "record:u2"]);
+    expect(deleted).toEqual(["file:f1", "record:u1", "file:f2", "record:u2"]);
     expect(kept).toEqual([]);
   });
 
   it("leaves an upload a submission claimed, its file and its record", async () => {
     const { ctx, deleted, kept } = services([
-      { id: "u1", media: "m1", submission: "s1" },
-      { id: "u2", media: "m2" },
+      { id: "u1", file: "f1", submission: "s1" },
+      { id: "u2", file: "f2" },
     ]);
-    await discardUploads(ctx, ["m1", "m2"]);
+    await discardUploads(ctx, ["f1", "f2"]);
 
-    expect(deleted).toEqual(["media:m2", "record:u2"]);
+    expect(deleted).toEqual(["file:f2", "record:u2"]);
     expect(kept.map(row => row.id)).toEqual(["u1"]);
   });
 
   it("keeps the record of a file it could not delete, and takes back the rest", async () => {
     const { ctx, deleted, kept } = services(
       [
-        { id: "u1", media: "m1" },
-        { id: "u2", media: "m2" },
+        { id: "u1", file: "f1" },
+        { id: "u2", file: "f2" },
       ],
-      new Set(["m1"])
+      new Set(["f1"])
     );
-    await discardUploads(ctx, ["m1", "m2"]);
+    await discardUploads(ctx, ["f1", "f2"]);
 
     // The nightly pass finds the unclaimed record a day later and retries.
     expect(kept.map(row => row.id)).toEqual(["u1"]);
-    expect(deleted).toEqual(["media:m2", "record:u2"]);
+    expect(deleted).toEqual(["file:f2", "record:u2"]);
   });
 });
 
@@ -116,22 +116,23 @@ describe("a stored file whose record cannot be written", () => {
       self: { name: "@nextlyhq/plugin-form-builder", collections: {} },
       logger: { warn, info: vi.fn(), error: vi.fn(), debug: vi.fn() },
       services: {
-        media: {
-          upload: vi.fn(async () => ({
-            id: "m9",
-            originalFilename: "cv.pdf",
-            mimeType: "application/pdf",
-            size: 10,
-          })),
-          delete: vi.fn(async () => {
-            throw new Error("storage is down");
-          }),
-        },
         collections: {
           createEntry: vi.fn(async () => {
             throw recordFailure;
           }),
         },
+      },
+      files: {
+        storageOf: vi.fn(() => ({ type: "s3", local: false })),
+        store: vi.fn(async () => ({
+          id: "f9",
+          filename: "cv.pdf",
+          mimeType: "application/pdf",
+          size: 10,
+        })),
+        delete: vi.fn(async () => {
+          throw new Error("storage is down");
+        }),
       },
     } as unknown as VisitorUploadContext;
     const { config } = formBuilder({});
@@ -146,7 +147,7 @@ describe("a stored file whose record cannot be written", () => {
     // Untracked by any upload record, so the warning is how it is found.
     expect(warn).toHaveBeenCalledWith(
       expect.stringContaining("could not be deleted"),
-      expect.objectContaining({ mediaId: "m9" })
+      expect.objectContaining({ fileId: "f9" })
     );
   });
 });
