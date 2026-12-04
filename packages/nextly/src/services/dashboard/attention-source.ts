@@ -62,6 +62,7 @@
 import { authorizationGroups } from "../../auth/entity-read-access";
 import { container } from "../../di/container";
 import type { WorkflowFilter } from "../../domains/collections/query/workflow-filter";
+import { emailSendingReaders } from "../../domains/email/email-sending-attention";
 import {
   callerMayReadReleases,
   overdueReleaseCount,
@@ -581,6 +582,8 @@ export async function readAttentionDigest(
     ...workflowReaders(caller),
     // System problems, shown to super-admins alone (`systemProblemReaders`).
     ...systemProblemReaders(caller),
+    // Email that isn't sending: the alert's rule, for the alert's audience.
+    ...emailSendingReaders(caller),
     ...pluginItemReaders(caller, now),
   ];
   return runDigest(readers, opts?.signal);
