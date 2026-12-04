@@ -156,6 +156,9 @@ export function useInboxGroupMembers(
     queryFn: () => noticesApi.groupMembers(query),
     enabled,
     staleTime: 10_000,
+    // On the page's own schedule, so the items listed change with its row.
+    refetchInterval: INBOX_REFRESH_MS,
+    refetchOnWindowFocus: "always",
     retry: 1,
   });
 }

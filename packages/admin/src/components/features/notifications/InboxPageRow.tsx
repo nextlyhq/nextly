@@ -50,6 +50,7 @@ export function InboxPageRow({
   view,
   unreadOnly,
   selected,
+  selectable,
   onSelect,
 }: {
   notice: Notice;
@@ -57,6 +58,8 @@ export function InboxPageRow({
   /** The page's "Unread only", which an opened group's items follow too. */
   unreadOnly: boolean;
   selected: boolean;
+  /** Whether it may be chosen now: not once as many as a mark names are. */
+  selectable: boolean;
   onSelect: (on: boolean) => void;
 }): JSX.Element {
   // What was opened: the group's items, or the item itself. Kept by which,
@@ -91,6 +94,7 @@ export function InboxPageRow({
         <div className="flex h-11 shrink-0 items-center pr-1">
           <Checkbox
             checked={selected}
+            disabled={!selectable}
             onCheckedChange={checked => onSelect(checked === true)}
             aria-label={`Select ${notice.title}`}
           />
@@ -237,7 +241,16 @@ function GroupMembers({
               className="border-b border-border px-3 last:border-b-0"
             >
               {link ? (
-                <Link href={link} className={OPEN_CLASS} onClick={opened}>
+                <Link
+                  href={link}
+                  className={OPEN_CLASS}
+                  onClick={opened}
+                  // A middle click opens it in a new browser tab: it is
+                  // opened, so it is read, as the row's own link is.
+                  onAuxClick={event => {
+                    if (event.button === 1) opened();
+                  }}
+                >
                   {content}
                 </Link>
               ) : (

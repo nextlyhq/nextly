@@ -56,10 +56,37 @@ export const NOTICE_TABS = ["for-you", "alerts"] as const;
 export type NoticeTab = (typeof NOTICE_TABS)[number];
 
 /** The intent each tab lists. */
-const INTENT_OF: Record<NoticeTab, NoticeIntent> = {
+const INTENT_OF = {
   "for-you": "activity",
   alerts: "operational",
-};
+} as const satisfies Record<NoticeTab, NoticeIntent>;
+
+/**
+ * Every intent is listed in some tab: this stops compiling if an intent is
+ * added without one, so {@link tabOfIntent} cannot leave a kind with no tab.
+ */
+const EVERY_INTENT_HAS_A_TAB: [
+  Exclude<NoticeIntent, (typeof INTENT_OF)[NoticeTab]>,
+] extends [never]
+  ? true
+  : never = true;
+
+/**
+ * The tab an intent's notices are listed in: {@link INTENT_OF} read the
+ * other way, so the tab a kind is offered under and the tab that lists its
+ * notices are one mapping.
+ *
+ * @experimental
+ */
+export function tabOfIntent(intent: NoticeIntent): NoticeTab {
+  const tab = NOTICE_TABS.find(each => INTENT_OF[each] === intent);
+  if (tab === undefined || !EVERY_INTENT_HAS_A_TAB) {
+    throw NextlyError.internal({
+      logContext: { reason: "notice-intent-without-tab", intent },
+    });
+  }
+  return tab;
+}
 
 /** Which of a person's notices a read, a count or a mark covers. */
 export interface NoticeFilter {
@@ -383,12 +410,12 @@ export class NoticeQuery {
   private order(): SQL[] {
     const t = this.table;
     const newest = [desc(t.updatedAt), desc(t.id)];
-    // A group's members read in the order the group collapses by, newest
-    // first, so its first is the row the list shows for it.
+    // A group's members read open first, then newest, the order a group of
+    // alerts is represented by (`shown()`), so its first is the row the list
+    // shows for it; a group of For-you items has no fixed members.
     if (
-      this.filter.tab !== "alerts" ||
       this.filter.done === true ||
-      this.filter.group !== undefined
+      (this.filter.tab !== "alerts" && this.filter.group === undefined)
     ) {
       return newest;
     }
@@ -403,6 +430,14 @@ export class NoticeQuery {
     // for, none standing for the others.
     if (this.filter.group !== undefined) return and(this.matches(t), live(t));
     const n = this.newer;
+    // A live member the group is represented by in place of `t`: an open
+    // one over a fixed one, so a group holding a problem still open is never
+    // shown as fixed; otherwise the newer. For-you items are never fixed, so
+    // theirs is simply the newest.
+    const sameState = or(
+      and(isNull(n.resolvedAt), isNull(t.resolvedAt)),
+      and(isNotNull(n.resolvedAt), isNotNull(t.resolvedAt))
+    );
     const newerMember = this.drizzle()
       .select({ id: n.id })
       .from(n)
@@ -413,8 +448,14 @@ export class NoticeQuery {
           eq(n.kind, t.kind),
           eq(n.groupKey, t.groupKey),
           or(
-            gt(n.updatedAt, t.updatedAt),
-            and(eq(n.updatedAt, t.updatedAt), gt(n.id, t.id))
+            and(isNull(n.resolvedAt), isNotNull(t.resolvedAt)),
+            and(
+              sameState,
+              or(
+                gt(n.updatedAt, t.updatedAt),
+                and(eq(n.updatedAt, t.updatedAt), gt(n.id, t.id))
+              )
+            )
           )
         )
       );

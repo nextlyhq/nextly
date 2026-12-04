@@ -44,6 +44,7 @@ import type {
   Notice,
   ReceivableKind,
 } from "./notices-api";
+import { MAX_CHOSEN, useInboxSelection } from "./useInboxSelection";
 import {
   tabCount,
   useInboxPage,
@@ -100,11 +101,6 @@ export function InboxPage(): JSX.Element {
   const [pageSize, setPageSize] = useState<number>(
     PAGINATION.TABLE_DEFAULT_PAGE_SIZE
   );
-  // The items chosen, by id, with the row as it was when chosen, so the bar
-  // knows what it may offer for items on other pages.
-  const [selected, setSelected] = useState<ReadonlyMap<string, Notice>>(
-    new Map()
-  );
 
   const counts = useUnreadNoticeCounts();
   const kinds = useReceivableKinds();
@@ -116,19 +112,13 @@ export function InboxPage(): JSX.Element {
     limit: pageSize,
   });
 
+  // The items chosen, kept across pages and refreshed from each answer.
+  const selection = useInboxSelection(list.data?.items);
+
   /** A new question: back to its first page, with nothing chosen. */
   const restart = (): void => {
     setPage(1);
-    setSelected(new Map());
-  };
-
-  const toggle = (notice: Notice, on: boolean): void => {
-    setSelected(previous => {
-      const next = new Map(previous);
-      if (on) next.set(notice.id, notice);
-      else next.delete(notice.id);
-      return next;
-    });
+    selection.clear();
   };
 
   const rows = list.data?.items ?? [];
@@ -173,8 +163,9 @@ export function InboxPage(): JSX.Element {
 
         <SelectionBar
           view={view}
-          selected={selected}
-          onDone={() => setSelected(new Map())}
+          selected={selection.chosen}
+          full={selection.full}
+          onDone={selection.clear}
         />
 
         {VIEWS.map(({ view: each, label, empty }) => (
@@ -191,8 +182,9 @@ export function InboxPage(): JSX.Element {
                 empty={filtered ? FILTERED_EMPTY : empty}
                 rows={list.data === undefined ? undefined : rows}
                 failed={list.isError}
-                selected={selected}
-                onSelect={toggle}
+                selected={selection.chosen}
+                full={selection.full}
+                onSelect={selection.choose}
               />
             )}
           </Content>
@@ -358,6 +350,7 @@ function ViewBody({
   rows,
   failed,
   selected,
+  full,
   onSelect,
 }: {
   view: InboxView;
@@ -368,6 +361,8 @@ function ViewBody({
   rows: Notice[] | undefined;
   failed: boolean;
   selected: ReadonlyMap<string, Notice>;
+  /** No more may be chosen: rows not chosen cannot be. */
+  full: boolean;
   onSelect: (notice: Notice, on: boolean) => void;
 }): JSX.Element {
   if (rows === undefined) {
@@ -393,6 +388,7 @@ function ViewBody({
             view={view}
             unreadOnly={unreadOnly}
             selected={selected.has(notice.id)}
+            selectable={!full || selected.has(notice.id)}
             onSelect={on => onSelect(notice, on)}
           />
         </li>
@@ -436,10 +432,13 @@ function ViewCount({
 function SelectionBar({
   view,
   selected,
+  full,
   onDone,
 }: {
   view: InboxView;
   selected: ReadonlyMap<string, Notice>;
+  /** As many are chosen as one mark may name. */
+  full: boolean;
   /** Called once an action on the chosen items has finished. */
   onDone: () => void;
 }): JSX.Element | null {
@@ -466,6 +465,7 @@ function SelectionBar({
     >
       <span className="mr-2 text-sm font-medium" aria-live="polite">
         {selected.size} selected
+        {full ? ` (the most at once: ${MAX_CHOSEN})` : null}
       </span>
       {/* Read and unread belong to the Inbox's views: a Done item is filed
           away, and is read or unread again once it is moved back. */}

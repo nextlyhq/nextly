@@ -507,7 +507,7 @@ describe.each(getConfiguredTestDialects())("Inbox page (%s)", dialect => {
     expect([asked.total, asked.rows]).toEqual([0, []]);
   });
 
-  it("lists a group of alerts newest first, the order it collapses by, not open first", async () => {
+  it("shows a mixed group of alerts by its open item, among the open alerts, and lists its items open first", async () => {
     const { notices, people } = await boot(dialect);
     const alice = people.alice!;
     for (const subjectId of ["d1", "d2"]) {
@@ -519,23 +519,72 @@ describe.each(getConfiguredTestDialects())("Inbox page (%s)", dialect => {
         data: { address: "orders.example.com" },
       });
     }
-    // The newer one fixed but unread: still live, so still in the group,
-    // and the row the list shows for it.
+    // A fixed alert of its own, newer than both, to sort the group against.
+    await notices.record({
+      kind: broken,
+      userId: alice,
+      subjectId: "s9",
+      occurrence: "1",
+      data: { title: "Thing 9" },
+    });
+    // The group's newer item fixed but unread: still live, still in it.
     fixedNow.add("d2");
-    const [row] = (await notices.find({ userId: alice, tab: "alerts" })).rows;
-    expect([row?.subject.id, row?.group?.count]).toEqual(["d2", 2]);
+    fixedNow.add("s9");
+    const rows = (await notices.find({ userId: alice, tab: "alerts" })).rows;
+    // Shown by its open item, so among the open alerts, ahead of fixed ones.
+    expect(
+      rows.map(r => [r.subject.id, r.resolvedAt === null, r.group?.count])
+    ).toEqual([
+      ["d1", true, 2],
+      ["s9", false, undefined],
+    ]);
+    // Its problem is still open, so its row cannot be Done.
+    await expect(
+      notices.markDone({ userId: alice, ids: [rows[0]!.id] })
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    // Its items, open first: the first is the row the list shows.
     const members = await notices.find({
       userId: alice,
       tab: "alerts",
       kind: "test.failing",
-      group: row!.group!.key,
+      group: rows[0]!.group!.key,
     });
     expect(
       members.rows.map(r => [r.subject.id, r.resolvedAt === null])
     ).toEqual([
-      ["d2", false],
       ["d1", true],
+      ["d2", false],
     ]);
+  });
+
+  it("offers each kind under the tab whose list holds its items", async () => {
+    const { notices, people } = await boot(dialect);
+    const alice = people.alice!;
+    await notices.record({
+      kind: assigned,
+      userId: alice,
+      subjectId: "d1",
+      occurrence: "1",
+      data: { title: "Doc 1" },
+    });
+    await notices.record({
+      kind: broken,
+      userId: alice,
+      subjectId: "s1",
+      occurrence: "1",
+      data: { title: "Thing 1" },
+    });
+    const offered = await notices.kinds(alice);
+    for (const key of ["test.assigned", "test.broken"]) {
+      const kind = offered.find(each => each.key === key)!;
+      // Listed under the tab it is offered in, and not under the other.
+      const other = kind.tab === "alerts" ? "for-you" : "alerts";
+      expect([
+        key,
+        (await notices.find({ userId: alice, tab: kind.tab, kind: key })).total,
+        (await notices.find({ userId: alice, tab: other, kind: key })).total,
+      ]).toEqual([key, 1, 0]);
+    }
   });
 
   it("reads only the item opened from a group's items, and the group's row still stands for the rest", async () => {
