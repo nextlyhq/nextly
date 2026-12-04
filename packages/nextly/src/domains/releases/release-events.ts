@@ -432,9 +432,15 @@ interface ReleaseEventMemberRow {
   action: "publish" | "unpublish";
 }
 
-/** An instant as an event carries it, whatever the driver returned. */
-function isoOrNull(value: Date | string | number | null): string | null {
-  if (value === null) return null;
+/**
+ * An instant as an event carries it, whatever the driver returned; null for
+ * none, and for a column a narrower read left out (`undefined`), rather than
+ * failing the change the event belongs to.
+ */
+function isoOrNull(
+  value: Date | string | number | null | undefined
+): string | null {
+  if (value === null || value === undefined) return null;
   return (value instanceof Date ? value : new Date(value)).toISOString();
 }
 
