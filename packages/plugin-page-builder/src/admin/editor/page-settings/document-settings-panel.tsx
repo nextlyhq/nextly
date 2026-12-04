@@ -109,13 +109,10 @@ export function DocumentSettingsPanel({
   return (
     <section
       aria-labelledby={headingId}
-      className="flex min-w-0 flex-col gap-4"
+      className="nx-pb-setting__panel"
       data-document-settings={kind}
     >
-      <h2
-        id={headingId}
-        className="text-[color:var(--nx-builder-text)] m-0 text-sm font-semibold"
-      >
+      <h2 id={headingId} className="nx-pb-setting__heading">
         {words.heading}
       </h2>
       {title === null ? null : <TitleRow field={title} fixed={fixed} />}
@@ -134,7 +131,7 @@ export function DocumentSettingsPanel({
         type="button"
         variant="outline"
         size="sm"
-        className="w-full justify-center"
+        className="nx-pb-doc-settings__all"
         onClick={onOpenSettings}
       >
         {words.all}
@@ -261,10 +258,10 @@ function AddressRow({
   return (
     <div className="nx-inspector__field">
       <Label htmlFor={id}>{label}</Label>
-      <div className="flex min-w-0 items-center gap-1">
+      <div className="nx-pb-doc-settings__address">
         <Input
           id={id}
-          className="min-w-0 flex-1 font-mono"
+          className="nx-pb-doc-settings__slug"
           value={typeof field.value === "string" ? field.value : ""}
           disabled={!field.writable}
           spellCheck={false}
@@ -303,8 +300,8 @@ function HomeAddressRow({
       <p id={id} className="nx-inspector__field-name">
         Address
       </p>
-      <p className="m-0 flex items-center gap-2 text-[13px]">
-        <span className="font-mono">/</span>
+      <p className="nx-pb-doc-settings__home-address">
+        <span className="nx-pb-setting__mono">/</span>
         <Badge variant="outline">{HOMEPAGE_BADGE}</Badge>
       </p>
       {own === null || own === "/" ? null : (
@@ -335,12 +332,15 @@ function CopyAddress({ path }: { path: string }): JSX.Element {
       type="button"
       variant="ghost"
       size="icon-sm"
-      className="shrink-0"
+      className="nx-pb-doc-settings__copy"
       aria-label={copied ? "Address copied" : `Copy address ${path}`}
       title={copied ? "Copied" : "Copy address"}
       onClick={copy}
     >
-      <Icon aria-hidden="true" className="size-3.5" />
+      <Icon
+        aria-hidden="true"
+        className="nx-pb-setting__icon nx-pb-setting__icon--small"
+      />
     </Button>
   );
 }
@@ -369,13 +369,11 @@ function SearchSummary({
       <p className="nx-inspector__field-name" aria-hidden="true">
         Search result
       </p>
-      <div className="border-[color:var(--nx-builder-border)] min-w-0 rounded-md border px-2.5 py-2">
+      <div className="nx-pb-doc-settings__result">
         {shown === null ? null : (
-          <p className="text-[color:var(--nx-builder-text-muted)] m-0 truncate font-mono text-[11px]">
-            {shown}
-          </p>
+          <p className="nx-pb-doc-settings__result-address">{shown}</p>
         )}
-        <p className="m-0 truncate text-[13px] font-medium text-info-text">
+        <p className="nx-pb-doc-settings__result-title">
           {shareTitle(undefined, title)}
         </p>
       </div>

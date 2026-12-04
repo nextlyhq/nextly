@@ -10,7 +10,8 @@
  * beside its box as it is typed, and again by the route.
  *
  * One language at a time: the header's select, shown where the site has more
- * than one, switches language and asks before discarding unsaved changes.
+ * than one, switches language and asks before discarding unsaved changes; a
+ * link, Back or closing the tab asks the admin's own question (`LeaveGuard`).
  * The save bar counts the changes in the language shown, a save is made from
  * the version read (someone else's save in between is refused, not
  * overwritten), and the language is read again after it.
@@ -36,6 +37,7 @@ import {
   FormSection,
   Input,
   isApiError,
+  LeaveGuard,
   PageFrame,
   PageHeader,
   Select,
@@ -69,35 +71,39 @@ export function VisitorWordsPage(): JSX.Element {
   const state = useVisitorWords();
   const { shown, draft } = state;
   return (
-    <PageFrame type="form">
-      <PageHeader
-        title="Visitor words"
-        description="The words every form shows visitors that no form's author wrote. Leave a box empty to use the default."
-        breadcrumbs={
-          <Breadcrumbs
-            items={[{ label: "Forms" }, { label: "Visitor words" }]}
-          />
-        }
-        actions={
-          shown !== undefined && shown.languages.length > 1 ? (
-            <LanguageSelect
-              languages={shown.languages}
-              value={draft?.language ?? shown.language}
-              onChange={state.choose}
-              disabled={state.locked}
+    // A link, Back or closing the tab asks first while words are unsaved:
+    // the admin's own question, the one its editors ask.
+    <LeaveGuard isDirty={state.changed.length > 0}>
+      <PageFrame type="form">
+        <PageHeader
+          title="Visitor words"
+          description="The words every form shows visitors that no form's author wrote. Leave a box empty to use the default."
+          breadcrumbs={
+            <Breadcrumbs
+              items={[{ label: "Forms" }, { label: "Visitor words" }]}
             />
-          ) : undefined
-        }
-      />
-      <Body state={state} />
-      <DiscardDialog
-        language={draft?.language}
-        count={state.changed.length}
-        open={state.switchTo !== null}
-        keep={state.keepEditing}
-        discard={state.discardAndSwitch}
-      />
-    </PageFrame>
+          }
+          actions={
+            shown !== undefined && shown.languages.length > 1 ? (
+              <LanguageSelect
+                languages={shown.languages}
+                value={draft?.language ?? shown.language}
+                onChange={state.choose}
+                disabled={state.locked}
+              />
+            ) : undefined
+          }
+        />
+        <Body state={state} />
+        <DiscardDialog
+          language={draft?.language}
+          count={state.changed.length}
+          open={state.switchTo !== null}
+          keep={state.keepEditing}
+          discard={state.discardAndSwitch}
+        />
+      </PageFrame>
+    </LeaveGuard>
   );
 }
 

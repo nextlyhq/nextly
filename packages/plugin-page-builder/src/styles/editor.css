@@ -31,6 +31,9 @@
 @import "./editor/pages-panel.css";
 @import "./editor/settings.css";
 @import "./editor/site-code.css";
+@import "./editor/page-settings.css";
+@import "./editor/header-footer.css";
+@import "./editor/templates.css";
 
 /* ------------------------------------------------------------------ shell */
 .nx-pb-editor {

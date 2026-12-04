@@ -473,11 +473,11 @@ function useSwitchKeys(preview: TemplatePreview): void {
     // The admin's own toast, its quiet kind, announced in its live region.
     toast(
       <span>
-        Previewing <b className="font-medium">{next.title}</b>
+        Previewing <b className="nx-pb-preview-toast__title">{next.title}</b>
       </span>,
       {
         id: SWITCH_TOAST_ID,
-        icon: <Eye aria-hidden="true" className="size-4" />,
+        icon: <Eye aria-hidden="true" className="nx-pb-setting__icon" />,
       }
     );
   };
@@ -801,7 +801,7 @@ function EntryPicker({
       </Tooltip>
       <BuilderPopoverContent
         align="start"
-        className="nx-preview-picker w-[26.25rem] max-w-[calc(100vw-2rem)] p-0"
+        className="nx-preview-picker nx-pb-preview-picker"
         // Focus returned to the chip as the picker closes is not the author
         // arriving on it, so it opens no tooltip.
         onCloseAutoFocus={tip.focusReturning}
@@ -935,7 +935,7 @@ function PickerBody({
         value={search}
         onValueChange={setSearch}
         placeholder={`Search ${plural}`}
-        className="h-10"
+        className="nx-pb-preview-picker__search"
       />
       <CommandList
         className="nx-preview-picker__list"
@@ -1007,12 +1007,12 @@ function PickerRow({
       {...(current ? { "data-current": "" } : {})}
     >
       <span aria-hidden="true">
-        {current ? <Check className="size-4" /> : null}
+        {current ? <Check className="nx-pb-setting__icon" /> : null}
       </span>
       <span className="nx-preview-picker__row-title" title={row.title}>
         {row.title}
         {/* The check said in words, since a check alone is not read out. */}
-        {current ? <span className="sr-only">, previewing</span> : null}
+        {current ? <span className="nx-sr-only">, previewing</span> : null}
       </span>
       <StatusPill state={row.status} size="sm" />
       {/* Relative while recent, then the date, as the admin's lists word it. */}
@@ -1053,7 +1053,7 @@ function PickerFooter({
           className="nx-preview-picker__new"
           onClick={create}
         >
-          <Plus aria-hidden="true" className="size-4" />
+          <Plus aria-hidden="true" className="nx-pb-setting__icon" />
           New {inSentence(labels.singular)}
         </Button>
       )}

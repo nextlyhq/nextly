@@ -11,7 +11,7 @@
  */
 import { Alert, AlertDescription, AlertTitle, PageHeader } from "@nextlyhq/ui";
 import { USER_FIELD_TYPE_CATALOG } from "nextly/field-catalog";
-import { useMemo, useRef, useState, type JSX } from "react";
+import { useMemo, useRef, useState, type JSX, type ReactNode } from "react";
 
 import { UnsavedChangesGuard } from "@admin/components/features/entries/EntryForm/UnsavedChangesGuard";
 import {
@@ -80,8 +80,11 @@ function useDrawerPlacement(workspace: { current: HTMLElement | null }) {
 
 function UserFieldsList({
   saved,
+  header,
 }: {
   saved: readonly UserFieldDefinitionRecord[];
+  /** The page's trail and heading, drawn at the top of the list's column. */
+  header: ReactNode;
 }): JSX.Element {
   const { hasPermission } = useCurrentUserPermissions();
   const may = settingsChangesAllowed(hasPermission);
@@ -126,54 +129,65 @@ function UserFieldsList({
       busy={state.saving}
       onDiscard={state.discard}
     >
-      <div className="space-y-4">
-        {state.schemaChanged && (
-          <SchemaChangedNotice onDismiss={state.dismissSchemaChanged} />
-        )}
-        <UserFieldsToolbar
-          count={state.changes.length}
-          mayAdd={may.create}
-          saving={state.saving}
-          onAdd={() => setPicking({ kind: "add", index: draft.length })}
-          onDiscard={state.discard}
-          onSave={state.save}
-        />
-        <DraftNotices
-          refused={state.refused}
-          vanished={state.vanished}
-          failures={state.failures}
-          onDismissVanished={state.dismissVanished}
-        />
-
+      <>
+        {/* The workspace is the page's own row, as the Schema Builder's is:
+          the list's column holds the page's container, and the drawer docks
+          beside it, at the window's right edge and from under the top bar to
+          the bottom, rather than inside the page's gutter below its header. */}
         <div ref={workspace} className="flex min-w-0 items-start">
-          <div className="min-w-0 flex-1">
-            <UserFieldRows
-              draft={draft}
-              selected={selected}
-              may={may}
-              busy={state.saving}
-              onSelect={setSelected}
-              onMove={(key, to) => change(moveField(draft, key, to))}
-              onToggle={field =>
-                change(
-                  editField(draft, field.key, {
-                    ...field.values,
-                    isActive: !field.values.isActive,
-                  })
-                )
-              }
-              onDelete={key => {
-                change(removeField(draft, key));
-                if (selected === key) setSelected(null);
-              }}
-            />
-            {draft.length === 0 && (
-              <p className="mt-4 text-sm text-muted-foreground">
-                No fields of your own yet. Add one to give every user account
-                more to fill in.
-              </p>
-            )}
-          </div>
+          <PageContainer className="min-w-0 flex-1">
+            <div className="space-y-6">
+              {header}
+              <div className="space-y-4">
+                {state.schemaChanged && (
+                  <SchemaChangedNotice onDismiss={state.dismissSchemaChanged} />
+                )}
+                <UserFieldsToolbar
+                  count={state.changes.length}
+                  mayAdd={may.create}
+                  saving={state.saving}
+                  onAdd={() => setPicking({ kind: "add", index: draft.length })}
+                  onDiscard={state.discard}
+                  onSave={state.save}
+                />
+                <DraftNotices
+                  refused={state.refused}
+                  vanished={state.vanished}
+                  failures={state.failures}
+                  onDismissVanished={state.dismissVanished}
+                />
+
+                <div>
+                  <UserFieldRows
+                    draft={draft}
+                    selected={selected}
+                    may={may}
+                    busy={state.saving}
+                    onSelect={setSelected}
+                    onMove={(key, to) => change(moveField(draft, key, to))}
+                    onToggle={field =>
+                      change(
+                        editField(draft, field.key, {
+                          ...field.values,
+                          isActive: !field.values.isActive,
+                        })
+                      )
+                    }
+                    onDelete={key => {
+                      change(removeField(draft, key));
+                      if (selected === key) setSelected(null);
+                    }}
+                  />
+                  {draft.length === 0 && (
+                    <p className="mt-4 text-sm text-muted-foreground">
+                      No fields of your own yet. Add one to give every user
+                      account more to fill in.
+                    </p>
+                  )}
+                </div>
+              </div>
+            </div>
+          </PageContainer>
           {open && (
             <UserFieldDrawer
               field={open}
@@ -207,15 +221,15 @@ function UserFieldsList({
           onCancel={() => setPicking(null)}
           onAdd={pick}
         />
-      </div>
+      </>
     </UnsavedChangesGuard>
   );
 }
 
 function UserFieldsPageContent(): JSX.Element {
   const { data, isLoading, error } = useUserFields();
-  return (
-    <div className="space-y-6">
+  const header = (
+    <>
       {/* Drawn into the admin's top bar where there is one, leaving this
           box empty. */}
       <div className="empty:hidden">
@@ -225,19 +239,29 @@ function UserFieldsPageContent(): JSX.Element {
         title="User fields"
         description="The fields every user account has. Built-in fields and fields defined in code are shown read-only."
       />
-      {error ? (
-        <Alert variant="destructive">
-          <AlertTitle>The user fields could not be loaded</AlertTitle>
-          <AlertDescription>{getErrorMessage(error)}</AlertDescription>
-        </Alert>
-      ) : isLoading || !data ? (
-        <p role="status" className="text-sm text-muted-foreground">
-          Loading the user fields…
-        </p>
-      ) : (
-        <UserFieldsList saved={data.fields} />
-      )}
-    </div>
+    </>
+  );
+  // The list draws its own container beside the drawer; the page's other
+  // states have no drawer, and sit in the page's container as any page does.
+  if (!error && !isLoading && data) {
+    return <UserFieldsList saved={data.fields} header={header} />;
+  }
+  return (
+    <PageContainer>
+      <div className="space-y-6">
+        {header}
+        {error ? (
+          <Alert variant="destructive">
+            <AlertTitle>The user fields could not be loaded</AlertTitle>
+            <AlertDescription>{getErrorMessage(error)}</AlertDescription>
+          </Alert>
+        ) : (
+          <p role="status" className="text-sm text-muted-foreground">
+            Loading the user fields…
+          </p>
+        )}
+      </div>
+    </PageContainer>
   );
 }
 
@@ -245,9 +269,7 @@ export default function GuardedUserFieldsPage(): JSX.Element {
   return (
     <UserFieldsGuard>
       <QueryErrorBoundary fallback={<PageErrorFallback />}>
-        <PageContainer>
-          <UserFieldsPageContent />
-        </PageContainer>
+        <UserFieldsPageContent />
       </QueryErrorBoundary>
     </UserFieldsGuard>
   );

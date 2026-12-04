@@ -47,8 +47,11 @@ test.describe("the Builder's lists", () => {
     // The Page Builder's pages are not among the site's collections.
     await expect(site.getByText("pages", { exact: true })).toHaveCount(0);
 
-    // They are under the plugin, by name, folded.
-    const toggle = page.getByRole("button", { name: /^Page Builder\b/ });
+    // They are under the plugin, by name, folded: the list's own heading,
+    // not the Builders panel's groups beside it, which carry the name too.
+    const toggle = page
+      .getByRole("main")
+      .getByRole("button", { name: /^Page Builder\b/ });
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
     await toggle.click();
     await expect(toggle).toHaveAttribute("aria-expanded", "true");

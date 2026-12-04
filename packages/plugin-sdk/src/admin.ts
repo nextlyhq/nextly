@@ -1365,6 +1365,18 @@ export type {
 } from "@nextlyhq/admin/kit/plugin-parts";
 
 /**
+ * Ask before a move away drops a plugin page's unsaved work (@experimental).
+ * Wrap the page in `<LeaveGuard isDirty={changed}>`: while `isDirty`, a link
+ * inside the admin, Back or Forward, or closing the tab asks the admin's own
+ * unsaved-changes question, the one every editor asks, and the page stays
+ * unless the author discards. `disabled` asks nothing; `onDiscard` hears a
+ * leave the author chose. Inside it, `useLeaveWithoutWarning()` lets a move
+ * the page has already asked about go unquestioned.
+ */
+export { LeaveGuard } from "@nextlyhq/admin/kit/plugin-parts";
+export type { LeaveGuardProps } from "@nextlyhq/admin/kit/plugin-parts";
+
+/**
  * A segmented control (@experimental): a radio group drawn as one row of
  * options, for a short choice that should stay in view — a page's View / Edit
  * switch, a filter of three states, a setting such as a title separator.
