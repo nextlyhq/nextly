@@ -318,8 +318,11 @@ ask whether it needs Nextly, the plugin's routes, permissions, the document's sa
 publish, or the plugin SDK. If it does, it belongs here. If it needs none of them, it is
 a generic editor part: write it in `@nextlyhq/builder` and hand it what it needs as a
 prop, a slot or a host interface. The builder's layering test
-(`packages/builder/src/layering.test.ts`) refuses those imports on its side, so a part
-that needs one of them fails there. See the builder README's
+(`packages/builder/src/layering.test.ts`) checks imports, not placement: it fails a
+builder file that imports `nextly`, the plugin, `react-hook-form`, the SDK root or
+`@nextlyhq/plugin-sdk/client`. It admits one Nextly import, `@nextlyhq/plugin-sdk/admin`,
+so a builder part reaching for the admin facade passes the test, and keeping it out is
+left to review. See the builder README's
 [where editor code goes](../builder#this-package-or-the-plugin-where-editor-code-goes).
 
 ## Environment note
