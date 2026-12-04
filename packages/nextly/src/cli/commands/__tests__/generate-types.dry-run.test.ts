@@ -18,7 +18,7 @@ import {
   COMPONENT_IMPORT_MAP_FILENAME,
   COMPONENT_PATHS_FILENAME,
 } from "../../../plugins/codegen/component-import-map";
-import { definePlugin } from "../../../plugins/plugin-context";
+import { definePlugin } from "../../../plugins/define-plugin";
 import { folderSnapshot } from "../../__tests__/helpers/folder-snapshot";
 import { dryRunLines } from "../../dry-run";
 import {
