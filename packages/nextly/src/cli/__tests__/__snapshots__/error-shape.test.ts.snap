@@ -813,6 +813,13 @@ exports[`each code, as a command ends with it > DATABASE_DIALECT_UNKNOWN 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/database-dialect-unknown  (DATABASE_DIALECT_UNKNOWN)"
 `;
 
+exports[`each code, as a command ends with it > DATABASE_FILE_BUSY 1`] = `
+"✗ The SQLite database is busy: another connection holds the file, so the command could not open it.
+  Why:  database is locked
+  Next: Let the other process using the file finish (a running app's write, or another \`nextly\` command), then run this command again.
+  Docs: https://nextlyhq.com/docs/cli/errors/database-file-busy  (DATABASE_FILE_BUSY)"
+`;
+
 exports[`each code, as a command ends with it > DATABASE_NOT_BASELINED 1`] = `
 "✗ Migration \`20261020_120000_000_initial\` cannot be applied: schema drift detected.
   Why:  This database already has tables, and this migration expects to start from an empty one. That is what a project managed by \`db:sync\` looks like the first time it creates a migration: the schema is real, but nothing has recorded where the history begins.
