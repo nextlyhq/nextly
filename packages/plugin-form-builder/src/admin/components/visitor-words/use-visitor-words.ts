@@ -168,6 +168,11 @@ export interface VisitorWordsState {
   readonly problems: Words;
   readonly notices: Notices;
   readonly saving: boolean;
+  /**
+   * While a save or a reload is under way: its answer replaces the words, so
+   * nothing is typed, put back or switched to under it.
+   */
+  readonly locked: boolean;
   /** A language chosen while changes are unsaved, waiting for the answer. */
   readonly switchTo: string | null;
   readonly choose: (language: string) => void;
@@ -190,6 +195,7 @@ export function useVisitorWords(): VisitorWordsState {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [switchTo, setSwitchTo] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [reloading, setReloading] = useState(false);
   const [refusals, setRefusals] = useState<Words>({});
   const [notices, setNotices] = useState<Notices>(NO_NOTICES);
 
@@ -220,7 +226,12 @@ export function useVisitorWords(): VisitorWordsState {
       plugin: PLUGIN,
       path: pathFor(language),
     });
-    if (fresh !== undefined) setDraft(draftOf(fresh));
+    // Only over the draft of the language it read.
+    if (fresh !== undefined) {
+      setDraft(now =>
+        now === null || now.language === fresh.language ? draftOf(fresh) : now
+      );
+    }
     read.refetch();
   };
   const settle = async (current: Draft, outcome: SaveOutcome) => {
@@ -258,6 +269,7 @@ export function useVisitorWords(): VisitorWordsState {
     problems,
     notices,
     saving,
+    locked: saving || reloading,
     switchTo,
     choose: language => {
       if (language === draft?.language) return;
@@ -284,9 +296,12 @@ export function useVisitorWords(): VisitorWordsState {
       if (draft === null) return;
       setNotices(NO_NOTICES);
       setRefusals({});
-      readAgain(draft.language).catch((error: unknown) =>
-        setNotices({ stale: null, failure: apiErrorMessage(error) })
-      );
+      setReloading(true);
+      readAgain(draft.language)
+        .catch((error: unknown) =>
+          setNotices({ stale: null, failure: apiErrorMessage(error) })
+        )
+        .finally(() => setReloading(false));
     },
     save: () => {
       if (draft === null) return;

@@ -84,7 +84,7 @@ export function VisitorWordsPage(): JSX.Element {
               languages={shown.languages}
               value={draft?.language ?? shown.language}
               onChange={state.choose}
-              disabled={state.saving}
+              disabled={state.locked}
             />
           ) : undefined
         }
@@ -164,7 +164,7 @@ function Editor({
         draft={draft}
         problems={state.problems}
         change={state.change}
-        locked={state.saving}
+        locked={state.locked}
       />
       <FormActions
         dirty={count > 0}
@@ -173,14 +173,14 @@ function Editor({
         <Button
           type="button"
           variant="outline"
-          disabled={count === 0 || state.saving}
+          disabled={count === 0 || state.locked}
           onClick={state.cancel}
         >
           Cancel
         </Button>
         <Button
           type="button"
-          disabled={count === 0 || state.saving || blocked}
+          disabled={count === 0 || state.locked || blocked}
           onClick={state.save}
         >
           {state.saving ? "Saving…" : "Save changes"}

@@ -81,7 +81,12 @@ interface Answered {
 
 /** The admin's routes; `put` answers each save. */
 function server(
-  reads: Record<string, VisitorWordsRead | { status: number; body: unknown }>,
+  reads: Record<
+    string,
+    | VisitorWordsRead
+    | { status: number; body: unknown }
+    | (() => Promise<VisitorWordsRead>)
+  >,
   put: (body: VisitorWordsSave) => Answered | Promise<Answered> = body => ({
     status: 200,
     body: {
@@ -102,6 +107,10 @@ function server(
       }
       const language = new URL(url, "http://x").searchParams.get("language");
       const read = reads[language ?? "default"];
+      // A read held back until the test lets it answer.
+      if (typeof read === "function") {
+        return read().then(held => answer(200, held));
+      }
       if (read !== undefined && "status" in read) {
         return answer(read.status, read.body);
       }
@@ -293,6 +302,44 @@ describe("the Visitor words screen", () => {
     await waitFor(async () =>
       expect(await box("Other choice")).toHaveProperty("value", "Theirs")
     );
+  });
+
+  it("holds the words and the language still while a reload is under way", async () => {
+    let release: () => void = () => undefined;
+    const { user } = screenWith(
+      {
+        default: readOf("en"),
+        en: () =>
+          new Promise<VisitorWordsRead>(resolve => {
+            release = () => resolve(readOf("en", { other: "Theirs" }, "r3"));
+          }),
+      },
+      () => ({
+        status: 409,
+        body: {
+          error: {
+            code: "CONFLICT",
+            message:
+              "Someone else saved these words; reload to see their changes.",
+          },
+        },
+      })
+    );
+    const other = await box("Other choice");
+    await user.type(other, "Mine");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await user.click(await screen.findByRole("button", { name: "Reload" }));
+    // The read's answer replaces the words: nothing typed now could be kept,
+    // and no other language can be opened under it.
+    await waitFor(() => expect(other.hasAttribute("readonly")).toBe(true));
+    expect(
+      screen
+        .getByRole("combobox", { name: "Words in English (en)" })
+        .hasAttribute("disabled")
+    ).toBe(true);
+    release();
+    await waitFor(() => expect(other).toHaveProperty("value", "Theirs"));
+    expect(other.hasAttribute("readonly")).toBe(false);
   });
 
   it("asks before a language switch drops unsaved words, and keeps them when told to", async () => {
