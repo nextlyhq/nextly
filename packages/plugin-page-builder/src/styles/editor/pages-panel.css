@@ -343,11 +343,12 @@
   color: var(--nx-builder-text-muted);
 }
 
+/* Hovered, the muted ground the builder's own list rows take. */
 @media (hover: hover) {
   .nx-pb-templates-group__row:hover,
   .nx-pb-templates-group__new:hover,
   .nx-pb-hf__new:hover {
-    background-color: var(--nx-builder-hover);
+    background-color: var(--nx-muted);
   }
 
   .nx-pb-templates-group__new:hover,

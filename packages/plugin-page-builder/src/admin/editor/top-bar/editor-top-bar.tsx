@@ -331,7 +331,7 @@ const PageBarStart = React.memo(function PageBarStart({
         onAllPages={onAllPages}
       />
       {location === undefined ? null : <FieldLocation location={location} />}
-      <DocumentStatusPill />
+      <DocumentStatusPill stepsAside />
       {/* The page's bindings that no longer fit, beside its status: shown
           only when it has one. */}
       <BindingsToFixChip
@@ -508,7 +508,7 @@ const SetBarStart = React.memo(function SetBarStart({
         {shown}
       </span>
       <span className="nx-pb-top-bar__kind">Header & footer</span>
-      <DocumentStatusPill />
+      <DocumentStatusPill stepsAside />
       <HistoryButtons editor={history} inline={inline} />
     </>
   );
