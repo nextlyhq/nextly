@@ -348,6 +348,10 @@
       "samples": 10,
       "compiled": 8
     },
+    "docs/workflows/index.mdx": {
+      "samples": 4,
+      "compiled": 2
+    },
     "packages/adapter-drizzle/README.md": {
       "samples": 1,
       "compiled": 1
