@@ -96,6 +96,7 @@ import type { OpenTransactionProbe } from "../shared/lib/open-transaction";
 import { runInPluginTransaction } from "../shared/lib/plugin-transaction-scope";
 import {
   type AfterCommitAdapter,
+  adapterAfterCommit,
   afterCommit as holdUntilCommit,
   runAdapterTransaction,
 } from "../shared/lib/run-adapter-transaction";
@@ -3390,8 +3391,10 @@ function emitAfterCommit(
   }
   // Held while the calling flow is inside a transaction, run now (before
   // this returns) when it is not: the adapter's own rule for what runs after
-  // a commit, so a plugin's event and core's after-commit work agree.
-  void adapter().afterCommit(deliver, error => {
+  // a commit, so a plugin's event and core's after-commit work agree,
+  // delivered outside an in-transaction handler that emitted it, as that work
+  // is.
+  void adapterAfterCommit(adapter(), deliver, error => {
     logger.error("A plugin's event could not be delivered after commit", {
       error: error instanceof Error ? error.message : String(error),
     });

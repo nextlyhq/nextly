@@ -15,7 +15,7 @@ import {
   variablesOnUncoveredPages,
 } from "./uncovered-pages";
 import { variablesAsked } from "./token-usage";
-import { uncoveredReasons } from "./variables-routes";
+import { checkUncountedVariables, uncoveredReasons } from "./variables-routes";
 
 /** The site's prefix, as a site that sets none writes its variables. */
 const SITE = { prefix: undefined };
@@ -558,5 +558,51 @@ describe("the uncovered pages, from the index's own records", () => {
     ]);
     // The markers paged by id, from where the last page ended.
     expect(rows.mock.calls[1]?.[0]).toMatchObject({ page: 2, after: "r2" });
+  });
+});
+
+describe("the clean-up's check of the pages no count covers", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("finishes with the variables found on them, every one asked in one pass", async () => {
+    const pages = pagesOf([
+      [page("p1"), [storedUsing("t-brand")]],
+      [page("p2"), [storedUsing()]],
+    ]);
+    expect(
+      await checkUncountedVariables(["t-brand", "t-spare"], pages, SITE)
+    ).toEqual({ checked: true, used: ["t-brand"] });
+    // Each page read once, for both variables together.
+    expect(pages.read).toEqual(["p1", "p2"]);
+  });
+
+  it("finishes with none used where no such page names them", async () => {
+    const pages = pagesOf([[page("p1"), [storedUsing()]]]);
+    expect(await checkUncountedVariables(["t-spare"], pages, SITE)).toEqual({
+      checked: true,
+      used: [],
+    });
+  });
+
+  it("ends unchecked, never guessing, when its time box runs out", async () => {
+    vi.useFakeTimers();
+    const pages = pagesOf([[page("p1"), [storedUsing()]]]);
+    // A read that never finishes, as on a site too large for the box.
+    pages.forms = () => new Promise<never>(() => undefined);
+    const seen: { value?: unknown } = {};
+    void checkUncountedVariables(["t-spare"], pages, SITE).then(value => {
+      seen.value = value;
+    });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(seen.value).toEqual({ checked: false });
+  });
+
+  it("ends unchecked when a page cannot be read", async () => {
+    const pages = pagesOf([[page("p1"), "fails"]]);
+    expect(await checkUncountedVariables(["t-spare"], pages, SITE)).toEqual({
+      checked: false,
+    });
   });
 });

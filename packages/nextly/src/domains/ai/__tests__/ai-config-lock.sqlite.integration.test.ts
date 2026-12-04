@@ -133,11 +133,25 @@ describe("the config's ai setting on a started site (sqlite)", () => {
   }
 
   it('locks AI off when the config says ai: "off"', async () => {
-    const run = await started({ ai: "off", plugins: [aiPlugin] });
+    // No AI plugin: with one, the same config stops the start (below).
+    const run = await started({ ai: "off", plugins: [] });
     expect(run.locked).toBe(true);
     expect(run.status).toMatchObject({
       configured: false,
       reason: "turned-off",
+    });
+  }, 180_000);
+
+  it('stops the start that configures an AI plugin under ai: "off", naming the plugin and the setting', async () => {
+    await expect(
+      started({ ai: "off", plugins: [aiPlugin] })
+    ).rejects.toMatchObject({
+      code: "PLUGIN_RESOLUTION_ERROR",
+      logContext: {
+        reason: "ai-plugin-while-ai-off",
+        plugins: ["@test/ai"],
+        switch: 'ai: "off" in the Nextly config',
+      },
     });
   }, 180_000);
 
@@ -153,7 +167,7 @@ describe("the config's ai setting on a started site (sqlite)", () => {
     const clearing = settingPlugin(undefined);
     const run = await started({
       ai: "off",
-      plugins: [aiPlugin, clearing.plugin],
+      plugins: [clearing.plugin],
     });
     expect(clearing.seen.handed).toBe(false);
     expect(run.locked).toBe(true);

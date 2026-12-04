@@ -47,7 +47,18 @@ function variablesSource(
   return {
     usage: async (ids, signal) => {
       const read = await access.usage(ids, signal);
-      return { ...read, values: read.variables };
+      // Each floor says whether the site is still counting it, so a row can
+      // tell "not counted yet" from a floor nothing will make whole.
+      const values =
+        read.whole || read.counting === undefined
+          ? read.variables
+          : new Map(
+              [...read.variables].map(
+                ([id, reach]) =>
+                  [id, { ...reach, counting: read.counting }] as const
+              )
+            );
+      return { ...read, values };
     },
     ...(access.count === undefined ? {} : { count: access.count }),
   };

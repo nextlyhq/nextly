@@ -3,8 +3,10 @@
  * Schema Builder collection whose template is published but has no Address
  * shows no entry as a page, and the card says so rather than "every entry
  * uses it", with "Set the address" to an author who may manage template
- * routing. Setting the address in the template's form and publishing brings
- * the card's usual words back, and the entry is served at the address.
+ * routing. Setting the address in the template's form and publishing it,
+ * answering the question a template's publish asks, brings the card's one
+ * line back, with a link to the entry's page, and the entry is served at the
+ * address.
  *
  * The collection is made through the two calls the Schema Builder makes, and
  * its template through the REST API the editor writes with, so this runs on
@@ -126,10 +128,14 @@ test("says a collection with no address shows no entry as a page, until its addr
     await expect(input).toBeEditable();
     await input.fill(address);
     // A live template saves the change as its working draft first, and then
-    // leads with "Publish changes".
+    // leads with "Publish changes", which asks what the publish does first.
     await saveFromBar(page);
     await documentBar(page)
       .getByRole("button", { name: "Publish changes", exact: true })
+      .click();
+    await page
+      .getByRole("alertdialog")
+      .getByRole("button", { name: "Publish", exact: true })
       .click();
     await expect
       .poll(async () => {
@@ -145,14 +151,18 @@ test("says a collection with no address shows no entry as a page, until its addr
       })
       .toEqual([address, "published"]);
 
-    // Back on the entry, the card's usual words; the entry is served there.
+    // Back on the entry, the card's one line, with a link to the entry's
+    // page at the address; the entry is served there.
     await gotoAdmin(page, `/collections/${slug}/${entry}`);
     const after = await designCard(page);
     await expect(
+      after.getByRole("link", { name: "View page" })
+    ).toHaveAttribute("href", `${address}/${story.slug}`);
+    await expect(
       after.getByText(
-        "Every runtime page uses it. Edit the template to change all runtime pages."
+        "The design is ready, but no runtime pages are shown as pages yet: they have no address."
       )
-    ).toBeVisible();
+    ).toHaveCount(0);
     await expect(
       after.getByRole("button", { name: "Set the address" })
     ).toHaveCount(0);
