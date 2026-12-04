@@ -539,16 +539,20 @@ export const EMAIL_SENDING_CHECK_JOB = "nextly:email-sending-check";
 
 /**
  * The sweep that checks email on every jobs run, so an outage on a site that
- * sends nothing new is still reported, and a fix still marks it fixed.
+ * sends nothing new is still reported, and a fix still marks it fixed. `deps`
+ * answers null while the notices service isn't registered, and the run then
+ * has nothing to check with.
  */
 export function createEmailSendingCheckJob(
-  deps: () => EmailSendingCheckDeps
+  deps: () => EmailSendingCheckDeps | null
 ): JobDefinition {
   return defineJob({
     slug: EMAIL_SENDING_CHECK_JOB,
     sweep: true,
     handler: async (_input, context) => {
-      await checkEmailSending(deps(), context.now);
+      const installed = deps();
+      if (installed === null) return;
+      await checkEmailSending(installed, context.now);
     },
   });
 }
