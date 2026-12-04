@@ -106,10 +106,21 @@ test.describe("a form refused on its page", () => {
       storageState: { cookies: [], origins: [] },
     });
     try {
-      // Cached before any post: the control for the same check after it.
-      const before = await visitor.get(`/${SLUG}`, { headers: { cookie: "" } });
-      expect(before.status()).toBe(200);
-      expect(before.headers()["cache-control"]).toMatch(/s-maxage=/);
+      // Cached before any post, once its first render is stored: the
+      // control for the same check after it.
+      const cached = async () => {
+        const response = await visitor.get(`/${SLUG}`, {
+          headers: { cookie: "" },
+        });
+        expect(response.status()).toBe(200);
+        return response;
+      };
+      await expect
+        .poll(async () => (await cached()).headers()["x-nextjs-cache"], {
+          timeout: 10_000,
+        })
+        .toBe("HIT");
+      expect((await cached()).headers()["cache-control"]).toMatch(/s-maxage=/);
 
       const visitorPage = await context.newPage();
       await visitorPage.goto(`/${SLUG}`);
@@ -130,8 +141,8 @@ test.describe("a form refused on its page", () => {
 
       // The page as every other visitor is served it: still cached, and
       // holding none of it.
-      const after = await visitor.get(`/${SLUG}`, { headers: { cookie: "" } });
-      expect(after.status()).toBe(200);
+      const after = await cached();
+      expect(after.headers()["x-nextjs-cache"]).toBe("HIT");
       expect(after.headers()["cache-control"]).toMatch(/s-maxage=/);
       const html = await after.text();
       expect(html).not.toContain(TYPED);
