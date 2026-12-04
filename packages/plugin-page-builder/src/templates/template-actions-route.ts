@@ -1133,6 +1133,10 @@ async function dryRunAddress(
   by: TemplateActionResult["by"]
 ): Promise<ActionAnswer<TemplateActionResult>> {
   const collections = ctx.services.collections;
+  // The in-transaction update is exact here, unlike a publish's: a template
+  // holding unpublished changes is refused before this (`addressRefusals`),
+  // so there is no working draft for the real update to promote, and the
+  // address is no translated field. A publish is judged by `judgeUpdate`.
   const judged = await judgeInTransaction(
     run => collections.withTransaction(run),
     (tx: PluginCollectionTransaction) =>
