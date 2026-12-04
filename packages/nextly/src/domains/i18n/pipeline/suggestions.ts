@@ -24,11 +24,21 @@ import { DOCUMENT_VERSION_KEY } from "../../../lib/system-columns";
 import { isPlainObject } from "../../../shared/lib/plain-copy";
 import { transactionTableProbe } from "../../dashboard/table-presence";
 import {
+  COMPANION_LOCALE_COLUMN,
+  COMPANION_PARENT_COLUMN,
+} from "../companion-columns";
+import { assembleStoredValue } from "../shared-structure";
+import { withComponentShapesOf } from "../runtime/component-shapes";
+import {
   pruneSources,
   translationSourcesPresent,
 } from "../provenance/source-text";
 
 import type { SuggestionAcceptance } from "./acceptance";
+import {
+  registeredEntity,
+  translationTableOf,
+} from "./source-review";
 import {
   assertFieldsEditable,
   assertSignedInPerson,
@@ -133,10 +143,19 @@ function bodyOf(
 async function wholeDocument(
   document: TranslatedDocument,
   caller: DocumentCaller,
-  { document: read, languages }: UnitsReading,
+  reading: UnitsReading,
   address: UnitAddress
 ): Promise<Readonly<Record<string, unknown>>> {
+  const { document: read, languages } = reading;
   if (address.length === 1) return read.written;
+  // The field is written whole, so the rest of the container is taken as it is
+  // stored: read hooks change what a caller is shown, and their output must not
+  // be saved into texts the suggestion never touched.
+  const field = unitField(address);
+  const stored = await storedFieldOf(reading, languages.target, field);
+  if (stored !== undefined) {
+    return { ...read.written, [field]: stored };
+  }
   const { request, context } = caller;
   const whole = await readDocumentIn(
     document,
@@ -146,6 +165,44 @@ async function wholeDocument(
   );
   if (whole === null) throw documentNotFound(document, languages.target);
   return whole;
+}
+
+/**
+ * The stored value of one field: the structure its main row keeps with the language's own values
+ * assembled on it, as a save reads it back. Undefined where the field keeps no structure of its
+ * own, so a caller has no trusted read to take the field's whole value from.
+ */
+async function storedFieldOf(
+  { adapter, origin, stored, mainTable }: UnitsReading,
+  locale: string,
+  field: string
+): Promise<unknown> {
+  const record = await registeredEntity(origin);
+  const companion = record
+    ? await withComponentShapesOf(await translationTableOf(adapter, record))
+    : null;
+  const ref = companion?.localizedFields.find(each => each.name === field);
+  if (ref?.sharedStructure === undefined) return undefined;
+  const [row] = await adapter.select<Record<string, unknown>>(mainTable, {
+    where: { and: [{ column: "id", op: "=", value: stored.entryId }] },
+  });
+  if (row === undefined) return undefined;
+  const [translation] = await adapter.select<Record<string, unknown>>(
+    `${mainTable}_locales`,
+    {
+      where: {
+        and: [
+          { column: COMPANION_PARENT_COLUMN, op: "=", value: stored.entryId },
+          { column: COMPANION_LOCALE_COLUMN, op: "=", value: locale },
+        ],
+      },
+    }
+  );
+  return assembleStoredValue(
+    row[ref.column] ?? row[field],
+    translation === undefined ? [] : [translation[ref.column]],
+    ref.sharedStructure
+  );
 }
 
 /** Removes, on `tx`, the source text of one text that nothing names any more. */
