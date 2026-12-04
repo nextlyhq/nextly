@@ -27,7 +27,10 @@ import { Dialog, DialogContent, DialogTitle } from "@nextlyhq/ui";
 import { useCallback, useRef, useState, type JSX, type ReactNode } from "react";
 
 import type { CreatedPageItem } from "../../pages-write-contract";
-import { builderAddress, entryCreatePath } from "../editor/builder-address";
+import {
+  builderAddress,
+  entryCreatePath,
+} from "../editor/mount/builder-address";
 
 import { NewPageForm, type UnsavedWorkAsk } from "./new-page-form";
 import { UnsavedWorkQuestion, useUnsavedQuestion } from "./new-page-unsaved";
