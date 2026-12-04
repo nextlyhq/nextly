@@ -11,7 +11,7 @@
  * Shown read-only to a role without `update-site-style`, which the server
  * would refuse anyway.
  *
- * @module @nextlyhq/plugin-page-builder/admin/editor/site-text-styles-tab
+ * @module @nextlyhq/plugin-page-builder/admin/editor/design/site-text-styles-tab
  */
 import type { BlockDocument, BreakpointSet } from "@nextlyhq/blocks-engine";
 import {
@@ -22,7 +22,7 @@ import {
 import { useCan } from "@nextlyhq/plugin-sdk/client";
 import { useMemo, type JSX } from "react";
 
-import { useSharedStylesClient } from "../shared-styles-client";
+import { useSharedStylesClient } from "../../shared-styles-client";
 
 import { useDesignBrowse } from "./design-panel";
 import type { ClassSurface } from "./site-style-class-surface";

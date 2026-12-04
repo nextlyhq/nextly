@@ -4,7 +4,7 @@
  * the editor connects, replaying one remounts the Design panel's open tab, and
  * a replay the server refuses is said out loud.
  *
- * @module admin/editor/site-style-history.test
+ * @module admin/editor/design/site-style-history.test
  */
 import { act, render, renderHook, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
@@ -25,7 +25,7 @@ let read: { data: unknown; refetch: () => Promise<{ isError: boolean }> } = {
   data: { tokens: null },
   refetch,
 };
-vi.mock("../site-style-read", () => ({
+vi.mock("../../site-style-read", () => ({
   useStoredSiteStyle: () => read,
 }));
 
@@ -57,7 +57,7 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
 const { RemountOnStyleReplay, StyleRevisionContext, useSiteStyleHistory } =
   await import("./site-style-history");
 const { SiteStyleHistoryContext, useSaveSiteStyle } = await import(
-  "../site-style-client"
+  "../../site-style-client"
 );
 
 /** What a step's half came to, as the site style client reports it. */

@@ -25,10 +25,10 @@ vi.mock("../../lazy-part", async importOriginal => ({
 }));
 
 const { editorPanelRenderer } = await import("./editor-panels");
-const { FontRolesTab } = await import("../site-font-roles-tab");
-const { TextStylesTab } = await import("../site-text-styles-tab");
+const { FontRolesTab } = await import("../design/site-font-roles-tab");
+const { TextStylesTab } = await import("../design/site-text-styles-tab");
 const { PageVariablesTab, VariablesTab } = await import(
-  "../site-style-studios"
+  "../design/site-style-studios"
 );
 
 /** The page open in the editor, not yet saved. */

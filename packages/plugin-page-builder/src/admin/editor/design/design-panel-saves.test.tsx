@@ -8,7 +8,7 @@
  * is saved. A burst of edits is one write and one step of undo, and nothing
  * typed is lost on the way.
  *
- * @module admin/editor/design-panel-saves.test
+ * @module admin/editor/design/design-panel-saves.test
  */
 import {
   act,
@@ -50,7 +50,7 @@ vi.mock("@nextlyhq/plugin-sdk/client", () => ({
 const refetch = vi.fn(() => Promise.resolve({ isError: false }));
 /** The stored document, one object as a query holds it between reads. */
 const stored = vi.hoisted(() => ({ data: { tokens: null } as unknown }));
-vi.mock("../site-style-read", () => ({
+vi.mock("../../site-style-read", () => ({
   useStoredSiteStyle: () => ({
     data: stored.data,
     isPending: false,
@@ -117,7 +117,7 @@ import {
   SiteStyleHistoryContext,
   SiteStylePreviewContext,
   useSiteStyle,
-} from "../site-style-client";
+} from "../../site-style-client";
 
 import { DesignPanel } from "./design-panel";
 import {

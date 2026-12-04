@@ -23,7 +23,7 @@ import {
   ownKeysOf as keysOf,
   ownRecordOf as recordOf,
   ownValueAt as at,
-} from "../../site-style-merge";
+} from "../../../site-style-merge";
 
 /** Whether two stored values are the same value, as JSON compares them. */
 function same(left: unknown, right: unknown): boolean {

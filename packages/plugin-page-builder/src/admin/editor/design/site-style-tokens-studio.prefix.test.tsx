@@ -30,7 +30,7 @@ const panels = vi.hoisted(() => ({
 
 vi.mock("@nextlyhq/plugin-sdk/client", () => ({ useCan: () => true }));
 
-vi.mock("../site-style-client", async () => {
+vi.mock("../../site-style-client", async () => {
   const save = async (section: string, value: unknown) => {
     saves.calls.push({ section, value });
     return { saved: true, issues: {} };

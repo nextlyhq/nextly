@@ -23,7 +23,7 @@ const calls = vi.hoisted(() => ({
 
 vi.mock("@nextlyhq/plugin-sdk/client", () => ({ useCan: () => calls.may }));
 
-vi.mock("../site-style-client", () => ({
+vi.mock("../../site-style-client", () => ({
   useSaveSiteStyle: () => ({
     save: async (section: string, value: unknown, options: unknown) => {
       calls.saves.push({ section, value, options });

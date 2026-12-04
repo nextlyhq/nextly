@@ -3,13 +3,13 @@
  * where emptying it would bring sizes back (`emptiedSetRefusal`, which the
  * route applies too).
  *
- * @module @nextlyhq/plugin-page-builder/admin/editor/site-style-breakpoints
+ * @module @nextlyhq/plugin-page-builder/admin/editor/design/site-style-breakpoints
  */
 import type { BreakpointSet } from "@nextlyhq/blocks-engine";
 import { useCallback } from "react";
 
-import { emptiedSetRefusal, type SiteStyleData } from "../../site-style";
-import { useSaveSiteStyle } from "../site-style-client";
+import { emptiedSetRefusal, type SiteStyleData } from "../../../site-style";
+import { useSaveSiteStyle } from "../../site-style-client";
 
 /**
  * Writing the site's breakpoints, for the manager in the top bar.

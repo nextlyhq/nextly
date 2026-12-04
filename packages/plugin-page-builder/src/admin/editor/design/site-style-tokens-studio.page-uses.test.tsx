@@ -29,7 +29,7 @@ vi.mock("@nextlyhq/plugin-sdk/client", () => ({
   useCan: (permission: string) => permission === "update-site-style",
 }));
 
-vi.mock("../site-style-client", async () => ({
+vi.mock("../../site-style-client", async () => ({
   SiteStyleHistoryContext: (await import("react")).createContext(null),
   SiteStylePreviewContext: (await import("react")).createContext(new Map()),
   useSaveSiteStyle: () => ({
@@ -48,7 +48,7 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async importOriginal => ({
 }));
 
 // The variable routes, as fakes: nothing saved uses any variable.
-vi.mock("../variables-client", async () => {
+vi.mock("../../variables-client", async () => {
   const { useMemo } = await import("react");
   const none = { pages: 0, components: 0, patterns: 0, layouts: 0 };
   return {
@@ -87,7 +87,7 @@ vi.mock("../variables-client", async () => {
   };
 });
 
-import { STARTER_DESIGN_VALUES } from "../../site-style-starter";
+import { STARTER_DESIGN_VALUES } from "../../../site-style-starter";
 
 import { DesignPanel } from "./design-panel";
 import {

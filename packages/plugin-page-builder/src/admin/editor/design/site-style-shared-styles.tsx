@@ -4,7 +4,7 @@
  * The Shared styles tab, over the class surface: the site's shared styles,
  * opened at the one the Variables tab sent the author to.
  *
- * @module @nextlyhq/plugin-page-builder/admin/editor/site-style-shared-styles
+ * @module @nextlyhq/plugin-page-builder/admin/editor/design/site-style-shared-styles
  */
 import type {
   SiteTokenSet,
@@ -18,7 +18,7 @@ import {
 import { useCan } from "@nextlyhq/plugin-sdk/client";
 import { useMemo } from "react";
 
-import { useSharedStylesClient } from "../shared-styles-client";
+import { useSharedStylesClient } from "../../shared-styles-client";
 
 import { useDesignBrowse } from "./design-panel";
 import type { ClassSurface } from "./site-style-class-surface";

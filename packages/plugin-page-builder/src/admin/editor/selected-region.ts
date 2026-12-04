@@ -25,7 +25,7 @@ import {
   type RegionCardFacts,
 } from "../page-layout";
 
-import type { EditedLook, LookEditingState } from "./look-editing";
+import type { EditedLook, LookEditingState } from "./design/look-editing";
 import { partFromSearch } from "./set-address";
 import { useSetRegions, type SetMode } from "./set-regions";
 

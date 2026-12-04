@@ -15,7 +15,7 @@
  * elsewhere (the fonts tab sending an author to fix a variable) can name the
  * tab along with the panel.
  *
- * @module @nextlyhq/plugin-page-builder/admin/editor/design-panel
+ * @module @nextlyhq/plugin-page-builder/admin/editor/design/design-panel
  */
 import type { PanelView, PreferenceStore } from "@nextlyhq/builder";
 import {
@@ -35,7 +35,8 @@ import { Input, Tabs, TabsContent, TabsList, TabsTrigger } from "@nextlyhq/ui";
 import { Search } from "lucide-react";
 import * as React from "react";
 
-import { useDesignFolds, type FirstGroup } from "./shared/group-folds";
+import { useDesignFolds, type FirstGroup } from "../shared/group-folds";
+
 import {
   RemountOnStyleReplay,
   StyleRevisionContext,

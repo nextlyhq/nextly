@@ -8,7 +8,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { emptiedSetRefusal } from "../../site-style";
+import { emptiedSetRefusal } from "../../../site-style";
 
 const NONE = { viewport: [], container: [] };
 const ONE = {

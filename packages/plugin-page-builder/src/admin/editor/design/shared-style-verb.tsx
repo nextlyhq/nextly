@@ -9,7 +9,7 @@
  * right (`update-site-style`), the class surface's writes, the usage route's
  * reads and the blocks on the open page all meet in one place.
  *
- * @module @nextlyhq/plugin-page-builder/admin/editor/shared-style-verb
+ * @module @nextlyhq/plugin-page-builder/admin/editor/design/shared-style-verb
  */
 import {
   SaveSharedStyleDialog,
@@ -22,7 +22,7 @@ import { useCan } from "@nextlyhq/plugin-sdk/client";
 import { toast } from "@nextlyhq/ui";
 import { useMemo, useState, type JSX } from "react";
 
-import { useSharedStylesClient } from "../shared-styles-client";
+import { useSharedStylesClient } from "../../shared-styles-client";
 
 import type { ClassSurface } from "./site-style-studios";
 import { useUsageHere, useUsageReadKey } from "./usage-here";

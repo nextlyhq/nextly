@@ -28,13 +28,13 @@ import {
   type SiteTokenSet,
 } from "@nextlyhq/blocks-engine";
 
-import { classUsageOf } from "../../class-usage";
+import { classUsageOf } from "../../../class-usage";
 import {
   usageKeysOf,
   variablesAsked,
   variablesUsing,
   type VariablesAsked,
-} from "../../token-usage";
+} from "../../../token-usage";
 
 /** One document the page draws, with the components it reaches. */
 export interface PageDocument {

@@ -4,7 +4,7 @@
  * The fonts panel with its writes: a font file uploaded and its face declared,
  * a family removed, and the font catalogue where the site offers one.
  *
- * @module @nextlyhq/plugin-page-builder/admin/editor/site-style-fonts
+ * @module @nextlyhq/plugin-page-builder/admin/editor/design/site-style-fonts
  */
 import { validateFontFace, type FontFaceDef } from "@nextlyhq/blocks-engine";
 import {
@@ -24,13 +24,16 @@ import {
 import { useCan } from "@nextlyhq/plugin-sdk/client";
 import { useCallback, useMemo, useRef } from "react";
 
-import { catalogueFileUrl } from "../../site-fonts/contract";
-import { readSiteStyleRecord } from "../../site-style-record";
-import { useFontCatalogueClient, useSaveSiteStyle } from "../site-style-client";
+import { catalogueFileUrl } from "../../../site-fonts/contract";
+import { readSiteStyleRecord } from "../../../site-style-record";
+import {
+  useFontCatalogueClient,
+  useSaveSiteStyle,
+} from "../../site-style-client";
+import { fontPreviewsStoreFor } from "../mount/editor-preference-stores";
+import { PLUGIN_SOURCE } from "../mount/stored-document";
 
 import { toastSaveConflicts } from "./conflict-toast";
-import { fontPreviewsStoreFor } from "./mount/editor-preference-stores";
-import { PLUGIN_SOURCE } from "./mount/stored-document";
 import { useVariablesStudio } from "./site-style-tokens-studio";
 
 /**

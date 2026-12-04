@@ -87,13 +87,16 @@ import {
 import { useDrawnSiteCss } from "../../site-css-read";
 import { useSiteStyle } from "../../site-style-client";
 import { useStoredSiteStyle } from "../../site-style-read";
-import type { EditorMount } from "../mount/use-editor-mount";
-import { useSharedStyleVerb, type SharedStyleVerb } from "../shared-style-verb";
+import {
+  useSharedStyleVerb,
+  type SharedStyleVerb,
+} from "../design/shared-style-verb";
 import {
   useBreakpointWriter,
   useClassSurface,
   type ClassSurface,
-} from "../site-style-studios";
+} from "../design/site-style-studios";
+import type { EditorMount } from "../mount/use-editor-mount";
 
 import {
   useCanvasPageContext,

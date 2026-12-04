@@ -5,7 +5,7 @@
  * `site-code-on-demand.test.ts`; the control shows the recording works by
  * recording a studio the panels do import.
  *
- * @module admin/editor/fonts-on-demand.test
+ * @module admin/editor/design/fonts-on-demand.test
  */
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -22,7 +22,7 @@ vi.mock("./site-style-tokens-studio", async importOriginal => {
 
 // One import for the file: a module imported once is not imported again.
 beforeAll(async () => {
-  await import("./panels/editor-panels");
+  await import("../panels/editor-panels");
 });
 
 describe("the editor's panels", () => {

@@ -156,7 +156,7 @@ export const GROUPS = [
     name: "font studio",
     matches: source =>
       source ===
-      "packages/plugin-page-builder/src/admin/editor/site-style-fonts.tsx",
+      "packages/plugin-page-builder/src/admin/editor/design/site-style-fonts.tsx",
   },
   {
     // Measured, not judged: the builder's own fonts panel ships inside

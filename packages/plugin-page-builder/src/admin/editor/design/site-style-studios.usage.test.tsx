@@ -27,7 +27,7 @@ vi.mock("@nextlyhq/plugin-sdk/client", () => ({
   useCan: (permission: string) => permission === "update-site-style",
 }));
 
-vi.mock("../site-style-client", async () => ({
+vi.mock("../../site-style-client", async () => ({
   // Outside an editor: no history, and nothing drawn over the read.
   SiteStyleHistoryContext: (await import("react")).createContext(null),
   SiteStylePreviewContext: (await import("react")).createContext(new Map()),
@@ -49,7 +49,7 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async importOriginal => ({
 const NONE = { pages: 0, components: 0, patterns: 0, layouts: 0 };
 
 // The variable routes, as fakes: Brand is used on one page and by Card.
-vi.mock("../variables-client", async () => {
+vi.mock("../../variables-client", async () => {
   const { useMemo } = await import("react");
   return {
     useVariablesClient: (
@@ -107,7 +107,7 @@ vi.mock("../variables-client", async () => {
 });
 
 // The shared-style routes, as fakes that find no use.
-vi.mock("../shared-styles-client", () => {
+vi.mock("../../shared-styles-client", () => {
   const access = {
     usage: async () => ({
       whole: true,

@@ -15,7 +15,7 @@
  * once the site style has been read, so the colour is added to the colours
  * the site has rather than to a set that is still on its way.
  *
- * @module @nextlyhq/plugin-page-builder/admin/editor/colour-saving
+ * @module @nextlyhq/plugin-page-builder/admin/editor/design/colour-saving
  */
 import { resolveSiteTokens } from "@nextlyhq/blocks-engine";
 import {
@@ -26,10 +26,10 @@ import {
 import { useCan } from "@nextlyhq/plugin-sdk/client";
 import { useCallback, useRef, type ReactNode } from "react";
 
-import { tokenOverrideOf } from "../../site-style";
-import { useSaveSiteStyle } from "../site-style-client";
+import { tokenOverrideOf } from "../../../site-style";
+import { useSaveSiteStyle } from "../../site-style-client";
+import type { EditorView } from "../editor-view";
 
-import type { EditorView } from "./editor-view";
 import { offerableTokens } from "./site-style-studios";
 
 /** What the provider reads from the editor's view. */

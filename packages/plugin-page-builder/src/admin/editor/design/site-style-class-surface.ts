@@ -4,7 +4,7 @@
  * styles' whole-list edits) through one queue, each refused while a style
  * undo or redo settles.
  *
- * @module @nextlyhq/plugin-page-builder/admin/editor/site-style-class-surface
+ * @module @nextlyhq/plugin-page-builder/admin/editor/design/site-style-class-surface
  */
 import {
   withFluidSizesBack,
@@ -32,9 +32,12 @@ import {
   configuredClassesAt,
   resolveSiteStyle,
   type SiteStyleData,
-} from "../../site-style";
-import { readSiteStyleRecord } from "../../site-style-record";
-import { useSaveSiteStyle, type SiteStyleReplayed } from "../site-style-client";
+} from "../../../site-style";
+import { readSiteStyleRecord } from "../../../site-style-record";
+import {
+  useSaveSiteStyle,
+  type SiteStyleReplayed,
+} from "../../site-style-client";
 
 import { rebasedOnCode } from "./class-override-rebase";
 import { toastSaveConflicts } from "./conflict-toast";

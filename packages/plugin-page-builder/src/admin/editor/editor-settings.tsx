@@ -29,6 +29,8 @@ import {
 
 import { usePageChoiceFollowed } from "../page-layout";
 
+import { RemountOnStyleReplay } from "./design/site-style-history";
+import { siteStyleStatus } from "./design/site-style-studios";
 import type { EditorView } from "./editor-view";
 import { ManageSetsContext } from "./manage-sets";
 import {
@@ -44,8 +46,6 @@ import {
   type SharePreview,
   type ShareSeoFields,
 } from "./share-preview";
-import { RemountOnStyleReplay } from "./site-style-history";
-import { siteStyleStatus } from "./site-style-studios";
 
 /** What the editor reads of the page's own fields as the author has them now. */
 export interface PageFacts {

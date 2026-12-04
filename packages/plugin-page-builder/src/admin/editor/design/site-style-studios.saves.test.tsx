@@ -22,7 +22,7 @@ import type {
 } from "@nextlyhq/builder/shell";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { resolveSiteStyle } from "../../site-style";
+import { resolveSiteStyle } from "../../../site-style";
 
 /** Each section save, and what the next one answers. */
 const saves = vi.hoisted(() => ({
@@ -87,7 +87,7 @@ const panels = vi.hoisted(() => ({
 
 vi.mock("@nextlyhq/plugin-sdk/client", () => ({ useCan: () => true }));
 
-vi.mock("../site-style-client", async () => {
+vi.mock("../../site-style-client", async () => {
   const save = async (section: string, value: unknown, options?: object) => {
     saves.calls.push({ section, value, options });
     return saves.answer();
@@ -117,25 +117,26 @@ vi.mock("../site-style-client", async () => {
 });
 
 vi.mock("@nextlyhq/builder/shell", async importOriginal => {
-  const actual = await importOriginal<typeof import("@nextlyhq/builder/shell")>();
+  const actual =
+    await importOriginal<typeof import("@nextlyhq/builder/shell")>();
   return {
-  ...actual,
-  // The real header, with the write its import stores variables through kept.
-  useVariablesHeader: (
-    options: Parameters<typeof actual.useVariablesHeader>[0]
-  ) => {
-    panels.storeTokensNow = options.storeTokensNow;
-    return actual.useVariablesHeader(options);
-  },
-  TokensPanel: (props: NonNullable<typeof panels.tokens>) => {
-    panels.tokens = props;
-    return null;
-  },
-  // The Fonts screen the plugin draws, with the writers it hands the list.
-  FontsScreen: (props: NonNullable<typeof panels.fonts>) => {
-    panels.fonts = props;
-    return null;
-  },
+    ...actual,
+    // The real header, with the write its import stores variables through kept.
+    useVariablesHeader: (
+      options: Parameters<typeof actual.useVariablesHeader>[0]
+    ) => {
+      panels.storeTokensNow = options.storeTokensNow;
+      return actual.useVariablesHeader(options);
+    },
+    TokensPanel: (props: NonNullable<typeof panels.tokens>) => {
+      panels.tokens = props;
+      return null;
+    },
+    // The Fonts screen the plugin draws, with the writers it hands the list.
+    FontsScreen: (props: NonNullable<typeof panels.fonts>) => {
+      panels.fonts = props;
+      return null;
+    },
   };
 });
 

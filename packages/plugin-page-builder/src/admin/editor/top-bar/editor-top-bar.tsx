@@ -23,10 +23,10 @@ import { BindingsToFixChip } from "../../bindings-report/BindingsToFixChip";
 import { DocumentStatusPill } from "../../DocumentStatusPill";
 import { OwnDesignsChip } from "../../TemplateOwnDesigns";
 import { CanvasModeSwitch } from "../canvas/canvas-preview-mode";
+import { siteStyleStatus } from "../design/site-style-studios";
 import type { EditorView } from "../editor-view";
 import { PageReadMeter, type PageDataCount } from "../page-read-meter";
 import { RegionSaveAndPublish } from "../region-done-dialog";
-import { siteStyleStatus } from "../site-style-studios";
 
 import { EditorMoreMenu } from "./editor-more-menu";
 import { SearchButton } from "./editor-search";

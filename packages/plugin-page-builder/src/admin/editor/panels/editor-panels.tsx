@@ -82,22 +82,10 @@ import {
   ReportStylesMatches,
   type DesignRevealRequest,
   type DesignView,
-} from "../design-panel";
-import { readSiteHeaderFooter } from "../double-header-notice";
-import {
-  useEmptyRegionBands,
-  type EmptyRegionBands,
-} from "../empty-region-bands";
-import { useLookEditing, type LookEditingState } from "../look-editing";
-import {
-  checklistStoreFor,
-  designFoldsStoreFor,
-} from "../mount/editor-preference-stores";
-import type { EditorMount } from "../mount/use-editor-mount";
-import { usePageRegions, type SelectedRegion } from "../selected-region";
-import type { SetMode } from "../set-regions";
-import type { FontRolesTab as FontRolesTabPart } from "../site-font-roles-tab";
-import type { SiteFontsScreen as SiteFontsScreenPart } from "../site-style-fonts";
+} from "../design/design-panel";
+import { useLookEditing, type LookEditingState } from "../design/look-editing";
+import type { FontRolesTab as FontRolesTabPart } from "../design/site-font-roles-tab";
+import type { SiteFontsScreen as SiteFontsScreenPart } from "../design/site-style-fonts";
 import {
   offerableFaces,
   offerableTokens,
@@ -107,8 +95,20 @@ import {
   TokensStudio,
   VariablesTab,
   type OpenPage,
-} from "../site-style-studios";
-import type { TextStylesTab as TextStylesTabPart } from "../site-text-styles-tab";
+} from "../design/site-style-studios";
+import type { TextStylesTab as TextStylesTabPart } from "../design/site-text-styles-tab";
+import { readSiteHeaderFooter } from "../double-header-notice";
+import {
+  useEmptyRegionBands,
+  type EmptyRegionBands,
+} from "../empty-region-bands";
+import {
+  checklistStoreFor,
+  designFoldsStoreFor,
+} from "../mount/editor-preference-stores";
+import type { EditorMount } from "../mount/use-editor-mount";
+import { usePageRegions, type SelectedRegion } from "../selected-region";
+import type { SetMode } from "../set-regions";
 
 import {
   admitsComponents,
@@ -128,7 +128,7 @@ import {
  * author who never opens it.
  */
 const SiteFontsScreen: typeof SiteFontsScreenPart = lazyPart(() =>
-  import("../site-style-fonts").then(m => m.SiteFontsScreen)
+  import("../design/site-style-fonts").then(m => m.SiteFontsScreen)
 );
 
 /**
@@ -136,7 +136,7 @@ const SiteFontsScreen: typeof SiteFontsScreenPart = lazyPart(() =>
  * the tab first draws them, as the text styles are.
  */
 const FontRolesTab: typeof FontRolesTabPart = lazyPart(() =>
-  import("../site-font-roles-tab").then(m => m.FontRolesTab)
+  import("../design/site-font-roles-tab").then(m => m.FontRolesTab)
 );
 
 /**
@@ -144,7 +144,7 @@ const FontRolesTab: typeof FontRolesTabPart = lazyPart(() =>
  * Body and Headings fonts are.
  */
 const TextStylesTab: typeof TextStylesTabPart = lazyPart(() =>
-  import("../site-text-styles-tab").then(m => m.TextStylesTab)
+  import("../design/site-text-styles-tab").then(m => m.TextStylesTab)
 );
 
 /** A key for the document the editor has open, from its identity. */

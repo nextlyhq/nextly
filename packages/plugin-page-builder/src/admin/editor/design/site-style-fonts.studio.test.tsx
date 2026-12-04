@@ -29,7 +29,7 @@ vi.mock("@nextlyhq/plugin-sdk/client", () => ({
   useCan: (permission: string) => permission === "update-site-style",
 }));
 
-vi.mock("../site-style-client", async () => ({
+vi.mock("../../site-style-client", async () => ({
   // Outside an editor: no history, and nothing drawn over the read.
   SiteStyleHistoryContext: (await import("react")).createContext(null),
   SiteStylePreviewContext: (await import("react")).createContext(new Map()),
@@ -56,7 +56,7 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async importOriginal => ({
 }));
 
 // The variable routes, as fakes: every variable asked about is on 3 pages.
-vi.mock("../variables-client", async () => {
+vi.mock("../../variables-client", async () => {
   const { useMemo } = await import("react");
   return {
     useVariablesClient: () =>

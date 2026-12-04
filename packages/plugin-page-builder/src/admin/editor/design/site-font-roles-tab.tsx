@@ -6,7 +6,7 @@
  * one variable edit the studio saves and undoes like any other, and from the
  * site's fonts the panel's Font controls read.
  *
- * @module @nextlyhq/plugin-page-builder/admin/editor/site-font-roles-tab
+ * @module @nextlyhq/plugin-page-builder/admin/editor/design/site-font-roles-tab
  */
 import { FontChoicesContext, SiteFontRoles } from "@nextlyhq/builder/shell";
 import { useContext, type JSX } from "react";

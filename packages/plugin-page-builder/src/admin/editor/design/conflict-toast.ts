@@ -8,13 +8,13 @@
  * save. A save merged cleanly shows nothing; the words are
  * `conflict-words`'.
  *
- * @module admin/editor/conflict-toast
+ * @module admin/editor/design/conflict-toast
  */
 import { toast } from "@nextlyhq/ui";
 
-import type { MergeableSection } from "../../site-style-merge";
-import type { SaveConflicts } from "../../site-style-versioned-save";
-import { conflictWords } from "../conflict-words";
+import type { MergeableSection } from "../../../site-style-merge";
+import type { SaveConflicts } from "../../../site-style-versioned-save";
+import { conflictWords } from "../../conflict-words";
 
 /** How long the toast stays: long enough to read two sentences and act. */
 const CONFLICT_TOAST_MS = 10_000;

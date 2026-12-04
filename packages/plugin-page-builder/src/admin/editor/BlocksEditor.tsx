@@ -70,7 +70,6 @@ import {
   useItemsJudgedRender,
   useListsAsVisitor,
 } from "./canvas/visitor-lists";
-import { EditorColourSaving } from "./colour-saving";
 import {
   useHeldComponentSettings,
   useLeavingWithHeldSettings,
@@ -87,9 +86,18 @@ import {
   useAppliedConditionsSwitch,
   useConditionServices,
 } from "./conditions/editor-conditions";
+import { EditorColourSaving } from "./design/colour-saving";
+import { EditorHiddenColours } from "./design/hidden-colours";
+import { recentColoursStore } from "./design/recent-colours-store";
+import {
+  ConnectStyleHistoryContext,
+  StyleRevisionContext,
+  useSiteStyleHistory,
+} from "./design/site-style-history";
+import { offerableTokens } from "./design/site-style-studios";
+import { UsageHereField } from "./design/usage-here";
 import { useEditorSettings, usePageFacts } from "./editor-settings";
 import type { CardVerbs, EditorView } from "./editor-view";
-import { EditorHiddenColours } from "./hidden-colours";
 import { useBlockCustomCss } from "./inspector/block-custom-css";
 import { editorInspector } from "./inspector/editor-inspector";
 import {
@@ -118,7 +126,6 @@ import {
 } from "./panels/editor-panels";
 import { FieldAllowContext, type FieldAllow } from "./panels/field-allow";
 import { useProvidedChecks } from "./provided-checks";
-import { recentColoursStore } from "./recent-colours-store";
 import { regionRefusal } from "./region-card";
 import {
   inspectedBindingsOf,
@@ -136,12 +143,6 @@ import {
   useSettingsTabRequestState,
 } from "./settings-tab-request";
 import {
-  ConnectStyleHistoryContext,
-  StyleRevisionContext,
-  useSiteStyleHistory,
-} from "./site-style-history";
-import { offerableTokens } from "./site-style-studios";
-import {
   TemplatePreviewScope,
   useDrawnTemplate,
   useTemplatePreviewState,
@@ -150,7 +151,6 @@ import { useGoToPlaces } from "./top-bar/editor-go-to";
 import { EditorSearch } from "./top-bar/editor-search";
 import { useEditorTopBar } from "./top-bar/editor-top-bar";
 import { useTwoRegionsNotice } from "./two-regions-notice";
-import { UsageHereField } from "./usage-here";
 
 /**
  * The onboarding checklist, rendered only while it has somewhere to go:

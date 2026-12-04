@@ -15,7 +15,7 @@
  * - tells the author when the write was refused, since the change then stays
  *   as it is and the step leaves the history.
  *
- * @module admin/editor/site-style-history
+ * @module admin/editor/design/site-style-history
  */
 import { useBeforeDocumentAction } from "@nextlyhq/plugin-sdk/admin";
 import { toast } from "@nextlyhq/ui";
@@ -33,7 +33,7 @@ import {
   type ReactNode,
 } from "react";
 
-import { conflictWords } from "../conflict-words";
+import { conflictWords } from "../../conflict-words";
 import {
   releaseHeldSiteStyle,
   sameSection,
@@ -42,8 +42,8 @@ import {
   type SiteStyleHistory,
   type SiteStyleReplay,
   type SiteStyleSection,
-} from "../site-style-client";
-import { useStoredSiteStyle } from "../site-style-read";
+} from "../../site-style-client";
+import { useStoredSiteStyle } from "../../site-style-read";
 
 import { useFocusKeptAcrossReplay } from "./style-replay-focus";
 

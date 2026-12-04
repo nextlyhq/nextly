@@ -40,7 +40,7 @@ const asked = vi.hoisted(() => [] as unknown[]);
 const usageReads = vi.hoisted(() => ({
   access: undefined as undefined | { usage: (...args: never[]) => unknown },
 }));
-vi.mock("../shared-styles-client", () => {
+vi.mock("../../shared-styles-client", () => {
   const access = {
     usage: vi.fn(async () => ({
       whole: true,

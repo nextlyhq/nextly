@@ -68,7 +68,7 @@ import {
   useMayUpdatePattern,
 } from "../../pattern-capability-client";
 import { useEditedComponentVariants } from "../../variant-use-client";
-import { useConnectStyleHistory } from "../site-style-history";
+import { useConnectStyleHistory } from "../design/site-style-history";
 
 import { shellPreferenceStore } from "./editor-preference-stores";
 import { useKeptEditor, type KeptEditorMount } from "./kept-editor";

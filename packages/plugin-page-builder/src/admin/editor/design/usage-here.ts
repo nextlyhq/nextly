@@ -6,7 +6,7 @@
  * the stored form. The route reports that field's saved share of each
  * style's blocks apart, so the open page is counted from its live copy.
  *
- * @module @nextlyhq/plugin-page-builder/admin/editor/usage-here
+ * @module @nextlyhq/plugin-page-builder/admin/editor/design/usage-here
  */
 import {
   useDocumentActions,
@@ -16,7 +16,7 @@ import {
 } from "@nextlyhq/plugin-sdk/admin";
 import { createContext, useContext, type Context } from "react";
 
-import type { SharedStyleUsageHere } from "../../library-contract";
+import type { SharedStyleUsageHere } from "../../../library-contract";
 
 /** The blocks field the editor is bound to, provided around the editor. */
 export const UsageHereField: Context<string | undefined> = createContext<

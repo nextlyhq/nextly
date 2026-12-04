@@ -10,7 +10,7 @@
  * routes) and by the open page with its header and footer as the editor
  * holds them, so a colour placed on the canvas is offered again at once.
  *
- * @module @nextlyhq/plugin-page-builder/admin/editor/hidden-colours
+ * @module @nextlyhq/plugin-page-builder/admin/editor/design/hidden-colours
  */
 import {
   resolveSiteTokens,
@@ -19,9 +19,9 @@ import {
 import { HiddenColours, useHiddenColoursRead } from "@nextlyhq/builder/shell";
 import { useMemo, type ReactNode } from "react";
 
-import { useVariablesClient } from "../variables-client";
+import { useVariablesClient } from "../../variables-client";
+import type { EditorView } from "../editor-view";
 
-import type { EditorView } from "./editor-view";
 import { offerableTokens } from "./site-style-studios";
 import { usedOnPage } from "./used-on-page";
 

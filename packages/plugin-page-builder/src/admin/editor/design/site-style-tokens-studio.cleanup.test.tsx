@@ -33,7 +33,7 @@ const panels = vi.hoisted(() => ({
 
 vi.mock("@nextlyhq/plugin-sdk/client", () => ({ useCan: () => calls.may }));
 
-vi.mock("../site-style-client", async () => ({
+vi.mock("../../site-style-client", async () => ({
   // Outside an editor: no history, and nothing drawn over the read.
   SiteStyleHistoryContext: (await import("react")).createContext(null),
   SiteStylePreviewContext: (await import("react")).createContext(new Map()),
@@ -62,8 +62,8 @@ vi.mock("../site-style-client", async () => ({
   }),
 }));
 
-vi.mock("../variables-client", async importOriginal => ({
-  ...(await importOriginal<typeof import("../variables-client")>()),
+vi.mock("../../variables-client", async importOriginal => ({
+  ...(await importOriginal<typeof import("../../variables-client")>()),
   cleanUpUnused: async (ids: readonly string[]) => {
     calls.order.push("route");
     calls.asked.push(ids);

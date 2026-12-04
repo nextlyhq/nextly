@@ -305,7 +305,7 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
 }));
 
 const { PageBuilderView } = await import("./editor/PageBuilderView");
-const { useClassSurface } = await import("./editor/site-style-studios");
+const { useClassSurface } = await import("./editor/design/site-style-studios");
 const { SiteStyleHistoryContext } = await import("./site-style-client");
 
 /**

@@ -17,7 +17,7 @@
  * among them: the editor fetches it when the Fonts tab draws it, which a
  * re-export here would undo by loading it with the rest.
  *
- * @module @nextlyhq/plugin-page-builder/admin/editor/site-style-studios
+ * @module @nextlyhq/plugin-page-builder/admin/editor/design/site-style-studios
  */
 import {
   resolveSiteTokens,
@@ -25,7 +25,7 @@ import {
   type SiteTokenSet,
 } from "@nextlyhq/blocks-engine";
 
-import type { SiteStyleData } from "../../site-style";
+import type { SiteStyleData } from "../../../site-style";
 
 export { useBreakpointWriter } from "./site-style-breakpoints";
 export { useClassSurface, type ClassSurface } from "./site-style-class-surface";

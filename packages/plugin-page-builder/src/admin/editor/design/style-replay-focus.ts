@@ -18,7 +18,7 @@
  * pressed the top bar's Undo, or moved on while the step replayed, keeps
  * the focus where it is.
  *
- * @module admin/editor/style-replay-focus
+ * @module admin/editor/design/style-replay-focus
  */
 import { useCallback, useEffect, useRef } from "react";
 

@@ -16,7 +16,12 @@ import type { Control, FieldValues } from "react-hook-form";
 
 import { siteSheet } from "../../../site-style";
 import { contributedInspector } from "../../contributed-blocks";
-import { FONTS_SCREEN_VIEW } from "../design-panel";
+import { FONTS_SCREEN_VIEW } from "../design/design-panel";
+import {
+  offerableFaces,
+  offerableTokens,
+  siteStyleStatus,
+} from "../design/site-style-studios";
 import { DocumentSettingsPanel } from "../document-settings-panel";
 import {
   openBuilderSets,
@@ -30,11 +35,6 @@ import { SelectedRegionCard } from "../region-card";
 import { inspectedVariantsOf } from "../region-editing";
 import { SetSettingsPanel } from "../set-settings-panel";
 import type { SettingsPlace } from "../settings-place";
-import {
-  offerableFaces,
-  offerableTokens,
-  siteStyleStatus,
-} from "../site-style-studios";
 
 import { viewServices, withSettingMaker } from "./editor-services";
 

@@ -22,7 +22,7 @@ vi.mock("@nextlyhq/plugin-sdk/client", () => ({
     permission === "update-site-style" ? can.update : false,
 }));
 
-vi.mock("../site-style-client", async () => ({
+vi.mock("../../site-style-client", async () => ({
   // Outside an editor: no history, and nothing drawn over the read.
   SiteStyleHistoryContext: (await import("react")).createContext(null),
   SiteStylePreviewContext: (await import("react")).createContext(new Map()),
@@ -56,7 +56,7 @@ import {
   CanvasModeSwitch,
   previewedCanvas,
   useCanvasPreviewMode,
-} from "./canvas/canvas-preview-mode";
+} from "../canvas/canvas-preview-mode";
 import { DesignPanel } from "./design-panel";
 import { SiteFontsScreen } from "./site-style-fonts";
 import { TokensStudio, VariablesTab } from "./site-style-studios";

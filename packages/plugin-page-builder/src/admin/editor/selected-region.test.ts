@@ -12,7 +12,7 @@ import { useRegionSelection } from "@nextlyhq/builder/shell";
 import { act, renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import { useLookEditing } from "./look-editing";
+import { useLookEditing } from "./design/look-editing";
 import { useLookBesideRegion, useOpenAtPart } from "./selected-region";
 
 /** An editor with nothing selected, as one is while either is open. */

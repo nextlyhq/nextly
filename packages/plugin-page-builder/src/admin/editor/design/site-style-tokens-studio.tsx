@@ -6,7 +6,7 @@
  * that reads it. Also the hand-off from the Variables tab to the Shared styles
  * tab, which the studio holds because it surrounds every tab.
  *
- * @module @nextlyhq/plugin-page-builder/admin/editor/site-style-tokens-studio
+ * @module @nextlyhq/plugin-page-builder/admin/editor/design/site-style-tokens-studio
  */
 import {
   resolveSiteTokens,
@@ -45,28 +45,28 @@ import {
   resolveSiteStyle,
   tokenOverrideOf,
   tokenSaveOutcome,
-} from "../../site-style";
+} from "../../../site-style";
 import {
   readSiteStyleRecord,
   tokensKeptAfterRefusal,
-} from "../../site-style-record";
-import { STARTER_DESIGN_VALUES } from "../../site-style-starter";
-import { sameStoredValue } from "../../stored-json";
-import { conflictWords } from "../conflict-words";
-import { PLUGIN_SOURCE } from "../plugin-source";
+} from "../../../site-style-record";
+import { STARTER_DESIGN_VALUES } from "../../../site-style-starter";
+import { sameStoredValue } from "../../../stored-json";
+import { conflictWords } from "../../conflict-words";
+import { PLUGIN_SOURCE } from "../../plugin-source";
 import {
   SiteStyleHistoryContext,
   SiteStylePreviewContext,
   useFontCatalogueClient,
   useHeldSiteStyle,
   useSaveSiteStyle,
-} from "../site-style-client";
-import { useShown } from "../use-shown";
+} from "../../site-style-client";
+import { useShown } from "../../use-shown";
 import {
   cleanUpUnused,
   useVariablesClient,
   type CleanUpResult,
-} from "../variables-client";
+} from "../../variables-client";
 
 import { useDesignBrowse, useDesignHeaderSlot } from "./design-panel";
 import { usedOnPage, type PageDocument } from "./used-on-page";
