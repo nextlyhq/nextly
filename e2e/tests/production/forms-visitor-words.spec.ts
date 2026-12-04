@@ -131,7 +131,9 @@ async function save(page: Page): Promise<void> {
     page.getByText("Visitor words saved for English.").last()
   ).toBeVisible();
   // The save's answer is the new starting point: nothing left to save.
-  await expect(page.getByText(/changed in English$/)).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Save changes" })
+  ).toBeDisabled();
 }
 
 test.describe("the words visitors see on forms, changed in the admin", () => {
