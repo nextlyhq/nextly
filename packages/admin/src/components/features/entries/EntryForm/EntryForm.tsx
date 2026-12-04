@@ -1986,6 +1986,7 @@ export function EntryForm({
                                       <EntryFormSidebar
                                         mode={mode}
                                         entry={entry}
+                                        partsReading={revealWaiting}
                                         {...(savedEntryId === ""
                                           ? {}
                                           : {

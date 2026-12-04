@@ -87,6 +87,11 @@ vi.mock(
       details.asked(input);
       return details.answer;
     },
+    // The panel reads the same answer, with whether it has come.
+    useEntryDetailsRead: (input: unknown) => {
+      details.asked(input);
+      return { details: details.answer, settled: true };
+    },
   })
 );
 
