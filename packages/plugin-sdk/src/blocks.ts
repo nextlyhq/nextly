@@ -517,6 +517,14 @@ export interface FormFieldOption {
    * @experimental
    */
   readonly icon?: string;
+  /**
+   * Whether this choice of a field whose `shuffle` is on stays at its place
+   * in `options` while the others are put in a new order around it ("None
+   * of the above" last). Read only where the field shuffles.
+   *
+   * @experimental
+   */
+  readonly keepInPlace?: boolean;
 }
 
 /**

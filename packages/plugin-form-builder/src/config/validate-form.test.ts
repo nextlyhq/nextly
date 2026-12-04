@@ -115,6 +115,45 @@ describe("a choice field offering Other", () => {
   });
 });
 
+describe("a choice kept in place", () => {
+  const fieldCodes = (field: Record<string, unknown>) =>
+    validateFormConfig({
+      name: "Survey",
+      slug: "survey",
+      fields: [field],
+    } as unknown as FormConfig).errors.map(error => error.code);
+  const listCodes = (keepInPlace: unknown, shuffleChoices = true) =>
+    fieldCodes({
+      type: "radio",
+      name: "answer",
+      label: "Answer",
+      shuffleChoices,
+      options: [
+        { label: "Yes", value: "yes" },
+        { label: "None of the above", value: "none", keepInPlace },
+      ],
+    });
+
+  it("takes a yes or a no", () => {
+    expect(listCodes(true)).toEqual([]);
+    expect(listCodes(false)).toEqual([]);
+    expect(listCodes(undefined)).toEqual([]);
+    // Kept, unread, while the list isn't shuffled.
+    expect(listCodes(true, false)).toEqual([]);
+  });
+
+  it("refuses anything else, whether the list is shuffled or not", () => {
+    for (const value of ["yes", 1, null, {}]) {
+      expect(listCodes(value), JSON.stringify(value)).toEqual([
+        "KEEP_IN_PLACE_INVALID",
+      ]);
+      expect(listCodes(value, false), JSON.stringify(value)).toEqual([
+        "KEEP_IN_PLACE_INVALID",
+      ]);
+    }
+  });
+});
+
 describe("a set of checkboxes asking for a number of picks", () => {
   const codes = (limits: unknown, more: Record<string, unknown> = {}) =>
     validateFormConfig({

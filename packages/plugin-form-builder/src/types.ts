@@ -932,6 +932,14 @@ export interface ChoiceOption {
    * @experimental
    */
   icon?: string;
+  /**
+   * Where the field's `shuffleChoices` is on, this choice stays at the place
+   * it is stored at while the others move around it ("None of the above"
+   * last). Kept, unread, while the choices aren't shuffled.
+   *
+   * @experimental
+   */
+  keepInPlace?: boolean;
 }
 
 /**
@@ -970,9 +978,10 @@ export interface ChoiceExtras {
   /** How the choices sit. One under another where absent. */
   choiceLayout?: ChoiceLayout;
   /**
-   * Put the choices in a new order for each visitor, "Other" kept last. It
-   * takes the visitor's browser running the page's script; without it they
-   * are in the order stored.
+   * Put the choices in a new order for each visitor, "Other" kept last, and
+   * each choice marked `keepInPlace` at the place it is stored at. It takes
+   * the visitor's browser running the page's script; without it they are in
+   * the order stored.
    */
   shuffleChoices?: boolean;
 }
