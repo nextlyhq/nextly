@@ -551,9 +551,15 @@ describe("runJobs tells the failure alert what it recorded", () => {
       failed: vi.fn(async (job: { id: string }, lastError: string) => {
         calls.push(["failed", job.id, lastError]);
       }),
-      finished: vi.fn(async (job: { id: string }) => {
-        calls.push(["finished", job.id]);
+      earlierFailures: vi.fn(async (job: { id: string }) => {
+        calls.push(["earlier", job.id]);
+        return ["j-old"];
       }),
+      finished: vi.fn(
+        async (job: { id: string }, occurrences?: readonly string[]) => {
+          calls.push(["finished", job.id, occurrences?.join(",")]);
+        }
+      ),
     };
   }
 
@@ -613,7 +619,54 @@ describe("runJobs tells the failure alert what it recorded", () => {
       now: () => NOW,
       failureAlerts: a,
     });
-    expect(a.calls).toEqual([["finished", "j6"]]);
+    expect(a.calls).toEqual([
+      ["earlier", "j6"],
+      ["finished", "j6", "j-old"],
+    ]);
+  });
+
+  it("reads the work's open failures before the finish is written, and closes only those", async () => {
+    // Writing the finish releases the work's key, after which another job of
+    // the same work can fail and raise an alert; only what was open before
+    // is this job's to fix.
+    const a = alerts();
+    const s = store([row({ id: "j7", dedupeKey: "k" })]);
+    await runJobs({
+      store: {
+        ...s,
+        finalize: async input => {
+          a.calls.push(["finalize", "j7"]);
+          return s.finalize(input);
+        },
+      },
+      registry: registryWith(
+        defineJob({ slug: "test:noop", handler: async () => {} })
+      ),
+      runAs: runAs(),
+      contentApi: noContentApi,
+      now: () => NOW,
+      failureAlerts: a,
+    });
+    expect(a.calls).toEqual([
+      ["earlier", "j7"],
+      ["finalize", "j7"],
+      ["finished", "j7", "j-old"],
+    ]);
+  });
+
+  it("reads nothing for a finished job with no key, which has no earlier work", async () => {
+    const a = alerts();
+    await runJobs({
+      store: store([row({ id: "j8", dedupeKey: null })]),
+      registry: registryWith(
+        defineJob({ slug: "test:noop", handler: async () => {} })
+      ),
+      runAs: runAs(),
+      contentApi: noContentApi,
+      now: () => NOW,
+      failureAlerts: a,
+    });
+    expect(a.earlierFailures).not.toHaveBeenCalled();
   });
 
   it("says nothing of an outcome the fence refused to record", async () => {

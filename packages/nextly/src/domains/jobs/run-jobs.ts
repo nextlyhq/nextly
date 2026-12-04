@@ -209,11 +209,12 @@ export async function runJobs(deps: RunJobsDeps): Promise<RunJobsResult> {
       result.unrecorded += 1;
       continue;
     }
+    const earlier = await earlierFailuresFixedBy(alerts, job, outcome);
     const wrote = await deps.store.finalize(outcome);
     countOutcome(result, outcome.outcome, wrote);
     // Only a write that landed is reported: one the fence refused belongs to
     // the runner that holds the job now.
-    if (wrote) await reportOutcome(alerts, job, outcome);
+    if (wrote) await reportOutcome(alerts, job, outcome, earlier);
   }
 
   return result;
@@ -225,6 +226,21 @@ function runnerLogger(): Pick<Logger, "warn"> | undefined {
 }
 
 /**
+ * The work's open failures a finishing job will fix, read while it still
+ * holds its key: once the finish is written the key is free, and another job
+ * of the same work may fail and raise an alert this finish must not fix. Only
+ * a job that finished under a key has any.
+ */
+async function earlierFailuresFixedBy(
+  alerts: JobFailureAlerts,
+  job: JobRow,
+  outcome: FinalizeInput
+): Promise<readonly string[]> {
+  if (outcome.outcome !== "done" || job.dedupeKey === null) return [];
+  return alerts.earlierFailures(job);
+}
+
+/**
  * Tell the failure alert what a recorded attempt did: a job that failed for
  * good raises it, and a job that finished fixes its work's earlier failures.
  * A retry is neither. Neither call throws, so the pass goes on whatever the
@@ -233,12 +249,13 @@ function runnerLogger(): Pick<Logger, "warn"> | undefined {
 async function reportOutcome(
   alerts: JobFailureAlerts,
   job: JobRow,
-  recorded: FinalizeInput
+  recorded: FinalizeInput,
+  earlier: readonly string[]
 ): Promise<void> {
   if (recorded.outcome === "failed") {
     await alerts.failed(job, recorded.lastError ?? "");
   } else if (recorded.outcome === "done") {
-    await alerts.finished(job);
+    await alerts.finished(job, earlier);
   }
 }
 

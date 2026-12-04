@@ -204,24 +204,77 @@ describe("what the runner's calls record", () => {
     });
   });
 
-  it("closes the work's earlier failures when a job under its key finishes", async () => {
+  it("closes the earlier failures it was handed when a job under its key finishes, and no other", async () => {
     const service = fakeNotices();
     const job = { id: "j8", slug: "email:send", dedupeKey: "order-1" };
-    await jobFailureAlerts(undefined).finished(job);
-    expect(service.resolve).toHaveBeenCalledWith({
-      kind: JOB_FAILED_NOTICE,
-      subjectId: failedWorkSubject(job),
-    });
+    await jobFailureAlerts(undefined).finished(job, ["j1", "j2"]);
+    // Each by its job, never the whole work: a failure recorded after the
+    // finish was written is the work's newer problem and stays open.
+    expect(service.resolve.mock.calls).toEqual([
+      [
+        {
+          kind: JOB_FAILED_NOTICE,
+          subjectId: failedWorkSubject(job),
+          occurrence: "j1",
+        },
+      ],
+      [
+        {
+          kind: JOB_FAILED_NOTICE,
+          subjectId: failedWorkSubject(job),
+          occurrence: "j2",
+        },
+      ],
+    ]);
+  });
+
+  it("finds the work's open failures, to be closed once the finish lands", async () => {
+    const select = vi.fn(async () => [
+      { subjectId: "s", occurrence: "j1", data: null },
+    ]);
+    container.register("adapter", () => ({ select }));
+    const job = { id: "j8", slug: "email:send", dedupeKey: "order-1" };
+    expect(await jobFailureAlerts(undefined).earlierFailures(job)).toEqual([
+      "j1",
+    ]);
+    expect(JSON.stringify(select.mock.calls)).toContain(failedWorkSubject(job));
+  });
+
+  it("finds nothing for a job without a key, and does not read", async () => {
+    const select = vi.fn(async () => []);
+    container.register("adapter", () => ({ select }));
+    expect(
+      await jobFailureAlerts(undefined).earlierFailures({
+        id: "j9",
+        slug: "email:send",
+        dedupeKey: null,
+      })
+    ).toEqual([]);
+    expect(select).not.toHaveBeenCalled();
+  });
+
+  it("logs a read of the earlier failures that fails, and finds none", async () => {
+    container.register("adapter", () => ({
+      select: vi.fn(async () => {
+        throw new Error("connect to postgres://app:pw@db/x refused");
+      }),
+    }));
+    const warn = vi.fn();
+    const job = { id: "j8", slug: "email:send", dedupeKey: "order-1" };
+    await expect(
+      jobFailureAlerts({ warn }).earlierFailures(job)
+    ).resolves.toEqual([]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("pw@");
   });
 
   it("closes nothing when a job without a key finishes", async () => {
     // It is work of its own: no earlier job failed at it.
     const service = fakeNotices();
-    await jobFailureAlerts(undefined).finished({
-      id: "j9",
-      slug: "email:send",
-      dedupeKey: null,
-    });
+    await jobFailureAlerts(undefined).finished(
+      { id: "j9", slug: "email:send", dedupeKey: null },
+      ["j1"]
+    );
     expect(service.resolve).not.toHaveBeenCalled();
   });
 
@@ -229,7 +282,7 @@ describe("what the runner's calls record", () => {
     const alerts = jobFailureAlerts(undefined);
     const job = { id: "j1", slug: "email:send", dedupeKey: "k" };
     await expect(alerts.failed(job, "boom")).resolves.toBeUndefined();
-    await expect(alerts.finished(job)).resolves.toBeUndefined();
+    await expect(alerts.finished(job, ["j0"])).resolves.toBeUndefined();
   });
 
   it("logs a write that fails instead of throwing it into the runner", async () => {
@@ -245,7 +298,7 @@ describe("what the runner's calls record", () => {
     const alerts = jobFailureAlerts({ warn });
     const job = { id: "j1", slug: "email:send", dedupeKey: "k" };
     await expect(alerts.failed(job, "boom")).resolves.toBeUndefined();
-    await expect(alerts.finished(job)).resolves.toBeUndefined();
+    await expect(alerts.finished(job, ["j0"])).resolves.toBeUndefined();
     expect(warn).toHaveBeenCalledTimes(2);
     expect(JSON.stringify(warn.mock.calls)).not.toContain("pw@");
   });
@@ -260,7 +313,7 @@ describe("a notices service the container cannot build", () => {
     const alerts = jobFailureAlerts({ warn });
     const job = { id: "j1", slug: "email:send", dedupeKey: "k" };
     await expect(alerts.failed(job, "boom")).resolves.toBeUndefined();
-    await expect(alerts.finished(job)).resolves.toBeUndefined();
+    await expect(alerts.finished(job, ["j0"])).resolves.toBeUndefined();
     expect(warn).toHaveBeenCalledTimes(2);
   });
 });

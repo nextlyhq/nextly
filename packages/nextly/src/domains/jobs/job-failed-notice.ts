@@ -271,7 +271,18 @@ function notices(): NoticesService | undefined {
  */
 export interface JobFailureAlerts {
   failed(job: FailedJob, lastError: string): Promise<void>;
-  finished(job: FailedJob): Promise<void>;
+  /**
+   * The open failures of this job's work, read before its finish is written:
+   * while the job runs it holds the work's key, so no other job of the work
+   * can fail and raise one in between. Never throws: a failed read finds none.
+   */
+  earlierFailures(job: FailedJob): Promise<readonly string[]>;
+  /**
+   * A job finished: the failures `earlierFailures` found for it are fixed. A
+   * failure recorded after its finish was written, once the key was free
+   * again, is newer and stays open.
+   */
+  finished(job: FailedJob, occurrences: readonly string[]): Promise<void>;
 }
 
 /**
@@ -304,18 +315,40 @@ export function jobFailureAlerts(
         });
       }
     },
-    async finished(job) {
+    async earlierFailures(job) {
       // Only work with a key has earlier jobs; a job of its own has none.
-      if (job.dedupeKey === null) return;
+      if (job.dedupeKey === null) return [];
+      try {
+        const db = reader();
+        if (db === undefined) return [];
+        return (await itemsOf(db, [failedWorkSubject(job)])).map(
+          item => item.jobId
+        );
+      } catch (error) {
+        logger?.warn("A job's earlier failure alerts could not be read", {
+          jobId: job.id,
+          slug: job.slug,
+          error: errorForLog(error),
+        });
+        return [];
+      }
+    },
+    async finished(job, occurrences) {
+      if (job.dedupeKey === null || occurrences.length === 0) return;
       try {
         // Inside the guard: a container that cannot build the service is a
         // failure to log like any other, never one thrown at the caller.
         const service = notices();
         if (service === undefined) return;
-        await service.resolve({
-          kind: JOB_FAILED_NOTICE,
-          subjectId: failedWorkSubject(job),
-        });
+        // Each failure found before the finish, by its job: never the whole
+        // work, which may have failed again since the key was released.
+        for (const occurrence of occurrences) {
+          await service.resolve({
+            kind: JOB_FAILED_NOTICE,
+            subjectId: failedWorkSubject(job),
+            occurrence,
+          });
+        }
       } catch (error) {
         logger?.warn(
           "A finished job's earlier failure alert could not be closed",
