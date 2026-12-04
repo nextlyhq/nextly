@@ -668,6 +668,33 @@ function focusMainButton(event: Event): void {
   main.focus();
 }
 
+/**
+ * The confirm under way, aborted on a close, when the dialog leaves the page,
+ * and when the parts chosen change: a confirm still waiting on a section's
+ * step, and the step, then know it was called off, made for the dialog and
+ * the parts as they were.
+ */
+function useConfirming(
+  open: boolean,
+  choice: PartsChoice
+): RefObject<AbortController | null> {
+  const confirming = useRef<AbortController | null>(null);
+  useEffect(() => {
+    if (!open) confirming.current?.abort();
+  }, [open]);
+  const chosenKey = `${choice.locales.join(",")}|${String(choice.shared)}`;
+  useEffect(() => {
+    confirming.current?.abort();
+  }, [chosenKey]);
+  useEffect(
+    () => () => {
+      confirming.current?.abort();
+    },
+    []
+  );
+  return confirming;
+}
+
 export function PublishPartsDialog(
   props: PublishPartsDialogProps
 ): JSX.Element {
@@ -696,24 +723,7 @@ export function PublishPartsDialog(
   // What goes live, a first publish's shared fields among it: what a section
   // is asked about, though the request leaves them to the server.
   const moved = movedParts(request, { languages, ...parts });
-  // Aborted on a close, and when the dialog leaves the page, so a confirm
-  // still waiting on a section's step, and the step, know it was called off.
-  const confirming = useRef<AbortController | null>(null);
-  useEffect(() => {
-    if (!open) confirming.current?.abort();
-  }, [open]);
-  // A change to the parts chosen calls off a confirm still waiting on a
-  // section's step: it was made for the parts as they were.
-  const chosenKey = `${choice.locales.join(",")}|${String(choice.shared)}`;
-  useEffect(() => {
-    confirming.current?.abort();
-  }, [chosenKey]);
-  useEffect(
-    () => () => {
-      confirming.current?.abort();
-    },
-    []
-  );
+  const confirming = useConfirming(open, choice);
   const move = usePartsMove({
     ...props,
     choice,
