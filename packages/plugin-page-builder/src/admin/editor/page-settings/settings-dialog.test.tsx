@@ -8,7 +8,7 @@
  * the field's tab; Enter and Escape that stay with the field. Then Site
  * settings in its own dialog: live at once, and asking before a draft goes.
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -1238,7 +1238,13 @@ describe("Site settings", () => {
         lowest.ratio,
         `${way.tagName} ${lowest.ink} reads ${lowest.ratio.toFixed(2)}:1 on ${lowest.where}`
       ).toBeGreaterThanOrEqual(4.5);
-      expect(classes).toContain("underline");
+      // Underlined at rest: by the class, or by the editor rule it names.
+      expect(
+        classes.includes("underline") ||
+          editorRules(classes).some(body =>
+            /text-decoration-line:\s*underline/.test(body)
+          )
+      ).toBe(true);
     }
   });
 
@@ -1597,6 +1603,53 @@ describe("Site settings", () => {
  * suite's indigo `#6366f1`. jsdom computes no stylesheet, so the colours are
  * resolved from the theme file.
  */
+/**
+ * The theme colour an editor class's rule paints its words in, as
+ * `text-<token>`: its `color` names a builder token, which the builder's
+ * sheet declares from the admin token of that name.
+ */
+function sheetInk(here: string, classes: string[]): string | undefined {
+  const builder = readFileSync(
+    resolve(here, "../../../../../builder/src/styles/base.css"),
+    "utf8"
+  );
+  for (const body of editorRules(classes)) {
+    const named = /(?:^|[\s;])color:\s*var\((--nx-builder-[\w-]+)\)/.exec(
+      body
+    )?.[1];
+    if (named === undefined) continue;
+    const admin = new RegExp(`${named}:\\s*var\\(--nx-([\\w-]+)\\)`).exec(
+      builder
+    )?.[1];
+    if (admin !== undefined) return `text-${admin}`;
+  }
+  return undefined;
+}
+
+/** The declarations the editor's stylesheet gives these editor classes. */
+function editorRules(classes: readonly string[]): string[] {
+  const sheets = resolve(
+    dirname(fileURLToPath(import.meta.url)),
+    "../../../styles/editor"
+  );
+  const rules = readdirSync(sheets)
+    .filter(file => file.endsWith(".css"))
+    .map(file => readFileSync(resolve(sheets, file), "utf8"))
+    .join("\n");
+  return classes
+    .filter(name => name.startsWith("nx-pb-"))
+    .flatMap(name =>
+      [
+        ...rules.matchAll(
+          new RegExp(
+            `\\.${name.replace(/[^\w-]/g, "\\$&")}\\s*\\{([^}]*)\\}`,
+            "g"
+          )
+        ),
+      ].map(([, body]) => body ?? "")
+    );
+}
+
 function lowestRatioUnderIndigo(classes: string[]): {
   ink: string;
   ratio: number;
@@ -1610,11 +1663,12 @@ function lowestRatioUnderIndigo(classes: string[]): {
   const theme = parseThemeTokens(css);
   const scale = parseThemeScale(css);
   // The class that paints the words: `text-sm` sizes them, so only a class
-  // naming a theme colour counts.
+  // naming a theme colour counts. An editor class paints them from the
+  // editor's stylesheet instead, through the builder token it names.
   const ink =
     classes.find(name => scale.has(`--color-${name.replace(/^text-/, "")}`)) ??
-    "";
-  if (!ink.startsWith("text-")) throw new Error("no text color class");
+    sheetInk(here, classes);
+  if (ink === undefined) throw new Error("no text color class");
   const token = ink.replace(/^text-/, "");
   const brand = [
     ...(getBrandingCss({ colors: { primary: "#6366f1" } }) ?? "").matchAll(
