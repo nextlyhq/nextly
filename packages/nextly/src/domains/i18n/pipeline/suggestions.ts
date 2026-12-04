@@ -27,18 +27,13 @@ import {
   COMPANION_LOCALE_COLUMN,
   COMPANION_PARENT_COLUMN,
 } from "../companion-columns";
-import { assembleStoredValue } from "../shared-structure";
-import { withComponentShapesOf } from "../runtime/component-shapes";
 import {
   pruneSources,
   translationSourcesPresent,
 } from "../provenance/source-text";
 
 import type { SuggestionAcceptance } from "./acceptance";
-import {
-  registeredEntity,
-  translationTableOf,
-} from "./source-review";
+import { registeredEntity, translationTableOf } from "./source-review";
 import {
   assertFieldsEditable,
   assertSignedInPerson,
@@ -46,6 +41,8 @@ import {
   type DocumentCaller,
   type TranslatedDocument,
 } from "./document-access";
+import { assembleStoredValue } from "../shared-structure";
+import { withComponentShapesOf } from "../runtime/component-shapes";
 import { readableTexts } from "./document-units";
 import { translationSuggestionsPresent } from "./suggestion-rows";
 import {
