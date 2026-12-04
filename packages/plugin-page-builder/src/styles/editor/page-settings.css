@@ -196,21 +196,6 @@
 }
 
 /* ------------------------------------------- the right panel's settings */
-.nx-pb-doc-settings {
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-  min-width: 0;
-}
-
-.nx-pb-doc-settings__heading {
-  margin: 0;
-  font-size: var(--text-sm);
-  font-weight: 600;
-  line-height: var(--text-sm--line-height);
-  color: var(--nx-builder-text);
-}
-
 .nx-pb-doc-settings__all {
   justify-content: center;
   width: 100%;
@@ -239,11 +224,6 @@
 
 .nx-pb-doc-settings__copy {
   flex-shrink: 0;
-}
-
-.nx-pb-doc-settings__copy-icon {
-  width: 0.875rem;
-  height: 0.875rem;
 }
 
 /* What a search result would show: the address over the title. */
