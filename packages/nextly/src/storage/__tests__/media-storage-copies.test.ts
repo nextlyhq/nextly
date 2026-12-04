@@ -47,15 +47,36 @@ describe("the media storage another copy of the module reaches", () => {
     expect(other.getMediaStorage().isPrivateCollection("contracts")).toBe(true);
   });
 
-  it("is the storage the booted services registered, when there is one", async () => {
+  it("is the storage a later initialization set up, from every copy", async () => {
     const booted = await freshCopy();
-    const registered = new booted.MediaStorage({
+    booted.initializeMediaStorage({ privateCollections: ["contracts"] });
+    const other = await freshCopy();
+    const replaced = other.initializeMediaStorage({
+      privateCollections: ["invoices"],
+    });
+
+    expect(booted.getMediaStorage()).toBe(replaced);
+    expect(booted.getMediaStorage().isPrivateCollection("invoices")).toBe(true);
+    expect(booted.getMediaStorage().isPrivateCollection("contracts")).toBe(
+      false
+    );
+  });
+
+  it("follows a reset and a new initialization after the boot registered its storage", async () => {
+    const booted = await freshCopy();
+    const first = booted.initializeMediaStorage({
       privateCollections: ["contracts"],
     });
-    container.registerSingleton("mediaStorage", () => registered);
+    // As the boot does: the instance it initialized, registered for plugins.
+    container.registerSingleton("mediaStorage", () => first);
     const other = await freshCopy();
+    other.resetMediaStorage();
+    const second = other.initializeMediaStorage({
+      privateCollections: ["invoices"],
+    });
 
-    expect(other.getMediaStorage()).toBe(registered);
+    expect(booted.getMediaStorage()).toBe(second);
+    expect(other.getMediaStorage()).toBe(second);
   });
 
   it("forgets the storage once reset, from every copy", async () => {

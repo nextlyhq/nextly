@@ -43,7 +43,6 @@
  * ```
  */
 
-import { container } from "../di/container";
 import { isServicesRegistered } from "../di/service-access";
 import { NextlyError } from "../errors/nextly-error";
 import { env } from "../lib/env";
@@ -992,12 +991,13 @@ export class MediaStorage {
  * beside its built output holds a copy of each. The boot initializes storage
  * in one copy, and a route served by another must reach that storage, not
  * build an empty one that knows no private collection.
+ *
+ * It is the one answer: the boot registers this same instance as the
+ * services' `mediaStorage`, which plugins reach, and a later
+ * `initializeMediaStorage` or `resetMediaStorage` changes it for every copy.
  */
 const MEDIA_STORAGE = Symbol.for("nextly.mediaStorage");
 const held = globalThis as { [MEDIA_STORAGE]?: MediaStorage };
-
-/** The name the boot registers its storage under in the services container. */
-const REGISTERED_STORAGE = "mediaStorage";
 
 /**
  * Initialize the global MediaStorage instance with plugins.
@@ -1029,9 +1029,9 @@ export function initializeMediaStorage(
 /**
  * Get the global MediaStorage instance.
  *
- * Returns the storage the booted services registered, the same one a plugin's
- * private files go through; else the one `initializeMediaStorage` set up, from
- * whichever copy of this module set it. Before anything is set up (a script,
+ * Returns the storage `initializeMediaStorage` set up, from whichever copy of
+ * this module set it: at the boot, the same instance the services register
+ * and plugins' private files go through. Before anything is set up (a script,
  * or code that runs ahead of the boot) it creates one without plugins. After
  * the boot that is never right, as such a storage knows no private
  * collection, so it is still answered but the log says so.
@@ -1051,9 +1051,6 @@ export function initializeMediaStorage(
  * ```
  */
 export function getMediaStorage(): MediaStorage {
-  if (container.has(REGISTERED_STORAGE)) {
-    return container.get<MediaStorage>(REGISTERED_STORAGE);
-  }
   const storage = held[MEDIA_STORAGE];
   if (storage) return storage;
   if (isServicesRegistered()) {
