@@ -34,10 +34,12 @@ import type { EmailService } from "../../domains/email/services/email-service";
 import { createDeleteObjectsJob } from "../../domains/files/delete-stored-file";
 import { createUploadSweepJob } from "../../domains/files/sweep-abandoned-uploads";
 import { createGrantsContentExpiryJob } from "../../domains/grants-content-expiry-job";
+import { JOB_FAILED_NOTICE } from "../../domains/jobs/job-failed-notice";
 import { JobRegistry } from "../../domains/jobs/job-registry";
 import { JobsRepository } from "../../domains/jobs/jobs-repository";
 import { databaseRunAs } from "../../domains/jobs/jobs-runner";
 import { createMediaFinalizeDeletesJob } from "../../domains/media/finalize-deletes-job";
+import { registerNoticeKind } from "../../domains/notices/notice-kinds";
 import type { DispatchAdapter } from "../../domains/plugin-events/dispatch";
 import { createDurableEventsDispatchJob } from "../../domains/plugin-events/dispatch-job";
 import { getDurableSubscribers } from "../../domains/plugin-events/subscribers";
@@ -171,6 +173,10 @@ export function reportWebhookDrainOutcome(
 
 export function registerJobServices(ctx: RegistrationContext): void {
   const { adapter, logger } = ctx;
+
+  // The alert a job that failed for good raises, declared with the jobs it is
+  // about, so the Inbox can show and settle it.
+  registerNoticeKind(JOB_FAILED_NOTICE);
 
   // Collected EAGERLY, here, rather than inside the registry factory below.
   // `registerSingleton` stores a factory and runs it on first `get`, and the

@@ -48,6 +48,7 @@ import {
   validateExternalUrl,
 } from "../../../utils/validate-external-url";
 import type { DeliverTransport } from "../deliver";
+import { deliveryFailureAlerts } from "../delivery-failed-notice";
 import type { WebhookEndpointRegistry } from "../endpoint-registry";
 import { refreshEndpointPresence } from "../recording-activation";
 import { decryptWebhookSecret, generateWebhookSecret } from "../secret";
@@ -453,6 +454,10 @@ export class WebhookEndpointService extends BaseService {
       await this.query(() =>
         this.cancelQueuedDeliveries(this.db, id, "webhook disabled")
       );
+      // Turned off, its failures are no longer anyone's to fix. After the
+      // write, and never failing it: an alert left open is closed as soon as
+      // anyone reads it, since the alert finds the webhook off.
+      await deliveryFailureAlerts(this.logger).fixed(id);
     }
 
     const updated = await this.getEndpoint(id);
@@ -562,6 +567,10 @@ export class WebhookEndpointService extends BaseService {
       })
     );
     await this.refreshRecordingGate();
+    // Deleted, its failures are no longer anyone's to fix. After the delete
+    // commits, and never failing it: an alert left open is closed as soon as
+    // anyone reads it, since the alert finds the webhook deleted.
+    await deliveryFailureAlerts(this.logger).fixed(id);
   }
 
   /**

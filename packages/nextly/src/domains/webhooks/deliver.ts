@@ -27,6 +27,11 @@ import {
 } from "../../utils/validate-external-url";
 
 import {
+  deliveryFailureAlerts,
+  type DeliveryFailureAlerts,
+  type DeliveryProblem,
+} from "./delivery-failed-notice";
+import {
   classifyResponse,
   decideDelivery,
   type AttemptOutcome,
@@ -172,6 +177,12 @@ export interface DeliverDeps {
   /** Unique id for this drain runner, recorded as the lease owner. */
   runnerId?: string;
   logger?: DeliverLogger;
+  /**
+   * Told of a delivery that failed for good on its own account and of one
+   * that succeeded, after the write recording it landed: the failure alert's
+   * writer and closer. Defaults to the installed notices service's.
+   */
+  failureAlerts?: DeliveryFailureAlerts;
 }
 
 export interface DeliverResult {
@@ -469,20 +480,26 @@ async function attemptDelivery(
     deps.logger?.warn(
       `webhook delivery ${row.id} undeliverable (webhook has no signing secret); marking failed`
     );
-    return finalized(
-      await finalizeDelivery(deps, row, now(), {
-        status: "failed",
-        attempt_count: attemptCount,
-        next_attempt_at: null,
-        last_error: "no signing secret",
-        attempts: appendAttempt(row.attempts, {
-          at: claimedAt.toISOString(),
-          outcome: "failed",
-          error: "no signing secret",
-        }),
+    const landed = await finalizeDelivery(deps, row, now(), {
+      status: "failed",
+      attempt_count: attemptCount,
+      next_attempt_at: null,
+      last_error: "no signing secret",
+      attempts: appendAttempt(row.attempts, {
+        at: claimedAt.toISOString(),
+        outcome: "failed",
+        error: "no signing secret",
       }),
-      "failed"
-    );
+    });
+    if (landed) {
+      await alertsOf(deps).failed({
+        id: row.id,
+        webhookId: row.webhookId,
+        url: webhook.url,
+        problem: "no-signing-secret",
+      });
+    }
+    return finalized(landed, "failed");
   }
 
   // Decrypt the active signing secrets (primary first) and build the Standard
@@ -498,20 +515,26 @@ async function attemptDelivery(
       `webhook delivery ${row.id} could not decrypt signing secret; marking failed`,
       err
     );
-    return finalized(
-      await finalizeDelivery(deps, row, now(), {
-        status: "failed",
-        attempt_count: attemptCount,
-        next_attempt_at: null,
-        last_error: `secret decrypt failed: ${message}`,
-        attempts: appendAttempt(row.attempts, {
-          at: claimedAt.toISOString(),
-          outcome: "failed",
-          error: "secret decrypt failed",
-        }),
+    const landed = await finalizeDelivery(deps, row, now(), {
+      status: "failed",
+      attempt_count: attemptCount,
+      next_attempt_at: null,
+      last_error: `secret decrypt failed: ${message}`,
+      attempts: appendAttempt(row.attempts, {
+        at: claimedAt.toISOString(),
+        outcome: "failed",
+        error: "secret decrypt failed",
       }),
-      "failed"
-    );
+    });
+    if (landed) {
+      await alertsOf(deps).failed({
+        id: row.id,
+        webhookId: row.webhookId,
+        url: webhook.url,
+        problem: "unreadable-signing-secret",
+      });
+    }
+    return finalized(landed, "failed");
   }
 
   const signatureHeaders = buildSignatureHeaders({
@@ -585,14 +608,15 @@ async function attemptDelivery(
   };
 
   if (decision.status === "delivered") {
-    return finalized(
-      await finalizeDelivery(deps, row, now(), {
-        ...common,
-        status: "delivered",
-        next_attempt_at: null,
-      }),
-      "delivered"
-    );
+    const landed = await finalizeDelivery(deps, row, now(), {
+      ...common,
+      status: "delivered",
+      next_attempt_at: null,
+    });
+    // A delivery that arrived means the webhook works again: its earlier
+    // failures are fixed.
+    if (landed) await alertsOf(deps).fixed(row.webhookId);
+    return finalized(landed, "delivered");
   }
   if (decision.status === "retrying") {
     return finalized(
@@ -604,15 +628,41 @@ async function attemptDelivery(
       "retried"
     );
   }
-  return finalized(
-    await finalizeDelivery(deps, row, now(), {
-      ...common,
-      status: "failed",
-      next_attempt_at: null,
-      last_error: decision.reason,
-    }),
-    "failed"
-  );
+  const landed = await finalizeDelivery(deps, row, now(), {
+    ...common,
+    status: "failed",
+    next_attempt_at: null,
+    last_error: decision.reason,
+  });
+  if (landed) {
+    await alertsOf(deps).failed({
+      id: row.id,
+      webhookId: row.webhookId,
+      url: webhook.url,
+      ...finalProblem(outcome, statusCode),
+    });
+  }
+  return finalized(landed, "failed");
+}
+
+/**
+ * Why an attempt that failed for good did, as the alert says it: the address
+ * answered with a status that is never retried, or transport refused the
+ * address before sending; any other failure for good ran out of retries.
+ */
+function finalProblem(
+  outcome: AttemptOutcome,
+  statusCode: number | undefined
+): { problem: DeliveryProblem; status?: number } {
+  if (outcome !== "failed") return { problem: "exhausted" };
+  return statusCode === undefined
+    ? { problem: "blocked-address" }
+    : { problem: "rejected", status: statusCode };
+}
+
+/** The failure alert this drain tells: the one it was given, or the installed one. */
+function alertsOf(deps: DeliverDeps): DeliveryFailureAlerts {
+  return deps.failureAlerts ?? deliveryFailureAlerts(deps.logger);
 }
 
 /**
@@ -672,7 +722,47 @@ async function recoverUnexpectedFailure(
   // A dropped or failed write is not a committed outcome: count it as abandoned
   // so the recovery is never reported as a retry/failure that never landed.
   if (!landed) return "abandoned";
-  return decision.status === "retrying" ? "retried" : "failed";
+  if (decision.status === "retrying") return "retried";
+  await alertExhausted(deps, row);
+  return "failed";
+}
+
+/**
+ * Raise the alert for a delivery whose unexpected failures used every retry.
+ * Its webhook's address is read here, since the attempt that threw may not
+ * have reached it; a webhook deleted since, or turned off, is not alerted,
+ * as delivery does not alert for one. A failed read is logged and dropped.
+ */
+async function alertExhausted(
+  deps: DeliverDeps,
+  row: DeliveryRow
+): Promise<void> {
+  let webhook: Pick<WebhookRow, "url" | "enabled"> | undefined;
+  try {
+    webhook = (
+      await deps.db.select<Pick<WebhookRow, "url" | "enabled">>(
+        "nextly_webhooks",
+        {
+          columns: ["url", "enabled"],
+          where: { and: [{ column: "id", op: "=", value: row.webhookId }] },
+          limit: 1,
+        }
+      )
+    )[0];
+  } catch (err) {
+    deps.logger?.warn(
+      `webhook delivery ${row.id} failed for good; its alert could not read the webhook`,
+      err
+    );
+    return;
+  }
+  if (webhook === undefined || !webhook.enabled) return;
+  await alertsOf(deps).failed({
+    id: row.id,
+    webhookId: row.webhookId,
+    url: webhook.url,
+    problem: "exhausted",
+  });
 }
 
 /**
