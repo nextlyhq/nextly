@@ -1,0 +1,361 @@
+/**
+ * Each person's notification settings: per kind, whether its items show in
+ * their Inbox ("In the app") and whether its email is sent to them ("Email").
+ *
+ * A kind declares its defaults (`channels`); a person's own choice is stored
+ * only where it differs from them, one row per person and kind, so a kind
+ * whose defaults change moves everyone who never changed it. A choice equal
+ * to the defaults again is removed, not kept. A stored choice for a kind no
+ * longer registered, or one the person may no longer receive, is never read:
+ * the kinds asked about are always the person's own receivable ones.
+ *
+ * Two rules hold whatever is stored:
+ *
+ * - A kind that can never be emailed (`email: "never"`) has its Email off.
+ * - A critical kind never has both off: the one left on is locked, and a
+ *   write that would turn both off is refused. A critical kind that can never
+ *   be emailed is therefore always in the app.
+ *
+ * @module domains/notices/notice-settings
+ */
+import { NextlyError } from "../../errors";
+import { NOTICE_SETTINGS_TABLE } from "../../schemas/notice-settings/table-name";
+import { uuidV7 } from "../../utils/uuid-v7";
+import type { VersionsWhere } from "../versions/db-api";
+
+import {
+  isCriticalKind,
+  type NoticeEmailTiming,
+  type NoticeKind,
+  type NoticeSiteEmail,
+} from "./notice-kinds";
+import { tabOfIntent, type NoticeTab } from "./notice-query";
+
+/** A person's two switches for one kind. */
+export interface NoticeChoice {
+  inApp: boolean;
+  email: boolean;
+}
+
+/**
+ * One row of a person's notification settings, as the section shows it.
+ *
+ * @experimental
+ */
+export interface NoticeSetting {
+  /** The kind's key. */
+  kind: string;
+  label: string;
+  /** The Inbox tab its items are listed in, which the section groups by. */
+  tab: NoticeTab;
+  critical: boolean;
+  /** The person's switches now: their choice, or the kind's defaults. */
+  inApp: boolean;
+  email: boolean;
+  /** The kind's own defaults, which "Reset to defaults" returns to. */
+  defaults: NoticeChoice;
+  /** When its email goes, or `null` for a kind that is never emailed. */
+  emailTiming: NoticeEmailTiming | null;
+  /** The switches the person cannot change now, and why is the kind's. */
+  locked: { inApp: boolean; email: boolean };
+  /** The site's own switch over its email, where the kind's area has one. */
+  siteEmail: NoticeSiteEmail;
+}
+
+/**
+ * A change to one kind's switches: either or both.
+ *
+ * @experimental
+ */
+export type NoticeSettingChange = Partial<NoticeChoice>;
+
+/** What the settings read and write through. */
+export interface NoticeSettingsDb {
+  tableExists(table: string): Promise<boolean>;
+  select<T = unknown>(
+    table: string,
+    options?: { where?: VersionsWhere; columns?: string[] }
+  ): Promise<T[]>;
+  upsert<T = unknown>(
+    table: string,
+    data: Record<string, unknown>,
+    options: { conflictColumns: string[]; updateColumns?: string[] }
+  ): Promise<T>;
+  delete(table: string, where: VersionsWhere): Promise<number>;
+}
+
+/** What a kind declares, filled in: the defaults a person starts from. */
+export function channelDefaults(kind: NoticeKind<unknown>): {
+  defaults: NoticeChoice;
+  emailTiming: NoticeEmailTiming | null;
+} {
+  const channels = kind.channels ?? {};
+  const never = channels.email === "never";
+  const email = never ? false : (channels.email ?? true);
+  return {
+    // The declared defaults under the same rules a choice is held to, so a
+    // kind declared both off and critical starts, and resets, in the app.
+    defaults: {
+      inApp: isCriticalKind(kind) && !email ? true : (channels.inApp ?? true),
+      email,
+    },
+    emailTiming: never ? null : (channels.emailTiming ?? "ifUnread"),
+  };
+}
+
+/**
+ * The switches as they stand for a kind: the person's stored choice over the
+ * defaults, with the two rules applied, so a row stored before a kind became
+ * never-emailed or critical still reads as the rules allow.
+ */
+function effective(
+  kind: NoticeKind<unknown>,
+  stored: NoticeChoice | undefined
+): NoticeChoice {
+  const { defaults } = channelDefaults(kind);
+  const choice = stored ?? defaults;
+  const email = kind.channels?.email === "never" ? false : choice.email;
+  // Never both off for a critical kind: in the app is the one kept.
+  const inApp = isCriticalKind(kind) && !email ? true : choice.inApp;
+  return { inApp, email };
+}
+
+/**
+ * Which switches cannot change now: Email on a kind never emailed, and on a
+ * critical kind the one still on when the other is off.
+ */
+function lockedOf(
+  kind: NoticeKind<unknown>,
+  choice: NoticeChoice
+): NoticeSetting["locked"] {
+  const never = kind.channels?.email === "never";
+  const critical = isCriticalKind(kind);
+  return {
+    inApp: critical && !choice.email,
+    email: never || (critical && !choice.inApp),
+  };
+}
+
+/** A setting row as the section shows it. */
+async function settingOf(
+  kind: NoticeKind<unknown>,
+  stored: NoticeChoice | undefined
+): Promise<NoticeSetting> {
+  const { defaults, emailTiming } = channelDefaults(kind);
+  const choice = effective(kind, stored);
+  return {
+    kind: kind.key,
+    label: kind.label,
+    tab: tabOfIntent(kind.intent),
+    critical: isCriticalKind(kind),
+    ...choice,
+    defaults,
+    emailTiming,
+    locked: lockedOf(kind, choice),
+    siteEmail: await siteEmailOf(kind),
+  };
+}
+
+/**
+ * The site's switch over a kind's email, as its area reports it; "on" where
+ * it has none, or where it cannot say now, so one unhealthy area never takes
+ * the section down.
+ */
+async function siteEmailOf(
+  kind: NoticeKind<unknown>
+): Promise<NoticeSiteEmail> {
+  if (kind.siteEmail === undefined) return "on";
+  try {
+    return await kind.siteEmail();
+  } catch {
+    return "on";
+  }
+}
+
+/** A stored row, its booleans as each driver answers them. */
+interface StoredRow {
+  kind: unknown;
+  inApp: unknown;
+  email: unknown;
+}
+
+/**
+ * A person's notification settings: reading them, saving one kind's change,
+ * and resetting them all. Always for the one person named, and only ever over
+ * the kinds the caller hands in, which are that person's receivable ones.
+ */
+export class NoticeSettings {
+  /** Once seen, the table stays; absence is probed again on each call. */
+  private tableKnownPresent = false;
+
+  constructor(private readonly db: NoticeSettingsDb) {}
+
+  /** This person's stored choices, by kind; none before `nextly migrate`. */
+  async stored(userId: string): Promise<Map<string, NoticeChoice>> {
+    if (!(await this.tablePresent())) return new Map();
+    const rows = await this.db.select<StoredRow>(NOTICE_SETTINGS_TABLE, {
+      columns: ["kind", "inApp", "email"],
+      where: { and: [{ column: "userId", op: "=", value: userId }] },
+    });
+    return new Map(
+      rows.map(row => [
+        String(row.kind),
+        { inApp: truthy(row.inApp), email: truthy(row.email) },
+      ])
+    );
+  }
+
+  /** Each of these kinds as the person's section shows it, in their order. */
+  async list(
+    userId: string,
+    kinds: readonly NoticeKind<unknown>[]
+  ): Promise<NoticeSetting[]> {
+    const stored = await this.stored(userId);
+    return Promise.all(
+      kinds.map(kind => settingOf(kind, stored.get(kind.key)))
+    );
+  }
+
+  /**
+   * The keys among `kinds` whose items show in this person's Inbox: In the
+   * app on, by their choice or the kind's default.
+   */
+  async shownInApp(
+    userId: string,
+    kinds: readonly NoticeKind<unknown>[]
+  ): Promise<NoticeKind<unknown>[]> {
+    const stored = await this.stored(userId);
+    return kinds.filter(kind => effective(kind, stored.get(kind.key)).inApp);
+  }
+
+  /** Whether this person's Email is on for a kind. */
+  async emailOn(userId: string, kind: NoticeKind<unknown>): Promise<boolean> {
+    const stored = await this.stored(userId);
+    return effective(kind, stored.get(kind.key)).email;
+  }
+
+  /**
+   * Save one kind's change for this person, refusing what the rules forbid:
+   * Email on for a kind never emailed, and both off for a critical kind.
+   * A choice equal to the kind's defaults is removed rather than stored.
+   *
+   * @returns the kind's row as it now stands
+   */
+  async update(
+    userId: string,
+    kind: NoticeKind<unknown>,
+    change: NoticeSettingChange
+  ): Promise<NoticeSetting> {
+    if (!(await this.tablePresent())) {
+      throw NextlyError.conflict({
+        message:
+          "Notification settings can't be saved until the site is migrated.",
+        logContext: { reason: "notice-settings-table-missing" },
+      });
+    }
+    // Only the switches the change names, as booleans: an absent or
+    // undefined one keeps the value it has.
+    const named: Partial<NoticeChoice> = {};
+    if (typeof change.inApp === "boolean") named.inApp = change.inApp;
+    if (typeof change.email === "boolean") named.email = change.email;
+    const stored = await this.stored(userId);
+    const next: NoticeChoice = {
+      ...effective(kind, stored.get(kind.key)),
+      ...named,
+    };
+    refuseForbidden(kind, next);
+    // A stored row has only the named switches written over it, so two
+    // quick changes to one kind's two switches both hold, whichever lands
+    // last; a new row takes the other switch as it stood.
+    await this.db.upsert(
+      NOTICE_SETTINGS_TABLE,
+      {
+        id: uuidV7(),
+        userId,
+        kind: kind.key,
+        inApp: next.inApp,
+        email: next.email,
+        updatedAt: new Date(),
+      },
+      {
+        conflictColumns: ["userId", "kind"],
+        updateColumns: [...Object.keys(named), "updatedAt"],
+      }
+    );
+    // A row now equal to the defaults is removed, by one conditional
+    // statement, so a change to the other switch landing meanwhile is
+    // never taken with it.
+    const { defaults } = channelDefaults(kind);
+    await this.db.delete(NOTICE_SETTINGS_TABLE, {
+      and: [
+        ownRow(userId, kind.key),
+        { column: "inApp", op: "=", value: defaults.inApp },
+        { column: "email", op: "=", value: defaults.email },
+      ],
+    });
+    // What now stands, read back, since another change may have landed.
+    const after = await this.stored(userId);
+    return settingOf(kind, after.get(kind.key));
+  }
+
+  /**
+   * Every one of this person's choices removed, so every kind is back at its
+   * defaults ("Reset to defaults").
+   *
+   * @returns how many stored choices were removed
+   */
+  async reset(userId: string): Promise<number> {
+    if (!(await this.tablePresent())) return 0;
+    return this.db.delete(NOTICE_SETTINGS_TABLE, {
+      and: [{ column: "userId", op: "=", value: userId }],
+    });
+  }
+
+  private async tablePresent(): Promise<boolean> {
+    if (this.tableKnownPresent) return true;
+    let present: boolean;
+    try {
+      present = await this.db.tableExists(NOTICE_SETTINGS_TABLE);
+    } catch {
+      // An unanswerable probe reads as absent: the defaults then stand,
+      // which is what a person who changed nothing sees anyway.
+      present = false;
+    }
+    if (present) this.tableKnownPresent = true;
+    return present;
+  }
+}
+
+/** The one stored row of this person for this kind. */
+function ownRow(userId: string, kind: string): VersionsWhere {
+  return {
+    and: [
+      { column: "userId", op: "=", value: userId },
+      { column: "kind", op: "=", value: kind },
+    ],
+  };
+}
+
+/** Refuse a choice the kind's rules do not allow. */
+function refuseForbidden(kind: NoticeKind<unknown>, next: NoticeChoice): void {
+  if (kind.channels?.email === "never" && next.email) {
+    throw NextlyError.conflict({
+      message: "This kind of notification can't be emailed.",
+      logContext: { reason: "notice-setting-never-emailed", kind: kind.key },
+    });
+  }
+  if (isCriticalKind(kind) && !next.inApp && !next.email) {
+    throw NextlyError.conflict({
+      message: "Critical alerts always reach you one way.",
+      logContext: {
+        reason: "notice-setting-critical-both-off",
+        kind: kind.key,
+      },
+    });
+  }
+}
+
+/** A stored boolean, whichever way its driver answers it. */
+function truthy(value: unknown): boolean {
+  return value === true || value === 1 || value === "1" || value === "true";
+}

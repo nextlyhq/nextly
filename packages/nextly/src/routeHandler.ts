@@ -88,11 +88,14 @@ import { changeLanguages, getLanguages } from "./api/languages";
 import {
   getNoticeCount,
   getNoticeKinds,
+  getNoticeSettings,
   getNotices,
   markNoticesRead,
   markNoticesUnread,
   markNoticesDone,
   markNoticesUndone,
+  resetNoticeSettings,
+  updateNoticeSetting,
 } from "./api/notices";
 import { getPluginPanelNumbers } from "./api/plugin-panel-numbers";
 import {
@@ -651,6 +654,12 @@ async function handleNoticesRequest(
       return getNoticeCount(req);
     case "getNoticeKinds":
       return getNoticeKinds(req);
+    case "getNoticeSettings":
+      return getNoticeSettings(req);
+    case "updateNoticeSetting":
+      return updateNoticeSetting(req);
+    case "resetNoticeSettings":
+      return resetNoticeSettings(req);
     case "markNoticesRead":
       return markNoticesRead(req);
     case "markNoticesUnread":

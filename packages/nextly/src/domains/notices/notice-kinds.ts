@@ -95,7 +95,7 @@ const NOTICE_INTENTS: readonly NoticeIntent[] = ["activity", "operational"];
  *
  * @experimental
  */
-type NoticeEmailTiming = "immediate" | "ifUnread" | "hourly" | "daily";
+export type NoticeEmailTiming = "immediate" | "ifUnread" | "hourly" | "daily";
 
 /**
  * How a kind reaches people by default: in the app, by email, and when the
@@ -103,11 +103,26 @@ type NoticeEmailTiming = "immediate" | "ifUnread" | "hourly" | "daily";
  *
  * @experimental
  */
-interface NoticeChannels {
+export interface NoticeChannels {
   inApp?: boolean;
-  email?: boolean;
+  /**
+   * Whether its email goes by default, or `"never"` for a kind that is never
+   * emailed, such as one reporting that email itself is not sending: nobody
+   * can turn its email on.
+   */
+  email?: boolean | "never";
   emailTiming?: NoticeEmailTiming;
 }
+
+/**
+ * Whether a site-wide switch the kind's area keeps lets its email go: on,
+ * off, or off for some of what it covers (a trigger's email off in some
+ * workflows and not others). A person's own Email setting is asked as well;
+ * the email goes only when both let it.
+ *
+ * @experimental
+ */
+export type NoticeSiteEmail = "on" | "off" | "partly-off";
 
 /**
  * The permission a person must hold to receive a kind, spelled as stored
@@ -173,14 +188,24 @@ interface NoticeKindFields<TData> {
    * How the kind reaches people by default. Omitted, in the app and by email,
    * an hour after the item if it is still unread.
    *
-   * It has no effect yet: declared now so every kind has its whole shape,
-   * and applied once each person's notification settings and the email's
-   * timing arrive. Until then every kind is recorded in the app and emailed
-   * as its own writer decides, whatever this says. No core kind sets it.
+   * Each person may change the first two for themselves, in their
+   * notification settings: in the app off hides the kind's items from their
+   * Inbox and counts (still recorded), and email off stops its email to
+   * them. The timing is shown to them in words; when the email goes is still
+   * decided by the kind's writer.
    *
    * @experimental
    */
   channels?: NoticeChannels;
+  /**
+   * The site-wide switch the kind's area keeps over its email, where it has
+   * one ({@link NoticeSiteEmail}), so a person's settings can say when the
+   * site has turned it off. The area applies its own switch where it sends;
+   * this only reports it. Omitted, the kind has none.
+   *
+   * @experimental
+   */
+  siteEmail?: () => Promise<NoticeSiteEmail>;
   /**
    * How items of this kind collapse: a key from the snapshot, such as the
    * webhook's address. A person's unread or open items with one key show as
@@ -259,6 +284,14 @@ export interface OperationalNoticeKind<TData = unknown>
 export type NoticeKind<TData = unknown> =
   | ActivityNoticeKind<TData>
   | OperationalNoticeKind<TData>;
+
+/**
+ * Whether a kind is critical: an alert its area marks so. The one answer the
+ * stored notice's flag and a person's settings rules both read.
+ */
+export function isCriticalKind(kind: NoticeKind<unknown>): boolean {
+  return kind.intent === "operational" && kind.critical === true;
+}
 
 /**
  * A kind's key: the owning feature, a dot, then the kind's own name, in

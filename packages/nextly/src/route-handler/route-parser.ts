@@ -3373,6 +3373,9 @@ function parseAIRoutes(
  *   GET  /api/notices        → getNotices
  *   GET  /api/notices/count  → getNoticeCount
  *   GET  /api/notices/kinds  → getNoticeKinds (experimental)
+ *   GET    /api/notices/settings → getNoticeSettings (experimental)
+ *   PATCH  /api/notices/settings → updateNoticeSetting (experimental)
+ *   DELETE /api/notices/settings → resetNoticeSettings (experimental)
  *   POST /api/notices/read   → markNoticesRead
  *   POST /api/notices/unread → markNoticesUnread
  *   POST /api/notices/done   → markNoticesDone
@@ -3395,6 +3398,10 @@ function parseNoticeRoutes(
     "GET count": { operation: "count", method: "getNoticeCount" },
     // The kinds the person may receive, for the Inbox page's kind filter.
     "GET kinds": { operation: "list", method: "getNoticeKinds" },
+    // The person's notification settings: read, change one kind, reset.
+    "GET settings": { operation: "list", method: "getNoticeSettings" },
+    "PATCH settings": { operation: "update", method: "updateNoticeSetting" },
+    "DELETE settings": { operation: "delete", method: "resetNoticeSettings" },
     "POST read": { operation: "update", method: "markNoticesRead" },
     "POST unread": { operation: "update", method: "markNoticesUnread" },
     "POST done": { operation: "update", method: "markNoticesDone" },

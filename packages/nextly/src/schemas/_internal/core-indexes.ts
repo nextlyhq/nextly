@@ -159,6 +159,16 @@ export const NOTICES_INDEXES = [
   },
 ] as const satisfies readonly CoreIndex<string>[];
 
+export const NOTICE_SETTINGS_INDEXES = [
+  // One choice per person and kind: the row a save replaces, and what a
+  // person's settings and every read of their kinds look up.
+  {
+    name: "nextly_notice_settings_user_kind_uidx",
+    columns: ["userId", "kind"],
+    unique: true,
+  },
+] as const satisfies readonly CoreIndex<string>[];
+
 export const DASHBOARD_PINS_INDEXES = [
   // One pin per reader per target. A Single's `entryId` is "" rather than
   // NULL, so this holds on every dialect: NULLs are distinct in a unique index,
