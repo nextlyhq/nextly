@@ -768,6 +768,40 @@ describe("a form picked from a provider", () => {
     expect(location(response)).toBe("/contact#form-f1-invalid-1");
   });
 
+  it("names no field the page draws no reason for: a hidden one", async () => {
+    const { deps, providers } = parts(picked);
+    const described = fakeProvider();
+    const refusing = (fields: string[]) =>
+      fakeProvider({
+        describe: async ref => {
+          const description = await described.describe(ref, {
+            access: { as: "public" },
+          });
+          return "unavailable" in description
+            ? description
+            : {
+                ...description,
+                fields: [
+                  { name: "token", label: "Token", kind: "hidden" },
+                  ...description.fields,
+                ],
+              };
+        },
+        accept: async () => ({
+          kind: "invalid",
+          issues: fields.map(field => ({ field, message: "No." })),
+        }),
+      });
+    providers.set("acme", refusing(["token"]));
+    const hiddenOnly = await receiveFormPost(post({ email: "a@b.co" }), deps);
+    expect(location(hiddenOnly)).toBe("/contact#form-f1-invalid");
+
+    providers.set("acme", refusing(["token", "email"]));
+    const both = await receiveFormPost(post({ email: "a@b.co" }), deps);
+    // The drawn field, at its own place among all the fields.
+    expect(location(both)).toBe("/contact#form-f1-invalid-1");
+  });
+
   it("sends the visitor where the form itself says when the provider names nowhere", async () => {
     const { deps, providers } = parts(picked);
     const described = fakeProvider();

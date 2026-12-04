@@ -743,15 +743,19 @@ interface Shown {
 }
 
 /**
- * The first of `fields`, in the order they are drawn, that `issues` name;
- * `undefined` where they name none of them.
+ * The first of `fields`, in the order they are drawn, that `issues` name and
+ * the page draws a reason beside, by its place among all of them;
+ * `undefined` where they name none such. A hidden field draws no reason, so
+ * naming it would show nothing at all.
  */
 function firstRefused(
-  fields: readonly { readonly name: string }[],
+  fields: readonly { readonly name: string; readonly kind: string }[],
   issues: readonly { readonly field: string }[]
 ): number | undefined {
   const named = new Set(issues.map(issue => issue.field));
-  const at = fields.findIndex(field => named.has(field.name));
+  const at = fields.findIndex(
+    field => field.kind !== "hidden" && named.has(field.name)
+  );
   return at === -1 ? undefined : at;
 }
 

@@ -320,8 +320,10 @@ export function describeField(
  * Why the server refuses a choice field's answer where a browser can't say
  * so itself, in the page's language, drawn beside it after a send with no
  * script: a required set of checkboxes with none ticked, or "Other" ticked
- * and its box left empty. A field the server may refuse for both, or for
- * neither, gives no reason of its own, and the form's general words stand.
+ * and its box left empty. A required field offering Other may be refused
+ * for either (the browser can't require a pick there, since typed words
+ * with nothing picked are an answer), so it gives no reason of its own, and
+ * the form's general words stand, as for a field with neither.
  */
 function refusalOf(
   field: AnyFormField,
@@ -329,10 +331,9 @@ function refusalOf(
   words: VisitorWords
 ): Pick<FormFieldDescription, "refusal"> {
   const other = otherChoiceOf(field) !== undefined;
-  const none = many && field.required === true;
-  if (other && none) return {};
-  if (other) return { refusal: words.otherEmpty };
-  return none ? { refusal: words.atLeastOne } : {};
+  const required = field.required === true;
+  if (other) return required ? {} : { refusal: words.otherEmpty };
+  return many && required ? { refusal: words.atLeastOne } : {};
 }
 
 /** A share of a row a field may take, as the description names it. */

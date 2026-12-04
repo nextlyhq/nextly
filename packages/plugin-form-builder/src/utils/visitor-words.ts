@@ -86,7 +86,7 @@ export const BUILT_IN_VISITOR_WORDS: Readonly<Record<string, VisitorWords>> = {
     choose: "Choose…",
     required: "required",
     requiredNote: "Required",
-    sent: "Thanks, we got your message.",
+    sent: "Thank you for your submission!",
     invalid: "Some answers weren't accepted. Please check them and send again.",
     closed: "This form isn't taking answers right now.",
     error: "Something went wrong. Please try again.",
@@ -101,7 +101,7 @@ export const BUILT_IN_VISITOR_WORDS: Readonly<Record<string, VisitorWords>> = {
     choose: "Selecciona…",
     required: "obligatorio",
     requiredNote: "Obligatorio",
-    sent: "Gracias, hemos recibido tu mensaje.",
+    sent: "¡Gracias por tu envío!",
     invalid:
       "Algunas respuestas no se han aceptado. Revísalas y vuelve a enviarlas.",
     closed: "Este formulario no acepta respuestas en este momento.",
@@ -117,7 +117,7 @@ export const BUILT_IN_VISITOR_WORDS: Readonly<Record<string, VisitorWords>> = {
     choose: "Sélectionnez…",
     required: "obligatoire",
     requiredNote: "Obligatoire",
-    sent: "Merci, nous avons bien reçu votre message.",
+    sent: "Merci pour votre envoi !",
     invalid:
       "Certaines réponses n'ont pas été acceptées. Veuillez les vérifier et renvoyer le formulaire.",
     closed: "Ce formulaire n'accepte pas de réponses pour le moment.",
@@ -133,7 +133,7 @@ export const BUILT_IN_VISITOR_WORDS: Readonly<Record<string, VisitorWords>> = {
     choose: "Auswählen…",
     required: "erforderlich",
     requiredNote: "Erforderlich",
-    sent: "Danke, wir haben deine Nachricht erhalten.",
+    sent: "Vielen Dank für deine Einsendung!",
     invalid:
       "Einige Antworten wurden nicht angenommen. Prüfe sie und sende das Formular erneut.",
     closed: "Dieses Formular nimmt derzeit keine Antworten an.",
@@ -149,7 +149,7 @@ export const BUILT_IN_VISITOR_WORDS: Readonly<Record<string, VisitorWords>> = {
     choose: "Selecione…",
     required: "obrigatório",
     requiredNote: "Obrigatório",
-    sent: "Obrigado, recebemos sua mensagem.",
+    sent: "Obrigado pelo seu envio!",
     invalid:
       "Algumas respostas não foram aceitas. Verifique-as e envie novamente.",
     closed: "Este formulário não está aceitando respostas no momento.",
@@ -165,7 +165,7 @@ export const BUILT_IN_VISITOR_WORDS: Readonly<Record<string, VisitorWords>> = {
     choose: "Seleziona…",
     required: "obbligatorio",
     requiredNote: "Obbligatorio",
-    sent: "Grazie, abbiamo ricevuto il tuo messaggio.",
+    sent: "Grazie per il tuo invio!",
     invalid:
       "Alcune risposte non sono state accettate. Controllale e invia di nuovo.",
     closed: "Questo modulo non accetta risposte al momento.",
@@ -181,7 +181,7 @@ export const BUILT_IN_VISITOR_WORDS: Readonly<Record<string, VisitorWords>> = {
     choose: "Selecteer…",
     required: "verplicht",
     requiredNote: "Verplicht",
-    sent: "Bedankt, we hebben je bericht ontvangen.",
+    sent: "Bedankt voor je inzending!",
     invalid:
       "Sommige antwoorden zijn niet geaccepteerd. Controleer ze en verstuur het opnieuw.",
     closed: "Dit formulier neemt op dit moment geen antwoorden aan.",

@@ -118,10 +118,13 @@ function textOf(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() !== "" ? value : undefined;
 }
 
-/** The send button's words as the form's author stored them, if any. */
-function ownSubmitText(settings: unknown): string | undefined {
+/**
+ * A setting's words as the form's author stored them, if any: read from the
+ * stored settings, which the normalized ones fill with English defaults.
+ */
+function ownSetting(settings: unknown, key: string): string | undefined {
   return typeof settings === "object" && settings !== null
-    ? textOf((settings as { submitButtonText?: unknown }).submitButtonText)
+    ? textOf((settings as Record<string, unknown>)[key])
     : undefined;
 }
 
@@ -188,7 +191,11 @@ async function availabilityOf(parts: FormsProviderParts, row: FormRow) {
 }
 
 /** What the form shows once a send is accepted, by its own setting. */
-function afterSendingOf(settings: FormSettings): FormAfterSending {
+function afterSendingOf(
+  settings: FormSettings,
+  stored: unknown,
+  sent: string
+): FormAfterSending {
   if (settings.confirmationType === "redirect") {
     const href = textOf(settings.redirectUrl);
     if (href !== undefined) return { kind: "page", href };
@@ -198,12 +205,13 @@ function afterSendingOf(settings: FormSettings): FormAfterSending {
   if (settings.confirmationType === "relationship") {
     return { kind: "page", href: "" };
   }
-  return {
-    kind: "message",
-    message:
-      plainWords(textOf(settings.successMessage)) ??
-      "Thank you for your submission!",
-  };
+  // The author's own message, under either spelling it was stored with;
+  // otherwise the plugin's in the page's language, rather than the English
+  // default the normalized settings carry.
+  const own =
+    ownSetting(stored, "successMessage") ??
+    ownSetting(stored, "confirmationMessage");
+  return { kind: "message", message: plainWords(own) ?? sent };
 }
 
 /**
@@ -564,8 +572,8 @@ export function formsProvider(parts: FormsProviderParts): FormProvider {
       // Read from the stored settings, not the normalized ones, which fill
       // in an English default: words the author did not write follow the
       // page's language.
-      submitText: ownSubmitText(row.settings) ?? words.submit,
-      afterSending: afterSendingOf(settings),
+      submitText: ownSetting(row.settings, "submitButtonText") ?? words.submit,
+      afterSending: afterSendingOf(settings, row.settings, words.sent),
       encoding: fields.some(field => field.kind === "file")
         ? "multipart"
         : "urlencoded",
