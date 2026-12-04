@@ -27,13 +27,22 @@ import { currentPrincipal } from "../../../auth/principal-scope";
 import { getService } from "../../../di";
 import { NextlyError } from "../../../errors";
 import { errorFromServiceEnvelope } from "../../../errors/from-service-envelope";
-import { applyFieldWriteAccess } from "../../../shared/lib/field-level-registry";
+import {
+  applyFieldReadAccess,
+  applyFieldWriteAccess,
+} from "../../../shared/lib/field-level-registry";
 import type { UserContext } from "../../collections/services/collection-types";
 import {
   resolveSingleDocumentId,
   singleDocumentEditable,
 } from "../../singles/services/single-document-access";
 import { rowKeys } from "../shared-structure";
+
+import { applyComponentUpdateRules } from "./component-field-access";
+import {
+  laidOutUnwrittenGroups,
+  type TranslatableFields,
+} from "./document-texts";
 
 /** An entry of a collection, or a Single's one document. */
 export type TranslatedDocument =
@@ -253,9 +262,9 @@ function notEditable(document: TranslatedDocument, locale: string) {
  *
  * `body` holds containers as values, as a read gives them, since the rules see no field inside
  * JSON text; it is copied, as they take what they refuse out of what they are handed. A field of a
- * component held inside a row is judged by the component's own rules, which this does not run.
+ * component held inside a row is judged by the component's own rules too.
  */
-async function editablePaths(
+export async function editablePaths(
   document: TranslatedDocument,
   caller: DocumentCaller,
   locale: string,
@@ -275,9 +284,47 @@ async function editablePaths(
       user: caller.user,
       authenticatedScope: caller.authenticatedScope,
       ...(id === null ? {} : { id }),
-    })
+    }).then(() => applyComponentUpdateRules(document, caller, data))
   );
   return paths.filter(path => holdsPath(data, path));
+}
+
+/**
+ * Which of `paths` the caller may read: the same field rules a read judges, run over the read with
+ * groups nothing was written in laid out, so a rule answers for a text that has no value too.
+ * `judged` names those the rules ran for at all — a text of the document; `readable` names those
+ * they let through. A path of neither is one no read holds a place for, whose suggestion stays
+ * told so that accepting it names the text gone and dismissing it finds it. Asked before anything
+ * is told of a text a suggestion names.
+ */
+export async function readablePaths(
+  document: TranslatedDocument,
+  caller: DocumentCaller,
+  locale: string,
+  written: Readonly<Record<string, unknown>>,
+  fields: TranslatableFields,
+  paths: readonly FieldPath[]
+): Promise<{ judged: FieldPath[]; readable: FieldPath[] }> {
+  const enforced =
+    caller.overrideAccess === true && caller.enforceFieldAccess === true;
+  if (caller.overrideAccess === true && !enforced) {
+    return { judged: [...paths], readable: [...paths] };
+  }
+  const data = laidOutUnwrittenGroups({ ...written }, fields);
+  const judged = paths.filter(path => holdsPath(data, path));
+  await withRuleLanguage(registeredReadLanguagesFor(locale, false), () =>
+    applyFieldReadAccess({
+      kind: document.kind,
+      slug: document.slug,
+      entry: data,
+      // A trusted call that enforces field access is judged for the person it
+      // names, and the rules run though the call itself is trusted.
+      user: enforced ? caller.fieldAccessUser ?? caller.user : caller.user,
+      authenticatedScope: caller.authenticatedScope,
+      overrideAccess: caller.overrideAccess === true && !enforced,
+    })
+  );
+  return { judged, readable: judged.filter(path => holdsPath(data, path)) };
 }
 
 /**
