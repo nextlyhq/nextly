@@ -290,10 +290,11 @@ describe.each(getConfiguredTestDialects())("@nextlyhq/ai on %s", dialect => {
     SLOW
   );
 
-  it(
+  // SQLite only, and skipped where it does not run, so another dialect's count
+  // never includes it.
+  it.skipIf(dialect !== "sqlite")(
     "keeps its tables and rows when removed, the site starting with AI hidden",
     async () => {
-      if (dialect !== "sqlite") return;
       // Two starts on one database file, each through an adapter of its own, so
       // the first start's teardown, which closes its adapter, leaves the second
       // its own connection. SQLite only: what keeps the tables is core's
