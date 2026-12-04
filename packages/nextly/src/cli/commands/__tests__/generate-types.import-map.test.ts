@@ -21,7 +21,7 @@ import {
   COMPONENT_IMPORT_MAP_FILENAME,
   COMPONENT_PATHS_FILENAME,
 } from "../../../plugins/codegen/component-import-map";
-import { definePlugin } from "../../../plugins/plugin-context";
+import { definePlugin } from "../../../plugins/define-plugin";
 import {
   DEFAULT_DB_CONFIG,
   DEFAULT_TYPESCRIPT_CONFIG,
