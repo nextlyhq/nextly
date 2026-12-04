@@ -18,6 +18,7 @@ import {
   deliveryFailureAlerts,
   deliveryFailureOccurrence,
   failedDeliveryWords,
+  openFailuresOfDelivery,
   webhookDeliveriesPath,
   webhookHost,
   webhooksNoLongerDelivering,
@@ -254,6 +255,31 @@ describe("what the delivery engine's calls record", () => {
     });
   });
 
+  it("closes only the failures recorded at or before a delivery that arrived", async () => {
+    const service = fakeNotices();
+    // Open items of webhook w1: one failed before the delivery that arrived,
+    // one failed after it (a concurrent delivery recorded it in between).
+    container.register("adapter", () => ({
+      select: vi.fn(async () => [
+        { occurrence: "d1@2026-12-04T10:00:00.000Z" },
+        { occurrence: "d2@2026-12-04T12:00:00.000Z" },
+      ]),
+    }));
+    await deliveryFailureAlerts(undefined).fixed(
+      "w1",
+      new Date("2026-12-04T11:00:00.000Z")
+    );
+    expect(service.resolve.mock.calls).toEqual([
+      [
+        {
+          kind: WEBHOOK_DELIVERY_FAILED_NOTICE,
+          subjectId: "w1",
+          occurrence: "d1@2026-12-04T10:00:00.000Z",
+        },
+      ],
+    ]);
+  });
+
   it("records nothing, and does not throw, on an install without notices", async () => {
     const alerts = deliveryFailureAlerts(undefined);
     await expect(
@@ -339,14 +365,25 @@ describe("a redelivery", () => {
     return select;
   }
 
-  it("closes the redelivered delivery's open failure, and no other delivery's", async () => {
-    const service = fakeNotices();
+  it("acts on the redelivered delivery's open failure, and no other delivery's", async () => {
     adapterWith([
       "d1@2026-12-04T10:00:00.000Z",
       "d10@2026-12-04T11:00:00.000Z",
     ]);
-    await deliveryFailureAlerts(undefined).redelivered("w1", "d1");
     // "d10" starts with "d1" too: the delivery is matched whole.
+    expect(await openFailuresOfDelivery("w1", "d1", undefined)).toEqual([
+      "d1@2026-12-04T10:00:00.000Z",
+    ]);
+  });
+
+  it("closes only the failures found before the delivery was re-armed, not one it recorded since", async () => {
+    const service = fakeNotices();
+    // By the time the alert is told, the re-armed delivery has already failed
+    // again and recorded a new item.
+    adapterWith(["d1@2026-12-04T10:00:00.000Z", "d1@2026-12-04T12:00:00.000Z"]);
+    await deliveryFailureAlerts(undefined).redelivered("w1", "d1", [
+      "d1@2026-12-04T10:00:00.000Z",
+    ]);
     expect(service.resolve.mock.calls).toEqual([
       [
         {
@@ -358,10 +395,11 @@ describe("a redelivery", () => {
     ]);
   });
 
-  it("closes nothing when the delivery has no open failure", async () => {
+  it("closes nothing when the delivery had no open failure", async () => {
     const service = fakeNotices();
     adapterWith([]);
-    await deliveryFailureAlerts(undefined).redelivered("w1", "d1");
+    const actedOn = await openFailuresOfDelivery("w1", "d1", undefined);
+    await deliveryFailureAlerts(undefined).redelivered("w1", "d1", actedOn);
     expect(service.resolve).not.toHaveBeenCalled();
   });
 
@@ -373,9 +411,9 @@ describe("a redelivery", () => {
       }),
     }));
     const warn = vi.fn();
-    await expect(
-      deliveryFailureAlerts({ warn }).redelivered("w1", "d1")
-    ).resolves.toBeUndefined();
+    await expect(openFailuresOfDelivery("w1", "d1", { warn })).resolves.toEqual(
+      []
+    );
     expect(warn).toHaveBeenCalledTimes(1);
   });
 });

@@ -22,7 +22,7 @@ process.env.NEXTLY_SECRET =
 
 import { randomUUID } from "node:crypto";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { container } from "../../../di/container";
 import { seedPermissionsAndRolePresets } from "../../../init/seed-permissions";
@@ -371,6 +371,65 @@ describe.each(getConfiguredTestDialects())(
 
       expect(await openFor(t, hook)).toEqual([]);
       expect(await openFor(t, other)).toEqual([admin, keeper].sort());
+    });
+
+    it("leaves open a failure recorded after a delivery that arrived", async () => {
+      const t = await boot(dialect);
+      const { admin, keeper } = await people(t);
+      const hook = await webhook(t);
+      const failing = await queueDelivery(t, hook);
+      // This failure happened a minute after the delivery below arrived: two
+      // deliveries finishing together, the failure's alert recorded first.
+      await deliver(t, answering(410), 60_000);
+      expect(await openItemsOf(t, keeper, failing)).toBe(1);
+
+      await queueDelivery(t, hook);
+      expect(await deliver(t, answering(200))).toMatchObject({ delivered: 1 });
+
+      expect(await openFor(t, hook)).toEqual([admin, keeper].sort());
+    });
+
+    it("logs a webhook it cannot read after the last retry without the database's credentials", async () => {
+      const t = await boot(dialect);
+      await people(t);
+      const hook = await webhook(t);
+      await queueDelivery(t, hook, DEFAULT_MAX_ATTEMPTS - 1);
+      // Every read of the webhook fails with an error naming the database's
+      // address and password, as a driver's connection error can: the attempt
+      // throws unexpectedly, its last retry is spent, and the alert's own
+      // read of the webhook fails the same way.
+      const address = "postgres://nextly:s3cret-pw@db.internal:5432/site";
+      const db = new Proxy(t.adapter, {
+        get(target, key) {
+          if (key === "select") {
+            return (table: string, options: never) =>
+              table === "nextly_webhooks"
+                ? Promise.reject(new Error(`could not connect to ${address}`))
+                : target.select(table, options);
+          }
+          const value: unknown = Reflect.get(target, key, target);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+      const warn = vi.fn();
+      await deliverDueDeliveries({
+        db: db as never,
+        decryptSecret: ciphertext => decryptWebhookSecret(ciphertext),
+        transport: answering(200),
+        logger: { warn } as never,
+      });
+
+      const logged = warn.mock.calls.filter(([line]) =>
+        String(line).includes("its alert could not read the webhook")
+      );
+      expect(logged).toHaveLength(1);
+      const words = logged[0]
+        .map(value =>
+          value instanceof Error ? value.message : JSON.stringify(value)
+        )
+        .join(" ");
+      expect(words).not.toContain("s3cret-pw");
+      expect(words).toContain("could not connect");
     });
 
     it("closes when the webhook is turned off, and when another is deleted", async () => {

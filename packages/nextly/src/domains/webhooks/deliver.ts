@@ -25,6 +25,7 @@ import {
   SafeFetchError,
   safeFetch,
 } from "../../utils/validate-external-url";
+import { errorForLog } from "../media/remove-stored-files";
 
 import {
   deliveryFailureAlerts,
@@ -665,7 +666,9 @@ async function finalizeDelivered(
     status: "delivered",
     next_attempt_at: null,
   });
-  if (landed) await alertsOf(deps).fixed(row.webhookId);
+  // Only failures recorded by this delivery's time are fixed: one another
+  // delivery recorded after it is a failure the webhook still has.
+  if (landed) await alertsOf(deps).fixed(row.webhookId, at);
   return finalized(landed, "delivered");
 }
 
@@ -773,9 +776,11 @@ async function alertExhausted(
       })
     )[0];
   } catch (err) {
+    // Through the log redaction every alert path uses: a driver's error can
+    // carry its connection address, credentials included.
     deps.logger?.warn(
       `webhook delivery ${row.id} failed for good; its alert could not read the webhook`,
-      err
+      { webhookId: row.webhookId, error: errorForLog(err) }
     );
     return;
   }
