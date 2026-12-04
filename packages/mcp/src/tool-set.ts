@@ -920,7 +920,15 @@ export function toolSetWithTable<Caller>(
       try {
         return startedAnswer(
           server,
-          { binding, resolved, tool, outcome, requestId, tasks },
+          {
+            binding,
+            resolved,
+            tool,
+            outcome,
+            requestId,
+            tasks,
+            format: prepared.format,
+          },
           refuse,
           afterRun
         );
@@ -992,6 +1000,8 @@ export function toolSetWithTable<Caller>(
       readonly outcome: OperationOutcome;
       readonly requestId: string;
       readonly tasks: boolean;
+      /** The format the call asked its answer in, which the task's ID keeps for the finished result. */
+      readonly format: AnswerFormat;
     },
     refuse: (
       error: unknown,
@@ -999,7 +1009,7 @@ export function toolSetWithTable<Caller>(
     ) => CallToolResult,
     afterRun: { readonly next?: string }
   ): CallToolResult {
-    const { binding, resolved, tool, outcome, requestId, tasks } = run;
+    const { binding, resolved, tool, outcome, requestId, tasks, format } = run;
     const job = outcome.job;
     // Both are checked at start-up and by the engine; a run without them, or
     // one another operation started, is a defect, answered as one rather
@@ -1018,7 +1028,7 @@ export function toolSetWithTable<Caller>(
         // answer; stated here, so the task is the same object either way.
         content: [],
         resultType: "task",
-        ...taskStateOf(taskIdFor(tool.name, job.id), job),
+        ...taskStateOf(taskIdFor(tool.name, format, job.id), job),
       };
     }
     const names: JobTools = {
@@ -1036,14 +1046,15 @@ export function toolSetWithTable<Caller>(
   /**
    * The answer the call of `tool` would have given had its run finished at
    * once: the run's result, checked against the operation's own schema and
-   * written in full. A run that answered no valid result is refused as a
-   * defect, never sent on.
+   * written in the format the call asked for, which the task's ID kept. A
+   * run that answered no valid result is refused as a defect, never sent on.
    */
   async function finishedAnswer(
     server: Server,
     binding: ToolBinding<Caller>,
     tool: ServedTool,
-    job: OperationJob
+    job: OperationJob,
+    format: AnswerFormat
   ): Promise<CallToolResult> {
     const requestId = requestIdFor(binding);
     const refuse = (
@@ -1066,7 +1077,7 @@ export function toolSetWithTable<Caller>(
           binding,
           resolved: { operation: tool.operation, name: tool.name },
           tool,
-          prepared: { input: undefined, query: {}, format: "detailed" },
+          prepared: { input: undefined, query: {}, format },
           outcome: { result: job.result },
           requestId,
         },
@@ -1093,7 +1104,11 @@ export function toolSetWithTable<Caller>(
     /** The long tool and run `taskId` names, or the refusal of one that names none this caller may follow. */
     const followed = (
       taskId: string
-    ): { readonly tool: ServedTool; readonly jobId: string } => {
+    ): {
+      readonly tool: ServedTool;
+      readonly jobId: string;
+      readonly format: AnswerFormat;
+    } => {
       const parts = taskIdParts(taskId);
       // Through the name map, so a task started under a tool's old name is
       // still followed after the tool is renamed.
@@ -1107,7 +1122,7 @@ export function toolSetWithTable<Caller>(
       ) {
         throw unknownTask();
       }
-      return { tool, jobId: parts.jobId };
+      return { tool, jobId: parts.jobId, format: parts.format };
     };
 
     /** Runs `jobTool`'s operation on the run `jobId` as the caller, and gives back the run as it reports it. */
@@ -1150,11 +1165,15 @@ export function toolSetWithTable<Caller>(
      */
     const followedRun = async (
       taskId: string
-    ): Promise<{ readonly tool: ServedTool; readonly job: OperationJob }> => {
-      const { tool, jobId } = followed(taskId);
+    ): Promise<{
+      readonly tool: ServedTool;
+      readonly job: OperationJob;
+      readonly format: AnswerFormat;
+    }> => {
+      const { tool, jobId, format } = followed(taskId);
       const job = await runJob(jobs.status, jobId);
       if (job.operation !== tool.operation.id) throw unknownTask();
-      return { tool, job };
+      return { tool, job, format };
     };
 
     server.setRequestHandler(
@@ -1162,7 +1181,7 @@ export function toolSetWithTable<Caller>(
       { params: TASK_PARAMS },
       async (params, context) => {
         refuseUndeclared(context.mcpReq.envelope, "tasks/get");
-        const { tool, job } = await followedRun(params.taskId);
+        const { tool, job, format } = await followedRun(params.taskId);
         const state = taskStateOf(params.taskId, job);
         if (state.status === "completed") {
           return {
@@ -1173,7 +1192,7 @@ export function toolSetWithTable<Caller>(
             // protocol library marks only the outermost result it sends.
             result: {
               resultType: "complete",
-              ...(await finishedAnswer(server, binding, tool, job)),
+              ...(await finishedAnswer(server, binding, tool, job, format)),
             },
           };
         }

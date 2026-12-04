@@ -10,8 +10,9 @@
  *   door answers `tasks/get` and `tasks/cancel` by running the status and
  *   cancel operations through the engine, as the same caller, so who may
  *   read or stop a run is decided where every other permission is. Nothing
- *   is kept in the door between requests: the task's ID names the tool and
- *   the run, and the run's record holds the rest.
+ *   is kept in the door between requests: the task's ID names the tool, the
+ *   format its answer was asked in and the run, and the run's record holds
+ *   the rest.
  * - Every other app gets the run's ID, state and progress, and the names of
  *   the status and cancel tools to call next.
  *
@@ -20,7 +21,9 @@
  */
 import { CLIENT_CAPABILITIES_META_KEY } from "@modelcontextprotocol/server";
 
+import { oneLine } from "./answers";
 import type { OperationJob } from "./operation";
+import { FORMATS, type AnswerFormat } from "./schemas";
 
 /** The operation that reports a background run's state, progress and outcome. */
 export const JOB_STATUS_OPERATION = "jobs.get";
@@ -76,27 +79,48 @@ export function declaresTasks(envelope: unknown): boolean {
 }
 
 /**
- * Between the tool's name and the run's ID in a task's ID. A tool name is
- * lower-case letters, digits and underscores, so it never holds one.
+ * Between the parts of a task's ID. A tool name is lower-case letters,
+ * digits and underscores, and a format is one word, so neither holds one;
+ * the run's ID, last, may.
  */
 const TASK_ID_SEPARATOR = ":";
 
-/**
- * The ID of the task following `jobId`, started by `tool`: both, so a later
- * request finds the tool and the run with nothing kept in the door. The ID
- * grants nothing: reading or stopping the run is the engine's decision.
- */
-export function taskIdFor(tool: string, jobId: string): string {
-  return `${tool}${TASK_ID_SEPARATOR}${jobId}`;
+/** What a task's ID names. */
+export interface TaskIdParts {
+  readonly tool: string;
+  /** The format the call asked its answer in, which the finished result is given in. */
+  readonly format: AnswerFormat;
+  readonly jobId: string;
 }
 
-/** The tool and run a task's ID names, or undefined when it names none. */
-export function taskIdParts(
-  taskId: string
-): { readonly tool: string; readonly jobId: string } | undefined {
-  const at = taskId.indexOf(TASK_ID_SEPARATOR);
-  if (at <= 0 || at === taskId.length - 1) return undefined;
-  return { tool: taskId.slice(0, at), jobId: taskId.slice(at + 1) };
+/**
+ * The ID of the task following `jobId`, started by `tool` with its answer
+ * asked in `format`: all three, so a later request finds the tool, the run
+ * and how to write the result with nothing kept in the door. The ID grants
+ * nothing: reading or stopping the run is the engine's decision.
+ */
+export function taskIdFor(
+  tool: string,
+  format: AnswerFormat,
+  jobId: string
+): string {
+  return [tool, format, jobId].join(TASK_ID_SEPARATOR);
+}
+
+/** What a task's ID names, or undefined when it names no tool, format and run. */
+export function taskIdParts(taskId: string): TaskIdParts | undefined {
+  const first = taskId.indexOf(TASK_ID_SEPARATOR);
+  const second = taskId.indexOf(TASK_ID_SEPARATOR, first + 1);
+  if (first <= 0 || second < 0 || second === taskId.length - 1) {
+    return undefined;
+  }
+  const format = FORMATS.find(each => each === taskId.slice(first + 1, second));
+  if (format === undefined) return undefined;
+  return {
+    tool: taskId.slice(0, first),
+    format,
+    jobId: taskId.slice(second + 1),
+  };
 }
 
 /** How far the run has got, in words, or undefined when its record says nothing. */
@@ -114,6 +138,23 @@ function progressText(job: OperationJob): string | undefined {
   return parts.length > 0 ? parts.join(": ") : undefined;
 }
 
+/** The most characters a task's status message holds. */
+const MAX_STATUS_MESSAGE_CHARACTERS = 200;
+
+/**
+ * How far the run has got, as a task's status message: on one line and cut
+ * to {@link MAX_STATUS_MESSAGE_CHARACTERS}, since it is the engine's text,
+ * which can carry anything a run's data does, and no answer cap measures it.
+ */
+function statusMessageOf(job: OperationJob): string | undefined {
+  const progress = progressText(job);
+  if (progress === undefined) return undefined;
+  const line = oneLine(progress);
+  return line.length > MAX_STATUS_MESSAGE_CHARACTERS
+    ? `${line.slice(0, MAX_STATUS_MESSAGE_CHARACTERS - 1)}…`
+    : line;
+}
+
 /** A task as the Tasks extension describes one, without its outcome. */
 export interface TaskState {
   readonly taskId: string;
@@ -128,7 +169,7 @@ export interface TaskState {
 
 /** The task following `job` under `taskId`. */
 export function taskStateOf(taskId: string, job: OperationJob): TaskState {
-  const statusMessage = progressText(job);
+  const statusMessage = statusMessageOf(job);
   return {
     taskId,
     status: taskStatusOf(job.state),
