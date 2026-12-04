@@ -113,6 +113,31 @@ async function repairSqliteTimestampsOnce(building: boolean): Promise<void> {
 }
 
 /**
+ * Record when the site first started, as a step of every start: written by
+ * the first start and kept, so the scheduled-work health read can give a new
+ * site an hour to set up its jobs trigger, and written by an existing site on
+ * its first start after the upgrade.
+ *
+ * Both cold boots call it: `getNextly`'s start from these tasks, and the route
+ * handlers' boot that registers the services itself and runs none of them. A
+ * production start may make it, as one of the start's own writes (one
+ * `nextly_meta` row, `init/production-start`), not the bookkeeping that is
+ * `nextly migrate`'s. Not in `next build`, which writes nothing: the first
+ * start after it does. Never throws: nothing here may stop the app starting.
+ */
+export async function recordSiteFirstStartAtStart(
+  building: boolean = isNextBuildPhase()
+): Promise<void> {
+  if (building) return;
+  try {
+    await recordSiteFirstStarted(getService("metaService"), new Date());
+  } catch {
+    // Meta may not be registered, or its table may not exist yet: the next
+    // start records it.
+  }
+}
+
+/**
  * Run idempotent post-initialization tasks after services are registered.
  *
  * - Seeds built-in email templates (welcome, password-reset, email-verification, layout)
@@ -153,18 +178,8 @@ export async function runPostInitTasks(): Promise<void> {
   // SQLite's timestamp repairs, once: see `repairSqliteTimestampsOnce`.
   await repairSqliteTimestampsOnce(building);
 
-  // When the site first started, written by the first start and kept, so the
-  // scheduled-work health read can give a new site an hour to set up its
-  // jobs trigger. A site that existed before this was recorded writes it now.
-  // Not in `next build`, which writes nothing: the first start after it does.
-  if (!building) {
-    try {
-      await recordSiteFirstStarted(getService("metaService"), new Date());
-    } catch {
-      // Meta may not be registered, or its table may not exist yet: the next
-      // start records it. Nothing here may stop the app starting.
-    }
-  }
+  // When the site first started: see `recordSiteFirstStartAtStart`.
+  await recordSiteFirstStartAtStart(building);
 
   // Name each configured translated unique field whose per-language index is not there yet. The
   // boot never creates it, so until a migration or `db:sync` does, the rule is not enforced.
