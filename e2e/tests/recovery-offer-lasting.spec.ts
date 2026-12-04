@@ -116,7 +116,7 @@ test.describe("a recovery point that is no longer offered", () => {
       expect(on.getByRole("region", { name: "Canvas" })).toBeVisible({
         timeout: 60_000,
       });
-    // The bar's Save, which makes the offer while changes wait.
+    // The bar's Save, which holds the offer while changes wait.
     const saveButton = (on: Page) =>
       on.locator('[data-topbar="end"]').locator('[data-action="save"]');
 
@@ -132,16 +132,17 @@ test.describe("a recovery point that is no longer offered", () => {
     await page.keyboard.press("Delete");
     await recorded;
 
-    // Next visit: offered, and discarded.
+    // Next visit: offered, and discarded. The offer opens on its own as the
+    // page arrives, from the bar's Save, so a press on Save would close it.
     await gotoAdmin(page, builder);
     await canvas(page);
     await expect(saveButton(page)).toHaveText("Save");
-    await saveButton(page).click();
-    const emptied = pointStored(page, "pages", item.id);
-    await page
+    const discard = page
       .getByRole("dialog")
-      .getByRole("button", { name: "Discard" })
-      .click();
+      .getByRole("button", { name: "Discard" });
+    await expect(discard).toBeVisible();
+    const emptied = pointStored(page, "pages", item.id);
+    await discard.click();
     await emptied;
     await expect(saveButton(page)).toHaveText("Saved");
 

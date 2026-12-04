@@ -145,7 +145,10 @@ function pageDocument(text: string, componentId: string) {
 }
 
 // It replaces the site style's variables, which other specs read and write.
-test.describe.configure({ lock: [LOCK.siteStyle] });
+// Its own waits need more than the default 30 s: the first cached answer
+// (10 s), six changes each given REFRESH_MS (90 s), and the count that lets
+// the site style be put back (60 s), 160 s before any request's own time.
+test.describe.configure({ lock: [LOCK.siteStyle], timeout: 200_000 });
 
 test.describe("the site's pages, served from the cache", () => {
   test("are cached, refreshed by every publish, and never serve a preview", async ({
