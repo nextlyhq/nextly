@@ -14,6 +14,7 @@ process.env.NEXTLY_SECRET =
   "test-secret-must-be-at-least-32-characters-long!!";
 
 import { afterEach, describe, expect, it } from "vitest";
+import { eq } from "drizzle-orm";
 
 import {
   grantTo,
@@ -145,6 +146,43 @@ describe.each(getConfiguredTestDialects())(
         expect(await holdings(t, slug)).toContain("read-ap_posts");
       }
       expect(holders).toEqual(["super-admin", "admin"]);
+    });
+
+    it("reaches an existing Admin role when an upgrade's seeding first creates it", async () => {
+      // A site seeded before the permission existed: its Admin role is there,
+      // and the permission and its grants are not.
+      const t = await boot(dialect);
+      const db = t.adapter.getDrizzle() as unknown as {
+        delete(table: unknown): { where(condition: unknown): Promise<unknown> };
+        select(fields: Record<string, unknown>): {
+          from(table: unknown): {
+            where(condition: unknown): Promise<Array<{ id: unknown }>>;
+          };
+        };
+      };
+      const { permissions, rolePermissions } = getDialectTables(
+        t.adapter.dialect
+      );
+      const [row] = await db
+        .select({ id: permissions.id })
+        .from(permissions)
+        .where(eq(permissions.slug, "read-activity-log"));
+      expect(row, "the first boot seeded it").toBeDefined();
+      const permissionId = String(row?.id);
+      await db
+        .delete(rolePermissions)
+        .where(eq(rolePermissions.permissionId, permissionId));
+      await db.delete(permissions).where(eq(permissions.id, permissionId));
+      const admin = await presetHolder(t, "admin");
+      expect(await holdings(t, "admin")).not.toContain("read-activity-log");
+      expect(await gate(admin)).toBeInstanceOf(NextlyError);
+
+      // The upgrade's start: the same seeding, over the existing roles.
+      await seedPermissionsAndRolePresets();
+
+      expect(await holdings(t, "admin")).toContain("read-activity-log");
+      expect(await holdings(t, "viewer")).not.toContain("read-activity-log");
+      expect(await gate(admin)).toBe(true);
     });
 
     it("lets an owner and an Admin through the gate, and refuses every other preset", async () => {

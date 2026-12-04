@@ -12,9 +12,14 @@ and which fields changed.
 |---|---|
 | Built in | No plugin required, and not gated behind a paid tier |
 | Admin | Recent changes appear on the dashboard's Team activity card |
-| Permission | Reading the whole log needs **View activity log** (`read-activity-log`): owners and admins have it by default, and you can give it to any role |
+| Permission | **View activity log** (`read-activity-log`): owners and admins have it by default, and you can give it to any role |
 
 ## Who reads what
+
+<Callout type="info">
+The rules below are in place now. The Activity log page in Settings, its export and the
+`nextly activity` command, which read by them, come in a later release.
+</Callout>
 
 The whole log, with sign-ins, role changes, settings changes and other security records, is
 for people holding **View activity log**. Owners (people with the super-admin role) and the
@@ -31,15 +36,22 @@ reader may see. A record is shown only to someone who may read what it is about:
 | A settings area (email providers, email templates, plugin and workflow settings, …) | Read that area |
 | Sign-ins, password changes and deleted users | Read users |
 | A person's role being given or taken away | Read users **and** read roles |
+| An API key being created, changed or revoked | Read API keys |
 | A collection being closed to, or opened again for, super-admin | Read roles |
 | A plugin's own record | Read settings |
-| Anything else, or something that can no longer be checked (a collection since removed, for example) | Owners only |
+| Anything else | Owners only |
 
 A record that isn't shown to someone is left out completely: out of the list, the counts, the
 filter choices and exports, and it is refused when asked for by id. If Nextly can't work out
-what a reader may see, it shows them no records rather than every record. A record about an
-entry that has since been deleted is shown to people who can read its collection, without the
-entry's title, id or details.
+what a reader may see, it shows them no records, or fewer, rather than every record.
+
+Records about something that no longer exists are shown without it:
+
+- An activity record about an entry that has since been deleted is shown to people who can read
+  its collection, without the entry's title, id or details.
+- A file download or preview-link record about a deleted entry, and every record about a
+  collection that has since been removed, is shown to owners only, and without the entry's
+  title, id, file name or link.
 
 A collection closed to super-admin stays closed in the log too. Owners still see that its
 records exist, with the collection, who acted, what they did, when and which fields changed, but
@@ -49,8 +61,9 @@ owners. Anyone whose roles let them read the collection sees the whole record.
 IP addresses and browsers are for owners only. For everyone else they are left out of the
 data, not just hidden on screen.
 
-The dashboard's Team activity card follows its own, narrower rule. It needs no permission: it
-shows recent changes, mostly to content, each to anyone who may read what the change is about.
+The dashboard's Team activity card follows its own rule. It needs no permission, and it shows
+only recent changes to content and settings, each to anyone who may read what the change is
+about: no sign-ins or other security records, and no IP addresses or browsers.
 
 ## What a record holds
 

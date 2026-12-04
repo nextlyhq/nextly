@@ -5,9 +5,11 @@
  * One fixture holds a row of every kind the log keeps, from both of its
  * tables: content rows (an entry, a Single, a read naming no document, an
  * entry since deleted, a collection since removed, a collection closed to
- * super-admin), settings rows, sign-ins, role changes, preview links, file
- * downloads, a plugin's row, and rows nothing here knows. Four readers, each
- * holding "View activity log", read it:
+ * super-admin and one closed and then removed, a collection whose read rule
+ * admits one entry and refuses another), settings rows, sign-ins, role
+ * changes, API key changes, preview links, file downloads, a plugin's row,
+ * and rows nothing here knows. Four readers, each holding "View activity
+ * log", read it:
  *
  * - an owner (a super admin);
  * - an Admin (the preset);
@@ -17,8 +19,9 @@
  * Each is asserted to see EXACTLY their rows, so a check that let one row
  * through too many, or held one back, fails. Then: a row is refused by id
  * exactly when the list leaves it out; a reader whose access cannot be worked
- * out sees no row, the owner included; and a sign-in row's IP address and
- * browser reach the owner alone, left out of the Admin's data.
+ * out sees no row, the owner included; rows about something removed reach
+ * the owner without the document; and a sign-in row's IP address and browser
+ * reach the owner alone, left out of everything the Admin is given.
  *
  * @module domains/audit/__tests__/activity-row-visibility.integration.test
  */
@@ -42,8 +45,8 @@ import {
   type TestNextly,
 } from "../../../plugins/test-nextly";
 import { activityMetadataOf } from "../../../services/dashboard/activity-changes";
+import { writeStoredClosedMark } from "../../meta/closed-to-super-admin-marks";
 import {
-  applyOwnerOnlyFields,
   resolveActivityViewer,
   visibleActivityRows,
   type ActivityLogRow,
@@ -84,9 +87,17 @@ const PAGES = "av_pages";
 /** Closed to super-admin in code: health or pay records, say. */
 const CLOSED = "av_closed";
 const HOME = "av-home";
+/** Its read rule admits the entries titled "open", and no other. */
+const RULES = "av_rules";
+/** A collection since removed: no longer registered. */
+const REMOVED = "av_removed";
+/** Closed to super-admin from the admin, then removed. */
+const CLOSED_GONE = "av_closed_gone";
 
 /** The fields the closed collection's recorded change names. */
 const CLOSED_FIELDS = ["title", "salary"];
+/** The title of the closed collection's entry, as a writer may keep it. */
+const CLOSED_TITLE = "Salary review for Sam";
 
 let current: TestNextly | undefined;
 
@@ -141,6 +152,16 @@ interface Selects {
   };
 }
 
+/** A preview link's row, as its writer records one for a collection's entry. */
+const previewOf = (collection: string, entryId: string, linkId: string) => ({
+  scope: "collection",
+  collection,
+  entryId,
+  linkId,
+  generation: 1,
+  expiresAt: "2026-12-31T00:00:00.000Z",
+});
+
 async function boot(dialect: TestDialect): Promise<Fixture> {
   const opened = { presets: ["admin", "editor"] as ("admin" | "editor")[] };
   const t = await createTestNextly({
@@ -163,6 +184,12 @@ async function boot(dialect: TestDialect): Promise<Fixture> {
         grants: opened,
         fields: [text({ name: "title" })],
       }),
+      defineCollection({
+        slug: RULES,
+        grants: opened,
+        access: { read: () => ({ title: { equals: "open" } }) },
+        fields: [text({ name: "title" })],
+      }),
     ],
     singles: [
       defineSingle({ slug: HOME, fields: [text({ name: "headline" })] }),
@@ -172,24 +199,33 @@ async function boot(dialect: TestDialect): Promise<Fixture> {
 
   const owner = await superAdminUser(t, "av-owner");
   const admin = await presetHolder(t, "admin");
-  // Reads posts and the closed collection, whose closing keeps out
-  // super-admin authority only: this role reads it whole.
+  // Reads posts, the ruled collection and the closed collection, whose
+  // closing keeps out super-admin authority only: this role reads it whole.
   const custom = await userWhoMay(t, "av-custom", "read", [
     "activity-log",
     POSTS,
     CLOSED,
+    RULES,
   ]);
   const editor = await presetHolder(t, "editor");
   await grantTo(t, editor, "read", ["activity-log"]);
 
-  const create = async (collection: string) =>
-    String(
-      (await t.nextly.create({ collection, data: { title: collection } })).item
-        .id
-    );
+  const create = async (collection: string, title = collection) =>
+    String((await t.nextly.create({ collection, data: { title } })).item.id);
   const post = await create(POSTS);
   const page = await create(PAGES);
-  const closed = await create(CLOSED);
+  const closed = await create(CLOSED, CLOSED_TITLE);
+  const ruleOpen = await create(RULES, "open");
+  const ruleHidden = await create(RULES, "hidden");
+  // The removed collection was closed from the admin; its mark stays.
+  await t.adapter.transaction(async tx => {
+    await writeStoredClosedMark(
+      t.getService("metaService"),
+      tx.getDrizzle(),
+      CLOSED_GONE,
+      true
+    );
+  });
   const saved = await t
     .getService("singleEntryService")
     .update(
@@ -205,7 +241,11 @@ async function boot(dialect: TestDialect): Promise<Fixture> {
   // Only the fixture's own rows: the writes above record theirs too.
   await t.adapter.delete("activity_log", {
     and: [
-      { column: "collection", op: "IN", value: [POSTS, PAGES, CLOSED, HOME] },
+      {
+        column: "collection",
+        op: "IN",
+        value: [POSTS, PAGES, CLOSED, HOME, RULES],
+      },
     ],
   });
 
@@ -220,7 +260,10 @@ async function boot(dialect: TestDialect): Promise<Fixture> {
     ["plugin-settings", "settings", "settings", "plugin:acme"],
     ["post-gone", POSTS, "collection", "av-deleted-post"],
     ["page-gone", PAGES, "collection", "av-deleted-page"],
-    ["removed-collection", "av_removed", "collection", "x1"],
+    ["rule-open", RULES, "collection", ruleOpen],
+    ["rule-hidden", RULES, "collection", ruleHidden],
+    ["removed-collection", REMOVED, "collection", "x1"],
+    ["closed-gone", CLOSED_GONE, "collection", "cg1"],
     ["unknown-namespace", "av_mystery", null, undefined],
   ];
   const service = t.getService("activityLogService");
@@ -234,7 +277,13 @@ async function boot(dialect: TestDialect): Promise<Fixture> {
       ...(entryId === undefined ? {} : { entryId }),
       entryTitle: label,
       ...(label === "closed"
-        ? { metadata: { changedFields: CLOSED_FIELDS } }
+        ? {
+            metadata: {
+              changedFields: CLOSED_FIELDS,
+              title: CLOSED_TITLE,
+              id: closed,
+            },
+          }
         : {}),
     });
   }
@@ -244,15 +293,24 @@ async function boot(dialect: TestDialect): Promise<Fixture> {
     ["user-deleted", "user-deleted", null],
     ["role-assigned", "role-assigned", { role: "editor" }],
     ["csrf", "csrf-failed", { reason: "missing-token" }],
-    [
-      "preview-post",
-      "preview-link-minted",
-      { scope: "collection", collection: POSTS, entryId: post },
-    ],
+    ["api-key-created", "api-key-created", { apiKeyId: "k1" }],
+    ["api-key-updated", "api-key-updated", { apiKeyId: "k1" }],
+    ["api-key-revoked", "api-key-revoked", { apiKeyId: "k1" }],
+    ["preview-post", "preview-link-minted", previewOf(POSTS, post, "pl-post")],
     [
       "preview-page",
       "preview-link-revoked",
-      { scope: "collection", collection: PAGES, entryId: page },
+      {
+        scope: "collection",
+        collection: PAGES,
+        entryId: page,
+        linkId: "pl-page",
+      },
+    ],
+    [
+      "preview-closed",
+      "preview-link-minted",
+      previewOf(CLOSED, closed, "pl-closed"),
     ],
     ["preview-home", "preview-link-minted", { scope: "single", single: HOME }],
     ["preview-site-wide", "preview-links-revoked", { revoked: 3 }],
@@ -279,6 +337,32 @@ async function boot(dialect: TestDialect): Promise<Fixture> {
       "file.downloaded",
       { collection: POSTS, id: "av-deleted-post", delivery: "stream" },
     ],
+    // Rows about the removed collections' entries.
+    [
+      "download-removed",
+      "file.downloaded",
+      {
+        collection: REMOVED,
+        id: "x1",
+        filename: "payslip.pdf",
+        delivery: "stream",
+      },
+    ],
+    [
+      "preview-removed",
+      "preview-link-minted",
+      previewOf(REMOVED, "x1", "pl-x1"),
+    ],
+    [
+      "download-closed-gone",
+      "file.downloaded",
+      {
+        collection: CLOSED_GONE,
+        id: "cg1",
+        filename: "salary.pdf",
+        delivery: "redirect",
+      },
+    ],
   ];
   const encode = (metadata: Record<string, unknown> | null) =>
     metadata === null
@@ -290,7 +374,8 @@ async function boot(dialect: TestDialect): Promise<Fixture> {
     await db.insert(tables.auditLog).values({
       id: `av-${label}`,
       kind,
-      actorUserId: owner,
+      // A failed CSRF check is recorded with no actor, as its writer does.
+      ...(kind === "csrf-failed" ? {} : { actorUserId: owner }),
       metadata: encode(metadata),
       createdAt: new Date(),
       ...(label === "sign-in" ? SIGN_IN : {}),
@@ -345,9 +430,23 @@ const CONTENT = [
   "preview-home",
   "download-post",
   "download-closed",
+  "preview-closed",
+  "rule-open",
 ];
 /** The rows about the collection closed to super-admin's entries. */
-const CLOSED_ROWS = ["closed", "download-closed"];
+const CLOSED_ROWS = ["closed", "download-closed", "preview-closed"];
+/** The API key changes. */
+const API_KEY_ROWS = ["api-key-created", "api-key-updated", "api-key-revoked"];
+/** Rows nothing can judge any more, shown to an owner without the document. */
+const UNJUDGEABLE = [
+  "download-gone",
+  "removed-collection",
+  "closed-gone",
+  "unknown-namespace",
+  "download-removed",
+  "preview-removed",
+  "download-closed-gone",
+];
 
 describe.each(getConfiguredTestDialects())(
   "which Activity log rows each reader sees (%s)",
@@ -359,7 +458,9 @@ describe.each(getConfiguredTestDialects())(
         // The closed collection's rows included, without the entry: the
         // next case says what is left of them.
         ...CONTENT,
-        // Settings, people, roles, a plugin's row.
+        // A super admin is not held to a collection's read rule.
+        "rule-hidden",
+        // Settings, people, roles, keys, a plugin's row.
         "providers",
         "plugin-settings",
         "sign-in",
@@ -367,10 +468,9 @@ describe.each(getConfiguredTestDialects())(
         "role-assigned",
         "closure",
         "plugin",
+        ...API_KEY_ROWS,
         // Nothing here can judge these, so they are an owner's alone.
-        "download-gone",
-        "removed-collection",
-        "unknown-namespace",
+        ...UNJUDGEABLE,
         "csrf",
         "preview-site-wide",
         "unmapped",
@@ -384,6 +484,7 @@ describe.each(getConfiguredTestDialects())(
         "role-assigned",
         "closure",
         "plugin",
+        ...API_KEY_ROWS,
       ].sort();
       const custom = [
         "post",
@@ -391,6 +492,7 @@ describe.each(getConfiguredTestDialects())(
         "post-gone",
         "preview-post",
         "download-post",
+        "rule-open",
         ...CLOSED_ROWS,
       ].sort();
       const editor = [...CONTENT].sort();
@@ -427,12 +529,24 @@ describe.each(getConfiguredTestDialects())(
         entryId: null,
         closedToOwners: true,
       });
-      expect(
-        JSON.parse(String(asOwner.closed?.metadata)).changedFields
-      ).toEqual(CLOSED_FIELDS);
+      // Of the metadata, the changed field names alone: the title and the id
+      // the writer kept beside them are gone.
+      expect(JSON.parse(String(asOwner.closed?.metadata))).toEqual({
+        changedFields: CLOSED_FIELDS,
+      });
+      expect(JSON.stringify(asOwner.closed)).not.toContain(CLOSED_TITLE);
       expect(JSON.stringify(asOwner.closed)).not.toContain(
         String(stored.closed?.entryId)
       );
+      expect(String(stored.closed?.metadata)).toContain(CLOSED_TITLE);
+      const preview = activityMetadataOf(asOwner["preview-closed"]?.metadata);
+      expect(asOwner["preview-closed"]).toMatchObject({ closedToOwners: true });
+      expect(preview).toMatchObject({ collection: CLOSED, generation: 1 });
+      expect(preview).not.toHaveProperty("linkId");
+      expect(preview).not.toHaveProperty("entryId");
+      expect(
+        activityMetadataOf(stored["preview-closed"]?.metadata)
+      ).toHaveProperty("linkId", "pl-closed");
       const download = asOwner["download-closed"];
       expect(download).toMatchObject({
         kind: "file.downloaded",
@@ -442,10 +556,85 @@ describe.each(getConfiguredTestDialects())(
       expect(downloadMetadata).toMatchObject({ collection: CLOSED });
       expect(downloadMetadata).not.toHaveProperty("id");
 
-      // A role that reads the collection: the rows as stored, no mark.
+      // A role that reads the collection: the rows as stored, no mark, less
+      // the IP address and browser columns only an owner is given.
+      const withoutIp = (row: Record<string, unknown> | undefined) => {
+        const kept = { ...row };
+        delete kept.ipAddress;
+        delete kept.userAgent;
+        return kept;
+      };
       expect(asReader.closed).toEqual(stored.closed);
-      expect(asReader["download-closed"]).toEqual(stored["download-closed"]);
+      expect(asReader["download-closed"]).toEqual(
+        withoutIp(stored["download-closed"])
+      );
+      expect(asReader["preview-closed"]).toEqual(
+        withoutIp(stored["preview-closed"])
+      );
       expect(asReader.closed).not.toHaveProperty("closedToOwners");
+    });
+
+    it("shows an owner rows about a removed collection or a deleted entry without the document", async () => {
+      // A collection plainly removed, one closed and then removed, and a
+      // deleted entry's download: nothing can judge them any more.
+      const f = await boot(dialect);
+      const shown = await visibleActivityRows(f.rows, await viewerOf(f.owner));
+      const byLabel = Object.fromEntries(
+        shown.map(entry => [f.labelOf(entry), entry.row])
+      );
+      for (const label of ["removed-collection", "closed-gone"]) {
+        expect(byLabel[label], label).toMatchObject({
+          entryId: null,
+          entryTitle: null,
+          metadata: null,
+        });
+      }
+      expect(byLabel["removed-collection"]).toMatchObject({
+        collection: REMOVED,
+      });
+      expect(byLabel["closed-gone"]).toMatchObject({ collection: CLOSED_GONE });
+      expect(byLabel["unknown-namespace"]).toMatchObject({ entryTitle: null });
+      const documentKeys = ["id", "entryId", "filename", "linkId", "title"];
+      for (const label of [
+        "download-removed",
+        "preview-removed",
+        "download-closed-gone",
+        "download-gone",
+      ]) {
+        const metadata = activityMetadataOf(byLabel[label]?.metadata);
+        expect(metadata, label).not.toBeNull();
+        for (const key of documentKeys) {
+          expect(metadata, `${label} ${key}`).not.toHaveProperty(key);
+        }
+        expect(metadata, label).toHaveProperty("collection");
+      }
+      // The control: what was stored did name each document.
+      const stored = Object.fromEntries(
+        f.rows.map(entry => [f.labelOf(entry), entry.row])
+      );
+      expect(stored["removed-collection"]?.entryTitle).toBe(
+        "removed-collection"
+      );
+      expect(
+        activityMetadataOf(stored["download-removed"]?.metadata)
+      ).toMatchObject({ id: "x1", filename: "payslip.pdf" });
+      expect(
+        activityMetadataOf(stored["preview-removed"]?.metadata)
+      ).toMatchObject({ linkId: "pl-x1" });
+    });
+
+    it("lets an entry's own read rule decide, not only its collection's", async () => {
+      // Both entries exist and the reader reads the collection; the rule
+      // admits one of them.
+      const f = await boot(dialect);
+      const custom = await seenBy(f, f.custom);
+      expect(custom).toContain("rule-open");
+      expect(custom).not.toContain("rule-hidden");
+      // The control: a super admin, whom the rule does not hold, sees both.
+      const owner = await seenBy(f, f.owner);
+      expect(owner).toEqual(
+        expect.arrayContaining(["rule-open", "rule-hidden"])
+      );
     });
 
     it("keeps a deleted entry's row for a reader of its collection, without its title, id or metadata", async () => {
@@ -470,6 +659,20 @@ describe.each(getConfiguredTestDialects())(
       ).toBe(true);
     });
 
+    it("judges no row when the person asking and the person read for differ", async () => {
+      // The gate and the lists are asked of the first, the content rules of
+      // the second: a mismatch gives no rows, and the control is each alone.
+      const f = await boot(dialect);
+      expect(
+        await resolveActivityViewer(session(f.owner), readerOf(f.admin))
+      ).toEqual({ kind: "none" });
+      expect(
+        await resolveActivityViewer(session(f.admin), readerOf(f.owner))
+      ).toEqual({ kind: "none" });
+      expect((await viewerOf(f.owner)).kind).toBe("resolved");
+      expect((await viewerOf(f.admin)).kind).toBe("resolved");
+    });
+
     it("refuses one row by id exactly when the list leaves it out", async () => {
       const f = await boot(dialect);
       const viewer = await viewerOf(f.custom);
@@ -484,9 +687,9 @@ describe.each(getConfiguredTestDialects())(
       }
     });
 
-    it("shows a role change only to a reader of both users and roles", async () => {
+    it("shows a role change only to a reader of both users and roles, and key changes to a reader of keys", async () => {
       // The four readers hold both or neither, so they cannot tell "both"
-      // from "either"; these two hold one each.
+      // from "either"; these hold one list each.
       const f = await boot(dialect);
       const users = await userWhoMay(f.t, "av-users", "read", [
         "activity-log",
@@ -496,8 +699,13 @@ describe.each(getConfiguredTestDialects())(
         "activity-log",
         "roles",
       ]);
+      const keys = await userWhoMay(f.t, "av-keys", "read", [
+        "activity-log",
+        "api-keys",
+      ]);
       expect(await seenBy(f, users)).toEqual(["sign-in", "user-deleted"]);
       expect(await seenBy(f, roles)).toEqual(["closure"]);
+      expect(await seenBy(f, keys)).toEqual([...API_KEY_ROWS].sort());
     });
 
     it.each(["throws", "degraded"] as const)(
@@ -511,42 +719,71 @@ describe.each(getConfiguredTestDialects())(
         const viewer = await viewerOf(f.owner);
         expect(viewer).toEqual({ kind: "none" });
         expect(await visibleActivityRows(f.rows, viewer)).toEqual([]);
-        const signIn = f.rows.find(r => f.labelOf(r) === "sign-in");
-        expect(
-          applyOwnerOnlyFields(signIn?.row ?? {}, viewer)
-        ).not.toHaveProperty("ipAddress");
       }
     );
 
-    it("gives a sign-in's IP address and browser to the owner, and leaves both out of the Admin's data", async () => {
+    it("gives a sign-in's IP address and browser to the owner, and leaves both out of everything the Admin is given", async () => {
       const f = await boot(dialect);
       const signIn = f.rows.find(entry => f.labelOf(entry) === "sign-in");
-      expect(signIn).toBeDefined();
-      const row = signIn?.row ?? {};
-
-      const [owner] = await visibleActivityRows(
-        signIn ? [signIn] : [],
+      if (!signIn) throw new Error("the fixture has no sign-in row");
+      // The same row as a door reading the columns' own names would hold it.
+      const raw: ActivityLogRow = {
+        source: "audit",
+        row: {
+          ...signIn.row,
+          ip_address: SIGN_IN.ipAddress,
+          user_agent: SIGN_IN.userAgent,
+        },
+      };
+      const owner = await visibleActivityRows(
+        [signIn, raw],
         await viewerOf(f.owner)
       );
-      const [admin] = await visibleActivityRows(
-        signIn ? [signIn] : [],
+      const admin = await visibleActivityRows(
+        [signIn, raw],
         await viewerOf(f.admin)
       );
-      // Both are shown the row itself.
-      expect(owner?.row.kind).toBe("login-succeeded");
-      expect(admin?.row.kind).toBe("login-succeeded");
+      // Both are shown both rows.
+      expect(owner.map(entry => entry.row.kind)).toEqual([
+        "login-succeeded",
+        "login-succeeded",
+      ]);
+      expect(admin.map(entry => entry.row.kind)).toEqual([
+        "login-succeeded",
+        "login-succeeded",
+      ]);
 
-      const asOwner = applyOwnerOnlyFields(row, await viewerOf(f.owner));
-      const asAdmin = applyOwnerOnlyFields(row, await viewerOf(f.admin));
-      expect(asOwner).toMatchObject(SIGN_IN);
-      expect(Object.keys(asAdmin)).not.toContain("ipAddress");
-      expect(Object.keys(asAdmin)).not.toContain("userAgent");
-      expect(JSON.stringify(asAdmin)).not.toContain(SIGN_IN.ipAddress);
-      // Everything else of the row is kept.
-      expect(asAdmin).toMatchObject({
-        id: "av-sign-in",
-        kind: "login-succeeded",
+      expect(owner[0]?.row).toMatchObject(SIGN_IN);
+      expect(owner[1]?.row).toMatchObject({
+        ip_address: SIGN_IN.ipAddress,
+        user_agent: SIGN_IN.userAgent,
       });
+      for (const entry of admin) {
+        for (const key of [
+          "ipAddress",
+          "userAgent",
+          "ip_address",
+          "user_agent",
+        ]) {
+          expect(Object.keys(entry.row)).not.toContain(key);
+        }
+        expect(JSON.stringify(entry.row)).not.toContain(SIGN_IN.ipAddress);
+        // Everything else of the row is kept.
+        expect(entry.row).toMatchObject({
+          id: "av-sign-in",
+          kind: "login-succeeded",
+        });
+      }
+      // And nothing the Admin is given from the whole log carries either.
+      const everything = await visibleActivityRows(
+        f.rows,
+        await viewerOf(f.admin)
+      );
+      expect(everything.length).toBeGreaterThan(0);
+      for (const entry of everything) {
+        expect(Object.keys(entry.row)).not.toContain("ipAddress");
+        expect(Object.keys(entry.row)).not.toContain("userAgent");
+      }
     });
   }
 );

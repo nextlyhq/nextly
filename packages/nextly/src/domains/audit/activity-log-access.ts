@@ -10,11 +10,11 @@
  *   permission ({@link requireActivityLogReader}).
  * - Which rows may they see? Each row is judged by what it is about, by the
  *   permission that guards that thing in the admin ({@link visibleActivityRows}).
- *   A row nothing can judge is an owner's alone, and a reader whose access
- *   could not be worked out sees no row at all.
- * - Which fields? A row's IP address and browser are an owner's alone, and are
- *   left out of everyone else's data rather than blanked
- *   ({@link applyOwnerOnlyFields}).
+ *   A row nothing can judge is an owner's alone, shown without the document
+ *   it names, and a reader whose access could not be worked out sees no row.
+ * - Which fields? A row's IP address and browser are an owner's alone, and
+ *   {@link visibleActivityRows} leaves them out of everyone else's rows
+ *   rather than blanking them.
  *
  * "Owner" means a caller holding super-admin authority, asked of the one
  * access decision. Every narrower view a door needs, such as a count or the
@@ -127,8 +127,10 @@ const NO_ROWS: ActivityViewer = { kind: "none" };
  * `caller` is the same person as `auth`, in the shape the content read rules
  * take (`readCaller` builds it from `auth`).
  *
- * Fails closed: when any part of the reader's access cannot be worked out,
- * the content registry included, the answer is a reader who sees no rows.
+ * Fails closed. A reader `caller` does not match, a lookup that throws and a
+ * content registry that could not be listed each give a reader who sees no
+ * rows. A settings area whose check fails is left out, and a failed owner
+ * check reads as not an owner, so those give fewer rows.
  *
  * @experimental
  */
@@ -137,6 +139,9 @@ export async function resolveActivityViewer(
   caller: ReadCaller
 ): Promise<ActivityViewer> {
   await requireActivityLogReader(auth);
+  // The gate and the lists are asked of `auth`, the content rules of `caller`:
+  // two people would mix one person's gate with another's verdicts.
+  if (!samePerson(auth, caller)) return NO_ROWS;
   try {
     const access = readAccessCaller(caller);
     const [owner, lists, areas, documents] = await Promise.all([
@@ -159,6 +164,23 @@ export async function resolveActivityViewer(
   }
 }
 
+/**
+ * Whether `auth` and `caller` are one person, asking the same way: the same
+ * user, both a session or both one API key with the same grants.
+ */
+function samePerson(auth: AuthContext, caller: ReadCaller): boolean {
+  if (!auth.userId || String(caller.user.id) !== auth.userId) return false;
+  const scope = caller.authenticatedScope;
+  const keyed = scope?.actorType === "apiKey";
+  if ((auth.authMethod === "api-key") !== keyed) return false;
+  if (!keyed) return true;
+  const granted = new Set(auth.permissions);
+  return (
+    scope.permissions.length === granted.size &&
+    scope.permissions.every(slug => granted.has(slug))
+  );
+}
+
 /** The system lists `auth` may open, each asked of that list's own gate. */
 async function readableLists(
   auth: AuthContext
@@ -178,13 +200,6 @@ async function readableLists(
 }
 
 /**
- * Whether `viewer` is an owner, who is given a row's IP address and browser.
- */
-function isActivityLogOwner(viewer: ActivityViewer): boolean {
-  return viewer.kind === "resolved" && viewer.owner;
-}
-
-/**
  * One row of the log, from either of its tables, as Drizzle reads it (schema
  * property names: `collection`, `entryId`, `subjectKind`, `kind`, ...).
  *
@@ -198,6 +213,11 @@ export type ActivityLogRow =
 type RowNeed =
   /** Nothing can judge it, so it is an owner's alone. */
   | { readonly kind: "owner" }
+  /**
+   * It names a document or collection that can no longer be judged (removed,
+   * or a deleted entry): an owner's alone, without the document.
+   */
+  | { readonly kind: "unjudgeable" }
   /** Every one of these system lists. */
   | { readonly kind: "lists"; readonly lists: readonly SystemList[] }
   /** The read of this settings area. */
@@ -209,7 +229,8 @@ type RowNeed =
 
 /**
  * The security rows each list guards. A role change names a person and a
- * role, so it needs both; every other kind here names a person.
+ * role, so it needs both; a key's change needs the API keys' list; every
+ * other kind here names a person.
  */
 const AUDIT_KINDS_BY_LISTS: ReadonlyMap<string, readonly SystemList[]> =
   new Map([
@@ -221,6 +242,10 @@ const AUDIT_KINDS_BY_LISTS: ReadonlyMap<string, readonly SystemList[]> =
     ["role-revoked", ["users", "roles"]],
     // Set on the Roles screen, beside the roles it narrows.
     ["collection-super-admin-access-changed", ["roles"]],
+    // A key made, changed or revoked: read on the API keys' own list.
+    ["api-key-created", ["apiKeys"]],
+    ["api-key-updated", ["apiKeys"]],
+    ["api-key-revoked", ["apiKeys"]],
   ]);
 
 /**
@@ -281,10 +306,12 @@ async function auditNeed(
       documents,
       liveSingleId
     );
-    // No document named (a site-wide revocation), or one in a collection or
-    // Single the site no longer has: nothing can judge it but an owner.
-    if (!ref || documents.kinds.get(ref.slug) !== ref.kind) {
-      return { kind: "owner" };
+    // No document named (a site-wide revocation): an owner's.
+    if (ref === undefined) return { kind: "owner" };
+    // One in a collection or Single the site no longer has: nothing can
+    // judge it any more.
+    if (ref === null || documents.kinds.get(ref.slug) !== ref.kind) {
+      return { kind: "unjudgeable" };
     }
     return { kind: "document", ref };
   }
@@ -306,16 +333,17 @@ function activityNeed(
   const subject = subjectOf(row, documents.kinds);
   if (subject.kind === "document")
     return { kind: "document", ref: subject.ref };
-  if (subject.kind === "undecidable") return { kind: "owner" };
+  if (subject.kind === "undecidable") return { kind: "unjudgeable" };
   // An install-level row: a settings area's change, or a content read that
-  // names no document. Anything else names a namespace nothing here knows.
+  // names no document. Anything else names a namespace nothing here knows,
+  // such as a collection since removed.
   const slug = textOf(row.collection);
-  if (slug === undefined) return { kind: "owner" };
+  if (slug === undefined) return { kind: "unjudgeable" };
   if ((SETTINGS_ACTIVITY_NAMESPACES as readonly string[]).includes(slug)) {
     return { kind: "area", area: slug };
   }
   if (documents.kinds.has(slug)) return { kind: "entity", slug };
-  return { kind: "owner" };
+  return { kind: "unjudgeable" };
 }
 
 /** A reader resolved, with what it holds. */
@@ -379,8 +407,10 @@ async function needsOf<T extends ActivityLogRow>(
 interface ContentVerdicts<T> {
   /** The collections and Singles whose read rule admits the reader. */
   entities: ReadonlySet<string>;
-  /** Rows whose document the reader may read, or that only an owner keeps. */
+  /** Rows whose document the reader may read. */
   shown: ReadonlySet<T>;
+  /** Security rows about a deleted entry, which an owner is shown without it. */
+  goneToOwner: ReadonlySet<T>;
   /** Activity rows about a deleted document, redacted, by their stored row. */
   redacted: ReadonlyMap<Record<string, unknown>, Record<string, unknown>>;
   /** Collections refused to this reader only because they are closed to super-admin. */
@@ -426,22 +456,20 @@ async function contentVerdicts<T extends ActivityLogRow>(
   );
   // A refused activity row whose document is gone is kept, redacted, by the
   // card's own rule; a refused security row whose document is gone is one
-  // nothing can judge, so an owner's.
+  // nothing can judge, so an owner's, without the document.
   const redacted = await historyOfRemovedDocuments(
     refused.flatMap(row =>
       row.entry.source === "activity" ? [row.entry.row] : []
     ),
     viewer.documents
   );
-  if (viewer.owner) {
-    const gone = await goneDocuments(
-      refused.filter(row => row.entry.source === "audit")
-    );
-    for (const entry of gone) readable.add(entry);
-  }
+  const goneToOwner = viewer.owner
+    ? await goneDocuments(refused.filter(row => row.entry.source === "audit"))
+    : new Set<T>();
   return {
     entities,
     shown: readable,
+    goneToOwner,
     redacted,
     closedToOwner: await closedToOwner(
       slugs.filter(slug => !entities.has(slug)),
@@ -481,8 +509,48 @@ function storedAs(
   return typeof original === "string" ? JSON.stringify(metadata) : metadata;
 }
 
-/** Metadata keys of a security row that name one document, or a link to it. */
-const DOCUMENT_KEYS = ["entryId", "id", "linkId", "url"] as const;
+/**
+ * Metadata keys of a security row that name one document or say what it is:
+ * its id, its title, a file's name, and a link to it.
+ */
+const DOCUMENT_KEYS = [
+  "entryId",
+  "id",
+  "title",
+  "filename",
+  "linkId",
+  "url",
+] as const;
+
+/**
+ * A security row with nothing left of the document it names: what
+ * {@link withoutDocument} is for an activity row. The collection, the kind,
+ * who acted and when stay.
+ */
+function auditWithoutDocument(
+  row: Record<string, unknown>
+): Record<string, unknown> {
+  const metadata = activityMetadataOf(row.metadata);
+  if (metadata === null) return { ...row, metadata: null };
+  const kept: Record<string, unknown> = { ...metadata };
+  for (const key of DOCUMENT_KEYS) delete kept[key];
+  return { ...row, metadata: storedAs(row.metadata, kept) };
+}
+
+/**
+ * A row whose document can no longer be judged, as an owner is shown it: the
+ * event without the document, as the dashboard's card shows a deleted entry.
+ * A removed collection's entries are deleted entries.
+ */
+function withoutDocumentFor<T extends ActivityLogRow>(entry: T): T {
+  return {
+    ...entry,
+    row:
+      entry.source === "activity"
+        ? withoutDocument(entry.row)
+        : auditWithoutDocument(entry.row),
+  };
+}
 
 /**
  * A row about a collection closed to super-admin, as an owner is shown it.
@@ -511,16 +579,9 @@ function asClosedToOwners<T extends ActivityLogRow>(entry: T): T {
       },
     };
   }
-  const metadata = activityMetadataOf(row.metadata);
-  const kept: Record<string, unknown> = { ...metadata };
-  for (const key of DOCUMENT_KEYS) delete kept[key];
   return {
     ...entry,
-    row: {
-      ...row,
-      metadata: metadata === null ? null : storedAs(row.metadata, kept),
-      closedToOwners: true,
-    },
+    row: { ...auditWithoutDocument(row), closedToOwners: true },
   };
 }
 
@@ -530,12 +591,16 @@ function shownAs<T extends ActivityLogRow>(
   viewer: ResolvedViewer,
   content: ContentVerdicts<T>
 ): T[] {
+  if (need.kind === "unjudgeable") {
+    return viewer.owner ? [withoutDocumentFor(entry)] : [];
+  }
   if (need.kind !== "entity" && need.kind !== "document") {
     return meetsWithoutContent(need, viewer) ? [entry] : [];
   }
   const slug = need.kind === "entity" ? need.slug : need.ref.slug;
   if (need.kind === "entity" && content.entities.has(slug)) return [entry];
   if (content.shown.has(entry)) return [entry];
+  if (content.goneToOwner.has(entry)) return [withoutDocumentFor(entry)];
   const kept = content.redacted.get(entry.row);
   if (kept) return [{ ...entry, row: kept }];
   return content.closedToOwner.has(slug) ? [asClosedToOwners(entry)] : [];
@@ -547,6 +612,9 @@ function shownAs<T extends ActivityLogRow>(
  * card keeps it, with the title, the id and the metadata taken out, and an
  * owner's row about a collection closed to super-admin is kept as
  * {@link asClosedToOwners} says.
+ *
+ * A row's IP address and browser are left in for an owner only, and taken
+ * out of every row anyone else is given.
  *
  * Every door onto the log takes its rows through this: the list, a row read
  * by id (refused when this leaves it out), the counts, the filter choices
@@ -561,7 +629,15 @@ export async function visibleActivityRows<T extends ActivityLogRow>(
   if (viewer.kind === "none" || rows.length === 0) return [];
   const judged = await needsOf(rows, viewer.documents);
   const content = await contentVerdicts(judged, viewer);
-  return judged.flatMap(row => shownAs(row, viewer, content));
+  // The owner-only fields are taken out here, so nothing this returns carries
+  // them for anyone else, whichever door reads it.
+  return judged
+    .flatMap(row => shownAs(row, viewer, content))
+    .map(entry =>
+      viewer.owner
+        ? entry
+        : { ...entry, row: withoutOwnerOnlyFields(entry.row) }
+    );
 }
 
 /**
@@ -598,25 +674,27 @@ async function goneDocuments<T>(
   return gone;
 }
 
-/** The fields of a row only an owner is given. */
-const OWNER_ONLY_FIELDS = ["ipAddress", "userAgent"] as const;
-
-/** A field of a row only an owner is given. @experimental */
-export type OwnerOnlyField = (typeof OWNER_ONLY_FIELDS)[number];
+/**
+ * The fields of a row only an owner is given: a security row's IP address and
+ * browser, in the schema's spelling and the column's, so a door reading
+ * either shape cannot hand them on.
+ */
+const OWNER_ONLY_FIELDS = [
+  "ipAddress",
+  "userAgent",
+  "ip_address",
+  "user_agent",
+] as const;
 
 /**
- * `row` as `viewer` is given it: whole for an owner; for anyone else without
- * its IP address and browser. The keys are removed, not emptied, so neither
- * the response nor an export says whether the row ever held one.
- *
- * @experimental
+ * `row` without its IP address and browser. The keys are removed, not
+ * emptied, so neither the response nor an export says whether the row ever
+ * held one.
  */
-export function applyOwnerOnlyFields<T extends Record<string, unknown>>(
-  row: T,
-  viewer: ActivityViewer
-): T | Omit<T, OwnerOnlyField> {
-  if (isActivityLogOwner(viewer)) return { ...row };
+function withoutOwnerOnlyFields(
+  row: Record<string, unknown>
+): Record<string, unknown> {
   const kept: Record<string, unknown> = { ...row };
   for (const field of OWNER_ONLY_FIELDS) delete kept[field];
-  return kept as Omit<T, OwnerOnlyField>;
+  return kept;
 }
