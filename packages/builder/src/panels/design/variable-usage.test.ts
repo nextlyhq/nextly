@@ -85,6 +85,27 @@ describe("how widely a row's variable is used, in words", () => {
   it('says "Not counted yet" for a zero that is a floor', () => {
     expect(variableCountWords(reach(0, [], false))).toBe("Not counted yet");
   });
+
+  it('says "yet" only while the pages are still being counted', () => {
+    const forGood = (documents: number): VariableReach => ({
+      ...reach(documents, [], false),
+      counting: false,
+    });
+    // Nothing is counting: some pages no count can cover keep it a floor.
+    expect(variableCountWords(forGood(9))).toBe(
+      "Used in at least 9 places. Some pages can't be counted."
+    );
+    expect(variableCountWords(forGood(0))).toBe(
+      "No use found in the pages that can be counted"
+    );
+    expect(variableStatus(forGood(0))).toBe(
+      "No use found in the pages that can be counted"
+    );
+    // Still counting: the floor may still grow.
+    expect(variableCountWords({ ...reach(0, [], false), counting: true })).toBe(
+      "Not counted yet"
+    );
+  });
 });
 
 describe("whether a variable is used, for the usage filter", () => {
