@@ -305,7 +305,9 @@ export async function readablePaths(
   fields: TranslatableFields,
   paths: readonly FieldPath[]
 ): Promise<{ judged: FieldPath[]; readable: FieldPath[] }> {
-  if (caller.overrideAccess === true && caller.enforceFieldAccess !== true) {
+  const enforced =
+    caller.overrideAccess === true && caller.enforceFieldAccess === true;
+  if (caller.overrideAccess === true && !enforced) {
     return { judged: [...paths], readable: [...paths] };
   }
   const data = laidOutUnwrittenGroups({ ...written }, fields);
@@ -315,9 +317,11 @@ export async function readablePaths(
       kind: document.kind,
       slug: document.slug,
       entry: data,
-      user: caller.user,
+      // A trusted call that enforces field access is judged for the person it
+      // names, and the rules run though the call itself is trusted.
+      user: enforced ? caller.fieldAccessUser ?? caller.user : caller.user,
       authenticatedScope: caller.authenticatedScope,
-      overrideAccess: caller.overrideAccess === true,
+      overrideAccess: caller.overrideAccess === true && !enforced,
     })
   );
   return { judged, readable: judged.filter(path => holdsPath(data, path)) };

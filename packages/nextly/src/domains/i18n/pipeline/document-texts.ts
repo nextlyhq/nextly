@@ -109,47 +109,7 @@ export function shownTextPaths(
   value: unknown,
   shape: SharedStructureShape | undefined
 ): Set<string> {
-  const shown = new Set<string>();
-  if (shape === undefined || value === null || value === undefined) {
-    return shown;
-  }
-  const level = (
-    prefix: UnitAddress,
-    at: unknown,
-    atShape: SharedStructureShape
-  ): void => {
-    if (atShape.kind === "group") {
-      if (!isPlainObject(at)) return;
-      walkLevel(prefix, at, shapeOfRow(at, atShape));
-      return;
-    }
-    if (!Array.isArray(at)) return;
-    const keys = rowKeys(at);
-    at.forEach((row: unknown, index) => {
-      const id = keys[index];
-      if (id !== undefined && isPlainObject(row)) {
-        walkLevel([...prefix, { row: id }], row, shapeOfRow(row, atShape));
-      }
-    });
-  };
-  const walkLevel = (
-    prefix: UnitAddress,
-    at: Record<string, unknown>,
-    atShape: SharedStructureShape
-  ): void => {
-    for (const field of atShape.texts) {
-      if (Object.hasOwn(at, field)) {
-        shown.add(unitProvenancePath([...prefix, { field }]));
-      }
-    }
-    for (const [field, inner] of Object.entries(atShape.inner)) {
-      if (Object.hasOwn(at, field)) {
-        level([...prefix, { field }], at[field], inner);
-      }
-    }
-  };
-  level([{ field: fieldPath }], value, shape);
-  return shown;
+  return new Set(shownTextValues(fieldPath, value, shape).keys());
 }
 
 /**

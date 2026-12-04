@@ -201,13 +201,16 @@ async function wholeDocument(
       )
     ).map(row => row.fieldPath)
   );
-  const texts = new Map(
+  const texts = new Map<string, unknown>(
     [...storedValues].flatMap(([path, each]) =>
       each.value === undefined || draftPaths.has(path) || shown.has(path)
         ? []
         : [[path, each.value] as const]
     )
   );
+  // What the caller was shown stands as they saw it, hooks of their own read
+  // included, as any save of the container writes it.
+  for (const [path, value] of shown) texts.set(path, value);
   return {
     ...whole,
     [field]: restoreStoredTexts(field, whole[field], shape, texts),
