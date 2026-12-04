@@ -20,7 +20,7 @@ import { AsyncResource } from "node:async_hooks";
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
 import { NextlyError } from "../../errors/nextly-error";
-import { outsideHandler } from "../../hooks/in-transaction-outbound";
+import { outsideHandler } from "../../shared/lib/run-adapter-transaction";
 import type { StatementKind } from "../transaction-scope";
 
 /** What core code needs from a plugin's open transaction. */

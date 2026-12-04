@@ -15,7 +15,8 @@
  * handler travels in an AsyncLocalStorage set around it, so a call made
  * anywhere beneath the handler is attributed to it, and one made elsewhere is
  * not. Work the handler holds until its transaction commits runs outside that
- * store ({@link outsideHandler}): by then nothing can retry or discard it.
+ * store (`outsideHandler`, in `shared/lib/run-adapter-transaction`, where the
+ * store lives): by then nothing can retry or discard it.
  *
  * Watching starts with the phase itself, so a process that runs no
  * in-transaction handler never subscribes. Outside development it subscribes
@@ -23,8 +24,9 @@
  *
  * @module hooks/in-transaction-outbound
  */
-import { AsyncLocalStorage } from "node:async_hooks";
 import diagnosticsChannel from "node:diagnostics_channel";
+
+import { runningHandler } from "../shared/lib/run-adapter-transaction";
 
 /** The channels an outbound request is published on. */
 const OUTBOUND_CHANNELS = [
@@ -36,9 +38,6 @@ const OUTBOUND_CHANNELS = [
 export interface OutboundWarningLogger {
   warn(payload: object): void;
 }
-
-/** The owner of the in-transaction handler running in this flow, if any. */
-const runningHandler = new AsyncLocalStorage<string>();
 
 /** Owners already warned, so a handler that calls out often warns once. */
 const warnedOwners = new Set<string>();
@@ -102,15 +101,6 @@ export function watchOutboundCalls(logger: OutboundWarningLogger): void {
 /** Run `work` as the in-transaction handler `owner` registered. */
 export function runWatched<T>(owner: string, work: () => T): T {
   return runningHandler.run(owner, work);
-}
-
-/**
- * Run `work` as no in-transaction handler: for an effect a handler held until
- * its transaction commits, which runs once, after the commit, and so is not
- * the handler's call to warn about.
- */
-export function outsideHandler<T>(work: () => T): T {
-  return runningHandler.exit(work);
 }
 
 /**

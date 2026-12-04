@@ -11,8 +11,31 @@
  *
  * @module shared/lib/run-adapter-transaction
  */
-import { outsideHandler } from "../../hooks/in-transaction-outbound";
+import { AsyncLocalStorage } from "node:async_hooks";
+
 import { getNextlyLogger } from "../../observability/logger";
+
+/**
+ * The owner of the in-transaction handler running in this flow, if any, as
+ * the development warning for an outbound call from one reads it
+ * (`hooks/in-transaction-outbound`, which sets it around each handler).
+ *
+ * Kept here, beside the after-commit seam that leaves it behind, rather than
+ * with the warning: every service already loads this module, and the warning
+ * is loaded only with the in-transaction phase.
+ *
+ * @internal
+ */
+export const runningHandler = new AsyncLocalStorage<string>();
+
+/**
+ * Run `work` as no in-transaction handler: for an effect a handler held until
+ * its transaction commits, which runs once, after the commit, and so is not
+ * the handler's call to warn about.
+ */
+export function outsideHandler<T>(work: () => T): T {
+  return runningHandler.exit(work);
+}
 
 /**
  * The adapter's transaction runner, bound to its adapter. `Tx` is the handle
