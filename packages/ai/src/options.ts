@@ -48,6 +48,20 @@ const ADDRESS = z
   .url()
   .refine(value => /^https?:$/.test(new URL(value).protocol), "http or https");
 
+/**
+ * A cloud provider's address, given by the owner: https only, since the key
+ * goes with every request and plain http would carry it in clear. Plain http
+ * is left to an OpenAI-compatible service, which is how a self-hosted model
+ * (Ollama, LM Studio) on the same host or network is reached.
+ */
+const SECURE_ADDRESS = z
+  .string()
+  .url()
+  .refine(
+    value => new URL(value).protocol === "https:",
+    "https, since the provider's key goes with every request"
+  );
+
 const common = {
   /** What a role calls this provider by; defaults to its kind. */
   id: PROVIDER_ID.optional(),
@@ -102,22 +116,22 @@ const PROVIDER: z.ZodType<AIProviderOptions> = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("openai"),
     ...common,
-    baseURL: ADDRESS.optional(),
+    baseURL: SECURE_ADDRESS.optional(),
   }),
   z.strictObject({
     kind: z.literal("anthropic"),
     ...common,
-    baseURL: ADDRESS.optional(),
+    baseURL: SECURE_ADDRESS.optional(),
   }),
   z.strictObject({
     kind: z.literal("google"),
     ...common,
-    baseURL: ADDRESS.optional(),
+    baseURL: SECURE_ADDRESS.optional(),
   }),
   z.strictObject({
     kind: z.literal("mistral"),
     ...common,
-    baseURL: ADDRESS.optional(),
+    baseURL: SECURE_ADDRESS.optional(),
   }),
   // Azure's address is the owner's own resource, so one of the two is needed
   // to know where requests go before any is made.
@@ -129,7 +143,7 @@ const PROVIDER: z.ZodType<AIProviderOptions> = z.discriminatedUnion("kind", [
         .string()
         .regex(/^[a-z0-9][a-z0-9-]{0,62}$/, "an Azure resource name")
         .optional(),
-      baseURL: ADDRESS.optional(),
+      baseURL: SECURE_ADDRESS.optional(),
       apiVersion: z.string().min(1).optional(),
     })
     .refine(
@@ -145,7 +159,7 @@ const PROVIDER: z.ZodType<AIProviderOptions> = z.discriminatedUnion("kind", [
         .string()
         .regex(/^[a-z]{2}(-[a-z]+)+-\d$/, "an AWS region such as us-east-1")
         .optional(),
-      baseURL: ADDRESS.optional(),
+      baseURL: SECURE_ADDRESS.optional(),
     })
     .refine(
       value => value.region !== undefined || value.baseURL !== undefined,
@@ -154,7 +168,7 @@ const PROVIDER: z.ZodType<AIProviderOptions> = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("gateway"),
     ...common,
-    baseURL: ADDRESS.optional(),
+    baseURL: SECURE_ADDRESS.optional(),
   }),
   // An OpenAI-compatible service has no usual address or name, so both are given.
   z.strictObject({

@@ -69,11 +69,6 @@ describe("a provider's warnings", () => {
       },
       ["unencrypted-address"],
     ],
-    [
-      "OpenAI moved to a plain-http address",
-      { kind: "openai", baseURL: "http://proxy.example.com/v1" },
-      ["unencrypted-address"],
-    ],
   ] satisfies Array<[string, AIProviderOptions, string[]]>)(
     "%s: %j",
     (_label, provider, expected) => {

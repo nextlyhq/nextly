@@ -67,6 +67,43 @@ describe("ai(...)'s options", () => {
     expect(reasonOf(() => resolveOptions(options))).toBe("ai-options-invalid");
   });
 
+  // A cloud provider's key goes with every request, so its address must be
+  // https; only a self-hosted, OpenAI-compatible service may be plain http.
+  it.each([
+    "openai",
+    "anthropic",
+    "google",
+    "mistral",
+    "azure",
+    "gateway",
+    "bedrock",
+  ])("refuses an http address for the %s kind", kind => {
+    expect(
+      reasonOf(() =>
+        resolveOptions({
+          providers: [{ kind, baseURL: "http://proxy.example/v1" }],
+        })
+      )
+    ).toBe("ai-options-invalid");
+  });
+
+  it("takes an https address for a cloud kind, and an http one for a self-hosted service", () => {
+    const resolved = resolveOptions({
+      providers: [
+        { kind: "openai", baseURL: "https://proxy.example/v1" },
+        {
+          kind: "openai-compatible",
+          id: "ollama",
+          baseURL: "http://localhost:11434/v1",
+        },
+      ],
+    });
+    expect(resolved.providers.map(provider => provider.baseURL)).toEqual([
+      "https://proxy.example/v1",
+      "http://localhost:11434/v1",
+    ]);
+  });
+
   it("refuses two providers with one id", () => {
     expect(
       reasonOf(() =>
