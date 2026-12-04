@@ -192,12 +192,12 @@ import {
   publishesPerLanguage,
   storesPerLanguage,
 } from "../../i18n/per-language-storage";
+import { forgetRemovedRowsSuggestions } from "../../i18n/pipeline/suggestion-rows";
 import {
   assertClaimsAllowed,
   assertCopySources,
   provenanceClaimsOf,
   type ProvenanceClaims,
-import { forgetRemovedRowsSuggestions } from "../../i18n/pipeline/suggestion-rows";
 } from "../../i18n/provenance/provenance-claims";
 import { discardDraftProvenance } from "../../i18n/provenance/record-provenance";
 import {
