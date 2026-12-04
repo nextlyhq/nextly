@@ -1,0 +1,58 @@
+/*
+ * What every setting in Settings draws the same way: its title, its notes, a
+ * refusal under a field, the line that says where a save stands, and the
+ * small icons beside them.
+ */
+
+.nx-pb-setting__title {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  line-height: var(--text-sm--line-height);
+}
+
+.nx-pb-setting__note {
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+  color: var(--nx-builder-text-muted);
+}
+
+.nx-pb-setting__refusal {
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+  color: var(--nx-builder-danger);
+}
+
+/* "Saving…", "Saved" or what went wrong, with its icon. */
+.nx-pb-setting__status {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+  color: var(--nx-builder-text-muted);
+}
+
+.nx-pb-setting__status--failed {
+  color: var(--nx-builder-danger);
+}
+
+.nx-pb-setting__icon {
+  width: 1rem;
+  height: 1rem;
+}
+
+.nx-pb-setting__icon--fixed {
+  flex-shrink: 0;
+}
+
+.nx-pb-setting__icon--muted {
+  color: var(--nx-builder-text-muted);
+}
+
+.nx-pb-setting__icon--success {
+  color: var(--nx-success);
+}
+
+.nx-pb-setting__icon--working {
+  animation: var(--animate-spin);
+}

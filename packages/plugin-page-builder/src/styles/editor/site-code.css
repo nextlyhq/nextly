@@ -1,0 +1,401 @@
+/*
+ * Site settings' code: the summary of what is saved, the editor for the CSS
+ * and each place's code, the review of what the site's policy would block,
+ * and the bar with Save; and Advanced's CSS variable prefix.
+ *
+ * Drawn in the Site settings dialog, which carries the builder's tokens.
+ * Surfaces the builder has no token for (the muted ground, the background a
+ * code sample sits on, the red and amber edges) keep the admin's.
+ */
+
+/* Children spaced as a column: a gap below each but the last. */
+.nx-pb-site-code > :not(:last-child),
+.nx-pb-site-prefix > :not(:last-child),
+.nx-pb-site-code__allow > :not(:last-child),
+.nx-pb-site-code__actions > :not(:last-child) {
+  margin-block: 0 0.5rem;
+}
+
+.nx-pb-site-code__summary > :not(:last-child),
+.nx-pb-site-code__review > :not(:last-child) {
+  margin-block: 0 0.75rem;
+}
+
+.nx-pb-site-code__editor > :not(:last-child) {
+  margin-block: 0 1rem;
+}
+
+.nx-pb-site-code__place > :not(:last-child),
+.nx-pb-site-prefix__field > :not(:last-child) {
+  margin-block: 0 0.375rem;
+}
+
+/* ------------------------------------------------------------- summary */
+.nx-pb-site-code__unread {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+}
+
+.nx-pb-site-code__summary-list {
+  border: 1px solid var(--nx-builder-border);
+  border-radius: calc(var(--radius) - 2px);
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+}
+
+.nx-pb-site-code__summary-list > :not(:last-child),
+.nx-pb-site-code__findings > :not(:last-child) {
+  border-block-style: solid;
+  border-top-width: 0;
+  border-bottom-width: 1px;
+}
+
+.nx-pb-site-code__summary-row {
+  display: flex;
+  gap: 0.75rem;
+  padding: 0.625rem 0.75rem;
+}
+
+.nx-pb-site-code__summary-term {
+  flex-shrink: 0;
+  width: 6rem;
+  font-weight: 500;
+}
+
+.nx-pb-site-code__summary-value {
+  color: var(--nx-builder-text-muted);
+}
+
+.nx-pb-site-code__summary-css {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  color: var(--nx-builder-text-muted);
+}
+
+.nx-pb-site-code__summary-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.nx-pb-site-code__reading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+  color: var(--nx-builder-text-muted);
+}
+
+/* A bordered row: an icon, a line, and what it means. */
+.nx-pb-site-code__status-row {
+  display: flex;
+  gap: 0.625rem;
+  padding: 0.75rem;
+  border: 1px solid var(--nx-builder-border);
+  border-radius: calc(var(--radius) - 2px);
+}
+
+.nx-pb-site-code__status-icon {
+  flex-shrink: 0;
+  margin-top: 0.125rem;
+}
+
+.nx-pb-site-code__status-words > :not(:last-child),
+.nx-pb-site-code__refused-list > :not(:last-child) {
+  margin-block: 0 0.125rem;
+}
+
+/* -------------------------------------------------------------- editor */
+.nx-pb-site-code__warning-lead {
+  font-weight: 600;
+}
+
+.nx-pb-site-code__place-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.nx-pb-site-code__status-title,
+.nx-pb-site-code__place-label {
+  font-size: var(--text-sm);
+  font-weight: 500;
+  line-height: var(--text-sm--line-height);
+}
+
+/* The small muted lines: when it changed, a status's detail, a count, a hint. */
+.nx-pb-site-code__changed,
+.nx-pb-site-code__status-detail,
+.nx-pb-site-code__hint,
+.nx-pb-site-code__count {
+  font-size: var(--text-xs);
+  line-height: var(--text-xs--line-height);
+  color: var(--nx-builder-text-muted);
+}
+
+.nx-pb-site-code__count--over {
+  color: var(--nx-builder-danger);
+}
+
+.nx-pb-site-code__box {
+  resize: vertical;
+  background-color: color-mix(in oklab, var(--nx-muted) 40%, transparent);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.625;
+}
+
+/*
+ * Red-edged while it holds what can't be stored, as its list below. Written
+ * this specifically because the box keeps the textarea's own `border-input`
+ * class, and the admin styles `.border-input` outside its layers, which would
+ * otherwise outrank this rule.
+ */
+.nextly-admin .nx-pb-site-code__box.nx-pb-site-code__box--refused {
+  border-color: var(--nx-builder-danger);
+}
+
+.nx-pb-site-code__refused {
+  padding: 0.75rem;
+  border: 1px solid var(--nx-builder-border);
+  border-left: 4px solid var(--nx-builder-danger);
+  border-radius: calc(var(--radius) - 2px);
+  background-color: color-mix(in srgb, var(--nx-destructive), white 95%);
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+}
+
+.dark .nx-pb-site-code__refused {
+  background-color: color-mix(in srgb, var(--nx-destructive), black 85%);
+}
+
+.nx-pb-site-code__refused-title {
+  margin-bottom: 0.25rem;
+  font-weight: 500;
+  color: color-mix(in srgb, var(--nx-destructive), black 70%);
+}
+
+.dark .nx-pb-site-code__refused-title {
+  color: color-mix(in srgb, var(--nx-destructive), white 90%);
+}
+
+.nx-pb-site-code__refused-list {
+  padding-left: 1.25rem;
+  list-style-type: disc;
+}
+
+/* The first refusal takes focus after a check, and shows the ring. */
+.nx-pb-site-code__refusal {
+  outline-style: none;
+}
+
+.nx-pb-site-code__refusal:focus-visible {
+  box-shadow: 0 0 0 2px var(--nx-ring);
+}
+
+/* Which policy the code was checked against: a dot and a line. */
+.nx-pb-site-code__policy {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: var(--text-xs);
+  line-height: var(--text-xs--line-height);
+  color: var(--nx-builder-text-muted);
+}
+
+.nx-pb-site-code__policy-dot {
+  flex-shrink: 0;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 3.40282e38px;
+  background-color: var(--nx-muted-foreground);
+}
+
+.nx-pb-site-code__policy-dot--declared {
+  background-color: var(--nx-success);
+}
+
+/* -------------------------------------------------------------- review */
+.nx-pb-site-code__finding-box {
+  padding: 1rem;
+  border: 1px solid var(--nx-builder-border);
+  border-radius: var(--radius);
+}
+
+.nx-pb-site-code__finding-box--blocked {
+  border-left: 4px solid var(--nx-builder-warning);
+}
+
+.nx-pb-site-code__finding-title {
+  margin-bottom: 0.375rem;
+  font-size: var(--text-base);
+  font-weight: 600;
+  line-height: var(--text-base--line-height);
+}
+
+.nx-pb-site-code__finding-lead {
+  margin-bottom: 0.75rem;
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+  color: var(--nx-builder-text-muted);
+}
+
+.nx-pb-site-code__findings {
+  margin-bottom: 0.75rem;
+  border-block: 1px solid var(--nx-builder-border);
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+}
+
+.nx-pb-site-code__finding {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.125rem 0.75rem;
+  padding-block: 0.5rem;
+}
+
+.nx-pb-site-code__finding-place {
+  flex-shrink: 0;
+  width: 10rem;
+  color: var(--nx-builder-text-muted);
+}
+
+.nx-pb-site-code__finding-message {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+.nx-pb-site-code__finding-source {
+  font-size: var(--text-xs);
+  line-height: var(--text-xs--line-height);
+  white-space: nowrap;
+  color: var(--nx-builder-text-muted);
+}
+
+/* What to add to the site's policy, on the muted ground. */
+.nx-pb-site-code__allow {
+  margin-bottom: 0.75rem;
+  padding: 0.75rem;
+  border-radius: calc(var(--radius) - 2px);
+  background-color: var(--nx-muted);
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+  color: var(--nx-builder-text-muted);
+}
+
+.nx-pb-site-code__allow-link {
+  display: inline-block;
+  font-weight: 500;
+  text-decoration-line: underline;
+  text-underline-offset: 4px;
+  color: var(--nx-builder-text);
+}
+
+.nx-pb-site-code__allow-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.375rem;
+}
+
+.nx-pb-site-code__allow-lead {
+  font-weight: 500;
+  color: var(--nx-builder-text);
+}
+
+.nx-pb-site-code__allow-lines > :not(:last-child) {
+  margin-block: 0 0.25rem;
+}
+
+.nx-pb-site-code__allow-line {
+  padding: 0.125rem 0.25rem;
+  border-radius: 0.25rem;
+  background-color: var(--nx-background);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs--line-height);
+  overflow-wrap: break-word;
+  color: var(--nx-builder-text);
+}
+
+.nx-pb-site-code__understood {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+}
+
+.nx-pb-site-code__understood-box {
+  margin-top: 0.125rem;
+}
+
+/* ------------------------------------------------------------- actions */
+/* Pinned to the dialog's foot while the code above it scrolls. */
+.nx-pb-site-code__actions {
+  position: sticky;
+  bottom: -1.5rem;
+  z-index: 10;
+  margin-inline: -1.5rem;
+  margin-bottom: -1.5rem;
+  padding: 1rem 1.5rem 1.5rem;
+  border-top: 1px solid var(--nx-builder-border);
+  background-color: var(--nx-background);
+}
+
+.nx-pb-site-code__actions-row {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+
+.nx-pb-site-code__actions-hint {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-xs);
+  line-height: var(--text-xs--line-height);
+  color: var(--nx-builder-text-muted);
+}
+
+.nx-pb-site-code__actions-buttons {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.nx-pb-site-code__actions-problem {
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+  text-align: right;
+  color: var(--nx-builder-danger);
+}
+
+/* ------------------------------------------------ the CSS variable prefix */
+.nx-pb-site-prefix__row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.nx-pb-site-prefix__input {
+  width: 14rem;
+  font-family: var(--font-mono);
+}
+
+.nx-pb-site-prefix__shadows {
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+  color: var(--nx-builder-text-muted);
+}

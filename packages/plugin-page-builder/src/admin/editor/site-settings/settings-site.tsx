@@ -147,7 +147,8 @@ export function SiteSettingsDialog({
         }
       >
         <DialogContent
-          className="flex h-[min(85vh,720px)] max-w-[680px] flex-col gap-0 p-0"
+          // The builder's tokens, which site code and Advanced are drawn with.
+          className="nx-builder-tokens flex h-[min(85vh,720px)] max-w-[680px] flex-col gap-0 p-0"
           // The site's own fields (the breakpoints, the code).
           onKeyDown={keepEnterFromThePage}
         >
