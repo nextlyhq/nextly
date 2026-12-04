@@ -21,6 +21,7 @@
  *
  * @module retired-words.test
  */
+import { execFileSync } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
@@ -51,6 +52,7 @@ import {
   SCANNED,
   addedPending,
   findRetired,
+  movedSince,
   pendingAt,
   pendingBase,
   refusedAdditions,
@@ -495,6 +497,86 @@ describe("the retired words", () => {
     ).toEqual([]);
   });
 
+  it("follows a file the change only moved, and still refuses what it adds there", () => {
+    const base = {
+      "packages/builder/src/a.tsx": ["Insert a block", "Inspector"],
+    };
+    const moved = new Map([
+      ["packages/builder/src/a.tsx", "packages/builder/src/shell/a.tsx"],
+    ]);
+    // The same texts under the file's new path are the entries it had.
+    expect(
+      addedPending(
+        base,
+        { "packages/builder/src/shell/a.tsx": ["Insert a block", "Inspector"] },
+        moved
+      )
+    ).toEqual([]);
+    // A text the moved file did not list before is an addition all the same.
+    expect(
+      addedPending(
+        base,
+        {
+          "packages/builder/src/shell/a.tsx": [
+            "Insert a block",
+            "Edit breakpoints",
+          ],
+        },
+        moved
+      )
+    ).toEqual(["packages/builder/src/shell/a.tsx: Edit breakpoints"]);
+    // So is an entry in a file that did not move.
+    expect(
+      addedPending(
+        base,
+        {
+          "packages/builder/src/shell/a.tsx": ["Insert a block", "Inspector"],
+          "packages/builder/src/b.tsx": ["Inspector"],
+        },
+        moved
+      )
+    ).toEqual(["packages/builder/src/b.tsx: Inspector"]);
+    // Without the move, the entries under the new path are all additions.
+    expect(
+      addedPending(base, {
+        "packages/builder/src/shell/a.tsx": ["Insert a block", "Inspector"],
+      })
+    ).toEqual([
+      "packages/builder/src/shell/a.tsx: Insert a block",
+      "packages/builder/src/shell/a.tsx: Inspector",
+    ]);
+  });
+
+  it("reads the files a change moved from git, and only those", () => {
+    const root = mkdtempSync(join(tmpdir(), "retired-words-moves-"));
+    try {
+      const run = args =>
+        execFileSync("git", args, { cwd: root, stdio: "ignore" });
+      run(["init", "-q"]);
+      run(["config", "user.email", "test@example.com"]);
+      run(["config", "user.name", "Test"]);
+      mkdirSync(join(root, "src"));
+      writeFileSync(join(root, "src/a.tsx"), "export const a = 'Inspector';\n");
+      writeFileSync(join(root, "src/b.tsx"), "export const b = 'Insert';\n");
+      run(["add", "-A"]);
+      run(["commit", "-q", "-m", "base"]);
+      const base = execFileSync("git", ["rev-parse", "HEAD"], {
+        cwd: root,
+        encoding: "utf8",
+      }).trim();
+      mkdirSync(join(root, "src/shell"));
+      run(["mv", "src/a.tsx", "src/shell/a.tsx"]);
+      writeFileSync(join(root, "src/b.tsx"), "export const b = 'Inserted';\n");
+      run(["add", "-A"]);
+      run(["commit", "-q", "-m", "move"]);
+      expect([...movedSince(root, base)]).toEqual([
+        ["src/a.tsx", "src/shell/a.tsx"],
+      ]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("keeps a content field's words on a component's own screens", () => {
     const file = "packages/builder/src/inspector/instance-inspector-panel.tsx";
     for (const text of ["Connect to a field", "Connected to {…} field"]) {
@@ -645,10 +727,9 @@ describe("the retired words", () => {
       'const CODES = ["binding-prop-missing"];',
       'const pick = (s) => (s === "tokens" ? 1 : 2);',
     ].join("\n");
-    expect(shownTexts(source, "packages/builder/src/glossary/editor-words.ts")).toEqual([
-      "colour",
-      "size",
-    ]);
+    expect(
+      shownTexts(source, "packages/builder/src/glossary/editor-words.ts")
+    ).toEqual(["colour", "size"]);
     expect(shownTexts(source, "packages/builder/src/probe.ts")).toEqual([]);
     // The list of retired words holds rules, not words.
     expect(
