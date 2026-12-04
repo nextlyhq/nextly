@@ -212,7 +212,7 @@ export async function readableSuggestions(
         languages.target,
         document.written,
         document.fields,
-        [...open].map(([, { address }]) => address)
+        [...open].map(([, { address }]) => address as unknown as FieldPath)
       )
     ).map(path => unitKey(path as UnitAddress))
   );

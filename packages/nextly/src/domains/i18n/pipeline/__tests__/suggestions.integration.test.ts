@@ -9,6 +9,7 @@ process.env.NEXTLY_SECRET =
 
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { discardWorkingDraftForDocument } from "../../../../dispatcher/handlers/versions-methods";
 
 import {
   grantTo,
@@ -128,6 +129,7 @@ const plainFields = () => [
 const draftFields = () => [
   text({ name: "title", localized: true }),
   text({ name: "summary", localized: true }),
+  repeater({ name: "sections", fields: [text({ name: "caption" })] }),
 ];
 
 /** A component in each row of a list, and one in a group. */
@@ -1527,3 +1529,69 @@ async function sessionOf(userId: string): Promise<string> {
   );
   return `nextly_session=${token}`;
 }
+
+describe.each(SITES)(
+  "a suggestion for a row only a draft holds ($dialect, a $kind)",
+  ({ dialect, kind }) => {
+    // Broken by a discard that left the save-time prune's protection standing:
+    // the row lived in the discarded draft alone, and its suggestion outlived it.
+    it("goes with the draft that held the row when the draft is discarded", async () => {
+      await boot(dialect);
+      const document = await made(kind, "drafts", {
+        title: "Hi",
+        summary: "Long",
+        sections: [{ caption: "One" }, { caption: "Two" }],
+      });
+      await save(document, "en", { status: "published" });
+      await save(document, "es", {
+        title: "Hola",
+        summary: "Larga",
+        sections: [{ caption: "Uno" }, { caption: "Dos" }],
+        status: "published",
+      });
+      const rows = (await read(document, "en")).sections as { id: string }[];
+      const [kept, lost] = rows;
+      const id = await submitSuggestion(
+        document,
+        TRUSTED,
+        suggested({
+          address: [
+            { field: "sections" },
+            { row: lost.id },
+            { field: "caption" },
+          ],
+          value: "Dos buenas",
+          from: "Two",
+        })
+      );
+      expect(id).toBeDefined();
+      // A draft in Spanish still holds the row the live structure is about to
+      // lose, so the write that loses it spares the suggestion.
+      await save(document, "es", {
+        sections: [
+          { id: kept.id, caption: "Uno!" },
+          { id: lost.id, caption: "Dos!" },
+        ],
+      });
+      await save(document, "en", {
+        sections: [{ id: kept.id, caption: "One" }],
+        status: "published",
+      });
+      expect(await suggestionRows()).toHaveLength(1);
+      // The last draft holding the row goes: nothing keeps the row, so its
+      // suggestion goes with it.
+      await discardWorkingDraftForDocument({
+        scopeKind: kind,
+        slug: SLUGS[kind].drafts,
+        ...(kind === "collection"
+          ? { entryId: (document as { id: string }).id }
+          : {}),
+        user: { id: "ann" },
+        version: { _overwrite: true },
+        params: { locale: "es" },
+        locale: "es",
+      } as never);
+      expect(await suggestionRows()).toEqual([]);
+    });
+  }
+);

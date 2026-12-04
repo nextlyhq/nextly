@@ -902,8 +902,7 @@ describe.each(getConfiguredTestDialects())(
           RecordRow & { fieldPath: string; partState: string }
         >("nextly_translation_provenance")
       ).filter(
-        row =>
-          row.locale === "es" && row.fieldPath.startsWith("sections#")
+        row => row.locale === "es" && row.fieldPath.startsWith("sections#")
       );
       const caption = texts.find(row => row.fieldPath.endsWith(".caption"));
       const secret = texts.find(row => row.fieldPath.endsWith(".secret"));

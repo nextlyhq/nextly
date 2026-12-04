@@ -506,10 +506,7 @@ describe.each(SITES)(
     it("tell no suggestion of a text the caller may not read in a group nothing was written in", async () => {
       await boot(dialect);
       const document = await entry("pages", { title: "Hi" });
-      await suggest(document, [
-        { field: "meta" },
-        { field: "secret" },
-      ]);
+      await suggest(document, [{ field: "meta" }, { field: "secret" }]);
       expect(await unitAt(document, "es", "meta#.secret")).toMatchObject({
         value: null,
         suggestion: null,

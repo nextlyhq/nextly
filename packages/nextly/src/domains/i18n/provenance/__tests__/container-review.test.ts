@@ -90,7 +90,13 @@ async function reviewed(
   const sources = { db, kept: false } as unknown as WriteSources;
   await reviewTexts(
     db,
-    { document: DOCUMENT, locale: "es", fieldPath: "sections", ...shown },
+    {
+      document: DOCUMENT,
+      locale: "es",
+      fieldPath: "sections",
+      ...shown,
+      shown: new Set(rows.map(row => row.fieldPath)),
+    },
     sources,
     new Date()
   );

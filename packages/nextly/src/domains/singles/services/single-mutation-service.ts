@@ -1702,7 +1702,7 @@ export class SingleMutationService extends BaseService {
                     {}
                   );
             const written =
-              companion === null || row === undefined
+              companion === null || row === undefined || row === null
                 ? []
                 : sharedStructuresIn(row, companion.localizedFields);
             if (written.length > 0) {
