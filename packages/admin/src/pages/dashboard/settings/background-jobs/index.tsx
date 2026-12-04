@@ -32,10 +32,15 @@ import { SettingsLayout } from "@admin/components/features/settings/SettingsLayo
 import { PageContainer } from "@admin/components/layout/page-container";
 import { PageErrorFallback } from "@admin/components/shared/error-fallbacks";
 import { QueryErrorBoundary } from "@admin/components/shared/query-error-boundary";
+import { Link } from "@admin/components/ui/link";
+import { ROUTES } from "@admin/constants/routes";
 import { JOBS_POLL_INTERVAL_MS, useJobs } from "@admin/hooks/queries/useJobs";
 import { useCan } from "@admin/hooks/useCan";
+import { useSearchParams } from "@admin/hooks/useSearchParams";
+import { getSearchParam, type SearchParams } from "@admin/lib/search-params";
 import {
   DEFAULT_JOB_RETENTION_DAYS,
+  JOB_DISPLAY_STATUSES,
   storedStatesFor,
   type JobDisplayStatus,
   type JobWindowSize,
@@ -66,16 +71,45 @@ const DEFAULT_WINDOW: JobWindowSize = 50;
  */
 export function jobsQueryFor(
   windowSize: JobWindowSize,
-  status: JobDisplayStatus | undefined
+  status: JobDisplayStatus | undefined,
+  slug?: string
 ): ListJobsParams {
-  if (status === undefined) return { limit: windowSize };
-  return { limit: windowSize, states: storedStatesFor(status) };
+  // One kind's jobs are asked of the server too, for the same reason: the
+  // window a busier kind filled would hide this kind's rows.
+  const kind = slug === undefined ? {} : { slug };
+  if (status === undefined) return { limit: windowSize, ...kind };
+  return { limit: windowSize, states: storedStatesFor(status), ...kind };
+}
+
+/**
+ * The filter a link to this screen asks for: `?slug=` names one kind of job,
+ * and `?status=` one display status. A failed job's alert links here with
+ * both. A blank slug, or a status the screen does not show, asks for nothing
+ * rather than an empty table.
+ */
+export function jobsFilterFromUrl(params: SearchParams): {
+  slug?: string;
+  status?: JobDisplayStatus;
+} {
+  const slug = getSearchParam(params, "slug")?.trim() ?? "";
+  const status = getSearchParam(params, "status");
+  const shown = JOB_DISPLAY_STATUSES.find(known => known === status);
+  return {
+    ...(slug === "" ? {} : { slug }),
+    ...(shown === undefined ? {} : { status: shown }),
+  };
 }
 
 export const BackgroundJobsContent: React.FC = () => {
   const canRead = useCan("manage-background-jobs");
+  const fromUrl = jobsFilterFromUrl(useSearchParams());
+  // The kind is the URL's alone, so the way back to every kind is a link. The
+  // status starts as the URL asks and is then the select's to change.
+  const slug = fromUrl.slug;
   const [windowSize, setWindowSize] = useState<JobWindowSize>(DEFAULT_WINDOW);
-  const [status, setStatus] = useState<JobDisplayStatus | undefined>();
+  const [status, setStatus] = useState<JobDisplayStatus | undefined>(
+    fromUrl.status
+  );
 
   /*
    * The status filter is sent to the SERVER, not only applied to what came
@@ -89,7 +123,7 @@ export const BackgroundJobsContent: React.FC = () => {
    * below separates the ones sharing a state.
    */
   const { data, isLoading, isError, error, isPlaceholderData } = useJobs(
-    jobsQueryFor(windowSize, status),
+    jobsQueryFor(windowSize, status, slug),
     { enabled: canRead }
   );
 
@@ -139,7 +173,24 @@ export const BackgroundJobsContent: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <JobFailureSummary linkToMonitor={false} limit={windowSize} />
+      <JobFailureSummary
+        linkToMonitor={false}
+        limit={windowSize}
+        {...(slug === undefined ? {} : { slug })}
+      />
+
+      {slug !== undefined && (
+        <p className="text-sm text-muted-foreground" role="status">
+          Showing only{" "}
+          <span className="font-medium text-foreground">{slug}</span> jobs.{" "}
+          <Link
+            href={ROUTES.SETTINGS_BACKGROUND_JOBS}
+            className="font-medium underline underline-offset-4"
+          >
+            Show every kind
+          </Link>
+        </p>
+      )}
 
       <JobsTable
         rows={visible}
