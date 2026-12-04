@@ -111,6 +111,12 @@ export interface AnswerContext {
     readonly to: string;
     readonly removableFrom: string;
   };
+  /**
+   * Lines of Markdown the answer says first, under its heading: what to do
+   * next when the data alone doesn't say it, as for a run started in the
+   * background. Written by the adapter, never from the data.
+   */
+  readonly lead?: readonly string[];
 }
 
 /** `text` on one line, with the characters Markdown would read as markup escaped. */
@@ -409,6 +415,7 @@ export function answerText(data: unknown, context: AnswerContext): string {
       ""
     );
   }
+  if (context.lead) lines.push(...context.lead, "");
   lines.push(
     ...bodyLines(data, context.adminOrigin, context.paged === true),
     ...pageLines(data, context.paged === true)

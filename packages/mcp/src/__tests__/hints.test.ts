@@ -29,21 +29,35 @@ const EXPECTED: Readonly<
   // change: an update that can be undone, and a delete that destroys.
   update_thing: [false, false, true, false],
   delete_thing: [false, true, true, false],
+  // change, raised to critical for some runs: hints follow the operation's
+  // effects, whatever level a run reaches.
+  update_published: [false, false, true, false],
   // critical: reaching outside the site is open-world.
   run_webhook: [false, false, false, true],
   purge_things: [false, true, false, true],
 };
 
+/** The tools that can reach critical, which the AI-app door never serves. */
+const CRITICAL = ["purge_things", "run_webhook", "update_published"];
+
 describe("hints from the risk level", () => {
+  // Judged on the site's command door, which serves every level; the AI-app
+  // door serves the same tools less the critical ones.
   it("covers every served tool, so no tool goes unchecked", () => {
-    const served = fixtureToolSet()
-      .tools.map(tool => tool.name)
-      .sort();
-    expect(served).toEqual(Object.keys(EXPECTED).sort());
+    const names = (door: "site" | "chat"): string[] =>
+      fixtureToolSet({}, door)
+        .tools.map(tool => tool.name)
+        .sort();
+    expect(names("site")).toEqual(Object.keys(EXPECTED).sort());
+    expect(names("chat")).toEqual(
+      Object.keys(EXPECTED)
+        .filter(name => !CRITICAL.includes(name))
+        .sort()
+    );
   });
 
   it("sets all four hints on every tool, each as the table says", () => {
-    for (const tool of fixtureToolSet().tools) {
+    for (const tool of fixtureToolSet({}, "site").tools) {
       const [readOnlyHint, destructiveHint, idempotentHint, openWorldHint] =
         EXPECTED[tool.name] ?? [];
       // Exactly the four keys, each a boolean: none left to the protocol's defaults.
