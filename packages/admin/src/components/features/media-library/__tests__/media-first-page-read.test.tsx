@@ -234,6 +234,38 @@ describe("Media's first page, read ahead", () => {
     expect(asked()).toHaveLength(1);
   });
 
+  /**
+   * A passing failure is not the answer: the admin's reads retry a 503 by
+   * their own rule, so the screen waiting on the entry asks again as it asks,
+   * as it would after an expired session.
+   */
+  it("failed for a passing reason while the screen reads it, is asked again as the screen asks", async () => {
+    const client = adminClient();
+    const early = held();
+    network
+      .mockImplementationOnce(() => early.response)
+      .mockImplementationOnce(() => Promise.resolve(listOf("recovered")));
+    startMediaFirstPage();
+    const screen = screenReads(client);
+    early.answer(refusal(503, "SERVICE_UNAVAILABLE"));
+    await waitFor(() =>
+      expect(ids(screen.result.current.data)).toEqual(["recovered"])
+    );
+    expect(screen.result.current.isError).toBe(false);
+  });
+
+  it("failed for a passing reason with no screen reading it, is asked again by the next start", async () => {
+    adminClient();
+    network.mockImplementation(() =>
+      Promise.resolve(refusal(503, "SERVICE_UNAVAILABLE"))
+    );
+    startMediaFirstPage();
+    await waitFor(() => expect(asked()).toHaveLength(1));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    startMediaFirstPage();
+    await waitFor(() => expect(asked()).toHaveLength(2));
+  });
+
   it("refused with no screen reading it, leaves nothing behind and moves no one", async () => {
     const client = adminClient();
     network.mockImplementationOnce(() =>
