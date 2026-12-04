@@ -4,7 +4,10 @@ import type {
   TableDefinition,
 } from "@nextlyhq/plugin-sdk/schema";
 
-import { version as PLUGIN_VERSION } from "../../package.json";
+import {
+  nextly as PLUGIN_DECLARATION,
+  version as PLUGIN_VERSION,
+} from "../../package.json";
 import { AI_PLUGIN_NAME } from "../name";
 
 import { migrations } from "./migrations";
@@ -30,9 +33,13 @@ export const aiSchema: {
 const definition: PluginDefinition = definePlugin({
   name: AI_PLUGIN_NAME,
   version: PLUGIN_VERSION,
-  nextly: `>=${PLUGIN_VERSION}`,
+  // The same Nextly range as the plugin `ai(...)` returns: its declaration's.
+  nextly: PLUGIN_DECLARATION.core,
   schemaVersion: SCHEMA_VERSION,
   contributes: { schema: aiSchema },
 });
 
+// Loaded by its path, not imported: `nextly migrate:create --plugin` reads
+// this file's default export.
+// fallow-ignore-next-line unused-export
 export default definition;

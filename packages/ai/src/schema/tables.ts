@@ -75,6 +75,9 @@ type KeysColumns = Id & {
  * the key encrypted under the site's secret, its last four characters (all
  * that is ever shown again), who set it and when. One per provider.
  */
+// Exported for the `keys` folder, which reads and writes it. Until that folder
+// has work in it, only `AI_TABLES` below uses it.
+// fallow-ignore-next-line unused-export
 export const keys: TableDefinition<"keys", KeysColumns> = defineTable<
   "keys",
   KeysColumns
@@ -117,6 +120,9 @@ type UsageColumns = Id & {
  * `2026-12`) is what the usage page and the monthly totals read by, so it is
  * indexed with the person and with the task.
  */
+// Exported for the `ledger` and `budgets` folders, which reads and writes it. Until that folder
+// has work in it, only `AI_TABLES` below uses it.
+// fallow-ignore-next-line unused-export
 export const usage: TableDefinition<"usage", UsageColumns> = defineTable<
   "usage",
   UsageColumns
@@ -167,6 +173,9 @@ type UsageMonthlyColumns = Id & {
  * The ledger's monthly totals, which the ledger's rows roll into once they are
  * older than the months kept, by month, person, task and model.
  */
+// Exported for the `ledger` and `budgets` folders, which reads and writes it. Until that folder
+// has work in it, only `AI_TABLES` below uses it.
+// fallow-ignore-next-line unused-export
 export const usageMonthly: TableDefinition<
   "usage_monthly",
   UsageMonthlyColumns
@@ -214,6 +223,9 @@ type SuggestionsColumns = Id &
  * where it goes (collection, entry, field, language), the proposed value, the
  * target's content hash when the task ran, the run, and its review.
  */
+// Exported for the `suggestions` folder, which reads and writes it. Until that folder
+// has work in it, only `AI_TABLES` below uses it.
+// fallow-ignore-next-line unused-export
 export const suggestions: TableDefinition<"suggestions", SuggestionsColumns> =
   defineTable<"suggestions", SuggestionsColumns>(
     "suggestions",
@@ -255,6 +267,9 @@ type CacheColumns = Id &
  * The task's owner and name are columns of their own, so one task's entries
  * can be cleared without reading the rest.
  */
+// Exported for the `cache` folder, which reads and writes it. Until that folder
+// has work in it, only `AI_TABLES` below uses it.
+// fallow-ignore-next-line unused-export
 export const cache: TableDefinition<"cache", CacheColumns> = defineTable<
   "cache",
   CacheColumns
