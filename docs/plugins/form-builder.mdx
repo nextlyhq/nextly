@@ -146,6 +146,34 @@ no place for, or one that isn't text, stops the app at start-up with the option 
 Words a form's author wrote (a placeholder, an Other choice's words, the button, the
 confirmation message) always come first, in each language the form is written in.
 
+#### Changing the words in the admin
+
+Authors change the same words without code, in **Forms → Visitor words**. The screen lists
+every word under where visitors meet it, each box showing its default as its placeholder:
+the developer's word from the `words` option where there is one (marked "Set in code"),
+otherwise the plugin's. Type in a box to change the word, or leave it empty (**Use default**)
+to keep the default. Where the site has more than one language, the header's **Words in**
+select switches language; each language is saved on its own, and switching with unsaved
+changes asks first. A save reaches every page that shows a form on its next view, with no
+redeploy.
+
+For each word, a visitor reads the first of: the word saved on the screen for the page's
+language, then the `words` option's, then the plugin's, then English, each looked up by the
+exact language code and then its base language. A word saved for one language is never shown
+in another.
+
+A word for a number of picks must keep its placeholders: "Choose `{min}` to `{max}`." can't
+be saved without `{max}`, and the screen says so beside the box. A placeholder the word has
+no number for, such as `{count}`, is refused too, and a word is at most 200 characters.
+
+The screen and its route need the **Change the words visitors see on forms** permission
+(`edit-form-words`), which the built-in Admin role holds; grant it to other roles on the Roles
+screen. The words are kept in the plugin's hidden `form-visitor-words` Single, which only the
+screen writes. Existing installations receive it through their migrations: run
+`nextly migrate:create` and then `nextly migrate` (or `nextly db:sync` in development). Until
+then, forms show the `words` option's and the plugin's words, and the server log says the
+migration is waiting.
+
 ### Collection Overrides
 
 You can add custom fields to the Forms or Submissions collections, or restrict access control.
