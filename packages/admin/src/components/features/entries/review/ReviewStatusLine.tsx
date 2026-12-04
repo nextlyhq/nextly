@@ -140,8 +140,10 @@ function StageWords({
   const stage = live ? changesIn(label) : label;
   return (
     <>
+      {/* A line of running text, so a long "waiting for" wraps as words do;
+          the stage's shape sits inline in it. */}
       <p
-        className="flex items-center gap-1.5 text-xs text-muted-foreground"
+        className="text-xs text-muted-foreground"
         data-testid="review-status-line"
       >
         {live ? "Published" : "Draft"}
@@ -150,7 +152,12 @@ function StageWords({
         {shape === null ? (
           stage
         ) : (
-          <StageShape shape={shape} label={stage} colour={part.stageColour} />
+          <StageShape
+            shape={shape}
+            label={stage}
+            colour={part.stageColour}
+            className="align-middle"
+          />
         )}
         {waiting === null ? null : ` · waiting for ${waiting}`}
       </p>
