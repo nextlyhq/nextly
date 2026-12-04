@@ -54,8 +54,6 @@ import {
 } from "../usage-health-service";
 import { indexIsWhole } from "../usage-index-health";
 
-import { settleDefaultLayout } from "./settle-default-layout";
-
 /** A provider with no forms of its own to read: only its id matters here. */
 function provider(id: string): FormProvider {
   return {
@@ -287,9 +285,13 @@ describe.each(getConfiguredTestDialects())(
         seedPublic: true,
       });
       const t = current;
-      await settleDefaultLayout(() =>
-        ensureDefaultLayout({ nextly: t.nextly, slugs: SLUGS, warn: () => {} })
-      );
+      // The boot waited for its own seed, so the default is settled here
+      // and the case begins from it rather than racing it.
+      await ensureDefaultLayout({
+        nextly: t.nextly,
+        slugs: SLUGS,
+        warn: () => {},
+      });
       const owner = await person(t, "owner");
       const nobody = await person(t, "nobody");
       const create = async (
