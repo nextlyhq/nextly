@@ -292,6 +292,12 @@ choices (all experimental):
   until it has (shown in the stored order after a moment if the script never runs). With
   JavaScript off the choices are in the order stored. The builder's preview shows the stored
   order.
+  - **Keep in place**: while the choices shuffle, each option's row has a **Keep in place**
+    box. An option with `keepInPlace: true` stays at its place in the stored list while the
+    others move around it, such as "None of the above" last or "Prefer not to say" first.
+    Dragging the option to another row moves the place it keeps. The setting is kept, unused,
+    while **Shuffle choices** is off. A `keepInPlace` that isn't `true` or `false` is refused
+    when the form is saved.
 
 A `select` with `allowMultiple` can ask for a number of picks (experimental):
 `choiceLimits: { min?, max? }`, in the builder **Fewest picks** and **Most picks** under its

@@ -102,6 +102,7 @@ const FORM_OPTION_DRAWING = z.object({
   description: z.string().max(2000).optional().catch(undefined),
   image: z.string().min(1).max(200).optional().catch(undefined),
   icon: z.string().min(1).max(200).optional().catch(undefined),
+  keepInPlace: z.boolean().optional().catch(undefined),
 } satisfies Record<keyof FormFieldOption, z.ZodType>);
 
 /** A choice field's "Other" choice, as the canvas draws it. */
