@@ -76,14 +76,14 @@ import {
   useHeldComponentSettings,
   useLeavingWithHeldSettings,
 } from "./component-setting-hold";
-import { useConditionedPage } from "./conditioned-page";
-import { useCopySource } from "./copy-source";
+import { useConditionedPage } from "./conditions/conditioned-page";
 import {
   editorStrip,
   pageConditionsSourceOf,
   useAppliedConditionsSwitch,
   useConditionServices,
-} from "./editor-conditions";
+} from "./conditions/editor-conditions";
+import { useCopySource } from "./copy-source";
 import { editorInspector } from "./editor-inspector";
 import {
   EditorInsertPicker,

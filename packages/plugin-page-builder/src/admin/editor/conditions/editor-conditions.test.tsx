@@ -5,7 +5,7 @@
  * is on and can be, and the strip above the canvas that says so while it is,
  * under a template's Previewing row or alone.
  *
- * @module admin/editor/editor-conditions.test
+ * @module admin/editor/conditions/editor-conditions.test
  */
 import type {
   AppliedConditions,
@@ -42,7 +42,7 @@ vi.mock("./page-conditions-read", () => ({
   },
 }));
 
-vi.mock("./template-preview-strip", () => ({
+vi.mock("../template-preview-strip", () => ({
   TemplatePreviewStrip: ({ visitor }: { visitor?: React.ReactNode }) => (
     <div data-testid="previewing">
       Previewing
@@ -51,7 +51,7 @@ vi.mock("./template-preview-strip", () => ({
   ),
 }));
 
-vi.mock("../loop-collections-client", () => ({
+vi.mock("../../loop-collections-client", () => ({
   loopCollectionsIn: () => () => Promise.resolve([]),
 }));
 

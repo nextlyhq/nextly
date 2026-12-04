@@ -22,7 +22,7 @@ import {
 } from "@nextlyhq/builder/shell";
 import { useMemo } from "react";
 
-import { useSettledEntry, type TemplatePreview } from "./use-template-preview";
+import { useSettledEntry, type TemplatePreview } from "../use-template-preview";
 
 /** The page as drawn, and which of its blocks are conditioned. */
 export interface ConditionedPage {

@@ -5,7 +5,7 @@
  * visitor view is on, what it says the conditions did, and why the view
  * can't be turned on where it can't.
  *
- * @module admin/editor/conditions-strip.test
+ * @module admin/editor/conditions/conditions-strip.test
  */
 import type { AppliedConditions } from "@nextlyhq/builder/shell";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";

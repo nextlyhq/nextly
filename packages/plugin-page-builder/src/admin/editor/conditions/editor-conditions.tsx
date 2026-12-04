@@ -5,7 +5,7 @@
  * strip above the canvas, and the author's "Preview as visitor", which
  * applies a document's conditions for the entry it is previewed with.
  *
- * @module @nextlyhq/plugin-page-builder/admin/editor/editor-conditions
+ * @module @nextlyhq/plugin-page-builder/admin/editor/conditions/editor-conditions
  */
 import type { BlockDocument, DocumentKind } from "@nextlyhq/blocks-engine";
 import {
@@ -15,28 +15,28 @@ import {
 } from "@nextlyhq/builder/shell";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
-import { loopCollectionsIn } from "../loop-collections-client";
+import { loopCollectionsIn } from "../../loop-collections-client";
+import type { useCanvasEntryIdentity } from "../canvas/canvas-entry";
+import type { ContentServices } from "../editor-services";
+import {
+  TemplatePreviewStrip,
+  type useTemplatePreviewState,
+} from "../template-preview-strip";
+import {
+  focusPreviewMenu,
+  type VisitorPreview,
+} from "../top-bar/preview-button";
 
-import type { useCanvasEntryIdentity } from "./canvas/canvas-entry";
 import type { ConditionedPage } from "./conditioned-page";
 import {
   VisitorStrip,
   visitorStripWords,
   visitorUnavailable,
 } from "./conditions-strip";
-import type { ContentServices } from "./editor-services";
 import {
   usePageConditionsRead,
   type PageConditionsSource,
 } from "./page-conditions-read";
-import {
-  TemplatePreviewStrip,
-  type useTemplatePreviewState,
-} from "./template-preview-strip";
-import {
-  focusPreviewMenu,
-  type VisitorPreview,
-} from "./top-bar/preview-button";
 
 /**
  * What the canvas's condition badges judge with: the inspector's own read of

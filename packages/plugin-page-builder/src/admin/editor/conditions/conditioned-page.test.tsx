@@ -7,7 +7,7 @@
  * drops out or shows that its conditions hide; a SWITCH to another entry, or
  * a read that failed, draws none of the entry until both reads have answered.
  *
- * @module admin/editor/conditioned-page.test
+ * @module admin/editor/conditions/conditioned-page.test
  */
 import {
   ENTRY_CONTENT_SLOT,
@@ -21,7 +21,7 @@ import { renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { useConditionedPage } from "./conditioned-page";
-import type { PreviewChip, TemplatePreview } from "./use-template-preview";
+import type { PreviewChip, TemplatePreview } from "../use-template-preview";
 
 /** The articles template: Entry content drawing Body, unconditioned. */
 const TEMPLATE: BlockDocument = {

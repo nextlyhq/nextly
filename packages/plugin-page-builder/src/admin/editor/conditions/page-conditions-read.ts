@@ -5,13 +5,13 @@
  * visibility conditions: asked each time the author applies them, so the page
  * is checked as it is published now.
  *
- * @module admin/editor/page-conditions-read
+ * @module admin/editor/conditions/page-conditions-read
  */
 
 import type { PreviewedEntry } from "@nextlyhq/builder/shell";
 import { useEffect, useState } from "react";
 
-import { readConditionsPreview } from "../conditions-preview-client";
+import { readConditionsPreview } from "../../conditions-preview-client";
 
 /** The page being edited: its collection and its id. */
 export interface PageConditionsSource {
