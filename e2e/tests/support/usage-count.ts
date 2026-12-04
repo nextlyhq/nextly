@@ -36,18 +36,34 @@ export async function writeHeaders(
  */
 export async function countEveryPage(api: APIRequestContext): Promise<void> {
   const headers = await writeHeaders(api);
-  await expect
-    .poll(
-      async () => {
-        const counted = await api.post(`${PLUGIN}/shared-styles/count`, {
-          headers,
-          data: {},
-        });
-        expect(counted.ok(), await counted.text()).toBe(true);
-        const body = (await counted.json()) as { item: { whole: boolean } };
-        return body.item.whole;
-      },
-      { timeout: 60_000 }
-    )
-    .toBe(true);
+  // Each answer as it came, so a count that never comes whole says why: a
+  // run that never started (`ran` false), one still going (`counting`), or
+  // an index nothing will make whole (neither).
+  const answers: string[] = [];
+  try {
+    await expect
+      .poll(
+        async () => {
+          const counted = await api.post(`${PLUGIN}/shared-styles/count`, {
+            headers,
+            data: {},
+          });
+          expect(counted.ok(), await counted.text()).toBe(true);
+          const { item } = (await counted.json()) as {
+            item: { ran: boolean; whole: boolean; counting: boolean };
+          };
+          answers.push(
+            `ran ${String(item.ran)}, whole ${String(item.whole)}, counting ${String(item.counting)}`
+          );
+          return item.whole;
+        },
+        { timeout: 60_000 }
+      )
+      .toBe(true);
+  } catch (error) {
+    throw new Error(
+      `The pages were never counted whole; each answer: ${answers.join("; ")}`,
+      { cause: error }
+    );
+  }
 }
