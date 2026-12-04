@@ -358,7 +358,10 @@ export async function openEditorWith(
  * "No header yet" band; then the first block keeps its place for half a
  * second.
  */
-async function headerSettled(page: Page, firstId: string): Promise<void> {
+export async function headerSettled(
+  page: Page,
+  firstId: string
+): Promise<void> {
   const root = await canvasRoot(page);
   await expect(
     root
