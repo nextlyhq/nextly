@@ -43,8 +43,11 @@
  * ```
  */
 
+import { container } from "../di/container";
+import { isServicesRegistered } from "../di/service-access";
 import { NextlyError } from "../errors/nextly-error";
 import { env } from "../lib/env";
+import { consoleLogger } from "../shared/types";
 
 import { LocalStorageAdapter } from "./adapters/local-adapter";
 import { LocalPrivateStore } from "./adapters/local-private-store";
@@ -981,7 +984,20 @@ export class MediaStorage {
 // Singleton Management
 // ============================================================
 
-let storageInstance: MediaStorage | null = null;
+/**
+ * The storage, held on `globalThis` under a registry symbol rather than in this
+ * module, so every copy of the module in one process reads the same one. A
+ * bundler can load this file more than once: an app's instrumentation and its
+ * routes are separate entries, and a workspace that compiles Nextly's source
+ * beside its built output holds a copy of each. The boot initializes storage
+ * in one copy, and a route served by another must reach that storage, not
+ * build an empty one that knows no private collection.
+ */
+const MEDIA_STORAGE = Symbol.for("nextly.mediaStorage");
+const held = globalThis as { [MEDIA_STORAGE]?: MediaStorage };
+
+/** The name the boot registers its storage under in the services container. */
+const REGISTERED_STORAGE = "mediaStorage";
 
 /**
  * Initialize the global MediaStorage instance with plugins.
@@ -1005,15 +1021,20 @@ let storageInstance: MediaStorage | null = null;
 export function initializeMediaStorage(
   config?: MediaStorageConfig
 ): MediaStorage {
-  storageInstance = new MediaStorage(config);
-  return storageInstance;
+  const storage = new MediaStorage(config);
+  held[MEDIA_STORAGE] = storage;
+  return storage;
 }
 
 /**
  * Get the global MediaStorage instance.
  *
- * Returns the initialized MediaStorage singleton. If not yet initialized,
- * creates a new instance without plugins (which will throw errors on upload).
+ * Returns the storage the booted services registered, the same one a plugin's
+ * private files go through; else the one `initializeMediaStorage` set up, from
+ * whichever copy of this module set it. Before anything is set up (a script,
+ * or code that runs ahead of the boot) it creates one without plugins. After
+ * the boot that is never right, as such a storage knows no private
+ * collection, so it is still answered but the log says so.
  *
  * @returns The MediaStorage instance
  *
@@ -1030,10 +1051,19 @@ export function initializeMediaStorage(
  * ```
  */
 export function getMediaStorage(): MediaStorage {
-  if (!storageInstance) {
-    storageInstance = new MediaStorage();
+  if (container.has(REGISTERED_STORAGE)) {
+    return container.get<MediaStorage>(REGISTERED_STORAGE);
   }
-  return storageInstance;
+  const storage = held[MEDIA_STORAGE];
+  if (storage) return storage;
+  if (isServicesRegistered()) {
+    consoleLogger.error(
+      "[Nextly] Services are registered but no media storage was set up, so an empty one without storage plugins or private collections is used. Private file routes will refuse."
+    );
+  }
+  const empty = new MediaStorage();
+  held[MEDIA_STORAGE] = empty;
+  return empty;
 }
 
 /**
@@ -1051,5 +1081,5 @@ export function getMediaStorage(): MediaStorage {
  * ```
  */
 export function resetMediaStorage(): void {
-  storageInstance = null;
+  delete held[MEDIA_STORAGE];
 }
