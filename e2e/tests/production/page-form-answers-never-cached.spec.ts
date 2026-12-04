@@ -137,7 +137,9 @@ test.describe("a form refused on its page", () => {
       expect(answered.headers()["cache-control"]).toContain("no-store");
       // The answer is the visitor's own: their text, as text.
       await expect(visitorPage.getByLabel(/^Name/)).toHaveValue(ANSWER);
-      await expect(visitorPage.locator("#form-uncached-invalid")).toBeVisible();
+      await expect(
+        visitorPage.locator("#form-uncached-invalid:visible")
+      ).toBeVisible();
 
       // The page as every other visitor is served it: still cached, and
       // holding none of it.

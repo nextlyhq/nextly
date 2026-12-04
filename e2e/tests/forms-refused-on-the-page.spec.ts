@@ -113,7 +113,7 @@ async function sendWithTwoRefusals(visitorPage: Page, name: string) {
 
 /** What the page shows once the server refused Days and Topic. */
 async function expectTwoRefusals(visitorPage: Page, name: string) {
-  const summary = visitorPage.locator("#form-redraw-invalid");
+  const summary = visitorPage.locator("#form-redraw-invalid:visible");
   await expect(summary).toBeVisible({ timeout: 30_000 });
   // The summary names both, each linking to its field, and has focus.
   const links = summary.getByRole("link");
@@ -177,7 +177,10 @@ test.describe("a Forms form refused on its page", () => {
         timeout: 30_000,
       });
       // Before any send: no summary, and no reason in sight.
-      await expect(visitorPage.locator("#form-redraw-invalid")).toHaveCount(0);
+      // Hidden or not: the page holds no summary at all.
+      await expect(visitorPage.locator("[data-nx-form-problems]")).toHaveCount(
+        0
+      );
 
       await sendWithTwoRefusals(visitorPage, MARKED_UP);
       // The page answered the post with itself, at the summary.
@@ -193,7 +196,10 @@ test.describe("a Forms form refused on its page", () => {
       // The page itself holds no one's answers: nothing was kept.
       await visitorPage.goto(`/${slug}`);
       await expect(visitorPage.getByLabel(/^Name/)).toHaveValue("");
-      await expect(visitorPage.locator("#form-redraw-invalid")).toHaveCount(0);
+      // Hidden or not: the page holds no summary at all.
+      await expect(visitorPage.locator("[data-nx-form-problems]")).toHaveCount(
+        0
+      );
     } finally {
       await context.close();
     }
@@ -219,7 +225,7 @@ test.describe("a Forms form refused on its page", () => {
       // Past the browser's and the page script's own checks: these answers
       // are the server's to refuse.
       await visitorPage
-        .locator("form:has(#form-redraw-sent)")
+        .locator('form:has([data-nx-form-result="sent"])')
         .evaluate(form => {
           (form as HTMLFormElement).noValidate = true;
         });

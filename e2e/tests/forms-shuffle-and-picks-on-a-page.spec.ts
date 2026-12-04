@@ -276,7 +276,7 @@ test.describe("a shuffled set of checkboxes asking for 2 to 3 picks", () => {
       // The page answers the post with itself, the refusal summary focused
       // and the field's reason beside it.
       await expect(visitorPage).toHaveURL(/#form-toppings-invalid$/);
-      const summary = visitorPage.locator("#form-toppings-invalid");
+      const summary = visitorPage.locator("#form-toppings-invalid:visible");
       await expect(summary.getByRole("link")).toHaveText([/^Toppings: /]);
       await expect(summary).toBeFocused();
       const reason = visitorPage
