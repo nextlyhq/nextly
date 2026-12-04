@@ -326,8 +326,12 @@
   white-space: normal;
 }
 
-/* "+ New collection template", muted until pointed at. */
-.nx-pb-templates-group__new {
+/*
+ * "+ New collection template", and the header & footer group's "+ New
+ * header & footer", muted until pointed at.
+ */
+.nx-pb-templates-group__new,
+.nx-pb-hf__new {
   display: flex;
   align-items: center;
   gap: 0.5rem;
@@ -341,11 +345,13 @@
 
 @media (hover: hover) {
   .nx-pb-templates-group__row:hover,
-  .nx-pb-templates-group__new:hover {
+  .nx-pb-templates-group__new:hover,
+  .nx-pb-hf__new:hover {
     background-color: var(--nx-builder-hover);
   }
 
-  .nx-pb-templates-group__new:hover {
+  .nx-pb-templates-group__new:hover,
+  .nx-pb-hf__new:hover {
     color: var(--nx-builder-text);
   }
 }
