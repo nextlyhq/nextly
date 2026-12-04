@@ -37,7 +37,6 @@ const UTILITY_COUNTS: Readonly<Record<string, number>> = {
   "BlocksEditor.tsx": 8,
   "PageBuilderView.tsx": 3,
   "canvas/site-canvas.tsx": 2,
-  "design/design-panel.tsx": 2,
   "header-footer/double-header-notice.tsx": 2,
   "header-footer/empty-region-bands.tsx": 2,
   "header-footer/header-footer-group.tsx": 106,
@@ -55,15 +54,11 @@ const UTILITY_COUNTS: Readonly<Record<string, number>> = {
   "page-settings/settings-dialog.tsx": 60,
   "page-settings/settings-fields.tsx": 17,
   "page-settings/settings-general.tsx": 59,
-  "panels/collection-templates-group.tsx": 63,
-  "panels/pages-panel.tsx": 108,
   "shared/rename-field.tsx": 4,
   "site-settings/breakpoint-removal-step.tsx": 145,
   "site-settings/breakpoint-undo-step.tsx": 54,
   "site-settings/settings-homepage.tsx": 10,
   "site-settings/settings-site.tsx": 50,
-  "site-settings/site-code-settings.tsx": 222,
-  "site-settings/site-css-prefix-setting.tsx": 40,
   "templates/template-preview-strip.tsx": 9,
   "top-bar/editor-more-menu.tsx": 4,
   "top-bar/editor-search.tsx": 15,
@@ -78,10 +73,6 @@ const UTILITY_COUNTS: Readonly<Record<string, number>> = {
  * outside this folder, each with the reason it stands.
  */
 const EXCEPTIONS: Readonly<Record<string, string>> = {
-  // The Pages panel's menu item takes its caller's classes: every caller is
-  // a className in this folder, which this test reads where it is written.
-  "panels/pages-panel.tsx: className":
-    "a component forwarding its callers' classes, each read at its caller",
   // The plugin's one red for a destructive confirm, shared with the admin's
   // own dialogs outside the editor, which keep the admin's utilities.
   "site-settings/breakpoint-removal-step.tsx: DESTRUCTIVE_CONFIRM_CLASS (../../destructive-confirm)":
