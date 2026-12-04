@@ -167,6 +167,37 @@ function listedOf(reading: CleanUpReading): {
   return { ...found, order: ordered };
 }
 
+/**
+ * What the dialog lists. The colours no counted page uses join the list once
+ * the pages no count covers are read and none of them uses them either;
+ * unread, nothing is listed and nothing can be removed, since none can be
+ * called unused.
+ */
+function shownList(
+  candidates: ReturnType<typeof listedOf>,
+  read: UncountedRead | undefined
+): { listed: Listed[]; notListable: boolean; readingUncounted: boolean } {
+  const waiting = candidates.uncounted.length > 0;
+  if (waiting && read?.kind === "unchecked") {
+    return { listed: [], notListable: true, readingUncounted: false };
+  }
+  if (read?.kind === "checked") {
+    const unused = candidates.uncounted.filter(
+      colour => !read.used.has(colour.identity)
+    );
+    return {
+      listed: inPanelOrder(candidates.order, [...candidates.listed, ...unused]),
+      notListable: false,
+      readingUncounted: false,
+    };
+  }
+  return {
+    listed: candidates.listed,
+    notListable: false,
+    readingUncounted: !candidates.counting && read?.kind === "reading",
+  };
+}
+
 /** Some of `order`'s colours, in its order. */
 function inPanelOrder(
   order: readonly Listed[],
@@ -265,22 +296,10 @@ function CleanUpDialog({
     reading.usage?.access,
     candidates.uncounted.map(colour => colour.identity)
   );
-  // The colours no counted page uses join the list once the pages no count
-  // covers are read and none of them uses them either; unread, nothing is
-  // listed and nothing can be removed, since none can be called unused.
-  const notListable =
-    candidates.uncounted.length > 0 && uncountedRead?.kind === "unchecked";
-  const readingUncounted = !counting && uncountedRead?.kind === "reading";
-  const listed = notListable
-    ? []
-    : uncountedRead?.kind === "checked"
-      ? inPanelOrder(candidates.order, [
-          ...candidates.listed,
-          ...candidates.uncounted.filter(
-            colour => !uncountedRead.used.has(colour.identity)
-          ),
-        ])
-      : candidates.listed;
+  const { listed, notListable, readingUncounted } = shownList(
+    candidates,
+    uncountedRead
+  );
   const chosen = listed
     .filter(colour => !unticked.has(colour.identity))
     .map(colour => colour.identity);
