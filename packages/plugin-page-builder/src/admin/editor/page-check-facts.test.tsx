@@ -119,7 +119,7 @@ describe("the facts of the open page", () => {
       {
         area: "header",
         nodeIds: ["own"],
-        said: "This page shows two headers: the site header (Main) and a header block on the page.",
+        said: "This page shows two headers: the site header and a header block on the page.",
       },
     ]);
     expect(result.current.pageData).toEqual({

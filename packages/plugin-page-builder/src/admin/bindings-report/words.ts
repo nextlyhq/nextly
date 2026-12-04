@@ -88,7 +88,7 @@ export function whatChanged(row: BindingsToFixRow, entryLabel: string): string {
   if (codes.has("binding-fallback-invalid")) {
     return `Its fallback isn’t a valid ${row.propLabel} any more`;
   }
-  return "This binding no longer fits";
+  return "This connection no longer fits";
 }
 
 /** A value short enough to quote, or `undefined`. */
@@ -104,7 +104,7 @@ export function visitorsSee(row: BindingsToFixRow): string {
     case "fallback":
       return quoted(row.shows.value) ?? "its fallback";
     case "nothing":
-      return "nothing: the binding fills no prop";
+      return "nothing: the connection fills no setting";
     default: {
       const own = quoted(row.shows.value);
       return own === undefined

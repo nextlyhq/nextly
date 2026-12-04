@@ -365,6 +365,8 @@ export function rewriteInstallFor(
     limits: () => opts.limits ?? DEFAULT_LIMITS,
     // The site's blocks, as the composition judges them.
     blocks: composition.blocks,
+    // The site's styles, so a copy turned into blocks keeps its style.
+    siteClasses: async () => (await composition.siteDefinitions?.())?.classes,
     // The plugin's own service, so a converted document's history names the
     // Page Builder beside the person who deleted the component.
     rewriteField: (request, as) =>

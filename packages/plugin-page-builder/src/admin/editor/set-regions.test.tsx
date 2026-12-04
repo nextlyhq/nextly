@@ -118,7 +118,7 @@ describe("the regions of a set's own screen", () => {
       "footer",
     ]);
     expect(regions?.canvas[0]?.label).toBe(
-      "Site header, from the Main header & footer"
+      "Site header, from Header & footer: Main"
     );
     expect(
       regions?.cards.map(card => [card.area, card.componentId, card.setId])
@@ -127,8 +127,18 @@ describe("the regions of a set's own screen", () => {
       ["footer", "base", "main"],
     ]);
     expect(regions?.layers.map(row => row.origin)).toEqual([
-      "Main header & footer",
-      "Main header & footer",
+      "Header & footer: Main",
+      "Header & footer: Main",
+    ]);
+  });
+
+  it("says each card is not the site's own where the set is not the site default", () => {
+    // In place, a card's set says whose header is edited: "the site header"
+    // only for the site default's.
+    const { result } = renderHook(() => useHarness({ id: "main" }));
+    expect(result.current.regions?.cards.map(card => card.isDefault)).toEqual([
+      false,
+      false,
     ]);
   });
 

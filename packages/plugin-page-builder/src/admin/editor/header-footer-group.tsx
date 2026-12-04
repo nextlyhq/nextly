@@ -12,11 +12,26 @@
  * "+ New header & footer" asks for a name and a start, then opens the new set
  * there in the same way.
  *
+ * A site with one header & footer, its default, sees no list of sets: two
+ * rows, "Site header" and "Site footer", each with its own picture and "Used
+ * on N pages", each opening the site's header & footer in the builder with
+ * that part selected. The list returns once a second exists, and goes again
+ * when they are back to one.
+ *
+ * The open page's choice, while it is not saved, moves the page between the
+ * counts at once, and the counts are read again once it is saved.
+ *
  * Hidden from an author who may not read sets: the read is refused, and the
  * group is not drawn at all rather than drawn empty.
  *
  * @module admin/editor/header-footer-group
  */
+import { layoutRelationId, type RegionArea } from "@nextlyhq/blocks-engine";
+import {
+  headerAndFooterLabel,
+  ONE_HEADER_WORDS,
+  ReuseMark,
+} from "@nextlyhq/builder";
 import { GroupToggle, type GroupFolds } from "@nextlyhq/builder/shell";
 import { usePluginRoute } from "@nextlyhq/plugin-sdk/admin";
 import {
@@ -41,24 +56,39 @@ import {
   type LayoutPageCount,
   type LayoutPageCountsResponse,
 } from "../../layout-counts-contract";
+import { countSetPages, type SetCountSite } from "../../layout-page-counts";
+import { defaultLayoutRefusal } from "../../layout-removal/words";
 import {
   PAGE_BUILDER_PLUGIN_NAME,
   SITE_SETTINGS_ROUTE_PATH,
   type SiteSettingsRead,
 } from "../../library-contract";
 import { useSetPictures } from "../header-footer-pictures";
+import {
+  isOneHeaderSite,
+  type StoredLayoutChoice,
+} from "../layout-choice-view";
 import { duplicateLayout, renameLayout } from "../layout-writes-client";
 import {
   useMakeDefaultFlow,
   type MakeDefaultAsked,
 } from "../make-default-action";
-import { useAskChoicesAgain } from "../page-layout";
+import {
+  countedSetOf,
+  dropPageChoiceOf,
+  siteRegionName,
+  useAskChoicesAgain,
+  useRereadOnSetsChanged,
+  useUnsavedPageChoice,
+  type UnsavedPageChoice,
+} from "../page-layout";
 import { useRefreshOnReturn } from "../refresh-on-return";
 import { useRemoveLayout } from "../RemoveLayoutAction";
 
 import { NewSetDialog } from "./new-set-dialog";
 import { RenameField } from "./rename-field";
 import { setBuilderAddress } from "./set-address";
+import { usedOnWords } from "./set-words";
 
 /** The group's key in the panel's fold memory. */
 const HEADER_FOOTER_GROUP = "header-footer";
@@ -93,30 +123,107 @@ function setNote(
   return parts.join(" · ");
 }
 
+/**
+ * The counts with the open page moved from the header & footer it is saved
+ * with to the one its menu now names, before the Save stores it: the page
+ * counted by the server's own rule once as saved and once as chosen, so a
+ * draft chosen still counts it for the site default it falls back to.
+ *
+ * A set the author's list does not hold (one past the list, or one they
+ * cannot read) may be published or not, which the rule needs to place the
+ * page. The move is made both ways; where they differ the lower is shown,
+ * as a floor, so a count is never more than the truth.
+ */
+function countsWithChoice(
+  counts: LayoutPageCountsResponse | undefined,
+  unsaved: UnsavedPageChoice | null,
+  choices: LayoutChoicesResponse | undefined
+): LayoutPageCountsResponse | undefined {
+  if (counts === undefined || unsaved === null || choices === undefined) {
+    return counts;
+  }
+  // Where the page was saved as a working draft, the live page the counts
+  // read may choose otherwise: nothing is moved rather than guessed.
+  if (unsaved.savedIsLive === false) return counts;
+  const listed = new Set(choices.items.map(set => set.id));
+  const published = choices.items
+    .filter(set => set.published)
+    .map(set => set.id);
+  const unknown = [unsaved.saved, unsaved.chosen]
+    .map(choice => layoutRelationId(choice.layout))
+    .filter((id): id is string => id !== null && !listed.has(id));
+  const sets = [
+    ...new Set([...Object.keys(counts), ...choices.items.map(set => set.id)]),
+  ];
+  // The sets the list does not hold, taken as unpublished, then as published.
+  const ways = [published, [...published, ...unknown]].map(ids =>
+    movesBy(sets, unsaved, {
+      defaultLayout: choices.meta.defaultLayout,
+      published: { ids: new Set(ids), complete: true },
+    })
+  );
+  const moved: Record<string, LayoutPageCount> = { ...counts };
+  for (const id of sets) {
+    const [one = 0, other = 0] = ways.map(way => way.get(id) ?? 0);
+    if (one === 0 && other === 0) continue;
+    const count = counts[id];
+    moved[id] = {
+      pages: Math.max(0, (count?.pages ?? 0) + Math.min(one, other)),
+      floor: (count?.floor ?? false) || one !== other,
+    };
+  }
+  return moved;
+}
+
+/** How far the open page's choice moves each set's count, by the rule. */
+function movesBy(
+  sets: readonly string[],
+  unsaved: UnsavedPageChoice,
+  site: SetCountSite
+): Map<string, number> {
+  const asPage = (choice: StoredLayoutChoice) => ({
+    pages: [
+      {
+        id: "open-page",
+        layout: layoutRelationId(choice.layout),
+        noHeaderFooter: choice.noHeaderFooter,
+      },
+    ],
+    complete: true,
+  });
+  const before = countSetPages(sets, asPage(unsaved.saved), site);
+  const after = countSetPages(sets, asPage(unsaved.chosen), site);
+  return new Map(
+    sets.map(id => [id, (after[id]?.pages ?? 0) - (before[id]?.pages ?? 0)])
+  );
+}
+
+/** The header & footer the open page's unsaved choice moves it to, if any. */
+function unsavedTarget(
+  unsaved: UnsavedPageChoice | null,
+  defaultLayout: string | null
+): string | null {
+  if (unsaved === null) return null;
+  const to = countedSetOf(unsaved.chosen, defaultLayout);
+  return to === countedSetOf(unsaved.saved, defaultLayout) ? null : to;
+}
+
 /** Whether a failed read was the author being refused the sets. */
 function refused(error: unknown): boolean {
   return (error as { status?: unknown } | null)?.status === 403;
 }
 
 /**
- * The group, folding as the panel's other groups do.
- *
- * @param folds - the panel's fold memory, kept per author
+ * The group's reads: every set with its picture, the pages each is used on,
+ * and the open page's choice not saved yet, each asked again when what it
+ * shows may have changed.
  */
-export function HeaderFooterGroup({
-  folds,
-  currentPageId = null,
-  here,
-  currentSetId,
-}: {
-  readonly folds: GroupFolds;
-  /** The page being edited, by id, or null where none is saved yet. */
-  readonly currentPageId?: string | null;
-  /** What the document open here is called, which a set's Back says. */
-  readonly here?: string;
-  /** The set whose own screen this is, by id, marked as the one open. */
-  readonly currentSetId?: string;
-}): React.JSX.Element | null {
+function useHeaderFooterReads(): {
+  choices: ReturnType<typeof usePluginRoute<LayoutChoicesResponse>>;
+  counts: ReturnType<typeof usePluginRoute<LayoutPageCountsResponse>>;
+  unsaved: UnsavedPageChoice | null;
+  afterWrite: () => void;
+} {
   const choices = usePluginRoute<LayoutChoicesResponse>({
     plugin: PAGE_BUILDER_PLUGIN_NAME,
     // Every listed set's picture and its changes not published, which only
@@ -140,6 +247,16 @@ export function HeaderFooterGroup({
     refetchCounts();
   }, [refetchChoices, refetchCounts]);
   useRefreshOnReturn(true, refresh);
+  // A header & footer made or taken back from the page's own menu.
+  useRereadOnSetsChanged(refresh);
+  // The open page's choice, not saved yet; once saved, the counts the server
+  // gives include it, so they are read again.
+  const unsaved = useUnsavedPageChoice();
+  const wasUnsaved = React.useRef(false);
+  React.useEffect(() => {
+    if (wasUnsaved.current && unsaved === null) refetchCounts();
+    wasUnsaved.current = unsaved !== null;
+  }, [unsaved, refetchCounts]);
   // After a write here, every set choices read is asked again too, the
   // canvas's own among them: a new default, a removed set or a published one
   // changes the header and footer the page being edited is drawn inside.
@@ -148,6 +265,29 @@ export function HeaderFooterGroup({
     refresh();
     askChoicesAgain();
   }, [refresh, askChoicesAgain]);
+  return { choices, counts, unsaved, afterWrite };
+}
+
+/**
+ * The group, folding as the panel's other groups do.
+ *
+ * @param folds - the panel's fold memory, kept per author
+ */
+export function HeaderFooterGroup({
+  folds,
+  currentPageId = null,
+  here,
+  currentSetId,
+}: {
+  readonly folds: GroupFolds;
+  /** The page being edited, by id, or null where none is saved yet. */
+  readonly currentPageId?: string | null;
+  /** What the document open here is called, which a set's Back says. */
+  readonly here?: string;
+  /** The set whose own screen this is, by id, marked as the one open. */
+  readonly currentSetId?: string;
+}): React.JSX.Element | null {
+  const { choices, counts, unsaved, afterWrite } = useHeaderFooterReads();
   const picture = useSetPictures(
     choices.data?.meta.regionDefinitions ?? {},
     choices.data !== undefined
@@ -155,22 +295,34 @@ export function HeaderFooterGroup({
   if (choices.error !== null && refused(choices.error)) return null;
 
   const items = choices.data?.items ?? [];
+  const defaultLayout = choices.data?.meta.defaultLayout ?? null;
+  const shownCounts = countsWithChoice(counts.data, unsaved, choices.data);
+  const oneHeader = choices.data !== undefined && isOneHeaderSite(choices.data);
   const open = !folds.folded.has(HEADER_FOOTER_GROUP);
   return (
     <section aria-label="Header & footer" className="grid gap-1.5">
       <GroupToggle
         heading="Header & footer"
-        count={items.length}
+        count={oneHeader ? ONE_HEADER_PARTS.length : items.length}
         open={open}
         onToggle={() => folds.onFold(HEADER_FOOTER_GROUP, open)}
       />
-      {open ? (
+      {open && oneHeader && choices.data !== undefined ? (
+        <OneHeaderRows
+          choices={choices.data}
+          here={here}
+          currentSetId={currentSetId}
+          counts={shownCounts}
+          picture={picture}
+        />
+      ) : open ? (
         <GroupBody
           read={choices}
           currentPageId={currentPageId}
           here={here}
           currentSetId={currentSetId}
-          counts={counts.data}
+          counts={shownCounts}
+          notSavedYet={unsavedTarget(unsaved, defaultLayout)}
           picture={picture}
           reread={afterWrite}
         />
@@ -179,10 +331,84 @@ export function HeaderFooterGroup({
   );
 }
 
+/** The two parts a one-header site shows, in order. */
+const ONE_HEADER_PARTS: readonly RegionArea[] = ["header", "footer"];
+
+/** "Used on N pages", or nothing while the pages are still counted. */
+function usedOnNote(count: LayoutPageCount | undefined): string {
+  return count === undefined ? "" : usedOnWords(count);
+}
+
+/**
+ * The one-header site's rows: "Site header" and "Site footer", each with its
+ * own picture and "Used on N pages", each opening the site's header & footer
+ * in the builder with that part selected. No list, no new set, no menu.
+ */
+function OneHeaderRows({
+  choices,
+  here,
+  currentSetId,
+  counts,
+  picture,
+}: {
+  choices: LayoutChoicesResponse;
+  here: string | undefined;
+  currentSetId: string | undefined;
+  counts: LayoutPageCountsResponse | undefined;
+  picture: ReturnType<typeof useSetPictures>;
+}): React.JSX.Element | null {
+  const familyId = React.useId();
+  const site = choices.items[0];
+  if (site === undefined) return null;
+  const { meta } = choices;
+  const note = usedOnNote(counts?.[site.id]);
+  const open = site.id === currentSetId;
+  return (
+    <ul aria-label="Header & footer" className="grid gap-0.5">
+      {ONE_HEADER_PARTS.map(area => (
+        <li
+          key={area}
+          className={`flex items-center rounded-md hover:bg-[color:var(--nx-builder-hover)]${open ? " bg-[color:var(--nx-builder-hover)]" : ""}`}
+        >
+          <a
+            href={setBuilderAddress(
+              meta.layoutsCollection,
+              site.id,
+              window.location,
+              here,
+              area
+            )}
+            {...(open ? { "aria-current": "page" as const } : {})}
+            // Linked: said after the row's name, as its mark shows it.
+            aria-describedby={`${familyId}-${area}`}
+            className="flex min-w-0 flex-1 items-center gap-2.5 px-1.5 py-1 text-sm"
+          >
+            <SetPicture>
+              {picture(site.regions.filter(region => region.area === area))}
+            </SetPicture>
+            <span className="grid min-w-0">
+              <span className="truncate font-medium">
+                {siteRegionName(area)}
+              </span>
+              <span className="truncate text-xs text-muted-foreground">
+                {note}
+              </span>
+            </span>
+            <span aria-hidden="true" className="ml-auto mr-1 flex shrink-0">
+              <ReuseMark family="linked" id={`${familyId}-${area}`} />
+            </span>
+          </a>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /** The group's rows, or what stands in for them while they cannot be shown. */
 function GroupBody({
   read,
   counts,
+  notSavedYet,
   picture,
   reread,
   currentPageId,
@@ -194,6 +420,8 @@ function GroupBody({
   here: string | undefined;
   currentSetId: string | undefined;
   counts: LayoutPageCountsResponse | undefined;
+  /** The set the open page's unsaved choice names, said "Not saved yet". */
+  notSavedYet: string | null;
   picture: ReturnType<typeof useSetPictures>;
   /** Reads the sets and their counts again, after a write here. */
   reread: () => void;
@@ -218,7 +446,7 @@ function GroupBody({
   if (read.error !== null) {
     return (
       <div className="grid justify-items-start gap-2 text-sm text-muted-foreground">
-        <p>Couldn&rsquo;t load the header & footer sets.</p>
+        <p>Couldn&rsquo;t load the headers & footers.</p>
         <Button
           type="button"
           size="sm"
@@ -235,7 +463,7 @@ function GroupBody({
   return (
     <>
       {makeDefault.dialog}
-      <ul aria-label="Header & footer sets" className="grid gap-0.5">
+      <ul aria-label="Headers & footers" className="grid gap-0.5">
         {items.map(set => (
           <SetRow
             key={set.id}
@@ -247,7 +475,12 @@ function GroupBody({
               here
             )}
             open={set.id === currentSetId}
-            note={setNote(set, meta.defaultLayout, counts?.[set.id])}
+            note={[
+              setNote(set, meta.defaultLayout, counts?.[set.id]),
+              ...(set.id === notSavedYet ? [ONE_HEADER_WORDS.notSavedYet] : []),
+            ]
+              .filter(part => part !== "")
+              .join(" · ")}
             picture={picture(set.regions)}
             isDefault={set.id === meta.defaultLayout}
             may={{
@@ -273,7 +506,7 @@ function GroupBody({
               rel="noopener noreferrer"
               className="block rounded-md px-1.5 py-1 text-xs text-muted-foreground underline-offset-4 hover:underline"
             >
-              Showing the first {items.length}. See every header & footer set
+              Showing the first {items.length}. See every header & footer
               <span className="sr-only"> (opens in a new tab)</span>
             </a>
           </li>
@@ -309,7 +542,7 @@ function GroupBody({
 function refusalOf(error: unknown): string {
   return error instanceof Error && error.message !== ""
     ? error.message
-    : "The header & footer set could not be changed. Try again.";
+    : "The header & footer could not be changed. Try again.";
 }
 
 /**
@@ -369,7 +602,12 @@ function SetRow({
     // A removal that moved the page being edited onto the site default has
     // changed that page on the server: the editor reads it again (asking
     // first if it holds unsaved work), so it draws the default it now uses.
-    leave: (_action, moved) => readAgain(moved),
+    leave: (action, moved) => {
+      // Deleted: the open page's unsaved choice of it goes back to the
+      // site's own, and editing its header in place ends.
+      if (action === "delete") dropPageChoiceOf(set.id);
+      readAgain(moved);
+    },
     // A move stopped part way leaves the pages it moved on the default.
     afterStoppedMove: readAgain,
     closeOnLeave: true,
@@ -379,6 +617,7 @@ function SetRow({
       toast.error(refusalOf(error))
     );
   };
+  const familyId = React.useId();
   return (
     <li
       className={`group flex items-center gap-1 rounded-md hover:bg-[color:var(--nx-builder-hover)]${open ? " bg-[color:var(--nx-builder-hover)]" : ""}`}
@@ -388,7 +627,7 @@ function SetRow({
           <SetPicture>{picture}</SetPicture>
           <RenameField
             title={shownTitle}
-            label="Header & footer set name"
+            label="Header & footer name"
             onDone={title => {
               setRenaming(false);
               if (title !== null && title !== shownTitle) {
@@ -404,14 +643,21 @@ function SetRow({
         <a
           href={href}
           {...(open ? { "aria-current": "page" as const } : {})}
+          // Linked: said after the row's name, as its mark shows it.
+          aria-describedby={familyId}
           className="flex min-w-0 flex-1 items-center gap-2.5 px-1.5 py-1 text-sm"
         >
           <SetPicture>{picture}</SetPicture>
           <span className="grid min-w-0">
-            <span className="truncate font-medium">{shownTitle}</span>
+            <span className="truncate font-medium">
+              {headerAndFooterLabel(shownTitle, isDefault)}
+            </span>
             <span className="truncate text-xs text-muted-foreground">
               {note}
             </span>
+          </span>
+          <span aria-hidden="true" className="ml-auto flex shrink-0">
+            <ReuseMark family="linked" id={familyId} />
           </span>
         </a>
       )}
@@ -426,7 +672,9 @@ function SetRow({
         onDuplicate={() =>
           write(async () => {
             const copy = await duplicateLayout(set.id);
-            toast.success(`${copy.title} was made.`);
+            toast.success(
+              `${headerAndFooterLabel(copy.title, false)} was made.`
+            );
           })
         }
         onDelete={removal.open}
@@ -471,7 +719,7 @@ function SetMenu({
       <DropdownMenuTrigger asChild>
         <button
           type="button"
-          aria-label={`More for ${shownTitle}`}
+          aria-label={`More for ${headerAndFooterLabel(shownTitle, isDefault)}`}
           className="mr-1 shrink-0 rounded p-0.5 text-muted-foreground opacity-0 focus-visible:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100"
         >
           <MoreHorizontal aria-hidden="true" className="size-4" />
@@ -526,14 +774,12 @@ function SetMenu({
           <>
             <DropdownMenuSeparator />
             <DropdownMenuItem
-              className="text-destructive focus:text-destructive"
+              variant="destructive"
               onSelect={() => {
                 // The default is taken down only once another set is the
                 // default: said here, before any check is asked.
                 if (isDefault) {
-                  toast.error(
-                    `${shownTitle} is the site default. Make another set the default before deleting it.`
-                  );
+                  toast.error(defaultLayoutRefusal("delete"));
                   return;
                 }
                 onDelete();

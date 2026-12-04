@@ -315,6 +315,14 @@
   gap: 0.125rem;
 }
 
+/* What a verb makes, a copy or a linked component, at the item's end. */
+.nx-block-toolbar__menu-mark {
+  display: flex;
+  flex: none;
+  margin-left: auto;
+  padding-left: 0.75rem;
+}
+
 .nx-block-toolbar__menu-reason {
   font-size: 0.75rem;
   line-height: 1rem;

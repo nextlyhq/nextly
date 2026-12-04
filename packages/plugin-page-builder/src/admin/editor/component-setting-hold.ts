@@ -163,7 +163,9 @@ function refusedHold(
   const using = placementsUsing(editor.document, hold);
   // Named as the page holds it: a binding when one placement binds it, a
   // value when the placements only store their own.
-  const what = using.some(use => use.binds) ? "binding to it" : "value of it";
+  const what = using.some(use => use.binds)
+    ? "connection to it"
+    : "value of it";
   const unbound = editor.applyAll(unbindOps(using, hold)) !== null;
   return {
     words: unbound
@@ -199,7 +201,7 @@ function takeOffUnmadeBindings(
     id => read.titleOf(id) ?? "the component"
   );
   toast.warning(
-    `This page bound a setting that ${titles.join(" and ")} doesn't have, which was never made, so that binding was taken off before saving.`,
+    `This page connected a setting that ${titles.join(" and ")} doesn't have, which was never made, so that connection was taken off before saving.`,
     { duration: REFUSED_TOAST_MS }
   );
 }

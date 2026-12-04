@@ -16,6 +16,7 @@
  *
  * @module form-provider/provider
  */
+import { entryIdTag } from "@nextlyhq/plugin-sdk";
 import type {
   FormAcceptResult,
   FormAccess,
@@ -32,13 +33,27 @@ import { formAvailability, trustedClientIp, type PluginContext } from "nextly";
 import { publicBotCheck } from "../handlers/bot-check";
 import { publicOneResponse } from "../handlers/one-response";
 import { submitForm } from "../handlers/submit-form";
+import { fileStoreProblem } from "../handlers/visitor-file-store";
+import {
+  discardUploads,
+  keepSentFiles,
+  uploadsEnabled,
+  type SentFiles,
+} from "../handlers/visitor-upload";
 import type {
   AnyFormField,
   FormSettings,
   ResolvedFormBuilderConfig,
 } from "../types";
+import { fieldsHiddenByCondition } from "../utils/condition-visibility";
 import { formAvailabilityNow } from "../utils/form-closing";
-import { normalizeFormSettings } from "../utils/form-settings";
+import {
+  DEFAULT_FORM_SETTINGS,
+  normalizeFormSettings,
+} from "../utils/form-settings";
+import { transformFormData } from "../utils/generate-schema";
+import { foldOtherAnswer } from "../utils/other-choice";
+import { visitorWordsFor, type VisitorWords } from "../utils/visitor-words";
 
 import { BOT_CHECK_SCRIPT_PATH } from "./bot-check-script";
 import { describeField } from "./describe-fields";
@@ -48,9 +63,6 @@ export const FORMS_PROVIDER_ID = "forms";
 
 /** What authors read: "Fields … come from Forms." */
 const FORMS_PROVIDER_LABEL = "Forms";
-
-/** The words a form's button says when its author wrote none. */
-const DEFAULT_SUBMIT_TEXT = "Submit";
 
 /** Where Nextly's handler is mounted in a scaffolded project. */
 const API_MOUNT = "/admin/api";
@@ -107,6 +119,41 @@ function installedConfig(parts: FormsProviderParts): ResolvedFormBuilderConfig {
 /** Text, or `undefined` where there is none. */
 function textOf(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() !== "" ? value : undefined;
+}
+
+/**
+ * The site's default language, which a page in it names no language for:
+ * one chosen in Settings included, `"en"` on a site with no languages, and
+ * English where it can't be read, as the words fall back to it anyway.
+ */
+async function defaultLanguageOf(
+  parts: FormsProviderParts
+): Promise<string | undefined> {
+  try {
+    return await parts.context().publicAddresses.defaultLanguage();
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * A setting's words as the form's author wrote them, if any: read from the
+ * stored settings, which the normalized ones fill with English defaults.
+ * The Form Builder saves those defaults with every form, so a stored value
+ * that is the English default is read as none written, and the page's own
+ * words stand in.
+ */
+function ownSetting(
+  settings: unknown,
+  key: "submitButtonText" | "successMessage" | "confirmationMessage"
+): string | undefined {
+  if (typeof settings !== "object" || settings === null) return undefined;
+  const stored = textOf((settings as Record<string, unknown>)[key]);
+  const english =
+    key === "submitButtonText"
+      ? DEFAULT_FORM_SETTINGS.submitButtonText
+      : DEFAULT_FORM_SETTINGS.successMessage;
+  return stored === english ? undefined : stored;
 }
 
 /**
@@ -172,7 +219,11 @@ async function availabilityOf(parts: FormsProviderParts, row: FormRow) {
 }
 
 /** What the form shows once a send is accepted, by its own setting. */
-function afterSendingOf(settings: FormSettings): FormAfterSending {
+function afterSendingOf(
+  settings: FormSettings,
+  stored: unknown,
+  sent: string
+): FormAfterSending {
   if (settings.confirmationType === "redirect") {
     const href = textOf(settings.redirectUrl);
     if (href !== undefined) return { kind: "page", href };
@@ -182,30 +233,81 @@ function afterSendingOf(settings: FormSettings): FormAfterSending {
   if (settings.confirmationType === "relationship") {
     return { kind: "page", href: "" };
   }
-  return {
-    kind: "message",
-    message:
-      plainWords(textOf(settings.successMessage)) ??
-      "Thank you for your submission!",
-  };
+  // The author's own message, under either spelling it was stored with;
+  // otherwise the plugin's in the page's language, rather than the English
+  // default the normalized settings carry.
+  const own =
+    ownSetting(stored, "successMessage") ??
+    ownSetting(stored, "confirmationMessage");
+  return { kind: "message", message: plainWords(own) ?? sent };
+}
+
+/**
+ * Where a file field's files go as they are picked: the form's own upload
+ * route, which keeps each as a private file a submission then claims. None
+ * where the site takes no files, or cannot keep them private: the field is
+ * then a plain file input, posted with the form, which says why it refuses.
+ */
+function uploadAddressOf(
+  parts: FormsProviderParts,
+  row: FormRow
+): string | undefined {
+  const slug = textOf(row.slug);
+  if (slug === undefined || !uploadsEnabled(parts.config)) return undefined;
+  if (fileStoreProblem(parts.context()) !== undefined) return undefined;
+  // The upload route is mounted at the API's root, beside the other form
+  // endpoints, not under the plugin's own prefix.
+  return `${API_MOUNT}/forms/${encodeURIComponent(slug)}/upload`;
 }
 
 /**
  * The described fields, with the hidden answers the plugin's own script
- * fills: the bot check's token, and the browser's for one response per
- * browser. `script` says whether the form needs that script at all.
+ * fills (the bot check's token, and the browser's for one response per
+ * browser) and the address each file field's files upload to as they are
+ * picked. `script` says whether the form needs that script at all.
  */
 function describedFields(
   parts: FormsProviderParts,
-  row: FormRow
+  row: FormRow,
+  words: VisitorWords
 ): { fields: FormFieldDescription[]; script: boolean } {
   const stored = Array.isArray(row.fields)
     ? (row.fields as AnyFormField[])
     : [];
+  const upload = uploadAddressOf(parts, row);
   const fields = stored.flatMap(field => {
-    const described = describeField(field);
-    return described === undefined ? [] : [described];
+    const described = describeField(field, parts.config.uploads, words);
+    if (described === undefined) return [];
+    // Read by the script alone: without it the file is posted with the form.
+    // The field's limits too, so a file larger than it takes, or one too
+    // many, is refused before it is sent.
+    return described.kind === "file" && upload !== undefined
+      ? [
+          {
+            ...described,
+            provider: {
+              ...described.provider,
+              "forms-upload": upload,
+              ...(described.maxSize === undefined
+                ? {}
+                : { "forms-max-size": String(described.maxSize) }),
+              ...(described.maxFiles === undefined
+                ? {}
+                : { "forms-max-files": String(described.maxFiles) }),
+            },
+          },
+        ]
+      : [described];
   });
+  const uploads = fields.some(
+    field => field.provider?.["forms-upload"] !== undefined
+  );
+  // Choices the script orders or holds to a number of picks need it too.
+  const choices = fields.some(
+    field =>
+      field.shuffle === true ||
+      field.provider?.["forms-picks-message"] !== undefined
+  );
   const oneResponse = publicOneResponse(normalizeFormSettings(row.settings));
   if (oneResponse !== undefined) {
     fields.push({
@@ -217,7 +319,10 @@ function describedFields(
   }
   const check = publicBotCheck(row.settings, parts.config.spamProtection);
   if (check === undefined || check === null) {
-    return { fields, script: oneResponse !== undefined };
+    return {
+      fields,
+      script: oneResponse !== undefined || uploads || choices,
+    };
   }
   // The answer the bot check's widget fills in, posted with the form. The
   // plugin's own script draws the widget; the block never reads these.
@@ -296,6 +401,21 @@ function hiddenValuesOf(row: FormRow | undefined): Map<string, string> {
   return values;
 }
 
+/**
+ * What a post sent for a field, empty ones left out. A field offering Other
+ * sends its tick and its box apart; they are one answer, what was typed,
+ * before anything checks it.
+ */
+function postedValues(
+  field: FormFieldDescription,
+  answers: FormPost["answers"]
+): readonly string[] {
+  const sent = (answers.get(field.name) ?? []).filter(value => value !== "");
+  return field.other === undefined
+    ? sent
+    : foldOtherAnswer(sent, answers.get(field.other.textName)?.at(-1));
+}
+
 /** A post's answers as the plugin's JSON address takes a submission's `data`. */
 function submittedData(
   fields: readonly FormFieldDescription[],
@@ -304,14 +424,18 @@ function submittedData(
 ): Record<string, unknown> {
   const data: Record<string, unknown> = Object.fromEntries(hidden);
   for (const field of fields) {
-    const values = (answers.get(field.name) ?? []).filter(
-      value => value !== ""
-    );
+    const values = postedValues(field, answers);
     if (values.length === 0) continue;
     if (field.kind === "checkbox" && field.options === undefined) {
       // A ticked box, as the plugin reads one.
       data[field.name] = "on";
-    } else if (field.kind === "checkbox") {
+    } else if (
+      field.kind === "checkbox" ||
+      (field.kind === "file" && field.maxFiles !== undefined)
+    ) {
+      // Every one sent: a file field taking several takes the ids of every
+      // file the page's script uploaded as they were picked, as the JSON
+      // address takes them; one taking a single file, its last.
       data[field.name] = values;
     } else {
       // The last one sent: a widget filling the answer writes after the page's
@@ -322,6 +446,135 @@ function submittedData(
   return data;
 }
 
+/** What a native post is submitted with, once its form is read as open. */
+interface PostToSubmit {
+  readonly ref: string;
+  readonly row: FormRow;
+  readonly slug: string;
+  readonly described: FormDescription;
+  readonly post: FormPost;
+}
+
+/**
+ * A post's files, kept for its form's file fields. A form with a bot check
+ * sent without its token is kept as spam, and a spam submission keeps no
+ * visitor's files: none is stored for it.
+ */
+async function keepPostFiles(
+  parts: FormsProviderParts,
+  { ref, row, described, post }: PostToSubmit
+): Promise<SentFiles> {
+  const check = publicBotCheck(row.settings, parts.config.spamProtection);
+  const tokenless =
+    check !== undefined &&
+    !(post.answers.get(check.field) ?? []).some(value => value !== "");
+  return keepSentFiles({
+    ctx: parts.context(),
+    config: parts.config,
+    formId: ref,
+    fields: fieldsShown(row, described, post),
+    files: tokenless ? undefined : post.files,
+    request: post.request,
+  });
+}
+
+/**
+ * The form's stored fields the visitor was shown, judged by the post's own
+ * answers as a submission's are (`prepare-submission`): a file field a
+ * condition hides takes no file, as its answer would be ignored. A file
+ * field sent files counts as answered, for a condition that reads it.
+ */
+function fieldsShown(
+  row: FormRow,
+  described: FormDescription,
+  post: FormPost
+): AnyFormField[] {
+  const stored = Array.isArray(row.fields)
+    ? (row.fields as AnyFormField[])
+    : [];
+  const answers = submittedData(
+    described.fields,
+    post.answers,
+    hiddenValuesOf(row)
+  );
+  for (const [name, files] of post.files ?? []) {
+    if (files.length > 0) answers[name] = files.map(file => file.name);
+  }
+  const hidden = fieldsHiddenByCondition(
+    stored,
+    transformFormData(answers, stored)
+  );
+  return stored.filter(field => !hidden.has(field.name));
+}
+
+/**
+ * Submit a native post through the same `submitForm` the JSON address
+ * calls, its kept files named in their fields' answers. The files no stored
+ * submission claimed are taken back now, not left for the nightly pass.
+ */
+async function submitPost(
+  parts: FormsProviderParts,
+  toSubmit: PostToSubmit
+): Promise<FormAcceptResult> {
+  const { row, slug, described, post } = toSubmit;
+  const files = await keepPostFiles(parts, toSubmit);
+  if (files.kind !== "kept") return files;
+  const { request } = post;
+  const context = parts.context();
+  const result = await submitForm(
+    {
+      formSlug: slug,
+      data: {
+        ...submittedData(described.fields, post.answers, hiddenValuesOf(row)),
+        ...files.answers,
+      },
+      request,
+      metadata: {
+        ipAddress: trustedClientIp(request) ?? undefined,
+        userAgent: request.headers.get("user-agent") ?? undefined,
+        page: request.headers.get("referer") ?? undefined,
+      },
+      access: { as: "public" },
+      ...(post.locale === undefined ? {} : { locale: post.locale }),
+    },
+    { pluginContext: context, pluginConfig: installedConfig(parts) }
+  );
+  // Every file the submission did not claim goes: all of them when it was
+  // refused, or turned away by the submission limit while answered as sent;
+  // none when it was stored, as a submission or as spam.
+  await discardUploads(context, files.fileIds).catch(() => undefined);
+  return acceptResultOf(result);
+}
+
+/** `submitForm`'s outcome, as the receiver shows it. */
+function acceptResultOf(
+  result: Awaited<ReturnType<typeof submitForm>>
+): FormAcceptResult {
+  switch (result.outcome) {
+    case "accepted":
+      return result.redirect === undefined
+        ? { kind: "sent" }
+        : {
+            kind: "sent",
+            afterSending: { kind: "page", href: result.redirect },
+          };
+    case "invalid":
+      return {
+        kind: "invalid",
+        issues: Object.entries(result.validationErrors ?? {}).map(
+          ([field, message]) => ({ field, message })
+        ),
+      };
+    // A second answer to a one-response form: this form takes no more
+    // answers from this visitor.
+    case "closed":
+    case "duplicate":
+      return { kind: "closed" };
+    default:
+      return { kind: "failed" };
+  }
+}
+
 /** The forms plugin's provider, over its own config and its started context. */
 export function formsProvider(parts: FormsProviderParts): FormProvider {
   const describe = async (
@@ -329,6 +582,12 @@ export function formsProvider(parts: FormsProviderParts): FormProvider {
     options: { readonly access: FormAccess; readonly locale?: string }
   ): Promise<FormDescription | FormUnavailable> => {
     const row = await formById(parts, ref, options.access, options.locale);
+    // The words its author did not write, in the language it is read in: a
+    // page in the site's default language names none, so that is asked.
+    const words = visitorWordsFor(
+      options.locale ?? (await defaultLanguageOf(parts)),
+      parts.config.words
+    );
     // A draft reaches the public as no form at all, as at the JSON address.
     const byStatus = formAvailability(row);
     if (row === undefined) return { unavailable: "missing" };
@@ -336,21 +595,26 @@ export function formsProvider(parts: FormsProviderParts): FormProvider {
       if (byStatus.kind === "absent") return { unavailable: "missing" };
       const availability = await availabilityOf(parts, row);
       if (availability.kind === "closed") {
-        const message = plainWords(textOf(availability.message));
+        // The author's own message where they wrote one; otherwise the
+        // plugin's words for a closed form, in the page's language, rather
+        // than the generic English sentence the availability carries.
         return {
           unavailable: "closed",
-          ...(message === undefined ? {} : { message }),
+          message: plainWords(textOf(row.closedMessage)) ?? words.closed,
         };
       }
     }
     const settings = normalizeFormSettings(row.settings);
-    const { fields, script } = describedFields(parts, row);
+    const { fields, script } = describedFields(parts, row, words);
     return {
       ref,
       title: textOf(row.name) ?? textOf(row.slug) ?? ref,
       fields,
-      submitText: textOf(settings.submitButtonText) ?? DEFAULT_SUBMIT_TEXT,
-      afterSending: afterSendingOf(settings),
+      // Read from the stored settings, not the normalized ones, which fill
+      // in an English default: words the author did not write follow the
+      // page's language.
+      submitText: ownSetting(row.settings, "submitButtonText") ?? words.submit,
+      afterSending: afterSendingOf(settings, row.settings, words.sent),
       encoding: fields.some(field => field.kind === "file")
         ? "multipart"
         : "urlencoded",
@@ -358,10 +622,21 @@ export function formsProvider(parts: FormsProviderParts): FormProvider {
         ? {
             script: {
               module: `${API_MOUNT}/plugins/${PLUGIN_NAME}${BOT_CHECK_SCRIPT_PATH}`,
-              reason: "Draws the form's bot check and its browser token.",
+              reason:
+                "Draws the form's bot check and its browser token, uploads its files as they are picked, and orders and counts its choices.",
             },
           }
         : {}),
+      words: {
+        choose: words.choose,
+        required: words.required,
+        requiredNote: words.requiredNote,
+        sent: words.sent,
+        invalid: words.invalid,
+        closed: words.closed,
+        error: words.error,
+        refused: words.refused,
+      },
     };
   };
 
@@ -382,6 +657,13 @@ export function formsProvider(parts: FormsProviderParts): FormProvider {
       });
     },
     describe,
+    // The form's own entry tag, which every write to its row expires: an
+    // edit, a publish or unpublish, a close and a delete. A page keeps the
+    // form's description under it, so each of those refreshes the pages
+    // drawing the form at once. A blank reference names no row, and no tag.
+    cacheTags(ref) {
+      return ref.trim() === "" ? [] : [entryIdTag(slugsOf(parts).forms, ref)];
+    },
     async accept(ref, post): Promise<FormAcceptResult> {
       const described = await describe(ref, {
         access: { as: "public" },
@@ -394,50 +676,8 @@ export function formsProvider(parts: FormsProviderParts): FormProvider {
       }
       const row = await formById(parts, ref, { as: "public" }, post.locale);
       const slug = textOf(row?.slug);
-      if (slug === undefined) return { kind: "failed" };
-      const { request } = post;
-      const result = await submitForm(
-        {
-          formSlug: slug,
-          data: submittedData(
-            described.fields,
-            post.answers,
-            hiddenValuesOf(row)
-          ),
-          request,
-          metadata: {
-            ipAddress: trustedClientIp(request) ?? undefined,
-            userAgent: request.headers.get("user-agent") ?? undefined,
-            page: request.headers.get("referer") ?? undefined,
-          },
-          access: { as: "public" },
-          ...(post.locale === undefined ? {} : { locale: post.locale }),
-        },
-        { pluginContext: parts.context(), pluginConfig: installedConfig(parts) }
-      );
-      switch (result.outcome) {
-        case "accepted":
-          return result.redirect === undefined
-            ? { kind: "sent" }
-            : {
-                kind: "sent",
-                afterSending: { kind: "page", href: result.redirect },
-              };
-        case "invalid":
-          return {
-            kind: "invalid",
-            issues: Object.entries(result.validationErrors ?? {}).map(
-              ([field, message]) => ({ field, message })
-            ),
-          };
-        // A second answer to a one-response form: this form takes no more
-        // answers from this visitor.
-        case "closed":
-        case "duplicate":
-          return { kind: "closed" };
-        default:
-          return { kind: "failed" };
-      }
+      if (row === undefined || slug === undefined) return { kind: "failed" };
+      return await submitPost(parts, { ref, row, slug, described, post });
     },
   };
 }

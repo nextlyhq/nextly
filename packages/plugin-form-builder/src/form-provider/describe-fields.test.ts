@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 
+import { FILES_PER_FIELD } from "../handlers/visitor-upload";
 import { BUILT_IN_FORM_FIELD_TYPES, type AnyFormField } from "../types";
 
 import { describeField, FIELD_KINDS } from "./describe-fields";
@@ -82,8 +83,9 @@ describe("the plugin's field types, described", () => {
     // value, compiled as `^(?:pattern)$` with the `v` flag, so the stated
     // pattern must accept the same answers.
     const browserAccepts = (pattern: string, answer: string): boolean => {
-      const stated = describeField(field("text", { validation: { pattern } }))
-        ?.pattern;
+      const stated = describeField(
+        field("text", { validation: { pattern } })
+      )?.pattern;
       if (stated === undefined) return true;
       return new RegExp(`^(?:${stated})$`, "v").test(answer);
     };
@@ -146,6 +148,33 @@ describe("the plugin's field types, described", () => {
     ).not.toHaveProperty("provider");
   });
 
+  it("carries each stored width, so the page draws the field at its share of a row", () => {
+    for (const width of ["25%", "33%", "50%", "66%", "75%", "100%"]) {
+      expect(describeField(field("text", { admin: { width } }))?.width).toBe(
+        width
+      );
+    }
+    // A choice field and a file are described at their width too.
+    expect(
+      describeField(field("select", { admin: { width: "50%" } }))?.width
+    ).toBe("50%");
+    expect(
+      describeField(field("file", { admin: { width: "33%" } }))?.width
+    ).toBe("33%");
+  });
+
+  it("carries no width where none is stored, or one that is not a share of a row", () => {
+    expect(describeField(field("text"))).not.toHaveProperty("width");
+    expect(describeField(field("text", { admin: {} }))).not.toHaveProperty(
+      "width"
+    );
+    for (const width of ["40%", "half", "", 50]) {
+      expect(
+        describeField(field("text", { admin: { width } }))
+      ).not.toHaveProperty("width");
+    }
+  });
+
   it("leaves a conditional field's requirement to the server, which knows when it applies", () => {
     const described = describeField(
       field("text", {
@@ -169,5 +198,288 @@ describe("the plugin's field types, described", () => {
 
   it("describes no type another plugin added, which no plain control draws", () => {
     expect(describeField(field("signature"))).toBeUndefined();
+  });
+});
+
+describe("a file field's limits, described", () => {
+  const UPLOADS = {
+    maxFileSize: 10 * 1024 * 1024,
+    allowedMimeTypes: ["application/pdf"],
+  };
+
+  it("states the largest file it takes: its own limit, never above the plugin's", () => {
+    expect(
+      describeField(field("file", { maxFileSize: 2048 }), UPLOADS)?.maxSize
+    ).toBe(2048);
+    expect(
+      describeField(field("file", { maxFileSize: 50 * 1024 * 1024 }), UPLOADS)
+        ?.maxSize
+    ).toBe(UPLOADS.maxFileSize);
+    expect(describeField(field("file"), UPLOADS)?.maxSize).toBe(
+      UPLOADS.maxFileSize
+    );
+  });
+
+  it("takes several files only where the field takes several", () => {
+    expect(
+      describeField(field("file", { multiple: true }), UPLOADS)?.maxFiles
+    ).toBe(FILES_PER_FIELD);
+    expect(describeField(field("file"), UPLOADS)).not.toHaveProperty(
+      "maxFiles"
+    );
+  });
+
+  it("states no file limits for any other field", () => {
+    const text = describeField(field("text"), UPLOADS);
+    expect(text).not.toHaveProperty("maxSize");
+    expect(text).not.toHaveProperty("maxFiles");
+  });
+});
+
+describe("a field's default, and a dropdown's empty choice, described", () => {
+  const OPTIONS = [
+    { value: "north", label: "North" },
+    { value: "south", label: "South" },
+  ];
+
+  it("carries a choice field's default option as the author set it", () => {
+    expect(
+      describeField(
+        field("select", { options: OPTIONS, defaultValue: "south" })
+      )?.defaultValue
+    ).toBe("south");
+    expect(
+      describeField(field("radio", { options: OPTIONS, defaultValue: "north" }))
+        ?.defaultValue
+    ).toBe("north");
+    expect(
+      describeField(
+        field("select", {
+          options: OPTIONS,
+          allowMultiple: true,
+          defaultValue: ["north", "south"],
+        })
+      )?.defaultValue
+    ).toEqual(["north", "south"]);
+  });
+
+  it("carries every other field's default too, as the control takes it", () => {
+    expect(
+      describeField(field("text", { defaultValue: "Springfield" }))
+        ?.defaultValue
+    ).toBe("Springfield");
+    expect(
+      describeField(field("number", { defaultValue: 3 }))?.defaultValue
+    ).toBe("3");
+    expect(
+      describeField(field("checkbox", { defaultValue: true }))?.defaultValue
+    ).toBe(true);
+  });
+
+  it("carries no default for a consent box, a hidden field or a file", () => {
+    // Consent is given by the visitor, never ticked for them; a hidden
+    // field's value is read from the stored form when it is sent.
+    for (const type of ["consent", "hidden", "file"]) {
+      expect(
+        describeField(field(type, { defaultValue: true })),
+        type
+      ).not.toHaveProperty("defaultValue");
+    }
+  });
+
+  it("carries no default where none is set, or an empty one", () => {
+    expect(
+      describeField(field("select", { options: OPTIONS }))
+    ).not.toHaveProperty("defaultValue");
+    expect(
+      describeField(field("text", { defaultValue: "" }))
+    ).not.toHaveProperty("defaultValue");
+  });
+
+  it("carries a dropdown's placeholder, and says so only where it does not start empty", () => {
+    const placed = describeField(
+      field("select", { options: OPTIONS, placeholder: "Select a location" })
+    );
+    expect(placed?.placeholder).toBe("Select a location");
+    expect(placed).not.toHaveProperty("startEmpty");
+    expect(
+      describeField(field("select", { options: OPTIONS, startEmpty: false }))
+        ?.startEmpty
+    ).toBe(false);
+    // Only a single-choice dropdown has an empty first choice to leave out.
+    expect(
+      describeField(field("radio", { options: OPTIONS, startEmpty: false }))
+    ).not.toHaveProperty("startEmpty");
+  });
+});
+
+describe("a choice's description, described", () => {
+  const PLANS = [
+    {
+      value: "hourly",
+      label: "Pay by the hour",
+      description: "Billed in 15-minute steps",
+    },
+    { value: "fixed", label: "Fixed price", description: "" },
+  ];
+
+  it("carries a radio list's and a several-choice dropdown's descriptions", () => {
+    const expected = [
+      {
+        value: "hourly",
+        label: "Pay by the hour",
+        description: "Billed in 15-minute steps",
+      },
+      // An empty description is none.
+      { value: "fixed", label: "Fixed price" },
+    ];
+    expect(describeField(field("radio", { options: PLANS }))?.options).toEqual(
+      expected
+    );
+    expect(
+      describeField(field("select", { options: PLANS, allowMultiple: true }))
+        ?.options
+    ).toEqual(expected);
+  });
+
+  it("carries none for a one-choice dropdown, whose options show one line", () => {
+    expect(describeField(field("select", { options: PLANS }))?.options).toEqual(
+      [
+        { value: "hourly", label: "Pay by the hour" },
+        { value: "fixed", label: "Fixed price" },
+      ]
+    );
+  });
+});
+
+describe("a choice field's pictures, Other choice and layout, described", () => {
+  const OPTIONS = [
+    { label: "Red", value: "red", image: "media-red", icon: "lucide:heart" },
+    { label: "Blue", value: "blue" },
+  ];
+  const radio = (extras: Record<string, unknown>) =>
+    describeField({
+      type: "radio",
+      name: "colour",
+      label: "Colour",
+      options: OPTIONS,
+      ...extras,
+    } as AnyFormField);
+
+  it("carries each choice's picture of the kind the field draws", () => {
+    expect(radio({ choicePictures: "images" })?.options).toEqual([
+      { value: "red", label: "Red", image: "media-red" },
+      { value: "blue", label: "Blue" },
+    ]);
+    expect(radio({ choicePictures: "icons" })?.options).toEqual([
+      { value: "red", label: "Red", icon: "lucide:heart" },
+      { value: "blue", label: "Blue" },
+    ]);
+    // None asked for: words alone, whatever the choices keep.
+    expect(radio({})?.options).toEqual([
+      { value: "red", label: "Red" },
+      { value: "blue", label: "Blue" },
+    ]);
+  });
+
+  it("carries the layout, and nothing for a list", () => {
+    expect(radio({ choiceLayout: "3-columns" })?.layout).toBe("3-columns");
+    expect(radio({ choiceLayout: "list" })).not.toHaveProperty("layout");
+    expect(radio({ choiceLayout: "diagonal" })).not.toHaveProperty("layout");
+  });
+
+  it("carries the Other choice, with what it sends and where its box posts", () => {
+    expect(radio({ otherChoice: { label: "Something else" } })?.other).toEqual({
+      label: "Something else",
+      placeholder: "Please say",
+      value: "__other",
+      textName: "colour:other",
+      // The most its answer may hold, which the box then holds the visitor to.
+      maxLength: 200,
+    });
+    expect(radio({})).not.toHaveProperty("other");
+  });
+
+  it("gives a one-choice dropdown none of them", () => {
+    const dropdown = describeField({
+      type: "select",
+      name: "colour",
+      label: "Colour",
+      options: OPTIONS,
+      choicePictures: "images",
+      choiceLayout: "inline",
+      otherChoice: {},
+    } as AnyFormField);
+    expect(dropdown?.options).toEqual([
+      { value: "red", label: "Red" },
+      { value: "blue", label: "Blue" },
+    ]);
+    expect(dropdown).not.toHaveProperty("layout");
+    expect(dropdown).not.toHaveProperty("other");
+  });
+});
+
+describe("a choice field's shuffle and number of picks", () => {
+  const days = (extras: Record<string, unknown>) =>
+    describeField({
+      type: "select",
+      name: "days",
+      label: "Days",
+      helpText: "When you're free.",
+      allowMultiple: true,
+      options: [
+        { label: "Mon", value: "mon" },
+        { label: "Tue", value: "tue" },
+        { label: "Wed", value: "wed" },
+      ],
+      ...extras,
+    } as AnyFormField);
+
+  it("says the rule under the label, and hands the script the numbers and its words", () => {
+    const described = days({ choiceLimits: { min: 2, max: 3 } });
+    expect(described?.help).toBe("When you're free. Choose 2 to 3.");
+    expect(described?.provider).toEqual({
+      "forms-picks-min": "2",
+      "forms-picks-max": "3",
+      "forms-picks-message": "Please choose 2 to 3.",
+    });
+    // Beside the field, when a send with no script is refused for it.
+    expect(described?.refusal).toBe("Please choose 2 to 3.");
+  });
+
+  it("leaves a conditional field's count to the server, which knows if it shows", () => {
+    const described = days({
+      choiceLimits: { min: 2 },
+      conditionalLogic: {
+        enabled: true,
+        action: "show",
+        logic: "and",
+        conditions: [{ field: "other", operator: "equals", value: "x" }],
+      },
+    });
+    // The hint still says the rule; the browser is given no count to hold.
+    expect(described?.help).toBe("When you're free. Choose at least 2.");
+    expect(described?.provider).not.toHaveProperty("forms-picks-message");
+  });
+
+  it("gives an upper bound alone no reason of its own where none picked is refused too", () => {
+    const described = days({ choiceLimits: { max: 2 }, required: true });
+    expect(described?.help).toBe("When you're free. Choose up to 2.");
+    expect(described).not.toHaveProperty("refusal");
+  });
+
+  it("orders a radio list's or a set of checkboxes' choices for each visitor where asked", () => {
+    expect(days({ shuffleChoices: true })?.shuffle).toBe(true);
+    expect(days({})).not.toHaveProperty("shuffle");
+    // A one-choice dropdown's options are drawn by the browser, in order.
+    expect(
+      describeField({
+        type: "select",
+        name: "where",
+        label: "Where",
+        options: [{ label: "North", value: "north" }],
+        shuffleChoices: true,
+      } as AnyFormField)
+    ).not.toHaveProperty("shuffle");
   });
 });

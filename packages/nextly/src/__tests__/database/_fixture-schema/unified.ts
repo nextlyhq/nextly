@@ -555,6 +555,7 @@ export const nextlyTables: TableDefinition[] = [
       { name: "approval_request_id", type: "varchar(64)" },
       { name: "approved_by_user_id", type: "varchar(64)" },
       { name: "approved_via", type: "varchar(16)" },
+      { name: "approval_decision", type: "varchar(16)" },
       { name: "grant_id", type: "varchar(64)" },
       { name: "undoes_session_id", type: "varchar(64)" },
       { name: "deployment_host", type: "varchar(191)" },

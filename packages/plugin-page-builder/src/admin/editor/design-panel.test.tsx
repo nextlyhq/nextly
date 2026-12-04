@@ -62,7 +62,7 @@ describe("DesignPanel", () => {
     const { mounted } = renderPanel("type");
 
     expect(
-      screen.getByRole("tab", { name: "Type" }).getAttribute("aria-selected")
+      screen.getByRole("tab", { name: "Text" }).getAttribute("aria-selected")
     ).toBe("true");
     expect(screen.getByText("type content")).toBeTruthy();
     expect(mounted).toEqual(["type"]);
@@ -209,11 +209,11 @@ describe("a style change undone behind the open tab", () => {
 });
 
 describe("the panel's header", () => {
-  it("is titled Design, above the tabs Colours, Type, Spacing and Styles", () => {
+  it("is titled Design, above the tabs Colors, Text, Spacing and Styles", () => {
     renderPanel("colours");
     const heading = screen.getByRole("heading", { name: "Design" });
     const tabs = screen.getAllByRole("tab").map(tab => tab.textContent);
-    expect(tabs).toEqual(["Colors", "Type", "Spacing", "Styles"]);
+    expect(tabs).toEqual(["Colors", "Text", "Spacing", "Styles"]);
     expect(
       heading.compareDocumentPosition(screen.getByRole("tablist")) &
         Node.DOCUMENT_POSITION_FOLLOWING
@@ -266,9 +266,33 @@ describe("the Design panel's search and folds", () => {
     };
   }
 
-  /** A tab that reports a count per tab and lists one foldable group. */
+  /** One foldable group, drawn as a Design group is, with its rows. */
+  function Group({
+    id,
+    rows,
+  }: {
+    id: string;
+    rows: string;
+  }): React.JSX.Element {
+    const { search, folds } = useDesignBrowse();
+    const folded = search.trim() === "" && folds?.folded.has(id) === true;
+    return (
+      <section data-group={id}>
+        <button
+          type="button"
+          aria-expanded={!folded}
+          onClick={() => folds?.onFold(id, !folded)}
+        >
+          {`${id} group`}
+        </button>
+        {folded ? null : <p>{rows}</p>}
+      </section>
+    );
+  }
+
+  /** A tab that reports a count per tab and lists two foldable groups. */
   function Reporting(): React.JSX.Element {
-    const { search, folds, reportMatches } = useDesignBrowse();
+    const { search, reportMatches } = useDesignBrowse();
     React.useEffect(() => {
       const needle = search.trim();
       reportMatches({
@@ -277,32 +301,24 @@ describe("the Design panel's search and folds", () => {
         spacing: 0,
       });
     }, [search, reportMatches]);
-    const folded =
-      search.trim() === "" && folds?.folded.has("colours") === true;
     return (
       <div>
-        <button
-          type="button"
-          aria-expanded={!folded}
-          onClick={() => folds?.onFold("colours", !folded)}
-        >
-          Colours group
-        </button>
-        {folded ? null : <p>colour rows</p>}
+        <Group id="brand" rows="brand rows" />
+        <Group id="surfaces" rows="surface rows" />
       </div>
     );
   }
 
-  function renderBrowsing(store = memoryStore()) {
+  function renderBrowsing(store = memoryStore(), current = "colours") {
     const tabs = {
       colours: () => <Reporting />,
-      type: () => null,
+      type: () => <Group id="type" rows="type rows" />,
       spacing: () => null,
       styles: () => null,
     };
     const view = render(
       <DesignPanel
-        view={{ current: "colours", choose: vi.fn() }}
+        view={{ current, choose: vi.fn() }}
         tabs={tabs}
         foldStore={store}
       />
@@ -320,7 +336,7 @@ describe("the Design panel's search and folds", () => {
     expect(tabText("Colors")).toBe("Colors");
     fireEvent.change(search, { target: { value: "brand" } });
     expect(tabText("Colors")).toBe("Colors, 3 matches");
-    expect(tabText("Type")).toBe("Type, 1 match");
+    expect(tabText("Text")).toBe("Text, 1 match");
     expect(tabText("Spacing")).toBe("Spacing, 0 matches");
     // A tab that reports nothing shows no count.
     expect(tabText("Styles")).toBe("Styles");
@@ -328,29 +344,173 @@ describe("the Design panel's search and folds", () => {
     expect(tabText("Colors")).toBe("Colors");
   });
 
-  it("opens a folded group while a search is on, and folds it again once cleared", () => {
-    renderBrowsing();
-    fireEvent.click(screen.getByRole("button", { name: "Colours group" }));
-    expect(screen.queryByText("colour rows")).toBeNull();
-    const search = screen.getByRole("searchbox", { name: "Search Design" });
-    fireEvent.change(search, { target: { value: "brand" } });
-    expect(screen.getByText("colour rows")).toBeTruthy();
-    fireEvent.change(search, { target: { value: "" } });
-    expect(screen.queryByText("colour rows")).toBeNull();
+  it("says in each tab's search what that tab lists", () => {
+    const placeholder = () =>
+      screen
+        .getByRole("searchbox", { name: "Search Design" })
+        .getAttribute("placeholder");
+    const expected = {
+      colours: "Search colors",
+      type: "Search text",
+      spacing: "Search spacing",
+      styles: "Search styles",
+    } as const;
+    for (const [tab, words] of Object.entries(expected)) {
+      renderBrowsing(memoryStore(), tab);
+      expect(placeholder(), tab).toBe(words);
+      cleanup();
+    }
   });
 
-  it("keeps a folded group folded for the author across a reload, and opens every group on a fresh store", () => {
+  it("opens only a tab's first group on a first visit", () => {
+    renderBrowsing();
+    expect(screen.getByText("brand rows")).toBeTruthy();
+    expect(screen.queryByText("surface rows")).toBeNull();
+    expect(
+      screen
+        .getByRole("button", { name: "surfaces group" })
+        .getAttribute("aria-expanded")
+    ).toBe("false");
+  });
+
+  it("opens a folded group while a search is on, and folds it again once cleared", () => {
+    renderBrowsing();
+    expect(screen.queryByText("surface rows")).toBeNull();
+    const search = screen.getByRole("searchbox", { name: "Search Design" });
+    fireEvent.change(search, { target: { value: "brand" } });
+    expect(screen.getByText("surface rows")).toBeTruthy();
+    fireEvent.change(search, { target: { value: "" } });
+    expect(screen.queryByText("surface rows")).toBeNull();
+    expect(screen.getByText("brand rows")).toBeTruthy();
+  });
+
+  it("keeps the groups the author opened, as many as they like, across a reload", () => {
     const { store, view } = renderBrowsing();
-    fireEvent.click(screen.getByRole("button", { name: "Colours group" }));
-    expect(store.held()).toBe('["colours"]');
+    fireEvent.click(screen.getByRole("button", { name: "surfaces group" }));
+    expect(JSON.parse(store.held() ?? "null")).toEqual({
+      colours: ["brand", "surfaces"],
+    });
     view.unmount();
     // The same author's store, read again as a reload reads it.
     renderBrowsing(store);
-    expect(screen.queryByText("colour rows")).toBeNull();
+    expect(screen.getByText("brand rows")).toBeTruthy();
+    expect(screen.getByText("surface rows")).toBeTruthy();
     cleanup();
-    // A fresh profile: nothing stored, every group open.
+    // A fresh profile: nothing stored, the first group alone open.
     renderBrowsing();
-    expect(screen.getByText("colour rows")).toBeTruthy();
+    expect(screen.getByText("brand rows")).toBeTruthy();
+    expect(screen.queryByText("surface rows")).toBeNull();
+  });
+
+  it("keeps the first group closed once the author closes it", () => {
+    const { store, view } = renderBrowsing();
+    fireEvent.click(screen.getByRole("button", { name: "brand group" }));
+    expect(screen.queryByText("brand rows")).toBeNull();
+    view.unmount();
+    renderBrowsing(store);
+    expect(screen.queryByText("brand rows")).toBeNull();
+    expect(screen.queryByText("surface rows")).toBeNull();
+  });
+
+  it("keeps each tab's first visit its own", () => {
+    const store = memoryStore();
+    const { view } = renderBrowsing(store);
+    fireEvent.click(screen.getByRole("button", { name: "brand group" }));
+    view.unmount();
+    // The Type tab, never changed, opens on its first group.
+    renderBrowsing(store, "type");
+    expect(screen.getByText("type rows")).toBeTruthy();
+  });
+
+  it("reads anything stored that is not a record of open groups as nothing, and shows the first visit", () => {
+    for (const stored of [
+      '["brand"]',
+      "{not json",
+      "null",
+      "42",
+      '"brand"',
+      '{"colours":"brand"}',
+    ]) {
+      const store = memoryStore();
+      store.write(stored);
+      expect(() => renderBrowsing(store), stored).not.toThrow();
+      expect(screen.getByText("brand rows"), stored).toBeTruthy();
+      expect(screen.queryByText("surface rows"), stored).toBeNull();
+      cleanup();
+    }
+  });
+
+  it("keeps the tab's own first group open when a request from another tab opens a group there on a first visit", async () => {
+    const store = memoryStore();
+    const tabs = {
+      colours: () => <Group id="brand" rows="brand rows" />,
+      type: () => null,
+      spacing: () => null,
+      styles: () => (
+        <>
+          <Group id="buttons" rows="button styles" />
+          <Group id="sections" rows="section styles" />
+        </>
+      ),
+    };
+    const panel = (
+      current: string,
+      request?: { view: "styles"; group: string; count: number }
+    ) => (
+      <DesignPanel
+        view={{ current, choose: vi.fn() }}
+        tabs={tabs}
+        foldStore={store}
+        {...(request === undefined ? {} : { revealRequest: request })}
+      />
+    );
+    // jsdom draws no layout, so the reveal's scroll is answered here.
+    window.Element.prototype.scrollIntoView ??= () => undefined;
+    const { rerender } = render(panel("colours"));
+    rerender(panel("styles", { view: "styles", group: "sections", count: 1 }));
+    await waitFor(() =>
+      expect(screen.getByText("section styles")).toBeTruthy()
+    );
+    expect(screen.getByText("button styles")).toBeTruthy();
+    expect(JSON.parse(store.held() ?? "null")).toEqual({
+      styles: ["buttons", "sections"],
+    });
+  });
+
+  it("opens the tab's declared first group on a first visit, though a part drawn above it arrives late", async () => {
+    /** Fonts, a part whose code arrives after the rest of the tab. */
+    function LateFonts(): React.JSX.Element | null {
+      const [arrived, setArrived] = React.useState(false);
+      React.useEffect(() => {
+        const timer = window.setTimeout(() => setArrived(true), 20);
+        return () => window.clearTimeout(timer);
+      }, []);
+      return arrived ? <Group id="font-roles" rows="font rows" /> : null;
+    }
+    const tabs = {
+      colours: () => null,
+      type: () => (
+        <>
+          <LateFonts />
+          <Group id="site-text" rows="site text rows" />
+        </>
+      ),
+      spacing: () => null,
+      styles: () => null,
+    };
+    render(
+      <DesignPanel
+        view={{ current: "type", choose: vi.fn() }}
+        tabs={tabs}
+        foldStore={memoryStore()}
+        firstGroups={{ type: "font-roles" }}
+      />
+    );
+    // Before Fonts arrives, the group drawn first is not the one a first
+    // visit opens, so it is never shown open.
+    expect(screen.queryByText("site text rows")).toBeNull();
+    await screen.findByText("font rows");
+    expect(screen.queryByText("site text rows")).toBeNull();
   });
 
   it("reads the author's folds when their store arrives after the panel opened, and builds on them", () => {
@@ -362,15 +522,26 @@ describe("the Design panel's search and folds", () => {
     };
     const view = { current: "colours", choose: vi.fn() };
     const { rerender } = render(<DesignPanel view={view} tabs={tabs} />);
-    expect(screen.getByText("colour rows")).toBeTruthy();
-    // The author becomes known: their store holds a folded group.
+    expect(screen.getByText("brand rows")).toBeTruthy();
+    // The author becomes known: their store holds the groups they opened,
+    // and the first one, which they folded.
     const store = memoryStore();
-    store.write('["colours","fonts"]');
+    store.write(
+      JSON.stringify({
+        colours: ["surfaces"],
+        type: ["fonts"],
+        "~folded": { colours: ["brand"] },
+      })
+    );
     rerender(<DesignPanel view={view} tabs={tabs} foldStore={store} />);
-    expect(screen.queryByText("colour rows")).toBeNull();
+    expect(screen.queryByText("brand rows")).toBeNull();
+    expect(screen.getByText("surface rows")).toBeTruthy();
     // A toggle keeps what the store already held.
-    fireEvent.click(screen.getByRole("button", { name: "Colours group" }));
-    expect(store.held()).toBe('["fonts"]');
+    fireEvent.click(screen.getByRole("button", { name: "brand group" }));
+    expect(JSON.parse(store.held() ?? "null")).toEqual({
+      colours: ["surfaces", "brand"],
+      type: ["fonts"],
+    });
   });
 
   it("counts the Styles tab's matches beside its name, whichever tab is open", () => {
@@ -481,7 +652,7 @@ describe("Manage fonts… from a Font control in Design", () => {
     rerender(FONTS_SCREEN_VIEW);
     expect(screen.getByRole("region", { name: "Fonts" })).toBeTruthy();
     // Over the tabs: none of Design's own controls are left beside it.
-    expect(screen.queryByRole("tab", { name: "Type" })).toBeNull();
+    expect(screen.queryByRole("tab", { name: "Text" })).toBeNull();
     expect(screen.queryByText("type rows")).toBeNull();
   });
 
@@ -531,7 +702,7 @@ describe("Manage fonts… from a Font control in Design", () => {
     await waitFor(
       () =>
         expect(document.activeElement).toBe(
-          screen.getByRole("tab", { name: "Type" })
+          screen.getByRole("tab", { name: "Text" })
         ),
       { timeout: 4000 }
     );
@@ -653,8 +824,8 @@ describe("a group asked for from outside the panel", () => {
     request: { view: "styles"; group: string; count: number } | undefined,
     onRevealed = vi.fn()
   ) {
-    // Folded by the author earlier.
-    let folded = JSON.stringify([GROUP]);
+    // Folded by the author earlier: the tab kept with nothing open.
+    let folded = JSON.stringify({ styles: [] });
     const store = {
       read: () => folded,
       write: (next: string) => {

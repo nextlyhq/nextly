@@ -42,6 +42,7 @@ import {
   type BreakpointId,
   type BreakpointSet,
   type ComponentLookup,
+  type NamedClass,
   type StyleState,
 } from "@nextlyhq/blocks-engine";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@nextlyhq/ui";
@@ -49,12 +50,13 @@ import * as React from "react";
 
 import { CanvasPassageContext } from "../canvas/canvas-passage";
 import { useCanvasReading } from "../canvas/use-canvas-reading";
-import type { EditorState } from "../editor-state";
-import { EDITOR_WORDS } from "../editor-words";
-import { FieldsOfDocument } from "../field-edit";
-import { TypingCancel } from "../live-draft";
+import type { EditorState } from "../store/editor-state";
+import { EDITOR_WORDS } from "../glossary/editor-words";
+import { FieldsOfDocument } from "../store/field-edit";
+import { TypingCancel } from "../store/live-draft";
 import {
   blockLookGroups,
+  isSharedLook,
   sameLook,
   type BlockLookRow,
 } from "../panels/design/block-look-rows";
@@ -72,6 +74,10 @@ import {
   ComponentVariantsContext,
   ComponentVariantsSection,
 } from "./component-variants-panel";
+import {
+  blockStyleIcon,
+  BlockStyleIconContext,
+} from "./content/block-style-icon";
 import { ContentServicesContext } from "./content/content-controls";
 import { galleryPictureOf } from "./content/gallery-pictures";
 import { CssNamesProvider } from "./css-names-context";
@@ -102,7 +108,7 @@ import { openingTabFor, shownTab } from "./inspector-style-state";
 import { StyleTab } from "./inspector-style-tab";
 import { inspectInstance, type InstanceInspection } from "./instance-inspector";
 import { InstanceInspectorPanel } from "./instance-inspector-panel";
-import { LookInspector } from "./look-inspector";
+import { LookInspector, sharedLookRow } from "./look-inspector";
 import { ManyBlocksPanel } from "./many-blocks-panel";
 import { PanelFoldsProvider } from "./panel-folds-context";
 import { PanelOptions } from "./panel-options";
@@ -221,7 +227,9 @@ function surfaceFor(
   /** The canvas's root, where the instance panel marks a placement's parts. */
   canvasRoot: HTMLElement | null | undefined,
   /** The host's view of the open document, drawn while nothing is selected. */
-  documentSettings: DocumentSettingsView | undefined
+  documentSettings: DocumentSettingsView | undefined,
+  /** The site's styles, for a component's Style choices. */
+  classLibrary: readonly NamedClass[] | undefined
 ):
   | { readonly tabless: React.JSX.Element }
   | { readonly block: BlockInspection } {
@@ -258,6 +266,7 @@ function surfaceFor(
           verbs={verbs}
           definition={placedDefinition(definitions, instance.componentId)}
           canvasRoot={canvasRoot}
+          library={classLibrary}
         />
       ),
     };
@@ -281,6 +290,7 @@ function surfaceFor(
           <ComponentVariantsSection
             editor={editor}
             component={fields.context.component}
+            library={classLibrary}
           />
         </ExposedFieldsList>
       ) : null;
@@ -343,6 +353,7 @@ export function InspectorPanel({
           onExit={panel.lookEditing.onExit}
           library={panel.classLibrary ?? []}
           canvasRoot={panel.canvasRoot}
+          sampleRender={panel.sampleRender}
           policy={panel.policy}
           breakpoint={panel.breakpoint}
           cascade={panel.cascade}
@@ -389,7 +400,9 @@ function editedLook(
 ): BlockLookRow | undefined {
   const key = panel.lookEditing?.look;
   if (key === undefined || panel.editor.selectedId !== null) return undefined;
-  return blockLookGroups(panel.classLibrary ?? [], new Set())
+  const library = panel.classLibrary ?? [];
+  if (isSharedLook(key)) return sharedLookRow(library, key.id);
+  return blockLookGroups(library, new Set())
     .flatMap(group => group.rows)
     .find(row => sameLook(row, key));
 }
@@ -717,7 +730,8 @@ function SelectionInspector({
     fields,
     (componentLibrary ?? NO_LIBRARY).definitions,
     canvasRoot,
-    documentSettings
+    documentSettings,
+    styleOnly.classLibrary
   );
   // A tabless surface still reaches the host's media library: a component
   // placement's exposed image chooses a file as the Content tab does.
@@ -791,24 +805,34 @@ function SelectionInspector({
           accessibility tree as unmounting did. A block without a Content tab
           mounts none.
         */}
-            <ContentTabPanel
-              tabs={tabs}
-              shown={shown}
-              onChoose={choose}
-              status={<HiddenStatus {...hidden} onChoose={choose} />}
-              block={block}
-              editor={editor}
-              onCommit={commit}
-              inspectors={inspectors}
-              services={contentServices}
-              reasonId={reasonId}
-              fields={fields}
-              around={{
-                breakpoints: styleOnly.breakpoints,
-                cascade,
-                renderedTag: canvas.tag,
-              }}
-            />
+            {/* The icon the block's styles give it, which its Icon's "No
+                icon" removes. */}
+            <BlockStyleIconContext.Provider
+              value={blockStyleIcon(
+                editor.document,
+                block.nodeId,
+                styleOnly.classLibrary
+              )}
+            >
+              <ContentTabPanel
+                tabs={tabs}
+                shown={shown}
+                onChoose={choose}
+                status={<HiddenStatus {...hidden} onChoose={choose} />}
+                block={block}
+                editor={editor}
+                onCommit={commit}
+                inspectors={inspectors}
+                services={contentServices}
+                reasonId={reasonId}
+                fields={fields}
+                around={{
+                  breakpoints: styleOnly.breakpoints,
+                  cascade,
+                  renderedTag: canvas.tag,
+                }}
+              />
+            </BlockStyleIconContext.Provider>
 
             <TabsContent value="style" tabIndex={-1}>
               <HiddenStatus {...hidden} onChoose={choose} />
@@ -966,7 +990,7 @@ function blockEntries(
   block: BlockInspection,
   at: MatchAt
 ): SettingEntry[] {
-  const { sections, parent } = styleOfBlock(document, block, at);
+  const { sections, parent, family } = styleOfBlock(document, block, at);
   const node = findNode(document.nodes, block.nodeId);
   return [
     ...contentEntries(block, node, at.breakpoints),
@@ -977,7 +1001,12 @@ function blockEntries(
       parent,
       at.flow,
       // Whether Arrange owns the space rows, as the open Style tab reads it.
-      at.reported?.arranges
+      at.reported?.arranges,
+      // What the author added there, and what stays where it was drawn.
+      { added: at.reported?.added, kept: at.reported?.kept },
+      // Where the open Style tab draws the Width field.
+      at.reported?.widthPlace,
+      family
     ),
     ...advancedEntries(block, node, at.offersCustomCss),
     // The Block style section, drawn above the Style tab's bar.
@@ -1046,8 +1075,8 @@ interface MatchAt {
 /**
  * The Style tab's own sections while it is open: the target it edits may be
  * a shared style. Closed, it edits the block, read here the same way. With
- * them, what "Inside its parent" offers: none for a shared style, worn
- * wherever.
+ * them, what "Inside its parent" offers, as the inspection answers it: none
+ * for a style edited on its own, which sits in no parent.
  */
 function styleOfBlock(
   document: BlockDocument,
@@ -1056,19 +1085,25 @@ function styleOfBlock(
 ): {
   sections: ReportedStyle["sections"];
   parent: ReportedStyle["parent"];
+  family: ReportedStyle["family"];
 } {
   const { reported } = at;
   if (reported !== undefined) {
     return {
       sections: reported.sections,
-      parent: reported.shared ? undefined : reported.parent,
+      parent: reported.parent,
+      family: reported.family,
     };
   }
   const inspected = inspectStyle(document, block.nodeId, {
     state: at.state ?? "base",
     breakpoint: at.breakpoint ?? BASE_BREAKPOINT,
   });
-  return { sections: inspected?.sections ?? [], parent: inspected?.parent };
+  return {
+    sections: inspected?.sections ?? [],
+    parent: inspected?.parent,
+    family: inspected?.family,
+  };
 }
 
 /**

@@ -24,6 +24,10 @@ import { lazyAction } from "../lazy-action";
  * `nextly media reindex-usage`: rebuilds the record of where each media item
  * is used from the stored content, for an install whose content predates the
  * record and after a restore.
+ *
+ * `nextly media move-uploads [--back]`: moves local uploads from
+ * `public/uploads` into `.nextly/uploads`, outside `public/`, each copy
+ * checked before its original is deleted; `--back` moves them back.
  */
 export function createMediaCommand(): Command {
   const media = new Command("media").description(
@@ -70,6 +74,27 @@ export function createMediaCommand(): Command {
       lazyAction(async () => (await import("./media")).mediaReindexUsageAction)
     ),
     startLine("Reindexing where media is used...", "may connect")
+  );
+  declareFirstLine(
+    withDryRun(
+      media
+        .command("move-uploads")
+        .description(
+          "Move local uploads from public/uploads into .nextly/uploads, outside public/, keeping every address; --back moves them back"
+        )
+        .option("--back", "Move them back into public/uploads", false)
+        .option(
+          "--skip-route-check",
+          "Move without finding the app's uploads route, for an app that serves /uploads/ another way",
+          false
+        )
+    ).action(
+      lazyAction(
+        async () =>
+          (await import("./media-move-uploads")).mediaMoveUploadsAction
+      )
+    ),
+    startLine("Looking at local uploads...", "no database")
   );
   return media;
 }

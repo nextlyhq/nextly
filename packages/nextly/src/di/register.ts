@@ -115,6 +115,7 @@ import type { LimitStore } from "../domains/limits/limit-store";
 import { limitsInMemoryWarning } from "../domains/limits/limits-in-memory-warning";
 import { selectLimitStore } from "../domains/limits/select-limit-store";
 import { stopDeleteWindowTimers } from "../domains/media/delete-window-timers";
+import { publishJsonMediaReferences } from "../domains/media/usage/json-media-references";
 import type { MetaService } from "../domains/meta";
 import { readStoredClosedMarks } from "../domains/meta/closed-to-super-admin-marks";
 import type { NoticesService } from "../domains/notices/notices-service";
@@ -124,6 +125,7 @@ import { resolvePreviewRoute } from "../domains/preview/route-config";
 import { startAddressPhase } from "../domains/public-addresses/address-phase";
 import { assertConfiguredPublicAddresses } from "../domains/public-addresses/distinct-public-addresses";
 import { clearParticipants } from "../domains/public-addresses/participants";
+import { clearSiteRoot } from "../domains/public-addresses/site-root";
 import type { ReleasesService } from "../domains/releases/services/releases-service";
 import { publishRetentionPolicies } from "../domains/retention/published-policies";
 import type { ExtensionSchema } from "../domains/schema/extension/build-extension-schema";
@@ -223,10 +225,19 @@ import type { RunProdMigrationsArgs } from "../init/prod-migrations";
 import { isProductionStart } from "../init/production-start";
 import { bootSeedingFollows } from "../init/seed-permissions";
 import { unwrittenSlugs } from "../init/sync-outcome";
-import { startCompanionReadinessWarmUp } from "../init/warm-companion-readiness";
+import {
+  startCompanionReadinessWarmUp,
+  stopCompanionReadinessWarmUp,
+} from "../init/warm-companion-readiness";
 import { env } from "../lib/env";
 import type { RateLimitStore } from "../middleware/rate-limit";
 import { maskingServiceLogger } from "../observability/mask-emails";
+import {
+  collectAITasks,
+  forgetAITaskRegistry,
+  recordStartedAITasks,
+  type RegisteredAITask,
+} from "../plugins/ai-tasks/registry";
 import {
   forgetCapabilityProviders,
   recordCapabilityProviders,
@@ -239,7 +250,10 @@ import {
   installedBuilderEntities,
   publishBuilderExtensions,
 } from "../plugins/extended-types";
-import { reportUserMenuItemProblems } from "../plugins/header-item";
+import {
+  reportUserMenuItemProblems,
+  reportUserMenuOverflow,
+} from "../plugins/header-item";
 import { setInitializedPlugins } from "../plugins/initialized-plugins";
 import {
   collectCustomPermissions,
@@ -366,10 +380,13 @@ import { replaceFieldFunctions } from "../shared/lib/field-level-registry";
 import type {
   AdminConfig,
   AuthConfig,
+  NextlyConfig,
   SanitizedRateLimitingConfig,
 } from "../shared/types/config";
 import { DEFAULT_MIGRATIONS_DIR } from "../shared/types/migrations-dir-default";
 import type { SingleConfig } from "../singles/config/types";
+import { asLocalStorageAdapter } from "../storage/adapters/local-adapter";
+import { uploadsAwaitingMove } from "../storage/adapters/local-uploads-location";
 import type { ImageProcessor } from "../storage/image-processor";
 import { initializeMediaStorage, type MediaStorage } from "../storage/storage";
 import type { IStorageAdapter, StoragePlugin } from "../storage/types";
@@ -677,6 +694,14 @@ export interface NextlyServiceConfig {
    * writes nothing.
    */
   perLanguageStorage?: boolean;
+
+  /**
+   * The config's AI setting, carried so the boot records whether AI is locked
+   * off. Not in the view a plugin's `setup` receives, so no plugin clears it.
+   *
+   * @experimental
+   */
+  ai?: NextlyConfig["ai"];
 }
 
 // ============================================================
@@ -1035,6 +1060,10 @@ async function registerServicesOnce(
   // Before any plugin context exists to read them: the dependencies `ctx.db`
   // grants table access by are the ones this boot's plugins declare.
   publishPluginDependencies(transformedPlugins);
+  // The media each collection's and Single's own `json` fields declare they
+  // name by id: functions, which the registry keeps no copy of, so the usage
+  // record reads them from this boot's configuration, a plugin's included.
+  publishJsonMediaReferences(transformedConfig);
 
   const {
     adapter: providedAdapter,
@@ -1647,8 +1676,19 @@ async function registerServicesOnce(
   // a provider at request time: the route helpers ask the page-metadata
   // provider for every page's head. From the same list, so a plugin that never
   // ran its `init` is never the one asked.
+  // The config's AI setting goes with them: the AI lock is recorded from it and
+  // `NEXTLY_AI` once, at the same point.
   recordCapabilityProviders(
-    globalForReg.__nextly_pluginTeardown.map(entry => entry.plugin)
+    globalForReg.__nextly_pluginTeardown.map(entry => entry.plugin),
+    { ai: transformedConfig.ai }
+  );
+  // The AI tasks the same started plugins declare, recorded for the AI
+  // contract from what the start checked before any database work: a plugin
+  // that did not start declares none, and nothing its `init` changed since is
+  // read again.
+  recordStartedAITasks(
+    pluginBootContributions.aiTasks,
+    globalForReg.__nextly_pluginTeardown.map(entry => entry.plugin.name)
   );
 
   // ----------------------------------------
@@ -1711,7 +1751,8 @@ async function registerServicesOnce(
   // Every translated entity's translation table resolved in the background, so
   // a write inside a caller's own transaction finds the verdict it can only
   // read (see `init/warm-companion-readiness`). Not awaited: a cold start does
-  // not wait for one probe per translated entity.
+  // not wait for one probe per translated entity. The services' teardown stops
+  // it, and waits for a read under way, before the connection closes.
   startCompanionReadinessWarmUp({
     adapter,
     registries: {
@@ -1937,6 +1978,11 @@ function validateBootContributions(
     routes: collectPluginRoutes(transformedPlugins),
     // A proxy handler with no name or no `handle` fails the boot here too.
     proxy: collectProxyHandlers(transformedPlugins),
+    // Fail fast on an AI task no run could complete (no name, a name taken
+    // twice in one plugin, no input or output shape, no known role), for the
+    // same reason. What this checks is what the start records, once the
+    // plugins that start are known (`recordStartedAITasks`).
+    aiTasks: collectAITasks(transformedPlugins),
   };
 
   registerPluginFieldTypes(transformedPlugins);
@@ -2041,6 +2087,12 @@ function logRegisteredPlugins(
   // Beside it for the same reason: a malformed person's-menu item is left
   // out of the menu without a word otherwise.
   reportUserMenuItemProblems(transformedConfig.plugins, logger);
+  // And which well-formed ones the admin moves to Help, past the menu's two.
+  reportUserMenuOverflow(
+    transformedConfig.plugins,
+    transformedConfig.admin?.pluginOverrides,
+    logger
+  );
 
   // Once per start, here rather than in the admin metadata, which is built on
   // every request. Reported in development only and never thrown: the value
@@ -2999,10 +3051,38 @@ async function recordBootParticipation(
 }
 
 /**
+ * Say, once per start, that a site's media is still in `public/uploads`,
+ * served there as static files, and name the command that moves it. Asked in
+ * the background: the start does not wait on reading a folder for it, and a
+ * folder that cannot be read says nothing.
+ */
+function noticeUploadsAwaitingMove(
+  mediaStorage: MediaStorage,
+  logger: Logger
+): void {
+  const folders = asLocalStorageAdapter(
+    mediaStorage.getAdapterOrNull("media")
+  )?.getFolders();
+  if (folders?.previous === undefined) return;
+  const { current, previous } = folders;
+  void uploadsAwaitingMove(current, previous)
+    .then(awaiting => {
+      if (!awaiting) return;
+      logger.info?.(
+        `[Nextly] Media uploads are still in ${previous}, where Next.js serves them as static files without checking who may read them. Run \`nextly media move-uploads --dry-run\`, then \`nextly media move-uploads\`, to move them to ${current}; their addresses don't change.`
+      );
+    })
+    .catch(() => undefined);
+}
+
+/**
  * Layer 2.5: Initialize Media Storage, and its default adapter if any. The
  * local disk a collection with no storage plugin uploads to is
- * `public/uploads` below `basePath`: the app's root, the working directory
- * unless one is given.
+ * `.nextly/uploads` below `basePath`: the app's root, the working directory
+ * unless one is given. It is outside `public/`, so Nextly's uploads route
+ * serves every file; `public/uploads`, where uploads were kept before, is
+ * read until its files are moved. A collection of private files with no
+ * storage plugin is kept in `.nextly/private` beside it.
  */
 function registerBootMediaStorage(
   storagePlugins: NextlyServiceConfig["storagePlugins"],
@@ -3012,18 +3092,23 @@ function registerBootMediaStorage(
 ): { mediaStorage: MediaStorage; storage: IStorageAdapter | null } {
   // A collection with `files` keeps private files: its storage is routed fail
   // closed, and the start is refused here, before anything is served, when
-  // that storage cannot keep files private (no storage plugin takes the
-  // collection, or its plugin has a public URL in front of it).
+  // the storage plugin that takes it cannot keep files private (a public URL
+  // in front of its bucket). One no plugin takes goes to the private folder.
   const privateCollections = collections
     .filter(collection => collection.files !== undefined)
     .map(collection => collection.slug);
   const mediaStorage = initializeMediaStorage({
     plugins: storagePlugins,
-    local: { uploadDir: join(basePath, "public", "uploads") },
+    local: {
+      uploadDir: join(basePath, ".nextly", "uploads"),
+      previousUploadDir: join(basePath, "public", "uploads"),
+      privateDir: join(basePath, ".nextly", "private"),
+    },
     privateCollections,
   });
   for (const slug of privateCollections) mediaStorage.getPrivateFiles(slug);
   logStorageConfiguration(mediaStorage, storagePlugins, logger);
+  noticeUploadsAwaitingMove(mediaStorage, logger);
   container.registerSingleton<MediaStorage>("mediaStorage", () => mediaStorage);
 
   // Storage adapter resolves from MediaStorage's default adapter.
@@ -3688,11 +3773,14 @@ function bindDirectApi(): void {
 /**
  * The contributed routes of the boot's plugin list, folded and validated
  * once, before the adapter connects, and registered by `initializePlugins`
- * once every plugin has a context.
+ * once every plugin has a context. Its AI tasks are checked at the same point
+ * and recorded once the plugins that started are known.
  */
 interface PluginBootContributions {
   routes: CollectedRoute[];
   proxy: CollectedProxyHandler[];
+  /** Every enabled plugin's AI tasks, checked, as copies of their declarations. */
+  aiTasks: RegisteredAITask[];
 }
 
 /**
@@ -6302,6 +6390,7 @@ function clearActiveHookRegistry(): void {
   getActiveHookRegistry().clear();
   // Participants were added by the plugins torn down with these hooks.
   clearParticipants();
+  clearSiteRoot();
   setActiveHookRegistry(undefined);
   // Nothing is initialized in a process whose services have been cleared, and a
   // stale list would let the next reload treat a plugin as started.
@@ -6310,6 +6399,9 @@ function clearActiveHookRegistry(): void {
   // the next instance, through services it no longer has, and an empty record
   // would tell a route there is none before the next boot says.
   forgetCapabilityProviders();
+  // Nor any AI task: the AI contract would go on listing and running the torn
+  // down instance's tasks until the next start records its own.
+  forgetAITaskRegistry();
   clearPluginDependencies();
 }
 
@@ -6409,6 +6501,10 @@ async function releaseServices(opts: {
   // A media delete's timer finishes through them too: it stops with them, and
   // the job queued with the delete's marks finishes what it would have.
   stopDeleteWindowTimers();
+  // Before the adapter disconnects, so a readiness read under way finishes
+  // with it rather than failing on the closed pool, and one not yet begun
+  // never begins.
+  await stopCompanionReadinessWarmUp();
   // Before the adapter disconnects, so destroy can still use db.
   await destroyRegisteredPlugins();
   // Before the adapter disconnects, so a sweep under way finishes with it.
@@ -6474,6 +6570,11 @@ export function clearServices(): void {
   // Stopped first, for the reason `releaseServices` gives.
   stopGrantsExpiryRetry();
   stopDeleteWindowTimers();
+  // Synchronous here, so not waited for: a readiness warm-up not yet begun
+  // never begins, and one reading finishes on its own and logs nothing. A
+  // caller about to close the connection awaits `stopCompanionReadinessWarmUp`
+  // first, as the commands' teardowns do.
+  void stopCompanionReadinessWarmUp();
   // Plugins still running are torn down at the next registration, and their
   // `destroy` may still need the services they were started with: those move
   // aside for them rather than vanish, their contexts re-pointed at them for

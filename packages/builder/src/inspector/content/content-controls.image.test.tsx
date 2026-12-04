@@ -32,7 +32,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 
 import type { ContentServices, MediaPickerProps } from "./content-controls";
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { InspectorPanel } from "../inspector-panel";
 
 beforeAll(() => {
@@ -175,7 +175,7 @@ describe("where an image's picture comes from", () => {
 
   it("shows the address side, and its field alone, where only an address is stored", () => {
     mount({ src: "/photo.jpg" });
-    expect(radio("URL").getAttribute("aria-checked")).toBe("true");
+    expect(radio("Link").getAttribute("aria-checked")).toBe("true");
     expect(
       (screen.getByLabelText("Image address") as HTMLInputElement).value
     ).toBe("/photo.jpg");
@@ -184,7 +184,7 @@ describe("where an image's picture comes from", () => {
 
   it("writes nothing for switching sides", () => {
     const editor = mount({ mediaId: "m-1" });
-    fireEvent.click(radio("URL"));
+    fireEvent.click(radio("Link"));
     expect(screen.getByLabelText("Image address")).toBeDefined();
     expect(screen.getByText(/A library file is chosen/)).toBeDefined();
     expect(editor.apply).not.toHaveBeenCalled();
@@ -192,7 +192,7 @@ describe("where an image's picture comes from", () => {
 
   it("writes a typed address over a stored file, as one edit", () => {
     const editor = mount({ mediaId: "m-1", alt: "Words" });
-    fireEvent.click(radio("URL"));
+    fireEvent.click(radio("Link"));
     const field = screen.getByLabelText("Image address");
     fireEvent.change(field, { target: { value: "/other.jpg" } });
     fireEvent.blur(field);
@@ -219,10 +219,10 @@ describe("where an image's picture comes from", () => {
 
   it("follows the stored props again when they change under it, as an undo does", () => {
     const editor = mount({ mediaId: "m-1" });
-    fireEvent.click(radio("URL"));
+    fireEvent.click(radio("Link"));
     // The address typed over the file is stored...
     editor.storeNow({ src: "/typed.jpg" });
-    expect(radio("URL").getAttribute("aria-checked")).toBe("true");
+    expect(radio("Link").getAttribute("aria-checked")).toBe("true");
     // ...and undone: the file is back, so the library side shows it.
     editor.storeNow({ mediaId: "m-1" });
     expect(radio("Library").getAttribute("aria-checked")).toBe("true");
@@ -232,9 +232,9 @@ describe("where an image's picture comes from", () => {
 
   it("keeps the side an author switched to while the stored props stay as they are", () => {
     const editor = mount({ mediaId: "m-1" });
-    fireEvent.click(radio("URL"));
+    fireEvent.click(radio("Link"));
     editor.storeNow({ mediaId: "m-1", alt: "Words" });
-    expect(radio("URL").getAttribute("aria-checked")).toBe("true");
+    expect(radio("Link").getAttribute("aria-checked")).toBe("true");
   });
 
   it("shows a file and an address stored together as they are, and writes nothing", () => {

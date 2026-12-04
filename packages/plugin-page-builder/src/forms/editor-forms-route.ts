@@ -20,8 +20,12 @@ import type { PluginRouteContext } from "@nextlyhq/plugin-sdk";
 import type {
   FormAccess,
   FormDescription,
+  FormFieldDescription,
+  FormFieldOption,
   FormListing,
+  FormOtherChoice,
   FormProvider,
+  FormWords,
 } from "@nextlyhq/plugin-sdk/blocks";
 import { respondList } from "nextly";
 import { z } from "nextly/zod";
@@ -87,6 +91,34 @@ function parsedListings(listed: unknown): FormListing[] {
  * the editor is handed it, and the route answers that the form couldn't be
  * read rather than draw something broken.
  */
+/**
+ * One choice of a field, as the canvas draws it: its words, its second line,
+ * and its picture. A picture it cannot read is left out, so the choice draws
+ * its label alone rather than the form being refused.
+ */
+const FORM_OPTION_DRAWING = z.object({
+  value: z.string().max(500),
+  label: z.string().max(500),
+  description: z.string().max(2000).optional().catch(undefined),
+  image: z.string().min(1).max(200).optional().catch(undefined),
+  icon: z.string().min(1).max(200).optional().catch(undefined),
+} satisfies Record<keyof FormFieldOption, z.ZodType>);
+
+/** A choice field's "Other" choice, as the canvas draws it. */
+const FORM_OTHER_DRAWING = z.object({
+  label: z.string().max(500),
+  placeholder: z.string().max(500).optional(),
+  value: z.string().min(1).max(500),
+  textName: z.string().min(1).max(200),
+  maxLength: z.number().int().positive().optional().catch(undefined),
+} satisfies Record<keyof FormOtherChoice, z.ZodType>);
+
+/**
+ * One field as the canvas draws it: every property a provider can describe
+ * has a rule here, which the compiler holds to the description type, so a
+ * picked form draws on the canvas as on its page. A property it cannot read
+ * that only dresses the field is left out, rather than the form refused.
+ */
 const FORM_FIELD_DRAWING = z.object({
   name: z.string().min(1).max(200),
   label: z.string().max(500),
@@ -108,16 +140,39 @@ const FORM_FIELD_DRAWING = z.object({
   required: z.boolean().optional(),
   help: z.string().max(2000).optional(),
   placeholder: z.string().max(500).optional(),
-  options: z
-    .array(z.object({ value: z.string().max(500), label: z.string().max(500) }))
-    .max(500)
-    .optional(),
+  defaultValue: z
+    .union([
+      z.string().max(5000),
+      z.array(z.string().max(500)).max(500),
+      z.boolean(),
+    ])
+    .optional()
+    .catch(undefined),
+  startEmpty: z.boolean().optional().catch(undefined),
+  options: z.array(FORM_OPTION_DRAWING).max(500).optional(),
+  layout: z
+    .enum(["list", "2-columns", "3-columns", "inline"])
+    .optional()
+    .catch(undefined),
+  other: FORM_OTHER_DRAWING.optional().catch(undefined),
+  shuffle: z.boolean().optional().catch(undefined),
   accept: z.string().max(500).optional(),
+  maxSize: z.number().optional().catch(undefined),
+  maxFiles: z.number().optional().catch(undefined),
   min: z.number().optional(),
   max: z.number().optional(),
   pattern: z.string().max(2000).optional(),
   provider: z.record(z.string(), z.string()).optional(),
-});
+  // Why the field may be refused; one that can't be read is left out, and
+  // the form's own words stand in.
+  refusal: z.string().max(500).optional().catch(undefined),
+  // A field's share of its row. One the canvas cannot read is left out, so
+  // the field draws full width rather than the whole form being refused.
+  width: z
+    .enum(["25%", "33%", "50%", "66%", "75%", "100%"])
+    .optional()
+    .catch(undefined),
+} satisfies Record<keyof FormFieldDescription, z.ZodType>);
 
 const FORM_DRAWING = z.object({
   ref: z.string().min(1).max(200),
@@ -132,6 +187,21 @@ const FORM_DRAWING = z.object({
   script: z
     .object({ module: z.string().max(2048), reason: z.string().max(500) })
     .optional(),
+  // The words the block writes itself, in the form's language. Words that
+  // can't be read are left out, and the block draws its English ones.
+  words: z
+    .object({
+      choose: z.string().max(500).optional(),
+      required: z.string().max(500).optional(),
+      requiredNote: z.string().max(500).optional(),
+      sent: z.string().max(2000).optional(),
+      invalid: z.string().max(2000).optional(),
+      closed: z.string().max(2000).optional(),
+      error: z.string().max(2000).optional(),
+      refused: z.string().max(500).optional(),
+    } satisfies Record<keyof FormWords, z.ZodType>)
+    .optional()
+    .catch(undefined),
 });
 
 /** `drawing` as the canvas may draw it; throws where it doesn't read as one. */

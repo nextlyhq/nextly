@@ -2,9 +2,11 @@
 
 /**
  * A variable's compact row: one swatch, split where the dark value differs,
- * its name and a ⋯ button; the ⋯ menu's Rename, Duplicate, dark value and
- * Remove or Reset; renaming in place; and how widely it is used, said in the
- * row's tooltip.
+ * its name, its hex and a ⋯ button; the ⋯ menu's Rename, Duplicate, dark
+ * value and Remove or Reset, drawn with an icon each, lines between kinds,
+ * Remove last in the danger color and a grayed item's reason; renaming in
+ * place; and the row's tooltip, its whole name and how widely it is used,
+ * which a closing editor's returned focus does not open.
  */
 import type { SiteTokenSet } from "@nextlyhq/blocks-engine";
 import {
@@ -151,6 +153,30 @@ describe("a colour row", () => {
     expect(swatch(/^Line/).hasAttribute("data-split")).toBe(false);
   });
 
+  it("shows its hex after its name, for the mode shown, in light and with a dark value", () => {
+    render(<Hosted tokens={SITE} prefersDark={false} />);
+    // A colour with no dark value: its light hex.
+    expect(itemOf(/^Text/).querySelector(".nx-vars__hex")?.textContent).toBe(
+      "#3B3F46"
+    );
+    // One with a dark value, shown light: the swatch split, the light hex.
+    const brand = itemOf(/^Brand/);
+    expect(brand.querySelector(".nx-vars__hex")?.textContent).toBe("#1D2B6B");
+    expect(brand.querySelector("[data-split]")).not.toBeNull();
+    // The name, then the hex, in the one block that wraps.
+    const words = brand.querySelector(".nx-vars__words");
+    expect([...(words?.children ?? [])].map(child => child.className)).toEqual([
+      "nx-vars__name",
+      "nx-vars__hex",
+    ]);
+    cleanup();
+    // Shown dark: its dark hex.
+    render(<Hosted tokens={SITE} prefersDark />);
+    expect(itemOf(/^Brand/).querySelector(".nx-vars__hex")?.textContent).toBe(
+      "#8FA7FF"
+    );
+  });
+
   it("still says both values to a screen reader", () => {
     render(<Hosted tokens={SITE} />);
     // Named by the words it shows, then the values in words only a screen
@@ -178,7 +204,7 @@ describe("the ⋯ menu", () => {
     expect(items(await openMenu("Brand"))).toEqual([
       "Rename",
       "Duplicate",
-      "Move up",
+      "Move up. Already at the top",
       "Move down",
       "Remove dark value",
       "Remove",
@@ -196,7 +222,7 @@ describe("the ⋯ menu", () => {
     expect(items(menu)).toEqual([
       "Rename",
       "Duplicate",
-      "Move up",
+      "Move up. Already at the top",
       "Move down",
       "Remove dark value",
       "Reset to built-in",
@@ -224,9 +250,13 @@ describe("the ⋯ menu", () => {
     const supplied: SiteTokenSet = { tokens: [SITE.tokens[1]!] };
     render(<Hosted tokens={SITE} supplied={supplied} />);
     const reset = within(await openMenu("Text")).getByRole("menuitem", {
-      name: "Reset to built-in",
+      name: /^Reset to built-in/,
     });
     expect(reset.getAttribute("aria-disabled")).toBe("true");
+    // Grayed with its reason, not left out.
+    expect(reset.textContent).toBe(
+      "Reset to built-in. Already the built-in value"
+    );
   });
 
   it("adds a dark value the same as light, and opens the colour to change it", async () => {
@@ -441,7 +471,157 @@ function reach(documents: number, complete = true): VariableReach {
   };
 }
 
+describe("how the ⋯ menu is drawn", () => {
+  it("gives every item an icon, puts lines between kinds, and ends with Remove in the danger color", async () => {
+    render(<Hosted tokens={SITE} />);
+    const menu = await openMenu("Text");
+    const entries = within(menu).getAllByRole("menuitem");
+    // Every item, the moves included.
+    for (const entry of entries) {
+      expect(
+        entry.querySelector("svg.nx-vars__menu-icon"),
+        entry.textContent ?? ""
+      ).not.toBeNull();
+    }
+    // Rename and Duplicate; the moves; the dark value; Remove.
+    const drawn = [...menu.children].map(child =>
+      child.getAttribute("role") === "separator" ? "—" : child.textContent
+    );
+    expect(drawn).toEqual([
+      "Rename",
+      "Duplicate",
+      "—",
+      "Move up",
+      "Move down",
+      "—",
+      "Add dark value",
+      "—",
+      "Remove",
+    ]);
+    const last = entries.at(-1);
+    expect(last?.textContent).toBe("Remove");
+    expect(last?.hasAttribute("data-danger")).toBe(true);
+    expect(
+      entries.slice(0, -1).some(each => each.hasAttribute("data-danger"))
+    ).toBe(false);
+  });
+
+  it("draws a type size's menu the same way", async () => {
+    render(<Hosted tokens={SITE} />);
+    const menu = await openMenu("Body");
+    const entries = within(menu).getAllByRole("menuitem");
+    expect(entries.map(entry => entry.textContent)).toEqual([
+      "Rename",
+      "Duplicate",
+      "Move up. Already at the top",
+      "Move down. Already at the bottom",
+      "Remove",
+    ]);
+    for (const entry of entries) {
+      expect(entry.querySelector("svg.nx-vars__menu-icon")).not.toBeNull();
+    }
+    expect(entries.at(-1)?.hasAttribute("data-danger")).toBe(true);
+  });
+});
+
+describe("the row's ⋯", () => {
+  it("sits in the row's line, the place the row-action rule shows it from, and is marked open while its menu is", async () => {
+    render(<Hosted tokens={SITE} />);
+    const button = more("Brand");
+    // field-rows.css fades it while its line is neither pointed at nor
+    // holds focus, unless it is marked open.
+    expect(button.classList.contains("nx-vars__more")).toBe(true);
+    expect(button.parentElement?.classList.contains("nx-vars__line")).toBe(
+      true
+    );
+    expect(button.getAttribute("data-state")).toBe("closed");
+    await openMenu("Brand");
+    expect(button.getAttribute("data-state")).toBe("open");
+  });
+
+  it("is reached from the keyboard on every row, never taken out of the order", () => {
+    render(<Hosted tokens={SITE} />);
+    for (const name of ["Brand", "Text", "Line"]) {
+      const button = more(name);
+      expect(button.tabIndex).toBe(0);
+      expect(button.hasAttribute("disabled")).toBe(false);
+      expect(button.closest("[hidden], [inert]")).toBeNull();
+    }
+  });
+});
+
 describe("the row's tooltip", () => {
+  const LONG = "Brand blue for the darkest headings on every landing page";
+  const LONG_SITE: SiteTokenSet = {
+    tokens: SITE.tokens.map((token, at) =>
+      at === 0 ? { ...token, label: LONG } : token
+    ),
+  };
+
+  /** The tooltip a row opens on keyboard focus, then closed again. */
+  async function tipOf(name: RegExp): Promise<string> {
+    const target = await screen.findByRole("button", { name });
+    await act(async () => {
+      target.focus();
+    });
+    const said = (await screen.findByRole("tooltip")).textContent ?? "";
+    await act(async () => {
+      target.blur();
+    });
+    await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
+    return said;
+  }
+
+  it("says the row's whole name before its usage: used, not used, or not counted yet", async () => {
+    const usage = host({
+      "color.brand": reach(14),
+      "color.text": reach(0),
+      "color.line": reach(0, false),
+    });
+    render(<Hosted tokens={LONG_SITE} usage={usage} />);
+    expect(await tipOf(/^Brand blue.*Used in 14 places$/)).toBe(
+      `${LONG}Used in 14 places`
+    );
+    expect(await tipOf(/^Text.*Not used$/)).toBe("TextNot used");
+    expect(await tipOf(/^Line.*Not counted yet$/)).toBe("LineNot counted yet");
+  });
+
+  it("says Not counted yet while the count is still being read, and the name alone where nothing is counted", async () => {
+    const never: VariablesAccess = {
+      usage: () => new Promise<VariablesUsage>(() => undefined),
+      uses: async () => ({ items: [], page: 1, total: 0, hasMore: false }),
+    } as unknown as VariablesAccess;
+    render(<Hosted tokens={LONG_SITE} usage={never} />);
+    expect(await tipOf(/^Brand blue/)).toBe(`${LONG}Not counted yet`);
+    cleanup();
+    render(<Hosted tokens={LONG_SITE} />);
+    expect(await tipOf(/^Brand blue/)).toBe(LONG);
+  });
+
+  it("does not open on the focus a colour's editor hands back as Escape closes it", async () => {
+    render(<Hosted tokens={SITE} usage={host({ "color.brand": reach(3) })} />);
+    const brand = await screen.findByRole("button", {
+      name: /^Brand.*Used in 3 places$/,
+    });
+    fireEvent.click(brand);
+    const editor = await screen.findByRole("dialog", { name: "Edit Brand" });
+    fireEvent.keyDown(editor, { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Edit Brand" })).toBeNull()
+    );
+    await waitFor(() => expect(document.activeElement).toBe(brand));
+    // Long enough for the tooltip's delay to have passed.
+    await act(async () => {
+      await new Promise(resolve => window.setTimeout(resolve, 400));
+    });
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    // The pointer on the row brings it back.
+    fireEvent.pointerMove(brand, { pointerType: "mouse" });
+    expect(await screen.findByRole("tooltip")).toBeDefined();
+  });
+});
+
+describe("the row's tooltip, as before", () => {
   it("says how widely it is used, that it is not used, or that it is not counted yet", async () => {
     const usage = host({
       "color.brand": reach(14),

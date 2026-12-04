@@ -1,5 +1,5 @@
 /**
- * "Show built-in colours" at the end of the Colours tab, in the browser.
+ * "Show built-in colours", a switch at the Colours tab's foot, in the browser.
  *
  * - Turned off on a site where only Primary is used, the Colours list and a
  *   block's colour picker show Primary, marked "Built-in", and the site's
@@ -28,6 +28,7 @@ import {
 import { gotoAdmin } from "./support/admin";
 import { expectNoAxeViolations } from "./support/axe";
 import { signInAsLimitedUser } from "./support/limited-user";
+import { openDesignGroups } from "./support/design-groups";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 import { countEveryPage, writeHeaders } from "./support/usage-count";
@@ -158,11 +159,16 @@ async function openColours(page: Page): Promise<Locator> {
       .click();
   }
   await panel.getByRole("tab", { name: /^Colors/ }).click();
+  await openDesignGroups(panel);
   return panel;
 }
 
-/** The colour rows the Colours tab lists, by the name shown. */
-function listed(panel: Locator): Promise<string[]> {
+/**
+ * The colour rows the Colours tab lists, by the name shown, every group
+ * opened first: a first visit opens only the first.
+ */
+async function listed(panel: Locator): Promise<string[]> {
+  await openDesignGroups(panel);
   return panel
     .locator('[data-group="colours"] .nx-vars__row .nx-vars__name')
     .allTextContents();
@@ -180,8 +186,8 @@ async function offered(page: Page): Promise<string[]> {
     await text.click();
   }
   await expect(text).toHaveAttribute("aria-expanded", "true");
-  await inspector.getByRole("button", { name: /^Colour for Colou?r/ }).click();
-  const list = page.getByRole("listbox", { name: "Colour variables" });
+  await inspector.getByRole("button", { name: /^Color for Color/ }).click();
+  const list = page.getByRole("listbox", { name: "Site colors" });
   await expect(list).toBeVisible();
   const options = await list.getByRole("option").allTextContents();
   await page.keyboard.press("Escape");
@@ -221,7 +227,7 @@ test("turned off where only Primary is used, the list and a block's picker show 
     await page.setViewportSize({ width: 1280, height: 720 });
     await openEditorWith(page, NODES, "built-in-text");
     const panel = await openColours(page);
-    const setting = panel.getByRole("checkbox", { name: SETTING });
+    const setting = panel.getByRole("switch", { name: SETTING });
     await expect(setting).toHaveAttribute("aria-checked", "true");
     await expect(setting).toHaveAccessibleDescription(HINT);
     // The control: on, every built-in colour is listed and offered.
@@ -231,7 +237,7 @@ test("turned off where only Primary is used, the list and a block's picker show 
     expect(namedIn(await offered(page), hiddenNames)).toEqual(hiddenNames);
 
     await (await openColours(page))
-      .getByRole("checkbox", { name: SETTING })
+      .getByRole("switch", { name: SETTING })
       .click();
     await expect(setting).toHaveAttribute("aria-checked", "false");
     // Saved at once, with no other step.
@@ -289,9 +295,10 @@ test("turned off where only Primary is used, the list and a block's picker show 
       timeout: 30_000,
     });
     const theirs = await openColours(view);
-    await expect(
-      theirs.getByRole("checkbox", { name: SETTING })
-    ).toHaveAttribute("aria-checked", "false");
+    await expect(theirs.getByRole("switch", { name: SETTING })).toHaveAttribute(
+      "aria-checked",
+      "false"
+    );
     await expect.poll(() => listed(theirs)).toEqual(["Primary", "Own accent"]);
   } finally {
     if (created !== undefined) await page.request.delete(`${PAGES}/${created}`);
@@ -308,8 +315,8 @@ test("is reached and changed with the keyboard alone", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 720 });
     await openEditorWith(page, NODES, "built-in-text");
     const panel = await openColours(page);
-    const setting = panel.getByRole("checkbox", { name: SETTING });
-    // Tab from the add row that ends the list reaches the setting.
+    const setting = panel.getByRole("switch", { name: SETTING });
+    // Tab from the foot's "Add color" reaches the setting.
     await panel.getByRole("button", { name: "Add color" }).last().focus();
     for (let step = 0; step < 6; step += 1) {
       if (await setting.evaluate(box => box === document.activeElement)) break;
@@ -356,12 +363,12 @@ test("at the panel's narrowest it fits, in light and dark, and passes the access
       await expect
         .poll(async () => Math.round((await panel.boundingBox())?.width ?? 0))
         .toBeLessThanOrEqual(240);
-      const setting = panel.getByRole("checkbox", { name: SETTING });
+      const setting = panel.getByRole("switch", { name: SETTING });
       await setting.scrollIntoViewIfNeeded();
       await expect(setting).toBeVisible();
       await expect(panel.getByText(HINT)).toBeVisible();
       await expect(panel.getByText("Built-in", { exact: true })).toBeVisible();
-      // The checkbox's target is at least 24 by 24.
+      // The switch's target is at least 24 by 24.
       const target = await setting.evaluate(element => {
         const before = getComputedStyle(element, "::before");
         return {
@@ -441,7 +448,7 @@ test("a role that may read Design but not change it sees the setting and can't c
       timeout: 30_000,
     });
     const panel = await openColours(view);
-    const setting = panel.getByRole("checkbox", { name: SETTING });
+    const setting = panel.getByRole("switch", { name: SETTING });
     await expect(setting).toHaveAttribute("aria-checked", "true");
     await expect(setting).toBeDisabled();
 

@@ -20,7 +20,7 @@ import { customCssOp, holdsCustomCss } from "./custom-css";
 import { inspectSelection } from "./inspector";
 import { layersOf } from "../panels/layers/layers";
 import { advancedEntries } from "./settings-entries";
-import { filterEntries, type SettingEntry } from "./settings-index";
+import { filterSettings, type SettingEntry } from "./settings-index";
 
 beforeEach(() => registerBlocks(coreBlocks as never, { source: "core" }));
 afterEach(() => clearBlocks());
@@ -53,7 +53,7 @@ function entriesOf(css: string | undefined, access: boolean): SettingEntry[] {
 }
 
 const found = (entries: SettingEntry[], query: string): string[] =>
-  filterEntries(entries, { query, onlyChanged: false }).map(each => each.id);
+  filterSettings(entries, { query, onlyChanged: false }).map(each => each.id);
 
 describe("holdsCustomCss", () => {
   it("is yes only for stored text with more than white space", () => {
@@ -116,9 +116,10 @@ describe("the settings index", () => {
 
   it("counts a block's custom CSS under Only changed", () => {
     const changed = (css: string | undefined) =>
-      filterEntries(entriesOf(css, true), { query: "", onlyChanged: true }).map(
-        each => each.id
-      );
+      filterSettings(entriesOf(css, true), {
+        query: "",
+        onlyChanged: true,
+      }).map(each => each.id);
     expect(changed("selector { padding: 1px; }")).toContain("customCss");
     expect(changed(undefined)).not.toContain("customCss");
   });

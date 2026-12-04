@@ -20,7 +20,7 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import * as React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { useEditorState, type EditorState } from "../editor-state";
+import { useEditorState, type EditorState } from "../store/editor-state";
 import { HiddenStatus, HideOn } from "./hide-on";
 
 afterEach(cleanup);
@@ -108,9 +108,6 @@ describe("HideOn", () => {
     expect(toggle("Tablet").textContent).toBe("Tablet");
     expect(toggle("Mobile").textContent).toBe("Mobile");
     expect(toggle("Desktop").querySelector("svg")).not.toBeNull();
-    expect(
-      screen.getByText("Hides only on the devices you pick, not smaller ones.")
-    ).toBeTruthy();
     // Nothing hidden: nothing pressed.
     expect(pressed()).toEqual({
       Desktop: "false",
@@ -240,5 +237,32 @@ describe("HiddenStatus", () => {
     );
     act(() => screen.getByRole("button", { name: "Change" }).click());
     expect(onChoose).toHaveBeenCalledWith("advanced");
+  });
+});
+
+describe("Hide on's explanation", () => {
+  const WORDS = "Hides only on the devices you pick, not smaller ones.";
+
+  it("shows under the toggles only once a device is pressed", () => {
+    render(<Host document={withDevices(undefined)} />);
+    expect(screen.queryByText(WORDS)).toBeNull();
+    act(() => toggle("Tablet").click());
+    expect(screen.getByText(WORDS)).toBeTruthy();
+  });
+
+  it("is each toggle's tooltip at other times", async () => {
+    render(<Host document={withDevices(undefined)} />);
+    act(() => {
+      toggle("Mobile").dispatchEvent(
+        new PointerEvent("pointermove", { bubbles: true })
+      );
+    });
+    const tip = await screen.findByRole("tooltip", {}, { timeout: 2000 });
+    expect(tip.textContent).toContain(WORDS);
+  });
+
+  it("still says why the toggles can't be used, whether or not one was pressed", () => {
+    render(<Host document={withDevices(undefined)} status="loading" />);
+    expect(screen.getByText("Reading the site's screen sizes…")).toBeTruthy();
   });
 });

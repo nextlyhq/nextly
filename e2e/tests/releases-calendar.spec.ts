@@ -470,7 +470,7 @@ test.describe("the Releases calendar", () => {
     // The grid's one tab stop opens on today, and says so.
     const opened = page.locator(":focus");
     await expect(opened).toHaveAttribute("aria-current", "date");
-    await expect(opened).toHaveAttribute("aria-label", /, today, /);
+    await expect(opened).toHaveAccessibleName(/, today, /);
     await expectNoAxeViolations(page);
 
     // Page Down to the releases' month, then arrows to their day.
@@ -601,7 +601,7 @@ async function settle(page: Page): Promise<void> {
  */
 async function scanCalendar(page: Page, seeded: Locator): Promise<void> {
   await expect(page.getByRole("grid")).not.toHaveAttribute("aria-busy", "true");
-  await expect(seeded).toHaveAttribute("aria-label", /\b[1-9]\d* releases?\b/);
+  await expect(seeded).toHaveAccessibleName(/\b[1-9]\d* releases?\b/);
   await expect(
     page
       .locator("td", { has: seeded })

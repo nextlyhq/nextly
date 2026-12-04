@@ -12,6 +12,7 @@ import type { JSX } from "react";
 import { User as UserIcon } from "@admin/components/icons";
 import { useUsers } from "@admin/hooks/queries/useUsers";
 import { useDebouncedValue } from "@admin/hooks/useDebouncedValue";
+import { adminMediaSrc } from "@admin/lib/media-utils";
 import { navigateTo } from "@admin/lib/navigation";
 import { getInitials } from "@admin/lib/utils";
 
@@ -190,7 +191,7 @@ export function UserSearchResults({
           onSelect={() => onSelect(() => navigateTo(`/admin/users/${user.id}`))}
         >
           <Avatar size="md" className="mr-2">
-            <AvatarImage src={user.image || undefined} alt={user.name} />
+            <AvatarImage src={adminMediaSrc(user.image)} alt={user.name} />
             <AvatarFallback>{getInitials(user.name)}</AvatarFallback>
           </Avatar>
           <span>{user.name}</span>

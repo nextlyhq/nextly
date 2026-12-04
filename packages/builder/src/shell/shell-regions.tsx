@@ -16,6 +16,7 @@ import * as React from "react";
 
 import type { CanvasZoom } from "../canvas/canvas-zoom";
 import { useZoomShortcuts } from "../canvas/canvas-zoom-control";
+import { PANEL_TOGGLE_WORDS } from "../glossary/words";
 import {
   BUILDER_CHROME_CLASS,
   MIN_CANVAS_PANEL_WIDTH,
@@ -322,7 +323,7 @@ export function ShellRegions({
             <>
               <ResizableHandle
                 withGrip
-                aria-label="Canvas and inspector"
+                aria-label={`Canvas and ${PANEL_TOGGLE_WORDS.rightPanel.toLowerCase()}`}
                 className={PANEL_DIVIDER_CLASS}
               />
 
@@ -337,7 +338,7 @@ export function ShellRegions({
                     regionRefs.current.inspector = element;
                   }}
                   tabIndex={-1}
-                  aria-label="Inspector"
+                  aria-label={PANEL_TOGGLE_WORDS.rightPanel}
                   className={SIDE_PANEL_CLASS}
                 >
                   {inspector}

@@ -76,6 +76,7 @@ function answer(
       mayCreateTemplate: false,
       mayGiveDesign: templateStatus === "published",
       servedBySite: null,
+      address: "/blog",
       entry: null,
       templatesCollection: "templates",
       names: { singular: "Post", plural: "Posts" },

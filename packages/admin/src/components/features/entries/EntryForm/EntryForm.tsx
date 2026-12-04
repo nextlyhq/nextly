@@ -66,6 +66,7 @@ import {
   type ShownCopyHandle,
 } from "@admin/lib/document-version";
 import { readsHeldDraft } from "@admin/lib/held-draft";
+import { FieldTypeCompanions } from "@admin/lib/plugins/field-type-companions";
 import { cn } from "@admin/lib/utils";
 import { entryApi } from "@admin/services/entryApi";
 import type { PreviewLinkDocument } from "@admin/services/previewLinkApi";
@@ -1320,6 +1321,7 @@ export function EntryForm({
     writesRefused: removedFromCode,
     contributedActions: documentActions,
     actionOverrides: pluginSurfaces.actionOverrides,
+    unpublishQuestion: pluginSurfaces.unpublishQuestion,
     // Read when a contribution is chosen: the page above holds only the
     // saved entry, and a schedule says when edits are not saved yet.
     currentValues: () => form.getValues(),
@@ -1404,7 +1406,12 @@ export function EntryForm({
             fields in the modal would read the surrounding document's, and a
             field's own save would store that document instead of this one. */}
         <NoDocumentActions>
-          <DocumentFormSource form={form} contentHeld={contentHeld}>
+          <DocumentFormSource
+            form={form}
+            contentHeld={contentHeld}
+            fields={allFields}
+            localized={collection.localized === true}
+          >
             <EntryFormProvider
               form={form}
               recovering={recovering}
@@ -1608,7 +1615,12 @@ export function EntryForm({
                   {/* The document's live values for every component a plugin
                       draws here: the form body, a document view and a
                       replaced action alike (\`useDocumentValues\`). */}
-                  <DocumentFormSource form={form} contentHeld={contentHeld}>
+                  <DocumentFormSource
+                    form={form}
+                    contentHeld={contentHeld}
+                    fields={allFields}
+                    localized={collection.localized === true}
+                  >
                     <DocumentActionsHost
                       input={documentActionsInput}
                       recovery={recoveryPoint}
@@ -1632,6 +1644,13 @@ export function EntryForm({
                       language being edited and the document's actions as
                       any surface of the editor does. */}
                       {pluginSurfaces.replacement}
+                      {/* What a plugin does for every field of one of its
+                      types at once, drawn or not: mounted once here, in
+                      the document's own editor and never an embedded one. */}
+                      <FieldTypeCompanions
+                        fields={allFields}
+                        control={form.control}
+                      />
                       {documentView ? (
                         <DocumentViewBody
                           view={documentView}

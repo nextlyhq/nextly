@@ -16,7 +16,7 @@ import {
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { StyleInspectorPanel } from "./style-inspector-panel";
 
 beforeAll(() => {
@@ -126,6 +126,8 @@ describe("a Divider's line", () => {
 describe("another block's border", () => {
   it("keeps the catalog's words for every side", () => {
     mount("acme/panel");
+    // Its width's sides, listed once "Same on all sides" is turned off.
+    fireEvent.click(screen.getByRole("button", { name: "Same on all sides" }));
     expect(borderLabels()).not.toContain("Thickness");
     // Named by side; with no writing direction given, logically.
     expect(borderLabels()).toContain("Block start");

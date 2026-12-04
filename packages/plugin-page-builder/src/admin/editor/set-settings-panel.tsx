@@ -15,6 +15,7 @@
  * @module admin/editor/set-settings-panel
  */
 import type { RegionArea } from "@nextlyhq/blocks-engine";
+import { headerAndFooterNamed } from "@nextlyhq/builder";
 import {
   navigateTo,
   useDocumentActions,
@@ -38,6 +39,7 @@ import { useCallback, useId, useRef, type JSX } from "react";
 import { useController, type Control, type FieldValues } from "react-hook-form";
 
 import { withArea, withoutArea } from "../../layout-area-rows";
+import { defaultLayoutRefusal } from "../../layout-removal/words";
 import {
   PAGE_BUILDER_PLUGIN_NAME,
   SITE_SETTINGS_ROUTE_PATH,
@@ -65,7 +67,7 @@ const AREAS_FIELD = "areas";
 function refusalOf(error: unknown): string {
   return error instanceof Error && error.message !== ""
     ? error.message
-    : "The header & footer set could not be changed. Try again.";
+    : "The header & footer could not be changed. Try again.";
 }
 
 export function SetSettingsPanel({
@@ -109,8 +111,13 @@ export function SetSettingsPanel({
   const listCut = standing.choices?.meta.more === true;
   const usedByOf = useCallback(
     (component: string | undefined) =>
-      otherSetsUsing(sets ?? [], set.id, component),
-    [sets, set.id]
+      otherSetsUsing(
+        sets ?? [],
+        set.id,
+        component,
+        standing.choices?.meta.defaultLayout ?? null
+      ),
+    [sets, set.id, standing.choices?.meta.defaultLayout]
   );
   return (
     <section
@@ -123,7 +130,7 @@ export function SetSettingsPanel({
           id={headingId}
           className="text-[color:var(--nx-builder-text)] m-0 text-sm font-semibold"
         >
-          Header & footer set
+          Header & footer
         </h2>
         <SetMenu
           set={set}
@@ -252,7 +259,7 @@ function useCreateInPicker(
       made => {
         onChoose(made.id);
         toast.success(
-          `${made.title} was created as this set's ${word}. Save or publish the set to keep it.`,
+          `${made.title} was created as this header & footer's ${word}. Save or publish the header & footer to keep it.`,
           onEdit === undefined
             ? {}
             : {
@@ -391,7 +398,7 @@ function SetMenu({
   const duplicate = async () => {
     try {
       const copy = await duplicateLayout(set.id);
-      toast.success(`${copy.title} was made.`, {
+      toast.success(`${headerAndFooterNamed(copy.title)} was made.`, {
         action: {
           label: "Open",
           onClick: () => {
@@ -421,7 +428,7 @@ function SetMenu({
         <DropdownMenuTrigger asChild>
           <button
             type="button"
-            aria-label={`More for ${title === "" ? "this set" : title}`}
+            aria-label={`More for ${title === "" ? "this header & footer" : title}`}
             className="shrink-0 rounded p-0.5 text-muted-foreground hover:text-[color:var(--nx-builder-text)]"
           >
             <MoreHorizontal aria-hidden="true" className="size-4" />
@@ -454,14 +461,12 @@ function SetMenu({
             <>
               <DropdownMenuSeparator />
               <DropdownMenuItem
-                className="text-destructive focus:text-destructive"
+                variant="destructive"
                 onSelect={() => {
                   // The default is taken down only once another set is the
                   // default: said here, before any check is asked.
                   if (standing.isDefault) {
-                    toast.error(
-                      `${title} is the site default. Make another set the default before deleting it.`
-                    );
+                    toast.error(defaultLayoutRefusal("delete"));
                     return;
                   }
                   removal.open();

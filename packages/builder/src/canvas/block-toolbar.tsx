@@ -85,17 +85,19 @@ import {
 } from "lucide-react";
 import * as React from "react";
 
-import type { EditorState } from "../editor-state";
+import { ReuseMark } from "../shared/block-icon";
+import type { EditorState } from "../store/editor-state";
 import type { Rect } from "../geometry";
+import { REUSE_FAMILY_WORDS } from "../glossary/words";
 import {
   layersLockChangeable,
   lockOp,
   lockStatusOf,
   lockViewOf,
 } from "../inspector/inspector";
-import { lockRefusalWording } from "../lock-refusal";
-import { lockBlockingEdit } from "../locking";
-import { refusalAnnouncement } from "../move-refusal";
+import { lockRefusalWording } from "../store/lock-refusal";
+import { lockBlockingEdit } from "../store/locking";
+import { refusalAnnouncement } from "../store/move-refusal";
 import { layerLabel, pathTo } from "../panels/layers/layers";
 import { blockActionRunners } from "../shell/builder-commands";
 import {
@@ -111,6 +113,7 @@ import { watchScreenBand } from "./canvas-geometry-watch";
 import { useTabPost } from "./canvas-tab-places";
 import { isHTMLElement } from "./dom-kind";
 import { FormatBar } from "./format-bar";
+import { formatBar, formatBarShown } from "./format-bar-state";
 import {
   canvasContentRect,
   canvasScroller,
@@ -400,6 +403,11 @@ function writesText(event: KeyboardEvent): boolean {
  * one and the bar's, which differ when the canvas is in a frame. The end of
  * the editing is the element being typed into losing its editing mark, so
  * that element is watched, and the watch moves with the typing.
+ *
+ * Words selected in that text count as typing while the format bar is drawn
+ * for them: the bar sits over the block's first line, which is where those
+ * words are. It comes back when the format bar goes, unless a key has been
+ * typed since, and on the pointer moving, as after typing.
  */
 function listenForTyping(
   canvas: Document,
@@ -409,9 +417,14 @@ function listenForTyping(
 ): () => void {
   const documents = new Set([canvas, bar.ownerDocument]);
   let watched: { element: Element; observer: MutationObserver } | null = null;
+  // Whether the bar is aside for the format bar rather than for a key, so
+  // the format bar going brings it back only then: typing over selected
+  // words closes the format bar, and the bar stays aside for the typing.
+  let forWords = false;
   const back = (): void => {
     watched?.observer.disconnect();
     watched = null;
+    forWords = false;
     aside(false);
   };
   const watch = (typing: Element): void => {
@@ -438,15 +451,36 @@ function listenForTyping(
     if (root === undefined) return;
     const typing = typingIn(event.target, root, ids);
     if (typing === null) return;
+    forWords = false;
     aside(true);
     watch(typing);
   };
+  // The format bar drawn for words in the selected blocks' text, or gone.
+  const selected = (): void => {
+    const state = formatBar.get();
+    const root = overlaySpaceOf(bar, CANVAS_ROOT_CLASS)?.root;
+    const words =
+      root !== undefined && formatBarShown(state)
+        ? typingIn(state.target?.element ?? null, root, ids)
+        : null;
+    if (words !== null) {
+      forWords = true;
+      aside(true);
+      watch(words);
+    } else if (forWords) {
+      back();
+    }
+  };
+  const stopSelected = formatBar.subscribe(selected);
+  // Words already selected when the listening starts count as well.
+  selected();
   canvas.addEventListener("keydown", typed, true);
   canvas.addEventListener("beforeinput", typed, true);
   bar.addEventListener("focusin", back);
   for (const each of documents) each.addEventListener("pointermove", back);
   return () => {
     watched?.observer.disconnect();
+    stopSelected();
     canvas.removeEventListener("keydown", typed, true);
     canvas.removeEventListener("beforeinput", typed, true);
     bar.removeEventListener("focusin", back);
@@ -977,6 +1011,15 @@ export function BlockToolbar({
             action.reason === undefined
               ? undefined
               : `nx-toolbar-reason-${action.id}`;
+          // What the verb makes, a copy or a linked component, said after
+          // its name in the tooltip and to a screen reader, where a button
+          // has no room for its mark.
+          const family =
+            action.family === undefined
+              ? undefined
+              : REUSE_FAMILY_WORDS[action.family];
+          const familyId =
+            family === undefined ? undefined : `nx-toolbar-family-${action.id}`;
           return (
             <button
               key={action.id}
@@ -987,7 +1030,11 @@ export function BlockToolbar({
               // stop matching the button called Delete.
               aria-label={action.label}
               aria-disabled={action.enabled ? undefined : true}
-              aria-describedby={describedBy}
+              aria-describedby={
+                [describedBy, familyId]
+                  .filter(id => id !== undefined)
+                  .join(" ") || undefined
+              }
               /*
                * The description twice over: `title` for a pointer, and a hidden
                * span for anything that reads the accessible description. `title`
@@ -1007,7 +1054,12 @@ export function BlockToolbar({
                * the keystroke registrations, so a hint here needs those joined
                * without writing a third list that can disagree with both.
                */
-              title={action.reason ?? action.label}
+              title={
+                action.reason ??
+                (family === undefined
+                  ? action.label
+                  : `${action.label} · ${family}`)
+              }
               tabIndex={lead + index === stop ? 0 : -1}
               onFocus={() => setActiveIndex(lead + index)}
               onClick={() => run(action)}
@@ -1016,6 +1068,11 @@ export function BlockToolbar({
               {describedBy === undefined ? null : (
                 <span id={describedBy} className="nx-sr-only">
                   {action.reason}
+                </span>
+              )}
+              {familyId === undefined ? null : (
+                <span id={familyId} className="nx-sr-only">
+                  {family}
                 </span>
               )}
             </button>
@@ -1182,6 +1239,7 @@ function MoreMenuItems({
     () => asked.filter(action => shown.some(each => each.id === action.id)),
     [asked, shown]
   );
+  const familyId = React.useId();
   return (
     <>
       {items.map((action, index) => {
@@ -1200,6 +1258,12 @@ function MoreMenuItems({
               disabled={!action.enabled}
               className="nx-block-toolbar__menu-item"
               onSelect={() => run(action)}
+              // What the verb makes, said after its name.
+              aria-describedby={
+                action.family === undefined
+                  ? undefined
+                  : `${familyId}-${action.id}`
+              }
             >
               <Icon size={16} aria-hidden="true" />
               <span className="nx-block-toolbar__menu-text">
@@ -1208,6 +1272,17 @@ function MoreMenuItems({
                   <span className="nx-block-toolbar__menu-reason">{said}</span>
                 )}
               </span>
+              {action.family === undefined ? null : (
+                <span
+                  aria-hidden="true"
+                  className="nx-block-toolbar__menu-mark"
+                >
+                  <ReuseMark
+                    family={action.family}
+                    id={`${familyId}-${action.id}`}
+                  />
+                </span>
+              )}
             </DropdownMenuItem>
           </React.Fragment>
         );

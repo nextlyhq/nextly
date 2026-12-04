@@ -4,9 +4,13 @@
  * Design → Type → "Site text": one row each for Body, the six headings,
  * Links, Buttons and Captions, set once for every page.
  *
- * Each row previews sample text in its current look beside its pair
- * ("28 / 1.2"), and opens a popup beside the panel, as a variable's row
- * does. A text row is pointed at a type size, which sets its size and line
+ * Each row previews sample text in its current look, in full and in its
+ * real font (the site's own faces, loaded for previews by `panel-fonts`),
+ * at a size in the same order as the sizes the rows draw at on the page.
+ * Beside it, the type size it points at ("H1 · 36 / 1.15"), its typed pair,
+ * or, for a row that writes nothing, what the canvas measures for it
+ * ("16 / 1.5 · site's own"). A row opens a popup beside the panel, as a
+ * variable's row does. A text row is pointed at a type size, which sets its size and line
  * height together, or given a typed size (with the unit menu or "Fluid…")
  * and a line height, or left as "Your site's own", which writes nothing.
  * The Links row has a colour, a colour on hover and when it is underlined.
@@ -31,21 +35,35 @@ import {
   type TokenMode,
   type NamedClass,
   STYLE_CATALOG,
-  textStylesOf,
 } from "@nextlyhq/blocks-engine";
 import { Button, Popover, PopoverTrigger } from "@nextlyhq/ui";
 import * as React from "react";
 
-import { EDITOR_WORDS } from "../../editor-words";
+import {
+  useCanvasFrame,
+  useCanvasWidth,
+} from "../../canvas/canvas-frame-context";
+import {
+  EDITOR_WORDS,
+  FLUID_WORDS,
+  TEXT_PREVIEW_WORDS,
+} from "../../glossary/editor-words";
 import { CssHint, CssNamesLine } from "../../inspector/css-hint";
-import { BuilderPopoverContent } from "../../popups/builder-popover";
-import { sharedStyleName } from "../../styles/shared-style-library";
+import { HOW_TEXT_WORKS_DOCS_HREF } from "../../shell/docs-links";
+import { useStyleGuideRow } from "../../style-guide/style-guide-state";
+import { previewTextPx, SAMPLE_CURVE } from "../../styles/fluid-size";
 import { lineHeightFromText } from "../../styles/style-folded";
 
+import { SectionHeading, type SectionFold } from "./design-group-toggle";
 import { commitFocusedField } from "./editor-field-commit";
-import { FluidButton, type FluidHook } from "./fluid-popover";
+import type { FluidHook } from "./fluid-popover";
+import { usePanelFont } from "./panel-fonts";
 import {
+  measureSiteText,
+  measuredWords,
   pairWords,
+  rowFontStack,
+  rowOwnFontStack,
   SITE_OWN_WORDS,
   siteTextRowViews,
   siteTextWrites,
@@ -53,16 +71,19 @@ import {
   withRowTextStyle,
   withSiteTextRow,
   withTypeSize,
+  type MeasuredText,
   type SiteTextRowView,
   type TypeSizeChoice,
 } from "./site-text-rows";
+import { textStyleOptions } from "./text-style-choice";
 import { fluidRangeOf, setFluidRange } from "./tokens-studio";
 import { VariableChoice } from "./variable-choice";
 import { ColourValue } from "./variable-editor";
+import { BesidePanelAnchor, BesidePanelContent } from "./variable-popup-parts";
 import {
   CloseVariableEditor,
   LineHeightInput,
-  SizeInput,
+  SizeModes,
 } from "./variable-value-controls";
 
 /** What the section is handed: the set, how to change it, and the mode shown. */
@@ -78,7 +99,12 @@ export interface SiteTextSectionProps {
    * ("Heading 1 uses Display"). Absent: none is offered.
    */
   readonly classes?: readonly NamedClass[] | undefined;
+  /** The section's fold in the panel. Absent: it doesn't fold. */
+  readonly fold?: SectionFold | undefined;
 }
+
+/** What the section's fold is kept under in the author's folds. */
+export const SITE_TEXT_FOLD = "site-text";
 
 /** The words each underline is offered by. */
 const UNDERLINE_WORDS: Readonly<Record<SiteTextUnderline, string>> = {
@@ -94,25 +120,113 @@ function cssNamesOf(role: SiteTextRole): string[] {
     : ["font-size", "line-height"];
 }
 
-/** The sample text every row previews its look with. */
-const SAMPLE = "The quick survey";
-
-/** The sizes a row's preview is drawn between, in px, so every row fits. */
-const PREVIEW_PX = { min: 11, max: 20 } as const;
-
-/** A row's preview size: its text's size, scaled into the row's bounds. */
-function previewPx(row: SiteTextRowView): number {
-  const px = row.px ?? 16;
-  return Math.min(PREVIEW_PX.max, Math.max(PREVIEW_PX.min, px * 0.55));
+/**
+ * The sample a row previews its look with: a sentence for Body, and the
+ * row's own name for the rest ("Heading 1"), as short as a heading is.
+ */
+function sampleOf(row: SiteTextRowView): string {
+  return row.role === "body" ? TEXT_PREVIEW_WORDS.bodySample : row.label;
 }
 
-/** What a row says beside its name: its pair, a link's look, or its site's own. */
-function rowWords(row: SiteTextRowView): string {
-  if (row.role !== "link" || row.pair === SITE_OWN_WORDS) return row.pair;
+/**
+ * A row's preview size: the size it writes, a fluid one measured at the
+ * canvas's width, else the size the canvas measures for it, put on one
+ * curve so every row keeps the order of the sizes it previews.
+ */
+function previewPx(
+  row: SiteTextRowView,
+  measured: MeasuredText | undefined,
+  width: number
+): number {
+  // A row following a text style draws the style's size at the canvas's
+  // width, which only the canvas can say; its base size is the fallback.
+  const fromCanvas =
+    row.follows !== undefined && measured !== undefined
+      ? `${String(measured.px)}px`
+      : undefined;
+  const size = fromCanvas ?? row.size;
+  const written =
+    size === undefined ? undefined : previewTextPx(size, width, SAMPLE_CURVE);
+  const fallback = `${String(measured?.px ?? 16)}px`;
+  return (
+    written ??
+    previewTextPx(fallback, width, SAMPLE_CURVE) ??
+    SAMPLE_CURVE.floor
+  );
+}
+
+/**
+ * What a row says beside its name: the type size it points at, its pair, a
+ * link's look, or for a row that writes nothing, what the canvas measures.
+ */
+function rowWords(
+  row: SiteTextRowView,
+  measured: MeasuredText | undefined
+): string {
+  if (row.pair === SITE_OWN_WORDS) return measuredWords(measured);
+  if (row.role !== "link") return row.pair;
   const underline = row.entry?.underline;
   return underline === undefined
     ? "Color"
     : `Underline ${UNDERLINE_WORDS[underline].toLowerCase()}`;
+}
+
+/** How many frames to wait for the canvas's page to be drawn. */
+const MEASURE_TRIES = 20;
+
+/**
+ * What the canvas draws each row's text at, measured again after each edit
+ * once the canvas has drawn it, when the canvas's width (its media queries
+ * may change the sizes), its light or dark mode or the site's text styles
+ * change, and when it loads another document; tried
+ * again each frame while the canvas has no page drawn yet.
+ */
+function useMeasuredSiteText(
+  /** What the canvas draws from: a change of any of these re-measures. */
+  drawnFrom: {
+    tokens: SiteTokenSet;
+    width: number;
+    mode: TokenMode;
+    classes: readonly NamedClass[] | undefined;
+  }
+): Partial<Record<SiteTextRole, MeasuredText>> | undefined {
+  const doc = useCanvasFrame().document;
+  const [measured, setMeasured] = React.useState<
+    Partial<Record<SiteTextRole, MeasuredText>> | undefined
+  >(undefined);
+  React.useEffect(() => {
+    if (doc === null) return;
+    const view = doc.defaultView;
+    const later = (run: () => void): number =>
+      view?.requestAnimationFrame === undefined
+        ? Number(setTimeout(run, 0))
+        : view.requestAnimationFrame(run);
+    // Two frames: the canvas writes an edit's rules in the frame after it.
+    let tries = 0;
+    const measure = (): void => {
+      const read = measureSiteText(doc);
+      tries += 1;
+      if (read === undefined && tries < MEASURE_TRIES) {
+        pending = later(measure);
+        return;
+      }
+      setMeasured(read);
+    };
+    let pending = later(() => {
+      pending = later(measure);
+    });
+    return () => {
+      if (view?.cancelAnimationFrame === undefined) clearTimeout(pending);
+      else view.cancelAnimationFrame(pending);
+    };
+  }, [
+    doc,
+    drawnFrom.tokens,
+    drawnFrom.width,
+    drawnFrom.mode,
+    drawnFrom.classes,
+  ]);
+  return measured;
 }
 
 /** The Site text section, for the Type tab. */
@@ -123,31 +237,69 @@ export function SiteTextSection({
   mode,
   supplied,
   classes,
+  fold,
 }: SiteTextSectionProps): React.JSX.Element {
   const id = React.useId();
   const rows = siteTextRowViews(tokens, mode, classes);
+  const measured = useMeasuredSiteText({
+    tokens,
+    width: useCanvasWidth(),
+    mode,
+    classes,
+  });
   return (
-    <section className="nx-vars__group nx-site-text" aria-labelledby={id}>
+    <section
+      className="nx-vars__group nx-site-text"
+      aria-labelledby={id}
+      // Which group this is, for the panel finding the tab's first group.
+      data-group={SITE_TEXT_FOLD}
+      data-folded={fold?.folded === true ? "" : undefined}
+    >
       <div className="nx-vars__group-head">
-        <h3 className="nx-vars__group-name" id={id}>
-          {EDITOR_WORDS.siteText}
-        </h3>
+        <SectionHeading
+          id={id}
+          heading={EDITOR_WORDS.siteText}
+          count={rows.length}
+          fold={fold}
+        />
+        <HowTextWorks />
       </div>
-      <ul className="nx-vars__list">
-        {rows.map(row => (
-          <SiteTextRow
-            key={row.role}
-            row={row}
-            tokens={tokens}
-            onChange={onChange}
-            readOnly={readOnly}
-            mode={mode}
-            resetTo={supplied?.[row.role]}
-            classes={classes}
-          />
-        ))}
-      </ul>
+      {fold?.folded === true ? null : (
+        <ul className="nx-vars__list">
+          {rows.map(row => (
+            <SiteTextRow
+              key={row.role}
+              row={row}
+              tokens={tokens}
+              onChange={onChange}
+              readOnly={readOnly}
+              mode={mode}
+              resetTo={supplied?.[row.role]}
+              classes={classes}
+              measured={measured?.[row.role]}
+            />
+          ))}
+        </ul>
+      )}
     </section>
+  );
+}
+
+/**
+ * "How text works", on the section's header: the docs page on how the
+ * Text tab's parts fit together, in a new tab so the panel stays as it was.
+ * It stands in the summary's place while the section is folded.
+ */
+function HowTextWorks(): React.JSX.Element {
+  return (
+    <a
+      className="nx-vars__link nx-site-text__help"
+      href={HOW_TEXT_WORKS_DOCS_HREF}
+      target="_blank"
+      rel="noreferrer"
+    >
+      How text works
+    </a>
   );
 }
 
@@ -160,6 +312,7 @@ function SiteTextRow({
   mode,
   resetTo,
   classes,
+  measured,
 }: {
   row: SiteTextRowView;
   tokens: SiteTokenSet;
@@ -168,14 +321,20 @@ function SiteTextRow({
   mode: TokenMode;
   resetTo: SiteTextEntry | undefined;
   classes: readonly NamedClass[] | undefined;
+  /** What the canvas draws the row's text at, once measured. */
+  measured: MeasuredText | undefined;
 }): React.JSX.Element {
   const [open, setOpen] = React.useState(false);
+  // The style guide's click on this row opens its popup, as the row's own does.
+  useStyleGuideRow("site-text", row.role, setOpen);
+  const line = React.useRef<HTMLDivElement>(null);
   const namesId = React.useId();
-  const words = rowWords(row);
-  const heading = /^h[1-6]$/.test(row.role);
+  const words = rowWords(row, measured);
   return (
     <PopupRow open={open} onOpen={setOpen}>
-      <div className="nx-vars__line">
+      {/* Its editor opens beside the row, just outside the panel. */}
+      <BesidePanelAnchor row={line} />
+      <div className="nx-vars__line" ref={line}>
         <CssHint writes={siteTextWrites(tokens, row.role, row.entry, classes)}>
           <PopoverTrigger asChild>
             <button
@@ -191,17 +350,18 @@ function SiteTextRow({
               >
                 {row.label}
               </span>
+              <RowSample
+                row={row}
+                tokens={tokens}
+                mode={mode}
+                measured={measured}
+                classes={classes}
+              />
               <span
-                className="nx-site-text__preview"
+                className="nx-vars__chip"
+                title={chipTip(row, measured, words)}
                 aria-hidden="true"
-                style={{
-                  fontSize: `${String(previewPx(row))}px`,
-                  fontWeight: heading ? 700 : 400,
-                }}
               >
-                {SAMPLE}
-              </span>
-              <span className="nx-vars__chip" title={words} aria-hidden="true">
                 {words}
               </span>
               {/* The row's name, in one element, named with its section so
@@ -218,11 +378,7 @@ function SiteTextRow({
         </CssHint>
       </div>
       <CssNamesLine id={namesId} names={cssNamesOf(row.role)} />
-      <BuilderPopoverContent
-        side="right"
-        align="start"
-        sideOffset={12}
-        collisionPadding={8}
+      <BesidePanelContent
         className="nx-vars-editor nx-site-text__editor"
         aria-label={`${readOnly ? "" : "Edit "}${row.label}`}
       >
@@ -237,8 +393,64 @@ function SiteTextRow({
             classes={classes}
           />
         </CloseVariableEditor.Provider>
-      </BuilderPopoverContent>
+      </BesidePanelContent>
     </PopupRow>
+  );
+}
+
+/**
+ * A row's chip's tooltip: for a row that writes nothing, once measured,
+ * where its numbers come from; else its words whole.
+ */
+function chipTip(
+  row: SiteTextRowView,
+  measured: MeasuredText | undefined,
+  words: string
+): string {
+  return row.pair === SITE_OWN_WORDS && measured !== undefined
+    ? TEXT_PREVIEW_WORDS.measuredTip
+    : words;
+}
+
+/**
+ * A row's sample, in its real font and at a size in the order of the sizes
+ * the rows draw at.
+ */
+function RowSample({
+  row,
+  tokens,
+  mode,
+  measured,
+  classes,
+}: {
+  row: SiteTextRowView;
+  tokens: SiteTokenSet;
+  mode: TokenMode;
+  measured: MeasuredText | undefined;
+  classes: readonly NamedClass[] | undefined;
+}): React.JSX.Element {
+  const width = useCanvasWidth();
+  // The font the canvas measures, once it is measured: what the page draws,
+  // a text style's font at the canvas's width included. Before that, the
+  // font the row writes, else what the site writes for it.
+  const family = usePanelFont(
+    measured?.family ??
+      rowOwnFontStack(tokens, row.role, mode, classes) ??
+      rowFontStack(tokens, row.role, mode, classes)
+  );
+  const heading = /^h[1-6]$/.test(row.role);
+  return (
+    <span
+      className="nx-site-text__preview"
+      aria-hidden="true"
+      style={{
+        fontSize: `${String(previewPx(row, measured, width))}px`,
+        fontWeight: measured?.weight ?? (heading ? 700 : 400),
+        ...(family === undefined ? {} : { fontFamily: family }),
+      }}
+    >
+      {sampleOf(row)}
+    </span>
   );
 }
 
@@ -352,8 +564,9 @@ function SizeFields({
 }): React.JSX.Element {
   const name = React.useId();
   const choices = typeSizeChoices(tokens, mode);
-  // The text styles the row may follow in place of a size of its own.
-  const followable = textStylesOf(classes);
+  // The text styles the row may follow in place of a size of its own, in
+  // the order Design lists them: the one rule every text style picker reads.
+  const followable = textStyleOptions(classes, tokens, mode);
   const stored = wayOf(row);
   // "Custom size" chosen shows its fields before anything is typed.
   const [typing, setTyping] = React.useState(false);
@@ -382,7 +595,7 @@ function SizeFields({
     { value: "custom", label: "Custom size" },
     ...followable.map(style => ({
       value: `${TEXT_STYLE_WAY}${style.id}`,
-      label: `Text style: ${sharedStyleName(style)}`,
+      label: `Text style: ${style.name}`,
     })),
   ];
   return (
@@ -452,8 +665,11 @@ function TypedSize({
     onRange: next => onChange(setFluidRange(tokens, next)),
   };
   return (
-    <div className="nx-vars-editor__field nx-site-text__typed">
-      <SizeInput
+    <div className="nx-site-text__typed">
+      {/* Fixed or Fluid, as every size editor reads: a fluid size is its
+          two sizes and the sentence they make, never its code. */}
+      <SizeModes
+        heading={FLUID_WORDS.size}
         label="Size"
         value={size}
         readOnly={readOnly}
@@ -464,8 +680,8 @@ function TypedSize({
         css={`
           font-size: ${size};
         `}
+        fluid={fluid}
       />
-      {readOnly ? null : <FluidButton hook={fluid} />}
       <LineHeightInput
         label="Line height"
         value={plain(entry.lineHeight)}

@@ -17,6 +17,8 @@ import {
 
 import { block } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
+import { setCssNamesShown } from "./support/css-names";
+import { openDesignGroups } from "./support/design-groups";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 
@@ -269,13 +271,21 @@ test("the prefix changes to --brand- in Settings, and the canvas and the publish
       .click();
   }
   await panel.getByRole("tab", { name: /^Colors/ }).click();
+  // Every group open: a first visit opens only the first.
+  await openDesignGroups(panel);
   // The variable's own row, by its key: colours sit in named groups, and a
   // group's heading can share the variable's name.
-  await panel.locator('[data-variable-key="color.brand"]').click();
-  await expect(
-    page.locator(".nx-vars-editor .nx-vars-editor__code code")
-  ).toHaveText("--brand-color-brand");
-  await page.keyboard.press("Escape");
+  // The code name line shows while "Show CSS names" is on.
+  await setCssNamesShown(page, TEXT_ID, true);
+  try {
+    await panel.locator('[data-variable-key="color.brand"]').click();
+    await expect(
+      page.locator(".nx-vars-editor .nx-vars-editor__code code")
+    ).toHaveText("--brand-color-brand");
+  } finally {
+    await page.keyboard.press("Escape");
+    await setCssNamesShown(page, TEXT_ID, false);
+  }
 
   // The published page: written under --brand- on the next visit, the same.
   await page.goto(`/${slug}`);

@@ -56,7 +56,8 @@ vi.mock("../template-preview-client", () => ({
   readPreviewEntry: vi.fn(),
 }));
 
-const { TemplatePreviewStrip } = await import("./template-preview-strip");
+const { TemplatePreviewStrip, repeatedTextEntryOf, typedValueOf } =
+  await import("./template-preview-strip");
 
 // What Radix's popover and cmdk's list reach for and jsdom lacks.
 Element.prototype.hasPointerCapture ??= () => false;
@@ -163,8 +164,86 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe("the bar over a collection template's canvas", () => {
+  /** The bar, by the name it is announced by. */
+  const bar = (name = "Editing the Post template") =>
+    screen.getByRole("region", { name });
+
+  it("says what the edit reaches and the post shown, in one row", () => {
+    renderStrip(previewOf({ reach: { entries: 40, total: 42, own: 2 } }));
+    expect(bar().textContent).toBe(
+      `Editing the Post template · changes show on 40 posts · Previewing${LONG_TITLE}Published`
+    );
+    // The chip is in the bar, not in a row of its own.
+    expect(
+      bar().contains(screen.getByRole("button", { name: /^Previewing / }))
+    ).toBe(true);
+    expect(document.querySelectorAll(".nx-preview-strip")).toHaveLength(0);
+  });
+
+  it("is drawn as the bar every edit that reaches many pages is", () => {
+    renderStrip(previewOf({ reach: { entries: 40, total: 42, own: 2 } }));
+    expect(bar().classList.contains("nx-region-bar")).toBe(true);
+    expect(bar().hasAttribute("data-template-bar")).toBe(true);
+  });
+
+  it("counts exactly, never as at least", () => {
+    renderStrip(previewOf({ reach: { entries: 5, total: 5, own: 0 } }));
+    expect(bar().textContent).toContain("changes show on 5 posts");
+    expect(bar().textContent).not.toMatch(/at least/i);
+  });
+
+  it("says one post in the singular", () => {
+    renderStrip(previewOf({ reach: { entries: 1, total: 3, own: 2 } }));
+    expect(bar().textContent).toContain("changes show on 1 post ·");
+  });
+
+  it("names the collection in its own words", () => {
+    renderStrip(
+      previewOf({
+        labels: { singular: "Blog post", plural: "Blog posts" },
+        reach: { entries: 3, total: 3, own: 0 },
+      })
+    );
+    expect(bar("Editing the Blog post template").textContent).toContain(
+      "Editing the Blog post template · changes show on 3 blog posts · Previewing"
+    );
+  });
+
+  it("leaves the count out until it is known, or where it could not be read", () => {
+    renderStrip(previewOf({ reach: undefined }));
+    expect(bar().textContent).toBe(
+      `Editing the Post template · Previewing${LONG_TITLE}Published`
+    );
+  });
+
+  it("says who is left out of the count, on hover or focus", async () => {
+    renderStrip(previewOf({ reach: { entries: 40, total: 42, own: 2 } }));
+    fireEvent.focus(screen.getByText("40 posts"));
+    expect((await screen.findByRole("tooltip")).textContent).toContain(
+      "40 of 42 posts. 2 have their own design."
+    );
+  });
+
+  it("says one post with its own design in the singular", async () => {
+    renderStrip(previewOf({ reach: { entries: 2, total: 3, own: 1 } }));
+    fireEvent.focus(screen.getByText("2 posts"));
+    expect((await screen.findByRole("tooltip")).textContent).toContain(
+      "2 of 3 posts. 1 has its own design."
+    );
+  });
+
+  it("offers nothing on the count where every post follows the template", () => {
+    renderStrip(previewOf({ reach: { entries: 4, total: 4, own: 0 } }));
+    const count = screen.getByText("4 posts");
+    expect(count.hasAttribute("tabindex")).toBe(false);
+    fireEvent.focus(count);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+});
+
 describe("the visitor's row", () => {
-  it("sits under the Previewing row, as a row of its own", () => {
+  it("sits under the bar, as a row of its own", () => {
     const { container } = renderStrip(
       previewOf(),
       undefined,
@@ -172,27 +251,24 @@ describe("the visitor's row", () => {
         Previewing as a visitor
       </div>
     );
-    const rows = container.querySelectorAll(
-      "[data-template-preview] > .nx-preview-strip"
-    );
-    expect(rows).toHaveLength(2);
-    expect(rows[0]?.textContent).toContain("Previewing");
+    const rows = container.querySelectorAll("[data-template-preview] > *");
+    expect(rows[0]?.hasAttribute("data-template-bar")).toBe(true);
     expect(rows[0]?.textContent).not.toContain("as a visitor");
     expect(rows[1]?.hasAttribute("data-visitor-preview")).toBe(true);
   });
 
   it("is not drawn while the view is off", () => {
     const { container } = renderStrip(previewOf());
-    expect(
-      container.querySelectorAll("[data-template-preview] > .nx-preview-strip")
-    ).toHaveLength(1);
+    expect(container.querySelectorAll("[data-visitor-preview]")).toHaveLength(
+      0
+    );
   });
 });
 
 describe("the chip", () => {
   it("says Previewing, then the entry's full title and status, in its accessible name", () => {
     renderStrip(previewOf());
-    expect(screen.getByText("Previewing")).toBeTruthy();
+    expect(screen.getByRole("region").textContent).toMatch(/· Previewing/);
     const chip = screen.getByRole("button", {
       name: `Previewing ${LONG_TITLE}, published`,
     });
@@ -433,7 +509,7 @@ describe("with nothing to preview", () => {
       screen.getByRole("button", { name: "No posts to preview" })
     ).toBeTruthy();
     expect(screen.getByRole("status").textContent).toContain(
-      "No posts to preview. Bound text shows its fallback until there is one."
+      "No posts to preview. Connected text shows its fallback until there is one."
     );
     act(() => {
       fireEvent.click(screen.getByRole("button", { name: "New post" }));
@@ -448,7 +524,7 @@ describe("with nothing to preview", () => {
   it("says the same without New to an author who may not create one", () => {
     renderStrip(nothing(false));
     expect(screen.getByRole("status").textContent).toContain(
-      "No posts to preview. Bound text shows its fallback until there is one."
+      "No posts to preview. Connected text shows its fallback until there is one."
     );
     expect(screen.queryByRole("button", { name: "New post" })).toBeNull();
   });
@@ -460,11 +536,14 @@ describe("with nothing to preview", () => {
 });
 
 describe("on an entry's own design", () => {
-  it("previews its one entry, with no picker and no keys", () => {
+  it("previews its one entry in a plain row, with no picker and no keys", () => {
     const preview = previewOf({ fixed: true });
     renderStrip(preview);
     const strip = document.querySelector(".nx-preview-strip");
     expect(strip?.textContent).toContain(`Previewing${LONG_TITLE}Published`);
+    // It reaches one post, so no bar says it reaches many.
+    expect(document.querySelector("[data-template-bar]")).toBeNull();
+    expect(screen.queryByText(/Editing the/)).toBeNull();
     // Nothing to choose: no chip to press, so no menu and no chevron.
     expect(screen.queryByRole("button", { name: /^Previewing / })).toBeNull();
     expect(document.querySelector(".nx-preview-strip__chevron")).toBeNull();
@@ -504,5 +583,53 @@ describe("on an entry's own design", () => {
       shiftKey: true,
     });
     expect(preview.step).toHaveBeenCalledWith(1);
+  });
+});
+
+describe("where the repeated-text hint is drawn", () => {
+  it("on a collection's template, naming an entry in the collection's words", () => {
+    expect(repeatedTextEntryOf(previewOf())).toBe("post");
+    expect(
+      repeatedTextEntryOf(
+        previewOf({ labels: { singular: "Blog post", plural: "Blog posts" } })
+      )
+    ).toBe("blog post");
+  });
+
+  it("not on an own design, whose text shows on its one entry", () => {
+    expect(repeatedTextEntryOf(previewOf({ fixed: true }))).toBeUndefined();
+  });
+
+  it("not outside a template", () => {
+    expect(repeatedTextEntryOf(undefined)).toBeUndefined();
+  });
+});
+
+describe("which typing the repeated-text hint hears", () => {
+  const plain = { nodeId: "h", prop: "text" };
+  const line = { nodeId: "t", prop: "text" };
+
+  it("a Text block's line, which the rich-text editor edits, as well as plain text", () => {
+    expect(typedValueOf({ editing: null, editingRich: line }, "page")).toBe(
+      line
+    );
+    expect(typedValueOf({ editing: plain, editingRich: null }, "page")).toBe(
+      plain
+    );
+  });
+
+  it("nothing while a header or footer is edited in place", () => {
+    expect(
+      typedValueOf({ editing: null, editingRich: line }, "region")
+    ).toBeNull();
+    expect(
+      typedValueOf({ editing: plain, editingRich: null }, "region")
+    ).toBeNull();
+  });
+
+  it("nothing while nothing is typed into", () => {
+    expect(
+      typedValueOf({ editing: null, editingRich: null }, "page")
+    ).toBeNull();
   });
 });

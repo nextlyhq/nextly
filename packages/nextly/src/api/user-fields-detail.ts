@@ -25,6 +25,7 @@ import {
 import { withSchemaChangeExcluded } from "../domains/schema/services/schema-change-exclusion";
 import { getCachedNextly } from "../init";
 import type { UserFieldDefinitionService } from "../services/users/user-field-definition-service";
+import { requireBuilderEnabled } from "../shared/builder-access";
 
 import { readJsonBody } from "./read-json-body";
 import { respondAction, respondDoc, respondMutation } from "./response-shapes";
@@ -93,6 +94,9 @@ export const GET = withErrorHandler(
  */
 export const PATCH = withErrorHandler(
   async (request: Request, context: RouteContext): Promise<Response> => {
+    // A user field's definition is schema: refused wherever the schema
+    // builder is off, as its own routes are.
+    requireBuilderEnabled("update-user-field");
     await requireRouteAnyPermission(request, [
       ...SYSTEM_WRITE_POLICY.userFields.update.anyOf,
     ]);
@@ -153,6 +157,8 @@ export const PATCH = withErrorHandler(
  */
 export const DELETE = withErrorHandler(
   async (request: Request, context: RouteContext): Promise<Response> => {
+    // Refused wherever the schema builder is off, as PATCH is.
+    requireBuilderEnabled("delete-user-field");
     await requireRouteAnyPermission(request, [
       ...SYSTEM_WRITE_POLICY.userFields.delete.anyOf,
     ]);

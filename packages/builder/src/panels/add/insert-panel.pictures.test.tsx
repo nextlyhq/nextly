@@ -34,7 +34,7 @@ import {
 import { createElement, type ReactNode } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { EMPTY_SELECTION } from "../../canvas/selection";
 import {
   DocumentMiniature,
@@ -339,10 +339,12 @@ describe("the Saved sections tab's pictures", () => {
     fireEvent.change(screen.getByRole("combobox"), {
       target: { value: "Footer" },
     });
+    // Each heading's own words, beside the Copy mark every one carries.
     expect(
-      [...document.querySelectorAll("[cmdk-group-heading]")].map(
-        heading => heading.textContent
-      )
-    ).toEqual(["Footers"]);
+      [...document.querySelectorAll("[cmdk-group-heading]")].map(heading => [
+        heading.querySelector(".nx-insert-panel__heading-text")?.textContent,
+        heading.querySelector(".nx-reuse-mark")?.textContent,
+      ])
+    ).toEqual([["Footers", "Copy"]]);
   });
 });

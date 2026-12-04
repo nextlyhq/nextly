@@ -181,9 +181,13 @@ import {
 } from "@admin/lib/form/stored-references";
 import type { SidebarSectionProps } from "@admin/lib/plugins/component-registry";
 import type { PanelOrderEntry } from "@admin/lib/plugins/document-surfaces";
+import { FieldTypeCompanions } from "@admin/lib/plugins/field-type-companions";
 import { cn } from "@admin/lib/utils";
 import { singleApi } from "@admin/services/singleApi";
-import type { SingleAdminOptions } from "@admin/types/entities";
+import type {
+  SingleAdminOptions,
+  SinglePreviewLinkLanguage,
+} from "@admin/types/entities";
 import type { RemovedFromCodeMark } from "@admin/types/removed-from-code";
 
 import {
@@ -227,6 +231,14 @@ export interface SingleSchema extends RemovedFromCodeMark {
    * `dynamic_singles.localized`.
    */
   localized?: boolean;
+  /**
+   * Whether a preview link of this Single names a language, and which one
+   * where the editor names none, as the server's mint decides it. Absent from
+   * an older server, where the `localized` flag decides as it did.
+   *
+   * @experimental
+   */
+  previewLinkLanguage?: SinglePreviewLinkLanguage;
   /**
    * Whether a status-less save to this published Single is HELD as a pending
    * change rather than written live (the draft/published split). Derived
@@ -1590,6 +1602,7 @@ export function SingleForm({
   // the only place that can.
   const previewLink = useSinglePreviewLink({
     slug: schema.slug,
+    linkLanguage: schema.previewLinkLanguage,
     localized: schema.localized === true,
     hasStatus,
     locale,
@@ -1988,7 +2001,12 @@ export function SingleForm({
                       it, as in the entry editor. */}
                   {/* The Single's live values for every component a plugin
                       draws here, the form body and a document view alike. */}
-                  <DocumentFormSource form={form} contentHeld={contentHeld}>
+                  <DocumentFormSource
+                    form={form}
+                    contentHeld={contentHeld}
+                    fields={allFields}
+                    localized={schema.localized === true}
+                  >
                     <DocumentActionsHost
                       input={documentActionsInput}
                       recovery={recoveryPoint}
@@ -2003,6 +2021,12 @@ export function SingleForm({
                         onCancel={documentView ? undefined : handleCancel}
                         hasUnsavedWork={hasUnsavedWork}
                         isSubmitting={busy}
+                      />
+                      {/* What a plugin does for every field of one of its
+                      types at once, drawn or not: mounted once here. */}
+                      <FieldTypeCompanions
+                        fields={allFields}
+                        control={form.control}
                       />
                       {documentView ? (
                         <DocumentViewBody

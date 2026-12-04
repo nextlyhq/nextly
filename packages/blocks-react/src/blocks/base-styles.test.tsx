@@ -328,6 +328,7 @@ describe("every default the core library declares", () => {
       "core/icon",
       "core/image",
       "core/list",
+      "core/menu",
       "core/quote",
       "core/section",
       "core/spacer",
@@ -364,13 +365,21 @@ describe("every default the core library declares", () => {
     expect(
       DECLARING_PARTS.map(([block, part]) => `${block}#${part}`).sort()
     ).toEqual([
+      "core/accordion-item#body",
       "core/accordion-item#title",
       "core/accordion-item#toggle",
+      "core/button#icon",
+      "core/button#with-icon",
       "core/collection-loop#current-page",
       "core/collection-loop#page-gap",
       "core/collection-loop#page-link",
       "core/collection-loop#pages",
       "core/form#choice",
+      "core/form#choice-card",
+      "core/form#choice-description",
+      "core/form#choice-label",
+      "core/form#choice-other",
+      "core/form#choice-picture",
       "core/form#control",
       "core/form#error",
       "core/form#field",
@@ -395,6 +404,17 @@ describe("every default the core library declares", () => {
       "core/image#link",
       "core/image#linked",
       "core/image#picture",
+      "core/menu#close",
+      "core/menu#current-area",
+      "core/menu#current-link",
+      "core/menu#dropdown",
+      "core/menu#fold",
+      "core/menu#item",
+      "core/menu#link",
+      "core/menu#list",
+      "core/menu#menu-button",
+      "core/menu#phone-menu",
+      "core/menu#toggle",
       "core/quote#attribution",
       "core/quote#quotation",
       "core/table-of-contents#item",
@@ -842,12 +862,13 @@ function textColoursIn(styles: NodeStyles): string[] {
 
 describe("text colour inside a container", () => {
   /**
-   * The Form's quiet words (help and the "* Required" note, muted) and its
-   * error line keep colours of their own. The Form's look is its own block's
+   * The Form's quiet words (help, a choice's description and the
+   * "* Required" note, muted) and its error line keep colours of their own. The Form's look is its own block's
    * to change, so they are named here rather than missed: a container's text
    * colour does not reach them.
    */
   const KEPT_BY_THE_FORM = [
+    "core/form#choice-description",
     "core/form#error",
     "core/form#help",
     "core/form#note",

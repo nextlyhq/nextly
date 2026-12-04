@@ -19,7 +19,7 @@
 import { findNode, type BreakpointSet } from "@nextlyhq/blocks-engine";
 import * as React from "react";
 
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import {
   deviceStates,
   hiddenDeviceNames,
@@ -28,6 +28,7 @@ import {
 } from "../panels/layers/layer-row-actions";
 import { tierIcon } from "../shell/breakpoint-switcher";
 
+import { useChoiceLine } from "./choice-line";
 import { hideOnWrites } from "./code-hints";
 import { CssHint } from "./css-hint";
 import { withSectionFold } from "./panel-folds";
@@ -75,7 +76,10 @@ const STATUS_WORDS: Readonly<
     "The site's screen sizes could not be read, so where this block shows can't be changed here. Reload to try again.",
 };
 
-/** Said under the toggles: a press hides that device alone. */
+/**
+ * What a press does: hides that device alone. In each toggle's tooltip, and
+ * under the toggles right after the author presses one.
+ */
 const ONLY_THOSE_PICKED =
   "Hides only on the devices you pick, not smaller ones.";
 
@@ -89,6 +93,9 @@ export function HideOn({
   reasonId,
 }: HideOnProps): React.JSX.Element | null {
   const labelId = React.useId();
+  // The explanation shows once a toggle is pressed, until another block is
+  // selected.
+  const line = useChoiceLine(nodeId);
   const node = findNode(editor.document.nodes, nodeId);
   if (node === undefined) return null;
   const devices = deviceStates(node.visibility, breakpoints);
@@ -111,7 +118,11 @@ export function HideOn({
         {devices.map(device => {
           const Icon = tierIcon(device.preview);
           return (
-            <CssHint key={device.id} writes={hideOnWrites(device.widths)}>
+            <CssHint
+              key={device.id}
+              writes={hideOnWrites(device.widths)}
+              summary={ONLY_THOSE_PICKED}
+            >
               <button
                 type="button"
                 className="nx-hide-on__toggle"
@@ -124,7 +135,9 @@ export function HideOn({
                     breakpoints,
                     id: device.id,
                   });
-                  if (op !== null) editor.apply(op);
+                  if (op === null) return;
+                  line.chose();
+                  editor.apply(op);
                 }}
               >
                 <Icon className="nx-hide-on__icon" />
@@ -134,8 +147,14 @@ export function HideOn({
           );
         })}
       </div>
+      {/* Mounted while empty, so the words that arrive with a press are
+          announced as they change. */}
       <p className="nx-inspector__note" aria-live="polite">
-        {status === "ready" ? ONLY_THOSE_PICKED : STATUS_WORDS[status]}
+        {status !== "ready"
+          ? STATUS_WORDS[status]
+          : line.shown
+            ? ONLY_THOSE_PICKED
+            : null}
       </p>
     </div>
   );

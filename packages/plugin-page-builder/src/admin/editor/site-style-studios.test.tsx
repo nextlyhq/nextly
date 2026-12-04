@@ -9,6 +9,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import * as React from "react";
@@ -145,6 +146,21 @@ function openTab(name: string): void {
   fireEvent.mouseDown(screen.getByRole("tab", { name }), { button: 0 });
 }
 
+/**
+ * Open every folded Design group, as an author opens the one they are
+ * after: a first visit opens only the first. Waits for the groups to draw.
+ */
+async function openFoldedGroups(): Promise<void> {
+  await waitFor(() =>
+    expect(document.querySelector(".nx-vars__group-toggle")).not.toBeNull()
+  );
+  for (const toggle of document.querySelectorAll<HTMLElement>(
+    '.nx-vars__group-toggle[aria-expanded="false"]'
+  )) {
+    fireEvent.click(toggle);
+  }
+}
+
 describe("the Variables studio", () => {
   it("is read-only for a role that may not update the site style", () => {
     can.update = false;
@@ -155,9 +171,10 @@ describe("the Variables studio", () => {
     expect(screen.queryByRole("button", { name: "Add color" })).toBeNull();
   });
 
-  it("can be changed by a role that may", () => {
+  it("can be changed by a role that may", async () => {
     can.update = true;
     renderStudio();
+    await openFoldedGroups();
     expect(screen.queryByText(/can view the site/)).toBeNull();
     expect(screen.getByRole("button", { name: "Add color" })).toBeTruthy();
   });

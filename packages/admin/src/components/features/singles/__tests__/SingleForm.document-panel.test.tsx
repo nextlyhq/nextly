@@ -202,7 +202,7 @@ describe("the Single editor's document panel", () => {
     ).toHaveLength(0);
   });
 
-  it("reads what it is, Status, Last changed and For developers beside the fields, addressing the Single's releases by its slug", () => {
+  it("reads what it is, Status, Last changed and Details beside the fields, addressing the Single's releases by its slug", () => {
     renderEditor();
     const sections = within(dockedPanel()!)
       .getAllByRole("region")
@@ -212,7 +212,7 @@ describe("the Single editor's document panel", () => {
       "What this is",
       "Status",
       "Last changed",
-      "For developers",
+      "Details",
     ]);
     expect(screen.getByRole("region", { name: "Status" })).toHaveTextContent(
       "is a draft, not published yet."
@@ -421,11 +421,11 @@ describe("what the Single's panel says about the Single", () => {
     }
   });
 
-  it("gives the API address View API response reads, under For developers", () => {
+  it("gives the API address View API response reads, under Details", () => {
     renderEditor();
-    expect(
-      docked().getByRole("region", { name: "For developers" })
-    ).toHaveTextContent("/admin/api/singles/landing-page");
+    expect(docked().getByRole("region", { name: "Details" })).toHaveTextContent(
+      "/admin/api/singles/landing-page"
+    );
   });
 
   it("opens the Single's history from History", async () => {

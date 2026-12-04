@@ -64,6 +64,7 @@ import {
 } from "../../domains/i18n/per-language-storage";
 import { buildCompanionRuntimeTable } from "../../domains/i18n/runtime/companion-registration";
 import { assertLanguageStatesAgreeWithEntry } from "../../domains/i18n/runtime/language-states-agree";
+import { singlePreviewLinkLanguage } from "../../domains/preview/single-link-language";
 import {
   FirstQuestionWatch,
   landingPush,
@@ -163,6 +164,7 @@ import {
   readConfirmedDeletions,
   withCountedDrops,
 } from "../helpers/confirmed-deletions";
+import { withContentMenuGroups } from "../helpers/content-menu-groups";
 import { refuseChangeDefinedInCode } from "../helpers/defined-in-code";
 import { buildFullDesiredSchema } from "../helpers/desired-schema";
 import {
@@ -833,7 +835,11 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
       return respondList(
         await withRemovedFromCodeMarks(
           "single",
-          items as unknown as Record<string, unknown>[]
+          // Each Single's `admin.group` answered as the one Content menu
+          // group it is listed under, so the admin never reads `sidebarGroup`.
+          await withContentMenuGroups(
+            items as unknown as Record<string, unknown>[]
+          )
         ),
         offsetPaginationToMeta({
           total: result.total,
@@ -1333,6 +1339,9 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
             "single",
             String((single as { slug?: string }).slug ?? "")
           ),
+          // Whether a preview link names a language, as the mint decides it,
+          // so the editor never mints one the route refuses.
+          previewLinkLanguage: await singlePreviewLinkLanguage(slug),
         } as Record<string, unknown>,
       ]);
       // As the Builder's editor reads it: a relationship the earlier Builder stored gets the

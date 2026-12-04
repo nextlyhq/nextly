@@ -111,6 +111,36 @@ export interface EntryDesignsMeta extends PaginationMeta {
    * where they are shown.
    */
   readonly servedBySite: { readonly address: string | null } | null;
+  /**
+   * Where the page builder serves the collection's entries: the template
+   * address declared in code, else the one stored on its template, else
+   * null. Without one, no entry of the collection is a page drawn by the
+   * page builder, published template or own design alike. Null too where
+   * the templates were withheld (`templateReadable` false), as the template
+   * itself is.
+   *
+   * @experimental Settles when collection templates ship.
+   */
+  readonly address: string | null;
+  /**
+   * The asked entry's own page where the page builder serves the entries
+   * (`address` is set): its path, read as the caller, so only for an entry
+   * the caller may read, and only once it has a published version; null
+   * where it has none yet, where no single entry was asked about, or where
+   * the collection has no address.
+   *
+   * @experimental Settles when collection templates ship.
+   */
+  readonly entryPage: string | null;
+  /**
+   * Whether the collection has pages (`collectionHasPages`): an address
+   * declared in code, the page builder's or the site's own, or a template
+   * already. Only then is the entry's Design card drawn. False where the
+   * templates were withheld, as the template itself is.
+   *
+   * @experimental Settles when collection templates ship.
+   */
+  readonly hasPages: boolean;
   /** The one entry the read was asked about, or null for the collection's list. */
   readonly entry: string | null;
   /** The templates collection's slug as the site resolved it. */

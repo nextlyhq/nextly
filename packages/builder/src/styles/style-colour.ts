@@ -62,6 +62,7 @@
 import {
   checkContrast,
   emitTokenBlocks,
+  inStoredOrder,
   isPlainRecord,
   isStyleLeaf,
   isTokenRef,
@@ -87,13 +88,14 @@ import {
   type StyleValue,
   type UnionShape,
 } from "@nextlyhq/blocks-engine";
-import { toHex } from "@nextlyhq/ui/color";
+import { parseColour, toHex } from "@nextlyhq/ui/color";
 
 import { colourOrder } from "../panels/design/colour-groups";
 import {
   lengthFamilyOf,
-  type LengthFamily,
+  variableGroupOf,
 } from "../panels/design/tokens-studio";
+import { listedOrder } from "../panels/design/tokens-studio-order";
 
 import { CSS_NUMBER } from "./style-numeric";
 
@@ -148,6 +150,12 @@ export interface SiteVariable {
    * second route. Resolving here means both swatches answer the same way.
    */
   readonly swatch: string | undefined;
+  /**
+   * Its light and dark values as the site wrote them, for matching a typed
+   * colour in either mode, whatever a swatch can paint. Absent where a
+   * variable was made without them.
+   */
+  readonly written?: { readonly light: string; readonly dark?: string };
 }
 
 /** A colour variable's two values, resolved for painting, or `undefined` each. */
@@ -218,11 +226,13 @@ export function variablesFor(
   return offeredTokens(tokens, mode).filter(
     token =>
       leaf.tokenKinds.includes(token.kind) &&
-      // Each field its own family: a font size the type sizes, a line height
-      // the line heights, margin, padding and gap the spacing steps, a radius
-      // the radii. A type size and its line height share a name, and a
-      // spacing step and a radius often do ("Md"), so a list of every length
-      // named one variable twice; any other length takes every length.
+      // Each field the values made for it: a font size the type sizes, a
+      // line height the line heights, margin, padding, gap and offsets the
+      // spacing, a width the content widths, a corner the corner sizes. A
+      // type size and its line height share a name, and a spacing step and
+      // a radius often do ("Md"), so a list of every length named one
+      // variable twice; any other length (a height, a letter spacing)
+      // offers none.
       madeFor(token, leaf) &&
       // A variable whose value the field would refuse, such as a negative
       // length for a padding or 1.5 for an opacity, is not offered: picked,
@@ -351,31 +361,98 @@ export function foldedLeaf(
   return leaf;
 }
 
-/** Whether a variable belongs to the family this leaf's field offers. */
-function madeFor(token: SiteVariable, leaf: StyleLeaf): boolean {
-  const family = fieldFamilyOf(leaf.cssProperty);
-  const own = lengthFamilyOf(token);
-  // A line height that is a plain number is made for line height alone:
-  // offered on an opacity field, H1's line height says nothing true there.
-  if (own === "line-height" && token.kind === "number") return own === family;
-  return family === undefined || own === family;
+/**
+ * What a size field is for, and so which saved lengths it offers: spacing on
+ * margins, paddings, gaps and position offsets; content widths on widths;
+ * corner sizes on corners; type sizes on a font size and line heights on a
+ * line height.
+ */
+type FieldOffer =
+  | "font-size"
+  | "line-height"
+  | "spacing"
+  | "content"
+  | "radius";
+
+/**
+ * The leaves a caller marked as spacing fields whatever they write: a
+ * Spacer's height, whose space is the spacing scale's though it writes a
+ * height. Kept beside the leaf, as {@link foldedLeaf} keeps its forms.
+ */
+const SPACING_FIELDS = new WeakSet<StyleLeaf>();
+
+/**
+ * The same leaf, read as a spacing field: offered the spacing values. For
+ * a Spacer's height, which stands for space between blocks.
+ */
+export function spacingFieldLeaf(leaf: StyleLeaf): StyleLeaf {
+  const marked: StyleLeaf = { ...leaf };
+  SPACING_FIELDS.add(marked);
+  return marked;
 }
 
 /**
- * The family of length variables a CSS property's field offers, or
- * `undefined` for a field that offers every variable of its kinds.
- *
- * By the property the leaf writes, so every side of a margin or a padding and
- * every corner of a radius is answered by one rule.
+ * The saved lengths a field offers, by the property it writes, so every side
+ * of a margin or a padding and every corner of a radius is answered by one
+ * rule. `undefined` for any other length (a height, a letter spacing, a
+ * border width), which offers none until saved values of its kind exist.
  */
-function fieldFamilyOf(cssProperty: string): LengthFamily | undefined {
-  if (cssProperty === "font-size" || cssProperty === "line-height") {
-    return cssProperty;
-  }
-  if (/^(margin|padding)(-|$)/.test(cssProperty)) return "spacing";
-  if (/(^|-)gap$/.test(cssProperty)) return "spacing";
-  if (/radius$/.test(cssProperty)) return "radius";
+function fieldOfferOf(leaf: StyleLeaf): FieldOffer | undefined {
+  if (SPACING_FIELDS.has(leaf)) return "spacing";
+  const css = leaf.cssProperty;
+  if (css === "font-size" || css === "line-height") return css;
+  // A block's own spacing written as a custom property ("--…-padding")
+  // is a padding too.
+  if (/(^|-)(margin|padding)(-|$)/.test(css)) return "spacing";
+  if (/(^|-)gap$/.test(css)) return "spacing";
+  if (/^(top|right|bottom|left|inset)(-|$)/.test(css)) return "spacing";
+  if (/^(min-|max-)?width$/.test(css)) return "content";
+  if (/radius$/.test(css)) return "radius";
   return undefined;
+}
+
+/**
+ * What a saved length is made for, in the same terms: a content width, or
+ * the family Design reads from its code name (a type size, a line height, a
+ * spacing step, a radius), so a field and Design call one variable the same
+ * thing.
+ */
+function variableOfferOf(token: SiteVariable): FieldOffer | undefined {
+  if (isContentWidth(token)) return "content";
+  return lengthFamilyOf(token);
+}
+
+/**
+ * Whether a variable is a content width: the built-in one Design lists under
+ * Content width, and a site's own named for it ("content.wide"), which
+ * Design lists under its other values.
+ */
+export function isContentWidth(token: {
+  name: string;
+  kind: TokenKind;
+}): boolean {
+  return (
+    variableGroupOf(token) === "content" ||
+    (token.kind === "dimension" && token.name.startsWith("content."))
+  );
+}
+
+/** Whether a variable is made for what this leaf's field is for. */
+function madeFor(token: SiteVariable, leaf: StyleLeaf): boolean {
+  // A line height field offers the line heights alone, numbers or lengths;
+  // and a line height that is a plain number is made for line height alone:
+  // offered on an opacity field, H1's line height says nothing true there.
+  if (fieldOfferOf(leaf) === "line-height") {
+    return lengthFamilyOf(token) === "line-height";
+  }
+  if (lengthFamilyOf(token) === "line-height" && token.kind === "number") {
+    return false;
+  }
+  // Only lengths are offered by what the field is for: a colour, a shadow
+  // or a weight goes by its kind alone.
+  if (token.kind !== "dimension") return true;
+  const offer = fieldOfferOf(leaf);
+  return offer !== undefined && variableOfferOf(token) === offer;
 }
 
 /**
@@ -408,8 +485,9 @@ function offeredTokens(
   const hit = byMode.get(mode);
   if (hit !== undefined) return hit;
   const resolved = resolveSiteTokens(tokens);
-  const built = inColourOrder(
+  const built = inListedOrder(
     emittableTokens(resolved, mode).map(token => siteVariableOf(token, mode)),
+    listedOrder(resolved, mode),
     colourOrder(resolved)
   );
   byMode.set(mode, built);
@@ -418,25 +496,44 @@ function offeredTokens(
 }
 
 /**
- * The variables with their colours in the site's colour order, the one the
- * Design panel lists them in; every other variable keeps its place.
+ * The variables with each of Design's lists in the order Design lists it
+ * (`listedOrder`): colours in the site's colour order, every other kind in
+ * the site's stored order. Each list is ordered within the places its
+ * variables already hold, so a field offering several kinds of length lists
+ * them interleaved as stored, as it always did, while each family keeps its
+ * own order.
  */
-function inColourOrder(
+function inListedOrder(
   variables: readonly SiteVariable[],
-  order: readonly string[]
+  order: readonly string[],
+  /** The colours' own order, which every colour is ranked by. */
+  colours: readonly string[]
 ): SiteVariable[] {
-  const rank = new Map(order.map((identity, at) => [identity, at]));
-  const colours = variables
-    .filter(variable => variable.kind === "color")
-    .sort(
-      (a, b) =>
-        (rank.get(a.identity) ?? order.length) -
-        (rank.get(b.identity) ?? order.length)
+  const listOf = (variable: SiteVariable): string => variableGroupOf(variable);
+  const lists = new Map<string, SiteVariable[]>();
+  for (const variable of variables) {
+    const key = listOf(variable);
+    const list = lists.get(key);
+    if (list === undefined) lists.set(key, [variable]);
+    else list.push(variable);
+  }
+  for (const [key, list] of lists) {
+    lists.set(
+      key,
+      inStoredOrder(
+        list,
+        variable => variable.identity,
+        key === "colours" ? colours : order
+      )
     );
-  let next = 0;
-  return variables.map(variable =>
-    variable.kind === "color" ? (colours[next++] ?? variable) : variable
-  );
+  }
+  const taken = new Map<string, number>();
+  return variables.map(variable => {
+    const key = listOf(variable);
+    const at = taken.get(key) ?? 0;
+    taken.set(key, at + 1);
+    return lists.get(key)?.[at] ?? variable;
+  });
 }
 
 /**
@@ -641,16 +738,16 @@ function nameRank(
 
 /**
  * The colour variables a colour box suggests for what is typed in it, best
- * first: those holding the colour the text is (a hex code or `rgb()`), in
- * light or dark, then those whose name it matches, ignoring case, spaces and
- * hyphens.
+ * first: those holding the colour the text is (a hex code, `rgb()`, `hsl()`,
+ * or white, black or transparent), in light or dark, then those whose name it
+ * matches, ignoring case, spaces and hyphens.
  *
  * The one answer to "which variable does this text mean", for the list under
  * a typed box and for the picker's search alike. The colour is read by
- * {@link colourHexOf}, the engine's reading, which has no table of the CSS
- * colour words: "red" matches a variable by its name only, never one holding
- * #ff0000 under another name, as the contrast readout gives no figure for a
- * word it cannot read either.
+ * {@link typedColourValue}: a hex, `rgb()` or `hsl()`, or one of the words
+ * white, black and transparent. Any other colour word is a name: "red"
+ * matches a variable by its name only, never one holding #ff0000 under
+ * another name.
  *
  * A whole name is `exact` only where no other variable shares it, for the
  * reason `tokenForTypedName` gives: connecting one of two would store an
@@ -662,17 +759,14 @@ export function colourVariablesMatching(
 ): readonly TypedColourMatch[] {
   const typed = squashedName(text);
   if (typed === "") return [];
-  const hex = colourHexOf(text.trim(), undefined)?.toLowerCase();
+  const hex = typedColourValue(text)?.hex;
   const firstWord = squashedName(text.trim().split(/[\s-]+/)[0] ?? "");
   const ranked = offered.flatMap(variable => {
-    const holds =
-      hex !== undefined &&
-      [variable.pair.light, variable.pair.dark].some(
-        value => value?.toLowerCase() === hex
-      );
     // The colour it holds ranks above any name, so "#f5c518" leads with
     // the variable that is that colour.
-    const rank = holds ? -1 : nameRank(variable, offered, typed, firstWord);
+    const rank = holdsColour(variable, hex)
+      ? -1
+      : nameRank(variable, offered, typed, firstWord);
     return rank === undefined ? [] : [{ variable, rank }];
   });
   ranked.sort(
@@ -687,6 +781,120 @@ export function colourVariablesMatching(
     whole: rank === NAME_RANKS.whole,
     exact: rank === NAME_RANKS.whole && wholeNames.length === 1,
   }));
+}
+
+/**
+ * The colour words a search reads as values. Only these three: any other
+ * word is a name the list matches, since a site's "Red" need not be #ff0000
+ * and guessing the nearest colour to a word would offer one nobody asked for.
+ */
+const COLOUR_WORDS: Readonly<Record<string, { hex: string; name: string }>> = {
+  white: { hex: "#ffffff", name: "White" },
+  black: { hex: "#000000", name: "Black" },
+  transparent: { hex: "#00000000", name: "Transparent" },
+};
+
+/** A colour as typed text is read: its hex, and the word it was, if one. */
+interface TypedColourValue {
+  /** Lower-case hex, as variables' pairs are compared. */
+  readonly hex: string;
+  /** The colour word typed, as a name: "White"; `undefined` for any other. */
+  readonly word: string | undefined;
+}
+
+/**
+ * The colour typed text is: one of {@link COLOUR_WORDS}, else a hex or an
+ * `rgb()` as the engine reads one ({@link colourHexOf}), else an `hsl()` as
+ * the picker's own fields read it (`parseColour`); `undefined` for any other
+ * text. One reading for the typed box's suggestions and the picker's search.
+ */
+function typedColourValue(text: string): TypedColourValue | undefined {
+  const trimmed = text.trim();
+  const word = trimmed.toLowerCase();
+  // Its own words only: "constructor" or "__proto__" is a name.
+  const named = Object.hasOwn(COLOUR_WORDS, word)
+    ? COLOUR_WORDS[word]
+    : undefined;
+  if (named !== undefined) return { hex: named.hex, word: named.name };
+  const engine = colourHexOf(trimmed, undefined);
+  if (engine !== undefined)
+    return { hex: engine.toLowerCase(), word: undefined };
+  // `hsl()` only: the picker's reader also takes hex without its "#", and
+  // "acc" or "bad" typed as a name is no colour.
+  const read = /^hsla?\(/i.test(trimmed) ? parseColour(trimmed) : null;
+  return read === null
+    ? undefined
+    : { hex: toHex(read, read.alpha).toLowerCase(), word: undefined };
+}
+
+/**
+ * Whether a variable holds this colour, in light or dark: as its swatches
+ * read it, or, for a value they cannot read (`hsl()`, a colour word), as a
+ * search reads it, in either mode as the site wrote it.
+ */
+function holdsColour(variable: SiteVariable, hex: string | undefined): boolean {
+  if (hex === undefined) return false;
+  return (
+    [variable.pair.light, variable.pair.dark].some(
+      value => value?.toLowerCase() === hex
+    ) ||
+    [variable.value, variable.written?.light, variable.written?.dark].some(
+      value => value !== undefined && typedColourValue(value)?.hex === hex
+    )
+  );
+}
+
+/** What a picker offers for a search that is a colour. */
+export interface SearchedColour {
+  /**
+   * What "Use …" writes, and says: the colour in capital hex ("#FFFFFF"),
+   * or `transparent` for that word.
+   */
+  readonly value: string;
+  /**
+   * The name "Save as color" gives the variable it makes: the colour word
+   * ("White"), or the capital hex.
+   */
+  readonly name: string;
+  /** The saved colours that are exactly this colour, in light or dark. */
+  readonly saved: readonly SiteVariable[];
+}
+
+/**
+ * The colour a picker's search text is, written as the picker would store
+ * it, with the saved colours holding exactly that colour; `undefined` for
+ * text that is no colour, whose matches are by name alone.
+ */
+export function searchedColour(
+  text: string,
+  offered: readonly SiteVariable[]
+): SearchedColour | undefined {
+  const read = typedColourValue(text);
+  if (read === undefined) return undefined;
+  const hex = read.hex.toUpperCase();
+  const transparent = read.word === COLOUR_WORDS.transparent?.name;
+  return {
+    value: transparent ? "transparent" : hex,
+    name: read.word ?? hex,
+    saved: offered.filter(variable => holdsColour(variable, read.hex)),
+  };
+}
+
+/**
+ * The colour properties a picker offers "None (transparent)" on: a
+ * background, a border, an outline and a shadow, where no colour at all is
+ * a common need. Never on text, where a transparent colour hides the words.
+ */
+const NONE_OFFERED: ReadonlySet<string> = new Set([
+  "background-color",
+  "border-color",
+  "outline-color",
+  "box-shadow",
+]);
+
+/** Whether a colour field's picker offers "None (transparent)". */
+export function offersNoColour(leaf: StyleLeaf): boolean {
+  return leaf.kind === "color" && NONE_OFFERED.has(leaf.cssProperty);
 }
 
 /**
@@ -713,6 +921,7 @@ function siteVariableOf(token: SiteToken, mode: TokenMode): SiteVariable {
     // is building this record. Unresolvable then means unpainted, which is the
     // honest answer for a value this package cannot follow.
     swatch: colourHexOf(value, undefined),
+    written: token.values,
   };
 }
 

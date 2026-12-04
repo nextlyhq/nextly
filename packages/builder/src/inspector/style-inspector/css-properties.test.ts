@@ -207,23 +207,20 @@ describe("the sections beside CSS properties", () => {
         ?.properties.map(each => each.property),
       extras: arranged.extras.map(each => each.id),
     });
-    // Arrange draws rows and columns apart; a Section's Height presets stand
-    // over its min height.
+    // Arrange draws rows and columns apart.
     const section = keys(
       arrangeCssProperties(sections, { blockType: "core/section" })
     );
     expect(section.layout).toContain("rowGap");
-    expect(section.size).toContain("minHeight");
     expect(section.extras).not.toContain("rowGap");
-    expect(section.extras).not.toContain("minHeight");
-    // Another block, or a shared style, has no Height presets: its min height
-    // is one of its CSS properties.
-    for (const other of ["acme/everything", undefined]) {
+    // Min height is up front in Size on every block, a style edited on its
+    // own included, and a Section's Full screen stands over it there.
+    for (const other of ["core/section", "acme/everything", undefined]) {
       const arranged = keys(
         arrangeCssProperties(sections, { blockType: other })
       );
-      expect(arranged.size).not.toContain("minHeight");
-      expect(arranged.extras).toContain("minHeight");
+      expect(arranged.size).toContain("minHeight");
+      expect(arranged.extras).not.toContain("minHeight");
       expect(arranged.layout).toContain("rowGap");
     }
     // Under Arrange: Custom the raw rows hold the layout, so its space rows
@@ -269,7 +266,7 @@ describe("the sections beside CSS properties", () => {
     const zIndex = extras.find(each => each.id === "position.zIndex");
     expect(zIndex).toMatchObject({
       cssName: "z-index",
-      plainName: "Layer order",
+      plainName: "Overlap order",
       path: ["zIndex"],
       row: { set: true, applies: true },
     });

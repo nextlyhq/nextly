@@ -1,20 +1,29 @@
 /**
- * The Design panel by kind: four tabs, Colours, Type, Spacing and Styles,
- * whose groups fold and stay folded for the author.
+ * The Design panel by kind: four tabs, Colors, Type, Spacing and Styles,
+ * each with its own search words, whose groups fold, opening tidy.
  *
  * - Each tab holds its own kind of thing, and the panel names them in order.
- * - A folded group is still folded after a reload; a fresh profile finds
- *   every group open.
+ * - Each tab's search says what it lists.
+ * - A fresh profile finds only each tab's first group open, each folded one
+ *   showing what it holds; two groups opened stay open across a reload.
+ * - The keyboard reaches every row's ⋯.
+ * - Closing a colour's editor with Escape, five times over, leaves no
+ *   tooltip on screen.
  * - Switching through all four tabs leaves the rows' columns where they were,
  *   at the panel's default width and at its narrowest.
  * - No word for the code underneath ("class", "Classes", "DTCG") is shown.
  * - F2 on a row opens its editor with the name ready to type over; Escape
  *   closes it back to the row, and neither press moves the canvas selection.
  * - At the panel's narrowest, the last row's editor opens whole in the window.
+ * - At the panel's narrowest, Text reads top to bottom: Fonts ("Manage
+ *   fonts…" on its header), Text styles, Default text ("How text works" on its
+ *   header), the screen sizes for fluid text, the type scale, then the font
+ *   and weight values.
  */
 import { expect, type Page } from "@playwright/test";
 
 import { clickBlock, openEditorWith, selection } from "./canvas/editor-driver";
+import { openDesignGroup, openTextTabGroup } from "./support/design-groups";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 
@@ -29,7 +38,7 @@ const NODES = [
   },
 ];
 
-const TABS = ["Colors", "Type", "Spacing", "Styles"] as const;
+const TABS = ["Colors", "Text", "Spacing", "Styles"] as const;
 
 async function openDesign(page: Page): Promise<void> {
   const panel = page.getByRole("region", { name: "Design panel" });
@@ -92,6 +101,63 @@ function bodyWidths(page: Page): Promise<number[]> {
     .evaluateAll(bodies => bodies.map(body => body.clientWidth));
 }
 
+test("lists Text top to bottom at the panel's narrowest: fonts, text styles, default text, screen sizes, then the values", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await openEditorWith(page, NODES, "tabs-text");
+  await openDesign(page);
+  const panel = page.getByRole("region", { name: "Design panel" });
+  await page.getByRole("separator", { name: "Panel and canvas" }).focus();
+  await page.keyboard.press("Home");
+  await expect
+    .poll(async () => Math.round((await panel.boundingBox())?.width ?? 0))
+    .toBeLessThanOrEqual(240);
+  await switchTo(page, "Text");
+  // Every part drawn, the text styles' read included.
+  await expect(
+    panel.getByRole("button", { name: /^Text styles, \d+$/ })
+  ).toBeVisible();
+  const order = await panel
+    .locator("section[data-group]")
+    .evaluateAll(sections =>
+      sections.map(section => section.getAttribute("data-group"))
+    );
+  expect(order.slice(0, 5)).toEqual([
+    "font-roles",
+    "text-styles",
+    "site-text",
+    "fluid-range",
+    "type",
+  ]);
+  // The font and weight values, where the site has some, come last.
+  expect(order.slice(5).every(group => group === "fonts")).toBe(true);
+  // Each link on its section's header row.
+  const headOf = (name: string) =>
+    panel.locator(".nx-vars__group-head").filter({
+      has: page.getByRole("button", { name: new RegExp(`^${name}, \\d+$`) }),
+    });
+  await expect(
+    headOf("Fonts").getByRole("button", { name: "Manage fonts…" })
+  ).toBeVisible();
+  await expect(
+    headOf("Default text").getByRole("link", { name: "How text works" })
+  ).toBeVisible();
+  // A first visit opens Fonts alone; the others say what they hold.
+  for (const name of [
+    "Text styles",
+    "Default text",
+    "Screen sizes for fluid text",
+  ]) {
+    await expect(
+      panel.getByRole("button", { name: new RegExp(`^${name}, \\d+$`) })
+    ).toHaveAttribute("aria-expanded", "false");
+  }
+  await expect(
+    panel.getByRole("button", { name: /^Fonts, \d+$/ })
+  ).toHaveAttribute("aria-expanded", "true");
+});
+
 test("names its four tabs in order, each holding its own kind", async ({
   page,
 }) => {
@@ -107,9 +173,9 @@ test("names its four tabs in order, each holding its own kind", async ({
   ).toBeVisible();
   // Type: the Fonts header, with the way to the site's fonts, over the Body
   // and Headings fonts, then the type sizes.
-  await switchTo(page, "Type");
+  await switchTo(page, "Text");
   await expect(
-    panel.getByRole("region", { name: "Fonts", exact: true })
+    panel.getByRole("region", { name: /^Fonts, \d+$/ })
   ).toBeVisible();
   await expect(
     panel.getByRole("button", { name: "Manage fonts…" })
@@ -130,59 +196,138 @@ test("names its four tabs in order, each holding its own kind", async ({
   ).toHaveCount(0);
 });
 
-test("keeps a folded group folded across a reload, and opens every group on a fresh profile", async ({
+/** The Colors tab's named groups' headings, in order. */
+function colourHeadings(page: Page) {
+  return page
+    .getByRole("region", { name: "Design panel" })
+    .locator("[data-colour-group] .nx-vars__group-toggle");
+}
+
+test("says in each tab's search what that tab lists", async ({ page }) => {
+  test.setTimeout(120_000);
+  await openEditorWith(page, NODES, "tabs-text");
+  await openDesign(page);
+  const search = page
+    .getByRole("region", { name: "Design panel" })
+    .getByRole("searchbox", { name: "Search Design" });
+  for (const [name, words] of [
+    ["Colors", "Search colors"],
+    ["Text", "Search text"],
+    ["Spacing", "Search spacing"],
+    ["Styles", "Search styles"],
+  ] as const) {
+    await switchTo(page, name);
+    await expect(search, name).toHaveAttribute("placeholder", words);
+  }
+});
+
+test("opens only the first group on a fresh profile, sums up the folded ones, and keeps two groups open across a reload", async ({
   page,
-  browser,
 }) => {
   test.setTimeout(180_000);
   await openEditorWith(page, NODES, "tabs-text");
   await openDesign(page);
   const panel = page.getByRole("region", { name: "Design panel" });
-  const colours = panel.getByRole("button", {
-    name: /^Text and surfaces, \d+$/,
-  });
-  await expect(colours).toHaveAttribute("aria-expanded", "true");
-  await colours.click();
-  await expect(colours).toHaveAttribute("aria-expanded", "false");
-  // Its own rows are gone; the other named groups of colours keep theirs.
+  const headings = colourHeadings(page);
+  await expect(headings.first()).toHaveAttribute("aria-expanded", "true");
+  const count = await headings.count();
+  expect(count, "the site has more than one group of colors").toBeGreaterThan(
+    1
+  );
+  for (let at = 1; at < count; at += 1) {
+    await expect(headings.nth(at)).toHaveAttribute("aria-expanded", "false");
+  }
+  // A folded group shows its count in its name and a strip of its swatches.
+  const second = panel.locator("[data-colour-group]").nth(1);
+  await expect(second.locator(".nx-vars__group-strip")).toBeVisible();
+  await expect(second.locator(".nx-vars__row")).toHaveCount(0);
+  // The other tabs open on their first group too.
+  await switchTo(page, "Spacing");
+  const spacing = panel.locator(".nx-vars__group-toggle");
+  await expect(spacing.first()).toHaveAttribute("aria-expanded", "true");
+  await expect(spacing.nth(1)).toHaveAttribute("aria-expanded", "false");
+  // A folded group holding sizes sums them up beside its name.
   await expect(
-    panel.locator('[data-colour-group="Text and surfaces"] .nx-vars__row')
-  ).toHaveCount(0);
+    panel.locator("[data-folded] .nx-vars__group-summary").first()
+  ).toBeVisible();
 
+  // Two groups open, kept across a reload.
+  await switchTo(page, "Colors");
+  const name = (await headings.nth(1).getAttribute("aria-label")) ?? "";
+  await openDesignGroup(panel, name.replace(/, \d+$/, ""));
   await page.reload();
   await openDesign(page);
-  await expect(
-    panel.getByRole("button", { name: /^Text and surfaces, \d+$/ })
-  ).toHaveAttribute("aria-expanded", "false");
+  await switchTo(page, "Colors");
+  await expect(colourHeadings(page).first()).toHaveAttribute(
+    "aria-expanded",
+    "true"
+  );
+  await expect(colourHeadings(page).nth(1)).toHaveAttribute(
+    "aria-expanded",
+    "true"
+  );
+});
 
-  // A fresh profile: nothing remembered, every group open.
-  const fresh = await browser.newContext({
-    storageState: await page.context().storageState({ indexedDB: false }),
-  });
-  try {
-    const other = await fresh.newPage();
-    await other.addInitScript(() => {
-      try {
-        for (const key of Object.keys(window.localStorage)) {
-          if (key.includes("nx-pb-design-folds"))
-            window.localStorage.removeItem(key);
-        }
-      } catch {
-        // Storage refused: nothing to clear.
-      }
-    });
-    await openEditorWith(other, NODES, "tabs-text");
-    await openDesign(other);
-    await expect(
-      other
-        .getByRole("region", { name: "Design panel" })
-        .getByRole("button", { name: /^Text and surfaces, \d+$/ })
-    ).toHaveAttribute("aria-expanded", "true");
-  } finally {
-    await fresh.close();
+test("reaches every row's ⋯ from the keyboard", async ({ page }) => {
+  test.setTimeout(120_000);
+  await openEditorWith(page, NODES, "tabs-text");
+  await openDesign(page);
+  const panel = page.getByRole("region", { name: "Design panel" });
+  const first = panel.locator("[data-colour-group]").first();
+  const mores = await first
+    .locator(".nx-vars__line .nx-vars__more")
+    .evaluateAll(buttons =>
+      buttons.map(button => button.getAttribute("aria-label") ?? "")
+    );
+  expect(mores.length).toBeGreaterThan(0);
+  await first.locator(".nx-vars__row").first().focus();
+  const reached = new Set<string>();
+  for (let press = 0; press < mores.length * 2 + 2; press += 1) {
+    const label = await page.evaluate(
+      () => document.activeElement?.getAttribute("aria-label") ?? ""
+    );
+    // A row's ⋯; the next group's heading has a ⋯ of its own.
+    if (
+      label.startsWith("More actions for ") &&
+      !label.startsWith("More actions for group ")
+    ) {
+      reached.add(label);
+      // Shown while it has the keyboard's focus.
+      await expect(page.locator(":focus")).toHaveCSS("opacity", "1");
+    }
+    await page.keyboard.press("Tab");
   }
-  // Put it back for the specs after this one.
-  await panel.getByRole("button", { name: /^Text and surfaces, \d+$/ }).click();
+  expect([...reached].sort()).toEqual([...mores].sort());
+});
+
+test("leaves no tooltip on screen after a colour's editor is closed with Escape, five times over", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await openEditorWith(page, NODES, "tabs-text");
+  await openDesign(page);
+  const panel = page.getByRole("region", { name: "Design panel" });
+  const row = panel.locator("[data-colour-group] .nx-vars__row").first();
+  // The control: the row's tooltip does show, on the pointer, and goes.
+  await row.hover();
+  await expect(page.getByRole("tooltip")).toBeVisible();
+  // Away to the window's edge, in steps as a hand moves it: a pointer that
+  // jumps leaves the tooltip open for it to be reached.
+  await page.mouse.move(5, 500, { steps: 10 });
+  await expect(page.getByRole("tooltip")).toHaveCount(0);
+  for (let round = 1; round <= 5; round += 1) {
+    await row.click();
+    await expect(
+      page.locator(".nx-vars-editor"),
+      `round ${round}`
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".nx-vars-editor")).toHaveCount(0);
+    await expect(row).toBeFocused();
+    // Past the tooltip's delay, with the pointer still where it was.
+    await page.waitForTimeout(600);
+    await expect(page.getByRole("tooltip"), `round ${round}`).toHaveCount(0);
+  }
 });
 
 test("keeps the rows' columns where they were across all four tabs, at the default width and the narrowest", async ({
@@ -213,8 +358,16 @@ test("keeps the rows' columns where they were across all four tabs, at the defau
     const before = await firstRowColumns(page);
     // Measured while each tab is open: every variable row spans the same
     // room, and every tab's body is as wide as Colours'.
-    for (const name of ["Type", "Spacing", "Styles"]) {
+    for (const name of ["Text", "Spacing", "Styles"]) {
       await switchTo(page, name);
+      // A first visit opens only Text's Fonts: open its type scale, whose
+      // rows are the variable rows measured.
+      if (name === "Text") {
+        await openTextTabGroup(
+          page.getByRole("region", { name: "Design panel" }),
+          "Type scale"
+        );
+      }
       const widths = await bodyWidths(page);
       expect(widths, `${name} at the ${width} width`).toEqual(
         widths.map(() => before.body)

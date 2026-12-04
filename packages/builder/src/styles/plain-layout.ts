@@ -52,7 +52,9 @@ export {
   planChildHeight,
   planChildPlace,
   planChildSize,
+  planChildSizeReset,
   planChildWidth,
+  planChildWidthReset,
   readChildHeight,
   readChildPlace,
   readChildSize,
@@ -73,17 +75,20 @@ export type {
  * cascade widest first, and the edited state's values, cascading the same
  * way, go over all of them, so a Hover value set at any wider device beats a
  * Normal one at this device. A shared style edited on its own is read so.
+ *
+ * Keyed by any property names, the layout's by default, so every reading of
+ * a target's own values (Position's as well as Arrange's) cascades them here.
  */
-export function ownCascade(
+export function ownCascade<Key extends string = LayoutProperty>(
   order: readonly string[],
-  own: (device: string) => LayoutValues,
-  normal: (device: string) => LayoutValues
-): (device: string) => LayoutValues {
+  own: (device: string) => Readonly<Partial<Record<Key, string>>>,
+  normal: (device: string) => Readonly<Partial<Record<Key, string>>>
+): (device: string) => Readonly<Partial<Record<Key, string>>> {
   const upTo = (
     device: string,
-    read: (device: string) => LayoutValues
-  ): Partial<Record<LayoutProperty, string>> => {
-    const merged: Partial<Record<LayoutProperty, string>> = {};
+    read: (device: string) => Readonly<Partial<Record<Key, string>>>
+  ): Partial<Record<Key, string>> => {
+    const merged: Partial<Record<Key, string>> = {};
     for (const each of order) {
       Object.assign(merged, read(each));
       if (each === device) break;
@@ -279,6 +284,23 @@ function physicalPoint(
 export function spreadAxis(stacked: boolean, flow: PlainFlow = LTR): "x" | "y" {
   const alongLines = !stacked;
   return alongLines === vertical(flow) ? "y" : "x";
+}
+
+/**
+ * Where a Row's blocks pack on screen with no Align and no Spread: at its
+ * main axis's own start, which runs along the lines, or across them for a
+ * stacked Row, and which Reverse order moves to the far end. Read through
+ * the same mapping from the flow to the screen as Align's points.
+ */
+export function mainStartPoint(
+  stacked: boolean,
+  reverse: boolean,
+  flow: PlainFlow = LTR
+): AlignPoint {
+  const start = reverse ? 2 : 0;
+  return stacked
+    ? physicalPoint(0, start, flow)
+    : physicalPoint(start, 0, flow);
 }
 
 /**

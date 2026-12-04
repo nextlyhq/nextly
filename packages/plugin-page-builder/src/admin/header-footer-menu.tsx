@@ -4,7 +4,10 @@
  * The "Header & footer" menu: one choice per page, with pictures.
  *
  * The site default by name, a separator, every other set, then "None"; a
- * second separator, then "Manage headers & footers ↗". Each item has a small
+ * second separator, then "Manage headers & footers ↗". On a site with one
+ * header & footer the menu is shorter: "Site header & footer", "None" and,
+ * after a separator, "Use a different header on this page" where it is
+ * offered; there is no list of sets to manage. Each item has a small
  * picture of the set (its header above its footer), its name in bold and a
  * muted note saying what it holds or why it is not offered. The trigger shows
  * the current choice the same way, so the menu reads the same in Page
@@ -30,7 +33,7 @@ import {
   Popover,
   PopoverTrigger,
 } from "@nextlyhq/ui";
-import { Check, ChevronDown } from "lucide-react";
+import { Check, ChevronDown, Plus } from "lucide-react";
 import {
   useContext,
   useRef,
@@ -42,6 +45,7 @@ import {
 
 import { ManageSetsContext } from "./editor/manage-sets";
 import {
+  OWN_HEADER_VALUE,
   SITE_DEFAULT_VALUE,
   type LayoutPickerView,
   type PickerOption,
@@ -146,7 +150,7 @@ function SearchNote({ search }: { search: MenuSearch }): JSX.Element {
     <>
       {search.searching && !search.answered
         ? "Searching…"
-        : "No header & footer sets match."}
+        : "No headers & footers match."}
     </>
   );
 }
@@ -397,10 +401,11 @@ function MenuList({
             option={option}
             current={option.value === view.value}
             picture={picture(option)}
+            oneHeader={view.oneHeader}
             onSelect={() => onChoose(option.value)}
           />
         ))}
-        {searching || manageHref === undefined ? null : (
+        {searching || manageHref === undefined || view.oneHeader ? null : (
           <ManageRow href={manageHref} onLeave={onLeave} />
         )}
       </CommandList>
@@ -451,15 +456,39 @@ function ManageRow({
   );
 }
 
-/** A row, and the separator after the site default that sets it apart. */
-function MenuRow(props: {
+/**
+ * A row, with the separator that sets it apart: after the site default in
+ * the list of sets, and before "Use a different header on this page", whose
+ * picture is a plus, since it makes something rather than choosing it.
+ */
+function MenuRow({
+  oneHeader,
+  ...props
+}: {
   option: PickerOption;
   current: boolean;
   picture: ReactNode;
+  oneHeader: boolean;
   onSelect: () => void;
 }): JSX.Element {
-  if (props.option.value !== SITE_DEFAULT_VALUE)
+  if (props.option.value === OWN_HEADER_VALUE) {
+    return (
+      <>
+        <CommandSeparator className="my-1" />
+        <OptionRow
+          {...props}
+          picture={
+            <span className="flex h-full w-full items-center justify-center rounded-sm border border-dashed border-[color:var(--nx-builder-border)] text-muted-foreground">
+              <Plus aria-hidden="true" className="size-3.5" />
+            </span>
+          }
+        />
+      </>
+    );
+  }
+  if (props.option.value !== SITE_DEFAULT_VALUE || oneHeader) {
     return <OptionRow {...props} />;
+  }
   return (
     <>
       <OptionRow {...props} />

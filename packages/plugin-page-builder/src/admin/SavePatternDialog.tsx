@@ -30,6 +30,7 @@
  *
  * @module admin/SavePatternDialog
  */
+import { ReuseMark } from "@nextlyhq/builder";
 import { useModalKeyboardHold } from "@nextlyhq/builder/shell";
 import {
   Alert,
@@ -49,66 +50,13 @@ import {
 } from "@nextlyhq/ui";
 import * as React from "react";
 
-import {
-  PATTERN_GRANULARITIES,
-  isInsertableGranularity,
-  type PatternGranularity,
-  type SavePatternFields,
+import type {
+  PatternGranularity,
+  SavePatternFields,
 } from "../library-contract";
+import { OFFERED_SIZES, SAVED_SECTION_SIZES } from "../saved-section-sizes";
 
 import { focusAfterClose } from "./library-dialog";
-
-/**
- * What each granularity means, in the author's terms.
- *
- * A RECORD over the closed vocabulary rather than a list beside it: a
- * granularity added to the contract fails to compile here until somebody writes
- * the sentence an author will read. The select is then built from the
- * vocabulary's own order, so the two can never disagree about which exist.
- */
-const GRANULARITY_COPY: Record<
-  PatternGranularity,
-  { label: string; hint: string }
-> = {
-  element: {
-    label: "Element",
-    hint: "One block, styled the way you want it.",
-  },
-  group: {
-    label: "Group",
-    hint: "A few blocks that belong together, like a heading and a button.",
-  },
-  section: {
-    label: "Section",
-    hint: "A band across the page, like a hero or a footer.",
-  },
-  page: {
-    label: "Page",
-    // The footgun this line exists to defuse. A page pattern is offered when an
-    // author starts a page and NOT in the insert panel, so choosing it here
-    // quietly puts the pattern somewhere they were not expecting to find it.
-    hint: "A whole page. Offered when starting a new page, not when inserting into one.",
-  },
-};
-
-/**
- * The granularities this form offers, which is not the whole vocabulary.
- *
- * A pattern is worth saving only if some surface can offer it back, and today
- * exactly one does: the insert panel, which asks `isInsertableGranularity`. A
- * page-granularity pattern is a way to START a page, the panel filters it out
- * by design, and the surface that would offer it does not exist yet — so
- * choosing it stores a row that disappears from the builder the moment it is
- * written.
- *
- * DERIVED from the same question the panel asks rather than a list with `page`
- * removed. When the start-from-a-pattern surface lands, what changes is which
- * granularities a surface can offer back — and that answer lives in the
- * contract, next to the map that classifies them, rather than here.
- */
-const OFFERED_GRANULARITIES = PATTERN_GRANULARITIES.filter(value =>
-  isInsertableGranularity(value)
-);
 
 /** Props for {@link SavePatternDialog}. */
 export interface SavePatternDialogProps {
@@ -330,7 +278,13 @@ export function SavePatternDialog({
           className="flex min-h-0 flex-col"
         >
           <DialogHeader>
-            <DialogTitle>Save as section</DialogTitle>
+            <DialogTitle className="nx-builder-tokens flex items-center gap-2">
+              Save as section
+              {/* The line under it says it is copied, to a screen reader. */}
+              <span aria-hidden="true" className="flex">
+                <ReuseMark family="copy" />
+              </span>
+            </DialogTitle>
             <DialogDescription>
               {subject} will be copied into your library. The page is not
               changed.
@@ -385,7 +339,7 @@ export function SavePatternDialog({
                 {/* Built from the vocabulary rather than listed again, so the
                     options and the copy above cannot disagree about which
                     granularities exist. */}
-                {OFFERED_GRANULARITIES.map(value => (
+                {OFFERED_SIZES.map(value => (
                   <div
                     key={value}
                     className="grid grid-cols-[auto_1fr] items-start gap-2"
@@ -398,13 +352,13 @@ export function SavePatternDialog({
                     />
                     <div className="grid gap-0.5">
                       <Label htmlFor={`nx-save-pattern-granularity-${value}`}>
-                        {GRANULARITY_COPY[value].label}
+                        {SAVED_SECTION_SIZES[value].label}
                       </Label>
                       <span
                         id={`nx-save-pattern-granularity-${value}-hint`}
                         className="text-xs text-muted-foreground"
                       >
-                        {GRANULARITY_COPY[value].hint}
+                        {SAVED_SECTION_SIZES[value].hint}
                       </span>
                     </div>
                   </div>

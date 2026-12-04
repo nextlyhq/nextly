@@ -13,6 +13,7 @@ import type {
   BlockRegistryReader,
   DocumentLimits,
   LockedExposure,
+  NamedClass,
   NamedQuerySource,
 } from "@nextlyhq/blocks-engine";
 import type {
@@ -228,6 +229,14 @@ export interface SiteDefinitions {
    * code's and the stored ones, merged as the stylesheet resolves them.
    */
   readonly tokenIds: ReadonlySet<string>;
+  /**
+   * The site's styles as pages are drawn with them, for a component copy's
+   * block style: a write naming a style its block can't wear is refused.
+   * Absent, such a value is judged by its type alone.
+   *
+   * @experimental Settles with the component style property.
+   */
+  readonly classes?: readonly NamedClass[];
 }
 
 /** Which document a write is to: a collection or a single, its slug, an id. */

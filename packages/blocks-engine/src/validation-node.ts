@@ -13,6 +13,7 @@ import {
   readBlockOrigin,
   renderedDomId,
   STYLE_STATES,
+  type StyleState,
 } from "./document";
 import { describeValue, pointer } from "./issue-text";
 import { documentTooLargeMessage, LIMIT_WARNING_RATIO } from "./limits";
@@ -821,7 +822,33 @@ function validateStyles(
   state: NodeCheckState
 ): void {
   if (node.styles === undefined) return;
-  validateStyleEnvelope(node.styles, pointer(path, "styles"), state);
+  validateStyleEnvelope(node.styles, pointer(path, "styles"), state, node.type);
+}
+
+/**
+ * Whether the styles' owner may hold the `disabled` state: only a block whose
+ * definition declares `mayBeDisabled`, since no other element ever matches
+ * `:disabled`, and a copied style would otherwise put dead rules on a Box.
+ * Page-level styles (no block type) never may.
+ *
+ * Fail-open where the caller supplies no definitions, or none for this type,
+ * as locks and nesting are: a document is judged against what the caller can
+ * answer for.
+ */
+function stateAllowedFor(
+  stateKey: StyleState,
+  blockType: string | undefined,
+  state: NodeCheckState
+): boolean {
+  if (stateKey !== "disabled") return true;
+  const definitions = state.ctx.definitions;
+  if (definitions === undefined) return true;
+  if (blockType === undefined) return false;
+  // A type the source doesn't know (a plugin's block while the plugin is
+  // away, or a registry not yet filled) declares nothing to judge by: kept,
+  // as nesting and locks keep what no declaration refuses.
+  const definition = definitions.get(blockType);
+  return definition === undefined || definition.mayBeDisabled === true;
 }
 
 /**
@@ -883,7 +910,9 @@ function pushStyleIssue(state: NodeCheckState, issue: ValidationIssue): void {
 export function validateStyleEnvelope(
   styles: unknown,
   stylesPath: string,
-  state: NodeCheckState
+  state: NodeCheckState,
+  /** The block type the styles belong to; absent for the page's own. */
+  blockType?: string
 ): void {
   if (!isPlainRecord(styles)) {
     // Charged like every other style issue, and checked first: one per node
@@ -918,7 +947,9 @@ export function validateStyleEnvelope(
     const stateIsKnown = STYLE_STATES.includes(
       stateKey as (typeof STYLE_STATES)[number]
     );
-    const stateHasOwnIssue = !stateIsKnown || !isPlainRecord(byBreakpoint);
+    const stateIsAllowed =
+      stateIsKnown && stateAllowedFor(stateKey as StyleState, blockType, state);
+    const stateHasOwnIssue = !stateIsAllowed || !isPlainRecord(byBreakpoint);
     if (structuralAllowanceSpent(state.styleBudget) && stateHasOwnIssue) {
       state.issues.push(...styleBudgetExhausted(state, stylesPath));
       return;
@@ -931,6 +962,20 @@ export function validateStyleEnvelope(
         severity: "error",
         message: `"${describeValue(stateKey)}" is not a known style state.`,
         suggestion: `Use one of: ${STYLE_STATES.join(", ")}.`,
+      });
+      continue;
+    }
+    if (!stateIsAllowed) {
+      pushStyleIssue(state, {
+        path: statePath,
+        code: "invalid-style-state",
+        severity: "error",
+        message:
+          blockType === undefined
+            ? `"${describeValue(stateKey)}" can't be used here: nothing here can be disabled.`
+            : `"${describeValue(stateKey)}" can't be used on ${describeValue(blockType)}: it can't be disabled.`,
+        suggestion:
+          "Set Disabled only on a block that can be disabled, such as a button.",
       });
       continue;
     }

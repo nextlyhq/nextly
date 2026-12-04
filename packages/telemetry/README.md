@@ -6,9 +6,9 @@ Internal telemetry client used by the Nextly CLIs.
 
 ## What this is
 
-A small client that posts usage events, under a random ID, from `create-nextly-app` and the `nextly` CLI. It collects no personal information, no project contents, no file paths, and no secrets. It is automatically disabled in CI, Docker, production, and non-interactive shells. Users can disable it explicitly with `nextly telemetry disable` or `NEXTLY_TELEMETRY_DISABLED=1`.
+A small client that posts usage events, under a random ID, from `create-nextly-app` and the `nextly` CLI. `src/usage/` holds the usage catalog: every event and property the installer, the CLI and a running site may send, and the rules for when each stays off. Releases up to now send through the package root's earlier client.
 
-The user-facing telemetry note lives in the root README, the `create-nextly-app` README, and at [`nextlyhq.com/docs/telemetry`](https://nextlyhq.com/docs/telemetry).
+What is sent, what is never sent, and every way to turn it off are stated once, at [`nextlyhq.com/docs/telemetry`](https://nextlyhq.com/docs/telemetry) (`docs/telemetry.mdx`). Its "Still to come" lists are generated from the usage catalog and checked against it in CI by `pnpm check:telemetry-docs`; the part on what releases up to now send is written by hand. The root README and the `create-nextly-app` README carry a short version of the same words, and the first-run notice in `src/banner.ts` repeats the page's never-sent sentences.
 
 ## Used by
 

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 /**
- * "Show built-in colours": a checkbox at the end of the Colours tab, on by
+ * "Show built-in colours": a switch at the Colours tab's foot, on by
  * default, a site setting saved at once. Off, the built-in colours the site
  * does not use are left out of the Colours list and every colour picker,
  * while one it uses stays listed, marked "Built-in"; one that becomes used
@@ -28,7 +28,7 @@ import * as React from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { HiddenColours, useHiddenColoursRead } from "./built-in-colours";
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { StyleInspectorPanel } from "../../inspector/style-inspector/style-inspector-panel";
 import { TokensPanel } from "./tokens-panel";
 import type { VariableReach, VariablesAccess } from "./variable-usage";
@@ -183,7 +183,7 @@ function listed(): string[] {
 }
 
 const setting = (): HTMLElement =>
-  screen.getByRole("checkbox", { name: "Show built-in colors" });
+  screen.getByRole("switch", { name: "Show built-in colors" });
 
 const BUILT_INS = [
   "Primary",
@@ -195,7 +195,7 @@ const BUILT_INS = [
   "Muted text",
 ];
 
-describe('the "Show built-in colors" checkbox', () => {
+describe('the "Show built-in colors" switch', () => {
   it("ends the Colours tab, on by default, with its hint", () => {
     render(<Panel usage={access()} />);
     expect(setting().getAttribute("aria-checked")).toBe("true");
@@ -238,7 +238,7 @@ describe('the "Show built-in colors" checkbox', () => {
   it("is only on the Colours tab", () => {
     render(<Panel usage={access()} groups={["spacing"]} />);
     expect(
-      screen.queryByRole("checkbox", { name: "Show built-in colors" })
+      screen.queryByRole("switch", { name: "Show built-in colors" })
     ).toBeNull();
   });
 });
@@ -306,7 +306,7 @@ describe("while the built-in colours are hidden", () => {
     );
   });
 
-  it("shows them all again once the checkbox is ticked", async () => {
+  it("shows them all again once the switch is turned on", async () => {
     render(<Panel usage={access()} start={site(false)} />);
     await waitFor(() => expect(listed()).toEqual(["Primary", "Own"]));
     fireEvent.click(setting());
@@ -399,11 +399,11 @@ describe("a block's colour picker while built-in colours are hidden", () => {
         <StyleInspectorPanel editor={editor} tokens={site(false)} />
       </HiddenColours.Provider>
     );
-    fireEvent.click(screen.getByRole("button", { name: /^Colour for Color/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Color for Color/ }));
   }
 
   const offered = (): string[] =>
-    within(screen.getByRole("listbox", { name: "Colour variables" }))
+    within(screen.getByRole("listbox", { name: "Site colors" }))
       .getAllByRole("option")
       .map(option => option.textContent ?? "");
 

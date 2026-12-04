@@ -174,7 +174,7 @@ test.describe("the in-place picker, opened with /", () => {
     );
     await expect(
       picker(page).getByRole("button", {
-        name: "Browse all blocks and sections →",
+        name: "Browse all blocks and saved sections →",
       })
     ).toBeVisible();
     // Beside the Section: the picker's top edge is within its box's span.
@@ -279,7 +279,7 @@ test.describe("the in-place picker, opened with /", () => {
     await selectHero(page);
     await slash(page);
     await picker(page)
-      .getByRole("button", { name: "Browse all blocks and sections →" })
+      .getByRole("button", { name: "Browse all blocks and saved sections →" })
       .click();
     await expect(picker(page)).toBeHidden();
     const panelSearch = page.getByRole("combobox", { name: "Insert a block" });
@@ -313,7 +313,7 @@ test.describe("the in-place picker, opened with /", () => {
     await page.keyboard.press("Tab");
     await expect(
       picker(page).getByRole("button", {
-        name: "Browse all blocks and sections →",
+        name: "Browse all blocks and saved sections →",
       })
     ).toBeFocused();
     await page.keyboard.press("Enter");
@@ -380,7 +380,7 @@ test.describe("the in-place picker, opened at a fixed gap", () => {
       })
       .click();
     await picker(page)
-      .getByRole("button", { name: "Browse all blocks and sections →" })
+      .getByRole("button", { name: "Browse all blocks and saved sections →" })
       .click();
     const panel = page.getByRole("complementary", { name: "Add panel" });
     await expect(panel.locator(".nx-insert-panel__placement")).toHaveText(

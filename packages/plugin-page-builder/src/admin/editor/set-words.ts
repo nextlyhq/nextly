@@ -10,11 +10,11 @@ import type { RegionArea } from "@nextlyhq/blocks-engine";
 export const PAGE_PLACEHOLDER_WORDS = "Page content goes here";
 
 /** Where the bottom bar's trail starts on a set's screen. */
-export const SET_TRAIL_ROOT = "Header & footer set";
+export const SET_TRAIL_ROOT = "Header & footer";
 
 /** Said when an edit is asked of the placeholder, from any surface. */
 export const SET_HAS_NO_PAGE =
-  "A header & footer set has no page of its own. Edit its header or footer instead.";
+  "A header & footer has no page of its own. Edit its header or footer instead.";
 
 /** The area's name in a sentence: "header", "footer". */
 function areaWord(area: RegionArea): string {
@@ -23,7 +23,7 @@ function areaWord(area: RegionArea): string {
 
 /** What Delete says on a set's screen while its header or footer is selected. */
 export function setRegionRefusal(area: RegionArea): string {
-  return `The ${areaWord(area)} is chosen in this set's settings. Pick another there, or None.`;
+  return `The ${areaWord(area)} is chosen in this header & footer's settings. Pick another there, or None.`;
 }
 
 /** How many pages show the set, as its settings say it. */

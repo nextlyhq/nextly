@@ -1,5 +1,5 @@
 import { expectTypeOf } from "vitest";
-import type { ComponentType, ReactNode } from "react";
+import type { ComponentType, CSSProperties, ReactNode, Ref } from "react";
 import type {
   FieldTypeCatalogEntry,
   FieldValidationRule,
@@ -278,6 +278,7 @@ expectTypeOf<adminEntry.FieldPickerProps>().toEqualTypeOf<{
     choice: adminEntry.FieldPickerChoice,
     how: { addAnother: boolean }
   ) => void;
+  onCloseAutoFocus?: (event: Event) => void;
 }>();
 expectTypeOf<adminEntry.FieldPickerConfig>().toEqualTypeOf<{
   surface: "entries" | "users" | "forms" | "blocks";
@@ -321,6 +322,47 @@ expectTypeOf(adminEntry.describeFieldTypes<"rating">).returns.toEqualTypeOf<
 >();
 
 // ---------------------------------------------------------------------------
+// The shared field-list row, its badge and the width badge (@experimental).
+// Asserted EXACTLY, so a badge field renamed, dropped or widened fails here
+// rather than in a plugin's list.
+expectTypeOf<adminEntry.FieldListRowBadge>().toEqualTypeOf<{
+  key: string;
+  text: string;
+  spoken?: string;
+  title?: string;
+  tone?: "neutral" | "danger";
+}>();
+expectTypeOf<adminEntry.WidthBadge>().toEqualTypeOf<{
+  text: string;
+  spoken: string;
+}>();
+expectTypeOf(adminEntry.widthBadge).toEqualTypeOf<
+  (width: unknown) => adminEntry.WidthBadge | null
+>();
+// The row's props are spelled out here, not read back from the alias, so a
+// prop renamed, dropped or widened in both declarations still fails.
+type RowProps = Parameters<typeof adminEntry.FieldListRow>[0];
+expectTypeOf<RowProps>().toEqualTypeOf<adminEntry.FieldListRowProps>();
+expectTypeOf<adminEntry.FieldListRowProps>().toEqualTypeOf<{
+  type: string;
+  label: string;
+  typeName: string;
+  name?: string;
+  note?: string | null;
+  badges: readonly adminEntry.FieldListRowBadge[];
+  match?: boolean;
+  level?: number;
+  selected?: boolean;
+  leading?: ReactNode;
+  trailing?: ReactNode;
+  renderItem?: (content: ReactNode, itemClassName: string) => ReactNode;
+  frameRef?: Ref<HTMLDivElement>;
+  frameStyle?: CSSProperties;
+  frameClassName?: string;
+  "data-testid"?: string;
+}>();
+
+// ---------------------------------------------------------------------------
 // The shared field settings panel and its surface configuration
 // (@experimental). Asserted EXACTLY, as the picker is, so a prop renamed,
 // dropped or widened to `any` fails here rather than in a plugin.
@@ -336,6 +378,7 @@ expectTypeOf<adminEntry.FieldSettingsPanelProps>().toEqualTypeOf<{
   onChange: (next: adminEntry.FieldSettingsField) => void;
   onClose?: () => void;
   actions?: ReactNode;
+  nameAction?: ReactNode;
 }>();
 expectTypeOf<adminEntry.FieldSettingsSurface>().toEqualTypeOf<{
   surface: "entries" | "users" | "forms" | "blocks";
@@ -352,6 +395,13 @@ expectTypeOf<adminEntry.FieldSettingsSurface>().toEqualTypeOf<{
     | "sibling"
     | "none"
     | ComponentType<adminEntry.FieldSettingsConditionsProps>;
+  tabs?: readonly adminEntry.FieldSettingsTab[];
+  words?: Partial<{
+    labelHelp: string;
+    requiredHelp: string;
+    defaultValueHelp: string;
+    hiddenHelp: string;
+  }>;
   validationRules?: (
     type: string,
     allowed: readonly FieldValidationRule[]
@@ -379,6 +429,7 @@ expectTypeOf<adminEntry.FieldTypeSettings>().toEqualTypeOf<{
       ComponentType<adminEntry.FieldSettingsControlProps>
     >
   >;
+  definesDefault?: boolean;
 }>();
 // The field it edits carries the definition's own keys, so a surface can map
 // its storage to and from it.
@@ -590,3 +641,9 @@ expectTypeOf<adminEntry.SchemaTemplateField["pluginOptions"]>().toEqualTypeOf<
 // What a template needs is read from its fields, so a declaration has no
 // separate list of what it needs to keep in agreement with them.
 expectTypeOf<adminEntry.SchemaTemplate>().not.toHaveProperty("needs");
+
+// The admin's icon set, loaded on demand, is the source ui's icon field and
+// glyph read: a plugin draws an icon by id from the same chunk.
+expectTypeOf(adminEntry.loadLucideIcons).toEqualTypeOf<
+  () => Promise<import("@nextlyhq/ui").IconSource>
+>();

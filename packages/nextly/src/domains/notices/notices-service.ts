@@ -1,8 +1,9 @@
 /**
  * A person's own notices: writing them once per occurrence, and reading,
- * counting and marking them read for the one person they are addressed to.
+ * counting, marking and filing them away for the one person they are
+ * addressed to.
  *
- * ## Once per occurrence
+ * ## Once per occurrence, replaced when it changes
  *
  * A notice is identified by who it is for, its kind, what it is about and
  * WHICH occurrence — a release that stops twice gives two notices; one stop
@@ -10,8 +11,25 @@
  * digest under a unique index, and written with an insert that leaves an
  * existing row alone rather than failing: a writer runs inside the change it
  * reports, and on PostgreSQL a unique violation would abort that whole
- * transaction. The answer says whether this call created the notice, so a
+ * transaction. A repeat whose snapshot is the same changes nothing, so a retry
+ * never makes a read item unread. A repeat whose snapshot differs replaces the
+ * stored one: the new text, moved to the top, unread again (and open again,
+ * for an alert). The answer says whether this call created the notice, so a
  * caller that also sends an email sends it for the first only.
+ *
+ * ## Tabs, alerts and Done
+ *
+ * A notice is listed in the tab its kind's intent names, copied onto the row
+ * when it is written. An alert stays open until its area resolves it
+ * ({@link NoticesService.resolve}), or until its kind's `resolve` check finds
+ * the problem over when the person's open alerts are read; then it is fixed
+ * for everyone who received it. A person may file an item away as Done,
+ * except an alert still open.
+ *
+ * ## Nobody is told of their own act
+ *
+ * A writer passes who acted; the notice is not written for that person,
+ * whatever the kind.
  *
  * ## Before `nextly migrate`
  *
@@ -29,34 +47,65 @@ import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 
 import { NextlyError } from "../../errors";
 import { NOTICES_TABLE } from "../../schemas/notices/table-name";
+import { canonicalJson } from "../../shared/lib/canonical-json";
 import { uuidV7 } from "../../utils/uuid-v7";
 import type { VersionsWhere, VersionsWhereCondition } from "../versions/db-api";
 
+import { holdsAudience } from "./notice-audience";
 import {
   registeredNoticeKind,
   NOTICE_REFERENCE_MAX,
   registeredNoticeKinds,
+  type NoticeAudience,
+  type NoticeIntent,
   type NoticeKind,
+  type OperationalNoticeKind,
 } from "./notice-kinds";
+import {
+  groupIdentity,
+  NoticeQuery,
+  type NoticeFilter,
+  type NoticeRow,
+  type NoticeTab,
+} from "./notice-query";
+
+export { NOTICE_TABS, type NoticeTab } from "./notice-query";
 
 /**
- * The order a person's notices page in: newest first. The id is time-ordered,
- * so it breaks ties on the creation time in the order the notices were made.
- * Each inbox index ends in these columns, so a page is read in index order
+ * The order a person's notices page in: the most recently written first. The
+ * id is time-ordered, so it breaks ties in the order the notices were made.
+ * Each tab's index ends in these columns, so a page is read in index order
  * rather than sorted.
  */
 export const NOTICE_PAGE_ORDER = [
-  { column: "createdAt", direction: "desc" },
+  { column: "updatedAt", direction: "desc" },
   { column: "id", direction: "desc" },
 ] as const;
 
-/** The insert-or-keep a write needs: the adapter's, or its transaction's. */
+/**
+ * What a write needs: the adapter, or its transaction. A write reads the row
+ * that stands and changes it in the same place, so a replace stands or falls
+ * with the change it reports.
+ */
 export interface NoticesWriter {
   upsert<T = unknown>(
     table: string,
     data: Record<string, unknown>,
     options: { conflictColumns: string[]; updateColumns?: string[] }
   ): Promise<T>;
+  select<T = unknown>(
+    table: string,
+    options?: {
+      where?: VersionsWhere;
+      columns?: string[];
+      limit?: number;
+    }
+  ): Promise<T[]>;
+  updateCount(
+    table: string,
+    data: Record<string, unknown>,
+    where: VersionsWhere
+  ): Promise<number>;
 }
 
 /** The database surface the notices service reads and writes through. */
@@ -74,12 +123,11 @@ export interface NoticesDb extends NoticesWriter {
     }
   ): Promise<T[]>;
   count(table: string, options?: { where?: VersionsWhere }): Promise<number>;
-  updateCount(
-    table: string,
-    data: Record<string, unknown>,
-    where: VersionsWhere
-  ): Promise<number>;
   delete(table: string, where: VersionsWhere): Promise<number>;
+  /** The dialect's own Drizzle database, for the reads that collapse groups. */
+  getDrizzle<T = unknown>(): T;
+  /** Run `work` so that either all of its writes land or none do. */
+  transaction<T>(work: (tx: NoticesWriter) => Promise<T>): Promise<T>;
 }
 
 /** Where warnings go. */
@@ -102,7 +150,32 @@ export interface RecordNoticeInput<TData> {
   occurrence: string;
   /** The kind's snapshot of the subject. */
   data: TData;
+  /**
+   * The person whose act this reports, if a person's: they are not told of
+   * their own act, whatever the kind. `null` or absent for the site's own
+   * work, such as a scheduled run.
+   *
+   * @experimental
+   */
+  actor?: string | null;
+  /**
+   * What a repeat of a notice the person already has does. `"replace"`, the
+   * default, rewrites it when its content changed (new text, back on top,
+   * unread again) and leaves it alone when it is the same. `"keep"` always
+   * leaves the standing notice as it is: for a writer that reports the same
+   * occurrence from a second path whose snapshot differs, where the first
+   * report is the one the person should keep.
+   *
+   * @experimental
+   */
+  onRepeat?: "replace" | "keep";
 }
+
+/** One alert for everyone its kind's audience reaches. @experimental */
+export type RecordForAudienceInput<TData> = Omit<
+  RecordNoticeInput<TData>,
+  "userId" | "kind"
+> & { kind: OperationalNoticeKind<TData> };
 
 /** What a write did. */
 export interface RecordNoticeResult {
@@ -110,6 +183,12 @@ export interface RecordNoticeResult {
   created: boolean;
   /** The notice's id, or `null` when the write was skipped. */
   id: string | null;
+  /**
+   * True when an existing notice was replaced by a changed repeat.
+   *
+   * @experimental
+   */
+  replaced?: boolean;
 }
 
 /**
@@ -135,8 +214,31 @@ export interface NoticeView {
     /** The subject no longer exists. */
     gone: boolean;
   };
+  /** When it was first written. */
   createdAt: Date;
+  /**
+   * When it was last written: a changed repeat moves it here. The list is in
+   * this order.
+   *
+   * @experimental
+   */
+  updatedAt: Date;
   readAt: Date | null;
+  /** Its tab: `activity` is For you, `operational` Alerts. @experimental */
+  intent: NoticeIntent;
+  /** An alert of a critical kind. @experimental */
+  critical: boolean;
+  /** When an alert was fixed; `null` while open, and on activity. @experimental */
+  resolvedAt: Date | null;
+  /** When the person marked it Done. @experimental */
+  doneAt: Date | null;
+  /**
+   * The group this row stands for, with how many live items it holds, or
+   * `null` for an item alone.
+   *
+   * @experimental
+   */
+  group: { key: string; count: number } | null;
 }
 
 /** A page of a person's notices. */
@@ -147,21 +249,31 @@ export interface NoticePage {
   limit: number;
 }
 
+/**
+ * The Inbox's counts in one answer.
+ *
+ * @experimental
+ */
+export interface InboxCounts {
+  /**
+   * Unread items in both tabs, each collapsed group once: For you's unread,
+   * and the alerts both unread and still open.
+   */
+  total: number;
+  /** Unread items in For you. */
+  forYou: number;
+  /** Open alerts, read or not, each collapsed group once. */
+  alerts: number;
+  /** Open alerts of a critical kind: while above 0 the Inbox button is marked. */
+  critical: number;
+}
+
 /** Notices per page when the caller asks for none, and the most it may. */
 export const DEFAULT_NOTICE_PAGE_SIZE = 20;
 export const MAX_NOTICE_PAGE_SIZE = 100;
 
-interface NoticeRow {
-  id: string;
-  userId: string;
-  kind: string;
-  subjectType: string;
-  subjectId: string;
-  occurrence: string;
-  data: unknown;
-  createdAt: Date;
-  readAt: Date | null;
-}
+/** Ids per statement: SQLite's lowest per-statement parameter limit is 999. */
+const ID_CHUNK = 500;
 
 /**
  * The identity of a notice, as one digest: who, which kind, what about, which
@@ -201,13 +313,38 @@ function identityOf(
   });
 }
 
+/**
+ * Whether this person may see a kind's items now: its audience's permission,
+ * where it names one, and its own `visible`. Each narrows; neither widens. The
+ * list, the counts, the marks and the email all ask this one question.
+ *
+ * @experimental
+ */
+export async function kindVisibleTo(
+  kind: NoticeKind<unknown>,
+  userId: string
+): Promise<boolean> {
+  if (
+    kind.audience !== undefined &&
+    !(await holdsAudience(userId, kind.audience))
+  ) {
+    return false;
+  }
+  return kind.visible === undefined || kind.visible(userId);
+}
+
 export class NoticesService {
   /** Once seen, the table stays; absence is probed again on each call. */
   private tableKnownPresent = false;
   private warnedMissing = false;
 
   constructor(
-    private readonly deps: { db: NoticesDb; logger?: NoticesLogger }
+    private readonly deps: {
+      db: NoticesDb;
+      logger?: NoticesLogger;
+      /** Everyone holding an audience's permission now (`notice-audience`). */
+      audienceHolders?: (audience: NoticeAudience) => Promise<string[]>;
+    }
   ) {}
 
   /**
@@ -223,46 +360,33 @@ export class NoticesService {
   }
 
   /**
-   * Write a notice, once per occurrence.
+   * Write a notice, once per occurrence, or replace it with a changed repeat.
    *
    * Pass the caller's transaction as `tx` so the notice stands or falls with
    * the change it reports. With `tx`, the table is taken as present only if
    * {@link ready} found it before the transaction opened; otherwise nothing
-   * is written.
+   * is written. Nothing is written for the person whose act it reports
+   * (`actor`).
    */
   async record<TData>(
     input: RecordNoticeInput<TData>,
     tx?: NoticesWriter
   ): Promise<RecordNoticeResult> {
-    // A kind must be registered to be written, so nothing is stored that the
-    // reader could not show.
-    if (registeredNoticeKind(input.kind.key) !== input.kind) {
-      throw NextlyError.internal({
-        logContext: {
-          detail: `Notice kind "${input.kind.key}" is not registered. Register it with registerNoticeKind() from its feature's DI registration.`,
-          reason: "notice-kind-unregistered",
-          kind: input.kind.key,
-        },
-      });
+    const parsed = checkedData(input);
+    const data = jsonSnapshot(input.kind, parsed);
+    // Nobody is told of their own act. After the checks, so a bad call is
+    // refused the same whoever makes it.
+    if (input.actor !== undefined && input.actor === input.userId) {
+      return { created: false, id: null };
     }
-    const parsed = input.kind.data.safeParse(input.data);
-    if (!parsed.success) {
-      throw NextlyError.internal({
-        logContext: {
-          detail: `Notice data does not match kind "${input.kind.key}".`,
-          reason: "notice-data-invalid",
-          kind: input.kind.key,
-          issues: parsed.error.issues.map(issue => issue.path.join(".")),
-        },
-      });
-    }
-    assertReferencesFit(input.kind.key, input.subjectId, input.occurrence);
-    const data = jsonSnapshot(input.kind, parsed.data);
     // Inside the caller's transaction the pool is never asked: see `ready`.
     const present =
       tx === undefined ? await this.tablePresent() : this.tableKnownPresent;
     if (!present) return { created: false, id: null };
 
+    const writer = tx ?? this.deps.db;
+    const now = new Date();
+    const groupKey = groupKeyOf(input.kind, parsed);
     const row = {
       id: uuidV7(),
       userId: input.userId,
@@ -272,14 +396,21 @@ export class NoticesService {
       occurrence: input.occurrence,
       dedupeKey: identityOf(input.kind, input),
       data,
-      createdAt: new Date(),
+      intent: input.kind.intent,
+      critical:
+        input.kind.intent === "operational" && input.kind.critical === true,
+      groupKey,
+      createdAt: now,
+      updatedAt: now,
       readAt: null,
+      resolvedAt: null,
+      doneAt: null,
     };
     // Insert, or keep the row already there: an upsert that names nothing
     // to update keeps the existing row on every dialect and answers with the
     // row that stands, without raising on the repeat. Its id says whether it
     // is the one just made.
-    const stored = await (tx ?? this.deps.db).upsert<{ id?: string } | null>(
+    const stored = await writer.upsert<{ id?: string } | null>(
       NOTICES_TABLE,
       row,
       { conflictColumns: ["dedupeKey"], updateColumns: [] }
@@ -288,10 +419,135 @@ export class NoticesService {
     // means a kept row vanished between the conflict and its read-back (its
     // person deleted, or retention ran): nothing was created, and answering
     // with the id generated here would claim a notice that was never stored.
-    if (stored === null || stored === undefined) {
+    if (stored === null || stored === undefined || stored.id === undefined) {
       return { created: false, id: null };
     }
-    return { created: stored.id === row.id, id: stored.id ?? null };
+    if (stored.id === row.id) return { created: true, id: row.id };
+    if (input.onRepeat === "keep") return { created: false, id: stored.id };
+    const replaced = await this.replaceIfChanged(writer, stored.id, {
+      data,
+      groupKey,
+      updatedAt: now,
+    });
+    return { created: false, id: stored.id, ...(replaced ? { replaced } : {}) };
+  }
+
+  /**
+   * Record an alert for everyone its kind's audience reaches now, each their
+   * own item: a person who has it already is left as they are (the same
+   * occurrence again), and a person given the permission since receives it.
+   * Read and written on the pool, one person at a time, never inside a
+   * transaction: the holders are read first, and the writes follow.
+   *
+   * @returns each person's write, in no particular order
+   * @experimental
+   */
+  // Public API for a kind that declares an audience. No core kind declares one
+  // yet, so only its tests call it, which the dead-code gate does not count.
+  // fallow-ignore-next-line unused-class-member
+  async recordForAudience<TData>(
+    input: RecordForAudienceInput<TData>
+  ): Promise<RecordNoticeResult[]> {
+    const audience = input.kind.audience;
+    const holders = this.deps.audienceHolders;
+    if (audience === undefined || holders === undefined) {
+      throw NextlyError.internal({
+        logContext: {
+          detail: `Notice kind "${input.kind.key}" names no audience, or no way to find its holders is configured.`,
+          reason: "notice-kind-without-audience",
+          kind: input.kind.key,
+        },
+      });
+    }
+    if (!(await this.tablePresent())) return [];
+    const results: RecordNoticeResult[] = [];
+    for (const userId of await holders(audience)) {
+      results.push(await this.record({ ...input, userId }));
+    }
+    return results;
+  }
+
+  /**
+   * Mark an alert fixed for everyone who received it: every open alert of
+   * this kind about this subject, or only of one occurrence of it. Its area
+   * calls this from the change that fixes the problem, with that change's
+   * transaction where it has one.
+   *
+   * @returns how many alerts this call fixed
+   * @experimental
+   */
+  async resolve<TData>(
+    input: {
+      kind: OperationalNoticeKind<TData>;
+      subjectId: string;
+      occurrence?: string;
+    },
+    tx?: NoticesWriter
+  ): Promise<number> {
+    // The type allows only an alert's kind; a value cast past it is refused.
+    const intent: string = input.kind.intent;
+    if (intent !== "operational") {
+      throw NextlyError.internal({
+        logContext: {
+          detail: `Notice kind "${input.kind.key}" is not an alert, so nothing of it is fixed.`,
+          reason: "notice-resolve-not-alert",
+          kind: input.kind.key,
+        },
+      });
+    }
+    const present =
+      tx === undefined ? await this.tablePresent() : this.tableKnownPresent;
+    if (!present) return 0;
+    return this.closeAlerts(input.kind, input, tx ?? this.deps.db);
+  }
+
+  /**
+   * Mark a subject's open alerts of one kind fixed, for everyone: those of
+   * `occurrence` when given, every occurrence otherwise. The subject and the
+   * occurrence are matched exactly, as a notice's identity tells them apart,
+   * though MySQL's usual collation would compare two that differ in case as
+   * equal.
+   */
+  private async closeAlerts<TData>(
+    kind: OperationalNoticeKind<TData>,
+    scope: { subjectId: string; occurrence?: string },
+    writer: NoticesWriter
+  ): Promise<number> {
+    const conditions: VersionsWhereCondition[] = [
+      { column: "kind", op: "=", value: kind.key },
+      { column: "subjectType", op: "=", value: kind.subjectType },
+      { column: "subjectId", op: "=", value: scope.subjectId },
+      { column: "resolvedAt", op: "IS NULL" },
+    ];
+    if (scope.occurrence !== undefined) {
+      conditions.push({
+        column: "occurrence",
+        op: "=",
+        value: scope.occurrence,
+      });
+    }
+    const open = await writer.select<{
+      id: string;
+      subjectId: string;
+      occurrence: string;
+    }>(NOTICES_TABLE, {
+      columns: ["id", "subjectId", "occurrence"],
+      where: { and: conditions },
+    });
+    const ids = open
+      .filter(
+        row =>
+          row.subjectId === scope.subjectId &&
+          (scope.occurrence === undefined ||
+            row.occurrence === scope.occurrence)
+      )
+      .map(row => row.id);
+    return this.updateByIds(
+      ids,
+      { resolvedAt: new Date() },
+      [{ column: "resolvedAt", op: "IS NULL" }],
+      writer
+    );
   }
 
   /**
@@ -341,77 +597,208 @@ export class NoticesService {
     return row ?? null;
   }
 
-  /** A page of this person's notices, newest first. */
-  async find(query: {
-    userId: string;
-    unread?: boolean;
-    page?: number;
-    limit?: number;
-  }): Promise<NoticePage> {
+  /**
+   * A page of this person's notices, the most recently written first: both
+   * tabs, or one, each live group as one row. Open alerts on it are first
+   * asked of their kinds, so one fixed by a path that did not say so is shown
+   * fixed.
+   */
+  async find(
+    query: { userId: string; page?: number; limit?: number } & NoticeFilter
+  ): Promise<NoticePage> {
     const page = query.page ?? 1;
     const limit = query.limit ?? DEFAULT_NOTICE_PAGE_SIZE;
     assertPaging(page, limit);
-    const where = await this.whereFor(query.userId, query.unread);
-    if (where === null) return { rows: [], total: 0, page, limit };
-
+    const reads = await this.queryFor(query.userId, query);
+    if (reads === null) return { rows: [], total: 0, page, limit };
+    await this.settleIfAlertsShown(query);
     const [rows, total] = await Promise.all([
-      this.deps.db.select<NoticeRow>(NOTICES_TABLE, {
-        where,
-        orderBy: [...NOTICE_PAGE_ORDER],
-        offset: (page - 1) * limit,
-        limit,
-      }),
-      this.deps.db.count(NOTICES_TABLE, { where }),
+      reads.query.page((page - 1) * limit, limit),
+      reads.query.count(),
     ]);
+    const sizes = await reads.query.groupSizes(
+      rows.flatMap(row =>
+        row.groupKey === null || !isLive(row)
+          ? []
+          : [{ kind: row.kind, groupKey: row.groupKey }]
+      )
+    );
     return {
-      rows: await this.viewsOf(rows, query.userId),
+      rows: await this.viewsOf(rows, query.userId, sizes),
       total,
       page,
       limit,
     };
   }
 
-  /** How many notices this person has, or how many are unread. */
-  async count(query: { userId: string; unread?: boolean }): Promise<number> {
-    const where = await this.whereFor(query.userId, query.unread);
-    return where === null ? 0 : this.deps.db.count(NOTICES_TABLE, { where });
+  /**
+   * How many rows this person's filter shows, each live group once: all of
+   * them, the unread ones, one tab's, or its open alerts.
+   */
+  async count(query: { userId: string } & NoticeFilter): Promise<number> {
+    const reads = await this.queryFor(query.userId, query);
+    if (reads === null) return 0;
+    await this.settleIfAlertsShown(query);
+    return reads.query.count();
   }
 
   /**
-   * Mark this person's notices read: the ones named, or all of them.
+   * The Inbox's counts in one answer, each live group once: unread in both
+   * tabs and in For you, the open alerts, and the open critical ones.
    *
-   * Only the person's own rows, and only unread ones, so a notice keeps the
-   * time it was first read, and an id that belongs to someone else changes
-   * nothing and says nothing about whether it exists.
+   * An alert counts as unread only while it is open: once fixed it no longer
+   * asks for anyone's attention, and it has left the popover, so a number on
+   * the button would point at nothing. It keeps its read state all the same.
+   * `total` is For you's unread plus the unread open alerts; a group never
+   * spans the two tabs, so each is counted once.
+   *
+   * @experimental
+   */
+  async counts(userId: string): Promise<InboxCounts> {
+    const kinds = await this.kindsFor(userId);
+    if (kinds === null) return { total: 0, forYou: 0, alerts: 0, critical: 0 };
+    await this.settleOpenAlerts(userId);
+    const db = this.deps.db;
+    const of = (filter: NoticeFilter) =>
+      new NoticeQuery(db, userId, kinds, filter);
+    // One statement, so every number is read from the same moment and the
+    // button, the tabs and the red mark cannot disagree mid-write.
+    const counted = await NoticeQuery.countsOf(db, userId, {
+      forYou: of({ tab: "for-you", unread: true }),
+      unreadAlerts: of({ tab: "alerts", open: true, unread: true }),
+      alerts: of({ tab: "alerts", open: true }),
+      critical: of({ tab: "alerts", open: true, critical: true }),
+    });
+    return {
+      total: counted.forYou + counted.unreadAlerts,
+      forYou: counted.forYou,
+      alerts: counted.alerts,
+      critical: counted.critical,
+    };
+  }
+
+  /**
+   * Mark this person's notices read: the ones named, or every unread one,
+   * in both tabs or in one ("Mark all read" marks the tab shown).
+   *
+   * Only the person's own rows, only unread ones, and only what they may see
+   * now, by the filter `find` and `count` apply: a notice keeps the time it
+   * was first read, one hidden by its kind is not marked read unseen, and an
+   * id that belongs to someone else changes nothing and says nothing about
+   * whether it exists. A collapsed row's id marks its whole group, as one row
+   * stood for it. "Every unread one" reaches the notices no page has loaded.
    *
    * @returns how many notices this call marked.
    */
   async markRead(
-    input: { userId: string } & ({ ids: string[] } | { all: true })
+    input: { userId: string; open?: boolean } & (
+      | { ids: string[] }
+      | { all: true; tab?: NoticeTab }
+    )
   ): Promise<number> {
-    if (!(await this.tablePresent())) return 0;
-    // Only notices the person may see now, by the rule `find` and `count`
-    // apply: one hidden by its kind is not marked read unseen.
-    const kinds = await visibleKinds(input.userId);
-    if (kinds.length === 0) return 0;
-    const conditions: VersionsWhereCondition[] = [
-      { column: "userId", op: "=", value: input.userId },
-      { column: "kind", op: "IN", value: kinds },
-      { column: "readAt", op: "IS NULL" },
-    ];
-    if ("ids" in input) {
-      if (input.ids.length === 0) return 0;
-      conditions.push({
-        column: "id",
-        op: "IN",
-        value: [...new Set(input.ids)],
+    if ("ids" in input && input.ids.length === 0) return 0;
+    // `open` is the view the person was shown, the open alerts: a row of it
+    // reads only the open members it stood for, and "Mark all read" only
+    // the open alerts, never fixed ones that have left that view unseen.
+    const open = input.open === true ? { open: true } : {};
+    if (!("ids" in input)) {
+      // Every unread one of the tab: one filtered statement, since every
+      // member of every group is covered anyway.
+      const reads = await this.queryFor(input.userId, {
+        unread: true,
+        tab: input.tab,
+        ...open,
       });
+      return reads === null ? 0 : reads.query.update({ readAt: new Date() });
     }
-    return this.deps.db.updateCount(
-      NOTICES_TABLE,
-      { readAt: new Date() },
-      { and: conditions }
-    );
+    // Named rows are looked up read or not: an open alert already read still
+    // heads its group in Alerts, and opening it reads the members under it.
+    // The write marks only those still unread.
+    const ids = await this.idsCovered(input.userId, open, input.ids);
+    return this.updateByIds(ids, { readAt: new Date() }, [
+      { column: "readAt", op: "IS NULL" },
+      // Still in the open view as it is written: an alert fixed since it was
+      // looked up keeps its read state, as fixing it leaves it.
+      ...(input.open === true ? OPEN_ALERT : []),
+    ]);
+  }
+
+  /**
+   * Make this person's named notices unread again ("Mark as unread").
+   *
+   * Unread is `readAt` being empty, so this clears the time the notice was
+   * read; reading it again records the new time. There is one read time, not
+   * a first-read time kept beside it.
+   *
+   * The same reach as `markRead`: the person's own rows, of a kind they may
+   * see now; an id that is someone else's, or already unread, changes nothing.
+   *
+   * @returns how many notices this call made unread.
+   * @experimental
+   */
+  async markUnread(input: { userId: string; ids: string[] }): Promise<number> {
+    if (input.ids.length === 0) return 0;
+    const ids = await this.idsCovered(input.userId, {}, input.ids);
+    return this.updateByIds(ids, { readAt: null }, [
+      { column: "readAt", op: "IS NOT NULL" },
+    ]);
+  }
+
+  /**
+   * File this person's named notices away as Done. An alert still open
+   * cannot be: it stays until it is fixed, and a request that names one is
+   * refused whole, so nothing is filed away while the person is told no.
+   * The same reach as `markRead` otherwise.
+   *
+   * @returns how many notices this call marked Done.
+   * @experimental
+   */
+  async markDone(input: { userId: string; ids: string[] }): Promise<number> {
+    if (input.ids.length === 0) return 0;
+    const kinds = await this.kindsFor(input.userId);
+    if (kinds === null) return 0;
+    // An alert fixed by a path that did not say so is not refused for it.
+    await this.settleOpenAlerts(input.userId);
+    // Everything the named rows stand for, groups included, so a request
+    // that would reach an open alert through its group is refused whole too.
+    const ids = await this.idsCovered(input.userId, {}, input.ids);
+    // Asked before the write and again after it, in one transaction: an
+    // alert reopened between the two (a changed repeat) is skipped by the
+    // write's own condition, and the second answer then refuses the whole
+    // request, so nothing is filed away while the person is told no.
+    return this.deps.db.transaction(async tx => {
+      await refuseOpenAlerts(tx, ids);
+      const marked = await this.updateByIds(
+        ids,
+        { doneAt: new Date() },
+        [
+          { column: "doneAt", op: "IS NULL" },
+          {
+            or: [
+              { column: "intent", op: "=", value: "activity" },
+              { column: "resolvedAt", op: "IS NOT NULL" },
+            ],
+          },
+        ],
+        tx
+      );
+      await refuseOpenAlerts(tx, ids);
+      return marked;
+    });
+  }
+
+  /**
+   * Bring this person's named Done notices back to their tab.
+   *
+   * @returns how many notices this call brought back.
+   * @experimental
+   */
+  async markUndone(input: { userId: string; ids: string[] }): Promise<number> {
+    if (input.ids.length === 0) return 0;
+    const ids = await this.idsCovered(input.userId, { done: true }, input.ids);
+    return this.updateByIds(ids, { doneAt: null }, [
+      { column: "doneAt", op: "IS NOT NULL" },
+    ]);
   }
 
   /**
@@ -427,23 +814,260 @@ export class NoticesService {
   }
 
   /**
-   * This person's notices that they may see: their own, of a registered kind
-   * whose `visible` says yes. Decided in the query, so the total, the page and
-   * the count agree. `null` when there is nothing they can see.
+   * A changed repeat replaces the stored notice: its new snapshot and group,
+   * its new time at the top, unread, not Done, and for an alert open again,
+   * since its problem has just been reported. An identical repeat changes
+   * nothing. Read and written through `writer`, the caller's transaction
+   * where it gave one.
+   *
+   * The write asks that the row is still as it was read, by its last write
+   * time: when another repeat replaced it in between, the row is read again
+   * and compared with what now stands, so a repeat identical to that one
+   * leaves its read state alone.
    */
-  private async whereFor(
+  private async replaceIfChanged(
+    writer: NoticesWriter,
+    id: string,
+    next: { data: unknown; groupKey: string | null; updatedAt: Date }
+  ): Promise<boolean> {
+    for (let attempt = 0; attempt < REPLACE_ATTEMPTS; attempt += 1) {
+      const [current] = await writer.select<{
+        data: unknown;
+        updatedAt: Date | null;
+      }>(NOTICES_TABLE, {
+        columns: ["data", "updatedAt"],
+        where: { and: [{ column: "id", op: "=", value: id }] },
+        limit: 1,
+      });
+      if (current === undefined) return false;
+      if (sameSnapshot(current.data, next.data)) return false;
+      const changed = await writer.updateCount(
+        NOTICES_TABLE,
+        {
+          data: next.data,
+          groupKey: next.groupKey,
+          updatedAt: next.updatedAt,
+          readAt: null,
+          doneAt: null,
+          resolvedAt: null,
+        },
+        {
+          and: [
+            { column: "id", op: "=", value: id },
+            current.updatedAt === null
+              ? { column: "updatedAt", op: "IS NULL" }
+              : { column: "updatedAt", op: "=", value: current.updatedAt },
+          ],
+        }
+      );
+      if (changed > 0) return true;
+    }
+    return false;
+  }
+
+  /**
+   * {@link settleOpenAlerts}, for a read that can show or count an alert: a
+   * read of For you alone cannot, so it is not held up by the alert checks.
+   */
+  private async settleIfAlertsShown(
+    query: { userId: string } & NoticeFilter
+  ): Promise<void> {
+    if (query.tab === "for-you") return;
+    await this.settleOpenAlerts(query.userId);
+  }
+
+  /**
+   * Ask each kind with a `resolve` or `link` whether this person's open
+   * alerts are over, and fix those that are, for everyone who received them:
+   * a subject its kind finds fixed, or one that is gone. So an alert closes
+   * even when the path that fixed its problem did not say so, and the list,
+   * the counts and the red mark agree as soon as anyone reads them.
+   *
+   * Every such kind is asked, whether or not the person may still see it: an
+   * alert of a kind they have lost stays out of their view, but still closes
+   * once its problem is fixed, so retention can remove it in time.
+   */
+  private async settleOpenAlerts(userId: string): Promise<void> {
+    const asked: OperationalNoticeKind<unknown>[] = [];
+    for (const kind of registeredNoticeKinds()) {
+      if (
+        kind.intent === "operational" &&
+        (kind.resolve !== undefined || kind.link !== undefined)
+      ) {
+        asked.push(kind);
+      }
+    }
+    if (asked.length === 0) return;
+    // Every open alert, so none waits behind newer ones that stay open. One
+    // row per occurrence, which a person has few of.
+    const mine = await this.deps.db.select<{ kind: string; subjectId: string }>(
+      NOTICES_TABLE,
+      {
+        columns: ["kind", "subjectId"],
+        where: {
+          and: [
+            { column: "userId", op: "=", value: userId },
+            { column: "kind", op: "IN", value: asked.map(kind => kind.key) },
+            { column: "intent", op: "=", value: "operational" },
+            { column: "resolvedAt", op: "IS NULL" },
+          ],
+        },
+      }
+    );
+    for (const kind of asked) {
+      const subjects = [
+        ...new Set(
+          mine.filter(row => row.kind === kind.key).map(row => row.subjectId)
+        ),
+      ];
+      for (let at = 0; at < subjects.length; at += ID_CHUNK) {
+        await this.settleSubjects(kind, subjects.slice(at, at + ID_CHUNK));
+      }
+    }
+  }
+
+  /**
+   * Close everyone's open alerts of `kind` about these subjects that its
+   * check finds fixed. Each is closed only while it is still the report the
+   * check was asked about: its last write time is read before the check, and
+   * the close asks for that time again. A report written again in between
+   * (its problem back) stays open, even one whose write took its time before
+   * the check and committed after it.
+   *
+   * Subjects are matched exactly, so two that differ only in case, which
+   * MySQL's usual collation compares as equal, are never taken for each other.
+   */
+  private async settleSubjects(
+    kind: OperationalNoticeKind<unknown>,
+    subjects: readonly string[]
+  ): Promise<void> {
+    const wanted = new Set(subjects);
+    const open = (
+      await this.deps.db.select<{
+        id: string;
+        subjectId: string;
+        updatedAt: Date | null;
+      }>(NOTICES_TABLE, {
+        columns: ["id", "subjectId", "updatedAt"],
+        where: {
+          and: [
+            { column: "kind", op: "=", value: kind.key },
+            { column: "subjectType", op: "=", value: kind.subjectType },
+            { column: "resolvedAt", op: "IS NULL" },
+            { column: "subjectId", op: "IN", value: [...wanted] },
+          ],
+        },
+      })
+    ).filter(row => wanted.has(row.subjectId));
+    if (open.length === 0) return;
+    const fixed = await this.subjectsFixedOrNone(kind, [
+      ...new Set(open.map(row => row.subjectId)),
+    ]);
+    const closing = open.filter(row => fixed.has(row.subjectId));
+    // Two parameters a row, so each statement stays inside SQLite's limit.
+    const perStatement = ID_CHUNK / 2;
+    for (let at = 0; at < closing.length; at += perStatement) {
+      await this.deps.db.updateCount(
+        NOTICES_TABLE,
+        { resolvedAt: new Date() },
+        {
+          and: [
+            { column: "resolvedAt", op: "IS NULL" },
+            {
+              or: closing.slice(at, at + perStatement).map(row => ({
+                and: [
+                  { column: "id", op: "=", value: row.id },
+                  row.updatedAt === null
+                    ? { column: "updatedAt", op: "IS NULL" }
+                    : { column: "updatedAt", op: "=", value: row.updatedAt },
+                ],
+              })),
+            },
+          ],
+        }
+      );
+    }
+  }
+
+  /**
+   * {@link subjectsFixed}, or none when the kind cannot answer now (its store
+   * unreachable, say): its alerts stay open, as an undecided check leaves
+   * them, and the other kinds are still asked, so one unhealthy kind never
+   * takes the Inbox down with it.
+   */
+  private async subjectsFixedOrNone<TData>(
+    kind: OperationalNoticeKind<TData>,
+    ids: readonly string[]
+  ): Promise<ReadonlySet<string>> {
+    try {
+      return await subjectsFixed(kind, ids);
+    } catch (error) {
+      this.deps.logger?.warn(
+        `Could not check whether "${kind.key}" alerts are fixed; they stay open.`,
+        {
+          kind: kind.key,
+          error: error instanceof Error ? error.message : String(error),
+        }
+      );
+      return new Set();
+    }
+  }
+
+  /** The kinds this person may see, and the query for a filter over them. */
+  private async queryFor(
     userId: string,
-    unread?: boolean
-  ): Promise<VersionsWhere | null> {
+    filter: NoticeFilter
+  ): Promise<{ kinds: string[]; query: NoticeQuery } | null> {
+    const kinds = await this.kindsFor(userId);
+    if (kinds === null) return null;
+    return {
+      kinds,
+      query: new NoticeQuery(this.deps.db, userId, kinds, filter),
+    };
+  }
+
+  /**
+   * The registered kinds this person may see now ({@link kindVisibleTo}), or
+   * `null` when there are none, or no table yet.
+   */
+  private async kindsFor(userId: string): Promise<string[] | null> {
     if (!(await this.tablePresent())) return null;
     const kinds = await visibleKinds(userId);
-    if (kinds.length === 0) return null;
-    const conditions: VersionsWhereCondition[] = [
-      { column: "userId", op: "=", value: userId },
-      { column: "kind", op: "IN", value: kinds },
-    ];
-    if (unread === true) conditions.push({ column: "readAt", op: "IS NULL" });
-    return { and: conditions };
+    return kinds.length === 0 ? null : kinds;
+  }
+
+  /** The ids a mark covers: the filter's rows among those named, or all. */
+  private async idsCovered(
+    userId: string,
+    filter: NoticeFilter,
+    among: readonly string[] | undefined
+  ): Promise<string[]> {
+    const reads = await this.queryFor(userId, filter);
+    if (reads === null) return [];
+    if (among === undefined) return reads.query.ids();
+    // A collapsed row stands for its group: marking it marks the group's
+    // other live members the same filter covers.
+    return reads.query.idsWithGroups(among);
+  }
+
+  /**
+   * Set `data` on these rows, in statement-sized runs, where each still
+   * meets `still`: the condition the mark changes, asked again in the write
+   * so a row changed since is counted once, by whoever changed it.
+   */
+  private async updateByIds(
+    ids: readonly string[],
+    data: Record<string, unknown>,
+    still: (VersionsWhereCondition | VersionsWhere)[],
+    writer: NoticesWriter = this.deps.db
+  ): Promise<number> {
+    let changed = 0;
+    for (let at = 0; at < ids.length; at += ID_CHUNK) {
+      changed += await writer.updateCount(NOTICES_TABLE, data, {
+        and: [idIn([...ids.slice(at, at + ID_CHUNK)]), ...still],
+      });
+    }
+    return changed;
   }
 
   /**
@@ -453,7 +1077,8 @@ export class NoticesService {
    */
   private async viewsOf(
     rows: NoticeRow[],
-    userId: string
+    userId: string,
+    groupSizes: ReadonlyMap<string, number>
   ): Promise<NoticeView[]> {
     const links = new Map<string, ReadonlyMap<string, string> | null>();
     const readable = new Map<string, ReadonlyMap<string, unknown>>();
@@ -488,6 +1113,8 @@ export class NoticesService {
       const known = links.get(row.kind) ?? null;
       const link = known?.get(row.subjectId) ?? null;
       const gone = known !== null && link === null;
+      const group = groupOf(row, groupSizes);
+      const state = stateOf(row, { link, gone }, group);
       // A subject the person may not read, or one that is gone, which no rule can be asked of
       // any more: nothing of what the snapshot says, failing closed whoever reads it.
       const judged = readable.get(row.kind);
@@ -500,14 +1127,11 @@ export class NoticesService {
             ...(gone && kind.goneText !== undefined
               ? { body: kind.goneText }
               : {}),
-            subject: {
-              type: row.subjectType,
-              id: row.subjectId,
-              link: null,
-              gone,
-            },
-            createdAt: row.createdAt,
-            readAt: row.readAt,
+            ...state,
+            subject: { ...state.subject, link: null },
+            // Its group key is a digest of the snapshot the person may not
+            // read: kept back, so denied rows cannot be matched by it.
+            group: null,
           },
         ];
       }
@@ -515,7 +1139,10 @@ export class NoticesService {
       const shown = judged?.get(row.id);
       const parsed = kind.data.safeParse(shown ?? row.data);
       const text = parsed.success
-        ? kind.render(parsed.data, { subjectGone: gone })
+        ? kind.render(parsed.data, {
+            subjectGone: gone,
+            grouped: group?.count ?? 1,
+          })
         : // A snapshot written before its kind's schema changed. Shown
           // plainly rather than dropped, so the count and the list agree.
           { title: UNSHOWN_NOTICE_TITLE };
@@ -525,15 +1152,18 @@ export class NoticesService {
           kind: row.kind,
           title: text.title,
           ...(text.body === undefined ? {} : { body: text.body }),
-          subject: { type: row.subjectType, id: row.subjectId, link, gone },
-          createdAt: row.createdAt,
-          readAt: row.readAt,
+          ...state,
         },
       ];
     });
   }
 
-  /** Whether the table exists yet, warning once when it does not. */
+  /**
+   * Whether the table exists yet with the columns this version writes,
+   * warning once when it does not. A table from before `nextly migrate` added
+   * the Inbox's columns counts as absent: a notice written to it inside a
+   * caller's transaction would fail, and take the change it reports with it.
+   */
   private async tablePresent(): Promise<boolean> {
     if (this.tableKnownPresent) return true;
     let present: boolean;
@@ -544,31 +1174,238 @@ export class NoticesService {
       // follows then reports the real problem rather than this hiding it.
       present = true;
     }
+    if (present && !(await this.inboxColumnsReadable())) {
+      this.warnOnce(
+        `Notices are not being recorded or shown: the "${NOTICES_TABLE}" table predates this version. Run \`nextly migrate\` to bring it up to date.`
+      );
+      return false;
+    }
     if (present) {
       this.tableKnownPresent = true;
       return true;
     }
-    if (!this.warnedMissing) {
-      this.warnedMissing = true;
-      this.deps.logger?.warn(
-        `Notices are not being recorded or shown: the "${NOTICES_TABLE}" table does not exist yet. Run \`nextly migrate\` to create it.`,
-        { table: NOTICES_TABLE }
-      );
-    }
+    this.warnOnce(
+      `Notices are not being recorded or shown: the "${NOTICES_TABLE}" table does not exist yet. Run \`nextly migrate\` to create it.`
+    );
     return false;
   }
+
+  /** Whether the columns `nextly migrate` adds for the Inbox can be read. */
+  private async inboxColumnsReadable(): Promise<boolean> {
+    try {
+      await this.deps.db.select(NOTICES_TABLE, {
+        columns: [...INBOX_COLUMNS],
+        limit: 1,
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private warnOnce(message: string): void {
+    if (this.warnedMissing) return;
+    this.warnedMissing = true;
+    this.deps.logger?.warn(message, { table: NOTICES_TABLE });
+  }
+}
+
+/** The notices columns `nextly migrate` adds for the Inbox. */
+const INBOX_COLUMNS = [
+  "intent",
+  "critical",
+  "groupKey",
+  "updatedAt",
+  "resolvedAt",
+  "doneAt",
+] as const;
+
+/**
+ * An item that still asks for its person: unread, or an alert still open, and
+ * not Done. The same rule `notice-query` collapses groups by.
+ */
+function isLive(
+  row: Pick<NoticeRow, "readAt" | "intent" | "resolvedAt" | "doneAt">
+): boolean {
+  if (row.doneAt !== null) return false;
+  return (
+    row.readAt === null ||
+    (row.intent === "operational" && row.resolvedAt === null)
+  );
+}
+
+/** The group an item is filed under by its kind, or `null` for none. */
+function groupKeyOf<TData>(
+  kind: NoticeKind<TData>,
+  data: TData
+): string | null {
+  const key = kind.group?.(data) ?? null;
+  if (key === null) return null;
+  // Stored as its digest: fixed in length, and compared exactly on every
+  // dialect, where MySQL's usual collation would fold "Team-A" and "team-a"
+  // into one group that PostgreSQL and SQLite keep apart.
+  return createHash("sha256").update(key).digest("hex");
+}
+
+/**
+ * A write's snapshot, once its kind and references are found sound: a kind
+ * must be registered to be written, so nothing is stored that the reader
+ * could not show, and its data must match the kind's schema.
+ */
+function checkedData<TData>(input: RecordNoticeInput<TData>): TData {
+  if (registeredNoticeKind(input.kind.key) !== input.kind) {
+    throw NextlyError.internal({
+      logContext: {
+        detail: `Notice kind "${input.kind.key}" is not registered. Register it with registerNoticeKind() from its feature's DI registration.`,
+        reason: "notice-kind-unregistered",
+        kind: input.kind.key,
+      },
+    });
+  }
+  const parsed = input.kind.data.safeParse(input.data);
+  if (!parsed.success) {
+    throw NextlyError.internal({
+      logContext: {
+        detail: `Notice data does not match kind "${input.kind.key}".`,
+        reason: "notice-data-invalid",
+        kind: input.kind.key,
+        issues: parsed.error.issues.map(issue => issue.path.join(".")),
+      },
+    });
+  }
+  assertReferencesFit(input.kind.key, input.subjectId, input.occurrence);
+  return parsed.data;
+}
+
+/**
+ * Of these subjects with open alerts of `kind`, the ones whose problem is
+ * over: its `resolve` answers, and a kind that can tell answers for a gone
+ * subject too, and none when it cannot ask, so its link is not read as
+ * "gone" here. A kind without one is asked only whether the subject is gone.
+ */
+async function subjectsFixed<TData>(
+  kind: OperationalNoticeKind<TData>,
+  ids: readonly string[]
+): Promise<ReadonlySet<string>> {
+  if (kind.resolve !== undefined) return kind.resolve(ids);
+  if (kind.link === undefined) return new Set();
+  const links = await kind.link(ids);
+  return new Set(ids.filter(id => !links.has(id)));
+}
+
+/** The group a live row stands for, with its size, or `null` for one alone. */
+function groupOf(
+  row: NoticeRow,
+  groupSizes: ReadonlyMap<string, number>
+): NoticeView["group"] {
+  if (row.groupKey === null || !isLive(row)) return null;
+  return {
+    key: row.groupKey,
+    count: groupSizes.get(groupIdentity(row.kind, row.groupKey)) ?? 1,
+  };
+}
+
+/** What a view says of a row whatever its text: its subject, times and tab. */
+function stateOf(
+  row: NoticeRow,
+  subject: { link: string | null; gone: boolean },
+  group: NoticeView["group"]
+) {
+  return {
+    subject: { type: row.subjectType, id: row.subjectId, ...subject },
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+    readAt: row.readAt,
+    intent: row.intent,
+    critical: row.critical,
+    resolvedAt: row.resolvedAt,
+    doneAt: row.doneAt,
+    group,
+  };
+}
+
+/**
+ * Whether two snapshots say the same: compared as JSON with each object's
+ * keys in one order, since a database may hand a stored object back with its
+ * keys reordered (MySQL and PostgreSQL's `jsonb` both do), or as text.
+ */
+function sameSnapshot(stored: unknown, next: unknown): boolean {
+  const read = typeof stored === "string" ? storedObject(stored) : stored;
+  return canonicalJson(read) === canonicalJson(next);
+}
+
+/**
+ * A snapshot a driver handed back as JSON text, decoded, when that text is an
+ * object or a list. A snapshot that is itself a string comes back decoded
+ * already, and parsing it again would turn "42" into 42.
+ */
+function storedObject(text: string): unknown {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return typeof parsed === "object" && parsed !== null ? parsed : text;
+  } catch {
+    return text;
+  }
+}
+
+/**
+ * Refuse, with the Done route's conflict, when any of these notices is an
+ * alert still open: read through `writer`, so inside a transaction it sees
+ * what that transaction is about to commit.
+ */
+async function refuseOpenAlerts(
+  writer: NoticesWriter,
+  ids: readonly string[]
+): Promise<void> {
+  for (let at = 0; at < ids.length; at += ID_CHUNK) {
+    const open = await writer.select<{ id: string }>(NOTICES_TABLE, {
+      columns: ["id"],
+      where: {
+        and: [
+          idIn([...ids.slice(at, at + ID_CHUNK)]),
+          { column: "intent", op: "=", value: "operational" },
+          { column: "resolvedAt", op: "IS NULL" },
+          { column: "doneAt", op: "IS NULL" },
+        ],
+      },
+      limit: 1,
+    });
+    if (open.length > 0) {
+      throw NextlyError.conflict({
+        message:
+          "An alert can't be marked Done while its problem is still open.",
+        logContext: { reason: "notice-done-open-alert" },
+      });
+    }
+  }
+}
+
+/**
+ * How many times a changed repeat reads and writes again when other repeats
+ * keep replacing the same notice under it; past that, the latest one stands.
+ */
+const REPLACE_ATTEMPTS = 3;
+
+/** An alert still open and not Done: the open view's rows. */
+const OPEN_ALERT: VersionsWhereCondition[] = [
+  { column: "intent", op: "=", value: "operational" },
+  { column: "resolvedAt", op: "IS NULL" },
+  { column: "doneAt", op: "IS NULL" },
+];
+
+/** The notices a mark names, each once. */
+function idIn(ids: string[]): VersionsWhereCondition {
+  return { column: "id", op: "IN", value: [...new Set(ids)] };
 }
 
 /** What a notice that cannot be shown to its person says in its place. */
 const UNSHOWN_NOTICE_TITLE = "This notice can no longer be shown.";
 
-/** The registered kinds a person may see now: each kind's `visible`, or all. */
+/** The registered kinds a person may see now ({@link kindVisibleTo}). */
 async function visibleKinds(userId: string): Promise<string[]> {
   const kinds: string[] = [];
   for (const kind of registeredNoticeKinds()) {
-    if (kind.visible === undefined || (await kind.visible(userId))) {
-      kinds.push(kind.key);
-    }
+    if (await kindVisibleTo(kind, userId)) kinds.push(kind.key);
   }
   return kinds;
 }
@@ -646,15 +1483,14 @@ export interface NoticesPruneDb {
     table: string,
     options: {
       columns: string[];
-      where: { and: VersionsWhereCondition[] };
+      // Nested: retention asks "old by both times, and not an open alert".
+      where: VersionsWhere;
       orderBy: { column: string; direction: "asc" | "desc" }[];
       limit: number;
     }
   ): Promise<T[]>;
-  delete(
-    table: string,
-    where: { and: VersionsWhereCondition[] }
-  ): Promise<number>;
+  // Nested too: the delete asks the read's conditions again.
+  delete(table: string, where: VersionsWhere): Promise<number>;
   tableExists?(table: string): Promise<boolean>;
 }
 
@@ -664,18 +1500,48 @@ export async function deleteNoticesOlderThan(
   before: Date,
   limit: number
 ): Promise<number> {
+  const prunable = prunableBefore(before);
   const old = await db.select<{ id: string }>(NOTICES_TABLE, {
     // The ids alone: every row also carries its snapshot, which a delete
     // by id never needs to read.
     columns: ["id"],
-    where: { and: [{ column: "createdAt", op: "<", value: before }] },
+    where: { and: prunable },
     orderBy: [{ column: "createdAt", direction: "asc" }],
     limit,
   });
   if (old.length === 0) return 0;
+  // Asked again as the rows are deleted: an alert reopened, or an item
+  // reported again, between the read and the delete is no longer prunable.
   return db.delete(NOTICES_TABLE, {
-    and: [{ column: "id", op: "IN", value: old.map(row => row.id) }],
+    and: [
+      { column: "id", op: "IN", value: old.map(row => row.id) },
+      ...prunable,
+    ],
   });
+}
+
+/** What makes a notice prunable: old by both its times, and not an open alert. */
+function prunableBefore(
+  before: Date
+): (VersionsWhereCondition | VersionsWhere)[] {
+  return [
+    { column: "createdAt", op: "<", value: before },
+    // Old by its latest report too: a changed repeat keeps its first
+    // `createdAt` but is as new as its `updatedAt`.
+    {
+      or: [
+        { column: "updatedAt", op: "IS NULL" },
+        { column: "updatedAt", op: "<", value: before },
+      ],
+    },
+    // An alert still open stays until it is fixed, however old.
+    {
+      or: [
+        { column: "intent", op: "=", value: "activity" },
+        { column: "resolvedAt", op: "IS NOT NULL" },
+      ],
+    },
+  ];
 }
 
 /** Refuse a page or size that is not a safe whole number in range. */

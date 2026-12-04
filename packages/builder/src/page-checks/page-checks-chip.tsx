@@ -26,7 +26,7 @@ import {
 import * as React from "react";
 
 import { revealNode } from "../canvas/reveal-node";
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import { BuilderPopoverContent } from "../popups/builder-popover";
 import { ShowInspectorContext } from "../shell/show-inspector";
 

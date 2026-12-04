@@ -38,10 +38,15 @@ function areaWord(area: RegionArea): "header" | "footer" {
 
 /**
  * What Delete says while a header or footer is selected: it is not the
- * page's to remove, and where it is changed.
+ * page's to remove, and where it is changed. A Single always shows the site
+ * default, so its header is changed in the list of sets, not its settings.
  */
-export function regionRefusal(area: RegionArea): string {
-  return `The site ${areaWord(area)} isn't part of this page. Change it in Page settings.`;
+export function regionRefusal(
+  area: RegionArea,
+  on: { readonly single?: boolean } = {}
+): string {
+  const where = on.single === true ? "Headers & footers" : "Page settings";
+  return `The site ${areaWord(area)} isn't part of this page. Change it in ${where}.`;
 }
 
 /** Where the region comes from and how far a change to it reaches. */
@@ -70,6 +75,7 @@ export function RegionCard({
   onOpenSettings,
   replace,
   onShowSetSettings,
+  onShowSets,
 }: {
   facts: RegionCardFacts;
   pages: PagesShown;
@@ -85,6 +91,11 @@ export function RegionCard({
    * chooses a different one.
    */
   onShowSetSettings?: (() => void) | undefined;
+  /**
+   * Opens the builder's list of headers & footers: where a Single, which
+   * always shows the site default, has a different one chosen.
+   */
+  onShowSets?: (() => void) | undefined;
 }): JSX.Element {
   const headingId = useId();
   const name = siteRegionName(facts.area);
@@ -132,11 +143,15 @@ export function RegionCard({
           {replace}
         </div>
       )}
-      <ChooseAnother
-        word={word}
-        onOpenSettings={onOpenSettings}
-        onShowSetSettings={onShowSetSettings}
-      />
+      {facts.single === true ? (
+        <ChooseInSets word={word} onShowSets={onShowSets} />
+      ) : (
+        <ChooseAnother
+          word={word}
+          onOpenSettings={onOpenSettings}
+          onShowSetSettings={onShowSetSettings}
+        />
+      )}
     </section>
   );
 }
@@ -173,6 +188,37 @@ function ChooseAnother({
 }
 
 /**
+ * Where a Single's different header is chosen: it always shows the site
+ * default, and its settings hold no choice, so the list of sets. Named
+ * without a link where nothing opens it.
+ */
+function ChooseInSets({
+  word,
+  onShowSets,
+}: {
+  word: "header" | "footer";
+  onShowSets: (() => void) | undefined;
+}): JSX.Element {
+  return (
+    <p className="text-[color:var(--nx-builder-text-muted)] m-0 text-xs leading-relaxed">
+      {`This page always shows the site's default ${word}. To change it, go to `}
+      {onShowSets === undefined ? (
+        "Headers & footers"
+      ) : (
+        <button
+          type="button"
+          className="text-[color:var(--nx-builder-text)] cursor-pointer border-0 bg-transparent p-0 font-medium underline underline-offset-2"
+          onClick={onShowSets}
+        >
+          Headers & footers
+        </button>
+      )}
+      .
+    </p>
+  );
+}
+
+/**
  * The card for the region selected, with the pages that show it read from
  * the component's facts: asked each time a region is selected, so a set
  * published elsewhere since is counted.
@@ -182,6 +228,7 @@ export function SelectedRegionCard({
   onEdit,
   onOpenSettings,
   onShowSetSettings,
+  onShowSets,
 }: {
   facts: RegionCardFacts;
   /** Edit it in place, on the page; absent where the author may not. */
@@ -189,6 +236,8 @@ export function SelectedRegionCard({
   onOpenSettings: () => void;
   /** On a set's own screen: shows the set's settings, where it is chosen. */
   onShowSetSettings?: (() => void) | undefined;
+  /** Opens the builder's list of headers & footers, for a Single's card. */
+  onShowSets?: (() => void) | undefined;
 }): JSX.Element {
   const read = useComponentFacts(facts.componentId);
   return (
@@ -198,6 +247,7 @@ export function SelectedRegionCard({
       onEdit={onEdit}
       onOpenSettings={onOpenSettings}
       onShowSetSettings={onShowSetSettings}
+      onShowSets={onShowSets}
       // On a set's own screen the starter is replaced in its settings'
       // picker, as any header is, not by a write to the published set.
       {...(facts.starter && onShowSetSettings === undefined

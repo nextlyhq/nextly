@@ -16,15 +16,19 @@
  *
  * @module page-checks/contrast-check
  */
-import type {
-  BlockNode,
-  ContrastResult,
-  NodeStyles,
-  SiteTokenSet,
-  StyleValue,
+import {
+  parseColor,
+  type BlockNode,
+  type ContrastResult,
+  type NodeStyles,
+  type Rgb,
+  type SiteTokenSet,
+  type StyleValue,
+  type TokenMode,
 } from "@nextlyhq/blocks-engine";
 
 import {
+  colourHexOf,
   contrastObscuringIn,
   contrastOf,
   contrastRatioText,
@@ -67,6 +71,8 @@ interface Painted {
   readonly subtree: boolean;
   /** Whether a colour comes from somewhere this check can't read. */
   readonly unknown: boolean;
+  /** The block that paints the background, where a block on the page does. */
+  readonly painter?: string;
 }
 
 /** A node's text colour and background at its base state and width. */
@@ -186,15 +192,23 @@ function paintedBy(
   const obscuring = obscuringOf(node, page);
   // A background of its own covers what its container paints behind it.
   const covered = nearest(own.background, type.background) !== undefined;
+  // The block that paints what lies behind: this one where it covers it.
+  const painter = covered ? { painter: node.id } : painterOf(around);
   return {
     ...(color === undefined ? {} : { color }),
     ...(background === undefined ? {} : { background }),
+    ...painter,
     chosen:
       around.chosen || own.color !== undefined || own.background !== undefined,
     backdrop: obscuring.local !== undefined || (!covered && around.backdrop),
     subtree: around.subtree || obscuring.subtree !== undefined,
     unknown: around.unknown || unreadable(node),
   };
+}
+
+/** The painter a container passes down, as a field to spread, or none. */
+function painterOf(around: Painted): { readonly painter?: string } {
+  return around.painter === undefined ? {} : { painter: around.painter };
 }
 
 /** Inline styles that change what colour a run of text is drawn in. */
@@ -279,42 +293,189 @@ function contrastFinding(
   const color = painted.color ?? SITE_TEXT;
   const background = painted.background ?? SITE_BACKGROUND;
   const needs = threshold(node);
-  const what = tooLowWords(
+  const tooLow = tooLowWords(
     contrastOf(color, background, tokens, "light"),
     contrastOf(color, background, tokens, "dark"),
-    needs
+    needs,
+    darkHasOwnColors(color, background, tokens)
   );
-  if (what === undefined) return undefined;
+  if (tooLow === undefined) return undefined;
   return {
     nodeId: node.id,
-    what,
+    what: tooLow.what,
     why: WHY,
-    todo: `Use a darker text color or a lighter background, for at least ${String(needs)}:1.`,
+    todo: adviceWords(
+      tooLow.modes.map(mode =>
+        waysToRead(color, background, tokens, mode, needs)
+      ),
+      needs
+    ),
     fix: { tab: "style", id: "color" },
   };
 }
 
 /**
- * What a failing pair says, in light mode and in dark, or nothing where it
- * reads. Each mode is its own answer where it can be measured, so a pair
- * only dark mode resolves is still judged there; dark mode is reported only
- * where its colours differ from light's.
+ * The advice for the failing modes, first-named first. A dark-mode pair can
+ * need the opposite of the light one (gray text on a pale surface, and on a
+ * near-black one): one direction can't fix both, so dark mode then gets its
+ * own words rather than advice that makes it worse.
+ */
+function adviceWords(ways: readonly Ways[], needs: number): string {
+  const [first = changeWords(UNREAD_WAYS), ...rest] = ways.map(changeWords);
+  const darkOwn = rest.find(words => words !== first);
+  const inDark = darkOwn === undefined ? "" : ` In dark mode, use ${darkOwn}.`;
+  return `Use ${first}, for at least ${String(needs)}:1.${inDark}`;
+}
+
+/**
+ * What to change, in words: the text color's way, solid where see-through
+ * text is what holds it back, and the background's way where one can reach
+ * the ratio.
+ */
+function changeWords(way: Ways): string {
+  const text = `a ${way.text}${way.solid ? ", solid" : ""} text color`;
+  return way.background === undefined
+    ? text
+    : `${text}, or a ${way.background} background`;
+}
+
+/** Which way a color should move for the pair to read. */
+type Way = "lighter" | "darker";
+
+/** Which way the text and the background should each go. */
+interface Ways {
+  readonly text: Way;
+  /** Whether the text color is see-through, so it should be made solid. */
+  readonly solid: boolean;
+  /** None where no background can reach the ratio under this text. */
+  readonly background: Way | undefined;
+}
+
+/** The words a light page needs, for colors this can't read. */
+const UNREAD_WAYS: Ways = {
+  text: "darker",
+  solid: false,
+  background: "lighter",
+};
+
+/** The two ends a color can move toward. */
+const WHITE: StyleValue = "#ffffff";
+const BLACK: StyleValue = "#000000";
+
+/** A stored color as channels, in one mode, where this package can read it. */
+function channelsOf(
+  value: StyleValue,
+  tokens: SiteTokenSet | undefined,
+  mode: TokenMode
+): Rgb | undefined {
+  const hex = colourHexOf(value, tokens, mode);
+  return hex === undefined ? undefined : parseColor(hex);
+}
+
+/**
+ * Which way the text, and which way the background, should go for a failing
+ * pair to read, from the colors of the mode that failed.
+ *
+ * Each goes toward whichever end, white or black, reads better against the
+ * other, so the way named is one that can reach the ratio. The text: lighter
+ * on a dark section, where no darker text can read, and darker on a light
+ * one. The background: lighter under dark text, darker under light or
+ * mid-gray text, which reads better on black than on white (a white
+ * background can't go lighter, so it is never told to).
+ *
+ * Every ratio here comes from `contrastOf`, the reading the failing verdict
+ * came from, so the advice can't drift from the figure it explains.
+ *
+ * A see-through text color is measured as drawn over each end, and is asked
+ * to be solid: half-black text on white can't go darker as it is. Under such
+ * text even the better end may fall short (no background lifts half-black
+ * text to 4.5:1), and then no background way is named. Solid text always has
+ * one end that reaches 4.5:1, so it always gets one.
+ */
+function waysToRead(
+  color: StyleValue,
+  background: StyleValue,
+  tokens: SiteTokenSet | undefined,
+  mode: TokenMode,
+  needs: number
+): Ways {
+  const ratio = (fore: StyleValue, back: StyleValue): number | undefined =>
+    contrastOf(fore, back, tokens, mode)?.ratio;
+  const lightText = ratio(WHITE, background);
+  const darkText = ratio(BLACK, background);
+  const onWhite = ratio(color, WHITE);
+  const onBlack = ratio(color, BLACK);
+  const ink = channelsOf(color, tokens, mode);
+  // Both colors were read to measure the failing ratio, so this never
+  // answers here.
+  if (
+    lightText === undefined ||
+    darkText === undefined ||
+    onWhite === undefined ||
+    onBlack === undefined ||
+    ink === undefined
+  ) {
+    return UNREAD_WAYS;
+  }
+  const text: Way = lightText > darkText ? "lighter" : "darker";
+  const reachable = Math.max(onWhite, onBlack) >= needs;
+  return {
+    text,
+    solid: ink.a < 1,
+    background: reachable
+      ? onWhite > onBlack
+        ? "lighter"
+        : "darker"
+      : undefined,
+  };
+}
+
+/**
+ * Whether dark mode draws the pair in colors of its own. Asked of the colors,
+ * not the ratio: a site whose dark values swap the text and the background
+ * has the same ratio in both modes and needs the opposite fix.
+ */
+function darkHasOwnColors(
+  color: StyleValue,
+  background: StyleValue,
+  tokens: SiteTokenSet | undefined
+): boolean {
+  return (
+    colourHexOf(color, tokens, "dark") !==
+      colourHexOf(color, tokens, "light") ||
+    colourHexOf(background, tokens, "dark") !==
+      colourHexOf(background, tokens, "light")
+  );
+}
+
+/**
+ * What a failing pair says, in light mode and in dark, and the modes that
+ * fail, in the order the item names them, or nothing where it reads. Each
+ * mode is its own answer where it can be measured, so a pair only dark mode
+ * resolves is still judged there; dark mode is reported only where its
+ * colors differ from light's (`darkOwn`).
  */
 function tooLowWords(
   light: ContrastResult | undefined,
   dark: ContrastResult | undefined,
-  needs: number
-): string | undefined {
-  const darkOwn = dark !== undefined && dark.ratio !== light?.ratio;
-  const darkFails = darkOwn && dark.ratio < needs;
+  needs: number,
+  darkOwn: boolean
+): { readonly what: string; readonly modes: readonly TokenMode[] } | undefined {
+  const darkFails = darkOwn && dark !== undefined && dark.ratio < needs;
   if (light !== undefined && light.ratio < needs) {
     const inDark = darkFails
       ? ` (${contrastRatioText(dark)} in dark mode)`
       : "";
-    return `Text contrast is too low: ${contrastRatioText(light)}${inDark}`;
+    return {
+      what: `Text contrast is too low: ${contrastRatioText(light)}${inDark}`,
+      modes: darkFails ? ["light", "dark"] : ["light"],
+    };
   }
   return darkFails
-    ? `Text contrast is too low in dark mode: ${contrastRatioText(dark)}`
+    ? {
+        what: `Text contrast is too low in dark mode: ${contrastRatioText(dark)}`,
+        modes: ["dark"],
+      }
     : undefined;
 }
 
@@ -334,19 +495,32 @@ function childrenOf(block: BlockNode): unknown[] {
   );
 }
 
-/** The block's finding, where it is a text block that draws words. */
+/** What this check reads of a page: its blocks, their kinds, the site. */
+export type ContrastPage = Pick<
+  ResolvedPage,
+  "drawn" | "blocks" | "siteLooks" | "tokens"
+>;
+
+/**
+ * The block's finding, where it is a text block that draws words, or, asked
+ * `wordless`, one that will: a block that has just landed empty is judged by
+ * the colors its words will be drawn in.
+ */
 function judged(
   block: BlockNode,
   painted: Painted,
-  page: ResolvedPage
+  page: ContrastPage,
+  wordless = false
 ): PageCheckResult | undefined {
-  if (!TEXT_BLOCKS.has(block.type) || !drawsWords(block)) return undefined;
+  if (!TEXT_BLOCKS.has(block.type)) return undefined;
+  if (!wordless && !drawsWords(block)) return undefined;
   return contrastFinding(block, painted, page.tokens);
 }
 
-/** Every text block whose contrast is too low, or which couldn't be judged. */
-function contrastFindings(page: ResolvedPage): PageCheckResult[] {
-  const found: PageCheckResult[] = [];
+/** Every block on the page, in drawing order, with what it is drawn with. */
+function* paintedBlocks(
+  page: ContrastPage
+): Generator<{ readonly block: BlockNode; readonly painted: Painted }> {
   const start: Painted = {
     chosen: false,
     backdrop: false,
@@ -362,14 +536,64 @@ function contrastFindings(page: ResolvedPage): PageCheckResult[] {
     if (block === undefined) continue;
     seen.add(block);
     const painted = paintedBy(block, next.around, page);
-    const finding = judged(block, painted, page);
-    if (finding !== undefined) found.push(finding);
+    yield { block, painted };
     const children = childrenOf(block);
     for (let index = children.length - 1; index >= 0; index -= 1) {
       stack.push({ node: children[index], around: painted });
     }
   }
+}
+
+/** Every text block whose contrast is too low, or which couldn't be judged. */
+function contrastFindings(page: ResolvedPage): PageCheckResult[] {
+  const found: PageCheckResult[] = [];
+  for (const { block, painted } of paintedBlocks(page)) {
+    const finding = judged(block, painted, page);
+    if (finding !== undefined) found.push(finding);
+  }
   return found;
+}
+
+/**
+ * One block as this check judges it, by the same walk and rule, so an
+ * editor's warning beside the block and Page checks can't disagree: the
+ * finding Page checks gives it (none where it reads or isn't judged), and
+ * the block that paints the background behind it, where one on the page
+ * does. `wordless` judges a block that has just landed empty by the colors
+ * its words will have; Page checks never asks it. Nothing for a block that
+ * isn't on the page.
+ * @experimental
+ */
+export function contrastAt(
+  page: ContrastPage,
+  nodeId: string,
+  options: { readonly wordless?: boolean } = {}
+):
+  | {
+      readonly finding?: PageCheckResult;
+      readonly painter?: string;
+      readonly background?: StyleValue;
+      /**
+       * Whether the rule could read the block's colors at all: false under
+       * a class or look the site styles, where no finding means "not
+       * known", not "reads".
+       */
+      readonly judged: boolean;
+    }
+  | undefined {
+  for (const { block, painted } of paintedBlocks(page)) {
+    if (block.id !== nodeId) continue;
+    const finding = judged(block, painted, page, options.wordless === true);
+    return {
+      ...(finding === undefined ? {} : { finding }),
+      ...(painted.painter === undefined ? {} : { painter: painted.painter }),
+      // The background the block was judged on, wherever it was set: its
+      // own, its type's, a container's or the site's.
+      background: painted.background ?? SITE_BACKGROUND,
+      judged: !painted.unknown,
+    };
+  }
+  return undefined;
 }
 
 /** Text that is hard to read against its background, in light and dark. */

@@ -40,7 +40,8 @@ import {
 import * as React from "react";
 
 import type { CanvasRegion } from "../canvas/canvas-regions";
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
+import { PAGE_LOADS_WORDS } from "../glossary/words";
 import { blockNameOf, type ComponentTitleOf } from "../panels/layers/layers";
 import { BuilderPopoverContent } from "../popups/builder-popover";
 import { BUILDER_TOKENS_CLASS } from "../shell-state";
@@ -48,6 +49,7 @@ import { BUILDER_TOKENS_CLASS } from "../shell-state";
 import {
   COUNT_FAILED_NAME,
   pageDataCount,
+  pageDataParts,
   READ_KIND_WORDS,
   READ_KINDS,
   readBudgetName,
@@ -161,7 +163,7 @@ export function ReadBudgetMeter({
           // Busy while counting, so a reader is not told a stale number.
           aria-busy={standing === "counting" ? true : undefined}
         >
-          <MeterWords report={report} standing={standing} />
+          <MeterWords report={report} standing={standing} place={place} />
         </button>
       </PopoverTrigger>
       <BuilderPopoverContent
@@ -170,7 +172,7 @@ export function ReadBudgetMeter({
         // Drawn in a portal, outside the shell, so it carries the editor's
         // token scope itself, as the component banner does.
         className={`nx-read-panel ${BUILDER_TOKENS_CLASS}`}
-        aria-label="Page data"
+        aria-label={PAGE_LOADS_WORDS.name}
       >
         <ReadPanel
           report={report}
@@ -209,7 +211,7 @@ function ReadCountFailed({
       onClick={retry}
     >
       <span className="nx-read-meter__label">
-        Page data: couldn&apos;t count
+        {PAGE_LOADS_WORDS.countFailed}
       </span>
       <span className="nx-read-meter__standing">
         {" · "}
@@ -227,16 +229,30 @@ function ReadCountFailed({
 function MeterWords({
   report,
   standing,
+  place,
 }: {
   report: PageReadReport | undefined;
   standing: ReadBudgetStanding;
+  place: "bar" | "settings";
 }): React.JSX.Element {
   if (report === undefined) {
-    return <span className="nx-read-meter__label">Page data: counting…</span>;
+    return (
+      <span className="nx-read-meter__label">{PAGE_LOADS_WORDS.counting}</span>
+    );
   }
-  const count = (
-    <span className="nx-read-meter__label">{pageDataCount(report)}</span>
-  );
+  // In the top bar, "Content this page loads: " steps aside where the bar
+  // is crowded (`top-bar-room`), leaving the count; the button's name and
+  // tooltip keep the whole words. Page settings always draws them whole.
+  const parts = pageDataParts(report);
+  const count =
+    place === "bar" ? (
+      <span className="nx-read-meter__label">
+        <span data-topbar-word="">{parts.prefix}</span>
+        {parts.count}
+      </span>
+    ) : (
+      <span className="nx-read-meter__label">{pageDataCount(report)}</span>
+    );
   if (standing === "over") {
     return (
       <>
@@ -296,7 +312,7 @@ function ReadPanel({
   return (
     <div className="nx-read-panel__body" data-standing={standing}>
       <div className="nx-read-panel__head">
-        <p className="nx-read-panel__title">Page data</p>
+        <p className="nx-read-panel__title">{PAGE_LOADS_WORDS.name}</p>
         <p className="nx-read-panel__verdict">
           <MeterMark standing={standing} />
           {STANDING_WORDS[standing]}

@@ -103,7 +103,6 @@ const fb = formBuilder({
   uploads: {
     maxFileSize: 10_485_760, // 10 MB
     allowedMimeTypes: ["image/*", "application/pdf", "text/*"],
-    uploadCollection: "media",
   },
 
   // Feature flags
@@ -115,8 +114,37 @@ const fb = formBuilder({
 
   // Collections that can serve as redirect targets after submission
   redirectRelationships: ["pages"],
+
+  // Your own words for what visitors see that no form's author wrote,
+  // per language (experimental)
+  words: {
+    fr: { choose: "Faites un choix…" },
+    pl: { submit: "Wyślij", other: "Inne" },
+  },
 });
 ```
+
+### Words visitors see in their language
+
+A form on a page shows some words its author didn't write: a dropdown's empty first choice
+("Choose…") where it has no placeholder, the send button ("Submit") where the form names
+none, the required marks, the messages a send comes back to, an Other choice's "Other" and
+"Please say", and why an answer was refused. They follow the page's language. The plugin
+ships them in English, Spanish (`es`), French (`fr`), German (`de`), Portuguese (`pt`),
+Italian (`it`) and Dutch (`nl`); where a browser says the same thing in its own form checks,
+the words are the browser's own. A regional language (`fr-CA`) reads its base language's
+words, and a language the plugin doesn't ship reads English. A page in the site's default
+language reads that language's words, one chosen in Settings included; a site with no
+languages reads English.
+
+The experimental `words` option gives your own, for any language code, word by word; yours
+come first, then the plugin's. The words are `submit`, `choose`, `required` (said to a
+screen reader after a required field's label), `requiredNote` (after the `*` above a form),
+`sent`, `invalid`, `closed`, `error`, `refused` (beside a refused field with no reason of
+its own), `other`, `otherPlaceholder`, `otherEmpty` and `atLeastOne`. A word the plugin has
+no place for, or one that isn't text, stops the app at start-up with the option named.
+Words a form's author wrote (a placeholder, an Other choice's words, the button, the
+confirmation message) always come first, in each language the form is written in.
 
 ### Collection Overrides
 
@@ -172,24 +200,82 @@ REST entries API.
 
 All 14 field types are enabled by default. Set any to `false` in the `fields` option to remove it from the builder.
 
-| Type       | Description                          | Key Options                         |
-| ---------- | ------------------------------------ | ----------------------------------- |
-| `text`     | Single-line text input               | `minLength`, `maxLength`, `pattern` |
-| `email`    | Email address with format validation | `pattern`                           |
-| `number`   | Numeric input                        | `min`, `max`, `step`                |
-| `phone`    | Phone number input                   | `pattern`                           |
-| `url`      | URL with format validation           | `pattern`                           |
-| `textarea` | Multi-line text input                | `rows`, `minLength`, `maxLength`    |
-| `select`   | Dropdown menu                        | `options`, `allowMultiple`          |
-| `checkbox` | Single boolean toggle                | `defaultValue`                      |
-| `radio`    | Radio button group                   | `options`                           |
-| `file`     | File upload                          | `accept`, `multiple`, `maxFileSize` |
-| `date`     | Date picker                          | `min`, `max`                        |
-| `time`     | Time picker                          | `defaultValue` (HH:mm format)       |
-| `hidden`   | Hidden value (not shown to users)    | `defaultValue`                      |
-| `consent`  | Required box agreeing to a text      | `agreementText`                     |
+| Type       | Description                          | Key Options                              |
+| ---------- | ------------------------------------ | ---------------------------------------- |
+| `text`     | Single-line text input               | `minLength`, `maxLength`, `pattern`      |
+| `email`    | Email address with format validation | `pattern`                                |
+| `number`   | Numeric input                        | `min`, `max`, `step`                     |
+| `phone`    | Phone number input                   | `pattern`                                |
+| `url`      | URL with format validation           | `pattern`                                |
+| `textarea` | Multi-line text input                | `rows`, `minLength`, `maxLength`         |
+| `select`   | Dropdown menu                        | `options`, `allowMultiple`, `startEmpty` |
+| `checkbox` | Single boolean toggle                | `defaultValue`                           |
+| `radio`    | Radio button group                   | `options`                                |
+| `file`     | File upload                          | `accept`, `multiple`, `maxFileSize`      |
+| `date`     | Date picker                          | `min`, `max`                             |
+| `time`     | Time picker                          | `defaultValue` (HH:mm format)            |
+| `hidden`   | Hidden value (not shown to users)    | `defaultValue`                           |
+| `consent`  | Required box agreeing to a text      | `agreementText`                          |
 
 Every field supports these common properties: `name`, `label`, `placeholder`, `helpText`, `defaultValue`, `required`, `validation`, `conditionalLogic`, and `admin.width` (25% to 100%).
+
+A dropdown's `placeholder` is the words of its empty first choice, which a required dropdown
+won't send; without one it reads "Choose…". Set `startEmpty: false` for a dropdown with no
+empty choice: it starts on its `defaultValue`, or its first option. Absent, a dropdown starts
+empty, as every form saved before the setting does. In the builder, a one-choice Dropdown
+has a **Placeholder** box and a **Start empty** switch under its choices; the Placeholder is
+off while Start empty is off.
+
+An option of a `radio` list, or of a `select` with `allowMultiple` (drawn as checkboxes),
+can carry a `description`: a second line under its label, such as
+`{ label: "Pay by the hour", value: "hourly", description: "Billed in 15-minute steps" }`.
+In the builder, each such option has **+ Add description** under it. A one-choice
+dropdown's options show one line, so it offers none.
+
+In the builder, a `select`'s or a `radio` list's default is marked on its choice's own row: a
+radio for a field taking one answer, a checkbox on each row for a `select` with
+`allowMultiple`, whose `defaultValue` is then a list. **Clear default** above the choices
+removes it. Turning **Allow several choices** off keeps the first default. Each choice's
+stored `value` is taken from its label and kept out of sight until **Show values** is on;
+the switch stays on while a value differs from the one its label gives, or two values are
+the same, so a value you set is never hidden.
+
+A `radio` list and a `select` with `allowMultiple` can also take, in the builder under their
+choices (all experimental):
+
+- **Pictures**: `choicePictures: "images"` draws each option's `image` (a media item's id)
+  above its label, and `"icons"` its `icon` (such as `"lucide:star"`). Each option sets its
+  picture on its own row: **+ Add image**, or an icon picker. A choice without one, or whose
+  image can't be read, shows its label alone. Turning images on lays the choices out three to
+  a row.
+- **+ Add "Other" choice**: `otherChoice: { label?, placeholder? }` adds a last choice,
+  "Other" unless worded otherwise, with a text box beside it, "Please say" unless worded
+  otherwise. What the visitor types is saved as the field's answer, as they typed it (beside
+  the other picks of a set of checkboxes), up to 200 characters. Other picked with nothing
+  typed is refused with "Please say what your other answer is." A required field with Other
+  is checked when it is sent rather than by the browser, since words typed with nothing
+  picked are an answer.
+- **Layout**: `choiceLayout` sets how the choices sit: `"list"` (one under another, the
+  default), `"2-columns"`, `"3-columns"`, or `"inline"` (side by side, wrapping). Columns
+  become one on a form narrower than 640 px.
+- **Shuffle choices**: `shuffleChoices: true` shows the choices in a new order for each
+  visitor, "Other" kept last. It needs JavaScript in the visitor's browser: the plugin's page
+  script orders them, without moving the page's own markup, and the list stays out of sight
+  until it has (shown in the stored order after a moment if the script never runs). With
+  JavaScript off the choices are in the order stored. The builder's preview shows the stored
+  order.
+
+A `select` with `allowMultiple` can ask for a number of picks (experimental):
+`choiceLimits: { min?, max? }`, in the builder **Fewest picks** and **Most picks** under its
+choices. Blank is no limit; the same number in both asks for exactly that many; "Other"
+counts as a pick. The rule is said under the field's label in the page's language ("Choose 2
+to 3."), the browser holds the send until the count fits, and the server refuses any other
+count ("Please choose 2 to 3."), beside the field when the form was sent with no JavaScript.
+An optional field may still be left with none. Limits that can't be met (not whole numbers
+from 1, the most fewer than the fewest, or more than the choices) are refused when the form
+is saved. The words are among those the `words` option takes: `picksRange`, `picksAtLeast`,
+`picksAtMost`, `picksExactly` and the hints `hintRange`, `hintAtLeast`, `hintAtMost`,
+`hintExactly`, each naming its numbers as `{min}` and `{max}`.
 
 ## Creating Forms
 
@@ -476,7 +562,11 @@ Each one is deleted the way any deletion is, so what it sent goes with it, and s
 
 ### File uploads
 
-A `file` field's answer is a media id, or a list of them for a field with `multiple`. The visitor's browser uploads each file first, through a route the plugin contributes, and puts the id it answers with in the submission:
+<Callout type="warn">
+  **Upgrading: visitors' files are now private.** They are kept in the plugin's own `form-files` collection, never in the media library, and no public address serves them. With no storage set up for that collection they are kept on your server's disk, in `.nextly/private`. **On Vercel, Netlify, AWS Lambda or Cloud Run that disk does not keep them, so file uploads on your forms are refused until you give `form-files` a private storage.** See [Where visitors' files are kept](#where-visitors-files-are-kept). Files visitors sent before the upgrade move from the media library into private storage on their own, in the background: see [Files sent before files were private](#files-sent-before-files-were-private).
+</Callout>
+
+A `file` field's answer is a file id, or a list of them for a field with `multiple`. The visitor's browser uploads each file first, through a route the plugin contributes, and puts the id it answers with in the submission:
 
 ```
 POST /admin/api/forms/:slug/upload
@@ -488,25 +578,26 @@ Content-Type: multipart/form-data
 | `field` | The name of one of the form's `file` fields.       |
 | `file`  | The file. One per request; upload several in turn. |
 
-It answers `201` with `{ message, mediaId, field, filename, mimeType, size }`. The file is refused unless:
+It answers `201` with `{ message, fileId, mediaId, field, filename, mimeType, size }`. Put `fileId` in the answer. `mediaId` is the same id, under the name it had when visitors' files went to the media library, so a form written then keeps working; it is deprecated. The file is refused unless:
 
 - the form exists and takes submissions now: a form that is not published, or one that has closed, answers as submitting to it would (`404`, or `409` with its closed message);
 - `field` names one of the form's file fields (`400`, error path `field`), and file uploads are enabled (`features.fileUploads` and `fields.file`);
 - the file is one the field takes (`400`, error path `file`): a type its `accept` lists (`.pdf`, `image/*`, `application/pdf`; the plugin's `uploads.allowedMimeTypes` when it lists none), no larger than its `maxFileSize`, which can never exceed the plugin's `uploads.maxFileSize` (10 MB by default) and is that when the field sets none. A body larger than the limit is refused without being read whole;
-- the visitor is within the rate limit: five uploads per submission `spamProtection.rateLimit` allows, per visitor and form, in the same window (`429`). As with submissions, a visitor whose address cannot be trusted is not limited.
+- the visitor is within the rate limit: five uploads per submission `spamProtection.rateLimit` allows, per visitor and form, in the same window (`429`). As with submissions, a visitor whose address cannot be trusted is not limited;
+- the site can keep it privately (`503`, see [Where visitors' files are kept](#where-visitors-files-are-kept)). Nothing is written, and the reason is in the server's log.
 
-The file is stored in the media library as the plugin, and is judged there as every upload is: its contents against its type, blocked types, and its name. Its type is checked against the field again on what the library stored.
+The file is stored as a [private file](/docs/guides/private-files) in the plugin's `form-files` collection, and is judged there by what its bytes are: its contents against its type, and its type against the types the collection takes. Those are common images, documents, spreadsheets, slides, plain text, audio, video and zip archives, plus each type `uploads.allowedMimeTypes` lists exactly (not a pattern such as `image/*`); SVG, HTML, XML and script types are never taken. Its type is checked against the field again on what was stored.
 
 The plugin records each upload, and a submission's file answer may only name uploads made through this route for the same form and field that no other submission has claimed. Anything else, such as another form's upload, an upload already part of another submission, or the id of a file the site uses, refuses the submission with a validation error on that field ("This file was not uploaded for this field. Please upload it again."). This holds for a visitor submitting and for staff writing through the API. An edit keeps the files a submission already holds: an update may send a field's stored ids back unchanged. A submission flagged as spam is stored without the refusal, as it is stored without validation.
 
 A write no request produced (the Direct API from your own server code, an import, a job) is trusted, as it was before uploads were recorded: nothing it names is refused, and an upload it names for the same form and field that no submission has claimed is claimed for it, so the file stays with that submission. An upload it names that another submission already holds is recorded as this submission's too, so the file stays while either of them names it.
 
-Deleting a submission deletes the files it holds, whichever way it is deleted: one at a time, in bulk, by the nightly pass, or with its form. The file is deleted once the deletion has committed, and only if no other submission holds it and nothing else uses it (a document's field, an avatar, a logo); a file in use is kept, and checked again each night. Its stored bytes are removed durably: a storage error is retried by the jobs queue until they are gone. An upload no submission claims within a day is deleted by the nightly pass. A file the submission names without holding it (one a trusted write named that was not uploaded through the route, and any file a submission stored before uploads were recorded names) is not deleted with it.
+Deleting a submission deletes the files it holds, whichever way it is deleted: one at a time, in bulk, by the nightly pass, or with its form. The file is deleted once the deletion has committed, and only if no other submission holds it, its stored bytes with it. A file sent before visitors' files were private and not moved yet is in the media library, and is deleted only if nothing else uses it (a document's field, an avatar, a logo); a file in use is kept, and checked again each night. Its stored bytes are removed durably: a storage error is retried by the jobs queue until they are gone. An upload no submission claims within a day is deleted by the nightly pass. A file the submission names without holding it (one a trusted write named that was not uploaded through the route, and any file a submission stored before uploads were recorded names) is not deleted with it.
 
 The plugin ships no front-end form of its own, so your site's form does the upload. For example:
 
 ```typescript
-/** Upload one file for `field` of the form at `slug`; answers its media id. */
+/** Upload one file for `field` of the form at `slug`; answers its file id. */
 async function uploadFile(slug: string, field: string, file: File) {
   const body = new FormData();
   body.append("field", field);
@@ -516,11 +607,11 @@ async function uploadFile(slug: string, field: string, file: File) {
     body,
   });
   const json = (await res.json()) as {
-    mediaId?: string;
+    fileId?: string;
     error?: { message: string };
   };
-  if (!res.ok || !json.mediaId) throw new Error(json.error?.message);
-  return json.mediaId;
+  if (!res.ok || !json.fileId) throw new Error(json.error?.message);
+  return json.fileId;
 }
 
 async function uploadThenSubmit(form: HTMLFormElement, slug: string) {
@@ -550,6 +641,71 @@ async function uploadThenSubmit(form: HTMLFormElement, slug: string) {
   });
 }
 ```
+
+### Where visitors' files are kept
+
+Visitors' files are private files of the plugin's `form-files` collection. Which storage keeps them is decided as for every [private collection](/docs/guides/private-files#storage):
+
+- **A storage plugin lists `form-files`**: they are kept there, whatever is the default. It must keep them private: with `@nextlyhq/storage-s3`, that means a bucket with **no `publicUrl`**, since a public URL serves every file in its bucket. On Cloudflare R2, keep public access off for that bucket.
+- **A storage plugin is the default for private files** (`defaultForPrivateFiles`): they are kept there, with no need to list `form-files`. A private [Vercel Blob store](/docs/guides/private-files#vercel-blob) is one by default, and an [S3 or R2 bucket](/docs/guides/private-files#s3-and-r2) with no public URL can be marked as one.
+- **Neither**: they are kept on the server's own disk, in `.nextly/private` below your app's root. That suits a server with a disk that lasts, such as a VPS or a container with a volume. Back up `.nextly/private` with your database.
+
+On a serverless host (Vercel, Netlify, AWS Lambda, Google Cloud Run) the server's disk is read-only or gone after each request. The site still starts, and says so in its log with the fix, but every upload is refused with `503` until a private storage takes `form-files`, rather than a file being lost or put where anyone could open it. The Forms admin shows the same, beside each file field. To fix it, configure a private storage as the default for private files: on Vercel, a [private Blob store](/docs/guides/private-files#vercel-blob); elsewhere, an [S3 or R2 bucket](/docs/guides/private-files#s3-and-r2) with no public URL. Or give `form-files` one of its own, in `nextly.config.ts`:
+
+```typescript
+import { s3Storage } from "@nextlyhq/storage-s3";
+
+export default defineConfig({
+  plugins: [fb.plugin],
+  storage: [
+    // A bucket of its own, with NO publicUrl: a public URL would serve
+    // every file in it.
+    s3Storage({
+      bucket: process.env.PRIVATE_BUCKET!,
+      region: "auto",
+      endpoint: process.env.R2_ENDPOINT,
+      accessKeyId: process.env.R2_ACCESS_KEY_ID,
+      secretAccessKey: process.env.R2_SECRET_ACCESS_KEY,
+      collections: { "form-files": true },
+    }),
+  ],
+});
+```
+
+A site that already keeps its media in S3 or R2 with a public URL adds this as a second `s3Storage`, without one. A storage that cannot keep files private, such as a public Vercel Blob store, cannot take `form-files`. `uploads.uploadCollection` is no longer read: remove it.
+
+### Opening visitors' files
+
+A submission's page shows each file with its type, size and a **Private** mark. Its download is Nextly's [checked download](/docs/guides/private-files), which records who downloaded which file in the audit log. Who may download:
+
+- a person whose role holds both `read-form-files` and the permission to read submissions (`read-form-submissions`, or the one your renamed collection has). The Admin, Editor, Author and Viewer roles hold `read-form-files` from the start, so they need only read submissions, as they already do;
+- nobody else: a person without both sees the file listed but is told to ask an admin for permission to download files. A visitor never reaches it.
+
+A custom role needs `read-form-files` granted beside its submissions permission; one holding only the submissions permission cannot download. The files collection's permission is not taken from the submissions' one.
+
+**Add to media library…**, in a file's menu, puts a copy in the media library, for a person who may download the file and add media. The copy can be reached at a public address there, as every media file can; the original stays private with the submission.
+
+Notifications that attach a file field attach these files as they are, read from private storage when each email is sent: see [Attaching a file to an email](/docs/guides/private-files#attaching-a-file-to-an-email).
+
+### Files sent before files were private
+
+Before visitors' files were private, each was a file in the media library. After the upgrade they move into private storage on their own, in the background, a few at a time, each time Nextly's jobs run. **Move now** on the Submissions page moves them at once, for a person who may change forms. For each file:
+
+1. A copy goes into `form-files`, with the same name and type.
+2. The copy is read back and checked against the original, byte for byte (by its SHA-256 hash). A copy that does not match is deleted, and the file stays where it was until the next run.
+3. Each submission's answer, and the plugin's record of the upload, names the copy. Only the file's id changes: the other answers stay as they were sent, even to questions the form no longer asks.
+4. The original is deleted from the media library, unless something else on your site uses it, such as a page it was placed on, or a notification about its submission is still waiting to be sent. That original stays in the media library, and the nightly pass deletes it once nothing needs it; deleting its submission deletes it too, once nothing else uses it.
+
+A move that stops partway, because the server restarted or a run ran out of time, carries on from where it stopped next time, with the copy it already made. Running it again moves nothing twice. Nothing moves while your site cannot keep files privately (see [Where visitors' files are kept](#where-visitors-files-are-kept)); the files stay in the media library until it can.
+
+When the move first runs on a server with files left to move, the server's log says how many. The Submissions page shows what will move and what stays, before anything moves, and what you can do about the files that stay:
+
+- **Used elsewhere on your site.** The file moves, and the media library keeps the original for as long as something uses it. If it should not be public, remove it from where it is used, such as the page; the nightly pass then deletes it.
+- **A type that is never private**, such as SVG or HTML, which a browser can run. It stays in the media library, and its submission still names it. Open it from its submission, and delete it from the media library if it should not be public.
+- **Larger than `uploads.maxFileSize`.** It stays in the media library. Raise the limit to move it on the next run, or delete it from the media library if it should not be public.
+- **Missing.** The media library has its record but not its file, so there is nothing to move.
+
+Only files a submission holds move. An upload no submission claimed is deleted by the nightly pass within a day, as before. The move adds a `movedFrom` column to `form-files`, which existing installations receive through their migrations: run `nextly migrate:create` and then `nextly migrate` (or `nextly db:sync` in development).
 
 ### Validation
 
@@ -817,9 +973,26 @@ JavaScript. A post arrives at the page builder's form route and is handed to thi
 which runs the same `submitForm` its JSON address runs, with the visitor's request: the
 same validation, storage, emails, honeypot, rate limit, bot check and one-response rules.
 
+- A page places the form, not a copy of it. **Saving the form** (its fields, options,
+  labels, settings), publishing, unpublishing, closing or deleting it shows on every page
+  that places it, its header and footer included, at once, with no save of the pages. A
+  form closing by its closing time or its response limit shows within about a minute.
 - The form's own **confirmation** applies: its message in the form's place, or its
   redirect (a page of this site). The block may choose its own instead.
 - A **closed** form shows its closed message on the page; a deleted one shows nothing.
+- Each field starts as its author set it: a dropdown or radio list on its `defaultValue`,
+  checkboxes ticked, a text field filled. A consent box is never ticked for the visitor, and
+  a hidden field's value is read from the stored form when it is sent. A dropdown's empty
+  first choice reads its `placeholder`, and `startEmpty: false` leaves it out. An option's
+  `description` is drawn under its label, in quieter text, and read by a screen reader as
+  the choice's description. Its style parts are `choice-label` and `choice-description`.
+- A choice field's **layout**, **pictures** and **Other** choice all work without
+  JavaScript. A choice with a picture is drawn as a card (style parts `choice-card` and
+  `choice-picture`), its radio or checkbox kept in sight; the chosen card's border takes the
+  site's primary colour, and a card with keyboard focus shows a ring. Its image is read as
+  an Image block reads its own, and is decoration: the label names the choice. The Other
+  box is always shown beside its choice (style part `choice-other`); words typed with
+  nothing picked count as Other.
 - A second answer to a **one-response** form is answered as "This form isn't taking answers
   right now."
 - **Conditional fields** all show on the page, and the plugin ignores the answers to any
@@ -828,19 +1001,58 @@ same validation, storage, emails, honeypot, rate limit, bot check and one-respon
   draw it, which renders the Turnstile or reCAPTCHA widget, and holds a send until its
   token is made. Without JavaScript no token is
   sent, and the submission is kept as spam, as at the JSON address.
-- A form with a **file** field says "This form needs JavaScript to send a file." beside the
-  field on a page builder page, and the page builder refuses a plain post to it with that
-  sentence, so a file is never dropped without a word. Files still go through this plugin's
-  own upload route (`POST /api/forms/:slug/upload`) and JSON address, as before.
+- A form with a **file** field is sent with its files in one plain post, with or without
+  JavaScript. Each file goes through the same checks as this plugin's upload route
+  (`POST /api/forms/:slug/upload`): uploads switched on, the visitor's upload limit, the
+  field's size limit, and its accepted types, judged by the file's name, its type and
+  Nextly's check of its contents. A field takes one file, or up to five where it
+  takes several. The submission then claims the files as one sent to the JSON address
+  claims its uploads. If a file or the submission is refused, every file stored for it is
+  deleted at once, and a post kept as spam for a missing bot-check token stores none.
+  Files are stored as private files, as the upload route stores them (see
+  [Where visitors' files are kept](#where-visitors-files-are-kept)). On Vercel a
+  request's body is capped at 4.5 MB, on this path and the upload route alike.
 - A form taking **one response per browser** gets its browser token from the same script.
 - The script's address, like the page builder's form route, assumes Nextly's handler is
   mounted at `/admin/api`, as a scaffolded project mounts it.
 - A **conditional** field that is required is checked by the server only while its condition
   holds; the page does not ask the browser to require it.
+- The words the form shows that its author didn't write follow the page's language (see
+  [Words visitors see in their language](#words-visitors-see-in-their-language)).
+- A send refused for an answer the browser can't check itself (a required set of
+  checkboxes with none ticked, or Other picked and its box left empty) comes back with the
+  reason beside that field, with no JavaScript.
 
 The JSON address, `POST /api/forms/:slug/submit`, is unchanged. The two plugins reach each
 other only through the page builder's `forms` service and the plugin SDK's form provider
 contract, which is experimental.
+
+### Where a form is used
+
+With the page builder installed, the Forms admin says where each form is placed:
+
+- The form editor's bar shows **Used on 2 pages**. It opens the list: each page's title,
+  whether it is published or a draft, and a link to open it. A Single that places the form,
+  such as a homepage, is listed by its name and opens the Single. A page you may not open is
+  counted, never named.
+- A form inside a component that a **header & footer** set uses is shown on every page the
+  set wraps. The set is listed apart from the pages ("Used on 2 pages + header & footer"),
+  with a link to edit it, and marked **Site default** when it is the site's default.
+- The Forms list has a **Pages** column: how many pages place each form, "—" for none, and
+  "+ header & footer" where a set places it.
+- Before you **delete** a form that is on pages or in a header & footer, or move a live one
+  to **Draft** or **Closed**, the question names the pages (up to five, then "and N more")
+  and the sets, says when a set is the site default (every page that follows the default
+  shows the form), and says what the pages will show: nothing where the form was once it is
+  deleted or while it is a draft, and its closed message once it is closed. It asks; it
+  never stops you.
+
+A page counts when its published version or its working draft places the form, directly or
+inside a component it places. Pages are named as their collection names its entries. While
+the page builder is still recording the pages a site had before this version, a count reads
+"at least N", and the list says it may be missing some. Each time you open the form or the
+Forms list, the answer is read again. Without the page builder, none of this is shown, and
+the Pages column shows "—".
 
 ## Exporting Submissions
 

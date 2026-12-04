@@ -7,6 +7,7 @@
  * @module plugins/header-item
  */
 import type { Logger } from "../shared/types";
+import type { PluginOverride } from "../shared/types/config";
 
 import type {
   ComponentPath,
@@ -130,4 +131,52 @@ export function reportUserMenuItemProblems(
       { kind: "plugin-user-menu-item-left-out" }
     );
   }
+}
+
+/**
+ * How many plugins' items the person's menu draws; the admin moves the rest
+ * to its Help menu and its command palette. The admin keeps the same number
+ * (`splitPluginUserMenuItems`), and a parity test there holds the two to one
+ * answer, since the admin cannot import this module.
+ */
+export const USER_MENU_PLUGIN_ROWS = 2;
+
+/** The admin's order for a plugin with none of its own or its host's. */
+const DEFAULT_PLUGIN_ORDER = 100;
+
+/**
+ * In development, say once at start-up which plugins' person's-menu items the
+ * admin moves to Help, because more than two are placed. The admin draws the
+ * enabled plugins' well-formed items by the host's order, then the plugin's,
+ * then as registered, so this reads them the same way and names exactly the
+ * ones past the first two. Silent elsewhere: nothing is wrong, the items are
+ * simply offered in another place.
+ */
+export function reportUserMenuOverflow(
+  plugins: readonly PluginDefinition[],
+  pluginOverrides: Record<string, PluginOverride> | undefined,
+  logger: Logger
+): void {
+  if (process.env.NODE_ENV !== "development") return;
+  const orderOf = (plugin: PluginDefinition) =>
+    pluginOverrides?.[pluginAdminSlug(plugin.name)]?.order ??
+    plugin.admin?.order ??
+    DEFAULT_PLUGIN_ORDER;
+  const placed = plugins
+    .filter(plugin => plugin.enabled !== false)
+    .flatMap(plugin => {
+      const item = validUserMenuItem(plugin);
+      return item ? [{ plugin, item, order: orderOf(plugin) }] : [];
+    })
+    // A stable sort, so plugins of equal order keep their registered order.
+    .sort((a, b) => a.order - b.order);
+  const moved = placed.slice(USER_MENU_PLUGIN_ROWS);
+  if (moved.length === 0) return;
+  const named = moved
+    .map(({ plugin, item }) => `"${item.label}" (${plugin.name})`)
+    .join(", ");
+  logger.warn?.(
+    `The person's menu shows ${USER_MENU_PLUGIN_ROWS} plugins' items; these are offered in Help and the command palette instead: ${named}.`,
+    { kind: "plugin-user-menu-items-moved-to-help" }
+  );
 }

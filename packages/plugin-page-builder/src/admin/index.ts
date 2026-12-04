@@ -21,7 +21,10 @@
  * @module @nextlyhq/plugin-page-builder/admin
  */
 
-import { registerComponents } from "@nextlyhq/plugin-sdk/admin";
+import {
+  registerComponents,
+  registerFieldTypeCompanion,
+} from "@nextlyhq/plugin-sdk/admin";
 
 import {
   BINDINGS_TO_FIX_CARD_COMPONENT,
@@ -29,19 +32,24 @@ import {
   BUILDER_VIEW_COMPONENT,
   COMPONENT_STORE_DELETE_HOST_COMPONENT,
   COMPONENT_LIST_TOOLS_COMPONENT,
+  COPY_MARK_CELL_COMPONENT,
   DELETE_COMPONENT_REPLACEMENT_COMPONENT,
   ENTRY_DESIGN_SECTION_COMPONENT,
   FONTS_PAGE_COMPONENT,
+  HOMEPAGE_BADGE_CELL_COMPONENT,
   LAYOUT_LIST_TOOLS_COMPONENT,
+  LINKED_MARK_CELL_COMPONENT,
   NEW_PAGE_DIALOG_COMPONENT,
   SINGLE_SHOWN_ON_SECTION_COMPONENT,
   OVERVIEW_PAGE_COMPONENT,
   REMOVE_LAYOUT_ACTION_COMPONENT,
   SET_BUILDER_VIEW_COMPONENT,
+  SET_HOMEPAGE_ROW_ACTION_COMPONENT,
   TEMPLATE_DELETE_COMPONENT,
   TEMPLATE_DESIGN_DETAILS_COMPONENT,
   TEMPLATE_OWN_DESIGNS_COMPONENT,
 } from "../builder-view";
+import { BLOCKS_TYPE } from "../fields/blocks-type";
 import { TRANSFER_IMPORT_COMPONENT } from "../transfer/transfer-contract";
 
 import type { BindingsToFixCard as BindingsToFixCardPart } from "./bindings-report/BindingsToFixCard";
@@ -58,12 +66,24 @@ import type { SetBuilderView as SetBuilderViewPart } from "./editor/set-builder-
 import { registerEntryDesignColumn } from "./entry-design-column";
 import type { EntryDesignSection as EntryDesignSectionPart } from "./EntryDesignSection";
 import type { FontsPage as FontsPagePart } from "./fonts/FontsPage";
+import type {
+  HomepageBadgeCell as HomepageBadgeCellPart,
+  SetHomepageRowAction as SetHomepageRowActionPart,
+} from "./home-page-list";
+import type { LayoutAreasField as LayoutAreasFieldPart } from "./layout-areas-field";
 import { lazyPart, preloadPart, withEditorStylesheet } from "./lazy-part";
 import type { LayoutListTools as LayoutListToolsPart } from "./make-default-action";
 import type { NewPageCreateDialog as NewPageCreateDialogPart } from "./new-page/new-page-dialog";
 import type { PageBuilderOverview as PageBuilderOverviewPart } from "./overview/PageBuilderOverview";
+import { PublishOfferCompanion } from "./publish-offer-companion";
 import { PUBLISHING_ACTIONS } from "./publishing-actions";
 import type { RemoveLayoutToolbarSlot as RemoveLayoutToolbarSlotPart } from "./RemoveLayoutAction";
+import { registerReuseColumnPlace } from "./reuse-column-place";
+import type {
+  CopyMarkCell as CopyMarkCellPart,
+  LinkedMarkCell as LinkedMarkCellPart,
+} from "./reuse-mark-cell";
+import type { SavedSectionSizeField as SavedSectionSizeFieldPart } from "./saved-section-size-field";
 import type { ShownOnSection as ShownOnSectionPart } from "./shown-on/ShownOnSection";
 import type { TemplateAddressField as TemplateAddressFieldPart } from "./TemplateAddressField";
 import type { TemplateCollectionField as TemplateCollectionFieldPart } from "./TemplateCollectionField";
@@ -126,8 +146,11 @@ const NewPageCreateDialog: typeof NewPageCreateDialogPart = lazyPart(() =>
     m => m.NewPageCreateDialog
   )
 );
+// With the editor's stylesheet, which draws the Linked and Copies marks.
 const PageBuilderOverview: typeof PageBuilderOverviewPart = lazyPart(() =>
-  import("./overview/PageBuilderOverview").then(m => m.PageBuilderOverview)
+  withEditorStylesheet(import("./overview/PageBuilderOverview")).then(
+    m => m.PageBuilderOverview
+  )
 );
 const PageBuilderView: typeof PageBuilderViewPart = lazyPart(() =>
   withEditorStylesheet(import("./editor/PageBuilderView")).then(
@@ -141,6 +164,15 @@ const SetBuilderView: typeof SetBuilderViewPart = lazyPart(() =>
 );
 const RemoveLayoutToolbarSlot: typeof RemoveLayoutToolbarSlotPart = lazyPart(
   () => import("./RemoveLayoutAction").then(m => m.RemoveLayoutToolbarSlot)
+);
+// The pickers draw the builder's picture menu, so its stylesheet comes too.
+const LayoutAreasField: typeof LayoutAreasFieldPart = lazyPart(() =>
+  withEditorStylesheet(import("./layout-areas-field")).then(
+    m => m.LayoutAreasField
+  )
+);
+const SavedSectionSizeField: typeof SavedSectionSizeFieldPart = lazyPart(() =>
+  import("./saved-section-size-field").then(m => m.SavedSectionSizeField)
 );
 const TemplateAddressField: typeof TemplateAddressFieldPart = lazyPart(() =>
   import("./TemplateAddressField").then(m => m.TemplateAddressField)
@@ -159,6 +191,20 @@ const TemplateOwnDesigns: typeof TemplateOwnDesignsPart = lazyPart(() =>
 );
 const TransferImport: typeof TransferImportPart = lazyPart(() =>
   withEditorStylesheet(import("./transfer-import")).then(m => m.TransferImport)
+);
+// The admin lists' "Reuse" column: the builder's mark, with its stylesheet.
+const LinkedMarkCell: typeof LinkedMarkCellPart = lazyPart(() =>
+  withEditorStylesheet(import("./reuse-mark-cell")).then(m => m.LinkedMarkCell)
+);
+const CopyMarkCell: typeof CopyMarkCellPart = lazyPart(() =>
+  withEditorStylesheet(import("./reuse-mark-cell")).then(m => m.CopyMarkCell)
+);
+// The Pages list's homepage: its badge, and "Set as homepage…".
+const HomepageBadgeCell: typeof HomepageBadgeCellPart = lazyPart(() =>
+  import("./home-page-list").then(m => m.HomepageBadgeCell)
+);
+const SetHomepageRowAction: typeof SetHomepageRowActionPart = lazyPart(() =>
+  import("./home-page-list").then(m => m.SetHomepageRowAction)
 );
 
 /**
@@ -179,6 +225,21 @@ const BLOCKS_FIELD_PATH = "@nextlyhq/plugin-page-builder/admin#BlocksField";
  */
 const TEMPLATE_ADDRESS_FIELD_PATH =
   "@nextlyhq/plugin-page-builder/admin#TemplateAddressField";
+
+/**
+ * A header & footer form's Header and Footer pickers. Must match
+ * `LAYOUT_AREAS_FIELD_COMPONENT`, for the reason `BLOCKS_FIELD_PATH` gives.
+ */
+const LAYOUT_AREAS_FIELD_PATH =
+  "@nextlyhq/plugin-page-builder/admin#LayoutAreasField";
+
+/**
+ * A saved section's size in its admin form. Must match
+ * `SAVED_SECTION_SIZE_FIELD_COMPONENT`, for the reason `BLOCKS_FIELD_PATH`
+ * gives.
+ */
+const SAVED_SECTION_SIZE_FIELD_PATH =
+  "@nextlyhq/plugin-page-builder/admin#SavedSectionSizeField";
 
 /**
  * The template form's collection control. Must match
@@ -229,12 +290,27 @@ const COMPONENTS = {
   [TEMPLATE_DELETE_COMPONENT]: TemplateDeleteAction,
   // The template's address, editable under the routing permission.
   [TEMPLATE_ADDRESS_FIELD_PATH]: TemplateAddressField,
+  // A header & footer's Header and Footer pickers, over its stored rows.
+  [LAYOUT_AREAS_FIELD_PATH]: LayoutAreasField,
+  // A saved section's size, by the save dialog's names.
+  [SAVED_SECTION_SIZE_FIELD_PATH]: SavedSectionSizeField,
   // The template's collection, by its name.
   [TEMPLATE_COLLECTION_FIELD_PATH]: TemplateCollectionField,
+  // Each row's family on the libraries' lists: Linked, or Copy.
+  [LINKED_MARK_CELL_COMPONENT]: LinkedMarkCell,
+  [COPY_MARK_CELL_COMPONENT]: CopyMarkCell,
+  // The Pages list's homepage badge and "Set as homepage…".
+  [HOMEPAGE_BADGE_CELL_COMPONENT]: HomepageBadgeCell,
+  [SET_HOMEPAGE_ROW_ACTION_COMPONENT]: SetHomepageRowAction,
 };
 
 // Eager registration on module load.
 registerComponents(COMPONENTS);
+
+// The publish question in "Choose what to publish…", asked once for each
+// document with a blocks field, drawn or not. Light: its section is fetched
+// when first drawn.
+registerFieldTypeCompanion(BLOCKS_TYPE, PublishOfferCompanion);
 // "Export" on the Components, Patterns and Layouts lists.
 registerExportActions();
 // "Delete component…" on the component store's list is registered by the
@@ -242,6 +318,9 @@ registerExportActions();
 
 // The Design column on the lists of collections that have a template.
 registerEntryDesignColumn();
+
+// The libraries' Reuse column, right after each row's name.
+registerReuseColumnPlace();
 
 // Opened straight at the builder's address: its code and its start-up read
 // are asked for now, as the admin loads, rather than once it is drawn.
@@ -261,15 +340,21 @@ export {
   BlocksField,
   ComponentListTools,
   ComponentStoreDeleteHost,
+  CopyMarkCell,
   DeleteComponentReplacement,
   EntryDesignSection,
   FontsPage,
+  HomepageBadgeCell,
+  LayoutAreasField,
   LayoutListTools,
+  LinkedMarkCell,
   NewPageCreateDialog,
   PageBuilderOverview,
   PageBuilderView,
   RemoveLayoutToolbarSlot,
+  SavedSectionSizeField,
   SetBuilderView,
+  SetHomepageRowAction,
   ShownOnSection,
   TemplateAddressField,
   TemplateCollectionField,
@@ -289,3 +374,10 @@ export { registerBlockEditorModules } from "./block-editor-modules";
 export type { BindingsToFixCardData } from "./bindings-report/BindingsToFixCard";
 export type { BlockEditorModules } from "./block-editor-modules";
 export type { BlocksFieldProps } from "./BlocksField";
+// The Pages list's homepage cell and row action props, named so an app's
+// generated component map, which holds both registered parts, can name them
+// when the app emits declarations.
+export type {
+  HomepageBadgeCellProps,
+  SetHomepageRowActionProps,
+} from "./home-page-list";

@@ -192,6 +192,12 @@ interface TodayFieldOption {
   id: string;
   label: string;
   value: string;
+  /** Added, optional: an option's second line, on a surface that offers one. */
+  description?: string;
+  /** Added, optional: an option's image, by media id, where pictures are offered. */
+  image?: string;
+  /** Added, optional: an option's icon, where pictures are offered. */
+  icon?: string;
 }
 
 interface TodayFieldOptionsEditorProps {
@@ -200,6 +206,18 @@ interface TodayFieldOptionsEditorProps {
   disabled?: boolean;
   allowImport?: boolean;
   idPrefix?: string;
+  /** Added, optional and off by default: offer option descriptions. */
+  descriptions?: boolean;
+  /** Added, optional and off by default: offer an image or an icon per option. */
+  pictures?: "images" | "icons";
+  /** Added, optional and off by default: mark the default on its option's row. */
+  defaults?: {
+    readonly several: boolean;
+    readonly chosen: readonly string[];
+    readonly onDefaultsChange: (values: string[]) => void;
+  };
+  /** Added, optional and off by default: values behind a "Show values" switch. */
+  valuesSwitch?: boolean;
 }
 
 interface TodayConditionRange {
@@ -373,7 +391,13 @@ type FieldUiVerdicts = {
   // The functions, hook and constant.
   withOptionIds: Exactly<
     (
-      options: ReadonlyArray<{ label: string; value: string }>,
+      options: ReadonlyArray<{
+        label: string;
+        value: string;
+        description?: string;
+        image?: string;
+        icon?: string;
+      }>,
       idPrefix?: string
     ) => TodayFieldOption[],
     typeof withOptionIds

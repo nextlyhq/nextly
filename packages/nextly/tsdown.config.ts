@@ -229,6 +229,13 @@ const clientEntries = [
   // it, and the module holds types alone, so the admin takes nothing more.
   // Internal: not a public API.
   "src/domains/widgets/core-widgets/data.ts",
+  // The AI contract's names and shapes, as their own entry: the admin types
+  // its AI status and run targets by them and a package that provides AI
+  // implements them, and the module imports nothing. Not re-exported from
+  // `nextly/runtime`: that entry's declarations import Next's types, and a
+  // re-export there moves them into the declaration chunk the client-safe
+  // entries share. Experimental, as the contract is.
+  "src/domains/ai/ai-contract.ts",
   // The query-parameter formats, so a caller writes one with the same code the
   // server reads it with. Imported by the admin's API Playground and by plugin
   // admin components, which is why it is a leaf rather than a root export.

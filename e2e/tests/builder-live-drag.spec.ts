@@ -204,8 +204,8 @@ test("the colour picker's colour follows the pointer on the canvas, as one undo 
   await openNewPage(page);
   const inspector = await headingText(page);
   await expect(undoButton(page)).toBeDisabled();
-  await inspector.getByRole("button", { name: /^Colour for Colou?r/ }).click();
-  const custom = page.getByRole("button", { name: "Custom colour" });
+  await inspector.getByRole("button", { name: /^Color for Color/ }).click();
+  const custom = page.getByRole("button", { name: "Custom color…" });
   if ((await custom.getAttribute("aria-expanded")) === "false") {
     await custom.click();
   }

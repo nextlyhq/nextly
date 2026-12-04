@@ -37,11 +37,15 @@ import type {
 } from "nextly/widget-result";
 import type React from "react";
 
-import { actorSubject } from "@admin/components/features/versions/history-story-attribution";
+import {
+  actorPhraseParts,
+  actorSubject,
+} from "@admin/components/features/versions/history-story-attribution";
 import { FrameState } from "@admin/components/features/widgets/frame/card-state";
 import { useCollectionLabel } from "@admin/components/features/widgets/frame/collection-label";
 import {
   ListCard,
+  type ListField,
   type ListModel,
   type ListTotal,
 } from "@admin/components/features/widgets/frame/list-card";
@@ -50,7 +54,9 @@ import {
   activityFromRow,
   activityHref,
 } from "@admin/hooks/queries/useRecentActivity";
+import { useMediaQuery } from "@admin/hooks/useMediaQuery";
 import { formatRelativeTime } from "@admin/lib/dashboard";
+import { adminMediaSrc } from "@admin/lib/media-utils";
 import { useDocumentAddress } from "@admin/lib/navigation/useDocumentAddress";
 import type { Activity } from "@admin/types/dashboard/activity";
 
@@ -99,17 +105,43 @@ function repeatText(activity: Activity): string {
 }
 
 /**
- * The same as a screen reader hears it: the dot is a pause to the eye and is said as a comma,
- * "Ana updated Site style, 12 times". Nothing for a row of one save, whose title reads well.
+ * The width from which a row's title says the whole phrase: Tailwind's `xl`. Below it the title
+ * keeps who acted and what they did ("Docs Agent saved Doc 1"), and what stood behind them
+ * (for Sara, from the command line, approved on phone) moves to the meta line, so the
+ * sentence's verb is not pushed past what the row shows.
  */
-function activitySpoken({
-  activity,
-  settings,
-}: ActivityRow): string | undefined {
+const WHOLE_PHRASE_QUERY = "(min-width: 80rem)";
+
+/** What a row's actor phrase splits into, from the one phrase builder. */
+function partsOf({ activity }: ActivityRow) {
+  return actorPhraseParts(activity.user.name, activity.attribution ?? {});
+}
+
+/**
+ * The same as a screen reader hears it: the dot is a pause to the eye and is said as a comma,
+ * "Ana updated Site style, 12 times". Where the title is split (`narrow`), the whole sentence,
+ * clauses in place, since the meta line's clauses read badly after the title; then the
+ * collection and when, which the row's hidden text would otherwise have said. Nothing for a row
+ * whose title already reads well.
+ */
+function activitySpoken(
+  row: ActivityRow,
+  narrow: boolean,
+  now: number
+): string | undefined {
+  const { activity, settings } = row;
   const repeat = repeatText(activity);
-  if (repeat === "") return undefined;
+  const split = narrow && partsOf(row).clauses.length > 0;
+  if (repeat === "" && !split) return undefined;
   const subject = activitySubject(activity, settings);
-  return `${actorSubject(activity.user.name, activity.attribution ?? {})} ${activity.action} ${subject}, ${repeat.slice(3)}`;
+  const sentence = `${actorSubject(activity.user.name, activity.attribution ?? {})} ${activity.action} ${subject}`;
+  const counted = repeat === "" ? sentence : `${sentence}, ${repeat.slice(3)}`;
+  if (!split) return counted;
+  const where = [
+    activity.collectionLabel,
+    formatRelativeTime(activity.timestamp, now),
+  ].filter(part => part !== undefined && part !== "");
+  return [counted, ...where].join(", ");
 }
 
 /**
@@ -134,13 +166,33 @@ function activitySubject(activity: Activity, settings: boolean): string {
   return activity.target;
 }
 
-/** What a row's title says: who did what to which document, and how many times. */
-function activityTitle({ activity, settings }: ActivityRow): string {
+/**
+ * What a row's title says: who did what to which document, and how many times. Wide, the actor
+ * with who stood behind them ("Docs Agent, for Ana, approved on phone,") is the sentence's
+ * subject; `narrow`, only its lead ("Docs Agent"), the clauses going to the meta line.
+ */
+function activityTitle(row: ActivityRow, narrow: boolean): string {
+  const { activity, settings } = row;
   const subject = activitySubject(activity, settings);
-  // The actor with who stood behind them ("Claude Code, for Ana, approved on
-  // phone,"), as the sentence's subject.
-  return `${actorSubject(activity.user.name, activity.attribution ?? {})} ${activity.action} ${subject}${repeatText(activity)}`;
+  const actor = narrow
+    ? partsOf(row).lead
+    : actorSubject(activity.user.name, activity.attribution ?? {});
+  return `${actor} ${activity.action} ${subject}${repeatText(activity)}`;
 }
+
+/**
+ * The meta field a narrow row's clauses go to, before the collection, each its own part of the
+ * line: "for Ana · approved on phone · Posts".
+ */
+const howField: ListField<ActivityRow> = {
+  key: "how",
+  label: "How",
+  role: "meta",
+  present: row => {
+    const { clauses } = partsOf(row);
+    return clauses.length > 0 ? clauses.join(" · ") : undefined;
+  },
+};
 
 /**
  * The feed's rows as a list: the actor's avatar leads, the title says who did what, the meta
@@ -152,15 +204,18 @@ function activityTitle({ activity, settings }: ActivityRow): string {
  * when it is read, and `dateTime` carries the absolute instant, so the machine-readable value is
  * exact whatever the prose says.
  */
-function activityListModel(now: number): ListModel<ActivityRow> {
+function activityListModel(
+  now: number,
+  narrow: boolean
+): ListModel<ActivityRow> {
   return {
     titleLabel: "Activity",
-    titleOf: row => activityTitle(row),
-    spokenOf: row => activitySpoken(row),
+    titleOf: row => activityTitle(row, narrow),
+    spokenOf: row => activitySpoken(row, narrow, now),
     hrefOf: ({ href }) => href,
     leadingOf: ({ activity }) => (
       <Avatar className="size-full">
-        <AvatarImage src={activity.user.avatar} alt="" />
+        <AvatarImage src={adminMediaSrc(activity.user.avatar)} alt="" />
         {/* The initials take the page's ink, not `text-primary`: a site's brand primary sets
             that token, so 10px initials on its own 5% tint fall under 4.5:1 for many brands. */}
         <AvatarFallback className="bg-primary/5 text-foreground text-[10px] font-semibold">
@@ -169,6 +224,7 @@ function activityListModel(now: number): ListModel<ActivityRow> {
       </Avatar>
     ),
     fields: [
+      ...(narrow ? [howField] : []),
       {
         key: "collection",
         label: "Collection",
@@ -238,6 +294,9 @@ export const TeamActivityCard: React.FC<TeamActivityCardProps> = ({
 }) => {
   // A relative time is read again as time passes: the clock ticks.
   const { tier, drawn, density, now } = useListCard(settings.limit);
+  // Split only as stacked rows: the large tier draws a table, whose title column has the room
+  // for the whole phrase and whose cells would read the clauses a second time.
+  const narrow = !useMediaQuery(WHOLE_PHRASE_QUERY) && tier !== "large";
   const labelOf = useCollectionLabel();
   // Each row opens where every other link to its document opens.
   const addressOf = useDocumentAddress();
@@ -263,7 +322,7 @@ export const TeamActivityCard: React.FC<TeamActivityCardProps> = ({
   if (rows.length === 0) return <EmptyState />;
   return (
     <ListCard
-      model={activityListModel(now)}
+      model={activityListModel(now, narrow)}
       rows={rows}
       drawn={drawn}
       total={listTotal(data)}

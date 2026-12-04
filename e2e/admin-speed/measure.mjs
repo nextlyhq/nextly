@@ -9,7 +9,8 @@
  * statement until the database falls quiet, the work it leaves running after
  * Nextly says it has started included. A browser then opens the sign-in
  * screen, signs in, and opens the dashboard, a collection list and an entry's
- * edit page, each in a fresh tab.
+ * edit page, each in a fresh tab; then Media in the grid, in the list and
+ * inside a folder, each also counting the pictures it downloads (`media.mjs`).
  *
  *   node e2e/admin-speed/measure.mjs [--build] [--dialects sqlite,postgresql,mysql]
  *                                    [--update-pins] [--json out.json]
@@ -35,11 +36,8 @@
  *
  * @module admin-speed/measure
  */
-import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
-import net from "node:net";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { chromium } from "@playwright/test";
 
@@ -50,19 +48,44 @@ import {
 } from "../support/server-database.mjs";
 import { sharedCacheMayKeep } from "../support/shared-cache.mjs";
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-const ROOT = path.resolve(HERE, "..", "..");
-const PLAYGROUND = path.join(ROOT, "apps", "playground");
-const PINS_FILE = path.join(HERE, "pins.json");
-const PRELOAD = path.join(HERE, "preload.mjs");
+import {
+  DASHBOARD_LINK,
+  FIRST_SCREEN,
+  FOLDER_NAME,
+  FOLDER_PREFIX,
+  MEDIA_LINK,
+  ROOT_PREFIX,
+  firstScreenPictures,
+  mediaDrawn,
+  railLink,
+  removeUploadsSince,
+  uploadMediaFixture,
+  uploadedFiles,
+  watchPictures,
+} from "./media.mjs";
+import {
+  PLAYGROUND,
+  ROOT,
+  flag,
+  openForm as openFormAt,
+  option,
+  playgroundEnv,
+  portOpen,
+  prepare,
+  run,
+  signIn,
+  sleep,
+  startServer,
+  widgetCell,
+} from "./playground.mjs";
+
+const PINS_FILE = path.join(ROOT, "e2e", "admin-speed", "pins.json");
 const DIST_DIR = ".next-admin-speed";
 // A port of its own, never the production suite's (`E2E_PROD_PORT`): a server
 // of another run already listening there would answer this check's browser
 // while its statements came from this run's server.
 const PORT = Number(process.env.ADMIN_SPEED_PORT || 3103);
 const BASE = `http://localhost:${PORT}`;
-const SECRET = "admin-speed-check-secret-not-for-production-0123456789";
-const USER = { email: "dev@nextly.local", password: "DevPassword123!" };
 
 /**
  * How far a start's or a screen's statements may move from their pin. Every
@@ -90,6 +113,20 @@ const FIRST_BYTE_LIMIT_MS = 10_000;
  */
 const FIRST_BYTE_OVER_SERVER_MS = 1000;
 const EXTRA_COLLECTIONS = 45;
+/** Every browser's window: the size the admin's speed is judged at. */
+const VIEWPORT = { width: 1440, height: 900 };
+/**
+ * How many images Media's fixture puts in the library's root: more than one
+ * page of it, so the screen pages as a real library does. The folder holds
+ * one first screen's worth.
+ */
+const MEDIA_ROOT_ITEMS = 36;
+/**
+ * How far a screen's picture bytes may move from their pin, either way. The
+ * same images are uploaded on every run, but the server's resizing may round
+ * a few bytes differently on another machine's processor.
+ */
+const BYTES_SLACK = 0.02;
 const QUIET_MS = 1500;
 /** How long an open request is waited for once nothing else happens. */
 const OPEN_WAIT_MS = 10_000;
@@ -153,37 +190,7 @@ const TIMED_READ_WAIT_MS =
   Math.max(...TIMED_READS.map(([file, name]) => sourceConstant(file, name))) +
   TIMED_READ_MARGIN_MS;
 
-const argv = process.argv.slice(2);
-const flag = name => argv.includes(`--${name}`);
-const option = name => {
-  const i = argv.indexOf(`--${name}`);
-  return i === -1 ? undefined : argv[i + 1];
-};
 const DIALECTS = (option("dialects") ?? "sqlite,postgresql,mysql").split(",");
-
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-
-function run(command, env) {
-  const result = spawnSync(command, {
-    cwd: ROOT,
-    env,
-    shell: true,
-    stdio: "inherit",
-  });
-  if (result.status !== 0)
-    throw new Error(`"${command}" ended with ${result.status}`);
-}
-
-async function portOpen(port) {
-  return new Promise(resolve => {
-    const socket = net.connect(port, "127.0.0.1");
-    socket.on("connect", () => {
-      socket.destroy();
-      resolve(true);
-    });
-    socket.on("error", () => resolve(false));
-  });
-}
 
 /** The database a run of `dialect` uses, made empty, and the env that points at it. */
 async function freshDatabase(dialect, extra, key = PORT) {
@@ -207,31 +214,13 @@ async function freshDatabase(dialect, extra, key = PORT) {
   return { database, url: database.url, extra };
 }
 
-/**
- * The environment of a run. Only the server is production: the seed and the
- * plugin install prepare the database as the production browser suite's do,
- * which a production start refuses to do itself.
- */
-function serverEnv(
-  dialect,
-  url,
-  { delay = 0, extra = 0, log, production = false } = {}
-) {
-  const { NODE_ENV: _inherited, ...base } = process.env;
-  return {
-    ...base,
-    ...(production ? { NODE_ENV: "production" } : {}),
-    PORT: String(PORT),
-    DB_DIALECT: dialect,
-    DATABASE_URL: url,
-    NEXTLY_SECRET: SECRET,
-    NEXT_PUBLIC_APP_URL: BASE,
-    NEXT_DIST_DIR: DIST_DIR,
-    NEXT_TELEMETRY_DISABLED: "1",
-    NEXTLY_SPEED_EXTRA_COLLECTIONS: String(extra),
-    NEXTLY_SPEED_DB_DELAY_MS: String(delay),
-    ...(log ? { NEXTLY_SPEED_STATEMENT_LOG: log } : {}),
-  };
+/** The environment of a run on this check's port and build. */
+function serverEnv(dialect, url, options = {}) {
+  return playgroundEnv(dialect, url, {
+    port: PORT,
+    distDir: DIST_DIR,
+    ...options,
+  });
 }
 
 function readLog(file) {
@@ -241,60 +230,6 @@ function readLog(file) {
     .split("\n")
     .filter(Boolean)
     .map(line => JSON.parse(line));
-}
-
-/** Seeds a run's database and installs the playground's plugins into it. */
-function prepare(env) {
-  run("pnpm --filter playground exec tsx scripts/seed.ts", env);
-  run("pnpm --filter playground exec nextly plugins install --all", env);
-}
-
-/** Starts the production server cold, with the preload loaded into it. */
-async function startServer(env) {
-  const started = Date.now();
-  const server = spawn(
-    "pnpm",
-    ["--filter", "playground", "exec", "next", "start", "-p", String(PORT)],
-    {
-      cwd: ROOT,
-      env: {
-        ...env,
-        NODE_OPTIONS: `${env.NODE_OPTIONS ?? ""} --import ${PRELOAD}`.trim(),
-      },
-      detached: true,
-    }
-  );
-  let output = "";
-  const onData = chunk => {
-    output += chunk;
-  };
-  server.stdout.on("data", onData);
-  server.stderr.on("data", onData);
-  while (!(await portOpen(PORT))) {
-    if (server.exitCode !== null)
-      throw new Error(`the server exited:\n${output.slice(-2000)}`);
-    await sleep(25);
-  }
-  // The port answering is only ours if our server is still running.
-  if (server.exitCode !== null)
-    throw new Error(`the server exited:\n${output.slice(-2000)}`);
-  return {
-    started,
-    listening: Date.now(),
-    output: () => output,
-    stop: async () => {
-      // The whole process group: `pnpm exec` and the Next.js server under it.
-      // No pid means the spawn itself failed, and nothing is running.
-      if (server.pid !== undefined) {
-        try {
-          process.kill(-server.pid, "SIGTERM");
-        } catch {
-          // Already gone.
-        }
-      }
-      await sleep(1000);
-    },
-  };
 }
 
 /**
@@ -456,40 +391,63 @@ function watch(page) {
 
 /**
  * One load: runs `load` on a new page, after `before` where given, until no
- * request has started for `QUIET_MS`, and counts what it cost.
+ * request has started for `QUIET_MS`, and counts what it cost. With
+ * `pictures`, it also counts the pictures the load downloaded, and `after`
+ * then runs on the same page, returning more picture counts.
  */
-async function sample(context, log, load, before) {
+async function sample(
+  context,
+  log,
+  load,
+  { before, pictures: counted, after }
+) {
   const page = await context.newPage();
   const watcher = watch(page);
+  const pictures = counted ? await watchPictures(page) : undefined;
   if (before) {
     // What comes before the counted moment (opening the form, typing) is
     // left out: its requests are dropped once it has fallen quiet.
     await before(page);
     await watcher.quiet();
+    await pictures?.settled();
     watcher.requests.length = 0;
+    pictures?.reset();
   }
   // Every timed read's interval has run out, so this load pays each of them.
   await sleep(TIMED_READ_WAIT_MS);
   const from = Date.now();
   const kept = await load(page);
   const to = await watcher.quiet();
+  // The load's own requests, before anything `after` sends on the same page.
+  const requests = [...watcher.requests];
+  // The first screen's own pictures, as drawn, then everything the load
+  // fetched, then what `after` counts.
+  const shown = pictures && (await firstScreenPictures(page));
+  const all = pictures && (await pictures.settled());
+  const first = pictures?.costOf(shown);
+  const drawn = pictures && {
+    firstScreenRequests: first.requests,
+    firstScreenBytes: first.bytes,
+    requests: all.requests,
+    bytes: all.bytes,
+    ...(after ? await after(page, pictures) : {}),
+  };
   await page.close();
   // How long after the load began the startup request was sent: the admin
   // sends it as early as it can, so a later start is a slower screen even
   // when no count moves. Reported, never pinned, as it is a time.
-  const startup = watcher.requests.find(r =>
-    r.path.endsWith("/admin/api/startup")
-  );
+  const startup = requests.find(r => r.path.endsWith("/admin/api/startup"));
   return {
     kept,
     startupStartsMs: startup === undefined ? null : startup.start - from,
-    requests: watcher.requests.length,
-    rounds: roundsOf(watcher.requests),
+    requests: requests.length,
+    rounds: roundsOf(requests),
     statements: readLog(log).filter(s => s.t >= from && s.t <= to).length,
-    kinds: watcher.requests.map(r => `${r.method} ${kindOf(r.path)}`),
-    unanswered: watcher.requests
+    kinds: requests.map(r => `${r.method} ${kindOf(r.path)}`),
+    unanswered: requests
       .filter(r => r.unanswered)
       .map(r => `${r.method} ${kindOf(r.path)}`),
+    pictures: drawn,
   };
 }
 
@@ -528,11 +486,11 @@ function tally(kinds) {
  * took: a slow answer can add a round to one load, and an extra copy of a
  * request sends its own statements, but a real new step is in every load.
  */
-async function steady(context, log, load, { fresh, before } = {}) {
+async function steady(context, log, load, { fresh, ...options } = {}) {
   const samples = [];
   for (let i = 0; i < SAMPLES; i++) {
     const own = fresh ? await fresh() : context;
-    samples.push(await sample(own, log, load, before));
+    samples.push(await sample(own, log, load, options));
     if (fresh) await own.close();
   }
   const tallies = samples.map(x => tally(x.kinds));
@@ -556,6 +514,15 @@ async function steady(context, log, load, { fresh, before } = {}) {
       kinds,
       occasional: occasional.sort(),
       unanswered: [...new Set(samples.flatMap(x => x.unanswered))].sort(),
+      // Each picture count is the fewest any load took, as requests are.
+      ...(samples[0].pictures && {
+        pictures: Object.fromEntries(
+          Object.keys(samples[0].pictures).map(key => [
+            key,
+            Math.min(...samples.map(x => x.pictures[key])),
+          ])
+        ),
+      }),
     },
   };
 }
@@ -573,6 +540,9 @@ function median(values) {
 /** A full measurement of one dialect: the start and every screen. */
 async function measureDialect(dialect, dir) {
   const { database, url } = await freshDatabase(dialect);
+  // What the playground's uploads folder held, so Media's fixture leaves
+  // nothing of its own behind.
+  const uploadsBefore = uploadedFiles();
   const log = path.join(dir, `${dialect}.statements.jsonl`);
   fs.rmSync(log, { force: true });
   // Everything acquired is released in `finally`, whichever step failed.
@@ -592,9 +562,7 @@ async function measureDialect(dialect, dir) {
   try {
     prepare(serverEnv(dialect, url));
     browser = await chromium.launch();
-    const context = await browser.newContext({
-      viewport: { width: 1440, height: 900 },
-    });
+    const context = await browser.newContext({ viewport: VIEWPORT });
     server = await startServer(
       serverEnv(dialect, url, { log, production: true })
     );
@@ -609,29 +577,14 @@ async function measureDialect(dialect, dir) {
     // Once the start has fallen quiet: how the page itself is served.
     out.page = await pageServed(log);
 
-    const fresh = () =>
-      browser.newContext({ viewport: { width: 1440, height: 900 } });
-    const emailBox = p => p.getByRole("textbox", { name: /email/i });
-    const openForm = async page => {
-      await page.goto(`${BASE}/admin`, { timeout: 120_000 });
-      await emailBox(page).waitFor({ timeout: 120_000 });
-    };
+    const fresh = () => browser.newContext({ viewport: VIEWPORT });
+    const openForm = page => openFormAt(page, BASE);
     // Each screen's wait names something only that screen draws once its data
     // is in. The sign-in form has a `main` and a textbox of its own, and the
     // signed-in frame paints its outline before the server answers, so a bare
     // `main` or the first textbox matches a screen that has not loaded, or
-    // the sign-in form drawn in its place.
-    //
-    // Signed in: the rail's column says the server has confirmed the session.
-    const signedIn = p => p.locator('aside[data-shell-answers="settled"]');
-    const signIn = async page => {
-      await emailBox(page).fill(USER.email);
-      await page
-        .getByRole("textbox", { name: /password/i })
-        .fill(USER.password);
-      await page.getByRole("button", { name: /sign in|log in/i }).click();
-      await signedIn(page).waitFor({ timeout: 300_000 });
-    };
+    // the sign-in form drawn in its place. Signed in: the rail's column says
+    // the server has confirmed the session (`signIn`).
 
     // The sign-in screen, signed out, on the started server.
     out.screens.login = keep(
@@ -654,13 +607,8 @@ async function measureDialect(dialect, dir) {
     await signIn(first);
     await first.close();
 
-    // The dashboard: a widget's cell, which its outline does not draw.
-    const widgetCell = p =>
-      p
-        .getByTestId("dashboard-container")
-        .locator('[data-testid^="widget-cell-"]')
-        .first();
-    // The list: a row's way in, a link the entries table draws for each row
+    // The dashboard: a widget's cell, which its outline does not draw
+    // (`widgetCell`). The list: a row's way in, a link the entries table draws for each row
     // and not over its outline rows.
     const entryLink = p =>
       p
@@ -708,12 +656,116 @@ async function measureDialect(dialect, dir) {
         {}
       )
     );
+
+    // Media, last: its fixture's uploads would otherwise land in the
+    // screens above, which the dashboard's widgets read.
+    const setup = await context.newPage();
+    await setup.goto(`${BASE}/admin/media`, { timeout: 120_000 });
+    await uploadMediaFixture(setup, {
+      root: MEDIA_ROOT_ITEMS,
+      inFolder: FIRST_SCREEN,
+      tag: PORT,
+    });
+    await setup.close();
+    // Then a restart, as a deploy makes: a production server serves the
+    // files `public/` held when it started as they are, and those uploaded
+    // since through Nextly's own route. A library's pictures are mostly
+    // older than the server, so they are counted as served after one.
+    await server.stop();
+    server = await startServer(
+      serverEnv(dialect, url, { log, production: true })
+    );
+    await startOf(server, log);
+    Object.assign(out.screens, await mediaScreens(browser, context, log, keep));
   } finally {
     await browser?.close();
     await server?.stop();
+    removeUploadsSince(uploadsBefore, PORT);
     if (database) await dropServerDatabase(database).catch(() => {});
   }
   return out;
+}
+
+/**
+ * Media, each load in a fresh browser holding only the session and the
+ * stored choices, so nothing is cached: in the grid, inside a folder (from
+ * the grid, counted from the click on the folder) and in the list. Each also
+ * counts the pictures it downloaded, and the grid and the list then count the
+ * pictures a normal reload and a revisit in the same tab (to the dashboard
+ * and back through the rail) ask the server for.
+ */
+async function mediaScreens(browser, context, log, keep) {
+  // The view picked in the toolbar, as a person picks it, wherever the
+  // admin keeps that choice; the fresh browsers start from what it kept.
+  // Its tab is closed before any load is counted: an open admin tab polls,
+  // and its statements would land in the counted loads'.
+  const chooseView = async name => {
+    const setup = await context.newPage();
+    await setup.goto(`${BASE}/admin/media`, { timeout: 120_000 });
+    await setup.getByRole("button", { name, exact: true }).click();
+    await mediaDrawn(setup, ROOT_PREFIX, name);
+    await setup.close();
+    const storageState = await context.storageState();
+    return () => browser.newContext({ viewport: VIEWPORT, storageState });
+  };
+  // Each load waits for the view chosen: the grid and the list download
+  // the same pictures, so the other view would otherwise pass unnoticed.
+  const openMedia = view => async page => {
+    await page.goto(`${BASE}/admin/media`, { timeout: 120_000 });
+    await mediaDrawn(page, ROOT_PREFIX, view);
+  };
+  const reloadAndRevisit = view => async (page, pictures) => {
+    pictures.reset();
+    await page.reload({ timeout: 120_000 });
+    await mediaDrawn(page, ROOT_PREFIX, view);
+    const reload = await pictures.settled();
+    await railLink(page, DASHBOARD_LINK).click();
+    await widgetCell(page).waitFor({ timeout: 120_000 });
+    await pictures.settled();
+    pictures.reset();
+    await railLink(page, MEDIA_LINK).click();
+    await mediaDrawn(page, ROOT_PREFIX, view);
+    const revisit = await pictures.settled();
+    return {
+      reloadRequests: reload.requests,
+      revisitRequests: revisit.requests,
+    };
+  };
+  const screens = {};
+  const grid = await chooseView("Grid view");
+  screens.mediaGrid = keep(
+    "mediaGrid",
+    await steady(context, log, openMedia("Grid view"), {
+      fresh: grid,
+      pictures: true,
+      after: reloadAndRevisit("Grid view"),
+    })
+  );
+  screens.mediaFolder = keep(
+    "mediaFolder",
+    await steady(
+      context,
+      log,
+      async page => {
+        await page
+          .getByRole("main")
+          .getByRole("button", { name: new RegExp(`^${FOLDER_NAME}`) })
+          .first()
+          .click();
+        await mediaDrawn(page, FOLDER_PREFIX, "Grid view");
+      },
+      { fresh: grid, before: openMedia("Grid view"), pictures: true }
+    )
+  );
+  screens.mediaList = keep(
+    "mediaList",
+    await steady(context, log, openMedia("List view"), {
+      fresh: await chooseView("List view"),
+      pictures: true,
+      after: reloadAndRevisit("List view"),
+    })
+  );
+  return screens;
 }
 
 /**
@@ -845,7 +897,35 @@ function screenProblems(label, values, pin, racy) {
       pin.statements,
       slackOf(pin.statements)
     ),
+    ...picturesProblems(label, values.pictures, pin.pictures),
   ];
+}
+
+/**
+ * A screen's pictures against their pins, every number measured or pinned:
+ * each count of picture requests exactly, as requests are, and each count of
+ * bytes within `BYTES_SLACK`. A pinned number no longer measured fails, so a
+ * count cannot stop being checked by being dropped.
+ */
+function picturesProblems(label, values, pin) {
+  if (values === undefined && pin === undefined) return [];
+  const names = new Set([
+    ...Object.keys(values ?? {}),
+    ...Object.keys(pin ?? {}),
+  ]);
+  return [...names].flatMap(name => {
+    const value = values?.[name];
+    if (value === undefined)
+      return [`${label} pictures ${name}: pinned, but no longer counted`];
+    return checkCount(
+      `${label} pictures ${name}`,
+      value,
+      pin?.[name],
+      /bytes$/i.test(name)
+        ? slackOf(pin?.[name], BYTES_SLACK)
+        : { above: 0, below: 0 }
+    );
+  });
 }
 
 /**

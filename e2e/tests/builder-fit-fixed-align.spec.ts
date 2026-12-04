@@ -183,7 +183,9 @@ test.describe("a Fit or Fixed block in a centered Section", () => {
         .evaluate(node => (node as HTMLElement).offsetWidth);
     expect(await layoutWidth()).not.toBe(300);
     await choose(page, "Width", "Fixed");
-    const size = page.getByTestId("inspector").getByLabel("Width set");
+    const size = page
+      .getByTestId("inspector")
+      .locator('[data-control="inside-parent"] [data-property="width"] input');
     await size.fill("300px");
     await size.press("Enter");
     await expect.poll(layoutWidth).toBe(300);

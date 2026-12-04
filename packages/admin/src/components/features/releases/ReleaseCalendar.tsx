@@ -19,10 +19,11 @@
  *
  * A release carries an instant, and which day that is has no answer until a
  * zone is named: 23:30 in New York is the next morning in London. The grid
- * starts in the reader's own zone, as the list reads times, and the zone
- * control above it offers the zones the releases on screen were scheduled
- * in, and any other. The chosen zone decides which day each release is on,
- * which day is today, and every count.
+ * starts in the reader's own zone, and the zone control above it offers the
+ * zones the releases on screen were scheduled in, and any other. The choice
+ * is the page's, shared with the List and the Board, so it holds as the
+ * reader switches view. The chosen zone decides which day each release is
+ * on, which day is today, and every count.
  *
  * ## Keyboard
  *
@@ -62,7 +63,7 @@ import type {
 } from "@admin/types/releases";
 
 import {
-  calendarDayLabel,
+  calendarDayName,
   calendarWindow,
   dayChips,
   longDayLabel,
@@ -74,10 +75,13 @@ import {
   shiftMonth,
   type DayKey,
 } from "./release-calendar";
-import { zoneDisplayName } from "./release-calendar-zones";
+import {
+  zoneDisplayName,
+  type ReleaseZoneChoice,
+} from "./release-calendar-zones";
 import type { ReleaseRowStatus } from "./release-list";
 import { releaseTimeOfDay } from "./release-time";
-import { dayKeyIn, readerZone } from "./release-timezone";
+import { dayKeyIn } from "./release-timezone";
 import { ReleaseCalendarDaySheet } from "./ReleaseCalendarDaySheet";
 import { ReleaseCalendarZoneControl } from "./ReleaseCalendarZoneControl";
 import {
@@ -289,6 +293,11 @@ function CalendarReadFailures({
 
 export interface ReleaseCalendarProps {
   /**
+   * The zone the grid is drawn in: the page's one choice, shared with the
+   * List and the Board, so switching view keeps it.
+   */
+  zoneChoice: ReleaseZoneChoice;
+  /**
    * Only releases of this kind, as the list is filtered: `release` while
    * "Hide single documents" is on. Asked of the server, so a day's chips,
    * its count and its "+N more" all leave the same releases out.
@@ -298,9 +307,9 @@ export interface ReleaseCalendarProps {
 
 export function ReleaseCalendar({
   kind,
-}: ReleaseCalendarProps = {}): JSX.Element {
-  const reader = useMemo(() => readerZone(), []);
-  const [zone, setZone] = useState(reader);
+  zoneChoice,
+}: ReleaseCalendarProps): JSX.Element {
+  const { zone, reader, onChange: setZone } = zoneChoice;
   const now = useMinuteClock();
   // Read on every render rather than memoised: a page left open across
   // midnight must move today to the new day, and the minute clock is what
@@ -611,48 +620,69 @@ function DayButton({
   /** The day's answer, for its count on a narrow screen; `null` until read. */
   count: ReleaseCalendarDay | null;
 }) {
-  // The date and the count are drawn inside the button rather than beside
-  // it, and not hidden from assistive technology: a button's children are
-  // presentational, so its name stays the label above, and text that is
-  // drawn is text whose contrast a scan can judge.
+  // The button's name is its content: the day of the month and the count it
+  // draws, with the rest of the date and the count's words in text kept for
+  // assistive technology. A label set apart from the drawn text would not
+  // hold "21" and "7" side by side, so a person who says what they see to
+  // use the button would not reach it. Drawn text is also text whose
+  // contrast a scan can judge.
+  const name = calendarDayName(day, count, { isToday });
   return (
     <button
       type="button"
       data-day={day}
       tabIndex={tabIndex}
-      aria-label={dayButtonLabel(day, count, isToday)}
       aria-current={isToday ? "date" : undefined}
       onKeyDown={onKeyDown}
       onFocus={onFocus}
       onClick={onOpen}
       className="absolute inset-0 flex flex-col items-center justify-start gap-0.5 p-1.5 text-left transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:items-start"
     >
-      <DayNumber day={day} inMonth={inMonth} isToday={isToday} />
-      {count ? <CompactCount day={count} /> : null}
+      <SpokenOnly text={name.beforeDay} />
+      <DayNumber
+        dayOfMonth={name.dayOfMonth}
+        inMonth={inMonth}
+        isToday={isToday}
+      />
+      <SpokenOnly text={name.afterDay} />
+      {name.total !== undefined && count ? (
+        <>
+          <SpokenOnly text=", " />
+          <CompactCount day={count} />
+        </>
+      ) : null}
+      <SpokenOnly text={name.afterCount} />
     </button>
   );
 }
 
 /**
- * What a day's button is called. Before the read answers, the date and
- * whether it is today; never "no releases" about a day not yet read.
+ * Words of a day's name kept for assistive technology alone. The spaces at
+ * their edges are bare text beside the hidden words rather than inside them:
+ * a name is read from each element's trimmed text, so a space inside would be
+ * lost and run the words into the drawn date ("October21"). Inside the
+ * button's flex layout, text that is only a space draws nothing.
  */
-function dayButtonLabel(
-  day: DayKey,
-  count: ReleaseCalendarDay | null,
-  isToday: boolean
-): string {
-  if (count) return calendarDayLabel(count, { isToday });
-  return `${longDayLabel(day)}${isToday ? ", today" : ""}`;
+function SpokenOnly({ text }: { text: string }) {
+  const words = text.trim();
+  if (words === "") return null;
+  return (
+    <>
+      {/^\s/.test(text) ? " " : null}
+      <span className="sr-only">{words}</span>
+      {/\s$/.test(text) ? " " : null}
+    </>
+  );
 }
 
 /** The date in a day's corner: filled for today, muted outside the month. */
 function DayNumber({
-  day,
+  dayOfMonth,
   inMonth,
   isToday,
 }: {
-  day: DayKey;
+  /** The day of the month, as the day's name writes it. */
+  dayOfMonth: string;
   inMonth: boolean;
   isToday: boolean;
 }) {
@@ -668,7 +698,7 @@ function DayNumber({
         !isToday && !inMonth && "text-muted-foreground"
       )}
     >
-      {Number(day.slice(8, 10))}
+      {dayOfMonth}
     </span>
   );
 }
@@ -715,15 +745,16 @@ function DayReleases({
 }
 
 /**
- * A day's count on a narrow screen, where seven columns leave no room for a
- * chip. Drawn inside the day's button, whose label already says it.
+ * A day's count, drawn on a narrow screen, where seven columns leave no room
+ * for a chip. On a wide screen it is kept for assistive technology alone
+ * (`sm:sr-only`, never removed): it is part of the day's button's name.
  */
 function CompactCount({ day }: { day: ReleaseCalendarDay }) {
   if (day.total === 0) return null;
   return (
     <span
       className={cn(
-        "inline-flex min-w-5 justify-center rounded-full px-1 text-[11px] font-medium leading-4 tabular-nums sm:hidden",
+        "inline-flex min-w-5 justify-center rounded-full px-1 text-[11px] font-medium leading-4 tabular-nums sm:sr-only",
         // A day holding a stopped release counts in the danger status's text
         // and surface colours swapped: a filled count, in the pair the
         // contrast suite holds to AA in both modes. Other days use the

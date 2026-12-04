@@ -5,7 +5,9 @@
 import { describe, expect, it } from "vitest";
 
 import { returnFromSearch, returnLabelFromSearch } from "./edit-component";
-import { setBuilderAddress, setBuilderPath } from "./set-address";
+import { setBuilderPath } from "../../builder-view";
+
+import { partFromSearch, setBuilderAddress } from "./set-address";
 
 describe("a set's address in the builder", () => {
   it("is under the set's own address", () => {
@@ -32,5 +34,32 @@ describe("a set's address in the builder", () => {
       "/admin/collections/pages/home/builder?field=content"
     );
     expect(returnLabelFromSearch(search)).toBe("Home");
+  });
+});
+
+describe("a set opened at its header or footer", () => {
+  const here = {
+    pathname: "/admin/collections/pages/home/builder",
+    search: "",
+  };
+
+  it("names the part, beside the way back", () => {
+    const address = setBuilderAddress(
+      "layouts",
+      "main",
+      here,
+      "Home",
+      "footer"
+    );
+    const search = address.slice(address.indexOf("?"));
+    expect(partFromSearch(search)).toBe("footer");
+    expect(returnLabelFromSearch(search)).toBe("Home");
+  });
+
+  it("names none unless asked, and reads only a header or a footer", () => {
+    const address = setBuilderAddress("layouts", "main", here, "Home");
+    expect(partFromSearch(address.slice(address.indexOf("?")))).toBeUndefined();
+    expect(partFromSearch("?part=sidebar")).toBeUndefined();
+    expect(partFromSearch("?part=header")).toBe("header");
   });
 });

@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 
 /**
- * The Colours tab's named groups, and moving a colour by its ⋯ menu and by
- * Alt+Up and Alt+Down.
+ * The Colours tab's named groups, a folded group's heading with its count
+ * and its strip of swatches, the group's ⋯ menu, and moving a colour by its
+ * ⋯ menu and by Alt+Up and Alt+Down.
  */
 import {
   MAX_TOKEN_LABEL_LENGTH,
@@ -20,7 +21,7 @@ import * as React from "react";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { colourGroups } from "./colour-groups";
-import { TokensPanel } from "./tokens-panel";
+import { TokensPanel, useVariablesHeader } from "./tokens-panel";
 
 afterEach(cleanup);
 
@@ -70,14 +71,19 @@ let saved: SiteTokenSet = SITE;
 function Host({
   readOnly = false,
   folding = false,
+  startFolded = [],
 }: {
   readOnly?: boolean;
   /** Whether the groups fold, as the Design panel's do. */
   folding?: boolean;
+  /** The groups folded to begin with, by what their folds are kept under. */
+  startFolded?: readonly string[];
 }): React.JSX.Element {
   const [set, setSet] = React.useState(SITE);
   const latest = React.useRef(set);
-  const [folded, setFolded] = React.useState<ReadonlySet<string>>(new Set());
+  const [folded, setFolded] = React.useState<ReadonlySet<string>>(
+    () => new Set(startFolded)
+  );
   const folds = {
     folded,
     onFold: (group: string, fold: boolean) =>
@@ -176,7 +182,9 @@ describe("moving a colour", () => {
   it("moves up by its ⋯ menu, and offers no Move up at the very top", async () => {
     render(<Host />);
     expect(
-      within(await openMenu("Brand")).getByRole("menuitem", { name: "Move up" })
+      within(await openMenu("Brand")).getByRole("menuitem", {
+        name: /^Move up/,
+      })
     ).toHaveProperty("ariaDisabled", "true");
     cleanup();
     render(<Host />);
@@ -276,6 +284,330 @@ const dataTransfer = () => {
     dropEffect: "move",
   };
 };
+
+describe("a folded group's heading", () => {
+  it("shows its name, its count and a strip of its swatches; an open one shows no strip", () => {
+    render(<Host folding startFolded={["colour-group:Text and surfaces"]} />);
+    const folded = document.querySelector<HTMLElement>(
+      '[data-colour-group="Text and surfaces"]'
+    );
+    const head = folded?.querySelector(".nx-vars__group-head");
+    expect(
+      within(head as HTMLElement)
+        .getByRole("button", {
+          name: "Text and surfaces, 2",
+        })
+        .getAttribute("aria-expanded")
+    ).toBe("false");
+    const strip = head?.querySelector(".nx-vars__group-strip");
+    expect(strip?.getAttribute("aria-hidden")).toBe("true");
+    expect(
+      [
+        ...(strip?.querySelectorAll<HTMLElement>(
+          ".nx-vars__group-strip-swatch"
+        ) ?? []),
+      ].map(swatch => swatch.style.getPropertyValue("--nx-swatch"))
+    ).toEqual(["#3b3f46", "#6b7280"]);
+    // Its rows are not drawn while it is folded.
+    expect(folded?.querySelector(".nx-vars__row")).toBeNull();
+    // The open group lists its rows, with no strip.
+    const open = document.querySelector('[data-colour-group="Brand"]');
+    expect(open?.querySelector(".nx-vars__group-strip")).toBeNull();
+    expect(open?.querySelectorAll(".nx-vars__row")).toHaveLength(2);
+  });
+
+  it("is marked with what its fold is kept under, for the panel finding its first group", () => {
+    render(<Host folding />);
+    expect(
+      [...document.querySelectorAll<HTMLElement>("[data-colour-group]")].map(
+        section => section.dataset.fold
+      )
+    ).toEqual(["colour-group:Brand", "colour-group:Text and surfaces"]);
+  });
+});
+
+describe("a group's fold, kept by its name", () => {
+  /**
+   * The panel under a host that keeps the open groups, as the Design panel
+   * does after a first visit: a group it has never opened reads as folded.
+   */
+  function OpenListHost(): React.JSX.Element {
+    const [set, setSet] = React.useState(SITE);
+    const latest = React.useRef(set);
+    const [open, setOpen] = React.useState<ReadonlySet<string>>(
+      () => new Set(["colour-group:Brand"])
+    );
+    return (
+      <TokensPanel
+        folds={{
+          folded: { has: group => !open.has(group) },
+          onFold: (group, fold) =>
+            setOpen(now => {
+              const next = new Set(now);
+              if (fold) next.delete(group);
+              else next.add(group);
+              return next;
+            }),
+        }}
+        tokens={set}
+        currentTokens={() => latest.current}
+        groups={["colours"]}
+        onChange={next => {
+          latest.current = next;
+          saved = next;
+          setSet(next);
+        }}
+      />
+    );
+  }
+  const expanded = (name: string) =>
+    screen
+      .getByRole("button", { name: new RegExp(`^${name}, \\d+$`) })
+      .getAttribute("aria-expanded");
+
+  it("stays open when an open group is renamed", async () => {
+    render(<OpenListHost />);
+    fireEvent.click(
+      within(await openGroupMenu("Brand")).getByRole("menuitem", {
+        name: "Rename group",
+      })
+    );
+    const field = await screen.findByRole("textbox", { name: "Group name" });
+    fireEvent.change(field, { target: { value: "Accents" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(expanded("Accents")).toBe("true");
+    // A folded one stays folded under its new name.
+    fireEvent.click(
+      within(await openGroupMenu("Text and surfaces")).getByRole("menuitem", {
+        name: "Rename group",
+      })
+    );
+    const other = await screen.findByRole("textbox", { name: "Group name" });
+    fireEvent.change(other, { target: { value: "Neutrals" } });
+    fireEvent.keyDown(other, { key: "Enter" });
+    expect(expanded("Neutrals")).toBe("false");
+  });
+
+  it("starts the foot's Add color on the first open group once the group last added to is renamed while folded", async () => {
+    render(<OpenListHost />);
+    // A third group, so the first open one isn't simply the first.
+    fireEvent.click(screen.getByRole("button", { name: "New group" }));
+    const made = await screen.findByRole("textbox", { name: "Group name" });
+    fireEvent.change(made, { target: { value: "Accents" } });
+    fireEvent.keyDown(made, { key: "Enter" });
+    fireEvent.click(
+      screen.getByRole("button", { name: /^Text and surfaces, \d+$/ })
+    );
+    // Added to last: the group the foot would start on.
+    fireEvent.click(
+      screen.getByRole("button", { name: "Add color to Accents" })
+    );
+    const added = await screen.findByRole("dialog", {
+      name: "Edit New colour",
+    });
+    fireEvent.keyDown(added, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: /^Accents, \d+$/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Brand, \d+$/ }));
+    // Renamed while folded: nothing reopens it under its new name.
+    fireEvent.click(
+      within(await openGroupMenu("Accents")).getByRole("menuitem", {
+        name: "Rename group",
+      })
+    );
+    const field = await screen.findByRole("textbox", { name: "Group name" });
+    fireEvent.change(field, { target: { value: "Highlights" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    fireEvent.click(screen.getByRole("button", { name: "Add color" }));
+    const editor = await screen.findByRole("dialog", { name: "Add a color" });
+    // Not the old name's fallback, the first group, but the open one.
+    expect(
+      within(editor).getByRole("combobox", { name: /^Group, / }).textContent
+    ).toBe("Text and surfaces");
+  });
+
+  it("starts the foot's Add color on the group last opened, and opens it, folded, for the new colour", async () => {
+    render(<OpenListHost />);
+    // Opened, then folded again: still the group last opened.
+    fireEvent.click(
+      screen.getByRole("button", { name: /^Text and surfaces, \d+$/ })
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: /^Text and surfaces, \d+$/ })
+    );
+    expect(expanded("Text and surfaces")).toBe("false");
+    fireEvent.click(screen.getByRole("button", { name: "Add color" }));
+    const editor = await screen.findByRole("dialog", { name: "Add a color" });
+    expect(
+      within(editor).getByRole("combobox", { name: /^Group, / }).textContent
+    ).toBe("Text and surfaces");
+    fireEvent.click(within(editor).getByRole("button", { name: "Add color" }));
+    // Read by its element: focus moved to the new row.
+    await waitFor(() =>
+      expect(
+        document
+          .querySelector(
+            '[data-colour-group="Text and surfaces"] .nx-vars__group-toggle'
+          )
+          ?.getAttribute("aria-expanded")
+      ).toBe("true")
+    );
+    expect(
+      colourGroups(saved).find(group => group.name === "Text and surfaces")
+        ?.identities.length
+    ).toBe(3);
+  });
+
+  it("starts Paste colors on the group last opened, and opens it, folded, for the colours pasted", async () => {
+    render(<OpenListHost />);
+    // Opened, then folded again: still the group last opened.
+    fireEvent.click(
+      screen.getByRole("button", { name: /^Text and surfaces, \d+$/ })
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: /^Text and surfaces, \d+$/ })
+    );
+    expect(expanded("Text and surfaces")).toBe("false");
+    fireEvent.click(screen.getByRole("button", { name: "Paste colors…" }));
+    const box = await screen.findByRole("dialog", { name: "Paste colors" });
+    expect(
+      within(box).getByRole("combobox", { name: "Put new colors in:" })
+        .textContent
+    ).toBe("Text and surfaces");
+    fireEvent.change(within(box).getByLabelText("One color per line"), {
+      target: { value: "Mist #e5e7eb\nFog #d1d5db" },
+    });
+    fireEvent.click(within(box).getByRole("button", { name: "Add 2 colors" }));
+    await waitFor(() => expect(expanded("Text and surfaces")).toBe("true"));
+    const group = colourGroups(saved).find(
+      each => each.name === "Text and surfaces"
+    );
+    expect(
+      group?.identities
+        .slice(-2)
+        .map(
+          identity => saved.tokens.find(token => token.name === identity)?.label
+        )
+    ).toEqual(["Mist", "Fog"]);
+  });
+
+  /**
+   * The header held above the tab, as the Design panel holds it, with a
+   * way to leave the Colours tab and come back to it.
+   */
+  function HeaderHost(): React.JSX.Element {
+    const [set, setSet] = React.useState(SITE);
+    const latest = React.useRef(set);
+    const [shown, setShown] = React.useState(true);
+    const [open, setOpen] = React.useState<ReadonlySet<string>>(
+      () => new Set(["colour-group:Brand"])
+    );
+    const onChange = (next: SiteTokenSet): void => {
+      latest.current = next;
+      saved = next;
+      setSet(next);
+    };
+    const header = useVariablesHeader({
+      onChange,
+      currentTokens: () => latest.current,
+      readOnly: false,
+    });
+    return (
+      <>
+        {header.controls}
+        <button type="button" onClick={() => setShown(now => !now)}>
+          Switch tab
+        </button>
+        {shown ? (
+          <TokensPanel
+            header={header}
+            folds={{
+              folded: { has: group => !open.has(group) },
+              onFold: (group, fold) =>
+                setOpen(now => {
+                  const next = new Set(now);
+                  if (fold) next.delete(group);
+                  else next.add(group);
+                  return next;
+                }),
+            }}
+            tokens={set}
+            currentTokens={() => latest.current}
+            groups={["colours"]}
+            onChange={onChange}
+          />
+        ) : null}
+      </>
+    );
+  }
+
+  it("opens a pasted group once: folded again, it stays folded when the tab is drawn anew", async () => {
+    render(<HeaderHost />);
+    fireEvent.click(screen.getByRole("button", { name: "Paste colors…" }));
+    const box = await screen.findByRole("dialog", { name: "Paste colors" });
+    fireEvent.pointerDown(
+      within(box).getByRole("combobox", { name: "Put new colors in:" }),
+      { button: 0, ctrlKey: false, pointerType: "mouse" }
+    );
+    fireEvent.click(
+      await screen.findByRole("option", { name: "Text and surfaces" })
+    );
+    fireEvent.change(within(box).getByLabelText("One color per line"), {
+      target: { value: "Mist #e5e7eb" },
+    });
+    fireEvent.click(within(box).getByRole("button", { name: "Add 1 color" }));
+    await waitFor(() => expect(expanded("Text and surfaces")).toBe("true"));
+    fireEvent.click(
+      screen.getByRole("button", { name: /^Text and surfaces, \d+$/ })
+    );
+    expect(expanded("Text and surfaces")).toBe("false");
+    fireEvent.click(screen.getByRole("button", { name: "Switch tab" }));
+    fireEvent.click(screen.getByRole("button", { name: "Switch tab" }));
+    await screen.findByRole("button", { name: /^Text and surfaces, \d+$/ });
+    expect(expanded("Text and surfaces")).toBe("false");
+  });
+
+  it("opens a group just made with + New group", async () => {
+    render(<OpenListHost />);
+    fireEvent.click(screen.getByRole("button", { name: "New group" }));
+    const field = await screen.findByRole("textbox", { name: "Group name" });
+    fireEvent.change(field, { target: { value: "Accents" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(expanded("Accents")).toBe("true");
+  });
+});
+
+describe("how a group's ⋯ menu is drawn", () => {
+  it("gives each item an icon and ends with Remove group in the danger color, after a line", async () => {
+    render(<Host />);
+    const menu = await openGroupMenu("Brand");
+    const drawn = [...menu.children].map(child =>
+      child.getAttribute("role") === "separator" ? "—" : child.textContent
+    );
+    expect(drawn).toEqual(["Rename group", "—", "Remove group"]);
+    const entries = within(menu).getAllByRole("menuitem");
+    for (const entry of entries) {
+      expect(entry.querySelector("svg.nx-vars__menu-icon")).not.toBeNull();
+    }
+    expect(entries.at(-1)?.hasAttribute("data-danger")).toBe(true);
+  });
+
+  it("grays Remove group on the only group, saying why", async () => {
+    render(<Host />);
+    fireEvent.click(
+      within(await openGroupMenu("Text and surfaces")).getByRole("menuitem", {
+        name: "Remove group",
+      })
+    );
+    const remove = within(await openGroupMenu("Brand")).getByRole("menuitem", {
+      name: /^Remove group/,
+    });
+    expect(remove.getAttribute("aria-disabled")).toBe("true");
+    expect(remove.textContent).toBe(
+      "Remove group. The only group can't be removed"
+    );
+  });
+});
 
 describe("a group's ⋯ menu", () => {
   it("renames a group in place", async () => {
@@ -425,7 +757,9 @@ describe("a new group's Add color", () => {
     const field = await screen.findByRole("textbox", { name: "Group name" });
     fireEvent.change(field, { target: { value: "Accents" } });
     fireEvent.keyDown(field, { key: "Enter" });
-    fireEvent.click(screen.getByRole("button", { name: "Add color" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Add color to Accents" })
+    );
     await screen.findByRole("dialog", { name: "Edit New colour" });
     expect(listed()).toEqual([
       "Brand: Brand, Accent",

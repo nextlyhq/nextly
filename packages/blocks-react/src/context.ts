@@ -22,6 +22,7 @@ export type {
   FormFieldKind,
   FormReference,
   FormUnavailableDrawing,
+  FormWordsDrawing,
   PageForms,
 } from "./forms-context";
 
@@ -788,6 +789,23 @@ export interface PageContext {
    */
   resolveIcon?: (id: string) => Promise<ResolvedIcon | null>;
   /**
+   * The icon the block styles a block wears carry, if any: the style it
+   * wears of its type, else its type's ★ style, over its type's own style.
+   * A block's own icon goes over it (`drawnIcon`).
+   *
+   * Set by `PageRenderer` from the site's styles the page is compiled with,
+   * so the published page, a preview and the canvas draw the same icon.
+   * Absent where no style carries an icon.
+   *
+   * @experimental
+   */
+  styleIcon?: (block: {
+    readonly type: string;
+    readonly classes?: readonly string[] | undefined;
+  }) =>
+    | { readonly icon: string; readonly iconPlace: "before" | "after" }
+    | undefined;
+  /**
    * Resolve an entry reference to a path, or `null` when it has none.
    *
    * Async for the same reason: the path depends on the referenced entry's slug
@@ -798,6 +816,29 @@ export interface PageContext {
     id: string,
     claim?: ReadClaim
   ): Promise<string | null>;
+  /**
+   * Resolve many entry references at once to the address each is served at
+   * and its title, as a visitor reads the entry: `null` for one the visitor
+   * may not read (a draft, a deleted entry, one its collection's read access
+   * withholds) or that is served at no address. Answered in the order asked.
+   *
+   * For a block that names its links by their entries' titles, such as a
+   * Menu. The entries are read in one batch per collection, not one read per
+   * link, so a long menu costs a page few reads. The title is the field the
+   * collection names its entries with (its `useAsTitle`, else the
+   * conventional names the admin falls back to); absent where it has none.
+   *
+   * Optional: a host without it is asked `resolveEntryPath` for each link,
+   * and the links carry no titles.
+   *
+   * @experimental
+   */
+  resolveEntryLinks?(
+    refs: readonly { readonly collection: string; readonly id: string }[],
+    claim?: ReadClaim
+  ): Promise<
+    readonly ({ readonly path: string; readonly title?: string } | null)[]
+  >;
   /**
    * What a collection list reads ahead for the entries it draws. Absent, each
    * entry's reads are made as it is drawn.
@@ -1038,6 +1079,16 @@ export interface PageContext {
    */
   listNoteActions?: boolean;
   /**
+   * The editor's canvas, where a block is selected by a click on it. Unlike
+   * {@link diagnostics}, absent in a preview of a working draft, which must
+   * behave as the published page does. A disabled Button is drawn
+   * `aria-disabled` here rather than `disabled`, since a disabled control
+   * receives no clicks and could not be selected.
+   *
+   * @experimental
+   */
+  canvas?: boolean;
+  /**
    * The page of the page's paginated list this render draws, and where each
    * of its pages is served. Given by a route that serves a list's pages at
    * their own addresses; absent, every list shows its first page and draws
@@ -1143,6 +1194,23 @@ export interface EntryContentNote {
   /** Drawn in the page's full ink before {@link words}: the entry's title. */
   readonly lead?: string;
   readonly words: string;
+  /**
+   * The one thing the note offers to do about it, drawn as a button after
+   * its words. The canvas acts on a press of it by its `kind`.
+   */
+  readonly action?: EntryContentNoteAction;
+}
+
+/**
+ * What an Entry content block's note offers on the canvas: `use-rich-text`
+ * puts a Rich text block, connected to the collection's rich-text field, in
+ * the block's place. `label` is the button's words.
+ *
+ * @experimental Settles when collection templates ship.
+ */
+export interface EntryContentNoteAction {
+  readonly kind: "use-rich-text";
+  readonly label: string;
 }
 
 /**

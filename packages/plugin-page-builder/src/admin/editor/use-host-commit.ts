@@ -44,7 +44,7 @@ import {
 } from "react-hook-form";
 
 import { usePageLayoutAsk } from "../page-layout";
-import { usePublishOffer } from "../publish-offer";
+import { useBlocksDocuments, usePublishOffer } from "../publish-offer";
 import { useRemovalHold } from "../removal-hold-client";
 import { withValueAtPath } from "../snapshot-merge";
 
@@ -387,6 +387,25 @@ function useUnsavedWorkReport(
 }
 
 /**
+ * The publish question the full-screen editor asks before its own Publish,
+ * about every blocks field the form stores: the form's other blocks fields
+ * are stored with this one, drawn or not, and the editor draws only this one.
+ */
+function useHostPublishQuestions<TFieldValues extends FieldValues>(input: {
+  control: Control<TFieldValues>;
+  name: string;
+  storing: () => BlockDocument;
+  subject: "component" | "page";
+}): JSX.Element {
+  const others = useBlocksDocuments();
+  return usePublishOffer({
+    documents: () => [input.storing(), ...(others?.(input.name) ?? [])],
+    ...usePageLayoutAsk(input.control),
+    subject: input.subject,
+  });
+}
+
+/**
  * Everything the open editor tells the form, in the order it tells it.
  *
  * One hook so the four channels below keep their order relative to one
@@ -510,9 +529,10 @@ export function useHostCommit<TFieldValues extends FieldValues>({
    * that are not live, with the offer to publish them too. Registered after
    * the commit above, so it runs after it and judges the document it stored.
    */
-  const publishOffer = usePublishOffer({
-    documents: () => [storing()],
-    ...usePageLayoutAsk(control),
+  const publishOffer = useHostPublishQuestions({
+    control,
+    name,
+    storing,
     subject: editor.document.kind === "component" ? "component" : "page",
   });
   /*

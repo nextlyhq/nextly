@@ -26,7 +26,7 @@ import * as React from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { ContentWidthControl, typedWidth } from "./content-width-control";
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import { StyleInspectorPanel } from "./style-inspector-panel";
 
 beforeAll(() => {
@@ -194,9 +194,19 @@ describe("the line under the buttons", () => {
     }
   );
 
-  it("says the content runs edge to edge while Full width", () => {
+  it("says the content runs edge to edge once Full width is chosen", () => {
     mount([node("b", "core/box", { contained: false })], "b");
+    // Selected, Full width in force is not explained under the buttons.
+    expect(line()).toBe("");
+    fireEvent.click(screen.getByRole("radio", { name: "Full width" }));
     expect(line()).toBe("Content runs edge to edge.");
+  });
+
+  it("keeps Full width's words in its tooltip", async () => {
+    mount([node("b", "core/box", { contained: false })], "b");
+    fireEvent.pointerMove(screen.getByRole("radio", { name: "Full width" }));
+    const tip = await screen.findByRole("tooltip", {}, { timeout: 2000 });
+    expect(tip.textContent).toContain("Content runs edge to edge.");
   });
 
   it("says a width of the container's own, with the way back", () => {
@@ -232,6 +242,57 @@ describe("the line under the buttons", () => {
       ],
       "inner"
     );
+    expect(line()).toBe("Boxed to 1152px · site default · Change for this box");
+  });
+});
+
+describe("the block the line names", () => {
+  it.each([
+    ["core/box", "box"],
+    ["core/card", "card"],
+    ["core/column", "column"],
+    // Named as one block: "this columns" is no sentence.
+    ["core/columns", "columns block"],
+  ])("offers %s a width of its own, named for it", (type, name) => {
+    mount([node("c", type, { contained: true })], "c");
+    expect(line()).toBe(
+      `Boxed to 1152px · site default · Change for this ${name}`
+    );
+  });
+
+  it.each([
+    ["core/box", "box"],
+    ["core/card", "card"],
+    ["core/column", "column"],
+    // Named as one block: "this columns" is no sentence.
+    ["core/columns", "columns block"],
+  ])("says %s's own width as this one's", (type, name) => {
+    mount([node("c", type, { contained: true, contentWidth: "1400px" })], "c");
+    expect(line()).toBe(`Boxed to 1400px · this ${name} · Use site default`);
+  });
+
+  it("says block on a container another plugin gives, whose name may be a plural", () => {
+    // A plugin's Tiles is a Box under another name: "this tiles" is no
+    // sentence, and the editor can't tell a plural name from a singular one.
+    const box = coreBlocks.find(block => block.name === "core/box");
+    registerBlocks(
+      [
+        {
+          ...box,
+          name: "acme/tiles",
+          editor: { ...box?.editor, label: "Tiles" },
+        },
+      ] as never,
+      { source: "acme" }
+    );
+    mount([node("t", "acme/tiles", { contained: true })], "t");
+    expect(line()).toBe(
+      "Boxed to 1152px · site default · Change for this block"
+    );
+  });
+
+  it("still says section on a Section", () => {
+    mount([node("s", "core/section", { contained: true })], "s");
     expect(line()).toBe(
       "Boxed to 1152px · site default · Change for this section"
     );
@@ -348,13 +409,13 @@ describe("a typed width", () => {
 });
 
 describe("a site variable as the width", () => {
-  it("is chosen from the width field's own menu, a chevron at its end", () => {
+  it("is chosen from the width field's ◇, its saved widths", () => {
     const editor = mount([node("s", "core/section", { contained: true })], "s");
     fireEvent.click(
       screen.getByRole("button", { name: "Change for this section" })
     );
-    const menu = screen.getByRole("button", { name: "Variables for Width" });
-    expect(menu.querySelector(".lucide-chevron-down")).not.toBeNull();
+    const menu = screen.getByRole("button", { name: /^Saved widths: \d+$/ });
+    expect(menu.textContent).toMatch(/^\d+$/);
     expect(menu.querySelector(".lucide-diamond")).toBeNull();
     fireEvent.click(menu);
     fireEvent.click(screen.getByRole("option", { name: /1600px$/ }));
@@ -388,6 +449,7 @@ describe("focus after Unlink", () => {
       tokens: siteTokens("1152px"),
       variables: [],
       held: undefined,
+      blockName: "Section",
       onContained: vi.fn(),
       onWidth: vi.fn(),
     };

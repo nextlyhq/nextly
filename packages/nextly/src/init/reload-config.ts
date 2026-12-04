@@ -169,6 +169,7 @@ import {
   singleHookNamespace,
 } from "../hooks/register-single-hooks";
 import type { HookOwner } from "../hooks/types";
+import { keepAITasksOf } from "../plugins/ai-tasks/registry";
 import {
   currentConfiguredExtensions,
   publishConfiguredExtensions,
@@ -1198,6 +1199,9 @@ function stageConfigHooks(newConfig: {
       registry.setSuspendedOwners(
         [...candidates].filter(owner => !stillRunning.has(owner))
       );
+      // The same plugins' AI tasks: listed and run only while their plugin
+      // still runs, kept for the plugin being turned on again.
+      keepAITasksOf(new Set(runningNames ?? []));
       // A plugin switched off, or on again, may change which plugins keep
       // public addresses unique: the set is read now, as this reload leaves
       // it, and kept after the reload in the order reloads ran, never

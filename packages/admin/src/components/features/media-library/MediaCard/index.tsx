@@ -13,6 +13,9 @@
  *   own Space.
  * - `aria-current` marks the tile whose details are open beside the grid, and
  *   a ring draws it.
+ * - The picture arrives as `MediaPicture` draws it: at once when the browser
+ *   already has it, faded in briefly when it downloads, and loaded at once
+ *   only on the first screen (`eager`).
  *
  * @see types/ui/media-card.ts - MediaCardProps interface
  */
@@ -36,6 +39,8 @@ import {
 import { cn } from "@admin/lib/utils";
 import type { Media } from "@admin/types/media";
 import type { MediaCardProps } from "@admin/types/ui/media-card";
+
+import { MediaPicture } from "./MediaPicture";
 
 /**
  * A tile's props: the card's, and what a double-click on it does, where the
@@ -80,10 +85,12 @@ export function MediaCard({
   onSelectionChange,
   onClick,
   onDoubleClick,
+  eager = false,
   className = "",
 }: MediaTileProps): React.JSX.Element {
-  const [imageError, setImageError] = useState(false);
-  const [imageLoading, setImageLoading] = useState(true);
+  // The address that failed, not a flag: a replaced file comes back under a
+  // new address, which is tried afresh.
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
 
   const MediaTypeIcon = getMediaTypeIcon(media.mimeType);
   const isImage = getMediaType(media.mimeType) === "image";
@@ -91,6 +98,8 @@ export function MediaCard({
   // points at; a document or a video has no alt text to miss.
   const missingAltText = isImage && !media.altText;
   const name = media.originalFilename || media.filename;
+  const src = mediaImageSrc(media, { purpose: "tile" });
+  const imageError = failedSrc === src;
 
   // Handle card click (not checkbox or actions)
   const handleCardClick = () => {
@@ -145,7 +154,9 @@ export function MediaCard({
           inside it, so a fitted thumbnail keeps a wide or tall picture's
           edges, and an older item's square one sits whole beside it. The
           focus ring and the open tile's ring sit on this square, which is
-          what a person reads as the tile. */}
+          what a person reads as the tile. While a picture downloads, this
+          backdrop holds its place: no pulsing block, and nothing moves when
+          it arrives. */}
       <div
         className={cn(
           "relative flex aspect-square items-center justify-center overflow-hidden rounded-lg border bg-muted transition-colors",
@@ -158,27 +169,15 @@ export function MediaCard({
         )}
       >
         {!imageError && media.url && isImage ? (
-          <img
-            src={mediaImageSrc(media, { purpose: "tile" })}
+          <MediaPicture
+            src={src}
             alt={media.altText || name}
-            loading="lazy"
-            decoding="async"
-            onLoad={() => setImageLoading(false)}
-            onError={() => {
-              setImageError(true);
-              setImageLoading(false);
-            }}
-            className={cn(
-              "h-full w-full object-contain transition-opacity duration-300",
-              imageLoading ? "opacity-0" : "opacity-100"
-            )}
+            eager={eager}
+            onError={() => setFailedSrc(src)}
+            className="h-full w-full object-contain"
           />
         ) : null}
 
-        {/* Loading/Error states */}
-        {isImage && imageLoading && !imageError && (
-          <div className="absolute inset-0 animate-pulse bg-accent" />
-        )}
         {(!isImage || imageError) && (
           <MediaTypeIcon className="h-10 w-10 text-muted-foreground" />
         )}

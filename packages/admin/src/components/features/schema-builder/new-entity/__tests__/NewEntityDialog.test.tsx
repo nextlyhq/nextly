@@ -125,13 +125,17 @@ describe("NewEntityDialog", () => {
     );
   });
 
-  it("suggests an icon", async () => {
+  // An icon nobody chose would mark the type unlike one made in code with
+  // none; with no icon the admin marks it as its kind.
+  it("chooses no icon for the person, whatever the name", async () => {
     const { user } = renderDialog();
     expect(
-      screen.getByRole("button", { name: "Icon: Document" })
+      screen.getByRole("button", { name: "Icon: none chosen" })
     ).toBeVisible();
     await user.type(nameInput(), "Product");
-    expect(screen.getByRole("button", { name: "Icon: Package" })).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Icon: none chosen" })
+    ).toBeVisible();
   });
 
   it("searches icons, and keeps the one picked", async () => {
@@ -245,7 +249,8 @@ describe("NewEntityDialog", () => {
         singularName: "Product",
         pluralName: "Products",
         slug: "product",
-        icon: "Package",
+        // No icon was chosen, so none is sent.
+        icon: "",
         // Drafts and publishing start on for a kind that has them.
         status: true,
       }),

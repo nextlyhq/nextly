@@ -12,7 +12,7 @@ import { Lock } from "lucide-react";
 import * as React from "react";
 
 import { isHTMLElement } from "../../canvas/dom-kind";
-import { EDITOR_WORDS } from "../../editor-words";
+import { EDITOR_WORDS } from "../../glossary/editor-words";
 
 /** The region Layers shows the blocks of while it is edited in place. */
 export interface LayersEditedRegion {

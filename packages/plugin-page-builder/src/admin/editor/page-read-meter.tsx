@@ -176,6 +176,9 @@ function withSignal(
   };
 }
 
+/** How the content route finds links' addresses: through the store. */
+const CONTENT_ROUTE_LINKS = { ownResolver: true, resolvesMany: true } as const;
+
 /**
  * What the page reads when published, in the published route's order and by
  * its stages, under one budget of `cap`, drawn inside its Layout.
@@ -210,6 +213,10 @@ export async function countPageReads(
     ),
     draw: element => drawOnce(element, reads.signal),
     ...(cap === undefined ? {} : { cap }),
+    // A page builder page is published by this plugin's content route
+    // (`pageBuilderContent`), which finds a link's address in the address
+    // store: one read per link, and one per batch of a menu's entries.
+    links: CONTENT_ROUTE_LINKS,
   });
 }
 

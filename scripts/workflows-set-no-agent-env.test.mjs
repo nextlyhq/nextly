@@ -47,8 +47,9 @@ const ROOT = fileURLToPath(new URL("../", import.meta.url));
 
 /**
  * Files that READ these variables to tell which coding agent ran a command: the
- * usage-data detector, the catalog that documents its answers, and their tests,
- * which hand the detector a plain object as its environment. None sets a
+ * usage-data detector, the catalog that documents its answers, and the docs page
+ * that lists them, and their tests, which hand the detector a plain object as
+ * its environment. None sets a
  * variable a build would see. Named one by one, so any other file naming a
  * variable is still found, and each must still exist and name one, so a moved
  * or emptied entry fails here rather than excusing nothing.
@@ -59,6 +60,7 @@ const AGENT_DETECTOR_FILES = [
   "packages/telemetry/src/__tests__/agent.test.ts",
   "packages/telemetry/src/__tests__/base-properties.test.ts",
   "packages/telemetry/src/__tests__/no-markers.test.ts",
+  "docs/telemetry.mdx",
 ];
 
 // Room for a listing past the 1 MiB a spawn may print by default.

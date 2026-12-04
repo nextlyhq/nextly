@@ -14,13 +14,19 @@ import {
 } from "@nextlyhq/builder/shell";
 import type { Control, FieldValues } from "react-hook-form";
 
+import { siteSheet } from "../../site-style";
 import { contributedInspector } from "../contributed-blocks";
 
 import { FONTS_SCREEN_VIEW } from "./design-panel";
 import { DocumentSettingsPanel } from "./document-settings-panel";
-import { servicesFor, withSettingMaker } from "./editor-services";
-import { pageAddressOf, type PageFacts } from "./editor-settings";
+import { viewServices, withSettingMaker } from "./editor-services";
+import {
+  openBuilderSets,
+  pageAddressOf,
+  type PageFacts,
+} from "./editor-settings";
 import type { CardVerbs, EditorView } from "./editor-view";
+import { ManageSetsContext } from "./manage-sets";
 import { PageReadMeter, type PageDataCount } from "./page-read-meter";
 import { SelectedRegionCard } from "./region-card";
 import { inspectedVariantsOf } from "./region-editing";
@@ -40,6 +46,22 @@ interface EntryForm<TFieldValues extends FieldValues> {
   pageData: PageDataCount | null;
   /** The Settings place, where a plugin that edits SEO draws the search result. */
   place: SettingsPlace | null;
+}
+
+/**
+ * The right panel's page settings, whose header & footer menu works as
+ * Page settings' does: "Manage headers & footers" opens the Pages panel at
+ * its sets, and "Use a different header on this page" is offered.
+ */
+export function withBuilderSets(
+  view: Pick<EditorView, "requestPanel" | "pages">,
+  panel: React.ReactNode
+): React.JSX.Element {
+  return (
+    <ManageSetsContext.Provider value={() => openBuilderSets(view)}>
+      {panel}
+    </ManageSetsContext.Provider>
+  );
 }
 
 /** The inspector, given the same readings the canvas draws with. */
@@ -96,22 +118,9 @@ export function editorInspector<TFieldValues extends FieldValues>(
       // rather than under it.
       verbs={verbs}
       contentServices={withSettingMaker(
-        servicesFor(
-          view.passages,
-          view.locale,
-          view.readMedia,
-          view.searchMedia,
-          view.entryCollection,
-          view.userId,
-          {
-            entry: view.bindingEntry,
-            page: view.editedDocument,
-            canvas: view.canvasEntry,
-          },
-          // The language the canvas's binding pass is given, its context's,
-          // as the published page's is its route's.
-          canvasRender.context?.locale
-        ),
+        // The language the canvas's binding pass is given, its context's,
+        // as the published page's is its route's.
+        viewServices(view, canvasRender.context?.locale),
         // A placement's "Make this a setting of the component", held for
         // the page's Save.
         view.makeComponentSetting
@@ -134,6 +143,12 @@ export function editorInspector<TFieldValues extends FieldValues>(
               onExit: view.lookEditing.exit,
             },
           })}
+      // The canvas's own render inputs, which a style editor's sample is
+      // compiled from, so the sample draws as the canvas does.
+      sampleRender={{
+        siteStyles: siteSheet(canvasSiteStyle),
+        render: canvasRender,
+      }}
       policy={stylePolicy}
       cascade={styleCascade}
       breakpoints={canvasRender.styleContext.breakpoints}
@@ -202,21 +217,24 @@ export function editorInspector<TFieldValues extends FieldValues>(
       // With nothing selected: the open document's own settings, editing
       // the entry's form as Settings does, saved with the page's draft.
       documentSettings={own =>
-        view.set !== undefined ? (
-          setSettingsOf(view, view.set, own, form.control)
-        ) : (
-          <DocumentSettingsPanel
-            kind={view.initialDocument.kind}
-            own={own}
-            control={form.control as unknown as Control<FieldValues>}
-            onOpenSettings={view.pages.openSettings}
-            address={pageAddressOf(view, form.page)}
-            // The same place Settings' General draws the search result at.
-            place={form.place}
-            // The page's data at every level, so it can always be found.
-            pageData={<PageReadMeter count={form.pageData} place="settings" />}
-          />
-        )
+        view.set !== undefined
+          ? setSettingsOf(view, view.set, own, form.control)
+          : withBuilderSets(
+              view,
+              <DocumentSettingsPanel
+                kind={view.initialDocument.kind}
+                own={own}
+                control={form.control as unknown as Control<FieldValues>}
+                onOpenSettings={view.pages.openSettings}
+                address={pageAddressOf(view, form.page)}
+                // The same place Settings' General draws the search result at.
+                place={form.place}
+                // The page's data at every level, so it can always be found.
+                pageData={
+                  <PageReadMeter count={form.pageData} place="settings" />
+                }
+              />
+            )
       }
     />
   );
@@ -268,6 +286,9 @@ function regionCardOf(view: EditorView): { regionCard?: React.ReactNode } {
             ? undefined
             : view.selectedRegion.selection.clear
         }
+        // A Single's header is chosen in the list of sets, which its card
+        // links to; a page's card never shows the link.
+        onShowSets={() => openBuilderSets(view)}
       />
     ),
   };

@@ -69,8 +69,12 @@ const kept = new Map<string, string>();
 
 // The Collection templates group reads its own routes; tested on its own.
 vi.mock("./collection-templates-group", () => ({
+  TEMPLATES_GROUP: "collection-templates",
   CollectionTemplatesGroup: () => (
-    <section aria-label="Collection templates">
+    <section
+      aria-label="Collection templates"
+      data-pages-group="collection-templates"
+    >
       <button type="button" aria-label="Collection templates, 1" />
     </section>
   ),
@@ -103,6 +107,31 @@ vi.mock("../pages-client", () => ({
     client.renamePage(page, title),
   deletePage: (page: PageReference) => client.deletePage(page),
 }));
+
+/** The site's homepage as the panel reads it, and its set. */
+let homeRead: unknown = {
+  state: "ready",
+  page: null,
+  mode: "pages",
+  pages: "pages",
+};
+const setHomePage = vi.fn<(id: string | null) => Promise<unknown>>();
+vi.mock("../home-page-client", () => ({
+  useHomePage: () => homeRead,
+  useSetHomePage: (onRefused: (error: Error) => void) => (id: string | null) =>
+    setHomePage(id).catch((error: Error) => {
+      onRefused(error);
+      return undefined;
+    }),
+}));
+const toastSuccess = vi.fn();
+vi.mock("@nextlyhq/ui", async importOriginal => {
+  const real = await importOriginal<Record<string, unknown>>();
+  return {
+    ...real,
+    toast: { ...(real.toast as object), success: toastSuccess },
+  };
+});
 
 /** The New page dialog: which collection it was opened for, and what it was told. */
 const newPage = {
@@ -190,6 +219,9 @@ function Harness() {
       <button type="button" onClick={mount.revealSets}>
         Reveal sets
       </button>
+      <button type="button" onClick={mount.revealTemplates}>
+        Reveal templates
+      </button>
       {mount.renderPagesPanel({ unsavedWork })}
     </>
   );
@@ -225,6 +257,9 @@ const address = (id: string, collection = "pages") =>
   `/admin/collections/${collection}/${id}/builder?field=content`;
 
 beforeEach(() => {
+  homeRead = { state: "ready", page: null, mode: "pages", pages: "pages" };
+  setHomePage.mockReset();
+  toastSuccess.mockReset();
   userId = "ada";
   kept.clear();
   reads.length = 0;
@@ -511,6 +546,28 @@ describe("showing the sets", () => {
     );
     await vi.waitFor(() =>
       expect(Element.prototype.scrollIntoView).toHaveBeenCalled()
+    );
+  });
+});
+
+describe("showing Collection templates", () => {
+  it("unfolds the group, brings it into view and focuses its heading", async () => {
+    kept.set("nx-pb-pages-folds:ada", JSON.stringify(["collection-templates"]));
+    const scrolled: Element[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this);
+    };
+    await mount([item("a", "Home")]);
+    await userEvent.click(
+      screen.getByRole("button", { name: "Reveal templates" })
+    );
+    await vi.waitFor(() =>
+      expect(JSON.parse(kept.get("nx-pb-pages-folds:ada") ?? "[]")).toEqual([])
+    );
+    const group = screen.getByRole("region", { name: "Collection templates" });
+    await vi.waitFor(() => expect(scrolled).toContain(group));
+    expect(document.activeElement).toBe(
+      within(group).getByRole("button", { name: "Collection templates, 1" })
     );
   });
 });
@@ -831,5 +888,139 @@ describe("a row's actions", () => {
       "Couldn't duplicate \"About\". You can't add pages."
     );
     expect(navigateTo).not.toHaveBeenCalled();
+  });
+});
+
+describe("the homepage in the Pages panel", () => {
+  const homeIs = (id: string, title: string) => {
+    homeRead = {
+      state: "ready",
+      mode: "pages",
+      pages: "pages",
+      page: {
+        collection: "pages",
+        id,
+        title,
+        slug: "home",
+        status: "published",
+      },
+    };
+  };
+
+  it("pins the homepage first, with a house in place of the page icon", async () => {
+    homeIs("h", "Home");
+    await mount([
+      item("a", "About", { status: "published" }),
+      item("h", "Home", { status: "published" }),
+    ]);
+    const titles = screen
+      .getAllByRole("listitem")
+      .map(li => within(li).getAllByRole("button")[0]?.textContent);
+    expect(titles.slice(0, 2)).toEqual(["Home", "About"]);
+    expect(
+      within(row("Home")).getByRole("img", { name: "Homepage" })
+    ).toBeTruthy();
+    expect(
+      within(row("About")).queryByRole("img", { name: "Homepage" })
+    ).toBeNull();
+  });
+
+  it("sets a published page as the homepage once asked, naming the one it replaces", async () => {
+    homeIs("h", "Home");
+    setHomePage.mockResolvedValue({ page: "a", previous: "h" });
+    await mount([
+      item("h", "Home", { status: "published" }),
+      item("a", "About", { status: "published" }),
+    ]);
+    await choose("About", "Set as homepage…");
+    const dialog = await screen.findByRole("alertdialog");
+    expect(
+      within(dialog).getByText('Set "About" as the homepage?')
+    ).toBeTruthy();
+    expect(
+      within(dialog).getByText('This replaces the current homepage: "Home".')
+    ).toBeTruthy();
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Set homepage" })
+    );
+    await waitFor(() => expect(setHomePage).toHaveBeenCalledWith("a"));
+    await waitFor(() =>
+      expect(toastSuccess).toHaveBeenCalledWith("Homepage updated.")
+    );
+  });
+
+  it("sets nothing when the question is cancelled", async () => {
+    await mount([item("a", "About", { status: "published" })]);
+    await choose("About", "Set as homepage…");
+    const dialog = await screen.findByRole("alertdialog");
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Cancel" })
+    );
+    expect(setHomePage).not.toHaveBeenCalled();
+  });
+
+  it("offers no Set as homepage on the homepage, and keeps its Delete unavailable, saying why", async () => {
+    homeIs("h", "Home");
+    await mount([item("h", "Home", { status: "published" })]);
+    await userEvent.click(
+      screen.getByRole("button", { name: "More for Home" })
+    );
+    await screen.findByRole("menu");
+    expect(
+      screen.queryByRole("menuitem", { name: "Set as homepage…" })
+    ).toBeNull();
+    const remove = screen.getByRole("menuitem", { name: "Delete…" });
+    expect(remove.getAttribute("aria-disabled")).toBe("true");
+    const note = document.getElementById(
+      remove.getAttribute("aria-describedby") ?? ""
+    );
+    expect(note?.textContent).toBe("Set another homepage first");
+  });
+
+  it("keeps Set as homepage unavailable on a draft, saying to publish it first", async () => {
+    await mount([item("d", "Draft", { status: "draft", state: "draft" })]);
+    await userEvent.click(
+      screen.getByRole("button", { name: "More for Draft" })
+    );
+    const entry = await screen.findByRole("menuitem", {
+      name: "Set as homepage…",
+    });
+    expect(entry.getAttribute("aria-disabled")).toBe("true");
+    const note = document.getElementById(
+      entry.getAttribute("aria-describedby") ?? ""
+    );
+    expect(note?.textContent).toBe("Publish this page first");
+    await userEvent.click(entry);
+    expect(setHomePage).not.toHaveBeenCalled();
+  });
+
+  it("offers Set as homepage only on the Pages collection's pages, not another collection's entries", async () => {
+    await mount([
+      item("a", "About", { status: "published" }),
+      item("p", "Post", {
+        collection: "posts",
+        collectionLabel: "Posts",
+        status: "published",
+      }),
+    ]);
+    await userEvent.click(
+      screen.getByRole("button", { name: "More for Post" })
+    );
+    await screen.findByRole("menu");
+    expect(
+      screen.queryByRole("menuitem", { name: "Set as homepage…" })
+    ).toBeNull();
+  });
+
+  it("offers no homepage controls where the site's code serves /", async () => {
+    homeRead = { state: "ready", page: null, mode: "code" };
+    await mount([item("a", "About", { status: "published" })]);
+    await userEvent.click(
+      screen.getByRole("button", { name: "More for About" })
+    );
+    await screen.findByRole("menu");
+    expect(
+      screen.queryByRole("menuitem", { name: "Set as homepage…" })
+    ).toBeNull();
   });
 });

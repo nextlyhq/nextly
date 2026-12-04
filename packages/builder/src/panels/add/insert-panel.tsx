@@ -81,21 +81,29 @@ import {
 import { X } from "lucide-react";
 import * as React from "react";
 
-import { BlockIconMark } from "../../block-icon";
+import { BlockIconMark, ReuseMark } from "../../shared/block-icon";
 import { isElement } from "../../canvas/dom-kind";
 import { entryContentRefusal } from "../../canvas/entry-content-rules";
 import { usePreviewedCollection } from "../../canvas/previewed-entry";
-import { EDITOR_WORDS } from "../../editor-words";
+import { EDITOR_WORDS } from "../../glossary/editor-words";
+import { VERB_WORDS } from "../../glossary/words";
 
 import {
   LibraryNotices,
   SliderNotice,
   type LibraryTier,
 } from "./insert-panel-notices";
-import { useInsertOffers } from "./insert-panel-offers";
+import {
+  offerFor,
+  useInsertOffers,
+  type EntryOffer,
+  type PlaceSwitchFacts,
+} from "./insert-panel-offers";
 import { useSummonAnswer } from "./insert-panel-summon";
 import {
   beginEntryDrag,
+  clickedOffer,
+  familyOf,
   GRID_COLUMNS,
   InsertAnnouncement,
   movesTheHighlight,
@@ -103,16 +111,20 @@ import {
   tileWhere,
   TilePopover,
   TouchGestureHint,
+  useAltAdds,
+  type TilePick,
 } from "./insert-panel-tiles";
 import type { InsertPanelProps } from "./insert-panel-types";
 import { recordInsert, useInsertUsage } from "./insert-usage";
 import {
   categoryHeading,
+  COMPONENT_CATEGORY,
   paletteGroups,
   UNCATEGORISED,
   type InsertEntry,
 } from "./inserter";
 import { searchEntries } from "./inserter-palette";
+import type { PlaceChoice } from "./insertion-candidates";
 
 // The panel's props, its library notices, its tiles and what it offers where
 // live in modules of their own beside it; every name this module exported
@@ -204,6 +216,9 @@ export function InsertPanel({
    * reads a tile by hovering it.
    */
   const [touchPressed, setTouchPressed] = React.useState(false);
+  // The tile chosen last, by a click or Enter: its hover card hides until
+  // another tile is pointed at, so it never covers the block just added.
+  const [picked, setPicked] = React.useState<TilePick | null>(null);
   // The panel's own element, which the popover anchors inside and treats as
   // "not outside".
   const root = React.useRef<HTMLDivElement | null>(null);
@@ -213,8 +228,21 @@ export function InsertPanel({
   const flash = useSummonAnswer(root, summoned, onSummoned);
   // What can be added, where, and the act of adding it: shared with the
   // editor's search, so a row there and a tile here are one answer.
-  const { catalog, rest, announcement, offers, blockSource, insert } =
-    useInsertOffers(offerInputs);
+  // Each tile's offer at the Inside / After switch's half, and the add a
+  // tile's click or Enter makes there, or with Alt at the other half.
+  const {
+    catalog,
+    rest,
+    announcement,
+    offersAtRest,
+    offers,
+    blockSource,
+    switchable,
+    choice,
+    setChoice,
+    add,
+    alt,
+  } = usePanelOffers(offerInputs, root);
   // The field a dragged Entry content block draws, as a click places it,
   // and whether it can be known yet.
   const blocksFields = usePreviewedCollection()?.blocksFields;
@@ -319,10 +347,9 @@ export function InsertPanel({
     <Command
       className="nx-insert-panel__palette"
       shouldFilter={false}
-      label="Insert a block"
-      onKeyDown={event => {
-        if (movesTheHighlight(event)) setMoved("keyboard");
-      }}
+      // The saved sections' list is reached by the words that summon it.
+      label={tab === "sections" ? VERB_WORDS.addSavedSection : "Insert a block"}
+      onKeyDown={paletteKeys(setMoved, alt.onPaletteKeyDown)}
     >
       <PanelSearch
         query={query}
@@ -336,7 +363,11 @@ export function InsertPanel({
         shown={moved !== null}
         groups={groups}
         tokens={tokens}
-        offers={offers}
+        offers={offersAtRest}
+        switchable={switchable}
+        choice={choice}
+        altHeld={alt.held}
+        onChoose={setChoice}
       />
       <LibraryNotices library={library} tier={tierOf(tab)} />
       <SliderNotice shown={searched.sliderAsked} />
@@ -372,6 +403,13 @@ export function InsertPanel({
               const why = token === undefined ? undefined : `${token}-why`;
               // A saved section's picture, drawn in place of the mark.
               const picture = tilePicture(entry, renderPicture);
+              // Linked for a component, Copy for a saved section: said on
+              // the tile, and to a screen reader after what it is.
+              const family = familyOf(entry);
+              const markId =
+                family === undefined || token === undefined
+                  ? undefined
+                  : `${token}-family`;
               return (
                 <CommandItem
                   // `value` is what cmdk reports on selection. The entry id is
@@ -389,7 +427,14 @@ export function InsertPanel({
                       ? undefined
                       : "picture"
                   }
-                  onSelect={() => insert(offer)}
+                  // Added at the switch's half, or with Alt (Option on a
+                  // Mac) at the other; the Alt of a click is read as it
+                  // arrives, since the primitives' click hands over no event.
+                  onSelect={() => {
+                    setPicked({ entryId: entry.id });
+                    add(entry.id);
+                  }}
+                  onClickCapture={alt.onTileClickCapture}
                   /*
                    * NAMED by the block and DESCRIBED by its sentence, rather
                    * than named by the two run together.
@@ -408,9 +453,13 @@ export function InsertPanel({
                    * still matches what is written on the tile.
                    */
                   aria-label={entry.label}
-                  aria-describedby={
-                    aside === undefined ? token : `${why} ${token}`
-                  }
+                  aria-describedby={[
+                    aside === undefined ? undefined : why,
+                    token,
+                    markId,
+                  ]
+                    .filter(part => part !== undefined)
+                    .join(" ")}
                   // Greyed by the stylesheet. Not `disabled`: see this
                   // module's documentation on why a refused tile stays
                   // reachable.
@@ -467,7 +516,20 @@ export function InsertPanel({
                   }}
                 >
                   {picture ?? <BlockIconMark icon={entry.icon} size={20} />}
-                  <span className="nx-insert-panel__label">{entry.label}</span>
+                  {family === undefined ? (
+                    <span className="nx-insert-panel__label">
+                      {entry.label}
+                    </span>
+                  ) : (
+                    // The name keeps the tile's width, and the mark sits
+                    // under it, or on a saved section's picture.
+                    <span className="nx-insert-panel__named">
+                      <span className="nx-insert-panel__label">
+                        {entry.label}
+                      </span>
+                      <ReuseMark family={family} id={markId} />
+                    </span>
+                  )}
                   {/* Kept in the tile and not drawn: `aria-describedby`
                       needs an element to point at, and keeping it here is what
                       stops a tile and the sentence describing it from being
@@ -490,7 +552,13 @@ export function InsertPanel({
         shown={moved !== null}
         groups={groups}
         tokens={tokens}
-        offers={offers}
+        // At rest: the card lays the switch's half and Alt over each offer
+        // as the add does, so it says where a click lands.
+        offers={offersAtRest}
+        switchable={switchable}
+        choice={choice}
+        altHeld={alt.held}
+        picked={picked}
         root={root}
         renderPreview={renderPreview}
         document={editor.document}
@@ -669,11 +737,28 @@ function tilePicture(
 /**
  * A group's heading. Patterns that declared no category are the Sections
  * tab's remainder, so they read as more sections rather than more blocks.
+ *
+ * The components' heading and every saved sections heading say their family
+ * once, as each tile under them does.
  */
-function groupHeading(category: string, tab: PanelTab): string {
-  return tab === "sections" && category === UNCATEGORISED
-    ? `More ${TAB_WORDS.sections}`
-    : categoryHeading(category);
+function groupHeading(category: string, tab: PanelTab): React.ReactNode {
+  const text =
+    tab === "sections" && category === UNCATEGORISED
+      ? `More ${TAB_WORDS.sections}`
+      : categoryHeading(category);
+  const family =
+    tab === "sections"
+      ? "copy"
+      : category === COMPONENT_CATEGORY
+        ? "linked"
+        : undefined;
+  if (family === undefined) return text;
+  return (
+    <span className="nx-insert-panel__heading">
+      <span className="nx-insert-panel__heading-text">{text}</span>
+      <ReuseMark family={family} />
+    </span>
+  );
 }
 
 /** What the list says when it shows nothing: the tab is empty, or the query matched nothing. */
@@ -684,4 +769,113 @@ function emptyStateText(tab: PanelTab, query: string): string {
   return tab === "sections"
     ? `No ${word} yet.`
     : `No ${word} can be added here.`;
+}
+
+/**
+ * What the panel offers, as the editor's search does, with the switch's
+ * chosen half and the add it makes laid over it.
+ */
+function usePanelOffers(
+  offerInputs: Parameters<typeof useInsertOffers>[0],
+  root: React.RefObject<HTMLElement | null>
+) {
+  // The Inside / After offers are judged for this panel only, the one
+  // surface with the switch.
+  const offered = useInsertOffers({ ...offerInputs, choices: true });
+  const placing = usePlaceChoice({
+    selectedId: offerInputs.editor.selectedId,
+    offersAtRest: offered.offers,
+    switchable: offered.switchable,
+    insert: offered.insert,
+    root,
+  });
+  return { ...offered, offersAtRest: offered.offers, ...placing };
+}
+
+/**
+ * The half of the Inside / After switch the author flipped it to (it holds
+ * for the next add only, and a new selection puts it back), each entry's
+ * offer at that half, so the tiles, their descriptions and the hover card say
+ * where a click now goes, and the add a tile's click or Enter makes: at the
+ * chosen half, or with Alt (Option on a Mac) at the other one.
+ */
+function usePlaceChoice({
+  selectedId,
+  offersAtRest,
+  switchable,
+  insert,
+  root,
+}: {
+  selectedId: string | null;
+  offersAtRest: ReadonlyMap<string, EntryOffer>;
+  switchable: PlaceSwitchFacts | undefined;
+  insert: (offer: EntryOffer | undefined) => boolean;
+  root: React.RefObject<HTMLElement | null>;
+}) {
+  const [choice, setChoice] = useChosenPlace(selectedId);
+  const alt = useAltAdds(root);
+  const offers = React.useMemo(
+    () => offersAt(offersAtRest, choice),
+    [offersAtRest, choice]
+  );
+  const add = (entryId: string): void => {
+    const chosen = clickedOffer(
+      offersAtRest.get(entryId),
+      choice,
+      switchable,
+      alt.take()
+    );
+    // The switch goes back to its default after an add, and keeps its flip
+    // when nothing was added (a tile the chosen half refuses, or an insert
+    // the store refuses).
+    if (insert(chosen)) setChoice(undefined);
+  };
+  return { choice, setChoice, offers, add, alt };
+}
+
+/**
+ * The half of the switch the author chose, until the next add or a new
+ * selection: one add, never a mode an author forgets they set.
+ */
+function useChosenPlace(
+  selectedId: string | null
+): readonly [
+  PlaceChoice | undefined,
+  (choice: PlaceChoice | undefined) => void,
+] {
+  const [choice, setChoice] = React.useState<PlaceChoice | undefined>();
+  const [chosenFor, setChosenFor] = React.useState(selectedId);
+  if (chosenFor !== selectedId) {
+    setChosenFor(selectedId);
+    setChoice(undefined);
+  }
+  return [choice, setChoice];
+}
+
+/** Each offer at the chosen half, or the offers as they are with none chosen. */
+function offersAt(
+  offers: ReadonlyMap<string, EntryOffer>,
+  choice: PlaceChoice | undefined
+): ReadonlyMap<string, EntryOffer> {
+  if (choice === undefined) return offers;
+  const chosen = new Map<string, EntryOffer>();
+  for (const [id, offer] of offers) {
+    chosen.set(id, offerFor(offer, choice) ?? offer);
+  }
+  return chosen;
+}
+
+/**
+ * The palette's own key handling: a key that moves the highlight marks the
+ * panel as moved by the keyboard, and Enter notes whether Alt was held for
+ * the add it starts.
+ */
+function paletteKeys(
+  setMoved: (moved: "keyboard") => void,
+  noteAlt: (event: React.KeyboardEvent) => void
+): (event: React.KeyboardEvent) => void {
+  return event => {
+    if (movesTheHighlight(event)) setMoved("keyboard");
+    noteAlt(event);
+  };
 }

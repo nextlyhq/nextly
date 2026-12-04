@@ -128,7 +128,7 @@ for (const dialect of getConfiguredTestDialects()) {
 
       // Local storage writes the file, and a `.gitignore` for the uploads
       // folder two levels above it: both below the instance's own folder.
-      expect(await filesBelow(join(t.basePath, "public/uploads"))).not.toEqual(
+      expect(await filesBelow(join(t.basePath, ".nextly/uploads"))).not.toEqual(
         []
       );
       expect(await filesBelow(workingDir)).toEqual([]);

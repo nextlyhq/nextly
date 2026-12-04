@@ -142,6 +142,23 @@ export interface NamedClass {
    * @experimental
    */
   fluidSizes?: Readonly<Record<string, FluidSizes>>;
+  /**
+   * On a block style, an icon its blocks draw beside their text, by id
+   * (`lucide:arrow-right`), as a block's own icon is stored. Not a style
+   * value: nothing compiled reads it. The renderer reads it of the style a
+   * block wears (`styleIconsOf`), and a block's own icon, or its "No icon",
+   * goes over it (`drawnIcon`).
+   *
+   * @experimental
+   */
+  icon?: string;
+  /**
+   * Where the style's icon sits, before or after the text: after when
+   * absent. Stored only with an icon.
+   *
+   * @experimental
+   */
+  iconPlace?: "before" | "after";
 }
 
 /**
