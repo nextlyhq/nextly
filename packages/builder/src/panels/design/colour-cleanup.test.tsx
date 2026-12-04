@@ -295,6 +295,47 @@ describe("Clean up unused…", () => {
       ).toHaveProperty("disabled", true);
     });
 
+    it("asks one part at a time, and stops at the first that can't be read", async () => {
+      // More of the site's own colours than one read asks about.
+      const many: SiteTokenSet = {
+        tokens: [
+          ...SITE.tokens,
+          ...Array.from({ length: 60 }, (_, at) =>
+            colour(`extra-${String(at)}`, `Extra ${String(at)}`)
+          ),
+        ],
+      };
+      const uncounted = vi.fn<NonNullable<VariablesAccess["uncounted"]>>(
+        async () => ({ checked: false })
+      );
+      render(
+        <TokensPanel
+          tokens={many}
+          currentTokens={() => many}
+          onChange={() => {}}
+          supplied={BUILT_IN}
+          groups={["colours"]}
+          search=""
+          usage={forGood(uncounted)}
+          usedOnPage={new Set(["color.on-page"])}
+          readOnly={false}
+          onCleanUp={async () => done([])}
+        />
+      );
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Clean up unused…" })
+      );
+      const dialog = await screen.findByRole("dialog");
+      expect(await within(dialog).findByText(UNSAFE)).toBeDefined();
+      // The first part answered unread, so no second is asked: the wait is
+      // one bounded read, not one per part.
+      expect(uncounted).toHaveBeenCalledTimes(1);
+      expect(uncounted.mock.calls[0]?.[0]).toHaveLength(50);
+      expect(
+        within(dialog).getByRole("button", { name: "Remove 0 colors" })
+      ).toHaveProperty("disabled", true);
+    });
+
     it("never waits on a count once nothing is counting, even with no way to read those pages", async () => {
       render(<Panel onCleanUp={async () => done([])} usage={forGood()} />);
       fireEvent.click(
