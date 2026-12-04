@@ -705,7 +705,7 @@ export function PublishPartsDialog(
     props.asksReason === true ? "" : null
   );
   const returnFocus = useReturnFocusOnClose(open);
-  const backFromReason = useFocusBackFromReason(reason);
+  const backFromReason = useFocusBackFromReason(reason, setReason);
   const translated = languages.length > 0;
   const parts = useDescribedParts({
     open,
@@ -843,10 +843,7 @@ export function PublishPartsDialog(
           <ReasonFooter
             ready={readyPastReview && reason.trim() !== ""}
             pending={move.pending}
-            onBack={() => {
-              setReason(null);
-              backFromReason.cameBack();
-            }}
+            onBack={backFromReason.back}
             onConfirm={() => void confirmWithoutReview(reason.trim())}
           />
         ) : (
@@ -1042,9 +1039,13 @@ function ReasonFooter({
  * Focus on the way back from the reason publishing without review asks for: the reason takes
  * "Publish without review…" off the page, so Back gives focus to it again once it is drawn.
  */
-function useFocusBackFromReason(reason: string | null): {
+function useFocusBackFromReason(
+  reason: string | null,
+  setReason: (reason: string | null) => void
+): {
   ref: RefObject<HTMLButtonElement | null>;
-  cameBack: () => void;
+  /** Leaves the reason, and gives focus back once the button is drawn again. */
+  back: () => void;
 } {
   const ref = useRef<HTMLButtonElement | null>(null);
   const [back, setBack] = useState(false);
@@ -1053,7 +1054,13 @@ function useFocusBackFromReason(reason: string | null): {
     ref.current?.focus();
     setBack(false);
   }, [back, reason]);
-  return { ref, cameBack: () => setBack(true) };
+  return {
+    ref,
+    back: () => {
+      setReason(null);
+      setBack(true);
+    },
+  };
 }
 
 /** Cancel, publish without review where that is offered, or move the parts chosen. */

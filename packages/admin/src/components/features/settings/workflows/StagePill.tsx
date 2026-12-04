@@ -31,7 +31,7 @@ export interface StagePillProps {
  * palette as itself, or a hollow ring for a stage with none. The one drawing of
  * a stage's colour, used in its pill and beside its name in a line of text.
  */
-export function StageDot({
+function StageDot({
   colour,
 }: {
   colour: string | null | undefined;
