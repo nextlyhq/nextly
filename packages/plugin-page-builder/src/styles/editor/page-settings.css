@@ -23,8 +23,12 @@
 }
 
 /* ---------------------------------------------------------------- dialog */
-/* One height for every tab, so moving between them never resizes it. */
-.nx-pb-page-settings {
+/*
+ * One height for every tab, so moving between them never resizes it. Site
+ * settings' dialog is drawn the same.
+ */
+.nx-pb-page-settings,
+.nx-pb-site-settings {
   display: flex;
   flex-direction: column;
   gap: 0;
@@ -33,7 +37,8 @@
   padding: 0;
 }
 
-.nx-pb-page-settings__header {
+.nx-pb-page-settings__header,
+.nx-pb-site-settings__header {
   padding-inline: 1.5rem;
   padding-top: 1.5rem;
 }
@@ -51,11 +56,16 @@
   min-height: 0;
 }
 
-.nx-pb-page-settings__body {
+.nx-pb-page-settings__body,
+.nx-pb-site-settings__body {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 1rem 1.5rem 1.5rem;
+  padding: 0 1.5rem 1.5rem;
+}
+
+.nx-pb-page-settings__body {
+  padding-top: 1rem;
 }
 
 /* Said once at the top while the page takes no edits. */

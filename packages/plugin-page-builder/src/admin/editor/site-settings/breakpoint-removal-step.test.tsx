@@ -824,7 +824,7 @@ describe("removing a breakpoint in Settings", () => {
     );
     const card = screen.getByText("Card").closest("li");
     expect(card?.textContent).toContain("every width");
-    expect(card?.className).toContain("line-through");
+    expect(card?.className).toContain("nx-pb-bp-step__size--removed");
   });
 });
 

@@ -966,6 +966,11 @@ Every handler receives its own `value` and a `data` object at the field's own
 nesting level: for a field inside a group or a repeater, the containing row
 rather than the top-level document.
 
+A field's hooks are not handed the hook `context`, so they cannot tell an
+[update's dry run](/docs/configuration/collections#an-updates-dry-run-and-outside-effects)
+from an update. Its `beforeValidate` and `beforeChange` run in a dry run, so
+keep them to working out the value; its `afterChange` does not run in one.
+
 **Before the write** (`beforeValidate`, `beforeChange`), `data` is the record
 as transformed so far, not a copy of what the caller sent. On an ordinary
 create that means the request with field defaults applied before any hook
