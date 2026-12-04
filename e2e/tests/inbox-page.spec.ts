@@ -19,7 +19,7 @@ import { expect, type Page, type Route } from "@playwright/test";
 import { gotoAdmin, type Theme } from "./support/admin";
 import { emptyScanReason, scanAxe } from "./support/axe-scan.mjs";
 import { waitForShellAnswers } from "./support/shell-geometry";
-import { test } from "./support/test";
+import { includingHidden, test } from "./support/test";
 
 interface Item {
   id: string;
@@ -296,7 +296,10 @@ test("at 390px the Inbox in the menu drawer opens the page, which fits", async (
   await drawer.getByTestId("inbox-button").click();
   await expect(page).toHaveURL(/\/admin\/inbox$/);
   // A page, not a popover over the drawer.
-  await expect(page.getByRole("tablist", { name: "Inbox" })).toHaveCount(0);
+  // Absent even hidden: no popover was mounted at all.
+  await expect(
+    includingHidden(page).getByRole("tablist", { name: "Inbox" })
+  ).toHaveCount(0);
   await expect(page.getByRole("list", { name: "For you" })).toBeVisible();
   const sideways = await page.evaluate(
     () => document.documentElement.scrollWidth > window.innerWidth
@@ -351,7 +354,10 @@ test("the page opens by its address while a plugin hides the Inbox button", asyn
   );
   await gotoAdmin(page, "/inbox");
   await waitForShellAnswers(page);
-  await expect(page.getByTestId("inbox-button")).toHaveCount(0);
+  // Not drawn at all, hidden included: the plugin hides the button itself.
+  await expect(includingHidden(page).getByTestId("inbox-button")).toHaveCount(
+    0
+  );
   await expect(
     page.getByRole("heading", { level: 1, name: "Inbox" })
   ).toBeVisible();
