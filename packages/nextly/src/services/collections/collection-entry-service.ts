@@ -1381,6 +1381,8 @@ export class CollectionEntryService extends BaseService {
    * Only the restore write holds the key, so the seam refuses any other caller
    * that reaches it through this facade.
    */
+  // Reached only through the DI container, which the dead-code gate cannot trace.
+  // fallow-ignore-next-line unused-class-member
   restoreEntryOnTx(
     ...args: Parameters<CollectionMutationService["restoreEntryOnTx"]>
   ): ReturnType<CollectionMutationService["restoreEntryOnTx"]> {

@@ -224,12 +224,12 @@ import {
 } from "../../content-events/write-event";
 import { dashboardPinsPresent } from "../../dashboard/dashboard-pins";
 import { transactionTableProbe } from "../../dashboard/table-presence";
-import { changedPaths } from "../../data/restore-write/changed-paths";
 import {
   assertRestoreWriteKey,
   type RestoreWriteKey,
 } from "../../data/restore-write/restore-write-key";
 import {
+  refusalOf,
   restoredChangerColumns,
   restoreIssuesOf,
   uniqueIssues,
@@ -243,6 +243,10 @@ import {
   insertRestoredLanguageRow,
   storeRestoredHistory,
 } from "../../data/restore-write/restored-rows";
+import {
+  type SilentPasses,
+  silentChangeIssues,
+} from "../../data/restore-write/silent-changes";
 import type {
   RestoredEntry,
   RestoreIssue,
@@ -24081,11 +24085,7 @@ export class CollectionMutationService extends BaseService {
     assertRestoreWriteKey(key);
     const slug = entry.slug;
     const executor = tx.getDrizzle();
-    const refused = (issues: RestoreIssue[]): RestoreWriteAnswer => ({
-      restored: false,
-      entry: { kind: "collection", slug, id: String(entry.id) },
-      issues,
-    });
+    const refused = refusalOf("collection", slug, entry.id);
     await refuseWriteIfRemovedFromCode("collection", slug, { executor });
     // Held as every entry write is, against a Builder save changing the
     // collection's fields under it (`holdForEntryWrite`).
@@ -24583,34 +24583,25 @@ export class CollectionMutationService extends BaseService {
     const executor = tx.getDrizzle();
     const reach = await this.passwordReach(args.fields, executor);
     const grants = this.callerGrants(args.person, undefined, executor);
+    const passes: SilentPasses = {
+      hashPasswords: data => hashPasswordFieldValues(data, args.fields, reach),
+      applyFieldAccess: data =>
+        this.applyCreateFieldRules(
+          {
+            collectionName: args.slug,
+            user: args.person,
+            overrideAccess: false,
+          },
+          data,
+          grants
+        ),
+    };
     const issues: RestoreIssue[] = [];
     for (const document of args.documents) {
       const locale = document.locale;
-      const hashed = detachData(document.values);
-      await hashPasswordFieldValues(hashed, args.fields, reach);
-      for (const path of changedPaths(document.values, hashed)) {
-        issues.push({
-          path,
-          code: "PASSWORD_NOT_RESTORED",
-          message:
-            "A password is never restored. Leave it out, and set it again once the entry is back.",
-          locale,
-        });
-      }
-      const allowed = detachData(document.values);
-      await this.applyCreateFieldRules(
-        { collectionName: args.slug, user: args.person, overrideAccess: false },
-        allowed,
-        grants
+      issues.push(
+        ...(await silentChangeIssues(document.values, locale, passes, "entry"))
       );
-      for (const path of changedPaths(document.values, allowed)) {
-        issues.push({
-          path,
-          code: "FIELD_NOT_WRITABLE",
-          message: "The person this restore runs for may not set this field.",
-          locale,
-        });
-      }
       const localeCtx =
         locale === null
           ? undefined

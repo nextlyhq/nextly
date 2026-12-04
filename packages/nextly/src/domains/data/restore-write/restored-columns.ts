@@ -6,7 +6,12 @@
  */
 import { NextlyError } from "../../../errors/nextly-error";
 
-import type { RestoredChanger, RestoreIssue } from "./types";
+import type {
+  RestoredChanger,
+  RestoredEntityKind,
+  RestoreIssue,
+  RestoreWriteAnswer,
+} from "./types";
 
 /**
  * A row's three changer columns as the source held them. A row the source
@@ -56,5 +61,18 @@ export function uniqueIssues(issues: readonly RestoreIssue[]): RestoreIssue[] {
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
+  });
+}
+
+/** The answer refusing one entry with the issues it is handed, naming it. */
+export function refusalOf(
+  kind: RestoredEntityKind,
+  slug: string,
+  id: unknown
+): (issues: RestoreIssue[]) => RestoreWriteAnswer {
+  return issues => ({
+    restored: false,
+    entry: { kind, slug, id: String(id) },
+    issues,
   });
 }

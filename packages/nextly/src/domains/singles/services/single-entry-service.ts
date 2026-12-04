@@ -312,6 +312,8 @@ export class SingleEntryService extends BaseService {
    * `SingleMutationService.restoreSingleOnTx`. Only the restore write holds
    * the key, so the seam refuses any other caller that reaches it here.
    */
+  // Reached only through the DI container, which the dead-code gate cannot trace.
+  // fallow-ignore-next-line unused-class-member
   restoreSingleOnTx(
     ...args: Parameters<SingleMutationService["restoreSingleOnTx"]>
   ): ReturnType<SingleMutationService["restoreSingleOnTx"]> {
@@ -319,6 +321,8 @@ export class SingleEntryService extends BaseService {
   }
 
   /** What a restore of this Single needs made ready before its transaction. */
+  // Reached only through the DI container, which the dead-code gate cannot trace.
+  // fallow-ignore-next-line unused-class-member
   prepareSingleRestore(slug: string): Promise<void> {
     return this.mutationService.prepareSingleRestore(slug);
   }
