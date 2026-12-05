@@ -93,7 +93,15 @@ import {
 import { emptyDirectory, isDirectoryNotEmpty } from "./utils/fs";
 import { scriptRunner } from "./utils/package-manager-commands";
 import { pluginNodeRefusal } from "./utils/plugin-node";
-import { copyTemplate, resolveTemplatePath } from "./utils/template";
+import {
+  NEXTLY_NATIVE_BUILD_DEPENDENCIES,
+  copyTemplate,
+  resolveTemplatePath,
+} from "./utils/template";
+import {
+  enclosingPnpmWorkspace,
+  joinWorkspaceMessage,
+} from "./utils/workspace";
 
 /**
  * Pick a safe project name when the user has chosen "install in cwd".
@@ -190,6 +198,11 @@ export async function createNextly(
   options: CreateNextlyOptions = {}
 ): Promise<void> {
   const { defaults = false, skipInstall = false, useYalc = false } = options;
+  // Whether this run installs the project's dependencies: not with
+  // --skip-install, nor for a new project inside a pnpm workspace, which is
+  // installed from that workspace's root once the person adds it there.
+  let installSkipped = skipInstall;
+  let joinsWorkspace = false;
   // Masked in every message: an error can echo back any of them.
   const commandArguments = options.commandArguments ?? process.argv.slice(2);
   // Where the project's Nextly packages come from, decided once: this CLI's
@@ -718,8 +731,8 @@ export async function createNextly(
 
   // A new project's package manager, settled here before any file is written
   // and kept by detection below: the scaffold writes pnpm-workspace.yaml for
-  // its build allowlist whatever manager installs it, so reading the files
-  // back would answer differently.
+  // its build allowlist when pnpm installs it, so reading the files back
+  // could answer differently from the manager that was chosen.
   let scaffoldPackageManager: PackageManager | undefined;
 
   if (isFreshProject && projectName) {
@@ -790,6 +803,27 @@ export async function createNextly(
       if (!installInCwd) cwd = targetDir;
 
       s.stop("Project scaffolded");
+
+      // Inside a pnpm workspace the project gets no workspace file of its
+      // own (copyTemplate leaves it out), so the person adds it to theirs.
+      const workspace =
+        scaffoldPackageManager === "pnpm"
+          ? await enclosingPnpmWorkspace(targetDir)
+          : undefined;
+      if (workspace) {
+        // With no workspace file of its own, a pnpm install here would
+        // install the workspace above it instead, or refuse the native
+        // builds that workspace has not allowed; so nothing is installed.
+        installSkipped = true;
+        joinsWorkspace = true;
+        p.log.info(
+          joinWorkspaceMessage(
+            workspace,
+            targetDir,
+            NEXTLY_NATIVE_BUILD_DEPENDENCIES
+          )
+        );
+      }
     } catch (error) {
       s.stop("Scaffolding failed");
       // Roll back only when this CLI run created the target subdirectory
@@ -911,8 +945,12 @@ export async function createNextly(
 
   // --- Install dependencies ---
 
-  if (skipInstall) {
-    p.log.warn("Skipping dependency installation (--skip-install)");
+  if (installSkipped) {
+    p.log.warn(
+      joinsWorkspace
+        ? "Not installing dependencies here: this project is installed from the pnpm workspace above it, once it is added there."
+        : "Skipping dependency installation (--skip-install)"
+    );
     // The person installs by hand next, so the version that launched this
     // is recorded for that install, as the installer records it otherwise.
     if (!isFreshProject) {
@@ -1050,7 +1088,7 @@ export async function createNextly(
     projectType,
     approach,
   });
-  if (initialMigration && !skipInstall) {
+  if (initialMigration && !installSkipped) {
     const s = p.spinner();
     s.start("Writing the first migration from your config...");
     const failed = await writeInitialMigration(cwd, projectInfo.packageManager);
@@ -1105,7 +1143,7 @@ export async function createNextly(
       `  Use it in an app: add ${pc.dim("myPlugin()")} to ${pc.dim("plugins")} in nextly.config.ts.`
     );
   } else {
-    if (initialMigration && skipInstall) {
+    if (initialMigration && installSkipped) {
       // Run once the dependencies are installed: the build's `nextly migrate`
       // applies the migration this writes from the config.
       lines.push(`  ${pc.bold(initialMigrationCommand(pm))}`);

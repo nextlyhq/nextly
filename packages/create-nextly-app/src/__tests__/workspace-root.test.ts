@@ -11,12 +11,36 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 
 import { approveNativeBuilds } from "../installers/native-build-approvals";
 import { detectAppPackageManager, detectProject } from "../utils/detect";
-import { NEXTLY_NATIVE_BUILD_DEPENDENCIES } from "../utils/template";
+import {
+  NEXTLY_NATIVE_BUILD_DEPENDENCIES,
+  writePnpmWorkspaceYaml,
+} from "../utils/template";
+
+import { ui } from "./clack-recorder";
+import {
+  HERMETIC,
+  USER_AGENTS,
+  captureConsole,
+  installFakeManagers,
+  printed,
+  runCli,
+} from "./scaffold-harness";
+
+vi.mock("@clack/prompts", async () =>
+  (await import("./clack-recorder")).clack()
+);
+vi.mock("@nextlyhq/telemetry", async () =>
+  (await import("./clack-recorder")).telemetry()
+);
+import {
+  enclosingPnpmWorkspace,
+  joinWorkspaceMessage,
+} from "../utils/workspace";
 
 let repo: string;
 const originalUserAgent = process.env.npm_config_user_agent;
@@ -207,5 +231,115 @@ describe("where an app's build approvals go", () => {
         NEXTLY_NATIVE_BUILD_DEPENDENCIES.map(dep => [dep, true])
       ),
     });
+  });
+});
+
+describe("a new project's pnpm-workspace.yaml", () => {
+  const written = async (dir: string) =>
+    readFile(join(dir, "pnpm-workspace.yaml"), "utf8").then(
+      () => true,
+      () => false
+    );
+
+  it("is written for pnpm, with the build allowlist", async () => {
+    const dir = await app("my-site");
+    await writePnpmWorkspaceYaml(dir, "pnpm");
+    expect(await written(dir)).toBe(true);
+  });
+
+  it("is not written for npm, Yarn or Bun, which never read it", async () => {
+    for (const manager of ["npm", "yarn", "bun"] as const) {
+      const dir = await app(`site-${manager}`);
+      await writePnpmWorkspaceYaml(dir, manager);
+      expect(await written(dir), manager).toBe(false);
+    }
+  });
+
+  it("is not written inside another pnpm workspace, which the person is told how to join", async () => {
+    await file("pnpm-workspace.yaml", "packages:\n  - packages/*\n");
+    const dir = await app("apps/my-site");
+    expect(await enclosingPnpmWorkspace(dir)).toBe(repo);
+    await writePnpmWorkspaceYaml(dir, "pnpm");
+    expect(await written(dir)).toBe(false);
+
+    const message = joinWorkspaceMessage(
+      repo,
+      dir,
+      NEXTLY_NATIVE_BUILD_DEPENDENCIES
+    );
+    expect(message).toContain(`inside the pnpm workspace at ${repo}`);
+    expect(message).toContain('Add "apps/my-site" to the packages list');
+    for (const dep of NEXTLY_NATIVE_BUILD_DEPENDENCIES) {
+      expect(message).toContain(dep);
+    }
+  });
+
+  it("leaves a project the workspace excludes standing alone, with its own file", async () => {
+    await file(
+      "pnpm-workspace.yaml",
+      "packages:\n  - packages/*\n  - '!packages/legacy/**'\n"
+    );
+    const dir = await app("packages/legacy/my-site");
+    expect(await enclosingPnpmWorkspace(dir)).toBeUndefined();
+    await writePnpmWorkspaceYaml(dir, "pnpm");
+    expect(await written(dir)).toBe(true);
+  });
+
+  it("takes a workspace file that declares no packages for no workspace", async () => {
+    // The allowlist file a scaffold writes has an empty packages list.
+    await file("pnpm-workspace.yaml", "packages: []\nallowBuilds: {}\n");
+    const dir = await app("my-site");
+    expect(await enclosingPnpmWorkspace(dir)).toBeUndefined();
+    await writePnpmWorkspaceYaml(dir, "pnpm");
+    expect(await written(dir)).toBe(true);
+  });
+});
+
+describe("a new project made inside a pnpm workspace", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
+
+  it("is not installed where it sits, and the person is told to add it to the workspace", async () => {
+    ui.reset();
+    captureConsole();
+    await file("pnpm-workspace.yaml", "packages:\n  - packages/*\n");
+    const apps = await app("apps");
+    const fakes = await installFakeManagers(repo);
+    vi.stubEnv("npm_config_user_agent", USER_AGENTS.pnpm);
+
+    const code = await runCli(
+      ["my-site", "-t", "blank", "-d", "sqlite", "--yes", ...HERMETIC],
+      { cwd: apps }
+    );
+
+    expect(code).toBe(0);
+    // An install here would resolve the workspace above, which does not list
+    // the project yet, and install that instead.
+    const installs = (await fakes.calls()).filter(call =>
+      ["install", "i", "add"].includes(call.args[0] ?? "")
+    );
+    expect(installs).toEqual([]);
+    const said = [...ui.out, ...printed].join("\n");
+    expect(said).toContain(`inside the pnpm workspace at ${repo}`);
+    expect(said).toContain('Add "apps/my-site" to the packages list');
+    expect(said).toContain("Not installing dependencies here");
+    const project = join(apps, "my-site");
+    // Neither the workspace file nor the .npmrc that only undoes its side
+    // effect: the project belongs to the workspace above it.
+    for (const name of ["pnpm-workspace.yaml", ".npmrc"]) {
+      expect(
+        await readFile(join(project, name), "utf8").then(
+          () => true,
+          () => false
+        ),
+        name
+      ).toBe(false);
+    }
+    // The scaffold itself ran: the project is there.
+    expect(await readFile(join(project, "package.json"), "utf8")).toContain(
+      '"name"'
+    );
   });
 });
