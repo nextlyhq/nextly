@@ -1,21 +1,21 @@
 /**
- * Migrate Create Command (F11 PR 3 rewrite)
- *
- * Implements `nextly migrate:create` per the F11 spec §6.1.
+ * `nextly migrate:create`.
  *
  * The command reads `nextly.config.ts`, loads the latest snapshot from
- * `migrations/meta/`, computes the diff via the F4 Option E diff engine,
- * prompts the operator about possible renames via clack, generates the
- * SQL via the shared `pipeline/sql-templates/` module, and writes a
- * paired `migrations/<ts>_<slug>.sql` + `migrations/meta/<ts>_<slug>.snapshot.json`.
+ * `migrations/meta/`, diffs the two, asks about possible renames at a
+ * terminal, generates the SQL through the shared `pipeline/sql-templates/`
+ * module, and writes a paired `migrations/<ts>_<slug>.sql` +
+ * `migrations/meta/<ts>_<slug>.snapshot.json`, with any file a translated
+ * entity needs beside them. It ends by listing every file it wrote and what
+ * each migration captures (`written-files.ts`).
  *
- * Does NOT connect to a database — the diff is between the config and
- * the latest snapshot, both file-based.
+ * The diff is between the config and the latest snapshot, both file-based.
  *
- * Exit codes (per spec):
- *   0 - File written.
+ * Exit codes, as its help ends with them:
+ *   0 - Files written, or nothing to capture: no pending schema changes, so
+ *       nothing is written. A script that must fail on pending changes runs
+ *       `nextly migrate:check`.
  *   1 - Error (bad config, snapshot unreadable, prompt cancelled).
- *   2 - No changes detected (config matches latest snapshot).
  *
  * @module cli/commands/migrate-create
  * @since 1.0.0
@@ -36,7 +36,7 @@
  * nextly migrate:create --name=custom_seed --blank
  * ```
  *
- * **Runtime restriction (F11):** This module is CLI-only. Do NOT import
+ * **Runtime restriction:** This module is CLI-only. Do NOT import
  * it from runtime code (init/, route-handler/, dispatcher/, api/,
  * actions/, direct-api/, routeHandler.ts, next.ts). The deployed
  * Next.js app must not perform schema migrations at boot. Enforced by
@@ -78,14 +78,10 @@ import {
 } from "../../domains/schema/migrate/plugin/plugin-migration";
 import { appMigrationInputs } from "../../domains/schema/migrate-create/app-migration-inputs";
 import { contributedElementsOf } from "../../domains/schema/migrate-create/app-stream";
-import {
-  declaredPermissionsOf,
-  describePermissionChange,
-} from "../../domains/schema/migrate-create/declared-permissions";
-import { describeSettingsChange } from "../../domains/schema/migrate-create/entity-settings";
+import { declaredPermissionsOf } from "../../domains/schema/migrate-create/declared-permissions";
 import {
   formatBlankFile,
-  formatTimestamp,
+  migrationBaseName,
   slugify,
 } from "../../domains/schema/migrate-create/format-file";
 import {
@@ -103,6 +99,7 @@ import {
   prepareWhole,
   publishHeld,
 } from "../../domains/schema/migrate-create/writer-hold";
+import { formatWrittenFiles } from "../../domains/schema/migrate-create/written-files";
 import type {
   ContributedElements,
   TableSpec,
@@ -1200,8 +1197,13 @@ export async function runMigrateCreate(
       );
     } else if (options.recordSnapshot === true) {
       logger.newline();
-      logger.success(`Recorded translated fields → ${result.snapshotPath}`);
-      logger.success(`Migration (changes nothing) → ${result.sqlPath}`);
+      // Paths from the project, as every file the command writes is named.
+      logger.success(
+        `Recorded translated fields → ${projectPath(cwd, result.snapshotPath)}`
+      );
+      logger.success(
+        `Migration (changes nothing) → ${projectPath(cwd, result.sqlPath)}`
+      );
       logger.newline();
       logger.info("Next steps:");
       logger.item("Commit both files", 1);
@@ -1212,15 +1214,13 @@ export async function runMigrateCreate(
       return;
     }
     logger.newline();
-    logger.success(`Created migration → ${result.sqlPath}`);
-    logger.success(`Snapshot → ${result.snapshotPath}`);
+    logger.success(`Created migration → ${projectPath(cwd, result.sqlPath)}`);
+    // Every file the run wrote, by its path from the project, and under each migration the
+    // entities it captures with what changed in each, in the words `migrate:check` uses.
+    logger.info(
+      formatWrittenFiles(result.written, path => projectPath(cwd, path))
+    );
     logger.keyValue("Operations", result.operationCount);
-    for (const change of result.settingsChanges) {
-      logger.item(`Settings: ${describeSettingsChange(change)}`, 1);
-    }
-    for (const change of result.permissionChanges) {
-      logger.item(`Permissions: ${describePermissionChange(change)}`, 1);
-    }
     if (result.renamesAccepted > 0) {
       logger.keyValue("Renames accepted", result.renamesAccepted);
     }
@@ -1261,7 +1261,8 @@ async function runBlankPath(
   const { logger } = context;
 
   const now = new Date();
-  const baseName = `${formatTimestamp(now)}_${slugify(name)}`;
+  // Named as every migration file is (`migrationBaseName`).
+  const baseName = migrationBaseName(now, name);
   const sqlPath = resolve(migrationsDir, `${baseName}.sql`);
 
   // F11 PR 3 review fix #7: pass the slug-only name (not the timestamp-
@@ -1296,7 +1297,10 @@ async function runBlankPath(
 
   const duration = Date.now() - startTime;
   logger.newline();
-  logger.success(`Created blank migration → ${sqlPath}`);
+  // By its path from the project, as every file the command writes is named.
+  logger.success(
+    `Created blank migration → ${projectPath(context.cwd, sqlPath)}`
+  );
   logger.newline();
   logger.divider();
   logger.success(`Blank migration created in ${formatDuration(duration)}`);

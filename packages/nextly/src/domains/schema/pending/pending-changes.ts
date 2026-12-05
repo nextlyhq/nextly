@@ -129,7 +129,7 @@ export const SETTINGS_NOT_RECORDED_NOTICE =
   "its next migration; until then they are not compared.";
 
 /** A file beside the main migration as a line. */
-function besideLine(file: BesideFile): string {
+export function besideLine(file: BesideFile): string {
   return `~ ${file.kind} ${file.table}`;
 }
 
@@ -179,7 +179,7 @@ function isFirstRecording(change: EntitySettingsChange): boolean {
  * A table change as a line: `+` added, `-` removed, `~` changed. A column drop that is a field
  * moving to its per-language table says where it moves, so it does not read as data loss.
  */
-function tableLine(
+export function tableLine(
   op: Operation,
   moves: readonly PerLanguageMove[] = []
 ): string {
@@ -195,7 +195,33 @@ function tableLine(
   return `${sign} ${describeOp(op)}${note}`;
 }
 
-/** Every change as a line: tables first, then the files beside them, settings and permissions. */
+/**
+ * A field's values copied to its new place before its old column goes, as an accepted move does,
+ * as a line: why the column goes, in the words its migration's header names it with.
+ */
+export function valueMoveLine(move: {
+  table: string;
+  column: string;
+  reason: string;
+}): string {
+  return `~ values of ${move.table}.${move.column}: ${move.reason}`;
+}
+
+/** An entity's settings change as a line. */
+export function settingsLine(change: EntitySettingsChange): string {
+  return `~ settings ${describeSettingsChange(change)}`;
+}
+
+/** An app's or plugin's permissions change as a line. */
+export function permissionsLine(change: PermissionChange): string {
+  return `~ permissions ${describePermissionChange(change)}`;
+}
+
+/**
+ * Every change as a line: tables first, then the files beside them, settings and permissions.
+ * Each kind of line is written by the one function `migrate:create`'s report of the files it wrote
+ * also uses, so the two say a change in the same words.
+ */
 export function pendingChangeLines(
   changes: Pick<
     PendingChanges,
@@ -207,11 +233,7 @@ export function pendingChangeLines(
   return [
     ...changes.tables.map(op => tableLine(op, changes.perLanguageMoves)),
     ...changes.beside.map(besideLine),
-    ...changes.settings.map(
-      change => `~ settings ${describeSettingsChange(change)}`
-    ),
-    ...changes.permissions.map(
-      change => `~ permissions ${describePermissionChange(change)}`
-    ),
+    ...changes.settings.map(settingsLine),
+    ...changes.permissions.map(permissionsLine),
   ];
 }

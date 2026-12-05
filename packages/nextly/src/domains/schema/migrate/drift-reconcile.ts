@@ -59,7 +59,12 @@ export interface ReconcileRepo {
   }): Promise<string>;
   markApplied(
     id: string,
-    args: { statementsExecuted?: number | null; uniqueFilename?: string | null }
+    args: {
+      statementsExecuted?: number | null;
+      uniqueFilename?: string | null;
+      /** How long the file's statements took (`MarkAppliedInput`). */
+      durationMs?: number | null;
+    }
   ): Promise<boolean>;
   markFailed(
     id: string,
@@ -280,11 +285,18 @@ export function isConcurrentRun(error: unknown): boolean {
 async function markAppliedOrRefuse(
   repo: Pick<ReconcileRepo, "markApplied">,
   id: string,
-  args: { filename: string; statementsExecuted: number; partial: boolean }
+  args: {
+    filename: string;
+    statementsExecuted: number;
+    partial: boolean;
+    /** How long its statements took; absent where none ran (an adoption). */
+    durationMs?: number;
+  }
 ): Promise<void> {
   const applied = await repo.markApplied(id, {
     statementsExecuted: args.statementsExecuted,
     uniqueFilename: args.filename,
+    ...(args.durationMs === undefined ? {} : { durationMs: args.durationMs }),
   });
   if (applied) return;
   throw concurrentRunError({
@@ -610,11 +622,20 @@ async function runAndRecord(
   id: string | undefined
 ): Promise<void> {
   const { file } = args;
+  // Timed from just before the first statement to the row recording them, so the ledger holds
+  // how long the file took, which `migrate:status` shows.
+  const started = Date.now();
   await args.executeSql(
     file.sql,
     { source: file.filename, transaction: file.transaction ?? true },
     (db, statementsExecuted) =>
-      recordRunInTransaction(args, db, statementsExecuted, id)
+      recordRunInTransaction(
+        args,
+        db,
+        statementsExecuted,
+        id,
+        Date.now() - started
+      )
   );
 }
 
@@ -632,7 +653,9 @@ export async function recordRunInTransaction(
   >,
   db: unknown,
   statementsExecuted: number,
-  id: string | undefined
+  id: string | undefined,
+  /** How long the unit's statements took, recorded with its applied row where it is known. */
+  durationMs?: number
 ): Promise<void> {
   const { file, repo } = args;
   await args.beforeRecorded?.();
@@ -644,6 +667,7 @@ export async function recordRunInTransaction(
       filename: file.filename,
       statementsExecuted,
       partial: failedAttemptMayBePartial(file, args.dialect),
+      durationMs,
     }
   );
   await args.recordApplied?.(db, false);
