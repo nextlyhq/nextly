@@ -9,6 +9,7 @@
  * same: both escape `write`, so the change fails instead of committing what
  * is left of it statement by statement.
  */
+import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 import type { SQL } from "drizzle-orm";
 import { MySqlDialect } from "drizzle-orm/mysql-core";
 import { describe, expect, it, vi } from "vitest";
@@ -20,11 +21,19 @@ vi.mock("../../../database/index", async () => {
   return { getDialectTables: () => ({ auditLog, users }) };
 });
 
-import {
-  getNextlyLogger,
-  setNextlyLogger,
-} from "../../../observability/logger";
 import { runInPluginTransactionFlow } from "../../../plugins/database/plugin-transaction-in-flow";
+import { linkPluginTransaction } from "../../../plugins/database/plugin-transaction-link";
+// Whether a person was deleted, read as nobody: the row's routing is under
+// test here, not the deleted-people key.
+vi.mock("../principal-digest", async importOriginal => ({
+  ...(await importOriginal<typeof import("../principal-digest")>()),
+  principalDigestTablesOf: () => ({}),
+  readPrincipalDigests: async () => ({
+    digest: () => "digest",
+    isDeleted: async () => false,
+  }),
+}));
+
 import { buildAuditLogWriter, type AuditEvent } from "../audit-log-writer";
 import { markHoldsDeletionLock } from "../principal-digest";
 
@@ -203,6 +212,33 @@ describe("a MySQL security row on Drizzle's own transaction handle", () => {
   });
 });
 
+/** `h`'s handle as Drizzle's own transaction handle, with its `rollback`. */
+function asDrizzleTransaction<H extends { tx: object }>(h: H): H {
+  Object.assign(h.tx, {
+    rollback: () => {
+      throw new Error("rolled back");
+    },
+  });
+  return h;
+}
+
+describe("a MySQL security row on Drizzle's own transaction handle, with no adapter transaction open", () => {
+  it("is written in a savepoint of that transaction", async () => {
+    const { tx, sent, inserted } = asDrizzleTransaction(handle());
+
+    await expect(writer().write(CORE_ROW, { tx })).resolves.toBeUndefined();
+    expect(inserted).toEqual([STORED_ROW]);
+    expect(sent).toEqual(["SAVEPOINT", "RELEASE SAVEPOINT"]);
+  });
+
+  it("lets a deadlock on its insert escape", async () => {
+    const deadlock = driverError(1213, "Deadlock found");
+    const { tx } = asDrizzleTransaction(handle(deadlock));
+
+    await expect(writer().write(CORE_ROW, { tx })).rejects.toBe(deadlock);
+  });
+});
+
 describe("a MySQL security row on a handle that is not the open transaction's", () => {
   it("stores the row through the handle's own transaction when no transaction is open", async () => {
     const { tx, sent, inserted } = handle();
@@ -246,9 +282,28 @@ describe("a security row naming a person, joined to the caller's transaction, in
     );
   }
 
-  /** Run `work` in a plugin transaction's flow that holds the lock. */
-  function inLockingPluginTransaction<T>(work: () => Promise<T>): Promise<T> {
+  /**
+   * Run `work` in a plugin transaction's flow that holds the lock, the
+   * transaction running its statements through `pluginTx`.
+   */
+  function inLockingPluginTransaction<T>(
+    pluginTx: unknown,
+    work: () => Promise<T>
+  ): Promise<T> {
     const pluginHandle = {};
+    linkPluginTransaction(
+      pluginHandle,
+      { getDrizzle: () => pluginTx } as unknown as TransactionContext,
+      {
+        assertOpen: () => {},
+        track: work => Promise.resolve(work),
+        started: () => 0,
+        quiet: () => true,
+        quiesce: async () => {},
+        fail: () => {},
+      },
+      () => {}
+    );
     markHoldsDeletionLock(pluginHandle);
     return runInPluginTransactionFlow(pluginHandle, work);
   }
@@ -262,55 +317,45 @@ describe("a security row naming a person, joined to the caller's transaction, in
 
   it("fails the change when `tx` is not that transaction, rather than write the row into the plugin's", async () => {
     const { tx, inserted } = handle();
-    const other = handle();
+    const plugin = handle();
 
     await expect(
-      inLockingPluginTransaction(() =>
-        postgresWriter(other.tx).write(NAMING_A_PERSON, { tx })
+      inLockingPluginTransaction(plugin.tx, () =>
+        postgresWriter(plugin.tx).write(NAMING_A_PERSON, { tx })
       )
     ).rejects.toMatchObject({
       code: "INTERNAL_ERROR",
       logContext: { reason: "audit-row-outside-its-transaction" },
     });
     expect(inserted).toEqual([]);
+    expect(plugin.inserted).toEqual([]);
   });
 
   it("keeps writing a row naming no person through the caller's transaction", async () => {
     const { tx, inserted } = handle();
-    const other = handle();
+    const plugin = handle();
 
     await expect(
-      inLockingPluginTransaction(() =>
-        postgresWriter(other.tx).write(CORE_ROW, { tx })
+      inLockingPluginTransaction(plugin.tx, () =>
+        postgresWriter(plugin.tx).write(CORE_ROW, { tx })
       )
     ).resolves.toBeUndefined();
     expect(inserted).toEqual([STORED_ROW]);
+    expect(plugin.inserted).toEqual([]);
   });
 
-  it("does not refuse a row whose `tx` is the flow's own transaction", async () => {
+  it("writes a row whose `tx` is the flow's own transaction there, unrefused", async () => {
+    // `tx` is the plugin transaction's own: the row goes where it always
+    // has, into that transaction, and is written.
     const { tx, inserted } = handle();
-    const refusals: unknown[] = [];
-    const saved = getNextlyLogger();
-    setNextlyLogger({
-      error: () => {},
-      warn: (...args: unknown[]) => refusals.push(...args),
-      info: () => {},
-      debug: () => {},
-    });
-    try {
-      // Routed as before, into the plugin's transaction; this one is not
-      // linked, so the write fails there and is logged, never refused.
-      await expect(
-        inLockingPluginTransaction(() =>
-          postgresWriter(tx).write(NAMING_A_PERSON, { tx })
-        )
-      ).resolves.toBeUndefined();
-    } finally {
-      setNextlyLogger(saved);
-    }
-    expect(inserted).toEqual([]);
-    expect(JSON.stringify(refusals)).not.toContain(
-      "audit-row-outside-its-transaction"
-    );
+
+    await expect(
+      inLockingPluginTransaction(tx, () =>
+        postgresWriter(tx).write(NAMING_A_PERSON, { tx })
+      )
+    ).resolves.toBeUndefined();
+    expect(inserted).toEqual([
+      expect.objectContaining({ kind: "role-assigned", actorKind: "core" }),
+    ]);
   });
 });

@@ -845,7 +845,7 @@ async function writeRow(
   if (
     joinsCaller &&
     dialect === "mysql" &&
-    runsOnOpenTransaction(adapter, tx)
+    savepointLandsInTransaction(adapter, tx)
   ) {
     return writeInMysqlSavepoint(tx, () => write(tx as ErasureAwareDb));
   }
@@ -897,17 +897,31 @@ function refuseRowLeavingItsTransaction(
 }
 
 /**
- * Whether `tx` runs on the transaction the calling flow has open on
- * `adapter`, so a savepoint sent through it lands in that transaction.
+ * Whether a savepoint sent through `tx` lands in a transaction, so the row
+ * can be written in a savepoint of its own (MySQL).
  *
- * Either the adapter built `tx` for that transaction, which it records for
- * the handles a joined part or a transaction context is given (`runsOn`),
- * or `tx` is Drizzle's own transaction handle ({@link isDrizzleTransaction}),
- * the one an outermost transaction opened through a Drizzle handle hands its
- * work, which the adapter does not record. A handle on the pool is neither,
- * even while the flow has a transaction open: each statement sent through it
- * could run on a connection of its own. An adapter that cannot say is taken
- * not to.
+ * Drizzle's own transaction handle ({@link isDrizzleTransaction}) always
+ * runs inside the transaction it was opened for, on that transaction's one
+ * connection, whether or not the adapter knows of it: one an outermost
+ * transaction opened through a Drizzle handle gives its work, which the
+ * adapter does not record, or one opened outside any of the adapter's
+ * transactions. Any other handle does only when the adapter built it for
+ * the transaction the calling flow has open ({@link runsOnOpenTransaction}).
+ * A handle on the pool is neither: each statement sent through it could run
+ * on a connection of its own.
+ */
+function savepointLandsInTransaction(adapter: unknown, tx: unknown): boolean {
+  return isDrizzleTransaction(tx) || runsOnOpenTransaction(adapter, tx);
+}
+
+/**
+ * Whether `tx` runs on the transaction the calling flow has open on
+ * `adapter`. Only when the flow has one open: then either the adapter
+ * built `tx` for it, which it records for the handles a joined part or a
+ * transaction context is given (`runsOn`), or `tx` is Drizzle's own
+ * transaction handle ({@link isDrizzleTransaction}), taken to be the one
+ * the flow's outermost transaction gave its work, which the adapter does not
+ * record. With no transaction open, or an adapter that cannot say, false.
  */
 function runsOnOpenTransaction(adapter: unknown, tx: unknown): boolean {
   const inFlow = (

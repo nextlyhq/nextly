@@ -307,10 +307,11 @@ describe.each(getConfiguredTestDialects())(
         user: { id: i.admin },
       }) as unknown as Direct;
 
+      // Checked: judged as the instance's user, and named as them.
       await asAdmin.users.update({
         id: i.person,
         data: { roles: [i.role] },
-        overrideAccess: true,
+        overrideAccess: false,
       });
 
       expect(
@@ -320,6 +321,41 @@ describe.each(getConfiguredTestDialects())(
           row.actorUserId,
         ])
       ).toEqual([["role-assigned", "staff", i.admin]]);
+    });
+
+    it("names the instance's key scope on a Direct API users.update that names neither user nor key", async () => {
+      const i = await boot(dialect);
+      const asAdminKey = new Nextly({
+        user: { id: i.admin },
+        actor: {
+          actorType: "apiKey",
+          permissions: ["read-users", "update-users"],
+        },
+      }) as unknown as Direct;
+
+      // Checked, judged on the instance's key scope; then trusted.
+      await asAdminKey.users.update({
+        id: i.person,
+        data: { roles: [i.role] },
+        overrideAccess: false,
+      });
+      await asAdminKey.users.update({
+        id: i.person,
+        data: { roles: [i.role, i.otherRole] },
+        overrideAccess: true,
+      });
+
+      // The key, by the instance's user as its maker, with no key id.
+      expect(
+        (await roleRows()).map(row => [
+          row.kind,
+          row.actorKind,
+          row.actorUserId,
+        ])
+      ).toEqual([
+        ["role-assigned", "apiKey", i.admin],
+        ["role-assigned", "apiKey", i.admin],
+      ]);
     });
 
     it("names a Direct API users.update's own user over the instance's key, as a person", async () => {
