@@ -77,4 +77,38 @@ describe("standalonePluginsVisibleTo", () => {
     ]);
     expect(standalonePluginsVisibleTo([NAMING_NONE], without)).toEqual([]);
   });
+
+  /**
+   * A plugin of pages only is shown to whoever may open one of the items in
+   * its own panel, by that item's own permission: the page's permission
+   * decides who reaches it, not the Settings grant. The place grants nothing:
+   * a reader who may open no item is not shown it.
+   */
+  it("shows a plugin of pages to a reader who may open an item of its own panel", () => {
+    const pages = {
+      name: "tools",
+      placement: "standalone",
+      menu: [
+        {
+          label: "Tools home",
+          to: "/admin/plugins/tools/home",
+          section: "standalone",
+          requiredPermission: "read-tools",
+        },
+        // Placed elsewhere: it does not make the plugin's own item appear.
+        {
+          label: "Tools settings",
+          to: "/admin/plugins/tools/settings",
+          section: "settings",
+        },
+      ],
+    };
+    const without = buildCapabilities([], false, undefined);
+    const holding = (slug: string) => slug === "read-tools";
+    const lacking = () => false;
+    expect(standalonePluginsVisibleTo([pages], without, holding)).toEqual([
+      pages,
+    ]);
+    expect(standalonePluginsVisibleTo([pages], without, lacking)).toEqual([]);
+  });
 });

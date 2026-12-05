@@ -350,6 +350,8 @@ describe("buildPluginAdminMeta", () => {
         to: "/admin/collections/forms",
         icon: "file-text",
         order: 10,
+        // Its plugin names no place, so it gets no menu link.
+        section: "none",
       },
     ]);
     expect(meta[0].pages?.[0]).toMatchObject({
@@ -575,9 +577,9 @@ describe("buildPluginAdminMeta", () => {
     expect(meta[0].collections).toEqual(["forms"]);
   });
 
-  it("defaults placement to 'plugins' and has no admin keys when none declared", () => {
+  it("places a plugin that names no place nowhere, and has no admin keys when none declared", () => {
     const meta = buildPluginAdminMeta(asPlugins([{ ...base }]), undefined);
-    expect(meta[0].placement).toBe("plugins");
+    expect(meta[0].placement).toBe("none");
     expect(meta[0].menu).toBeUndefined();
     expect(meta[0].pages).toBeUndefined();
     expect(meta[0].settings).toBeUndefined();
@@ -1262,6 +1264,7 @@ describe("buildPluginAdminMeta menu slugs", () => {
       label: "Pages",
       to: "/admin/collections/patterns",
       icon: "Layout",
+      section: "none",
     });
   });
 
@@ -1814,7 +1817,7 @@ describe("buildPluginAdminMeta, a standalone plugin's panel", () => {
     const item = { label: "Layouts", to: "/admin/collections/layouts" };
     const meta = metaOf(library({ menu: [item] }));
     expect(meta.panel).toBeUndefined();
-    expect(meta.menu).toEqual([item]);
+    expect(meta.menu).toEqual([{ ...item, section: "standalone" }]);
   });
 
   it("resolves a collection count through the host's rename, with its where", () => {
@@ -1864,6 +1867,7 @@ describe("buildPluginAdminMeta, a standalone plugin's panel", () => {
     expect(meta.menu?.[0]).toEqual({
       label: "Layouts",
       to: "/admin/collections/layouts",
+      section: "standalone",
     });
   });
 
@@ -1882,6 +1886,7 @@ describe("buildPluginAdminMeta, a standalone plugin's panel", () => {
     expect(meta.menu?.[0]).toEqual({
       label: "Posts",
       to: "/admin/collections/posts",
+      section: "standalone",
     });
   });
 
@@ -1900,6 +1905,7 @@ describe("buildPluginAdminMeta, a standalone plugin's panel", () => {
     expect(meta.menu?.[0]).toEqual({
       label: "Checks",
       to: "/admin/plugins/acme-p/checks",
+      section: "standalone",
     });
   });
 
@@ -1923,6 +1929,7 @@ describe("buildPluginAdminMeta, a standalone plugin's panel", () => {
       {
         label: "Checks",
         to: "/admin/plugins/acme-p/checks#top",
+        section: "standalone",
         children: [{ label: "Kept", to: "/admin/plugins/acme-p/checks?all=1" }],
       },
     ]);
@@ -1936,7 +1943,9 @@ describe("buildPluginAdminMeta, a standalone plugin's panel", () => {
       { label: "General", to: "/admin/settings" },
       { label: "Docs", to: "https://example.com/docs" },
     ];
-    expect(metaOf(library({ menu })).menu).toEqual(menu);
+    expect(metaOf(library({ menu })).menu).toEqual(
+      menu.map(item => ({ ...item, section: "standalone" }))
+    );
   });
 
   it("sends no panel and no menu for a disabled plugin", () => {
@@ -1949,5 +1958,141 @@ describe("buildPluginAdminMeta, a standalone plugin's panel", () => {
     } as PluginDefinition);
     expect(meta.panel).toBeUndefined();
     expect(meta.menu).toBeUndefined();
+  });
+});
+
+describe("buildPluginAdminMeta — where each item and page is placed", () => {
+  const OVERVIEW = "/admin/plugins/acme-p/overview";
+  const SETTINGS = "/admin/plugins/acme-p/settings";
+  const IMPORT = "/admin/plugins/acme-p/import";
+
+  function placesPlugin(admin: Record<string, unknown>, menu: unknown[]) {
+    return {
+      ...base,
+      admin,
+      contributes: {
+        collections: [{ slug: "notes" }],
+        admin: {
+          pages: ["overview", "settings", "import"].map(path => ({
+            path,
+            component: "@acme/p/admin#Page",
+          })),
+          menu,
+        },
+      },
+    };
+  }
+
+  const MENU = [
+    { label: "Overview", to: OVERVIEW },
+    { label: "Settings", to: SETTINGS, section: "settings" },
+    { label: "Notes", to: "/admin/collections/notes", collection: "notes" },
+  ];
+
+  it("serves each item's own place, or its plugin's, or none", () => {
+    const placed = buildPluginAdminMeta(
+      asPlugins([placesPlugin({ placement: "standalone" }, MENU)]),
+      undefined
+    )[0];
+    expect(placed.menu?.map(item => [item.label, item.section])).toEqual([
+      ["Overview", "standalone"],
+      ["Settings", "settings"],
+      ["Notes", "standalone"],
+    ]);
+
+    const unplaced = buildPluginAdminMeta(
+      asPlugins([placesPlugin({}, MENU)]),
+      undefined
+    )[0];
+    expect(unplaced.placement).toBe("none");
+    expect(unplaced.menu?.map(item => [item.label, item.section])).toEqual([
+      ["Overview", "none"],
+      ["Settings", "settings"],
+      ["Notes", "none"],
+    ]);
+  });
+
+  it("applies a site's override for the whole plugin and for one item", () => {
+    const meta = buildPluginAdminMeta(
+      asPlugins([placesPlugin({ placement: "standalone" }, MENU)]),
+      {
+        "acme-p": {
+          placement: "collections",
+          items: {
+            [SETTINGS]: { placement: "standalone", order: 3 },
+            // A link to one of its collections, keyed by its address.
+            "/admin/collections/notes": { placement: "users" },
+          },
+        },
+      }
+    )[0];
+    expect(meta.placement).toBe("collections");
+    expect(
+      meta.menu?.map(item => [item.label, item.section, item.order])
+    ).toEqual([
+      ["Overview", "collections", undefined],
+      ["Settings", "standalone", 3],
+      ["Notes", "users", undefined],
+    ]);
+  });
+
+  it("serves an item an override puts in Plugins with no place", () => {
+    const meta = buildPluginAdminMeta(
+      asPlugins([placesPlugin({ placement: "standalone" }, MENU)]),
+      { "acme-p": { items: { [OVERVIEW]: { placement: "plugins" as never } } } }
+    )[0];
+    expect(meta.menu?.[0]).toMatchObject({
+      label: "Overview",
+      section: "none",
+    });
+  });
+
+  it("serves each page's place: a linking item's, its own, or its plugin's", () => {
+    const meta = buildPluginAdminMeta(
+      asPlugins([placesPlugin({ placement: "standalone" }, MENU)]),
+      undefined
+    )[0];
+    expect(meta.pages?.map(page => [page.path, page.section])).toEqual([
+      ["overview", "standalone"],
+      ["settings", "settings"],
+      ["import", "standalone"],
+    ]);
+    const unplaced = buildPluginAdminMeta(
+      asPlugins([placesPlugin({}, [])]),
+      undefined
+    )[0];
+    expect(unplaced.pages?.map(page => page.section)).toEqual([
+      "none",
+      "none",
+      "none",
+    ]);
+  });
+
+  it("serves the settings page it marks, and drops one it does not register", () => {
+    const marked = buildPluginAdminMeta(
+      asPlugins([
+        placesPlugin({ placement: "standalone", settingsPage: SETTINGS }, MENU),
+      ]),
+      undefined
+    )[0];
+    expect(marked.settingsPage).toBe(SETTINGS);
+    for (const settingsPage of [
+      "/admin/plugins/acme-p/preferences",
+      "/admin/collections/notes",
+    ]) {
+      const meta = buildPluginAdminMeta(
+        asPlugins([placesPlugin({ settingsPage }, MENU)]),
+        undefined
+      )[0];
+      expect(meta.settingsPage).toBeUndefined();
+    }
+  });
+
+  it("serves the main page wherever the plugin is placed", () => {
+    const meta = buildPluginAdminMeta(
+      asPlugins([placesPlugin({ placement: "users", landing: IMPORT }, MENU)]),
+      undefined
+    )[0];
+    expect(meta.landing).toBe(IMPORT);
   });
 });

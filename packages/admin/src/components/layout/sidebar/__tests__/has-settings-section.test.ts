@@ -107,6 +107,20 @@ describe("hasSettingsSection", () => {
       })
     ).toBe(false);
   });
+
+  /**
+   * A plugin may place an item inside Settings or Users, behind a permission
+   * of its own. A reader who may open it, and nothing else in the panel, still
+   * needs the entry, or the item they may open has no way to it in the menu.
+   */
+  it("shows it for a plugin item placed there that the reader may open", () => {
+    expect(hasSettingsSection(NONE, { ...settled, hasPluginItem: true })).toBe(
+      true
+    );
+    expect(hasSettingsSection(NONE, { ...settled, hasPluginItem: false })).toBe(
+      false
+    );
+  });
 });
 
 describe("the Settings entry for a reader whose only destination is Email", () => {

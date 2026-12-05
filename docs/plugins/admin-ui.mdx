@@ -1676,7 +1676,9 @@ Everything else on this page is `@public` today.
 
 ## Placement & appearance
 
-The plugin's own `admin` field controls where its items live:
+You choose where each of your menu items appears. The plugin's own `admin` field names the
+place for every item that names none of its own, and a menu item's `section` names one item
+by itself:
 
 ```ts
 import { definePlugin } from "@nextlyhq/plugin-sdk";
@@ -1685,17 +1687,73 @@ definePlugin({
   name: "@acme/nextly-plugin-reports",
   version: "1.0.0",
   nextly: ">=0.0.2-alpha.63",
-  // ...
   admin: {
-    placement: "collections", // collections | singles | users | settings | plugins | standalone
+    placement: "standalone", // standalone | collections | singles | users | settings | none
     order: 10, // lower = higher; default 100
     after: "collections", // anchor for standalone icons
+    landing: "/admin/plugins/acme-nextly-plugin-reports/overview", // main page
+    settingsPage: "/admin/plugins/acme-nextly-plugin-reports/settings",
+  },
+  contributes: {
+    admin: {
+      menu: [
+        { label: "Overview", to: "/admin/plugins/acme-nextly-plugin-reports/overview" },
+        {
+          label: "Report settings",
+          to: "/admin/plugins/acme-nextly-plugin-reports/settings",
+          section: "settings", // this item alone goes under Settings
+        },
+      ],
+      pages: [
+        { path: "overview", component: "@acme/nextly-plugin-reports/admin#Overview" },
+        { path: "settings", component: "@acme/nextly-plugin-reports/admin#Settings" },
+      ],
+    },
   },
 });
 ```
 
-Placement defaults to `plugins`. `standalone` gives the plugin its own top-level icon,
-anchored after the section named by `after`.
+The places:
+
+| Place | Where the item appears |
+| --- | --- |
+| `standalone` | The main menu, as your plugin's own item, after the item named by `after`. Its panel lists the items placed with it. |
+| `collections` | Inside Collections. |
+| `singles` | Inside Singles. |
+| `users` | Inside Users, in the Settings menu. |
+| `settings` | Inside Settings. |
+| `none` | In no menu, by choice. |
+
+There is no Plugins place. An item that names no place, and whose plugin names none either,
+gets no menu link, and so does one that names `plugins`. A development start then warns
+about its page, in your terminal and never in the admin:
+
+```text
+Plugin @acme/nextly-plugin-reports's page overview has no place in the menu. It opens only from Installed. Name a place in its admin menu to show it.
+```
+
+Your plugin's collections are listed in your plugin's place too. With no place named, they are
+listed in no menu, and a development start warns about each one (`Plugin <name>'s collection
+<slug> has no place in the menu. …`), as it does about an item whose own `section` names a place
+there is not. An item placed in the main menu gives your plugin its own item there even when the
+rest of it is placed elsewhere.
+
+Such a page still opens by its address, from links inside your plugin's own pages and, when
+it is your main page, from the plugin's **Open**. The command palette lists every item the
+reader may open, wherever it is placed. Name `none` when you mean an item to appear
+nowhere: that is a choice, so nothing is warned about. A page takes the place of a menu item
+linking to it; a page no item links to takes its own `section`, and without one, your
+plugin's `placement`.
+
+A place never grants access. Who sees an item, and who may open its page, is decided by
+its `requiredPermission` and the page's own, wherever it is placed.
+
+**`landing`** marks your main page: where the plugin's **Open** goes, and where a standalone
+plugin's own item goes. **`settingsPage`** marks your settings page, where **Settings** goes.
+It must be one of your own pages (a `contributes.admin.pages` path, as
+`/admin/plugins/<slug>/<path>`). Either may be placed anywhere, or nowhere. Someone who may
+not open a marked page is sent where the button would go without the mark: **Open** to the
+first of your pages they may open. Both shapes are `@experimental`.
 
 A standalone plugin's icon opens the page named by `landing`, written the way a menu
 item's `to` is: one of the plugin's own pages (`/admin/plugins/<slug>/<path>`, a
@@ -1811,5 +1869,25 @@ export default defineConfig({
 
 The override wins over the plugin's own `admin` config, so operators stay in control of
 their sidebar.
+
+To move one item, key it by its `to` under `items`. An item override wins over the item's
+own `section` and over `placement` above. `"none"` takes its menu link away, and `"plugins"`
+is no longer a place: an override naming it draws no menu link, and a development start warns
+about the page.
+
+```ts
+pluginOverrides: {
+  "acme-nextly-plugin-reports": {
+    items: {
+      "/admin/plugins/acme-nextly-plugin-reports/settings": {
+        placement: "standalone",
+        order: 20,
+      },
+    },
+  },
+},
+```
+
+Placement is changed in code only: the admin has no screen for moving or hiding plugin items.
 
 See also: [Permissions](/docs/plugins/permissions) · [Author guide](/docs/plugins/author-guide).

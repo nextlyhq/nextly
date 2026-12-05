@@ -26,9 +26,9 @@ export interface RegisteredPluginPage {
   /** Permission required to view this page (route-level RBAC, D36). */
   requiredPermission?: string;
   /**
-   * The rail section to select while this page is open, as declared by the
-   * contributing plugin. Absent means the plugin expressed no preference and
-   * the page belongs under Plugins.
+   * The rail section to select while this page is open, from the place it
+   * belongs to (`pluginSurfaceSection`). `NO_RAIL_SECTION` for a page placed
+   * nowhere, which lights no rail entry; absent is read the same way.
    */
   section?: ActiveNavSection;
 }

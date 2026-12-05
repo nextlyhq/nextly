@@ -1,9 +1,20 @@
-import type { ActiveNavSection } from "@admin/constants/nav-sections";
-import { pluginSurfaceSection } from "@admin/lib/navigation/section-resolvers";
+import { pluginPlace } from "@admin/lib/plugins/plugin-place";
 import { pluginSlug } from "@admin/lib/plugins/plugin-slug";
 import type { PluginMenuItemMeta, PluginMetadata } from "@admin/types/branding";
 
 const DEFAULT_ORDER = 100;
+
+/**
+ * A panel that lists plugin menu items: a standalone plugin's own, the
+ * Content panel's Collections or Singles, Settings' own list, or the Users
+ * group inside Settings. Every other panel lists none.
+ */
+export type PluginMenuPanel =
+  | "collections"
+  | "singles"
+  | "settings"
+  | "users"
+  | `standalone-${string}`;
 
 /**
  * Filter a menu tree by RBAC and sort siblings by `order`. An item with a
@@ -31,50 +42,38 @@ function filterAndSort(
  * `useCurrentUserPermissions().hasPermission`, which is super-admin-aware and
  * stays closed until permissions load) and ordered by `order`.
  *
- * `section` selects which sidebar group is asking. Each item is attributed
- * through the same deferral chain a plugin's pages use — the item's own
- * declaration, then its plugin's placement, then Plugins — so an item and a
- * page contributed by one plugin cannot disagree about where that plugin
- * lives. Callers that pass nothing get every item regardless of section.
+ * `panel` selects which panel is asking: each item is listed in the panel of
+ * its place (`pluginMenuPanel`) and in no other, and an item placed nowhere
+ * is listed by no panel. Callers that pass nothing get every item the reader
+ * may open, whatever its place.
  */
 export function resolveVisibleMenuItems(
   plugins: PluginMetadata[] | undefined,
   can: (permission: string) => boolean,
-  section?: ActiveNavSection,
-  hasPanel?: (section: ActiveNavSection) => boolean
+  panel?: PluginMenuPanel
 ): PluginMenuItemMeta[] {
   if (!plugins || plugins.length === 0) return [];
   const all = plugins.flatMap(plugin => {
     const items = plugin.menu ?? [];
-    if (section === undefined) return items;
-    const slug = pluginSlug(plugin.name);
-    return items.filter(item =>
-      listedIn(
-        pluginSurfaceSection(item.section, plugin.placement, slug),
-        section,
-        hasPanel
-      )
-    );
+    if (panel === undefined) return items;
+    return items.filter(item => pluginMenuPanel(plugin, item) === panel);
   });
   return filterAndSort(all, can);
 }
 
 /**
- * Whether an item attributed to `attributed` is listed in `section`'s panel:
- * its own section's, or, where that section draws no panel (the dashboard,
- * or media while its folder tree is hidden), the Plugins panel's, so every
- * item has somewhere it can be reached. Without `hasPanel`, each item is
- * listed in its own section alone.
+ * The panel a top-level menu item is listed in: its place, with standalone
+ * meaning its own plugin's panel; `undefined` for one placed nowhere, which
+ * no panel lists.
  */
-function listedIn(
-  attributed: ActiveNavSection,
-  section: ActiveNavSection,
-  hasPanel: ((section: ActiveNavSection) => boolean) | undefined
-): boolean {
-  if (attributed === section) return true;
-  return (
-    section === "plugins" && hasPanel !== undefined && !hasPanel(attributed)
-  );
+function pluginMenuPanel(
+  plugin: PluginMetadata,
+  item: PluginMenuItemMeta
+): PluginMenuPanel | undefined {
+  const place = pluginPlace(item.section, plugin.placement);
+  if (place === "none") return undefined;
+  if (place === "standalone") return `standalone-${pluginSlug(plugin.name)}`;
+  return place;
 }
 
 /**
@@ -96,22 +95,4 @@ export function menuItemsMatching(
     const children = (item.children ?? []).filter(matches);
     return children.length > 0 ? [{ ...item, children }] : [];
   });
-}
-
-/**
- * Every address the given menu items lead to, children included: a plugin
- * collection one the reader can see already offers is listed once, by the
- * plugin's own item, and not again among the plugins' collections. Given the
- * items as `resolveVisibleMenuItems` keeps them for the reader, so an item
- * they may not open never hides a collection they may.
- */
-export function menuDestinations(
-  items: readonly PluginMenuItemMeta[]
-): ReadonlySet<string> {
-  const destinations = new Set<string>();
-  for (const item of items) {
-    destinations.add(item.to);
-    for (const child of item.children ?? []) destinations.add(child.to);
-  }
-  return destinations;
 }

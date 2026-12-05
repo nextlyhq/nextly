@@ -4,6 +4,7 @@ import { NotFoundPage } from "@admin/components/shared/not-found-page";
 import { PluginPageHold } from "@admin/components/shared/plugin-page-hold";
 import { PluginPageHost } from "@admin/components/shared/plugin-page-host";
 
+import { NO_RAIL_SECTION } from "../constants/nav-sections";
 import { ROUTES } from "../constants/routes";
 import registry, { routeConfig } from "../pages/registry";
 import type { AccessSubject, EntityAccess } from "../types/access-subject";
@@ -274,7 +275,9 @@ export function resolveRoute(pathname: string, rawSearch: string): RouteResult {
       routeType: "private",
       requiredPermission: pluginPage.requiredPermission,
       pluginComponentPath: pluginPage.component,
-      section: pluginPage.section ?? "plugins",
+      // Registered with the section its place lights; a page placed nowhere
+      // lights none.
+      section: pluginPage.section ?? NO_RAIL_SECTION,
       // A plugin declares no name for its page; the host names it from what
       // it already holds, the plugin's menu label for it or its address.
       screenName: pluginPageScreen,
@@ -292,7 +295,9 @@ export function resolveRoute(pathname: string, rawSearch: string): RouteResult {
       params: {},
       searchParams: parseSearchParams(rawSearch),
       routeType: "private",
-      section: "plugins",
+      // Which entry the page lights is not known until its place is: none
+      // meanwhile, rather than a guess that would light one and then another.
+      section: NO_RAIL_SECTION,
     };
   }
 

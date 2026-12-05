@@ -1,33 +1,18 @@
 /**
  * The desktop sidebar's panels list the plugins' own menu items
- * (`contributes.admin.menu`), as the narrow sidebar does: a plugin's pages of
- * its own, such as a library, are reached from the panel its items live in,
- * and the panel's search filters them with its other entries.
+ * (`contributes.admin.menu`) in the place each item names, and nowhere else:
+ * Settings' own list, the Users group inside Settings, a plugin's own panel.
+ * An item placed nowhere, or by a place since retired ("plugins"), is drawn in
+ * no panel, and the Plugins panel draws no plugin's items or collections.
  */
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { AdminBranding } from "@admin/types/branding";
+import type { AdminBranding, PluginMetadata } from "@admin/types/branding";
 import type { ApiCollection } from "@admin/types/entities";
 
-const branding: AdminBranding = {
-  plugins: [
-    {
-      name: "@nextlyhq/plugin-page-builder",
-      appearance: { label: "Page Builder" },
-      collections: [],
-      menu: [
-        { label: "Patterns", to: "/admin/collections/patterns" },
-        { label: "Components", to: "/admin/collections/components" },
-        {
-          label: "Reports",
-          to: "/admin/plugins/r/reports",
-          children: [{ label: "Weekly", to: "/admin/plugins/r/weekly" }],
-        },
-      ],
-    },
-  ],
-} as AdminBranding;
+let branding: AdminBranding = { plugins: [] } as AdminBranding;
+let collections: ApiCollection[] = [];
 
 vi.mock("@admin/context/providers/BrandingProvider", () => ({
   useBranding: () => branding,
@@ -38,7 +23,7 @@ vi.mock("@admin/hooks/useCurrentUserPermissions", () => ({
     capabilities: {
       canViewCollections: true,
       canManageSettings: true,
-      isSuperAdmin: false,
+      isSuperAdmin: true,
       collections: {},
     },
   }),
@@ -48,7 +33,7 @@ vi.mock("@admin/hooks/queries/useCollections", async importOriginal => ({
     typeof import("@admin/hooks/queries/useCollections")
   >()),
   useCollections: () => ({
-    data: { items: [] },
+    data: { items: collections },
     isLoading: false,
     isError: false,
   }),
@@ -56,15 +41,57 @@ vi.mock("@admin/hooks/queries/useCollections", async importOriginal => ({
 
 import { SidebarProvider } from "@admin/components/layout/sidebar";
 
+import type { MainMenuCategory } from "../sidebar-types";
 import { SubSidebarContent } from "../SubSidebarContent";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  branding = { plugins: [] } as AdminBranding;
+  collections = [];
+});
 
-function renderPlugins(search: string) {
+/** A plugin placed as given, its one item placed as given. */
+function pluginWithItem(
+  name: string,
+  placement: string | undefined,
+  item: { label: string; section?: string }
+): PluginMetadata {
+  return {
+    name,
+    enabled: true,
+    ...(placement === undefined ? {} : { placement }),
+    collections: [],
+    menu: [
+      {
+        label: item.label,
+        to: `/admin/plugins/${name}/${item.label.toLowerCase().replace(/ /g, "-")}`,
+        ...(item.section === undefined ? {} : { section: item.section }),
+      },
+    ],
+  } as PluginMetadata;
+}
+
+/** Every item, each in a different place, as one site could have them. */
+const PLACED = [
+  pluginWithItem("settings-plugin", "settings", { label: "Site report" }),
+  pluginWithItem("users-plugin", "settings", {
+    label: "People report",
+    section: "users",
+  }),
+  pluginWithItem("nowhere-plugin", "none", { label: "Hidden report" }),
+  pluginWithItem("old-plugin", undefined, {
+    label: "Old report",
+    section: "plugins",
+  }),
+  pluginWithItem("unplaced-plugin", undefined, { label: "Unplaced report" }),
+  pluginWithItem("own-plugin", "standalone", { label: "Own report" }),
+];
+
+function renderPanel(selectedMain: MainMenuCategory, search = "") {
   return render(
     <SidebarProvider defaultOpen>
       <SubSidebarContent
-        selectedMain="plugins"
+        selectedMain={selectedMain}
         standaloneLabel=""
         contentSearch=""
         onContentSearchChange={() => undefined}
@@ -78,34 +105,103 @@ function renderPlugins(search: string) {
         canAccessWebhooks
         pluginCollectionsForSection={[]}
         showBuilder
-        hasPanel={() => true}
       />
     </SidebarProvider>
   );
 }
 
-describe("the desktop Plugins panel", () => {
-  it("lists the plugins' menu items placed in Plugins", () => {
-    renderPlugins("");
+/** The People group of the Settings panel: its heading's own block. */
+function peopleGroup(): HTMLElement {
+  return screen.getByText("People").parentElement as HTMLElement;
+}
+
+describe("the Settings panel", () => {
+  it("draws an item placed in Users inside the Users group, and not in Settings' own list", () => {
+    branding = { plugins: PLACED } as AdminBranding;
+    renderPanel("settings");
+
+    const people = within(peopleGroup());
+    expect(people.getByRole("link", { name: "People report" })).toBeDefined();
+    // Drawn once in the whole panel: inside the group, not again below it.
+    expect(screen.getAllByRole("link", { name: "People report" })).toHaveLength(
+      1
+    );
+  });
+
+  it("draws an item placed in Settings in its own list, not in the Users group", () => {
+    branding = { plugins: PLACED } as AdminBranding;
+    renderPanel("settings");
+
+    expect(screen.getByRole("link", { name: "Site report" })).toBeDefined();
     expect(
-      screen.getByRole("link", { name: "Patterns" }).getAttribute("href")
-    ).toBe("/admin/collections/patterns");
-    expect(screen.getByRole("link", { name: "Components" })).toBeDefined();
-    // Under the plugin's own name, apart from the panel's plugin management.
-    expect(screen.getByText("Page Builder")).toBeDefined();
+      within(peopleGroup()).queryByRole("link", { name: "Site report" })
+    ).toBeNull();
   });
 
-  it("filters them by the panel's search, as its other entries are", () => {
-    renderPlugins("comp");
-    expect(screen.getByRole("link", { name: "Components" })).toBeDefined();
-    expect(screen.queryByRole("link", { name: "Patterns" })).toBeNull();
+  it("draws no item placed nowhere, by a retired place, or by none at all", () => {
+    branding = { plugins: PLACED } as AdminBranding;
+    renderPanel("settings");
+
+    for (const label of ["Hidden report", "Old report", "Unplaced report"]) {
+      expect(screen.queryByRole("link", { name: label }), label).toBeNull();
+    }
+  });
+});
+
+describe("the desktop Plugins panel", () => {
+  it("draws no plugin's menu items, wherever they are placed", () => {
+    branding = { plugins: PLACED } as AdminBranding;
+    renderPanel("plugins");
+
+    for (const plugin of PLACED) {
+      const [item] = plugin.menu ?? [];
+      expect(
+        screen.queryByRole("link", { name: item?.label }),
+        item?.label
+      ).toBeNull();
+    }
+    // The control: the panel drew its own links, so their absence above is
+    // not an empty panel's.
+    expect(
+      screen.getByRole("link", { name: /installed plugins/i })
+    ).toBeDefined();
+    expect(screen.getByRole("link", { name: /browse plugins/i })).toBeDefined();
   });
 
-  it("opens a branch on the child a search matched", () => {
-    // Only the child matches: closed, the branch would show its parent's
-    // label alone and hide the result.
-    renderPlugins("week");
-    expect(screen.getByRole("link", { name: "Weekly" })).toBeDefined();
+  it("draws no plugin's collections, wherever they are placed", () => {
+    branding = {
+      plugins: [
+        { name: "@acme/old", collections: ["widgets"], placement: "plugins" },
+        { name: "@acme/plain", collections: ["gadgets"] },
+        { name: "@acme/nowhere", collections: ["gizmos"], placement: "none" },
+      ],
+    } as AdminBranding;
+    collections = [
+      { id: "c1", name: "widgets", labels: { plural: "Widgets" } },
+      { id: "c2", name: "gadgets", labels: { plural: "Gadgets" } },
+      { id: "c3", name: "gizmos", labels: { plural: "Gizmos" } },
+    ].map(c => ({
+      ...c,
+      admin: { isPlugin: true, group: "Acme" },
+    })) as unknown as ApiCollection[];
+    renderPanel("plugins");
+
+    for (const name of ["Widgets", "Gadgets", "Gizmos"]) {
+      expect(screen.queryByRole("link", { name }), name).toBeNull();
+    }
+    expect(screen.queryByRole("button", { name: /acme/i })).toBeNull();
+  });
+});
+
+describe("a standalone plugin's own panel", () => {
+  it("draws the items placed in it, and no other plugin's", () => {
+    branding = { plugins: PLACED } as AdminBranding;
+    renderPanel("standalone-own-plugin");
+
+    expect(screen.getByRole("link", { name: "Own report" })).toBeDefined();
+    for (const label of ["Site report", "People report", "Hidden report"]) {
+      expect(screen.queryByRole("link", { name: label }), label).toBeNull();
+    }
   });
 });
 
@@ -132,7 +228,6 @@ describe("a plugin's own panel", () => {
             ] as unknown as ApiCollection[]
           }
           showBuilder
-          hasPanel={() => true}
         />
       </SidebarProvider>
     );
@@ -173,7 +268,6 @@ describe("a plugin's own panel", () => {
             ] as unknown as ApiCollection[]
           }
           showBuilder
-          hasPanel={() => true}
         />
       </SidebarProvider>
     );

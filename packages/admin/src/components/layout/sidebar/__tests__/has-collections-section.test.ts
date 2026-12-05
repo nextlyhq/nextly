@@ -6,7 +6,6 @@ import {
   belongsInCollectionsSection,
   hasCollectionsSection,
 } from "../lib/has-collections-section";
-import { hasVisiblePluginCollection } from "../lib/has-plugins-section";
 
 const collection = (
   name: string,
@@ -36,27 +35,25 @@ describe("belongsInCollectionsSection", () => {
   });
 
   /**
-   * A plugin that has not claimed a placement leaves its collection here, so
-   * the section is the default home rather than something a plugin opts into.
+   * A plugin collection is here only when its plugin puts it here: one that
+   * names no place is in no panel, so it keeps no section alive.
    */
-  it("counts a plugin collection that claims no placement", () => {
-    expect(belongsInCollectionsSection(pluginOwned, noPlacement)).toBe(true);
+  it("does not count a plugin collection that claims no placement", () => {
+    expect(belongsInCollectionsSection(pluginOwned, noPlacement)).toBe(false);
   });
+
+  it.each(["none", "plugins", "standalone", "settings"])(
+    "does not count a plugin collection placed %s",
+    placement => {
+      expect(belongsInCollectionsSection(pluginOwned, () => placement)).toBe(
+        false
+      );
+    }
+  );
 
   it("counts a plugin collection placed here explicitly", () => {
     expect(belongsInCollectionsSection(pluginOwned, () => "collections")).toBe(
       true
-    );
-  });
-
-  /**
-   * The rule this predicate exists for. A plugin that moved its collection
-   * elsewhere must not keep the Collections section alive, or the rail offers
-   * a section whose destinations have all gone.
-   */
-  it("does not count a plugin collection placed elsewhere", () => {
-    expect(belongsInCollectionsSection(pluginOwned, () => "plugins")).toBe(
-      false
     );
   });
 
@@ -96,6 +93,19 @@ describe("hasCollectionsSection", () => {
     ).toBe(false);
   });
 
+  it("hides it when the only permitted collection is a plugin's placed nowhere", () => {
+    expect(
+      hasCollectionsSection(
+        { canViewCollections: true },
+        {
+          ...SETTLED,
+          placementOf: () => "none",
+          permittedCollections: [pluginOwned],
+        }
+      )
+    ).toBe(false);
+  });
+
   it("shows it while the answer is still loading", () => {
     expect(
       hasCollectionsSection(
@@ -119,49 +129,5 @@ describe("hasCollectionsSection", () => {
         { ...SETTLED, isError: true, permittedCollections: [] }
       )
     ).toBe(true);
-  });
-});
-
-describe("hasVisiblePluginCollection", () => {
-  it("ignores a collection no plugin owns", () => {
-    expect(hasVisiblePluginCollection([ordinary], noPlacement)).toBe(false);
-  });
-
-  it("counts a plugin collection that claims no placement", () => {
-    expect(hasVisiblePluginCollection([pluginOwned], noPlacement)).toBe(true);
-  });
-
-  it("counts one placed in the plugins panel", () => {
-    expect(hasVisiblePluginCollection([pluginOwned], () => "plugins")).toBe(
-      true
-    );
-  });
-
-  it("does not count one placed in the collections section", () => {
-    expect(hasVisiblePluginCollection([pluginOwned], () => "collections")).toBe(
-      false
-    );
-  });
-
-  it("never counts a hidden plugin collection", () => {
-    const hiddenPlugin = collection("forms", { isPlugin: true, hidden: true });
-    expect(hasVisiblePluginCollection([hiddenPlugin], noPlacement)).toBe(false);
-  });
-
-  /**
-   * The two sections partition the same set: a placement-less plugin
-   * collection is offered by both, and one that named a panel is offered by
-   * exactly that panel.
-   */
-  it("partitions plugin collections with the collections section", () => {
-    for (const placement of [undefined, "collections", "plugins"] as const) {
-      const placementOf = () => placement;
-      const inPlugins = hasVisiblePluginCollection([pluginOwned], placementOf);
-      const inCollections = belongsInCollectionsSection(
-        pluginOwned,
-        placementOf
-      );
-      expect(inPlugins || inCollections).toBe(true);
-    }
   });
 });
