@@ -113,6 +113,31 @@ function named(row: SecurityRow) {
   };
 }
 
+/**
+ * Run `statement` in a transaction of its own and hold it open, its locks
+ * taken, until `release` is called; `done` settles when it has committed.
+ */
+async function holdThen(
+  statement: unknown
+): Promise<{ release: () => void; done: Promise<void> }> {
+  const db = handle!.adapter.getDrizzle() as unknown as {
+    transaction: <T>(
+      work: (tx: { execute: (q: unknown) => Promise<unknown> }) => Promise<T>
+    ) => Promise<T>;
+  };
+  let held!: () => void;
+  const taken = new Promise<void>(resolve => (held = resolve));
+  let release!: () => void;
+  const mayCommit = new Promise<void>(resolve => (release = resolve));
+  const done = db.transaction(async tx => {
+    await tx.execute(statement);
+    held();
+    await mayCommit;
+  });
+  await taken;
+  return { release, done };
+}
+
 /** Resolves once a statement on this test's database waits for a lock. */
 async function untilAnotherWaitsOnALock(timeoutMs = 5000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
@@ -338,6 +363,108 @@ describe.each(getConfiguredTestDialects())(
       }
     );
 
+    // A key gone between the read that found it and the update (its maker's
+    // account deleted, which takes the key with it) was not changed. The
+    // deletion holds the account; the update reads the key, then waits for
+    // the account, and goes on once the deletion has committed.
+    it.runIf(dialect === "postgresql")(
+      "records no change to a key deleted with its maker during the update",
+      async () => {
+        await boot(dialect);
+        const owner = await makeUser(handle!, "owner@example.com");
+        const { meta } = await apiKeys().createApiKey(owner, {
+          name: "doomed",
+          tokenType: "read-only",
+          expiresIn: "7d",
+        });
+        const deletion = await holdThen(
+          sql`delete from users where id = ${owner}`
+        );
+        const change = apiKeys().updateApiKey(
+          meta.id,
+          owner,
+          { name: "renamed" },
+          { allUsers: true }
+        );
+        await untilAnotherWaitsOnALock();
+        deletion.release();
+
+        await expect(deletion.done).resolves.toBeUndefined();
+        await expect(change).rejects.toThrow();
+        expect(
+          (await keyRows())
+            .map(row => row.kind)
+            .filter(k => k !== "api-key-created")
+        ).toEqual([]);
+      }
+    );
+
+    // A description-only change waits on a rename holding the key, and its
+    // row names the key as the change leaves it: renamed.
+    it.runIf(dialect === "postgresql")(
+      "names a key as the change leaves it, after a rename it waited on",
+      async () => {
+        const { admin } = await boot(dialect);
+        const created = await create(admin, {
+          name: "frontend",
+          tokenType: "read-only",
+          expiresIn: "7d",
+        });
+        const rename = await holdThen(
+          sql`update api_keys set name = 'storefront' where id = ${created.doc.id}`
+        );
+        const change = apiKeys().updateApiKey(
+          created.doc.id,
+          admin,
+          { description: "nightly" },
+          { allUsers: true }
+        );
+        await untilAnotherWaitsOnALock();
+        rename.release();
+
+        await expect(rename.done).resolves.toBeUndefined();
+        await expect(change).resolves.toMatchObject({ name: "storefront" });
+        const updated = (await keyRows()).filter(
+          row => row.kind === "api-key-updated"
+        );
+        expect(updated.map(row => row.metadata?.name)).toEqual(["storefront"]);
+      }
+    );
+
+    it("names the checked caller of a Direct API key change", async () => {
+      const { admin } = await boot(dialect);
+      const keys = (
+        handle!.nextly as unknown as {
+          apiKeys: {
+            create: (a: Record<string, unknown>) => Promise<{
+              doc: { id: string };
+            }>;
+            update: (a: Record<string, unknown>) => Promise<unknown>;
+            revoke: (a: Record<string, unknown>) => Promise<unknown>;
+          };
+        }
+      ).apiKeys;
+      const checked = { user: { id: admin }, overrideAccess: false };
+
+      const made = await keys.create({
+        userId: admin,
+        name: "checked",
+        tokenType: "read-only",
+        expiresIn: "7d",
+        ...checked,
+      });
+      await keys.update({ id: made.doc.id, name: "checked2", ...checked });
+      await keys.revoke({ id: made.doc.id, ...checked });
+
+      expect(
+        (await keyRows()).map(row => [row.kind, row.actorKind, row.actorUserId])
+      ).toEqual([
+        ["api-key-created", "staff", admin],
+        ["api-key-updated", "staff", admin],
+        ["api-key-revoked", "staff", admin],
+      ]);
+    });
+
     it("names who made a Direct API key change: the call's user, or core without one", async () => {
       const { admin } = await boot(dialect);
       const owner = await makeUser(handle!, "owner@example.com");
@@ -352,15 +479,18 @@ describe.each(getConfiguredTestDialects())(
           };
         }
       ).apiKeys;
-      const asAdmin = { user: { id: admin } };
+      // Trusted, as the Direct API's default is today; set rather than
+      // relied on.
+      const asAdmin = { user: { id: admin }, overrideAccess: true };
       const input = { userId: owner, tokenType: "read-only", expiresIn: "7d" };
 
       const byAdmin = await keys.create({ ...input, name: "a", ...asAdmin });
       await keys.update({ id: byAdmin.doc.id, name: "a2", ...asAdmin });
       await keys.revoke({ id: byAdmin.doc.id, ...asAdmin });
-      const byCore = await keys.create({ ...input, name: "c" });
-      await keys.update({ id: byCore.doc.id, name: "c2" });
-      await keys.revoke({ id: byCore.doc.id });
+      const trusted = { overrideAccess: true };
+      const byCore = await keys.create({ ...input, name: "c", ...trusted });
+      await keys.update({ id: byCore.doc.id, name: "c2", ...trusted });
+      await keys.revoke({ id: byCore.doc.id, ...trusted });
 
       const actors = (await keyRows()).map(row => [
         row.kind,

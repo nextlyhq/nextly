@@ -115,17 +115,17 @@ async function recordRoleChange(
  * The security row for an account deleted, in the deletion's transaction
  * `tx`, written by the deletion once it has erased the person: it names who
  * deleted them and the deleted account's id, and nothing that identifies the
- * person. A key that deleted it is named by its maker, read in `tx`, with the
- * key's id in the metadata. Never fails the deletion: the writer absorbs its
- * own failures.
+ * person. A key that deleted it is named by its maker, with the key's id in
+ * the metadata; `by` is that actor, as {@link deletionActor} read it. A row
+ * that cannot be stored never fails the deletion.
  */
 export async function recordUserDeleted(
   tx: unknown,
   actor: RequestActor | undefined,
+  by: SecurityActor | undefined,
   deletedUserId: string
 ): Promise<void> {
   const metadata: Record<string, unknown> = {};
-  const by = await deletionActor(tx, actor);
   const event: AuditEvent = {
     kind: "user-deleted",
     targetUserId: deletedUserId,
@@ -144,9 +144,11 @@ export async function recordUserDeleted(
 
 /**
  * Who made a deletion, as its row names them: a person, or a key with its
- * maker's account; none for trusted server code.
+ * maker's account; none for trusted server code. Read in `tx` before the
+ * deletion locks the account it removes, so the deletion can lock this one
+ * first, as every other change locks its actor's account first.
  */
-async function deletionActor(
+export async function deletionActor(
   tx: unknown,
   actor: RequestActor | undefined
 ): Promise<SecurityActor | undefined> {

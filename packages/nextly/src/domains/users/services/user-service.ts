@@ -62,6 +62,7 @@ import type {
 import { consoleLogger } from "../../../services/shared";
 import type { UserFieldConfig } from "../../../users/config/types";
 import { auditReason } from "../../audit/audit-reasons";
+import type { SecurityActor } from "../../auth/services/api-key-service";
 
 import type { TeamPeopleOptions, TeamPeoplePage } from "./team-people";
 import type { UserAccountService } from "./user-account-service";
@@ -440,13 +441,16 @@ export class UserService {
    * @param userId - User ID to update
    * @param input - Update data
    * @param context - Request context
+   * @param by - Who is making the update, for the security rows of the
+   *   roles it gives or takes; when omitted, the context's user
    * @returns Updated user
    * @throws NextlyError if update fails
    */
   async update(
     userId: string,
     input: UpdateUserInput,
-    context: RequestContext
+    context: RequestContext,
+    by?: SecurityActor
   ): Promise<User> {
     this.logger.debug("Updating user", { userId, input });
 
@@ -465,14 +469,16 @@ export class UserService {
           ...customFields,
         },
         this.caller,
-        // The caller's user, named by the security rows of any role the
-        // update gives or takes; none for trusted server code.
-        context.user?.id
-          ? {
-              userId: context.user.id,
-              actor: actorForWrite(undefined, context.user),
-            }
-          : undefined
+        // Who is making the update, named by the security rows of any role
+        // it gives or takes: as given, else the context's user; none for
+        // trusted server code.
+        by ??
+          (context.user?.id
+            ? {
+                userId: context.user.id,
+                actor: actorForWrite(undefined, context.user),
+              }
+            : undefined)
       );
 
       this.logger.info("User updated", { userId });

@@ -1061,17 +1061,30 @@ export class ApiKeyService extends BaseService {
       const by = keyChangeActor(userId, opts?.by);
       await this.withTransaction(async tx => {
         await this.lockActor(tx, by);
-        await (tx as typeof this.db)
-          .update(this.apiKeysTable)
-          .set(updateData)
-          .where(this.keyOwnedBy(id, userId, opts));
+        const changedRows = affectedRowCount(
+          await (tx as typeof this.db)
+            .update(this.apiKeysTable)
+            .set(updateData)
+            .where(this.keyOwnedBy(id, userId, opts)),
+          this.dialect
+        );
+        // A key gone since it was read above (its maker's account deleted,
+        // which takes the key with it) was not changed, and is not recorded.
+        if (changedRows === 0) return;
+        // The name as this update leaves it, read in its transaction: a
+        // rename committed since the read above is the key's name now.
+        const [current] = (await (tx as typeof this.db)
+          .select({ name: this.apiKeysTable.name })
+          .from(this.apiKeysTable)
+          .where(eq(this.apiKeysTable.id, id))
+          .limit(1)) as Array<{ name: string }>;
         await recordApiKeyChange(
           tx,
           "api-key-updated",
           by,
           {
             id: existing.id,
-            name: input.name ?? existing.name,
+            name: current?.name ?? input.name ?? existing.name,
             tokenType: existing.tokenType,
             roleId: existing.role?.id ?? null,
             expiresAt: existing.expiresAt,

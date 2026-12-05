@@ -387,7 +387,10 @@ describe("Direct API - Users Operations", () => {
       expect(mocks.userService.update).toHaveBeenCalledWith(
         "user-1",
         expect.objectContaining({ name: "Updated" }),
-        expect.any(Object)
+        expect.any(Object),
+        // Who made the update, for its security rows: none, as no user was
+        // given.
+        undefined
       );
     });
 
@@ -418,7 +421,8 @@ describe("Direct API - Users Operations", () => {
           image: "https://example.com/avatar.jpg",
           isActive: false,
         }),
-        expect.any(Object)
+        expect.any(Object),
+        undefined
       );
     });
   });

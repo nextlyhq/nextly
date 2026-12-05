@@ -240,6 +240,16 @@ describe.each(getConfiguredTestDialects())(
           .from(users)
           .where(eq(users.id, person))
       ).toEqual([]);
+      // None of the three was recorded: each row's insert failed and was
+      // undone alone. Only the key's creation, before the columns went,
+      // stands. Read by name, as the table no longer has every column the
+      // code's own table names.
+      const kinds = (
+        await handle.adapter.executeQuery<{ kind: string }>(
+          "SELECT kind FROM audit_log"
+        )
+      ).map(row => row.kind);
+      expect(kinds).toEqual(["api-key-created"]);
     });
   }
 );

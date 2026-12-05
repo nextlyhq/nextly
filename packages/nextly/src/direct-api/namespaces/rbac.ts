@@ -509,15 +509,27 @@ async function authorizeKeyOperation(
 /**
  * Who a key change is recorded as made by: the checked caller, else the
  * call's `user`, else no one, which records the change as trusted server
- * code's. Never the key's owner, whom `userId` names whoever acts.
+ * code's; a person, or a key by its maker when the call is scoped to one.
+ * Never the key's owner, whom `userId` names whoever acts.
  */
 function keyChangeActor(
   caller: AuthContext | null,
-  args: { user?: { id?: unknown } | null }
+  args: {
+    user?: { id?: unknown } | null;
+    actor?: { actorType?: string } | null;
+  }
 ): SecurityActor | null {
   const userId = caller?.userId ?? args.user?.id;
   if (typeof userId !== "string" || userId === "") return null;
-  return { userId, actor: { type: "user", id: userId } };
+  // A call scoped to a key is the key's, named by its maker. The scope
+  // carries no key id, so none is recorded.
+  const asKey = caller
+    ? caller.authMethod === "api-key"
+    : args.actor?.actorType === "apiKey";
+  return {
+    userId,
+    actor: asKey ? { type: "apiKey" } : { type: "user", id: userId },
+  };
 }
 
 /**

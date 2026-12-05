@@ -60,6 +60,8 @@ interface Direct {
       id: string;
       data: Record<string, unknown>;
       user?: { id: string };
+      actor?: { actorType: "apiKey"; permissions: string[] };
+      overrideAccess: boolean;
     }) => Promise<unknown>;
   };
 }
@@ -262,10 +264,12 @@ describe.each(getConfiguredTestDialects())(
         id: i.person,
         data: { roles: [i.role] },
         user: { id: i.admin },
+        overrideAccess: true,
       });
       await direct().users.update({
         id: i.person,
         data: { roles: [i.otherRole] },
+        overrideAccess: true,
       });
 
       // No user given the second time: trusted server code.
@@ -287,6 +291,54 @@ describe.each(getConfiguredTestDialects())(
         {
           kind: "role-revoked",
           ...core,
+          targetUserId: i.person,
+          metadata: { roleId: i.role, role: "desk-editor" },
+        },
+      ]);
+    });
+
+    it("names a key scope on the Direct API's users.update as the key, checked or trusted", async () => {
+      const i = await boot(dialect);
+      const keyScope = {
+        actorType: "apiKey" as const,
+        permissions: ["read-users", "update-users"],
+      };
+
+      // Checked: judged on the key's scope.
+      await direct().users.update({
+        id: i.person,
+        data: { roles: [i.role] },
+        user: { id: i.admin },
+        actor: keyScope,
+        overrideAccess: false,
+      });
+      // Trusted, as server code acting for the key.
+      await direct().users.update({
+        id: i.person,
+        data: { roles: [i.otherRole] },
+        user: { id: i.admin },
+        actor: keyScope,
+        overrideAccess: true,
+      });
+
+      // The scope carries no key id, so the rows name none.
+      const asKey = { actorKind: "apiKey", actorUserId: i.admin };
+      expect((await roleRows()).map(named)).toEqual([
+        {
+          kind: "role-assigned",
+          ...asKey,
+          targetUserId: i.person,
+          metadata: { roleId: i.role, role: "desk-editor" },
+        },
+        {
+          kind: "role-assigned",
+          ...asKey,
+          targetUserId: i.person,
+          metadata: { roleId: i.otherRole, role: "desk-reviewer" },
+        },
+        {
+          kind: "role-revoked",
+          ...asKey,
           targetUserId: i.person,
           metadata: { roleId: i.role, role: "desk-editor" },
         },
