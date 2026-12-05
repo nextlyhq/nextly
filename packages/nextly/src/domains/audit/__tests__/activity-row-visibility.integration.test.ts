@@ -84,6 +84,28 @@ vi.mock("../../../services/lib/document-visibility", async importOriginal => {
   };
 });
 
+/**
+ * One entity's read check, made to fail on demand: a settings area's check
+ * then cannot be answered.
+ */
+const areaCheck = vi.hoisted(() => ({
+  failsFor: undefined as string | undefined,
+}));
+
+vi.mock("../../../auth/access/entity-read", async importOriginal => {
+  const actual =
+    await importOriginal<typeof import("../../../auth/access/entity-read")>();
+  return {
+    ...actual,
+    readsEntity: (...args: Parameters<typeof actual.readsEntity>) => {
+      if (areaCheck.failsFor !== undefined && args[0] === areaCheck.failsFor) {
+        return Promise.reject(new Error("the permission lookup failed"));
+      }
+      return actual.readsEntity(...args);
+    },
+  };
+});
+
 const POSTS = "av_posts";
 const PAGES = "av_pages";
 /** Closed to super-admin in code: health or pay records, say. */
@@ -98,6 +120,8 @@ const CLOSED_GONE = "av_closed_gone";
 
 /** The fields the closed collection's recorded change names. */
 const CLOSED_FIELDS = ["title", "salary"];
+/** A detail stored in metadata that a redacted row must not carry. */
+const STORED_DETAIL = "Detail kept with the row";
 /** The title of the closed collection's entry, as a writer may keep it. */
 const CLOSED_TITLE = "Salary review for Sam";
 
@@ -105,6 +129,7 @@ let current: TestNextly | undefined;
 
 afterEach(async () => {
   scopeLookup.fails = undefined;
+  areaCheck.failsFor = undefined;
   await current?.destroy();
   current = undefined;
 });
@@ -267,6 +292,11 @@ async function boot(dialect: TestDialect): Promise<Fixture> {
     ["removed-collection", REMOVED, "collection", "x1"],
     ["closed-gone", CLOSED_GONE, "collection", "cg1"],
     ["unknown-namespace", "av_mystery", null, undefined],
+    // From before rows stated their kind, under a settings area's name: it
+    // may be a document of a collection of that name since removed.
+    ["legacy-providers", "email-providers", null, "lp1"],
+    // A Single's row under a slug a collection now holds.
+    ["single-under-collection", POSTS, "single", post],
   ];
   const service = t.getService("activityLogService");
   for (const [label, collection, subjectKind, entryId] of activity) {
@@ -286,6 +316,9 @@ async function boot(dialect: TestDialect): Promise<Fixture> {
               id: closed,
             },
           }
+        : {}),
+      ...(label === "post-gone" || label === "legacy-providers"
+        ? { metadata: { changedFields: ["title"], title: STORED_DETAIL } }
         : {}),
     });
   }
@@ -314,7 +347,18 @@ async function boot(dialect: TestDialect): Promise<Fixture> {
       "preview-link-minted",
       previewOf(CLOSED, closed, "pl-closed"),
     ],
-    ["preview-home", "preview-link-minted", { scope: "single", single: HOME }],
+    // A Single's link records the Single, not which of its documents.
+    [
+      "preview-home",
+      "preview-link-minted",
+      {
+        scope: "single",
+        single: HOME,
+        linkId: "pl-home",
+        generation: 1,
+        expiresAt: "2026-12-31T00:00:00.000Z",
+      },
+    ],
     ["preview-site-wide", "preview-links-revoked", { revoked: 3 }],
     [
       "download-post",
@@ -429,7 +473,6 @@ const CONTENT = [
   "page-gone",
   "preview-post",
   "preview-page",
-  "preview-home",
   "download-post",
   "download-closed",
   "preview-closed",
@@ -441,6 +484,9 @@ const CLOSED_ROWS = ["closed", "download-closed", "preview-closed"];
 const API_KEY_ROWS = ["api-key-created", "api-key-updated", "api-key-revoked"];
 /** Rows nothing can judge any more, shown to an owner without the document. */
 const UNJUDGEABLE = [
+  "legacy-providers",
+  "single-under-collection",
+  "preview-home",
   "download-gone",
   "removed-collection",
   "closed-gone",
@@ -625,6 +671,63 @@ describe.each(getConfiguredTestDialects())(
       ).toMatchObject({ linkId: "pl-x1" });
     });
 
+    it("shows rows that might name a removed or replaced document to owners only, without it", async () => {
+      // A legacy row under a settings area's name may be a removed
+      // collection's document; a Single's row under a slug a collection now
+      // holds names a document no read check can be asked about; a Single's
+      // preview link does not record which of the Single's documents it was
+      // made for.
+      const f = await boot(dialect);
+      const stored = Object.fromEntries(
+        f.rows.map(entry => [f.labelOf(entry), entry.row])
+      );
+      expect(String(stored["legacy-providers"]?.metadata)).toContain(
+        STORED_DETAIL
+      );
+      expect(
+        activityMetadataOf(stored["preview-home"]?.metadata)
+      ).toHaveProperty("linkId", "pl-home");
+
+      const owner = Object.fromEntries(
+        (await visibleActivityRows(f.rows, await viewerOf(f.owner))).map(
+          entry => [f.labelOf(entry), entry.row]
+        )
+      );
+      for (const label of ["legacy-providers", "single-under-collection"]) {
+        expect(owner[label], label).toMatchObject({
+          entryId: null,
+          entryTitle: null,
+          metadata: null,
+        });
+      }
+      const preview = activityMetadataOf(owner["preview-home"]?.metadata);
+      expect(preview).toMatchObject({ single: HOME });
+      expect(preview).not.toHaveProperty("linkId");
+
+      // A reader of the settings area and of the Single is shown none of them.
+      for (const reader of [f.admin, f.editor]) {
+        const seen = await seenBy(f, reader);
+        for (const label of [
+          "legacy-providers",
+          "single-under-collection",
+          "preview-home",
+        ]) {
+          expect(seen).not.toContain(label);
+        }
+        // The control: the same reader sees the Single's own row.
+        expect(seen).toContain("home");
+      }
+    });
+
+    it("shows no rows, the owner's included, when a settings area's check fails", async () => {
+      const f = await boot(dialect);
+      // The control: the same owner, with every check answering.
+      expect((await viewerOf(f.owner)).kind).toBe("resolved");
+      areaCheck.failsFor = "email-providers";
+      expect(await viewerOf(f.owner)).toEqual({ kind: "none" });
+      expect(await viewerOf(f.admin)).toEqual({ kind: "none" });
+    });
+
     it("lets an entry's own read rule decide, not only its collection's", async () => {
       // Both entries exist and the reader reads the collection; the rule
       // admits one of them.
@@ -652,6 +755,9 @@ describe.each(getConfiguredTestDialects())(
         entryTitle: null,
         metadata: null,
       });
+      // The control: the stored row held the metadata the redaction took out.
+      const stored = f.rows.find(r => r.row.entryTitle === "post-gone");
+      expect(String(stored?.row.metadata)).toContain(STORED_DETAIL);
       // The control: a readable entry's row keeps its title.
       expect(
         shown.some(

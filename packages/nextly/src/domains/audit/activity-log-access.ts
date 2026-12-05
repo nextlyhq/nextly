@@ -29,6 +29,7 @@ import { superAdminRefusedOn } from "../../auth/access/closed-to-super-admin-ref
 import { scopeHoldsSuperAdmin } from "../../auth/authenticated-scope";
 import {
   callerIsSuperAdmin,
+  canReadEntity,
   readableEntities,
   readAccessCaller,
 } from "../../auth/entity-read-access";
@@ -55,6 +56,7 @@ import { existingDocumentIds } from "../../services/lib/readable-documents";
 
 import {
   historyOfRemovedDocuments,
+  statedKindOf,
   subjectOf,
   withoutDocument,
 } from "./activity-subject";
@@ -148,7 +150,7 @@ export async function resolveActivityViewer(
     const [owner, lists, areas, documents] = await Promise.all([
       callerIsSuperAdmin(access),
       readableLists(auth),
-      readableEntities([...SETTINGS_ACTIVITY_NAMESPACES], access),
+      readableAreas(access),
       resolveDocumentVisibilityScope(),
     ]);
     // A registry that could not be listed is a floor, not the registry: a
@@ -186,6 +188,23 @@ function samePerson(auth: AuthContext, caller: ReadCaller): boolean {
     sameGrants &&
     scopeHoldsSuperAdmin(scope) === (auth.keyHoldsSuperAdmin === true)
   );
+}
+
+/**
+ * The settings areas whose activity a reader may read, each asked of the one
+ * entity read decision. Unlike a list of what is readable, a check that fails
+ * is not read as a refusal of that area alone: it fails the whole reader, so a
+ * reader whose access was only partly worked out is shown no rows.
+ */
+async function readableAreas(
+  access: ReturnType<typeof readAccessCaller>
+): Promise<ReadonlySet<string>> {
+  const verdicts = await Promise.all(
+    SETTINGS_ACTIVITY_NAMESPACES.map(
+      async area => [area, await canReadEntity(area, access)] as const
+    )
+  );
+  return new Set(verdicts.filter(([, may]) => may).map(([area]) => area));
 }
 
 /** The system lists `auth` may open, each asked of that list's own gate. */
@@ -273,25 +292,21 @@ function textOf(value: unknown): string | undefined {
 
 /**
  * The document a security row names, from its metadata: a collection's entry
- * (`collection` with `entryId`, or `id` for a download) or a Single (`single`),
- * in the language the row names. `undefined` where it names none, as a
- * site-wide revocation of every preview link does.
+ * (`collection` with `entryId`, or `id` for a download), in the language the
+ * row names. `undefined` where it names none, as a site-wide revocation of
+ * every preview link does.
+ *
+ * `null` for a Single's row (`single`): it records the Single, not which of
+ * its documents, and a Single deleted and made again is a new document under
+ * the same name. Judging it against today's document would show a removed
+ * Single's links to the readers of its replacement, so nothing judges it.
  */
-async function auditDocumentOf(
-  metadata: Record<string, unknown> | null,
-  documents: DocumentVisibilityScope,
-  liveSingleId: (slug: string) => Promise<string | null>
-): Promise<DocumentRef | null | undefined> {
+function auditDocumentOf(
+  metadata: Record<string, unknown> | null
+): DocumentRef | null | undefined {
   if (!metadata) return undefined;
+  if (textOf(metadata.single) !== undefined) return null;
   const locale = textOf(metadata.locale) ?? null;
-  const single = textOf(metadata.single);
-  if (single !== undefined) {
-    if (documents.kinds.get(single) !== "single") return null;
-    const entryId = await liveSingleId(single);
-    return entryId === null
-      ? null
-      : { kind: "single", slug: single, entryId, locale };
-  }
   const slug = textOf(metadata.collection);
   const entryId = textOf(metadata.entryId) ?? textOf(metadata.id);
   if (slug === undefined || entryId === undefined) return undefined;
@@ -299,24 +314,19 @@ async function auditDocumentOf(
 }
 
 /** What a security row needs of its reader, by its kind. */
-async function auditNeed(
+function auditNeed(
   row: Record<string, unknown>,
-  documents: DocumentVisibilityScope,
-  liveSingleId: (slug: string) => Promise<string | null>
-): Promise<RowNeed> {
+  documents: DocumentVisibilityScope
+): RowNeed {
   const kind = textOf(row.kind) ?? "";
   const lists = AUDIT_KINDS_BY_LISTS.get(kind);
   if (lists) return { kind: "lists", lists };
   if (DOCUMENT_AUDIT_KINDS.has(kind)) {
-    const ref = await auditDocumentOf(
-      activityMetadataOf(row.metadata),
-      documents,
-      liveSingleId
-    );
+    const ref = auditDocumentOf(activityMetadataOf(row.metadata));
     // No document named (a site-wide revocation): an owner's.
     if (ref === undefined) return { kind: "owner" };
-    // One in a collection or Single the site no longer has: nothing can
-    // judge it any more.
+    // A Single's row, or one in a collection the site no longer has: nothing
+    // can judge it.
     if (ref === null || documents.kinds.get(ref.slug) !== ref.kind) {
       return { kind: "unjudgeable" };
     }
@@ -338,8 +348,14 @@ function activityNeed(
   documents: DocumentVisibilityScope
 ): RowNeed {
   const subject = subjectOf(row, documents.kinds);
-  if (subject.kind === "document")
-    return { kind: "document", ref: subject.ref };
+  if (subject.kind === "document") {
+    // A row whose stated kind the registry no longer gives its slug (a
+    // Single's row under a slug a collection has since taken) names a
+    // document no read check can be asked about.
+    return documents.kinds.get(subject.ref.slug) === subject.ref.kind
+      ? { kind: "document", ref: subject.ref }
+      : { kind: "unjudgeable" };
+  }
   if (subject.kind === "undecidable") return { kind: "unjudgeable" };
   // An install-level row: a settings area's change, or a content read that
   // names no document. Anything else names a namespace nothing here knows,
@@ -347,7 +363,12 @@ function activityNeed(
   const slug = textOf(row.collection);
   if (slug === undefined) return { kind: "unjudgeable" };
   if ((SETTINGS_ACTIVITY_NAMESPACES as readonly string[]).includes(slug)) {
-    return { kind: "area", area: slug };
+    // Only a row that says it is a settings change is read as one. A row from
+    // before rows stated their kind may be a document of a collection of that
+    // name, since removed, so nothing judges it.
+    return statedKindOf(row) === "settings"
+      ? { kind: "area", area: slug }
+      : { kind: "unjudgeable" };
   }
   if (documents.kinds.has(slug)) return { kind: "entity", slug };
   return { kind: "unjudgeable" };
@@ -382,32 +403,17 @@ interface DocumentRow<T> {
 }
 
 /** What each row needs of its reader, in the rows' order. */
-async function needsOf<T extends ActivityLogRow>(
+function needsOf<T extends ActivityLogRow>(
   rows: readonly T[],
   documents: DocumentVisibilityScope
-): Promise<Judged<T>[]> {
-  const liveSingleIds = new Map<string, Promise<string | null>>();
-  const liveSingleId = (slug: string): Promise<string | null> => {
-    // Imported here, as the content checks import it, so the Singles read
-    // path is loaded only where a row names a Single.
-    let pending = liveSingleIds.get(slug);
-    if (!pending) {
-      pending = import("../singles/services/single-document-access").then(
-        ({ resolveSingleDocumentId }) => resolveSingleDocumentId(slug)
-      );
-      liveSingleIds.set(slug, pending);
-    }
-    return pending;
-  };
-  const judged: Judged<T>[] = [];
-  for (const entry of rows) {
-    const need =
+): Judged<T>[] {
+  return rows.map(entry => ({
+    entry,
+    need:
       entry.source === "activity"
         ? activityNeed(entry.row, documents)
-        : await auditNeed(entry.row, documents, liveSingleId);
-    judged.push({ entry, need });
-  }
-  return judged;
+        : auditNeed(entry.row, documents),
+  }));
 }
 
 /** The content verdicts a batch's rows are shown by. */
@@ -592,25 +598,43 @@ function asClosedToOwners<T extends ActivityLogRow>(entry: T): T {
   };
 }
 
+/**
+ * A content row the reader's read rules refused, as it may still be shown:
+ * a deleted entry's security row to an owner without the entry, a deleted
+ * entry's activity row redacted as the card shows it, or a row about a
+ * collection closed to super-admin as an owner is shown it. Otherwise nothing.
+ */
+function refusedContent<T extends ActivityLogRow>(
+  entry: T,
+  slug: string,
+  content: ContentVerdicts<T>
+): T[] {
+  if (content.goneToOwner.has(entry)) return [withoutDocumentFor(entry)];
+  const kept = content.redacted.get(entry.row);
+  if (kept) return [{ ...entry, row: kept }];
+  return content.closedToOwner.has(slug) ? [asClosedToOwners(entry)] : [];
+}
+
 /** `entry` as `viewer` is shown it, or nothing. */
 function shownAs<T extends ActivityLogRow>(
   { entry, need }: Judged<T>,
   viewer: ResolvedViewer,
   content: ContentVerdicts<T>
 ): T[] {
-  if (need.kind === "unjudgeable") {
-    return viewer.owner ? [withoutDocumentFor(entry)] : [];
+  switch (need.kind) {
+    case "unjudgeable":
+      return viewer.owner ? [withoutDocumentFor(entry)] : [];
+    case "entity":
+      return content.entities.has(need.slug)
+        ? [entry]
+        : refusedContent(entry, need.slug, content);
+    case "document":
+      return content.shown.has(entry)
+        ? [entry]
+        : refusedContent(entry, need.ref.slug, content);
+    default:
+      return meetsWithoutContent(need, viewer) ? [entry] : [];
   }
-  if (need.kind !== "entity" && need.kind !== "document") {
-    return meetsWithoutContent(need, viewer) ? [entry] : [];
-  }
-  const slug = need.kind === "entity" ? need.slug : need.ref.slug;
-  if (need.kind === "entity" && content.entities.has(slug)) return [entry];
-  if (content.shown.has(entry)) return [entry];
-  if (content.goneToOwner.has(entry)) return [withoutDocumentFor(entry)];
-  const kept = content.redacted.get(entry.row);
-  if (kept) return [{ ...entry, row: kept }];
-  return content.closedToOwner.has(slug) ? [asClosedToOwners(entry)] : [];
 }
 
 /**
@@ -634,7 +658,7 @@ export async function visibleActivityRows<T extends ActivityLogRow>(
   viewer: ActivityViewer
 ): Promise<T[]> {
   if (viewer.kind === "none" || rows.length === 0) return [];
-  const judged = await needsOf(rows, viewer.documents);
+  const judged = needsOf(rows, viewer.documents);
   const content = await contentVerdicts(judged, viewer);
   // The owner-only fields are taken out here, so nothing this returns carries
   // them for anyone else, whichever door reads it.
@@ -662,7 +686,9 @@ async function goneDocuments<T>(
     // A Single's document is replaced rather than removed, so it is never gone.
     if (row.ref.kind !== "collection") continue;
     const key = `${row.ref.slug} ${row.ref.locale ?? ""}`;
-    units.set(key, [...(units.get(key) ?? []), row]);
+    const unit = units.get(key);
+    if (unit) unit.push(row);
+    else units.set(key, [row]);
   }
   const gone = new Set<T>();
   for (const unit of units.values()) {
