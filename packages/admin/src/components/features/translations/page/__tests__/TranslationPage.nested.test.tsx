@@ -90,7 +90,7 @@ const COLLECTION = {
       label: "Slides",
       labels: { singular: "Slide", plural: "Slides" },
       fields: [
-        { name: "caption", type: "text", label: "Caption" },
+        { name: "caption", type: "text", label: "Caption", pattern: "^[A-Z]" },
         { name: "position", type: "number", label: "Position" },
       ],
     },
@@ -344,6 +344,18 @@ describe("saving the text inside a container", () => {
       slides: [SPANISH_SLIDES[0], row("b", "Dos", 2)],
       _rev: "7.es:3",
     });
+  });
+
+  it("is stopped by the form where a text breaks its own rule", async () => {
+    const user = userEvent.setup();
+    render();
+    const caption = await control("Slide 2, Caption");
+    await user.type(caption, "dos");
+    await user.click(save());
+    expect(
+      await screen.findByText("Caption does not match the required format.")
+    ).toBeInTheDocument();
+    expect(api.update).not.toHaveBeenCalled();
   });
 
   it("sends a component as the one instance it is", async () => {

@@ -695,7 +695,7 @@ function suggestionChoicesOf(
     | undefined,
   writable: boolean,
   view: ReturnType<typeof useTranslationView>,
-  props: PartProps
+  props: TranslationFormProps
 ):
   | {
       onUse: () => void;

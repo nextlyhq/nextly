@@ -36,7 +36,10 @@ import {
   parseServerErrors,
   placeServerRefusal,
 } from "@admin/lib/errors/error-mapping";
-import { generateClientSchema } from "@admin/lib/field-validation";
+import {
+  generateClientSchema,
+  getBaseFieldSchema,
+} from "@admin/lib/field-validation";
 import { getDefaultValues } from "@admin/lib/form/default-values";
 import {
   toastMutationResult,
@@ -50,6 +53,8 @@ import {
   formValues,
   nestedPayload,
   ontoCurrent,
+  textLevel,
+  textsIn,
   type NestedPayload,
 } from "./nested-text";
 import type { TranslationField } from "./translation-fields";
@@ -216,16 +221,74 @@ export function useTranslationForm({
       ...(validation ? { validation: { ...validation, required: false } } : {}),
     } as FieldConfig;
   };
-  const resolver = useMemo(
-    () =>
-      zodResolver(
-        generateClientSchema(
-          rows.map(row => relaxRequired(row.field)),
-          { mode: "edit" }
-        )
-      ),
-    [rows]
-  );
+  // The texts inside containers the save also walks: the flat schema cannot
+  // reach them by their full paths, so each is checked here by its own
+  // field's rule, relaxed by the same rule the flat rows take.
+  const resolver = useMemo(() => {
+    const base = zodResolver(
+      generateClientSchema(
+        rows.map(row => relaxRequired(row.field)),
+        {
+          mode: "edit",
+        }
+      )
+    );
+    const valueAt = (
+      values: Readonly<Record<string, unknown>>,
+      path: string
+    ): unknown => {
+      let at: unknown = values;
+      for (const step of path.split(".")) {
+        if (typeof at !== "object" || at === null) return undefined;
+        at = (at as Record<string, unknown>)[step];
+      }
+      return at;
+    };
+    return async (...args: Parameters<typeof base>) => {
+      const [values, context, options] = args;
+      const baseResult = await base(values, context, options);
+      const errors: Record<string, unknown> = {};
+      // An error placed the way the field stands: nested objects and arrays
+      // along the path, so RHF meets it where the control is registered.
+      const placeAt = (
+        tree: Record<string, unknown>,
+        [step, ...rest]: readonly string[],
+        error: { type: string; message: string }
+      ): void => {
+        if (step === undefined) return;
+        if (rest.length === 0) {
+          tree[step] = error;
+          return;
+        }
+        const below = tree[step];
+        if (below === undefined || below === null) {
+          tree[step] = /^\d+$/.test(rest[0]) ? [] : {};
+        }
+        placeAt(tree[step] as Record<string, unknown>, rest, error);
+      };
+      for (const container of nested) {
+        const level = textLevel(container, values[container.name]);
+        for (const text of textsIn(level)) {
+          const check = getBaseFieldSchema(relaxRequired(text.field)).safeParse(
+            valueAt(values, text.path)
+          );
+          if (!check.success) {
+            placeAt(errors, text.path.split("."), {
+              type: "validation",
+              message:
+                check.error.issues[0]?.message ?? "This value is invalid.",
+            });
+          }
+        }
+      }
+      return Object.keys(errors).length === 0
+        ? baseResult
+        : ({
+            values: {},
+            errors: { ...baseResult.errors, ...errors },
+          } as Awaited<ReturnType<typeof base>>);
+    };
+  }, [rows, nested]);
   const form = useForm<Record<string, unknown>>({
     resolver,
     defaultValues: startingValues,
