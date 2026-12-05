@@ -25,6 +25,7 @@ import {
   type VersionConflict,
 } from "@admin/components/features/entries/EntryForm/useVersionConflict";
 import type { EditorRestore } from "@admin/components/features/versions/editor-restore";
+import { sameFieldValue } from "@admin/components/features/versions/same-form-value";
 import { useFormRestore } from "@admin/components/features/versions/useEditorRestoreSurface";
 import { toast } from "@admin/components/ui";
 import { drawnFieldPath } from "@admin/hooks/queries/drawn-field-path";
@@ -186,6 +187,19 @@ function together(
   };
 }
 
+/** The value at a full form path, rows by their place between the steps. */
+function valueAt(
+  values: Readonly<Record<string, unknown>>,
+  path: string
+): unknown {
+  let at: unknown = values;
+  for (const step of path.split(".")) {
+    if (typeof at !== "object" || at === null) return undefined;
+    at = (at as Record<string, unknown>)[step];
+  }
+  return at;
+}
+
 export function useTranslationForm({
   document,
   target,
@@ -221,74 +235,16 @@ export function useTranslationForm({
       ...(validation ? { validation: { ...validation, required: false } } : {}),
     } as FieldConfig;
   };
-  // The texts inside containers the save also walks: the flat schema cannot
-  // reach them by their full paths, so each is checked here by its own
-  // field's rule, relaxed by the same rule the flat rows take.
-  const resolver = useMemo(() => {
-    const base = zodResolver(
-      generateClientSchema(
-        rows.map(row => relaxRequired(row.field)),
-        {
-          mode: "edit",
-        }
-      )
-    );
-    const valueAt = (
-      values: Readonly<Record<string, unknown>>,
-      path: string
-    ): unknown => {
-      let at: unknown = values;
-      for (const step of path.split(".")) {
-        if (typeof at !== "object" || at === null) return undefined;
-        at = (at as Record<string, unknown>)[step];
-      }
-      return at;
-    };
-    return async (...args: Parameters<typeof base>) => {
-      const [values, context, options] = args;
-      const baseResult = await base(values, context, options);
-      const errors: Record<string, unknown> = {};
-      // An error placed the way the field stands: nested objects and arrays
-      // along the path, so RHF meets it where the control is registered.
-      const placeAt = (
-        tree: Record<string, unknown>,
-        [step, ...rest]: readonly string[],
-        error: { type: string; message: string }
-      ): void => {
-        if (step === undefined) return;
-        if (rest.length === 0) {
-          tree[step] = error;
-          return;
-        }
-        const below = tree[step];
-        if (below === undefined || below === null) {
-          tree[step] = /^\d+$/.test(rest[0]) ? [] : {};
-        }
-        placeAt(tree[step] as Record<string, unknown>, rest, error);
-      };
-      for (const container of nested) {
-        const level = textLevel(container, values[container.name]);
-        for (const text of textsIn(level)) {
-          const check = getBaseFieldSchema(relaxRequired(text.field)).safeParse(
-            valueAt(values, text.path)
-          );
-          if (!check.success) {
-            placeAt(errors, text.path.split("."), {
-              type: "validation",
-              message:
-                check.error.issues[0]?.message ?? "This value is invalid.",
-            });
-          }
-        }
-      }
-      return Object.keys(errors).length === 0
-        ? baseResult
-        : ({
-            values: {},
-            errors: { ...baseResult.errors, ...errors },
-          } as Awaited<ReturnType<typeof base>>);
-    };
-  }, [rows, nested]);
+  const resolver = useMemo(
+    () =>
+      zodResolver(
+        generateClientSchema(
+          rows.map(row => relaxRequired(row.field)),
+          { mode: "edit" }
+        )
+      ),
+    [rows]
+  );
   const form = useForm<Record<string, unknown>>({
     resolver,
     defaultValues: startingValues,
@@ -351,8 +307,11 @@ export function useTranslationForm({
 
   const save = async () => {
     // Read here rather than as the form started: an earlier save moved it.
+    // A copy, not the form's own object: its containers are references the
+    // form edits in place, and what this save is made from must stay as it
+    // was while the request is on its way.
     const startedFrom = form.formState.defaultValues ?? {};
-    const shown = form.getValues();
+    const shown = structuredClone(form.getValues());
     const inside = nestedPayload(nested, shown, startedFrom, claimOf);
     if (
       changedRows(rows, shown, startedFrom).length === 0 &&
@@ -361,6 +320,35 @@ export function useTranslationForm({
       // Typed and put back: there is nothing to send.
       form.reset(startedFrom);
       return true;
+    }
+    // The texts inside containers that this save sends are held to their own
+    // rules here: the flat schema cannot reach them by their paths. Only what
+    // changed is judged — what the translator did not touch is the server's
+    // to judge, and a text the reader may not change must not hold the save
+    // of the fields beside it.
+    const broken: { path: string; message: string }[] = [];
+    for (const container of nested) {
+      const level = textLevel(container, shown[container.name]);
+      for (const text of textsIn(level)) {
+        const before = valueAt(startedFrom, text.path);
+        const now = valueAt(shown, text.path);
+        if (sameFieldValue(text.field.type, before, now)) continue;
+        const check = getBaseFieldSchema(relaxRequired(text.field)).safeParse(
+          now
+        );
+        if (!check.success) {
+          broken.push({
+            path: text.path,
+            message: check.error.issues[0]?.message ?? "This value is invalid.",
+          });
+        }
+      }
+    }
+    if (broken.length > 0) {
+      for (const { path, message } of broken) {
+        form.setError(path, { type: "validation", message });
+      }
+      return false;
     }
     const write = version.writeFor();
     const outcome = await submitDocument({

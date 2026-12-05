@@ -136,7 +136,7 @@ const written = () => ({
   status: "published",
   title: "Nota",
   slides: SPANISH_SLIDES,
-  intro: { lead: null },
+  intro: { lead: null, pages: [{ title: "Página uno" }] },
   seo: [{ id: "s1", summary: "Resumen" }],
   _rev: "7.es:3",
   _translations: {
@@ -154,7 +154,10 @@ const live = () => ({
   _allLocales: {
     title: { en: "Note", es: "Nota" },
     slides: { en: ENGLISH_SLIDES, es: SPANISH_SLIDES },
-    intro: { en: { lead: "Lead in English" }, es: { lead: null } },
+    intro: {
+      en: { lead: "Lead in English", pages: [{ title: "Page one" }] },
+      es: { lead: null, pages: [{ title: "Página uno" }] },
+    },
     seo: {
       en: [{ id: "s1", summary: "Summary in English" }],
       es: [{ id: "s1", summary: "Resumen" }],
@@ -337,7 +340,10 @@ describe("the text inside a container", () => {
     await user.type(within(intro).getByRole("textbox"), "Hola");
     await user.click(save());
     await waitFor(() => expect(api.update).toHaveBeenCalledOnce());
-    expect(JSON.stringify(body())).not.toContain("pages");
+    expect(body().intro).toEqual({
+      lead: "Hola",
+      pages: [{ title: "Página uno" }],
+    });
   });
 
   it("is drawn for nothing where a component holds nothing", async () => {
@@ -412,7 +418,7 @@ describe("saving the text inside a container", () => {
     await user.click(save());
     await waitFor(() => expect(api.update).toHaveBeenCalledOnce());
     expect(body()).toEqual({
-      intro: { lead: "Hola" },
+      intro: { lead: "Hola", pages: [{ title: "Página uno" }] },
       _provenance: { intro: { origin: "original" } },
       _rev: "7.es:3",
     });

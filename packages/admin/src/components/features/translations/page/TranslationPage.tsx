@@ -34,6 +34,7 @@ import {
 } from "@admin/components/features/entries/fields/field-admin-gates";
 import { isRemovedFromCode } from "@admin/components/features/entries/removed-from-code-notice";
 import { RemovedFromCodeNotice } from "@admin/components/features/entries/RemovedFromCodeNotice";
+import { sameFormValue } from "@admin/components/features/versions/same-form-value";
 import { CONTENT_PAGE_MEASURE } from "@admin/components/layout/content-measure";
 import { PageContainer } from "@admin/components/layout/page-container";
 import { Breadcrumbs } from "@admin/components/shared";
@@ -338,6 +339,7 @@ interface Sources {
   usedSuggestion: (
     path: string,
     suggestion: {
+      value: unknown;
       sourceLocale: string;
       sourceFingerprint: string;
     }
@@ -428,14 +430,16 @@ function useFieldSources(
   const [chosen, setChosen] = useState<Readonly<Record<string, string>>>({});
   const listed = useMemo(() => unitsByAddress(units), [units]);
   // A translation written from a suggestion was made from the suggestion's
-  // own source, which is not the one on screen where they differ. Held until
-  // the units are read again, as the save that speaks it rides between.
+  // own source, which is not the one on screen where they differ. The record
+  // stands while the text still says what the suggestion said — a reread of
+  // the units alone does not take it, and an edit after it went in is judged
+  // by what is on screen.
   const suggestedFrom = useRef<
-    Record<string, { sourceLocale: string; sourceFingerprint: string }>
+    Record<
+      string,
+      { value: unknown; sourceLocale: string; sourceFingerprint: string }
+    >
   >({});
-  useEffect(() => {
-    suggestedFrom.current = {};
-  }, [units]);
   const own = pageSources(read);
   const unitOf: Sources["unitAt"] = path => unitAt(listed, path, readRows());
   const eligibleFor: Sources["eligibleFor"] = path =>
@@ -460,6 +464,7 @@ function useFieldSources(
     choose: (path, code) => setChosen(was => ({ ...was, [path]: code })),
     usedSuggestion: (path, suggestion) => {
       suggestedFrom.current[path] = {
+        value: suggestion.value,
         sourceLocale: suggestion.sourceLocale,
         sourceFingerprint: suggestion.sourceFingerprint,
       };
@@ -470,13 +475,14 @@ function useFieldSources(
       return {
         name: unit?.path,
         claim:
-          used === undefined
-            ? claimFrom(sourceOf(path), unit)
-            : {
+          used !== undefined &&
+          sameFormValue(valueAt(readRows(), path), used.value)
+            ? {
                 origin: "translated",
                 sourceLocale: used.sourceLocale,
                 sourceFingerprint: used.sourceFingerprint,
-              },
+              }
+            : claimFrom(sourceOf(path), unit),
       };
     },
   };
@@ -657,6 +663,19 @@ interface PartProps {
 }
 
 /** The way the server names the document at `document`, as its routes take it. */
+/** The value at a full form path, rows by their place between the steps. */
+function valueAt(
+  values: Readonly<Record<string, unknown>>,
+  path: string
+): unknown {
+  let at: unknown = values;
+  for (const step of path.split(".")) {
+    if (typeof at !== "object" || at === null) return undefined;
+    at = (at as Record<string, unknown>)[step];
+  }
+  return at;
+}
+
 function documentPathOf(document: TranslatedDocument): string {
   return document.kind === "single"
     ? `/singles/${document.slug}`
@@ -719,7 +738,17 @@ function suggestionChoicesOf(
         suggested.id,
         props.target.code
       )
-        .then(() => props.reload?.())
+        .then(async () => {
+          // The dismissal is on the server either way; the page says so when
+          // it cannot read again, rather than showing the suggestion as if
+          // it still stood.
+          const reread = await props.reload?.();
+          if (props.reload !== undefined && reread === undefined) {
+            toast.warning(
+              "The suggestion was dismissed, but the page couldn't read again."
+            );
+          }
+        })
         .catch(error =>
           toast.error(
             apiErrorMessage(error, "The suggestion couldn't be dismissed.")
