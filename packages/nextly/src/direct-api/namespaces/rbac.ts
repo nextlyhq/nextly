@@ -24,6 +24,7 @@ import {
   apiKeyViewer,
   resolveKeyCaller,
   type ApiKeyMeta,
+  type SecurityActor,
 } from "../../domains/auth/services/api-key-service";
 import {
   SYSTEM_READ_POLICY,
@@ -506,6 +507,20 @@ async function authorizeKeyOperation(
 }
 
 /**
+ * Who a key change is recorded as made by: the checked caller, else the
+ * call's `user`, else no one, which records the change as trusted server
+ * code's. Never the key's owner, whom `userId` names whoever acts.
+ */
+function keyChangeActor(
+  caller: AuthContext | null,
+  args: { user?: { id?: unknown } | null }
+): SecurityActor | null {
+  const userId = caller?.userId ?? args.user?.id;
+  if (typeof userId !== "string" || userId === "") return null;
+  return { userId, actor: { type: "user", id: userId } };
+}
+
+/**
  * Build the `apiKeys` namespace for a `Nextly` instance.
  *
  * A trusted call (the default) does what server code asks, for any person's
@@ -552,13 +567,17 @@ export function createApiKeysNamespace(ctx: NextlyContext): ApiKeysNamespace {
         }
       }
 
-      const { meta, key } = await ctx.apiKeyService.createApiKey(args.userId, {
-        name: args.name,
-        description: args.description ?? undefined,
-        tokenType: args.tokenType,
-        roleId: args.roleId ?? undefined,
-        expiresIn: args.expiresIn,
-      });
+      const { meta, key } = await ctx.apiKeyService.createApiKey(
+        args.userId,
+        {
+          name: args.name,
+          description: args.description ?? undefined,
+          tokenType: args.tokenType,
+          roleId: args.roleId ?? undefined,
+          expiresIn: args.expiresIn,
+        },
+        { by: keyChangeActor(caller, args) }
+      );
       return { doc: meta, key };
     },
 
@@ -571,7 +590,7 @@ export function createApiKeysNamespace(ctx: NextlyContext): ApiKeysNamespace {
         args.id,
         caller?.userId ?? "",
         { name: args.name, description: args.description ?? undefined },
-        { allUsers: true }
+        { allUsers: true, by: keyChangeActor(caller, args) }
       );
       if (!caller) return updated;
       return (await apiKeyViewer(caller))(updated);
@@ -583,6 +602,7 @@ export function createApiKeysNamespace(ctx: NextlyContext): ApiKeysNamespace {
       // As `update`: the permission to revoke keys reaches every key.
       await ctx.apiKeyService.revokeApiKey(args.id, caller?.userId ?? "", {
         allUsers: true,
+        by: keyChangeActor(caller, args),
       });
       return { success: true };
     },

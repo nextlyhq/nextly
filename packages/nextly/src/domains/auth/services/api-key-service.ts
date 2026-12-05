@@ -43,12 +43,22 @@
 import { createHash, randomBytes, randomUUID } from "crypto";
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
-import { and, desc, eq, inArray, isNull, lt, or } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  inArray,
+  isNull,
+  lt,
+  or,
+  type Column,
+} from "drizzle-orm";
 
 import {
   keyCallerHoldsSuperAdmin,
   type GrantedPermission,
 } from "../../../auth/authenticated-scope";
+import type { RequestActor } from "../../../auth/request-actor";
 import { accountIsActive } from "../../../auth/session/session-standing";
 import { loadedDialect } from "../../../database/dialect-tables";
 import { toDbError } from "../../../database/errors";
@@ -93,9 +103,18 @@ import {
 import { refreshEpoch, stampIsCurrent } from "../../../services/lib/rbac-epoch";
 import { userRoleAssignmentsInForce } from "../../../services/lib/role-assignments";
 import type { Logger } from "../../../services/shared";
+import { affectedRowCount } from "../../../shared/lib/affected-row-count";
+import {
+  readUnderRowLock,
+  type LockableRead,
+  type RowLockServer,
+} from "../../../shared/lib/row-lock";
 import { serializeOnSqlite } from "../../../shared/lib/run-adapter-transaction";
 import {
+  auditActorKindOf,
   buildAuditLogWriter,
+  rowLockServer,
+  type AuditEvent,
   type AuditEventKind,
 } from "../../audit/audit-log-writer";
 import type { LastSuperAdminTx } from "../../users/services/last-super-admin";
@@ -145,9 +164,104 @@ interface ApiKeyRecorded {
 }
 
 /**
- * The security row for a key `userId` created, changed or revoked, written in
- * the change's transaction `tx` so the two commit together. Never fails the
+ * Who made a change to people or their access, as its security row names
+ * them: the account that made it, which for an API key is the key's maker,
+ * and the actor the request resolved, which is the key itself when one was
+ * used. Absent for trusted server code (a seed, the CLI, the Direct API with
+ * no user), whose rows are recorded as core's.
+ */
+export interface SecurityActor {
+  readonly userId: string;
+  readonly actor: RequestActor;
+}
+
+/**
+ * The actor columns of a security row about people and their access: a
+ * person, a key by its maker with the key's id added to `metadata`, or core
+ * for trusted server code. Shared by the role, key and deletion rows, so they
+ * name an actor alike. The key's id is added only when the actor carries one
+ * that is not its maker's own id, which an actor built without a key id
+ * falls back to.
+ */
+export function securityActorColumns(
+  by: SecurityActor | undefined,
+  metadata: Record<string, unknown>
+): Pick<AuditEvent, "actorKind" | "actorUserId" | "attribution"> {
+  if (!by || !by.userId || by.actor.type === "system") {
+    return { actorKind: "core" };
+  }
+  const keyId = by.actor.type === "apiKey" ? by.actor.id : undefined;
+  if (keyId !== undefined && keyId !== by.userId) metadata.apiKeyId = keyId;
+  return {
+    actorKind: auditActorKindOf(by.actor),
+    actorUserId: by.userId,
+    ...(by.actor.attribution ? { attribution: by.actor.attribution } : {}),
+  };
+}
+
+/** The Drizzle surface {@link lockSecurityActor} reads through. */
+interface ActorLockDb {
+  select(fields: unknown): {
+    from(table: unknown): {
+      where(condition: unknown): {
+        limit(count: number): LockableRead<unknown[]>;
+      };
+    };
+  };
+}
+
+/**
+ * Take the existence-check lock on the actor's account in `tx`, before the
+ * change takes any lock of its own.
+ *
+ * The change's security row reads the actor's account under this lock when
+ * it is written, after the change. Taken only then, a change would hold its
+ * key or assignment row while waiting for the account, and a deletion of
+ * that account holds the account while waiting for the same key or
+ * assignment row, which its foreign keys reach: each would wait on the
+ * other. Taken first, every one of them locks the account before the rows
+ * that belong to it, as a deletion does. SQLite takes no row lock.
+ */
+export async function lockSecurityActor(
+  tx: unknown,
+  server: RowLockServer,
+  users: { id: Column },
+  by: SecurityActor | undefined
+): Promise<void> {
+  if (!by?.userId) return;
+  await readUnderRowLock(
+    (tx as ActorLockDb)
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.id, by.userId))
+      .limit(1),
+    server,
+    "existence-check"
+  );
+}
+
+/**
+ * Who a key change is recorded as made by. Omitted, `userId` is the person
+ * acting, as on the session-only key routes; `null` is trusted server code,
+ * recorded as core; a value is the actor as given. An empty id names no one,
+ * and is recorded as core rather than as a person.
+ */
+function keyChangeActor(
+  userId: string,
+  by: SecurityActor | null | undefined
+): SecurityActor | undefined {
+  if (by === null) return undefined;
+  if (by) return by.userId ? by : undefined;
+  return userId ? { userId, actor: { type: "user", id: userId } } : undefined;
+}
+
+/**
+ * The security row for a key `by` created, changed or revoked, written in the
+ * change's transaction `tx` so the two commit together. Never fails the
  * change: the writer absorbs its own failures.
+ *
+ * `apiKeyId` is the key changed. A key that made the change, which the key
+ * routes refuse, would be named apart, as `actorApiKeyId`.
  *
  * @param changed - For a change, the names of the fields the request set.
  */
@@ -157,17 +271,17 @@ async function recordApiKeyChange(
     AuditEventKind,
     "api-key-created" | "api-key-updated" | "api-key-revoked"
   >,
-  userId: string,
+  by: SecurityActor | undefined,
   key: ApiKeyRecorded,
   changed?: readonly string[]
 ): Promise<void> {
   const expiresAt = key.expiresAt === null ? null : new Date(key.expiresAt);
+  const actorMetadata: Record<string, unknown> = {};
+  const actor = securityActorColumns(by, actorMetadata);
   await buildAuditLogWriter(getService as (name: string) => unknown).write(
     {
       kind,
-      // The routes that change keys take a session only, so a person did it.
-      actorKind: "staff",
-      actorUserId: userId,
+      ...actor,
       metadata: {
         apiKeyId: key.id,
         name: key.name,
@@ -178,6 +292,9 @@ async function recordApiKeyChange(
             ? null
             : expiresAt.toISOString(),
         ...(changed ? { changed: [...changed] } : {}),
+        ...(actorMetadata.apiKeyId === undefined
+          ? {}
+          : { actorApiKeyId: actorMetadata.apiKeyId }),
       },
     },
     { tx }
@@ -660,6 +777,8 @@ export class ApiKeyService extends BaseService {
    *
    * @param userId - ID of the user creating the key
    * @param input - Key creation parameters
+   * @param opts.by - Who is creating the key, for its security row: omitted,
+   *   `userId` is the person acting; `null`, trusted server code.
    * @returns Object containing the key metadata and the raw key string
    *
    * @throws NextlyError(VALIDATION_ERROR) if roleId is missing/extraneous for the token type
@@ -668,7 +787,8 @@ export class ApiKeyService extends BaseService {
    */
   async createApiKey(
     userId: string,
-    input: CreateApiKeyInput
+    input: CreateApiKeyInput,
+    opts?: { by?: SecurityActor | null }
   ): Promise<{ meta: ApiKeyMeta; key: string }> {
     await this.assertCreatable(userId, input.tokenType, input.roleId ?? null);
 
@@ -680,7 +800,9 @@ export class ApiKeyService extends BaseService {
     try {
       // The key and its security row in one transaction, so a key never
       // exists without the row saying who made it.
+      const by = keyChangeActor(userId, opts?.by);
       await this.withTransaction(async tx => {
+        await this.lockActor(tx, by);
         await (tx as typeof this.db).insert(this.apiKeysTable).values({
           id,
           name: input.name,
@@ -696,7 +818,7 @@ export class ApiKeyService extends BaseService {
           createdAt: now,
           updatedAt: now,
         });
-        await recordApiKeyChange(tx, "api-key-created", userId, {
+        await recordApiKeyChange(tx, "api-key-created", by, {
           id,
           name: input.name,
           tokenType: input.tokenType,
@@ -847,6 +969,16 @@ export class ApiKeyService extends BaseService {
     return (rows as ApiKeyRow[]).map(row => this.toMeta(row));
   }
 
+  /** Lock the account of who is making a key change (see {@link lockSecurityActor}). */
+  private lockActor(tx: unknown, by: SecurityActor | undefined): Promise<void> {
+    return lockSecurityActor(
+      tx,
+      rowLockServer(this.adapter, this.dialect),
+      this.usersTable,
+      by
+    );
+  }
+
   /**
    * The key `id`, as `userId` may reach it: their own only, or any owner's
    * with `allUsers`. One predicate for reading, updating and revoking, so the
@@ -897,6 +1029,8 @@ export class ApiKeyService extends BaseService {
    * @param userId - The requesting user's ID (the key owner, without `allUsers`)
    * @param input - Fields to update (name, description)
    * @param opts.allUsers - When true, skips the ownership check
+   * @param opts.by - Who is making the change, for its security row: omitted,
+   *   `userId` is the person acting; `null`, trusted server code.
    * @returns Updated key metadata
    *
    * @throws NextlyError(NOT_FOUND) if key doesn't exist or is not owned by userId
@@ -905,7 +1039,7 @@ export class ApiKeyService extends BaseService {
     id: string,
     userId: string,
     input: UpdateApiKeyInput,
-    opts?: { allUsers?: boolean }
+    opts?: { allUsers?: boolean; by?: SecurityActor | null }
   ): Promise<ApiKeyMeta> {
     const existing = await this.getApiKeyById(id, userId, opts);
     if (!existing) {
@@ -924,7 +1058,9 @@ export class ApiKeyService extends BaseService {
     try {
       // The change and its security row in one transaction. The row names
       // the fields set, never a description's text.
+      const by = keyChangeActor(userId, opts?.by);
       await this.withTransaction(async tx => {
+        await this.lockActor(tx, by);
         await (tx as typeof this.db)
           .update(this.apiKeysTable)
           .set(updateData)
@@ -932,7 +1068,7 @@ export class ApiKeyService extends BaseService {
         await recordApiKeyChange(
           tx,
           "api-key-updated",
-          userId,
+          by,
           {
             id: existing.id,
             name: input.name ?? existing.name,
@@ -978,13 +1114,15 @@ export class ApiKeyService extends BaseService {
    * @param id - The API key ID
    * @param userId - The requesting user's ID (the key owner, without `allUsers`)
    * @param opts.allUsers - When true, skips the ownership check
+   * @param opts.by - Who is making the change, for its security row: omitted,
+   *   `userId` is the person acting; `null`, trusted server code.
    *
    * @throws NextlyError(NOT_FOUND) if key doesn't exist or is not owned by userId
    */
   async revokeApiKey(
     id: string,
     userId: string,
-    opts?: { allUsers?: boolean }
+    opts?: { allUsers?: boolean; by?: SecurityActor | null }
   ): Promise<void> {
     const existing = await this.getApiKeyById(id, userId, opts);
     if (!existing) {
@@ -998,15 +1136,27 @@ export class ApiKeyService extends BaseService {
       // adapter: a plain update made while another request's transaction is
       // open runs inside it, and that transaction's rollback would make the
       // revoked key authenticate again. Its security row is written in the
-      // same transaction, once per key revoked: revoking a key already
-      // revoked changes nothing, and records nothing.
+      // same transaction, once per key revoked: only the update that turns
+      // the key off writes one. Two revocations arriving together both read
+      // the key as active above, and the second's update then finds it
+      // already off and changes nothing.
+      const by = keyChangeActor(userId, opts?.by);
       await this.withTransaction(async tx => {
-        await (tx as typeof this.db)
-          .update(this.apiKeysTable)
-          .set({ isActive: false, updatedAt: now })
-          .where(this.keyOwnedBy(id, userId, opts));
-        if (!existing.isActive) return;
-        await recordApiKeyChange(tx, "api-key-revoked", userId, {
+        await this.lockActor(tx, by);
+        const revoked = affectedRowCount(
+          await (tx as typeof this.db)
+            .update(this.apiKeysTable)
+            .set({ isActive: false, updatedAt: now })
+            .where(
+              and(
+                this.keyOwnedBy(id, userId, opts),
+                eq(this.apiKeysTable.isActive, true)
+              )
+            ),
+          this.dialect
+        );
+        if (revoked === 0) return;
+        await recordApiKeyChange(tx, "api-key-revoked", by, {
           id: existing.id,
           name: existing.name,
           tokenType: existing.tokenType,

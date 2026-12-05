@@ -9,9 +9,12 @@
  * written for. Handed the change's transaction, it is part of the change. A
  * failed sign-in, which hands none, keeps its row though its request fails.
  *
- * Also recorded here, as it stands: what a row that cannot be stored does to
- * the change it joined. PostgreSQL and SQLite commit the change without the
- * row; MySQL's join is flat, so the failure takes the change with it.
+ * A row that cannot be stored never takes the change with it, on any dialect:
+ * PostgreSQL's savepoint and SQLite's undo the insert alone, and on MySQL,
+ * whose nested transactions join flat, the insert runs as a plain statement
+ * of the change, which InnoDB undoes alone when it fails. So a database whose
+ * security log is behind the code, as one deployed before `nextly migrate`
+ * ran, still gives and takes roles, revokes keys and deletes users.
  */
 import { randomUUID } from "node:crypto";
 
@@ -29,7 +32,10 @@ import {
 } from "../../../plugins/test-nextly";
 import { buildAuditLogWriter, type AuditEvent } from "../audit-log-writer";
 
-import { makeUser, securityRows } from "./security-rows-fixture";
+import { ServiceContainer } from "../../../services/index";
+import type { ApiKeyService } from "../../auth/services/api-key-service";
+
+import { makeRole, makeUser, securityRows } from "./security-rows-fixture";
 
 const ORIGIN = "http://localhost:3000";
 
@@ -166,7 +172,7 @@ describe.each(getConfiguredTestDialects())(
       ).toEqual(["login-failed"]);
     });
 
-    it("leaves the change as each dialect's join does when the row cannot be stored", async () => {
+    it("keeps the change when the row cannot be stored", async () => {
       handle = await createTestNextly(dialect === "sqlite" ? {} : { dialect });
       let made = "";
 
@@ -189,16 +195,51 @@ describe.each(getConfiguredTestDialects())(
         );
       }
 
-      // The writer never throws; MySQL's flat join fails the change at its
-      // commit, while PostgreSQL's savepoint and SQLite's keep it.
-      if (dialect === "mysql") {
-        expect(outcome).toBeInstanceOf(Error);
-        expect(await changeStands(made)).toBe(false);
-      } else {
-        expect(outcome).toBe("committed");
-        expect(await changeStands(made)).toBe(true);
-      }
+      // The writer never throws, and the failed insert is undone alone.
+      expect(outcome).toBe("committed");
+      expect(await changeStands(made)).toBe(true);
       expect(await stored()).toBe(0);
+    });
+
+    it("still gives a role, revokes a key and deletes a user when the security log is behind the code", async () => {
+      handle = await createTestNextly(dialect === "sqlite" ? {} : { dialect });
+      const admin = await makeUser(handle, "admin@example.com");
+      const person = await makeUser(handle, "person@example.com");
+      const role = await makeRole(handle, "desk-editor");
+      const services = new ServiceContainer(handle.adapter);
+      const apiKeys = handle.getService(
+        "apiKeyService"
+      ) as unknown as ApiKeyService;
+      const { meta } = await apiKeys.createApiKey(admin, {
+        name: "kept",
+        tokenType: "read-only",
+        expiresIn: "7d",
+      });
+      // The log as an install had it before its newest columns: every insert
+      // names every column, so each security row now fails.
+      for (const column of ["approval_decision", "agent_name"]) {
+        await handle.adapter.executeQuery(
+          `ALTER TABLE audit_log DROP COLUMN ${column}`
+        );
+      }
+      const by = { userId: admin, actor: { type: "user" as const, id: admin } };
+
+      const given = await services.userRoles.assignRoleToUser(person, role, {
+        by,
+      });
+      await apiKeys.revokeApiKey(meta.id, admin, { allUsers: true });
+      await services.users.deleteUser(person, { type: "user", id: admin });
+
+      expect(given.success).toBe(true);
+      const keys = await apiKeys.listApiKeys(admin, { allUsers: true });
+      expect(keys.map(key => key.isActive)).toEqual([false]);
+      const { users } = getDialectTables();
+      expect(
+        await db()
+          .select({ id: users.id })
+          .from(users)
+          .where(eq(users.id, person))
+      ).toEqual([]);
     });
   }
 );

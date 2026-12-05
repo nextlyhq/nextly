@@ -370,6 +370,46 @@ describe.each(getConfiguredTestDialects())(
       expect(earlier.identityErasedAt).not.toBeNull();
     });
 
+    it("names an API key that deleted a user by its maker, with the key's id", async () => {
+      const gone = await users.createLocalUser({
+        email: "deleted-by-key@test.local",
+        name: "Key Deleted",
+        password: "TestPassword123!",
+        isActive: true,
+      });
+      const apiKeys = handle.getService("apiKeyService") as unknown as {
+        createApiKey: (
+          userId: string,
+          input: { name: string; tokenType: string; expiresIn: string }
+        ) => Promise<{ meta: { id: string } }>;
+      };
+      const { meta } = await apiKeys.createApiKey("sentinel", {
+        name: "deleter",
+        tokenType: "full-access",
+        expiresIn: "unlimited",
+      });
+
+      await users.deleteUser(gone.id, { type: "apiKey", id: meta.id });
+
+      const rows = await deletionRowsFor(gone.id);
+      expect(
+        rows.map(row => ({
+          actorKind: row.actorKind,
+          actorUserId: row.actorUserId,
+          metadata:
+            typeof row.metadata === "string"
+              ? JSON.parse(row.metadata)
+              : row.metadata,
+        }))
+      ).toEqual([
+        {
+          actorKind: "apiKey",
+          actorUserId: "sentinel",
+          metadata: { apiKeyId: meta.id },
+        },
+      ]);
+    });
+
     it("records a deletion made by trusted server code as core's", async () => {
       const gone = await users.createLocalUser({
         email: "deleted-by-core@test.local",

@@ -16,7 +16,7 @@ process.env.NEXTLY_SECRET =
 
 import { createHash } from "node:crypto";
 
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { getDialectTables } from "../../../database/index";
@@ -111,6 +111,20 @@ function named(row: SecurityRow) {
     actorUserId: row.actorUserId,
     metadata: row.metadata,
   };
+}
+
+/** Resolves once a statement on this test's database waits for a lock. */
+async function untilAnotherWaitsOnALock(timeoutMs = 5000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const rows = await handle!.adapter.executeQuery<{ n: number | string }>(
+      `SELECT count(*)::int AS n FROM pg_stat_activity
+       WHERE datname = current_database() AND wait_event_type = 'Lock'`
+    );
+    if (Number(rows[0]?.n ?? 0) > 0) return;
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+  throw new Error("no statement waited for a lock");
 }
 
 function apiKeys(): ApiKeyService {
@@ -247,6 +261,120 @@ describe.each(getConfiguredTestDialects())(
       expect((await keyRows()).map(row => row.kind)).toEqual([
         "api-key-created",
         "api-key-revoked",
+      ]);
+    });
+
+    it("records one revocation when two arrive together", async () => {
+      const { admin } = await boot(dialect);
+      const created = await create(admin, {
+        name: "raced",
+        tokenType: "read-only",
+        expiresIn: "7d",
+      });
+
+      // Both read the key as active before either revokes it.
+      await Promise.all([
+        apiKeys().revokeApiKey(created.doc.id, admin, { allUsers: true }),
+        apiKeys().revokeApiKey(created.doc.id, admin, { allUsers: true }),
+      ]);
+
+      expect((await keyRows()).map(row => row.kind)).toEqual([
+        "api-key-created",
+        "api-key-revoked",
+      ]);
+    });
+
+    // A deletion locks the account and then the key rows its foreign keys
+    // reach. A key change that locked its key row first and its maker's
+    // account only for its security row would wait on the deletion while
+    // the deletion waited on it. PostgreSQL alone here: its waits can be
+    // watched, and a lock that is never granted fails fast.
+    it.runIf(dialect === "postgresql")(
+      "locks its maker's account before the key, as a deletion does",
+      async () => {
+        const { admin } = await boot(dialect);
+        const created = await create(admin, {
+          name: "contested",
+          tokenType: "read-only",
+          expiresIn: "7d",
+        });
+        const db = handle!.adapter.getDrizzle() as unknown as {
+          transaction: <T>(
+            work: (tx: {
+              execute: (q: unknown) => Promise<unknown>;
+            }) => Promise<T>
+          ) => Promise<T>;
+        };
+        let accountHeld!: () => void;
+        const held = new Promise<void>(resolve => (accountHeld = resolve));
+        let release!: () => void;
+        const mayGoOn = new Promise<void>(resolve => (release = resolve));
+
+        // Stands in for a deletion of the maker: the account first, then the
+        // key row, failing rather than waiting long for it.
+        const deletion = db.transaction(async tx => {
+          await tx.execute(
+            sql`select id from users where id = ${admin} for update`
+          );
+          accountHeld();
+          await mayGoOn;
+          await tx.execute(sql`set local lock_timeout = '3s'`);
+          await tx.execute(
+            sql`update api_keys set name = 'held' where id = ${created.doc.id}`
+          );
+        });
+        await held;
+        const change = apiKeys().updateApiKey(
+          created.doc.id,
+          admin,
+          { name: "renamed" },
+          { allUsers: true }
+        );
+        await untilAnotherWaitsOnALock();
+        release();
+
+        await expect(deletion).resolves.toBeUndefined();
+        await expect(change).resolves.toMatchObject({ name: "renamed" });
+      }
+    );
+
+    it("names who made a Direct API key change: the call's user, or core without one", async () => {
+      const { admin } = await boot(dialect);
+      const owner = await makeUser(handle!, "owner@example.com");
+      const keys = (
+        handle!.nextly as unknown as {
+          apiKeys: {
+            create: (a: Record<string, unknown>) => Promise<{
+              doc: { id: string };
+            }>;
+            update: (a: Record<string, unknown>) => Promise<unknown>;
+            revoke: (a: Record<string, unknown>) => Promise<unknown>;
+          };
+        }
+      ).apiKeys;
+      const asAdmin = { user: { id: admin } };
+      const input = { userId: owner, tokenType: "read-only", expiresIn: "7d" };
+
+      const byAdmin = await keys.create({ ...input, name: "a", ...asAdmin });
+      await keys.update({ id: byAdmin.doc.id, name: "a2", ...asAdmin });
+      await keys.revoke({ id: byAdmin.doc.id, ...asAdmin });
+      const byCore = await keys.create({ ...input, name: "c" });
+      await keys.update({ id: byCore.doc.id, name: "c2" });
+      await keys.revoke({ id: byCore.doc.id });
+
+      const actors = (await keyRows()).map(row => [
+        row.kind,
+        row.metadata?.apiKeyId === byAdmin.doc.id ? "a" : "c",
+        row.actorKind,
+        row.actorUserId,
+      ]);
+      expect(actors).toEqual([
+        ["api-key-created", "a", "staff", admin],
+        ["api-key-created", "c", "core", null],
+        ["api-key-updated", "a", "staff", admin],
+        ["api-key-updated", "c", "core", null],
+        ["api-key-revoked", "a", "staff", admin],
+        ["api-key-revoked", "c", "core", null],
       ]);
     });
 

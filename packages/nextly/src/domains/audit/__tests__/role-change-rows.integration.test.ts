@@ -336,6 +336,61 @@ describe.each(getConfiguredTestDialects())(
       ]);
     });
 
+    it("records no revocation for an assignment that had already lapsed", async () => {
+      const i = await boot(dialect);
+      const { userRoles: table } = getDialectTables();
+      await (
+        handle!.adapter.getDrizzle() as unknown as {
+          insert: (t: unknown) => { values: (r: unknown) => Promise<unknown> };
+        }
+      )
+        .insert(table)
+        .values({
+          id: "lapsed-assignment",
+          userId: i.person,
+          roleId: i.role,
+          expiresAt: new Date("2001-01-01T00:00:00Z"),
+          createdAt: new Date("2000-01-01T00:00:00Z"),
+        });
+      const userRoles = new ServiceContainer(handle!.adapter).userRoles;
+
+      const removed = await userRoles.unassignRoleFromUser(i.person, i.role);
+
+      expect(removed.success).toBe(true);
+      expect(await holds(i.person, i.role)).toBe(false);
+      expect(await roleRows()).toEqual([]);
+    });
+
+    it("names an API key by its maker on the user form's role changes", async () => {
+      const i = await boot(dialect);
+      const apiKeys = handle!.getService("apiKeyService") as unknown as {
+        createApiKey: (
+          userId: string,
+          input: { name: string; tokenType: string; expiresIn: string }
+        ) => Promise<{ key: string; meta: { id: string } }>;
+      };
+      const { key, meta } = await apiKeys.createApiKey(i.admin, {
+        name: "automation",
+        tokenType: "full-access",
+        expiresIn: "unlimited",
+      });
+
+      const res = await rest({ key }, "PATCH", ["users", i.person], {
+        roles: [i.role],
+      });
+      expect(res.status, await res.clone().text()).toBe(200);
+
+      expect((await roleRows()).map(named)).toEqual([
+        {
+          kind: "role-assigned",
+          actorKind: "apiKey",
+          actorUserId: i.admin,
+          targetUserId: i.person,
+          metadata: { roleId: i.role, role: "desk-editor", apiKeyId: meta.id },
+        },
+      ]);
+    });
+
     it("writes no row for a role already held", async () => {
       const i = await boot(dialect);
       const userRoles = new ServiceContainer(handle!.adapter).userRoles;

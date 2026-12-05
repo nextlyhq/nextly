@@ -820,21 +820,31 @@ export function buildAuditLogWriter(
               )
           : (executor: ErasureAwareDb) =>
               insertErasureAware(executor, server, input);
-        const outcome = await runLockedWrite(
-          adapter,
-          db,
-          dialect,
-          write,
-          // A row joining the caller's transaction always takes the
-          // transaction path, which is what joins it: a row naming no
-          // account would otherwise go straight to the pool, on a connection
-          // of its own, and outlive the change's rollback.
-          {
-            namesPerson,
-            needsLock: joinsCaller || erasureNeedsLock(input),
-          },
-          "audit write"
-        );
+        // On MySQL a row joining the caller's transaction is written as a
+        // plain statement of it. A nested transaction joins MySQL's flat,
+        // and any failure inside one fails the whole change at its commit,
+        // while a failed INSERT is undone alone by InnoDB: the change then
+        // commits without its row, as PostgreSQL's savepoint and SQLite's
+        // already let it. The caller's transaction holds any lock the write
+        // takes until the change commits.
+        const outcome =
+          joinsCaller && dialect === "mysql"
+            ? await write(db as ErasureAwareDb)
+            : await runLockedWrite(
+                adapter,
+                db,
+                dialect,
+                write,
+                // A row joining the caller's transaction always takes the
+                // transaction path, which is what joins it: a row naming no
+                // account would otherwise go straight to the pool, on a
+                // connection of its own, and outlive the change's rollback.
+                {
+                  namesPerson,
+                  needsLock: joinsCaller || erasureNeedsLock(input),
+                },
+                "audit write"
+              );
         if (outcome.targetAbsent) reportTargetAbsent(event);
 
         // Offer a retention pass, for the same reason content writes do: there

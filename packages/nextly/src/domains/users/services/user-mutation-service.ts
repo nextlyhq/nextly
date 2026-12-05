@@ -107,6 +107,7 @@ import {
   buildAcceptInviteLink,
   generateInviteTokenValue,
 } from "../../auth/lib/invite-token";
+import type { SecurityActor } from "../../auth/services/api-key-service";
 import { refuseLinkingPublicRole } from "../../auth/services/public-role";
 import {
   refuseGrantingSuperAdmin,
@@ -118,10 +119,7 @@ import {
   tokenTable,
   type TokenTable,
 } from "../../auth/services/token-account-binding";
-import {
-  recordUserDeleted,
-  type RoleChangeActor,
-} from "../../auth/services/user-role-service";
+import { recordUserDeleted } from "../../auth/services/user-role-service";
 import {
   entryStillReferenced,
   referrersHolding,
@@ -1882,7 +1880,7 @@ export class UserMutationService extends BaseService {
     userId: number | string,
     changes: UpdateUserData,
     caller: UserWriteCaller = "app",
-    by?: RoleChangeActor
+    by?: SecurityActor
   ): Promise<UserMutationResponse> {
     try {
       // The person's own to set, through their profile: refused here, first,
@@ -3470,14 +3468,10 @@ export class UserMutationService extends BaseService {
           );
           // The security log's row for the deletion, last in its
           // transaction: after every erasure above, so it is written once
-          // the person is gone and names them only by the account's id.
-          // Only where the log stands in its current shape: on a database
-          // missing it, or one that predates the erasure stamp, the row
-          // cannot be stored, and on MySQL a failed insert would fail the
-          // deletion this database still has to allow.
-          if (authShape === "stamped") {
-            await recordUserDeleted(txDb, actor, String(preimage.id));
-          }
+          // the person is gone and names them only by the account's id. On
+          // a database whose log is missing or behind the code the insert
+          // fails and is undone alone, and the deletion still commits.
+          await recordUserDeleted(txDb, actor, String(preimage.id));
         }
       });
     } catch (err) {
