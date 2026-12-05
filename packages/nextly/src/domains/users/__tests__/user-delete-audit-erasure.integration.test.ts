@@ -410,6 +410,64 @@ describe.each(getConfiguredTestDialects())(
       ]);
     });
 
+    it("names a key scope on the Direct API's users.delete as the key, checked or trusted", async () => {
+      const direct = (
+        handle.nextly as unknown as {
+          users: {
+            delete: (args: Record<string, unknown>) => Promise<unknown>;
+          };
+        }
+      ).users;
+      const keyScope = {
+        actorType: "apiKey" as const,
+        permissions: ["read-users", "delete-users"],
+      };
+      const checkedGone = await users.createLocalUser({
+        email: "deleted-by-checked-key@test.local",
+        name: "Checked Key Deleted",
+        password: "TestPassword123!",
+        isActive: true,
+      });
+      const trustedGone = await users.createLocalUser({
+        email: "deleted-by-trusted-key@test.local",
+        name: "Trusted Key Deleted",
+        password: "TestPassword123!",
+        isActive: true,
+      });
+
+      // Checked: judged on the key's scope.
+      await direct.delete({
+        id: String(checkedGone.id),
+        user: { id: "sentinel" },
+        actor: keyScope,
+        overrideAccess: false,
+      });
+      // Trusted, as server code acting for the key.
+      await direct.delete({
+        id: String(trustedGone.id),
+        user: { id: "sentinel" },
+        actor: keyScope,
+        overrideAccess: true,
+      });
+
+      // The scope carries no key id, so the rows name none.
+      for (const gone of [checkedGone, trustedGone]) {
+        const rows = await deletionRowsFor(gone.id);
+        expect(
+          rows.map(row => ({
+            actorKind: row.actorKind,
+            actorUserId: row.actorUserId,
+            metadata:
+              typeof row.metadata === "string"
+                ? JSON.parse(row.metadata)
+                : row.metadata,
+          }))
+        ).toEqual([
+          { actorKind: "apiKey", actorUserId: "sentinel", metadata: null },
+        ]);
+      }
+    });
+
     it("records a deletion made by trusted server code as core's", async () => {
       const gone = await users.createLocalUser({
         email: "deleted-by-core@test.local",

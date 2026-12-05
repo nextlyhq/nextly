@@ -28,12 +28,15 @@ function driverError(errno: number, message: string): Error {
 }
 
 /**
- * The caller's transaction handle: every statement it sends is counted, the
- * row's insert fails with `insertError`, and the statement after the
- * SAVEPOINT fails when `failSecond` is set.
+ * A handle the row may be written through: every statement it sends is
+ * counted in `sent`, and every insert it runs in `inserted`. The row's
+ * insert fails with `insertError`, and the statement after the SAVEPOINT
+ * fails when `failSecond` is set. Its `transaction` runs the work on the
+ * handle itself, as a pool handle's own transaction would.
  */
-function callerTransaction(insertError?: Error, failSecond = false) {
+function handle(insertError?: Error, failSecond = false) {
   const sent: number[] = [];
+  const inserted: number[] = [];
   const tx = {
     execute: async () => {
       sent.push(sent.length + 1);
@@ -45,29 +48,49 @@ function callerTransaction(insertError?: Error, failSecond = false) {
     insert: () => ({
       values: async () => {
         if (insertError) throw insertError;
+        inserted.push(inserted.length + 1);
       },
     }),
+    transaction: async <T>(work: (inner: unknown) => Promise<T>) => work(tx),
   };
-  return { tx, sent };
+  return { tx, sent, inserted };
 }
 
-/** A MySQL adapter whose calling flow is, or is not, inside a transaction. */
-function mysqlAdapter(inTransaction: boolean) {
+/**
+ * A MySQL adapter whose calling flow has a transaction open with `own` as
+ * one of its handles, or has none open when `own` is omitted.
+ */
+function mysqlAdapter(own?: unknown, open = own !== undefined) {
   return {
     dialect: "mysql",
     getCapabilities: () => ({ dialect: "mysql", sharedRowLock: true }),
-    transactionOpenInFlow: () => inTransaction,
+    transactionOpenInFlow: () => open,
+    transactionInFlow: () =>
+      open
+        ? {
+            transaction: {},
+            undone: () => false,
+            runsOn: (executor: unknown) => executor === own,
+          }
+        : undefined,
   };
 }
 
-function writer(inTransaction = true) {
-  const adapter = mysqlAdapter(inTransaction);
+/** The writer, on the adapter `mysqlAdapter(own, open)` describes. */
+function writer(own?: unknown, open = own !== undefined) {
+  const adapter = mysqlAdapter(own, open);
   return buildAuditLogWriter(
     name => (name === "adapter" ? adapter : undefined),
     {
       secrets: () => ["test-secret"],
     }
   );
+}
+
+/** A handle of the flow's open transaction, and the writer over it. */
+function callerTransaction(insertError?: Error, failSecond = false) {
+  const h = handle(insertError, failSecond);
+  return { ...h, write: writer(h.tx) };
 }
 
 /** A row naming no account, so the insert is the row's one statement. */
@@ -80,50 +103,104 @@ const CORE_ROW: AuditEvent = {
 describe("a MySQL security row in the caller's transaction", () => {
   it("lets a deadlock escape: the whole transaction is already rolled back", async () => {
     const deadlock = driverError(1213, "Deadlock found");
-    const { tx } = callerTransaction(deadlock);
+    const { tx, write } = callerTransaction(deadlock);
 
-    await expect(writer().write(CORE_ROW, { tx })).rejects.toBe(deadlock);
+    await expect(write.write(CORE_ROW, { tx })).rejects.toBe(deadlock);
   });
 
   it("lets a lost connection escape", async () => {
     const lost = Object.assign(new Error("Connection lost"), {
       code: "PROTOCOL_CONNECTION_LOST",
     });
-    const { tx } = callerTransaction(lost);
+    const { tx, write } = callerTransaction(lost);
 
-    await expect(writer().write(CORE_ROW, { tx })).rejects.toBe(lost);
+    await expect(write.write(CORE_ROW, { tx })).rejects.toBe(lost);
   });
 
   it("lets a failure escape when its savepoint can no longer be rolled back to", async () => {
     const unknownColumn = driverError(1054, "Unknown column 'agent_name'");
-    const { tx } = callerTransaction(unknownColumn, true);
+    const { tx, write } = callerTransaction(unknownColumn, true);
 
-    await expect(writer().write(CORE_ROW, { tx })).rejects.toBe(unknownColumn);
+    await expect(write.write(CORE_ROW, { tx })).rejects.toBe(unknownColumn);
   });
 
-  it("goes on without a row that cannot be stored, rolled back to its savepoint", async () => {
-    const unknownColumn = driverError(1054, "Unknown column 'agent_name'");
-    const { tx, sent } = callerTransaction(unknownColumn);
+  it("lets a lock-wait timeout escape when it took the savepoint with it", async () => {
+    const timeout = driverError(1205, "Lock wait timeout exceeded");
+    const { tx, write } = callerTransaction(timeout, true);
 
-    await expect(writer().write(CORE_ROW, { tx })).resolves.toBeUndefined();
+    await expect(write.write(CORE_ROW, { tx })).rejects.toBe(timeout);
+  });
+
+  it("goes on after a lock-wait timeout that undid only the row", async () => {
+    const timeout = driverError(1205, "Lock wait timeout exceeded");
+    const { tx, sent, write } = callerTransaction(timeout);
+
+    await expect(write.write(CORE_ROW, { tx })).resolves.toBeUndefined();
     // SAVEPOINT, then ROLLBACK TO SAVEPOINT.
     expect(sent).toHaveLength(2);
   });
 
-  it("sets no savepoint when the handle passed is not in a transaction", async () => {
-    const { tx, sent } = callerTransaction();
+  it("goes on without a row that cannot be stored, rolled back to its savepoint", async () => {
+    const unknownColumn = driverError(1054, "Unknown column 'agent_name'");
+    const { tx, sent, write } = callerTransaction(unknownColumn);
+
+    await expect(write.write(CORE_ROW, { tx })).resolves.toBeUndefined();
+    // SAVEPOINT, then ROLLBACK TO SAVEPOINT.
+    expect(sent).toHaveLength(2);
+  });
+
+  it("stores the row and releases its savepoint", async () => {
+    const { tx, sent, inserted, write } = callerTransaction();
+
+    await expect(write.write(CORE_ROW, { tx })).resolves.toBeUndefined();
+    expect(inserted).toHaveLength(1);
+    // SAVEPOINT, then RELEASE SAVEPOINT.
+    expect(sent).toHaveLength(2);
+  });
+});
+
+describe("a MySQL security row on Drizzle's own transaction handle", () => {
+  it("is written in a savepoint while the flow has a transaction open, though the adapter did not build the handle", async () => {
+    // The handle an outermost transaction opened through a Drizzle handle
+    // gives its work: Drizzle's transaction object, with its `rollback`,
+    // which the adapter records nowhere.
+    const { tx, sent, inserted } = handle();
+    const native = Object.assign(tx, {
+      rollback: () => {
+        throw new Error("rolled back");
+      },
+    });
+    const other = handle();
 
     await expect(
-      writer(false).write(CORE_ROW, { tx })
+      writer(other.tx, true).write(CORE_ROW, { tx: native })
     ).resolves.toBeUndefined();
+    expect(inserted).toHaveLength(1);
+    // SAVEPOINT, then RELEASE SAVEPOINT.
+    expect(sent).toHaveLength(2);
+  });
+});
+
+describe("a MySQL security row on a handle that is not the open transaction's", () => {
+  it("stores the row through the handle's own transaction when no transaction is open", async () => {
+    const { tx, sent, inserted } = handle();
+
+    await expect(writer().write(CORE_ROW, { tx })).resolves.toBeUndefined();
+    expect(inserted).toHaveLength(1);
     expect(sent).toHaveLength(0);
   });
 
-  it("releases its savepoint when the row is stored", async () => {
-    const { tx, sent } = callerTransaction();
+  it("stores the row through the handle's own transaction while another handle's is open", async () => {
+    // The pool's handle, passed while the flow has a transaction open on
+    // another: a savepoint sent through it could land on any connection.
+    const { tx, sent, inserted } = handle();
+    const other = handle();
 
-    await expect(writer().write(CORE_ROW, { tx })).resolves.toBeUndefined();
-    // SAVEPOINT, then RELEASE SAVEPOINT.
-    expect(sent).toHaveLength(2);
+    await expect(
+      writer(other.tx, true).write(CORE_ROW, { tx })
+    ).resolves.toBeUndefined();
+    expect(inserted).toHaveLength(1);
+    expect(sent).toHaveLength(0);
+    expect(other.sent).toHaveLength(0);
   });
 });

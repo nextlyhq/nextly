@@ -840,7 +840,11 @@ async function writeRow(
         )
       : insertErasureAware(executor, server, input);
   const joinsCaller = tx !== undefined;
-  if (joinsCaller && dialect === "mysql" && transactionOpen(adapter)) {
+  if (
+    joinsCaller &&
+    dialect === "mysql" &&
+    runsOnOpenTransaction(adapter, tx)
+  ) {
     return writeInMysqlSavepoint(tx, () => write(tx as ErasureAwareDb));
   }
   return runLockedWrite(
@@ -858,15 +862,48 @@ async function writeRow(
 }
 
 /**
- * Whether the calling flow is inside an open transaction on `adapter`. A
- * handle passed as the change's transaction that is really the pool's has
- * no transaction to set a savepoint in: each statement would run on a
- * connection of its own. An adapter that cannot say is taken to have one.
+ * Whether `tx` runs on the transaction the calling flow has open on
+ * `adapter`, so a savepoint sent through it lands in that transaction.
+ *
+ * Either the adapter built `tx` for that transaction, which it records for
+ * the handles a joined part or a transaction context is given (`runsOn`),
+ * or `tx` is Drizzle's own transaction handle ({@link isDrizzleTransaction}),
+ * the one an outermost transaction opened through a Drizzle handle hands its
+ * work, which the adapter does not record. A handle on the pool is neither,
+ * even while the flow has a transaction open: each statement sent through it
+ * could run on a connection of its own. An adapter that cannot say is taken
+ * not to.
  */
-function transactionOpen(adapter: unknown): boolean {
-  const asks = (adapter as { transactionOpenInFlow?: () => boolean })
-    .transactionOpenInFlow;
-  return typeof asks === "function" ? asks.call(adapter as object) : true;
+function runsOnOpenTransaction(adapter: unknown, tx: unknown): boolean {
+  const inFlow = (
+    adapter as {
+      transactionInFlow?: () =>
+        | { runsOn(executor: unknown): boolean }
+        | undefined;
+    }
+  ).transactionInFlow;
+  if (typeof inFlow !== "function") return false;
+  const open = inFlow.call(adapter as object);
+  if (open === undefined) return false;
+  return open.runsOn(tx) || isDrizzleTransaction(tx);
+}
+
+/**
+ * Whether `tx` is a Drizzle transaction handle rather than a database
+ * handle. Drizzle gives `rollback()` to its transaction class alone, the
+ * object a `transaction(work)` call hands `work`, and never to the database
+ * handle a pool or a single connection is wrapped in: having it is what
+ * makes a handle one that runs inside a transaction. Should an upgrade of
+ * Drizzle drop it, a joined row on MySQL takes the flat path again and the
+ * failed insert fails the whole change, which the MySQL integration test of
+ * a security log behind the code catches.
+ */
+function isDrizzleTransaction(tx: unknown): boolean {
+  return (
+    typeof tx === "object" &&
+    tx !== null &&
+    typeof (tx as { rollback?: unknown }).rollback === "function"
+  );
 }
 
 /**
@@ -878,12 +915,13 @@ const endsCallersTransaction = new WeakSet<object>();
 /**
  * MySQL errors after which InnoDB has rolled back the whole transaction,
  * not only the failed statement, or the connection holding it is gone: a
- * deadlock (1213), a lock wait timed out (1205, which rolls back the whole
- * transaction where the server is set to), the lock table full (1206), and
- * the server gone or the connection lost (2006, 2013).
+ * deadlock (1213), the lock table full (1206), and the server gone or the
+ * connection lost (2006, 2013). A lock wait that timed out (1205) is not
+ * here: it undoes the whole transaction only where the server is set to,
+ * and then the savepoint is gone too, which the rollback to it finds.
  */
 const MYSQL_TRANSACTION_ENDING_ERRNOS: ReadonlySet<number> = new Set([
-  1205, 1206, 1213, 2006, 2013,
+  1206, 1213, 2006, 2013,
 ]);
 
 /** Driver codes for a connection that is gone. */
@@ -941,10 +979,10 @@ interface StatementDb {
  * writer sets itself. A row that cannot be stored (a missing column, a
  * missing table) is rolled back to the savepoint, alone, and the change
  * commits without it, as PostgreSQL's savepoint and SQLite's already let
- * it. But a deadlock, a lock-wait timeout or a lost connection has already
- * rolled the whole transaction back, and so has anything after which the
- * savepoint can no longer be rolled back to: those escape the writer, so
- * the change fails rather than report success for work that is gone.
+ * it. But a deadlock or a lost connection has already rolled the whole
+ * transaction back, and so has anything after which the savepoint can no
+ * longer be rolled back to: those escape the writer, so the change fails
+ * rather than report success for work that is gone.
  */
 async function writeInMysqlSavepoint<R>(
   tx: unknown,

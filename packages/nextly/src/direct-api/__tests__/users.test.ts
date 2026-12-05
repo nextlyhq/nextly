@@ -439,7 +439,8 @@ describe("Direct API - Users Operations", () => {
       });
       expect(mocks.userService.delete).toHaveBeenCalledWith(
         "user-1",
-        expect.any(Object)
+        expect.any(Object),
+        undefined
       );
     });
 

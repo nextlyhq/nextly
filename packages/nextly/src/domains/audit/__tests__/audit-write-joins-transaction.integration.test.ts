@@ -25,6 +25,11 @@ import { buildAuthRouterDeps } from "../../../auth/handlers/deps-bridge";
 import { handleLogin } from "../../../auth/handlers/login";
 import { getDialectTables } from "../../../database/index";
 import {
+  getNextlyLogger,
+  setNextlyLogger,
+  type NextlyLogger,
+} from "../../../observability/logger";
+import {
   createTestNextly,
   getConfiguredTestDialects,
   type TestDialect,
@@ -223,12 +228,43 @@ describe.each(getConfiguredTestDialects())(
         );
       }
       const by = { userId: admin, actor: { type: "user" as const, id: admin } };
+      // Each row the writer could not store, as it reports it: the three
+      // changes must each have tried to write theirs, not skipped it.
+      const failedRows: unknown[] = [];
+      const saved = getNextlyLogger();
+      const capture: NextlyLogger = {
+        error: () => {},
+        warn: (...args: unknown[]) => {
+          for (const arg of args) {
+            const line = arg as { kind?: unknown; eventKind?: unknown };
+            if (line?.kind === "audit-log-write-failed") {
+              failedRows.push(line.eventKind);
+            }
+          }
+        },
+        info: () => {},
+        debug: () => {},
+      };
 
-      const given = await services.userRoles.assignRoleToUser(person, role, {
-        by,
-      });
-      await apiKeys.revokeApiKey(meta.id, admin, { allUsers: true });
-      await services.users.deleteUser(person, { type: "user", id: admin });
+      let given: Awaited<
+        ReturnType<typeof services.userRoles.assignRoleToUser>
+      >;
+      setNextlyLogger(capture);
+      try {
+        given = await services.userRoles.assignRoleToUser(person, role, {
+          by,
+        });
+        await apiKeys.revokeApiKey(meta.id, admin, { allUsers: true });
+        await services.users.deleteUser(person, { type: "user", id: admin });
+      } finally {
+        setNextlyLogger(saved);
+      }
+
+      expect(failedRows).toEqual([
+        "role-assigned",
+        "api-key-revoked",
+        "user-deleted",
+      ]);
 
       expect(given.success).toBe(true);
       const keys = await apiKeys.listApiKeys(admin, { allUsers: true });

@@ -286,11 +286,24 @@ export function createUsersNamespace(ctx: NextlyContext): UsersNamespace {
       }
 
       const id = args.id;
+      // Who the deletion is made by, for its security row: the call's user,
+      // as a key when the call is scoped to one, as for update. No user: the
+      // context decides, as before.
+      const actingUserId = args.user?.id;
+      const by = actingUserId
+        ? {
+            userId: String(actingUserId),
+            actor:
+              args.actor?.actorType === "apiKey"
+                ? { type: "apiKey" as const }
+                : { type: "user" as const, id: String(actingUserId) },
+          }
+        : undefined;
       await checkedRoleChange(
         ctx.defaultConfig,
         args,
         SYSTEM_WRITE_POLICY.users.delete,
-        () => ctx.userService.delete(id, createRequestContext(args))
+        () => ctx.userService.delete(id, createRequestContext(args), by)
       );
       // For deletes the `item` is just the deleted id so callers can still
       // chain on something concrete (matches the wire API's `{ id }` shape

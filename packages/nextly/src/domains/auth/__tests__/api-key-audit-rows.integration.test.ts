@@ -34,6 +34,7 @@ import {
   securityRows,
   type SecurityRow,
 } from "../../audit/__tests__/security-rows-fixture";
+import { apiKeyPermissionSlugsFor } from "../api-key-policy";
 import type { ApiKeyService } from "../services/api-key-service";
 
 const KEY_KINDS = [
@@ -150,6 +151,26 @@ async function untilAnotherWaitsOnALock(timeoutMs = 5000): Promise<void> {
     await new Promise(resolve => setTimeout(resolve, 25));
   }
   throw new Error("no statement waited for a lock");
+}
+
+/**
+ * Wait until a statement waits on a lock, then `release` the transaction
+ * holding it. Should no statement come to wait, the hold is released
+ * anyway and everything `started` is let settle before the failure is
+ * thrown, so no transaction is left holding its locks into teardown.
+ */
+async function releaseOnceWaitedOn(
+  release: () => void,
+  started: Promise<unknown>[]
+): Promise<void> {
+  try {
+    await untilAnotherWaitsOnALock();
+  } catch (error) {
+    release();
+    await Promise.allSettled(started);
+    throw error;
+  }
+  release();
 }
 
 function apiKeys(): ApiKeyService {
@@ -355,8 +376,7 @@ describe.each(getConfiguredTestDialects())(
           { name: "renamed" },
           { allUsers: true }
         );
-        await untilAnotherWaitsOnALock();
-        release();
+        await releaseOnceWaitedOn(release, [deletion, change]);
 
         await expect(deletion).resolves.toBeUndefined();
         await expect(change).resolves.toMatchObject({ name: "renamed" });
@@ -386,8 +406,7 @@ describe.each(getConfiguredTestDialects())(
           { name: "renamed" },
           { allUsers: true }
         );
-        await untilAnotherWaitsOnALock();
-        deletion.release();
+        await releaseOnceWaitedOn(deletion.release, [deletion.done, change]);
 
         await expect(deletion.done).resolves.toBeUndefined();
         await expect(change).rejects.toThrow();
@@ -419,8 +438,7 @@ describe.each(getConfiguredTestDialects())(
           { description: "nightly" },
           { allUsers: true }
         );
-        await untilAnotherWaitsOnALock();
-        rename.release();
+        await releaseOnceWaitedOn(rename.release, [rename.done, change]);
 
         await expect(rename.done).resolves.toBeUndefined();
         await expect(change).resolves.toMatchObject({ name: "storefront" });
@@ -428,6 +446,34 @@ describe.each(getConfiguredTestDialects())(
           row => row.kind === "api-key-updated"
         );
         expect(updated.map(row => row.metadata?.name)).toEqual(["storefront"]);
+      }
+    );
+
+    // A revocation waits on a rename holding the key, and its row names the
+    // key as the revocation leaves it: renamed.
+    it.runIf(dialect === "postgresql")(
+      "names a revoked key as the revocation leaves it, after a rename it waited on",
+      async () => {
+        const { admin } = await boot(dialect);
+        const created = await create(admin, {
+          name: "frontend",
+          tokenType: "read-only",
+          expiresIn: "7d",
+        });
+        const rename = await holdThen(
+          sql`update api_keys set name = 'storefront' where id = ${created.doc.id}`
+        );
+        const change = apiKeys().revokeApiKey(created.doc.id, admin, {
+          allUsers: true,
+        });
+        await releaseOnceWaitedOn(rename.release, [rename.done, change]);
+
+        await expect(rename.done).resolves.toBeUndefined();
+        await expect(change).resolves.toBeUndefined();
+        const revoked = (await keyRows()).filter(
+          row => row.kind === "api-key-revoked"
+        );
+        expect(revoked.map(row => row.metadata?.name)).toEqual(["storefront"]);
       }
     );
 
@@ -462,6 +508,62 @@ describe.each(getConfiguredTestDialects())(
         ["api-key-created", "staff", admin],
         ["api-key-updated", "staff", admin],
         ["api-key-revoked", "staff", admin],
+      ]);
+    });
+
+    // A checked caller scoped to a key may not make, change or revoke keys,
+    // as over REST, so no such change is ever recorded as the key's.
+    it("refuses a checked Direct API key change by a caller scoped to a key, and records nothing", async () => {
+      const { admin } = await boot(dialect);
+      const made = await create(admin, {
+        name: "kept",
+        tokenType: "read-only",
+        expiresIn: "7d",
+      });
+      const keys = (
+        handle!.nextly as unknown as {
+          apiKeys: {
+            create: (a: Record<string, unknown>) => Promise<unknown>;
+            update: (a: Record<string, unknown>) => Promise<unknown>;
+            revoke: (a: Record<string, unknown>) => Promise<unknown>;
+          };
+        }
+      ).apiKeys;
+      // The scope holds every permission the three changes ask, so what
+      // refuses them is the kind of caller, not a missing permission.
+      const keyScoped = {
+        user: { id: admin },
+        actor: {
+          actorType: "apiKey" as const,
+          permissions: (["create", "update", "delete"] as const).flatMap(
+            operation => apiKeyPermissionSlugsFor(operation)
+          ),
+        },
+        overrideAccess: false,
+      };
+      const personOnly = {
+        code: "FORBIDDEN",
+        publicMessage: "Only a signed-in person can manage API keys.",
+      };
+
+      await expect(
+        keys.create({
+          userId: admin,
+          name: "minted",
+          tokenType: "read-only",
+          expiresIn: "7d",
+          ...keyScoped,
+        })
+      ).rejects.toMatchObject(personOnly);
+      await expect(
+        keys.update({ id: made.doc.id, name: "renamed", ...keyScoped })
+      ).rejects.toMatchObject(personOnly);
+      await expect(
+        keys.revoke({ id: made.doc.id, ...keyScoped })
+      ).rejects.toMatchObject(personOnly);
+
+      expect((await keyRows()).map(row => row.kind)).toEqual([
+        "api-key-created",
       ]);
     });
 

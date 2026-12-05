@@ -1071,20 +1071,13 @@ export class ApiKeyService extends BaseService {
         // A key gone since it was read above (its maker's account deleted,
         // which takes the key with it) was not changed, and is not recorded.
         if (changedRows === 0) return;
-        // The name as this update leaves it, read in its transaction: a
-        // rename committed since the read above is the key's name now.
-        const [current] = (await (tx as typeof this.db)
-          .select({ name: this.apiKeysTable.name })
-          .from(this.apiKeysTable)
-          .where(eq(this.apiKeysTable.id, id))
-          .limit(1)) as Array<{ name: string }>;
         await recordApiKeyChange(
           tx,
           "api-key-updated",
           by,
           {
             id: existing.id,
-            name: current?.name ?? input.name ?? existing.name,
+            name: (await this.keyNameIn(tx, id)) ?? input.name ?? existing.name,
             tokenType: existing.tokenType,
             roleId: existing.role?.id ?? null,
             expiresAt: existing.expiresAt,
@@ -1112,6 +1105,24 @@ export class ApiKeyService extends BaseService {
       });
     }
     return updated;
+  }
+
+  /**
+   * The key's name as the change in `tx` leaves it, read in that transaction
+   * after its update: a rename committed while the change waited on the key
+   * is the name now, and the update's own lock keeps any other from
+   * landing before the change commits.
+   */
+  private async keyNameIn(
+    tx: unknown,
+    id: string
+  ): Promise<string | undefined> {
+    const [current] = (await (tx as typeof this.db)
+      .select({ name: this.apiKeysTable.name })
+      .from(this.apiKeysTable)
+      .where(eq(this.apiKeysTable.id, id))
+      .limit(1)) as Array<{ name: string }>;
+    return current?.name;
   }
 
   /**
@@ -1171,7 +1182,7 @@ export class ApiKeyService extends BaseService {
         if (revoked === 0) return;
         await recordApiKeyChange(tx, "api-key-revoked", by, {
           id: existing.id,
-          name: existing.name,
+          name: (await this.keyNameIn(tx, id)) ?? existing.name,
           tokenType: existing.tokenType,
           roleId: existing.role?.id ?? null,
           expiresAt: existing.expiresAt,

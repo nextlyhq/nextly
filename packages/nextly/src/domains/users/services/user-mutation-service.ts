@@ -2938,13 +2938,17 @@ export class UserMutationService extends BaseService {
    * the public message stays generic. The id flows only through logContext.
    *
    * @param actor - Who initiated the delete, recorded for event attribution.
+   * @param by - Who the deletion's security row names, when the caller knows
+   *   better than `actor` can say: a Direct API call scoped to a key, whose
+   *   maker is the call's user. Omitted, it is found from `actor`.
    * @throws NextlyError(NOT_FOUND) when the user does not exist.
    * @throws NextlyError on DB errors via fromDatabaseError.
    */
   async deleteUser(
     userId: number | string,
     actor?: RequestActor,
-    caller: UserWriteCaller = "app"
+    caller: UserWriteCaller = "app",
+    by?: SecurityActor
   ): Promise<void> {
     const { users, userRoles, media } = this.tables;
     // A plugin may not remove an account that reaches super-admin. Checked
@@ -3186,7 +3190,7 @@ export class UserMutationService extends BaseService {
         // every change to people and their access locks in. Taken last,
         // inside the deletion's security row, it would wait behind locks this
         // deletion already holds.
-        const deletedBy = await deletionActor(txDb, actor);
+        const deletedBy = by ?? (await deletionActor(txDb, actor));
         await lockSecurityActor(
           txDb,
           rowLockServer(this.adapter, this.dialect),
