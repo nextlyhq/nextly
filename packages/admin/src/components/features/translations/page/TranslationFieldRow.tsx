@@ -147,7 +147,10 @@ function SourceHalf({
         dir={directionOf(source.language)}
         data-slot="translation-source-value"
         className={cn(
-          "min-h-9 rounded-md border px-3 py-2 text-sm break-words",
+          // min-w-0: the box is a grid item, and a grid item's own min-width
+          // is its content's, which a word without spaces is the width of.
+          // break-words alone never gets to act on that.
+          "min-h-9 min-w-0 rounded-md border px-3 py-2 text-sm break-words",
           outOfDate
             ? "border-warning-border bg-warning-surface"
             : "border-border"
