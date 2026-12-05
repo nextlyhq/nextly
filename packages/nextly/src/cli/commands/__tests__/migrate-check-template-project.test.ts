@@ -196,7 +196,7 @@ describe("migrate:check on a project made from the blog template", () => {
   it("fails naming a field added since the template with no migration", async () => {
     const { code, said } = await check(await projectWithSubtitle());
 
-    expect(code).toBe(1);
+    expect(code).toBe(2);
     expect(said.join("\n")).toContain("subtitle");
     expect(said.join("\n")).not.toContain("INVALID_SNAPSHOT");
   });
@@ -222,7 +222,7 @@ describe("migrate:check on a project made from the blog template", () => {
 
     const { code, said } = await check(config);
 
-    expect(code).toBe(1);
+    expect(code).toBe(2);
     expect(said.join("\n")).toContain(own);
   });
 });

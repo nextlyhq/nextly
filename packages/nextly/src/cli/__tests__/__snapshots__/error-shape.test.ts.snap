@@ -1287,6 +1287,13 @@ exports[`each code, as a command ends with it > MIGRATION_TAMPERED 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/migration-tampered  (MIGRATION_TAMPERED)"
 `;
 
+exports[`each code, as a command ends with it > MIGRATIONS_FOLDER_UNREADABLE 1`] = `
+"✗ The migrations folder \`/home/you/app/migrations\` could not be read.
+  Why:  EACCES: permission denied, scandir '/home/you/app/migrations'
+  Next: Make it a folder this user may read, or point \`db.migrationsDir\` in the configuration at the folder that holds the migrations, and run the check again.
+  Docs: https://nextlyhq.com/docs/cli/errors/migrations-folder-unreadable  (MIGRATIONS_FOLDER_UNREADABLE)"
+`;
+
 exports[`each code, as a command ends with it > MIGRATIONS_WRITER_BUSY 1`] = `
 "✗ \`migrate:create\` wrote nothing: another run is still writing this project's migration files after waiting 60 s.
   Why:  \`migrate:baseline\` holds it (process 4242 on build-01, started 75 s ago at 2026-10-29T10:00:45Z). If that process has stopped, the lock lapses in 45 s, at 2026-10-29T10:02:45Z, with nobody clearing it by hand.
@@ -2161,10 +2168,10 @@ exports[`each code, as a command ends with it > RESOLVE_SCHEMA_MISMATCH 1`] = `
 `;
 
 exports[`each code, as a command ends with it > SCHEMA_DRIFT 1`] = `
-"✗ 2 pending schema change(s) detected.
+"✗ 2 schema changes are not in a migration yet:
   Why:  + add_column dc_posts.subtitle (text)
         + add_table dc_authors
-  Next: Run \`nextly migrate:create --name="<migration-name>"\` and commit the result.
+  Next: Create a migration for them: \`nextly migrate:create\`.
   Docs: https://nextlyhq.com/docs/cli/errors/schema-drift  (SCHEMA_DRIFT)"
 `;
 
