@@ -2,6 +2,7 @@ import { CACHE_TAG_EXPIRIES_TABLE } from "../schemas/cache-tag-expiries/table-na
 import { CLI_CREDENTIALS_TABLE } from "../schemas/cli-credentials/table-name";
 import { DASHBOARD_PINS_TABLE } from "../schemas/dashboard-pins/table-name";
 import { DASHBOARD_PREFERENCES_TABLE } from "../schemas/dashboard-preferences/table-name";
+import { DATA_RUNS_TABLE } from "../schemas/data-runs/table-name";
 import { EMAIL_BRAND_TABLE } from "../schemas/email-brand/table-name";
 import { EMAIL_QUEUE_TABLE } from "../schemas/email-queue/table-name";
 import { EMAIL_QUEUE_RECIPIENTS_TABLE } from "../schemas/email-queue-recipients/table-name";
@@ -927,6 +928,37 @@ export function generateSqliteCoreTableStatements(): string[] {
       ON "${CLI_CREDENTIALS_TABLE}" ("family_id")`,
     `CREATE INDEX IF NOT EXISTS "ncc_ends_at_idx"
       ON "${CLI_CREDENTIALS_TABLE}" ("ends_at")`,
+    // One row per long data run. Columns match schemas/data-runs/sqlite.ts;
+    // JSON is text and times are integer timestamps, as on nextly_jobs.
+    `CREATE TABLE IF NOT EXISTS "${DATA_RUNS_TABLE}" (
+      "id" TEXT PRIMARY KEY NOT NULL,
+      "kind" TEXT NOT NULL,
+      "state" TEXT NOT NULL,
+      "stage" TEXT,
+      "counts" TEXT,
+      "position" TEXT,
+      "input" TEXT,
+      "step" INTEGER NOT NULL DEFAULT 0,
+      "plan_digest" TEXT,
+      "started_by" TEXT,
+      "on_behalf_of" TEXT,
+      "site_role" TEXT,
+      "backup_id" TEXT,
+      "runs_in" TEXT NOT NULL,
+      "runner_id" TEXT,
+      "cancel_requested_at" INTEGER,
+      "no_runner_at" INTEGER,
+      "error" TEXT,
+      "result" TEXT,
+      "queued_at" INTEGER NOT NULL,
+      "started_at" INTEGER,
+      "ended_at" INTEGER,
+      "updated_at" INTEGER NOT NULL
+    )`,
+    `CREATE INDEX IF NOT EXISTS "ndr_state_queued_idx"
+      ON "${DATA_RUNS_TABLE}" ("state", "queued_at")`,
+    `CREATE INDEX IF NOT EXISTS "ndr_kind_queued_idx"
+      ON "${DATA_RUNS_TABLE}" ("kind", "queued_at")`,
     // The two-factor challenges already answered, so an answer is accepted
     // once on every instance. An integer of milliseconds for the expiry, as
     // the Drizzle bundle declares.
