@@ -68,7 +68,7 @@ export function valuesPerLanguage(
 const CONTAINER_TYPES: ReadonlySet<string> = new Set(["group", "repeater"]);
 
 /** Field types whose text is written in an editor of its own. */
-const OWN_EDITOR_TYPES: ReadonlySet<string> = new Set(["blocks"]);
+export const OWN_EDITOR_TYPES: ReadonlySet<string> = new Set(["blocks"]);
 
 function isContainer(field: FieldConfig): boolean {
   // Widened: a plugin contributes types the catalog's own union does not name.

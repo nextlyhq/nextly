@@ -613,7 +613,24 @@ describe("a suggestion the server holds for a text", () => {
   });
 
   it("is taken off the document where the translator dismisses it", async () => {
-    listed({ suggestion });
+    // The list answers the suggestion once, and after it is dismissed it
+    // answers the text without one — so the test holds that the block leaves
+    // the page, not only that the request went out.
+    const bare = {
+      address: [{ field: "bio" }],
+      path: "bio",
+      canEdit: true,
+      sources: [
+        {
+          locale: "en",
+          value: "A pioneer, listed",
+          fingerprint: "e".repeat(64),
+        },
+      ],
+    };
+    api.entryUnits
+      .mockResolvedValueOnce([{ ...bare, suggestion }])
+      .mockResolvedValue([bare]);
     const user = userEvent.setup();
     renderWithProviders(<TranslationPage document={ENTRY} />);
     const block = await shown();
@@ -627,6 +644,11 @@ describe("a suggestion the server holds for a text", () => {
       "/collections/authors/entries/a1",
       "s1",
       "es"
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("group", { name: "Suggestion for Biography" })
+      ).not.toBeInTheDocument()
     );
   });
 

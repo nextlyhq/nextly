@@ -76,6 +76,24 @@ describe("textLevel", () => {
     ]);
   });
 
+  it("leaves a field written in an editor of its own to that editor", () => {
+    const intro = container(
+      field("intro", "group", {
+        label: "Introduction",
+        fields: [
+          field("lead", "textarea"),
+          field("pages", "blocks", {
+            localized: true,
+            fields: [field("title", "text")],
+          }),
+        ],
+      })
+    );
+    expect(texts(intro, { lead: "Hola", pages: [{ title: "Una" }] })).toEqual([
+      ["intro.lead", "Introduction, Lead"],
+    ]);
+  });
+
   it("reads a group by its fields, and a condition beside them", () => {
     const intro = container(
       field("intro", "group", {

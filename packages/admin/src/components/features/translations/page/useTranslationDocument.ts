@@ -275,13 +275,16 @@ export function useTranslationDocument(
       (schema?.localized === true && !permissionsKnown),
     error: schemaAnswer.error ?? firstFailure(reads),
     reload: async () => {
-      const [read] = await Promise.all([
+      const results = await Promise.all([
         written.refetch(),
         live.refetch(),
         units.refetch(),
       ]);
-      // A failed read keeps the last one's data beside it.
-      return read.isError ? undefined : read.data;
+      // A failed read keeps the last one's data beside it, and one of the
+      // three failing is the read not having happened: the page says so
+      // rather than reporting a success over what stayed cached.
+      const [read] = results;
+      return results.some(result => result.isError) ? undefined : read.data;
     },
   };
 }

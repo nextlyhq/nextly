@@ -99,7 +99,16 @@ const COLLECTION = {
       name: "intro",
       type: "group",
       label: "Introduction",
-      fields: [{ name: "lead", type: "textarea", label: "Lead" }],
+      fields: [
+        { name: "lead", type: "textarea", label: "Lead" },
+        {
+          name: "pages",
+          type: "blocks",
+          label: "Pages",
+          localized: true,
+          fields: [{ name: "title", type: "text", label: "Page title" }],
+        },
+      ],
     },
     {
       name: "seo",
@@ -313,6 +322,22 @@ describe("the text inside a container", () => {
     await waitFor(() => expect(api.update).toHaveBeenCalledOnce());
     expect(body()).toMatchObject({ intro: { lead: "Hola" } });
     expect(body().intro).not.toHaveProperty("level");
+  });
+
+  it("keeps a nested page-builder field out of the rows", async () => {
+    const user = userEvent.setup();
+    render();
+    const intro = await screen.findByRole("group", { name: "Introduction" });
+    expect(
+      within(intro).getByRole("textbox", { name: /Lead/ })
+    ).toBeInTheDocument();
+    expect(
+      within(intro).queryByRole("textbox", { name: /Pages/ })
+    ).not.toBeInTheDocument();
+    await user.type(within(intro).getByRole("textbox"), "Hola");
+    await user.click(save());
+    await waitFor(() => expect(api.update).toHaveBeenCalledOnce());
+    expect(JSON.stringify(body())).not.toContain("pages");
   });
 
   it("is drawn for nothing where a component holds nothing", async () => {

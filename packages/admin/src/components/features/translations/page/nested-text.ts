@@ -33,7 +33,7 @@ import {
   storedValueOf,
 } from "@admin/lib/form/default-values";
 
-import type { TranslationField } from "./translation-fields";
+import { OWN_EDITOR_TYPES, type TranslationField } from "./translation-fields";
 import {
   PROVENANCE_KEY,
   type ProvenanceClaim,
@@ -203,6 +203,11 @@ function contentsOf(
   const contents: Contents = { texts: [], levels: [] };
   fields.forEach((field, index) => {
     if (fieldAdminGates(field).hidden || !holdsText(field)) return;
+    // A field whose text is written in an editor of its own is named for it,
+    // wherever it stands — inside a container as at the top — and is no text
+    // of this page's to draw or to send.
+    const { type } = shapeOf(field);
+    if (typeof type === "string" && OWN_EDITOR_TYPES.has(type)) return;
     const { name } = shapeOf(field);
     if (name) addNamed(contents, field, name, value, basePath, reading);
     else {
