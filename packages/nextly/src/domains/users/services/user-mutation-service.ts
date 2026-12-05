@@ -3471,7 +3471,13 @@ export class UserMutationService extends BaseService {
           // The security log's row for the deletion, last in its
           // transaction: after every erasure above, so it is written once
           // the person is gone and names them only by the account's id.
-          await recordUserDeleted(txDb, actor, String(preimage.id));
+          // Only where the log stands in its current shape: on a database
+          // missing it, or one that predates the erasure stamp, the row
+          // cannot be stored, and on MySQL a failed insert would fail the
+          // deletion this database still has to allow.
+          if (authShape === "stamped") {
+            await recordUserDeleted(txDb, actor, String(preimage.id));
+          }
         }
       });
     } catch (err) {
