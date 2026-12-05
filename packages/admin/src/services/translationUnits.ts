@@ -24,6 +24,26 @@ interface UnitSource {
   fingerprint: string;
 }
 
+/** A suggested translation the server holds open for one text. */
+export interface UnitSuggestion {
+  /** What accepting or dismissing it names. */
+  id: string;
+  /** The suggested value, in the stored shape of the text's type. */
+  value: unknown;
+  /** Where it came from: a person or an engine, as the server says. */
+  origin: string;
+  /** The engine that made it, where one did. */
+  engine?: string;
+  /** The engine's model, where one is named. */
+  model?: string;
+  /** The language it was made from. */
+  sourceLocale: string;
+  /** The fingerprint of the source it was made from. */
+  sourceFingerprint: string;
+  /** When it was submitted, as an ISO string. */
+  createdAt: string;
+}
+
 /** One translatable text. */
 export interface TranslationUnit {
   /** The way down to it, rows by their ids. */
@@ -39,6 +59,8 @@ export interface TranslationUnit {
    * one was being saved as they were asked for.
    */
   sources?: readonly UnitSource[];
+  /** A suggestion held open for it; absent where an older server answers. */
+  suggestion?: UnitSuggestion | null;
 }
 
 /**
@@ -55,4 +77,21 @@ export async function readTranslationUnits(
     units: TranslationUnit[];
   }>(`${documentPath}/translation-units?${query.toString()}`);
   return units;
+}
+
+/**
+ * Takes a suggestion for one text off the document's open ones. The
+ * translator's own word for putting it aside; using it needs no call, since
+ * the text goes into the field and the save records it.
+ * Hits `POST {documentPath}/suggestions/{suggestionId}/dismiss`.
+ */
+export async function dismissTranslationSuggestion(
+  documentPath: string,
+  suggestionId: string,
+  locale: string
+): Promise<void> {
+  await protectedApi.post(
+    `${documentPath}/suggestions/${suggestionId}/dismiss`,
+    { locale }
+  );
 }

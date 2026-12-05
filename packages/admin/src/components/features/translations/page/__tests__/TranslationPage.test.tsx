@@ -19,6 +19,7 @@ const api = vi.hoisted(() => ({
   updateDocument: vi.fn(),
   entryUnits: vi.fn(),
   singleUnits: vi.fn(),
+  dismissSuggestion: vi.fn(),
 }));
 const schemas = vi.hoisted(() => ({
   collection: undefined as unknown,
@@ -51,6 +52,14 @@ vi.mock("@admin/services/entryApi", async importOriginal => {
       update: api.update,
       translationUnits: api.entryUnits,
     },
+  };
+});
+vi.mock("@admin/services/translationUnits", async importOriginal => {
+  const actual =
+    await importOriginal<typeof import("@admin/services/translationUnits")>();
+  return {
+    ...actual,
+    dismissTranslationSuggestion: api.dismissSuggestion,
   };
 });
 vi.mock("@admin/services/singleApi", async importOriginal => {
@@ -207,6 +216,7 @@ beforeEach(() => {
     (_slug: string, _id: string, payload: Record<string, unknown>) =>
       Promise.resolve({ item: { ...WRITTEN, ...payload, _rev: "7.es:4" } })
   );
+  api.dismissSuggestion.mockResolvedValue(undefined);
 });
 
 describe("what the page reads", () => {
@@ -492,6 +502,98 @@ describe("what the server lists of a text", () => {
     expect(toast.error).toHaveBeenCalledOnce();
     expect(await bio()).toHaveValue("Una pionera!");
     expect(saveButton()).toBeEnabled();
+  });
+});
+
+describe("a suggestion the server holds for a text", () => {
+  const suggestion = {
+    id: "s1",
+    value: "Una pionera, sugerida",
+    origin: "ai",
+    sourceLocale: "en",
+    sourceFingerprint: "a".repeat(64),
+    createdAt: "2026-12-04T10:00:00.000Z",
+  };
+  const listed = (unit: object) =>
+    api.entryUnits.mockResolvedValue([
+      {
+        address: [{ field: "bio" }],
+        path: "bio",
+        canEdit: true,
+        sources: [
+          {
+            locale: "en",
+            value: "A pioneer, listed",
+            fingerprint: "e".repeat(64),
+          },
+        ],
+        ...unit,
+      },
+    ]);
+  const shown = () =>
+    screen.findByRole("group", { name: "Suggestion for Biography" });
+
+  it("is shown beside the field, and Use puts it in the field", async () => {
+    listed({ suggestion });
+    const user = userEvent.setup();
+    renderWithProviders(<TranslationPage document={ENTRY} />);
+    const block = await shown();
+    expect(
+      within(block).getByText("Una pionera, sugerida")
+    ).toBeInTheDocument();
+    await user.click(
+      within(block).getByRole("button", {
+        name: /Use the suggestion for Biography/,
+      })
+    );
+    expect(await bio()).toHaveValue("Una pionera, sugerida");
+    expect(api.update).not.toHaveBeenCalled();
+  });
+
+  it("goes into the field by Edit, and the save sends it as written there", async () => {
+    listed({ suggestion });
+    const user = userEvent.setup();
+    renderWithProviders(<TranslationPage document={ENTRY} />);
+    const block = await shown();
+    await user.click(
+      within(block).getByRole("button", {
+        name: /Edit the suggestion for Biography/,
+      })
+    );
+    await user.type(await bio(), "!");
+    await user.click(saveButton());
+    await waitFor(() => expect(api.update).toHaveBeenCalledOnce());
+    expect(api.update.mock.calls[0]?.[2]).toMatchObject({
+      bio: "Una pionera, sugerida!",
+    });
+  });
+
+  it("is taken off the document where the translator dismisses it", async () => {
+    listed({ suggestion });
+    const user = userEvent.setup();
+    renderWithProviders(<TranslationPage document={ENTRY} />);
+    const block = await shown();
+    await user.click(
+      within(block).getByRole("button", {
+        name: /Dismiss the suggestion for Biography/,
+      })
+    );
+    await waitFor(() => expect(api.dismissSuggestion).toHaveBeenCalledOnce());
+    expect(api.dismissSuggestion).toHaveBeenCalledWith(
+      "/collections/authors/entries/a1",
+      "s1",
+      "es"
+    );
+  });
+
+  it("offers none of its choices to a reader who may not change the text", async () => {
+    listed({ suggestion, canEdit: false });
+    renderWithProviders(<TranslationPage document={ENTRY} />);
+    const block = await shown();
+    expect(
+      within(block).getByText("Una pionera, sugerida")
+    ).toBeInTheDocument();
+    expect(within(block).queryByRole("button")).not.toBeInTheDocument();
   });
 });
 

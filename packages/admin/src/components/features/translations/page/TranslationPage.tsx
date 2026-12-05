@@ -36,6 +36,7 @@ import {
   Button,
   buttonVariants,
   Skeleton,
+  toast,
 } from "@admin/components/ui";
 import { Link } from "@admin/components/ui/link";
 import { buildRoute, ROUTES } from "@admin/constants/routes";
@@ -53,7 +54,10 @@ import {
   type TranslatedDocument,
 } from "@admin/lib/navigation/translation-address";
 import { getSearchParam } from "@admin/lib/search-params";
-import type { TranslationUnit } from "@admin/services/translationUnits";
+import {
+  dismissTranslationSuggestion,
+  type TranslationUnit,
+} from "@admin/services/translationUnits";
 
 import { languagesGoingLiveToo, languageStanding } from "./language-standing";
 import {
@@ -614,6 +618,26 @@ interface PartProps {
   view: ReturnType<typeof useTranslationView>;
 }
 
+/** The way the server names the document at `document`, as its routes take it. */
+function documentPathOf(document: TranslatedDocument): string {
+  return document.kind === "single"
+    ? `/singles/${document.slug}`
+    : `/collections/${document.slug}/entries/${document.id}`;
+}
+
+/**
+ * Puts a suggestion's text in the field the translator chose it for: what Use
+ * and Edit both do (Edit then goes on writing there). The save records where
+ * the text came from, so no separate call is made.
+ */
+function putSuggestionInField(
+  path: string,
+  value: unknown,
+  view: ReturnType<typeof useTranslationView>
+): void {
+  view.editing.form.setValue(path, value, { shouldDirty: true });
+}
+
 /** One field's row, or one text's inside a container, by its path. */
 function RowAt({
   props,
@@ -631,6 +655,31 @@ function RowAt({
   const path = translated.name;
   const from = sources.sourceOf(path);
   const unit = sources.unitAt(path);
+  const suggested = unit?.suggestion ?? undefined;
+  const writable = !readOnly && unit?.canEdit !== false;
+  const suggestionChoices =
+    suggested === undefined || !writable
+      ? undefined
+      : {
+          onUse: () => putSuggestionInField(path, suggested.value, view),
+          onEdit: () => putSuggestionInField(path, suggested.value, view),
+          onDismiss: () => {
+            void dismissTranslationSuggestion(
+              documentPathOf(props.document),
+              suggested.id,
+              props.target.code
+            )
+              .then(() => props.reload?.())
+              .catch(error =>
+                toast.error(
+                  apiErrorMessage(
+                    error,
+                    "The suggestion couldn't be dismissed."
+                  )
+                )
+              );
+          },
+        };
   return (
     <TranslationFieldRow
       translated={translated}
@@ -648,6 +697,10 @@ function RowAt({
       onSourceChange={code => sources.choose(path, code)}
       outOfDate={unit === undefined ? outOfDate : unit.outOfDate === true}
       readOnly={readOnly || unit?.canEdit === false}
+      suggestion={
+        suggested === undefined ? undefined : { value: suggested.value }
+      }
+      suggestionChoices={suggestionChoices}
       {...inside}
     />
   );
