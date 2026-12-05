@@ -82,6 +82,7 @@ export function DocumentLanguagesButton({
         defaultLanguage: defaultLocale,
         ...documentLanguagesOf(document, hasStatus),
       })}
+      scopeSlug={reviewed.scopeSlug}
       translateHref={code =>
         keepingQuery(translateAddress(editorPath, code, defaultLocale), query)
       }

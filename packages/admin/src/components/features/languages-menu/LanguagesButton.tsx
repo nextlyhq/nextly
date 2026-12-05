@@ -35,10 +35,13 @@ import {
   type LanguageRow,
   type LanguagesMenuModel,
 } from "./languages-menu-model";
+import { useLocaleMayChange } from "./useLocaleMayChange";
 
 export interface LanguagesButtonProps {
   /** What the menu says; null draws nothing. */
   model: LanguagesMenuModel | null;
+  /** The collection or Single the document belongs to, whose rows are judged. */
+  scopeSlug: string;
   /** Where a language other than the default is translated. */
   translateHref: (code: string) => string;
   /** The editor, which edits the default language. */
@@ -60,8 +63,9 @@ export interface LanguagesButtonProps {
   /** Opens the choice of which languages to publish. Absent where the person may not publish. */
   onPublishOthers?: (() => void) | undefined;
   /**
-   * Whether the person may change the language on screen now. Where they may not, the rows say
-   * what opens a language rather than what would be done there.
+   * Whether the person may change the language on screen now, which its row's own word says
+   * ("Editing" or "Viewing"). Every other row is worded by what the server answers about its own
+   * language.
    */
   canEdit?: boolean;
   /** Whether the person may manage the site's languages. */
@@ -140,9 +144,16 @@ function RowContent({
   );
 }
 
-/** What choosing a language's row does there, where the person may do it. */
-function actionWord({ isDefault }: LanguageRow, canEdit: boolean): string {
-  if (!canEdit) return "Open";
+/**
+ * What choosing a language's row does there, as the server answers about that language: "Edit"
+ * on the default one and "Translate" on another the person may change, "Open" on one they may
+ * only read, and on one with no answer in hand opened, never promised to be changed.
+ */
+function actionWord(
+  { isDefault }: LanguageRow,
+  mayChange: boolean | undefined
+): string {
+  if (mayChange !== true) return "Open";
   return isDefault ? "Edit" : "Translate";
 }
 
@@ -151,6 +162,7 @@ function LanguageMenuRow({
   row,
   stage,
   href,
+  scopeSlug,
   canEdit,
   current,
   heldBy,
@@ -158,11 +170,19 @@ function LanguageMenuRow({
   row: LanguageRow;
   stage: string | undefined;
   href: string;
+  scopeSlug: string;
   canEdit: boolean;
   current: boolean;
   /** The sentence saying why no other language can be opened now; undefined where one can. */
   heldBy: string | undefined;
 }): JSX.Element {
+  // The row is mounted only while its menu is open, and asks only where it
+  // offers its language: a row that leads nowhere says nothing about changing.
+  const mayChange = useLocaleMayChange({
+    scopeSlug,
+    locale: row.isDefault ? undefined : row.code,
+    enabled: heldBy === undefined && !current,
+  });
   if (heldBy !== undefined && !current) {
     // Reached by keyboard still, so its status is heard, with the reason above it.
     return (
@@ -195,7 +215,7 @@ function LanguageMenuRow({
           canEdit={canEdit}
           action={
             <span className="inline-flex h-8 shrink-0 items-center rounded-md border border-border bg-background px-3 text-sm font-medium">
-              {actionWord(row, canEdit)}
+              {actionWord(row, mayChange)}
             </span>
           }
         />
@@ -250,6 +270,7 @@ function MenuActions({
 /** The document's Languages button and its menu. */
 export function LanguagesButton({
   model,
+  scopeSlug,
   translateHref,
   editHref,
   currentLanguage,
@@ -314,6 +335,7 @@ export function LanguagesButton({
               row={row}
               stage={stages?.[row.code]}
               href={row.isDefault ? editHref : translateHref(row.code)}
+              scopeSlug={scopeSlug}
               current={row.code === currentLanguage}
               canEdit={canEdit}
               heldBy={heldReason === undefined ? undefined : reasonId}

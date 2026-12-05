@@ -22,6 +22,29 @@ import { LanguagesButton, type LanguagesButtonProps } from "../LanguagesButton";
 vi.mock("@admin/lib/navigation", () => ({ navigateTo: vi.fn() }));
 vi.mock("@admin/lib/route-preload", () => ({ preloadRoute: vi.fn() }));
 
+/** What the server answers about each language of the document, and what rows asked for. */
+const { answers } = vi.hoisted(() => ({
+  answers: {
+    byLocale: {} as Record<string, boolean | undefined>,
+    asked: [] as {
+      scopeSlug: string;
+      locale: string | undefined;
+      enabled: boolean;
+    }[],
+  },
+}));
+
+vi.mock("../useLocaleMayChange", () => ({
+  useLocaleMayChange: (args: {
+    scopeSlug: string;
+    locale: string | undefined;
+    enabled: boolean;
+  }) => {
+    answers.asked.push(args);
+    return args.enabled ? answers.byLocale[args.locale ?? "en"] : undefined;
+  },
+}));
+
 type User = ReturnType<typeof userEvent.setup>;
 
 const ENGLISH: MenuLanguage = { code: "en", label: "English", rtl: false };
@@ -50,6 +73,9 @@ const translateHref = vi.fn(
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // Every language changeable, until a test answers otherwise.
+  answers.byLocale = { en: true, es: true, ar: true };
+  answers.asked = [];
 });
 
 /** The model of one document, English its default language. */
@@ -72,6 +98,7 @@ function buttonWith(props: Partial<LanguagesButtonProps>) {
   return (
     <LanguagesButton
       model={modelWithWork()}
+      scopeSlug="posts"
       translateHref={translateHref}
       editHref={EDIT_HREF}
       canManageLanguages={false}
@@ -366,6 +393,8 @@ describe("the row of the language on screen", () => {
 
 describe("to a person who may not change the language on screen", () => {
   it("says what opens a language, and that the one on screen is viewed", async () => {
+    // Refused in every language, as the server answers a reader of all of them.
+    answers.byLocale = { en: false, es: false, ar: false };
     await open({ canEdit: false, currentLanguage: "es" });
     expect(row("Spanish, Viewing, live, 1 field out of date")).toHaveAttribute(
       "aria-current",
@@ -379,6 +408,48 @@ describe("to a person who may not change the language on screen", () => {
       "href",
       EDIT_HREF
     );
+  });
+});
+
+describe("what the server answers about each language", () => {
+  it("offers Translate only on a language the person may change", async () => {
+    // English is edited here; Spanish is read only; Arabic may be changed.
+    answers.byLocale = { en: true, es: false, ar: true };
+    const { menu } = await open();
+    expect(row("English, default, Live, Edit")).toHaveAttribute(
+      "href",
+      EDIT_HREF
+    );
+    expect(row("Spanish, Live, 1 field out of date, Open")).toHaveAttribute(
+      "href",
+      SPANISH_HREF
+    );
+    expect(row("Arabic, Not started, Translate")).toHaveAttribute(
+      "href",
+      ARABIC_HREF
+    );
+    // Each answer is asked about this document, in the language it judges.
+    expect(answers.asked).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ scopeSlug: "posts", locale: "es" }),
+        expect.objectContaining({ scopeSlug: "posts", locale: "ar" }),
+      ])
+    );
+  });
+
+  it("opens a language with no answer in hand, and never promises to change it", async () => {
+    answers.byLocale = { en: true, es: undefined, ar: true };
+    await open();
+    expect(row("Spanish, Live, 1 field out of date, Open")).toHaveAttribute(
+      "href",
+      SPANISH_HREF
+    );
+  });
+
+  it("asks nothing where no row offers a language", async () => {
+    const HELD = "You are viewing a past version.";
+    await open({ heldReason: HELD, currentLanguage: "en" });
+    expect(answers.asked.filter(each => each.enabled)).toEqual([]);
   });
 });
 

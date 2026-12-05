@@ -17,11 +17,30 @@ import {
   type DocumentLanguagesButtonProps,
 } from "../DocumentLanguagesButton";
 
-const { site, permissions, bar, review } = vi.hoisted(() => ({
+const { site, permissions, bar, review, mayChange } = vi.hoisted(() => ({
   review: { state: vi.fn() },
   site: { languages: 2 },
   permissions: { held: [] as string[] },
   bar: { width: 1200 },
+  mayChange: {
+    byLocale: {} as Record<string, boolean | undefined>,
+    asked: [] as {
+      scopeSlug: string;
+      locale: string | undefined;
+      enabled: boolean;
+    }[],
+  },
+}));
+
+vi.mock("../useLocaleMayChange", () => ({
+  useLocaleMayChange: (args: {
+    scopeSlug: string;
+    locale: string | undefined;
+    enabled: boolean;
+  }) => {
+    mayChange.asked.push(args);
+    return args.enabled ? mayChange.byLocale[args.locale ?? "en"] : undefined;
+  },
 }));
 
 vi.mock("@admin/hooks/useLocalization", () => ({
@@ -139,6 +158,9 @@ beforeEach(() => {
   site.languages = 2;
   permissions.held = [];
   bar.width = 1200;
+  // Every language changeable, until a test answers otherwise.
+  mayChange.byLocale = { en: true, es: true };
+  mayChange.asked = [];
   review.state.mockReset().mockReturnValue({ data: { attached: false } });
 });
 
@@ -233,9 +255,26 @@ describe("the document's Languages button", () => {
   });
 
   it("offers someone who may not change the language to open another", async () => {
+    // Refused in every language, as the server answers a reader of all of them.
+    mayChange.byLocale = { en: false, es: false };
     const menu = await open({ canEdit: false });
     expect(item(menu, /^English.*Viewing/)).not.toBeNull();
     expect(item(menu, /^Spanish.*Open$/)).not.toBeNull();
+  });
+
+  it("offers Translate only on a language the person may change", async () => {
+    // English is the language on screen, whose row says it is edited; Spanish
+    // is read only. Each answer is asked about this document, in its own
+    // language.
+    mayChange.byLocale = { en: true, es: false };
+    const menu = await open({ canEdit: true });
+    expect(item(menu, /^English.*Editing/)).not.toBeNull();
+    expect(item(menu, /^Spanish.*Open$/)).not.toBeNull();
+    expect(mayChange.asked).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ scopeSlug: "posts", locale: "es" }),
+      ])
+    );
   });
 
   it("still leads there for someone who may not read every language's state", async () => {
