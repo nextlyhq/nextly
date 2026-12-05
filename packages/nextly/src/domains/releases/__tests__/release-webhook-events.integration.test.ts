@@ -13,6 +13,10 @@
  *   once due with the release sharing its document, each with its reason;
  * - cancelled.
  *
+ * A stop for a withdrawn approval names it for the release whose own document
+ * lost it, and says the release beside it only shares documents with it. A
+ * document of a collection that opted out of webhooks is never named.
+ *
  * A publish whose transaction rolls back after its event was written keeps
  * none. An endpoint limited to collections gets a release's event only when
  * one of its documents is in one of them. No document's content reaches any
@@ -43,6 +47,19 @@ import {
 } from "../../webhooks/endpoint-registry";
 import { refreshEndpointPresence } from "../../webhooks/recording-activation";
 import type { FilterSpec } from "../../webhooks/types";
+import {
+  approve,
+  arrange,
+  bootApprovals,
+  doc,
+  publishPage,
+} from "../../workflows/__tests__/helpers/release-approval-harness";
+import {
+  partOf,
+  stateDb,
+  stateOf,
+} from "../../workflows/__tests__/helpers/step-harness";
+import { updateReviewState } from "../../workflows/review-state-repository";
 import {
   ReleasesRepository,
   type ReleasesDbApi,
@@ -98,6 +115,14 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
         slug: "pages",
         status: true,
         access: OPEN,
+        fields: [text({ name: "title" }), text({ name: "body" })],
+      }),
+      // Opted out of webhooks: its documents are never named in an event.
+      defineCollection({
+        slug: "memos",
+        status: true,
+        access: OPEN,
+        webhooks: false,
         fields: [text({ name: "title" }), text({ name: "body" })],
       }),
     ],
@@ -619,6 +644,71 @@ describe.each(getConfiguredTestDialects())(
       expect(releaseTypes("https://example.test/pages-only")).toEqual([]);
     });
 
+    it("records release.published for Publish now on a release already due, naming the person who asked", async () => {
+      await boot(dialect);
+      await subscribe("all");
+      const a = await draft();
+      const id = await releaseOf("Due", [{ collection: "posts", id: a }]);
+      // Due, by the system's schedule, and not run yet: Publish now records
+      // the request without moving the release, and the run publishes it.
+      await scheduleAsItStands(
+        new ReleasesRepository(app().adapter),
+        id,
+        PAST,
+        "UTC"
+      );
+
+      const ran = await app().nextly.releases.publishNow({
+        id,
+        ...asFounder(),
+      });
+
+      expect(ran.state).toBe("published");
+      const events = await releaseEvents();
+      expect(events.map(event => event.type)).toEqual([
+        "release.scheduled",
+        "release.published",
+      ]);
+      expect(events[0]!.data).toMatchObject({ actor: { kind: "system" } });
+      expect(events[1]).toMatchObject({ actor: { type: "user", id: founder } });
+      expect(events[1]!.data).toMatchObject({
+        actor: { kind: "person", id: founder },
+      });
+    });
+
+    it("leaves out the documents of a collection that opted out of webhooks, and still sends the event", async () => {
+      await boot(dialect);
+      await subscribe("all");
+      await subscribe("memos-only", { version: 1, collections: ["memos"] });
+      const a = await draft("posts");
+      const memo = await draft("memos");
+      const id = await releaseOf("With a memo", [
+        { collection: "posts", id: a },
+        { collection: "memos", id: memo },
+      ]);
+
+      await app().nextly.releases.schedule({
+        id,
+        at: inDays(7),
+        timezone: "UTC",
+        ...asFounder(),
+      });
+
+      const events = await releaseEvents();
+      expect(events.map(event => event.type)).toEqual(["release.scheduled"]);
+      expect(events[0]!.data.documents).toEqual([post(a)]);
+      const sent = await delivered();
+      const releaseTypes = (url: string) =>
+        (sent.get(url) ?? [])
+          .filter(body => body.type.startsWith("release."))
+          .map(body => body.type);
+      expect(releaseTypes("https://example.test/all")).toEqual([
+        "release.scheduled",
+      ]);
+      // Its only other document is the memo, which it does not name.
+      expect(releaseTypes("https://example.test/memos-only")).toEqual([]);
+    });
+
     it("never carries a document's content in a release's event", async () => {
       await boot(dialect);
       await subscribe("all");
@@ -651,6 +741,56 @@ describe.each(getConfiguredTestDialects())(
         )
       ).toBe(true);
       for (const each of events) expect(each.text).not.toContain(MARKER);
+    });
+  }
+);
+
+describe.each(getConfiguredTestDialects())(
+  "a release stopped for a withdrawn approval (%s)",
+  dialect => {
+    it("says not-approved for the release whose own document lost its approval, and shares-documents for the one beside it", async () => {
+      // Pages on a review workflow, booted as the approval suites boot them,
+      // with tables of this suite's own.
+      current = await bootApprovals(dialect, { tablePrefix: "rwe_" });
+      const t = current;
+      const withdrawn = await doc(t, "pages");
+      const shared = await doc(t, "pages");
+      await approve(t, "pages", withdrawn);
+      await approve(t, "pages", shared);
+      const held = await arrange(
+        t,
+        [publishPage(withdrawn), publishPage(shared)],
+        PAST
+      );
+      // Its own documents are approved; it shares one with the release above.
+      const beside = await arrange(t, [publishPage(shared)], PAST);
+      await subscribe("all");
+      // The approval taken away as nothing that signals would, so the run is
+      // what finds it.
+      const part = partOf("pages", withdrawn, null);
+      const state = await stateOf(t, part);
+      if (!state) throw new Error("no review state to withdraw");
+      expect(
+        await updateReviewState(stateDb(t), part, state.revision, {
+          stage: "writing",
+          approval: null,
+        })
+      ).toBe(true);
+
+      await runScheduledPass();
+
+      const stopped = (await releaseEvents()).filter(
+        event => event.type === "release.stopped"
+      );
+      const codeOf = (id: string) =>
+        (
+          stopped.find(event => event.data.id === id)?.data.reason as
+            | { code?: string }
+            | undefined
+        )?.code;
+      expect(stopped).toHaveLength(2);
+      expect(codeOf(held.releaseId)).toBe("not-approved");
+      expect(codeOf(beside.releaseId)).toBe("shares-documents");
     });
   }
 );

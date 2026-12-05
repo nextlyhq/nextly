@@ -71,8 +71,8 @@ export type ReleaseWebhookEventType = Extract<
  * @experimental
  */
 export interface ReleaseWebhookDocument {
-  /** `collection` for an entry, `single` for a Single, `page` for a page. */
-  kind: string;
+  /** `collection` for an entry of a collection, `single` for a Single. */
+  kind: "collection" | "single";
   /** The collection's or Single's slug. */
   slug: string;
   id: string;

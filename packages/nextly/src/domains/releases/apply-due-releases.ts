@@ -178,7 +178,13 @@ export interface ApplyDueReleasesDeps {
      * @returns the ids actually blocked: every entry, or none.
      */
     blockReleases(
-      entries: readonly { id: string; scheduledAt: Date }[],
+      // `reason` says why, for the stop's webhook event; the run gives one
+      // for every release it stops.
+      entries: readonly {
+        id: string;
+        scheduledAt: Date;
+        reason?: ReleaseStopReason;
+      }[],
       /**
        * `unlessBegun`: refuse the stop when a member of the component holds a
        * receipt for its release's current revision, asked inside the stop's
@@ -471,8 +477,9 @@ async function withinComponent(
 /**
  * Why this pass stops release `id`, as its `release.stopped` webhook event
  * says: a release whose own documents failed for good is stopped for them, as
- * one no longer approved when that is all that failed; the rest of its
- * component is stopped for sharing documents with it.
+ * one no longer approved when that is all that failed; a release with no
+ * failure of its own, including one a component's hold refuses only for
+ * another release's document, is stopped for sharing documents with it.
  */
 function stopReasonOf(
   id: string,
@@ -480,11 +487,16 @@ function stopReasonOf(
   outcomes: readonly MaterialisationOutcome[]
 ): ReleaseStopReason {
   if (!permanent.has(id)) return "shares-documents";
-  // Its failures no retry could fix: the ones that stopped it.
+  // Its own failures no retry could fix: the ones that stopped it. An action
+  // held only for another document of the component is not one of them.
   const own = outcomes.filter(
     o =>
-      o.releaseId === id && o.failure !== null && !RETRY_COULD_HELP[o.failure]
+      o.releaseId === id &&
+      o.failure !== null &&
+      !RETRY_COULD_HELP[o.failure] &&
+      o.heldForAnother !== true
   );
+  if (own.length === 0) return "shares-documents";
   return own.every(o => o.failure === "NOT_APPROVED")
     ? "not-approved"
     : "document-problem";
@@ -545,6 +557,14 @@ export interface MaterialisationOutcome {
   failure: MaterialisationFailure | null;
   /** The underlying message, when there was one. */
   detail?: string;
+  /**
+   * Set on an action a component's hold refuses only because another
+   * document of the component is held: the failure is the component's, not
+   * this document's. Read by the stop's webhook reason alone, so a release
+   * whose own documents are fine is said to share documents with a release
+   * that can't go ahead, as the early stop says of it.
+   */
+  heldForAnother?: true;
 }
 
 export interface ApplyDueReleasesResult {
@@ -815,7 +835,14 @@ function heldOutcomeOf(
     if (hold.held.has(action.memberId)) {
       return { ...base, failure: "NOT_APPROVED" };
     }
-    return { ...base, failure: "NOT_APPROVED", detail: waitsFor };
+    // Marked, so the stop's reason tells this document's own hold from the
+    // component's.
+    return {
+      ...base,
+      failure: "NOT_APPROVED",
+      detail: waitsFor,
+      heldForAnother: true,
+    };
   };
 }
 

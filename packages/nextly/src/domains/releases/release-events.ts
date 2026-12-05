@@ -33,7 +33,7 @@ import {
 } from "../content-events/kinds";
 import { recordContentEvent } from "../content-events/record";
 import type { VersionsDbApi } from "../versions/db-api";
-import { buildEnvelope } from "../webhooks/envelope";
+import { buildEnvelope, outboxActorOf } from "../webhooks/envelope";
 import { recordEvent } from "../webhooks/record-event";
 import {
   endpointsPresent,
@@ -41,12 +41,12 @@ import {
   resolveEventRetentionClass,
   shouldRecordEvent,
 } from "../webhooks/recording-activation";
+import { isWebhookRecordingEnabled } from "../webhooks/recording-policy";
 import type {
   ReleaseWebhookActor,
   ReleaseWebhookEventData,
   ReleaseWebhookEventType,
   ReleaseWebhookStopReason,
-  WebhookActor,
 } from "../webhooks/types";
 
 import { RELEASE_MEMBERS_TABLE, RELEASES_TABLE } from "./release-tables";
@@ -425,7 +425,9 @@ interface ReleaseEventRow {
 
 /** A document of the release, as read on the event's transaction. */
 interface ReleaseEventMemberRow {
-  scopeKind: string;
+  // A release holds entries and Singles only; adding a member refuses any
+  // other scope.
+  scopeKind: "collection" | "single";
   scopeSlug: string;
   entryId: string;
   locale: string | null;
@@ -449,17 +451,6 @@ function webhookActorOfRelease(actor: ReleaseEventActor): ReleaseWebhookActor {
   if (actor.kind === "person") return { kind: "person", id: actor.userId };
   if (actor.kind === "apiKey") return { kind: "apiKey", id: actor.keyId };
   return { kind: "system" };
-}
-
-/**
- * The outbox's actor for a release event's: a person as a user, a key as
- * itself, and the release or the system, which the outbox has no kind for,
- * as the system, as every other event records them.
- */
-function outboxActorOf(actor: ReleaseWebhookActor): WebhookActor {
-  if (actor.kind === "person") return { type: "user", id: actor.id };
-  if (actor.kind === "apiKey") return { type: "apiKey", id: actor.id };
-  return { type: "system" };
 }
 
 /**
@@ -593,6 +584,14 @@ async function recordReleaseWebhookEvent(
 }
 
 /**
+ * Whether a document's collection or Single records webhook events: its
+ * `webhooks` opt-out, read as every other event of it reads it.
+ */
+function recordsWebhooks(member: ReleaseEventMemberRow): boolean {
+  return isWebhookRecordingEnabled(member.scopeKind, member.scopeSlug);
+}
+
+/**
  * The fields every release event carries, from the release and its
  * documents as the change left them: the release's own fields, and where
  * each document lives and what the release does to it, never its content.
@@ -612,7 +611,11 @@ function releaseWebhookData(input: {
     state: release.state,
     scheduledAt: isoOrNull(release.scheduledAt),
     occurredAt: input.occurredAt.toISOString(),
-    documents: input.members.map(member => ({
+    // A document of a collection or Single that opted out of webhooks is left
+    // out: it is not named, and so never matches an endpoint's collection
+    // filter, as its own events are never recorded. The release's event is
+    // still sent.
+    documents: input.members.filter(recordsWebhooks).map(member => ({
       kind: member.scopeKind,
       slug: member.scopeSlug,
       id: member.entryId,

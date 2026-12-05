@@ -48,11 +48,16 @@ function inCollections(
   collections: readonly string[]
 ): boolean {
   if (envelope.resource.kind === "release") {
-    const documents: unknown = envelope.data.documents;
+    // Read off a stored envelope, which may not be the shape written: data
+    // that is not an object names no documents rather than throwing, which
+    // would leave the event waiting for fan-out for good.
+    const data: unknown = envelope.data;
+    if (typeof data !== "object" || data === null) return false;
+    const documents: unknown = (data as { documents?: unknown }).documents;
     return (
       Array.isArray(documents) &&
       documents.some((document: unknown) => {
-        // Read off the stored envelope, so each field is checked, not trusted.
+        // Each entry checked, not trusted, for the same reason.
         if (typeof document !== "object" || document === null) return false;
         const { kind, slug } = document as { kind?: unknown; slug?: unknown };
         return (

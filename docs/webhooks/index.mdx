@@ -178,8 +178,22 @@ none. The other three carry the same fields without it:
 
 A stop's `reason.code` is `document-problem`, `not-approved` (a document it publishes is no longer
 approved) or `shares-documents` (it shares a document with a release that can't go ahead), and
-`reason.message` says the same in plain words. The envelope's own `actor` is `user` for a person,
-`apiKey` for a key, and `system` for the release itself and for a stop; `data.actor` names which.
+`reason.message` says the same in plain words. A release whose own documents are fine but which
+shares a document with one that can't go ahead is stopped with it, and says `shares-documents`.
+
+The envelope's own `actor` is `user` for a person, `apiKey` for a key, and `system` for the release
+itself and for a stop; `data.actor` names which. A release scheduled or cancelled by your own server
+code, with no person or key behind the call, names `{ "kind": "system" }` as its actor.
+
+A few cases send less than you might expect:
+
+- **Publish now** that moves a release's time to now sends no `release.scheduled`: only the
+  `release.published` that follows when it runs.
+- Cancelling a release that was never scheduled still sends `release.cancelled`, with `scheduledAt`
+  set to `null`.
+- A document in a collection or Single with `webhooks: false` is left out of `documents`, so the
+  release's event never names it and an endpoint limited to that collection doesn't get the event
+  because of it. The release's event is still sent, naming its other documents.
 
 An endpoint limited to certain collections gets a release's event when at least one of its documents
 is an entry of one of them; a Single in the release never matches, as a Single's own events don't.

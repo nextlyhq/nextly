@@ -14,6 +14,14 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { CONTENT_EVENTS_TABLE } from "../../../schemas/content-events";
+import type {
+  VersionsSelectOptions,
+  VersionsWhere,
+} from "../../versions/db-api";
+import {
+  setWebhookRecording,
+  resetWebhookRecordingPolicy,
+} from "../../webhooks/recording-policy";
 import {
   refreshEndpointPresence,
   resetWebhookActivation,
@@ -62,6 +70,42 @@ interface Inserted {
 }
 
 /**
+ * Whether a row meets every condition of `where`: the operators a history
+ * read uses (`=`, `IN`, `IS NULL`), joined by `and`. Anything else fails the
+ * test rather than matching by accident.
+ */
+function matchesWhere(
+  row: Record<string, unknown>,
+  where: VersionsWhere | undefined
+): boolean {
+  if (where?.or !== undefined) {
+    throw new Error("the fake database reads no `or`");
+  }
+  return (where?.and ?? []).every(condition => {
+    if (!("column" in condition)) {
+      throw new Error("the fake database reads no nested condition");
+    }
+    const value = row[condition.column];
+    if (condition.op === "=") return value === condition.value;
+    if (condition.op === "IN") {
+      const listed: unknown = condition.value;
+      return Array.isArray(listed) && listed.some(each => each === value);
+    }
+    if (condition.op === "IS NULL") {
+      return value === null || value === undefined;
+    }
+    throw new Error(`the fake database has no operator ${condition.op}`);
+  });
+}
+
+/** What every history row of the fixture release carries unless a case says. */
+const HISTORY_ROW = {
+  subjectKind: "release",
+  subjectSlug: null,
+  subjectId: RELEASE_ID,
+};
+
+/**
  * A release transaction over fixed rows: the release, its documents, its
  * history of schedules (`history`), and an API key's name. Keeps each insert
  * and each table read.
@@ -75,7 +119,10 @@ function txOver(
   const inserted: Inserted[] = [];
   const read: string[] = [];
   const tx = {
-    select: <T>(table: string): Promise<T[]> => {
+    select: <T>(
+      table: string,
+      options?: VersionsSelectOptions
+    ): Promise<T[]> => {
       read.push(table);
       const answer: Record<string, unknown>[] =
         table === RELEASES_TABLE
@@ -83,7 +130,11 @@ function txOver(
           : table === RELEASE_MEMBERS_TABLE
             ? members
             : table === CONTENT_EVENTS_TABLE
-              ? (rows.history ?? [])
+              ? // Filtered as the database would, so a read of the history
+                // answers only the rows its conditions name.
+                (rows.history ?? [])
+                  .map(event => ({ ...HISTORY_ROW, ...event }))
+                  .filter(event => matchesWhere(event, options?.where))
               : table === "api_keys"
                 ? [{ name: "Deploy key" }]
                 : [];
@@ -143,6 +194,7 @@ beforeEach(() => {
 
 afterEach(() => {
   resetWebhookActivation();
+  resetWebhookRecordingPolicy();
 });
 
 describe("a release's webhook events", () => {
@@ -211,6 +263,14 @@ describe("a release's webhook events", () => {
             actorKind: "person",
             actorId: "user-1",
           },
+          // Another release's Publish now, later: not this release's.
+          {
+            id: "0009",
+            subjectId: "rel-other",
+            kind: "release-publish-now",
+            actorKind: "person",
+            actorId: "user-2",
+          },
         ],
       }
     );
@@ -232,8 +292,16 @@ describe("a release's webhook events", () => {
       { kind: "published", actor: SYSTEM_RELEASE_EVENT_ACTOR },
       {
         release: { ...release, state: "published" },
-        // Scheduled by one person, then run now by a key: the latest decides.
+        // Scheduled by one person, then run now by a key: the latest schedule
+        // decides, and a later change that is not a schedule (a rename) does
+        // not.
         history: [
+          {
+            id: "0003",
+            kind: "release-renamed",
+            actorKind: "person",
+            actorId: "user-3",
+          },
           {
             id: "0002",
             kind: "release-publish-now",
@@ -341,6 +409,20 @@ describe("a release's webhook events", () => {
     // Neither a stop's reason nor a reschedule's earlier time.
     expect(events[0]!.data).not.toHaveProperty("reason");
     expect(events[0]!.data).not.toHaveProperty("previousScheduledAt");
+  });
+
+  it("leaves out a document whose Single opted out of webhooks, and still records the event", async () => {
+    setWebhookRecording("single", "homepage", false);
+
+    const { events } = await record({
+      kind: "cancelled",
+      actor: KEY,
+    });
+
+    expect(events).toHaveLength(1);
+    expect(events[0]!.data).toMatchObject({
+      documents: [DOCUMENTS[0]],
+    });
   });
 
   it("says single for a document scheduled on its own", async () => {
