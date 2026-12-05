@@ -568,6 +568,50 @@ describe("a suggestion the server holds for a text", () => {
     });
   });
 
+  it("says what the suggestion was made from, not the source on screen", async () => {
+    // The suggestion was made from the published French; the page shows
+    // English beside the field.
+    const fromFrench = {
+      ...suggestion,
+      sourceLocale: "fr",
+      sourceFingerprint: "c".repeat(64),
+    };
+    listed({
+      sources: [
+        {
+          locale: "en",
+          value: "A pioneer, listed",
+          fingerprint: "e".repeat(64),
+        },
+        {
+          locale: "fr",
+          value: "Une pionnière, listée",
+          fingerprint: "d".repeat(64),
+        },
+      ],
+      suggestion: fromFrench,
+    });
+    const user = userEvent.setup();
+    renderWithProviders(<TranslationPage document={ENTRY} />);
+    const block = await shown();
+    await user.click(
+      within(block).getByRole("button", {
+        name: /Use the suggestion for Biography/,
+      })
+    );
+    await user.click(saveButton());
+    await waitFor(() => expect(api.update).toHaveBeenCalledOnce());
+    expect(api.update.mock.calls[0]?.[2]).toMatchObject({
+      _provenance: {
+        bio: {
+          origin: "translated",
+          sourceLocale: "fr",
+          sourceFingerprint: "c".repeat(64),
+        },
+      },
+    });
+  });
+
   it("is taken off the document where the translator dismisses it", async () => {
     listed({ suggestion });
     const user = userEvent.setup();

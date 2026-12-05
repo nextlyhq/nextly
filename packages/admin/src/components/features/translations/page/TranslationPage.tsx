@@ -12,7 +12,14 @@
  * @module components/features/translations/page/TranslationPage
  */
 
-import { useEffect, useMemo, useState, type JSX, type ReactNode } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type JSX,
+  type ReactNode,
+} from "react";
 import { FormProvider } from "react-hook-form";
 
 import { sourceValueAt } from "@admin/components/features/entries/container-text";
@@ -327,6 +334,14 @@ interface Sources {
   eligibleFor: (path: string) => string[];
   sourceOf: (path: string) => string | undefined;
   choose: (path: string, code: string) => void;
+  /** Notes that the text at a path was written from a suggestion. */
+  usedSuggestion: (
+    path: string,
+    suggestion: {
+      sourceLocale: string;
+      sourceFingerprint: string;
+    }
+  ) => void;
   /** What a save says of where the text came from. */
   claimOf: (path: string) => TextClaim;
 }
@@ -412,6 +427,15 @@ function useFieldSources(
   const { facts, units, readRows } = read;
   const [chosen, setChosen] = useState<Readonly<Record<string, string>>>({});
   const listed = useMemo(() => unitsByAddress(units), [units]);
+  // A translation written from a suggestion was made from the suggestion's
+  // own source, which is not the one on screen where they differ. Held until
+  // the units are read again, as the save that speaks it rides between.
+  const suggestedFrom = useRef<
+    Record<string, { sourceLocale: string; sourceFingerprint: string }>
+  >({});
+  useEffect(() => {
+    suggestedFrom.current = {};
+  }, [units]);
   const own = pageSources(read);
   const unitOf: Sources["unitAt"] = path => unitAt(listed, path, readRows());
   const eligibleFor: Sources["eligibleFor"] = path =>
@@ -434,11 +458,25 @@ function useFieldSources(
     eligibleFor,
     sourceOf,
     choose: (path, code) => setChosen(was => ({ ...was, [path]: code })),
+    usedSuggestion: (path, suggestion) => {
+      suggestedFrom.current[path] = {
+        sourceLocale: suggestion.sourceLocale,
+        sourceFingerprint: suggestion.sourceFingerprint,
+      };
+    },
     claimOf: path => {
       const unit = unitOf(path);
+      const used = suggestedFrom.current[path];
       return {
         name: unit?.path,
-        claim: claimFrom(sourceOf(path), unit),
+        claim:
+          used === undefined
+            ? claimFrom(sourceOf(path), unit)
+            : {
+                origin: "translated",
+                sourceLocale: used.sourceLocale,
+                sourceFingerprint: used.sourceFingerprint,
+              },
       };
     },
   };
@@ -661,8 +699,16 @@ function RowAt({
     suggested === undefined || !writable
       ? undefined
       : {
-          onUse: () => putSuggestionInField(path, suggested.value, view),
-          onEdit: () => putSuggestionInField(path, suggested.value, view),
+          // The save says where the writing came from: the suggestion's own
+          // source, not the one on screen where they differ.
+          onUse: () => {
+            sources.usedSuggestion(path, suggested);
+            putSuggestionInField(path, suggested.value, view);
+          },
+          onEdit: () => {
+            sources.usedSuggestion(path, suggested);
+            putSuggestionInField(path, suggested.value, view);
+          },
           onDismiss: () => {
             void dismissTranslationSuggestion(
               documentPathOf(props.document),
