@@ -364,8 +364,10 @@ describe.each(getConfiguredTestDialects())(
           .map(envelope => (envelope.resource as { id?: string }).id)
           .sort()
       ).toEqual([a, b].sort());
-      // And both kinds are fanned out to the endpoint: the jobs pass that ran
-      // the release also ran the webhook drain, which made their deliveries.
+      // And both kinds are fanned out to the endpoint. The jobs pass that ran
+      // the release may have run its webhook drain before the release's
+      // event was written, so one more drain fans out whatever is left.
+      await delivered();
       const deliveries = await app().adapter.select<{ eventId: string }>(
         "nextly_webhook_deliveries",
         {
