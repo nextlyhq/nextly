@@ -30,6 +30,7 @@ import { z } from "zod";
 import { container } from "../../di/container";
 import { NOTICES_TABLE } from "../../schemas/notices/table-name";
 import type { Logger } from "../../services/shared";
+import { storedInstant } from "../auth/api-key-expiry-notice";
 import { errorForLog } from "../media/remove-stored-files";
 import {
   defineNoticeKind,
@@ -41,6 +42,9 @@ import type { VersionsDbApi } from "../versions/db-api";
 
 /** The webhooks table, as the adapter names it. */
 const WEBHOOKS_TABLE = "nextly_webhooks";
+
+/** The deliveries table, as the adapter names it. */
+const DELIVERIES_TABLE = "nextly_webhook_deliveries";
 
 /** Ids per statement: SQLite's lowest per-statement parameter limit is 999. */
 const ID_CHUNK = 500;
@@ -294,6 +298,60 @@ async function openFailures(
 }
 
 /**
+ * The earliest a stored delivery time can stand for, in milliseconds.
+ * PostgreSQL keeps the milliseconds written. SQLite and MySQL keep whole
+ * seconds: SQLite cuts the rest off, MySQL rounds it, so a whole second may
+ * stand for an instant up to half a second before it. A whole second is read
+ * as that earliest instant, so a failure is never closed by a delivery that
+ * may have arrived before it.
+ */
+function earliestStoredInstant(stored: Date): number {
+  const at = stored.getTime();
+  return at % 1000 === 0 ? at - 500 : at;
+}
+
+/**
+ * Whether a delivery to this webhook arrived at or after `failedAt`, the same
+ * boundary {@link DeliveryFailureAlerts.fixed} closes by. Read from the
+ * webhook's latest delivered row, whose `updated_at` the delivery engine
+ * stamps with the time it arrived.
+ */
+async function deliveredSince(
+  db: Pick<VersionsDbApi, "select">,
+  webhookId: string,
+  failedAt: Date
+): Promise<boolean> {
+  const [latest] = await db.select<{ updatedAt: unknown }>(DELIVERIES_TABLE, {
+    columns: ["updatedAt"],
+    where: {
+      and: [
+        { column: "webhookId", op: "=", value: webhookId },
+        { column: "status", op: "=", value: "delivered" },
+      ],
+    },
+    orderBy: [{ column: "updatedAt", direction: "desc" }],
+    limit: 1,
+  });
+  const arrived = storedInstant(latest?.updatedAt);
+  return (
+    arrived !== null && earliestStoredInstant(arrived) >= failedAt.getTime()
+  );
+}
+
+/** Close one failure item of this webhook. */
+async function closeFailure(
+  service: NoticesService,
+  webhookId: string,
+  occurrence: string
+): Promise<void> {
+  await service.resolve({
+    kind: WEBHOOK_DELIVERY_FAILED_NOTICE,
+    subjectId: webhookId,
+    occurrence,
+  });
+}
+
+/**
  * The open failure items of one delivery of this webhook, as they stand
  * before it is sent again: the ones its redelivery acts on. Read before the
  * delivery is made runnable, so a failure of the redelivery itself is never
@@ -327,6 +385,10 @@ export async function openFailuresOfDelivery(
  * is logged and the work goes on.
  */
 export interface DeliveryFailureAlerts {
+  /**
+   * A delivery failed for good: its alert is recorded, and closed at once
+   * when a delivery to the webhook has arrived since it failed.
+   */
   failed(delivery: FailedDelivery): Promise<void>;
   /**
    * A delivery to this webhook succeeded at `deliveredAt`, fixing the
@@ -356,15 +418,17 @@ export function deliveryFailureAlerts(
 ): DeliveryFailureAlerts {
   return {
     async failed(delivery) {
+      const occurrence = deliveryFailureOccurrence(delivery);
+      let service: NoticesService | undefined;
       try {
         // Inside the guard: a container that cannot build the service is a
         // failure to log like any other, never one thrown at the caller.
-        const service = notices();
+        service = notices();
         if (service === undefined) return;
         await service.recordForAudience({
           kind: WEBHOOK_DELIVERY_FAILED_NOTICE,
           subjectId: delivery.webhookId,
-          occurrence: deliveryFailureOccurrence(delivery),
+          occurrence,
           data: {
             host: webhookHost(delivery.url),
             problem: delivery.problem,
@@ -378,6 +442,29 @@ export function deliveryFailureAlerts(
       } catch (error) {
         logger?.warn(
           "A failed webhook delivery's alert could not be recorded",
+          {
+            deliveryId: delivery.id,
+            webhookId: delivery.webhookId,
+            error: errorForLog(error),
+          }
+        );
+        return;
+      }
+      // Asked after the alert is recorded, never before: a delivery that
+      // arrives between this failure's final write and the recording closes
+      // only the alerts it finds open, and this one was not yet there. The
+      // delivery writes its row before it looks, and this looks after it
+      // writes, so whichever runs second sees the other.
+      try {
+        const db = reader();
+        if (db === undefined) return;
+        if (await deliveredSince(db, delivery.webhookId, delivery.failedAt)) {
+          await closeFailure(service, delivery.webhookId, occurrence);
+        }
+      } catch (error) {
+        // Not known to be fixed, so the alert stays open.
+        logger?.warn(
+          "A failed webhook delivery's alert could not be checked against a later delivery",
           {
             deliveryId: delivery.id,
             webhookId: delivery.webhookId,
@@ -410,11 +497,7 @@ export function deliveryFailureAlerts(
           webhookId,
           occurrence => failedAtOf(occurrence) <= until
         )) {
-          await service.resolve({
-            kind: WEBHOOK_DELIVERY_FAILED_NOTICE,
-            subjectId: webhookId,
-            occurrence,
-          });
+          await closeFailure(service, webhookId, occurrence);
         }
       } catch (error) {
         logger?.warn(
@@ -433,11 +516,7 @@ export function deliveryFailureAlerts(
         // Only the items found before the re-arm: by now the delivery may
         // have failed again and recorded a new one, which stays open.
         for (const occurrence of occurrences) {
-          await service.resolve({
-            kind: WEBHOOK_DELIVERY_FAILED_NOTICE,
-            subjectId: webhookId,
-            occurrence,
-          });
+          await closeFailure(service, webhookId, occurrence);
         }
       } catch (error) {
         logger?.warn(

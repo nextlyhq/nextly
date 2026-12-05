@@ -10,8 +10,8 @@
  * path or query, and links to the webhook's deliveries.
  *
  * A later delivery to the webhook that arrives closes its alert, while
- * another webhook's stays open; turning the webhook off, or deleting it,
- * closes it too.
+ * another webhook's stays open, even when it arrives before the alert is
+ * recorded; turning the webhook off, or deleting it, closes it too.
  *
  * Runs against whichever dialects the integration run configures; CI covers
  * SQLite, PostgreSQL and MySQL.
@@ -39,6 +39,7 @@ import { seedLiveAuthor } from "../../releases/__tests__/helpers/live-author";
 import { deliverDueDeliveries, type DeliverTransport } from "../deliver";
 import {
   WEBHOOK_DELIVERY_FAILED_NOTICE,
+  deliveryFailureAlerts,
   webhookDeliveriesPath,
 } from "../delivery-failed-notice";
 import { DEFAULT_MAX_ATTEMPTS } from "../delivery-policy";
@@ -387,6 +388,55 @@ describe.each(getConfiguredTestDialects())(
       expect(await deliver(t, answering(200))).toMatchObject({ delivered: 1 });
 
       expect(await openFor(t, hook)).toEqual([admin, keeper].sort());
+    });
+
+    it("closes a failure whose alert is recorded only after a later delivery arrived", async () => {
+      const t = await boot(dialect);
+      const { admin, keeper } = await people(t);
+      const hook = await webhook(t);
+      const failing = await queueDelivery(t, hook);
+
+      // The failing drain stops once its final write has landed and its
+      // alert is about to be recorded, and goes on when released.
+      const alerts = deliveryFailureAlerts(undefined);
+      let reached!: () => void;
+      const atTheAlert = new Promise<void>(resolve => (reached = resolve));
+      let release!: () => void;
+      const released = new Promise<void>(resolve => (release = resolve));
+      const failingDrain = deliverDueDeliveries({
+        db: t.adapter as never,
+        decryptSecret: ciphertext => decryptWebhookSecret(ciphertext),
+        transport: answering(410),
+        failureAlerts: {
+          ...alerts,
+          async failed(delivery) {
+            reached();
+            await released;
+            await alerts.failed(delivery);
+          },
+        },
+      });
+      await atTheAlert;
+
+      // Meanwhile another delivery to the webhook arrives, two seconds later
+      // so whole-second columns still keep it after the failure, and closes
+      // what it finds open.
+      await queueDelivery(t, hook);
+      expect(await deliver(t, answering(200), 2_000)).toMatchObject({
+        delivered: 1,
+      });
+      // Positive control: the delivery closed before the alert existed.
+      expect(await stored(t)).toEqual([]);
+
+      release();
+      expect(await failingDrain).toMatchObject({ failed: 1 });
+
+      // Recorded for both, and closed at once.
+      const items = (await stored(t)).filter(row => row.deliveryId === failing);
+      expect(items.map(row => row.userId).sort()).toEqual(
+        [admin, keeper].sort()
+      );
+      expect(await openFor(t, hook)).toEqual([]);
     });
 
     it("logs a webhook it cannot read after the last retry without the database's credentials", async () => {

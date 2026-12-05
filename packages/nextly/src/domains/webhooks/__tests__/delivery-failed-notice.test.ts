@@ -417,3 +417,187 @@ describe("a redelivery", () => {
     expect(warn).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("a failure recorded after a delivery to its webhook arrived", () => {
+  /** When the failure in these cases happened: between whole seconds. */
+  const FAILED = new Date("2026-12-04T10:00:00.250Z");
+  const OCCURRENCE = "d1@2026-12-04T10:00:00.250Z";
+
+  /**
+   * A database whose deliveries table holds these rows, read through the
+   * equality filters, order and limit a select asks for.
+   */
+  function deliveriesTable(
+    rows: { webhookId: string; status: string; updatedAt: Date }[]
+  ) {
+    const select = vi.fn(
+      async (table: string, options?: VersionsSelectOptions) => {
+        if (table !== "nextly_webhook_deliveries") return [];
+        let found = rows.filter(row =>
+          (options?.where?.and ?? []).every(clause => {
+            if (!("column" in clause) || clause.op !== "=") {
+              throw new Error("the fake reads equality filters only");
+            }
+            return (
+              (row as Record<string, unknown>)[clause.column] === clause.value
+            );
+          })
+        );
+        for (const order of options?.orderBy ?? []) {
+          const sign = order.direction === "desc" ? -1 : 1;
+          found = [...found].sort(
+            (a, b) =>
+              sign *
+              (Number((a as Record<string, unknown>)[order.column]) -
+                Number((b as Record<string, unknown>)[order.column]))
+          );
+        }
+        return found.slice(0, options?.limit) as never[];
+      }
+    );
+    container.register("adapter", () => ({ select }));
+    return select;
+  }
+
+  /** The delivery engine telling the alert of the failure at FAILED. */
+  async function fail(warn = vi.fn(), failedAt = FAILED) {
+    await deliveryFailureAlerts({ warn }).failed({
+      id: "d1",
+      webhookId: "w1",
+      url: "https://hooks.example.com/in",
+      problem: "rejected",
+      status: 410,
+      failedAt,
+    });
+    return warn;
+  }
+
+  const closedOnce = [
+    [
+      {
+        kind: WEBHOOK_DELIVERY_FAILED_NOTICE,
+        subjectId: "w1",
+        occurrence: OCCURRENCE,
+      },
+    ],
+  ];
+
+  it("closes at once when a later delivery already arrived", async () => {
+    const service = fakeNotices();
+    deliveriesTable([
+      {
+        webhookId: "w1",
+        status: "delivered",
+        updatedAt: new Date("2026-12-04T10:00:00.900Z"),
+      },
+    ]);
+    await fail();
+    expect(service.recordForAudience).toHaveBeenCalledTimes(1);
+    expect(service.resolve.mock.calls).toEqual(closedOnce);
+  });
+
+  it("stays open with no later delivery", async () => {
+    const service = fakeNotices();
+    deliveriesTable([]);
+    await fail();
+    expect(service.recordForAudience).toHaveBeenCalledTimes(1);
+    expect(service.resolve).not.toHaveBeenCalled();
+  });
+
+  it("closes for a delivery at the very time it failed, as a fix closes, and not one a millisecond before", async () => {
+    const atTheTime = fakeNotices();
+    deliveriesTable([
+      { webhookId: "w1", status: "delivered", updatedAt: FAILED },
+    ]);
+    await fail();
+    expect(atTheTime.resolve.mock.calls).toEqual(closedOnce);
+
+    container.clear();
+    const before = fakeNotices();
+    deliveriesTable([
+      {
+        webhookId: "w1",
+        status: "delivered",
+        updatedAt: new Date(FAILED.getTime() - 1),
+      },
+    ]);
+    await fail();
+    expect(before.recordForAudience).toHaveBeenCalledTimes(1);
+    expect(before.resolve).not.toHaveBeenCalled();
+  });
+
+  it("is decided by the webhook's latest delivery that arrived, not another webhook's or one that did not arrive", async () => {
+    const service = fakeNotices();
+    const later = new Date("2026-12-04T11:00:00.100Z");
+    deliveriesTable([
+      {
+        webhookId: "w1",
+        status: "delivered",
+        updatedAt: new Date("2026-12-04T09:00:00.100Z"),
+      },
+      { webhookId: "w2", status: "delivered", updatedAt: later },
+      { webhookId: "w1", status: "failed", updatedAt: later },
+      { webhookId: "w1", status: "pending", updatedAt: later },
+    ]);
+    await fail();
+    expect(service.resolve).not.toHaveBeenCalled();
+
+    container.clear();
+    const latest = fakeNotices();
+    deliveriesTable([
+      {
+        webhookId: "w1",
+        status: "delivered",
+        updatedAt: new Date("2026-12-04T09:00:00.100Z"),
+      },
+      { webhookId: "w1", status: "delivered", updatedAt: later },
+    ]);
+    await fail();
+    expect(latest.resolve.mock.calls).toEqual(closedOnce);
+  });
+
+  it("reads a delivery time kept to the whole second as up to half a second earlier", async () => {
+    // MySQL rounds a time to its nearest whole second, so 10:00:01 may stand
+    // for 10:00:00.500: after a failure at .250, maybe before one at .750.
+    const service = fakeNotices();
+    deliveriesTable([
+      {
+        webhookId: "w1",
+        status: "delivered",
+        updatedAt: new Date("2026-12-04T10:00:01.000Z"),
+      },
+    ]);
+    await fail();
+    expect(service.resolve.mock.calls).toEqual(closedOnce);
+
+    container.clear();
+    const maybeBefore = fakeNotices();
+    deliveriesTable([
+      {
+        webhookId: "w1",
+        status: "delivered",
+        updatedAt: new Date("2026-12-04T10:00:01.000Z"),
+      },
+    ]);
+    await fail(vi.fn(), new Date("2026-12-04T10:00:00.750Z"));
+    expect(maybeBefore.recordForAudience).toHaveBeenCalledTimes(1);
+    expect(maybeBefore.resolve).not.toHaveBeenCalled();
+  });
+
+  it("leaves the alert open, and logs without throwing, when the deliveries cannot be read", async () => {
+    const service = fakeNotices();
+    container.register("adapter", () => ({
+      select: vi.fn(async () => {
+        throw new Error("connect to postgres://app:pw@db/x refused");
+      }),
+    }));
+    const warn = await fail();
+    expect(service.recordForAudience).toHaveBeenCalledTimes(1);
+    expect(service.resolve).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0]?.[0])).toContain(
+      "could not be checked against a later delivery"
+    );
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("pw@");
+  });
+});
