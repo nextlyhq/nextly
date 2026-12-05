@@ -524,21 +524,69 @@ async function recordReleaseWebhookEvent(
 ): Promise<void> {
   const type = RELEASE_WEBHOOK_TYPES[event.kind];
   if (type === undefined) return;
+  const gate = openRecordingGate();
+  if (gate === null) return;
+  const read = await readReleaseForEvent(tx, releaseId);
+  if (read === undefined) return;
+  const actor = await releaseEventActor(tx, releaseId, type, event);
+  const now = new Date();
+  const data: ReleaseWebhookEventData = {
+    ...releaseWebhookData({ releaseId, ...read, actor, occurredAt: now }),
+    ...releaseEventExtras(type, event),
+  };
+  await recordEvent(tx, {
+    envelope: buildEnvelope({
+      id: crypto.randomUUID(),
+      type,
+      timestamp: now,
+      resource: { kind: "release", id: releaseId },
+      data: { ...data },
+      actor: outboxActorOf(actor),
+    }),
+    retentionClass: resolveEventRetentionClass(gate),
+  });
+}
+
+/**
+ * The outbox's gate, read once with no database access: the facts that
+ * admitted the event, from which its retention class follows, or null when
+ * nothing would read it (no endpoint, and the audit trail off).
+ */
+function openRecordingGate(): {
+  auditEnabled: boolean;
+  hasEndpoints: boolean;
+} | null {
   const auditEnabled = isWebhookAuditEnabled();
   const hasEndpoints = endpointsPresent();
-  if (
-    !shouldRecordEvent({ collectionAllows: true, auditEnabled, hasEndpoints })
-  ) {
-    return;
-  }
-  // Read on the change's transaction, after its write, so the event carries
-  // the release as the change left it.
+  // A release is not a collection or a Single, so no opt-out of one gates
+  // the event itself; its opted-out documents are left out of it instead.
+  return shouldRecordEvent({
+    collectionAllows: true,
+    auditEnabled,
+    hasEndpoints,
+  })
+    ? { auditEnabled, hasEndpoints }
+    : null;
+}
+
+/**
+ * The release and its documents, read on the change's transaction after its
+ * write, so the event carries them as the change left them; undefined when
+ * the release is not there.
+ */
+async function readReleaseForEvent(
+  tx: Pick<ReleaseEventTx, "select">,
+  releaseId: string
+): Promise<
+  | { release: ReleaseEventRow; members: readonly ReleaseEventMemberRow[] }
+  | undefined
+> {
   const [release] = await tx.select<ReleaseEventRow>(RELEASES_TABLE, {
     columns: ["title", "kind", "state", "scheduledAt"],
     where: { and: [{ column: "id", op: "=", value: releaseId }] },
     limit: 1,
   });
-  if (release === undefined) return;
+  if (release === undefined) return undefined;
   const members = await tx.select<ReleaseEventMemberRow>(
     RELEASE_MEMBERS_TABLE,
     {
@@ -552,35 +600,39 @@ async function recordReleaseWebhookEvent(
       ],
     }
   );
-  const actor =
-    type === "release.published"
-      ? await publishActorOf(tx, releaseId)
-      : webhookActorOfRelease(event.actor);
-  const now = new Date();
-  const data = releaseWebhookData({
-    releaseId,
-    release,
-    members,
-    actor,
-    occurredAt: now,
-  });
+  return { release, members };
+}
+
+/**
+ * Who a release event names: for a publish, who ran it (`publishActorOf`);
+ * for every other change, who made it.
+ */
+function releaseEventActor(
+  tx: Pick<ReleaseEventTx, "select">,
+  releaseId: string,
+  type: ReleaseWebhookEventType,
+  event: ReleaseEventInput
+): Promise<ReleaseWebhookActor> {
+  return type === "release.published"
+    ? publishActorOf(tx, releaseId)
+    : Promise.resolve(webhookActorOfRelease(event.actor));
+}
+
+/**
+ * What one type of release event adds to the fields every one carries: a
+ * stop's reason, in its code and plain words, and a reschedule's earlier
+ * time. None for any other change.
+ */
+function releaseEventExtras(
+  type: ReleaseWebhookEventType,
+  event: ReleaseEventInput
+): Pick<ReleaseWebhookEventData, "reason" | "previousScheduledAt"> {
   if (type === "release.stopped") {
     const code = event.stopReason ?? DEFAULT_STOP_REASON;
-    data.reason = { code, message: STOP_REASON_WORDS[code] };
+    return { reason: { code, message: STOP_REASON_WORDS[code] } };
   }
   const earlier = event.kind === "rescheduled" ? event.payload?.from : null;
-  if (typeof earlier === "string") data.previousScheduledAt = earlier;
-  await recordEvent(tx, {
-    envelope: buildEnvelope({
-      id: crypto.randomUUID(),
-      type,
-      timestamp: now,
-      resource: { kind: "release", id: releaseId },
-      data: { ...data },
-      actor: outboxActorOf(actor),
-    }),
-    retentionClass: resolveEventRetentionClass({ auditEnabled, hasEndpoints }),
-  });
+  return typeof earlier === "string" ? { previousScheduledAt: earlier } : {};
 }
 
 /**

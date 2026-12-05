@@ -112,7 +112,8 @@ const HISTORY_ROW = {
  */
 function txOver(
   rows: {
-    release?: Record<string, unknown>;
+    /** The release's row; `null` for a release that is not there. */
+    release?: Record<string, unknown> | null;
     history?: Record<string, unknown>[];
   } = {}
 ) {
@@ -126,7 +127,9 @@ function txOver(
       read.push(table);
       const answer: Record<string, unknown>[] =
         table === RELEASES_TABLE
-          ? [rows.release ?? release]
+          ? rows.release === null
+            ? []
+            : [rows.release ?? release]
           : table === RELEASE_MEMBERS_TABLE
             ? members
             : table === CONTENT_EVENTS_TABLE
@@ -423,6 +426,37 @@ describe("a release's webhook events", () => {
     expect(events[0]!.data).toMatchObject({
       documents: [DOCUMENTS[0]],
     });
+  });
+
+  it("records a stop whose caller gave no reason as a problem with one of its documents", async () => {
+    const { events } = await record(
+      {
+        kind: "stopped",
+        actor: SYSTEM_RELEASE_EVENT_ACTOR,
+        payload: { scheduledAt: "2030-03-01T09:00:00.000Z" },
+      },
+      { release: { ...release, state: "blocked" } }
+    );
+
+    expect(events[0]!.data).toMatchObject({
+      reason: {
+        code: "document-problem",
+        message:
+          "One of its documents has a problem that keeps it from going ahead.",
+      },
+    });
+  });
+
+  it("records no webhook event for a release that is not there, and still records its history", async () => {
+    const { events, inserted } = await record(
+      { kind: "cancelled", actor: KEY },
+      { release: null }
+    );
+
+    expect(events).toEqual([]);
+    // Positive control: the history event was recorded, so the webhook event
+    // was the one left out.
+    expect(inserted.map(row => row.table)).toContain(CONTENT_EVENTS_TABLE);
   });
 
   it("says single for a document scheduled on its own", async () => {
