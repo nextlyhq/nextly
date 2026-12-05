@@ -8,6 +8,7 @@
  * @module cli/errors/areas/database
  */
 
+import { isDatabaseBusy } from "../../../database/errors";
 import { NextlyError } from "../../../errors/nextly-error";
 import type {
   DatabaseEnvValidation,
@@ -47,6 +48,10 @@ export const DATABASE_CODES = defineCodes({
   DATABASE_UNREACHABLE: {
     cause:
       "The command could not connect to the database `DATABASE_URL` names.",
+  },
+  DATABASE_FILE_BUSY: {
+    cause:
+      "The SQLite file `DATABASE_URL` names was held by another connection for as long as the command waited to open it.",
   },
 });
 
@@ -127,6 +132,24 @@ function databaseUnreachable(
   );
 }
 
+/**
+ * The error for a SQLite file another connection held for as long as the open waited for it: an
+ * exclusive lock, such as a write being committed, keeps every other connection from reading the
+ * file at all. The database answered, so nothing about where `DATABASE_URL` points needs checking.
+ */
+function databaseBusy(error: unknown): CliError {
+  return new CliError(
+    "DATABASE_FILE_BUSY",
+    {
+      what: "The SQLite database is busy: another connection holds the file, so the command could not open it.",
+      why:
+        deepestMessage(error) ?? "SQLite answered that the database is locked.",
+      next: "Let the other process using the file finish (a running app's write, or another `nextly` command), then run this command again.",
+    },
+    error instanceof Error ? error : undefined
+  );
+}
+
 const ADAPTER_PACKAGES: Record<SupportedDialect, string> = {
   postgresql: "@nextlyhq/adapter-postgres",
   mysql: "@nextlyhq/adapter-mysql",
@@ -166,7 +189,8 @@ function unsupportedVersion(
  * Every command opens its database through `createCliAdapter`, so this one place tells apart the
  * what fails there: an error that already has its code (a PostgreSQL schema Nextly cannot use)
  * keeps it; a server older than Nextly supports; the adapter's package not being installed,
- * which the factory reports as "Failed to load database adapter"; and the connection itself.
+ * which the factory reports as "Failed to load database adapter"; a SQLite file another
+ * connection holds; and the connection itself.
  */
 export function connectionFailure(
   dialect: SupportedDialect,
@@ -199,6 +223,11 @@ export function connectionFailure(
       },
       error
     );
+  }
+  // Busy is read as the rest of Nextly reads it (`isDatabaseBusy`), and only for SQLite: the one
+  // dialect whose connect can meet another connection's lock on the database itself.
+  if (dialect === "sqlite" && isDatabaseBusy(error)) {
+    return databaseBusy(error);
   }
   return databaseUnreachable(dialect, error);
 }
