@@ -68,6 +68,7 @@ import {
   publishValueRefusal,
   type PublishPartsRequest,
 } from "../../domains/collections/services/publish-parts";
+import type { UpdateDryRun } from "../../domains/collections/services/update-dry-run";
 import type { DynamicCollectionService } from "../../domains/dynamic-collections";
 import type { SanitizedLocalizationConfig } from "../../domains/i18n/config/types";
 import { EVERY_LOCALE } from "../../domains/i18n/locale-selector";
@@ -75,6 +76,7 @@ import {
   type LocalizationSource,
   localizationNow,
 } from "../../domains/i18n/localization-source";
+import type { SuggestionAcceptance } from "../../domains/i18n/pipeline/acceptance";
 import {
   readInFirstPublishedLanguage,
   readOfEveryLanguage,
@@ -1023,6 +1025,12 @@ export class CollectionEntryService extends BaseService {
        */
       restoredFrom?: FieldSources;
       /**
+       * The suggestion this write accepts (see `pipeline/acceptance`).
+       *
+       * @internal
+       */
+      acceptance?: SuggestionAcceptance;
+      /**
        * Set when this write restores a version: held as the working draft, and
        * refused where the document cannot hold one rather than written live.
        */
@@ -1032,6 +1040,11 @@ export class CollectionEntryService extends BaseService {
        * publish/unpublish transition gate judges the key's OWN grants.
        */
       authenticatedScope?: AuthenticatedScope;
+      /**
+       * @experimental Make the update and roll it back, answering what it
+       * would store (see `update-dry-run`).
+       */
+      dryRun?: UpdateDryRun;
     },
     body: Record<string, unknown>,
     depth?: number
@@ -1057,7 +1070,10 @@ export class CollectionEntryService extends BaseService {
       writeLanguagesFor(this.localization, params.locale),
       () => this.mutationService.updateEntry(params, sent, depth)
     );
-    await this.afterWriteIfRecorded(result, params.disableRevalidate);
+    // A dry run committed nothing, so nothing follows it.
+    if (result.dryRun !== true) {
+      await this.afterWriteIfRecorded(result, params.disableRevalidate);
+    }
     return result;
   }
 

@@ -181,16 +181,20 @@ function SwitcherMenu({
           // light colour, and the bar's text on it would not be readable.
           data-topbar-shortens=""
           title={title}
-          className="inline-flex h-[var(--nx-builder-control-height)] min-w-[4.5rem] max-w-[16rem] items-center gap-1 rounded-md px-1.5 text-sm font-medium hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="nx-pb-title-switcher"
           aria-label={`${title}: switch page`}
         >
-          <span className="truncate">{title}</span>
-          <ChevronDown aria-hidden="true" className="size-3.5 shrink-0" />
+          <span className="nx-pb-top-bar__truncate">{title}</span>
+          <ChevronDown
+            aria-hidden="true"
+            className="nx-pb-setting__icon nx-pb-setting__icon--small nx-pb-setting__icon--fixed"
+          />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="start"
-        className="min-w-[16rem]"
+        // The builder's tokens: the list's label and icons read them.
+        className="nx-builder-tokens nx-pb-title-switcher__menu"
         onCloseAutoFocus={event => {
           if (!newPageAfterClose.current || newPage === undefined) return;
           newPageAfterClose.current = false;
@@ -205,7 +209,7 @@ function SwitcherMenu({
             <DropdownMenuItem
               // In the text colour, set apart by its weight: a brand's
               // primary is a fill and can fall under AA as small text.
-              className="font-medium text-foreground"
+              className="nx-pb-title-switcher__new"
               onSelect={() => {
                 newPageAfterClose.current = true;
               }}
@@ -218,13 +222,13 @@ function SwitcherMenu({
         {current === null ? null : (
           // The page on screen, where choosing it stays.
           <DropdownMenuItem aria-current="page">
-            <Check aria-hidden="true" className="size-4" />
-            <span className="truncate">{title}</span>
+            <Check aria-hidden="true" className="nx-pb-setting__icon" />
+            <span className="nx-pb-top-bar__truncate">{title}</span>
           </DropdownMenuItem>
         )}
         {recent.length === 0 ? null : (
           <>
-            <DropdownMenuLabel className="text-xs text-muted-foreground">
+            <DropdownMenuLabel className="nx-pb-title-switcher__label">
               Recent
             </DropdownMenuLabel>
             {recent.map(page => (
@@ -234,9 +238,11 @@ function SwitcherMenu({
               >
                 <FileText
                   aria-hidden="true"
-                  className="size-4 text-muted-foreground"
+                  className="nx-pb-setting__icon nx-pb-setting__icon--muted"
                 />
-                <span className="truncate">{page.title || "Untitled"}</span>
+                <span className="nx-pb-top-bar__truncate">
+                  {page.title || "Untitled"}
+                </span>
               </DropdownMenuItem>
             ))}
           </>

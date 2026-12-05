@@ -114,6 +114,25 @@ describe("the count beside Publish", () => {
     expect(chip().textContent).toBe("1 check");
   });
 
+  it("lets its word step aside in a crowded top bar, keeping the count and its name", () => {
+    const { redraw } = mount(page({ a: undefined, b: undefined }));
+    // The bar sets aside only what carries `data-topbar-word`: the word, not
+    // the count, which stays drawn beside the dot.
+    const word = chip().querySelector("[data-topbar-word]");
+    expect(word?.textContent).toBe(" checks");
+    expect(chip().textContent).toBe("2 checks");
+    expect(screen.getByRole("button", { name: "2 checks" })).toBe(chip());
+    redraw(page({ a: undefined, b: "Two" }));
+    expect(chip().querySelector("[data-topbar-word]")?.textContent).toBe(
+      " check"
+    );
+  });
+
+  it("CONTROL: keeps Checks whole at none, with nothing to set aside", () => {
+    mount(page({ a: "One" }));
+    expect(chip().querySelector("[data-topbar-word]")).toBeNull();
+  });
+
   it("says Checks with a tick when nothing needs attention", () => {
     mount(page({ a: "One" }));
     expect(chip().textContent).toBe("Checks");

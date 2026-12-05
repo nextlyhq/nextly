@@ -1073,7 +1073,15 @@ export type {
   ServiceOpts,
   PluginCollectionService,
   PluginCollectionTransaction,
+  PluginUpdateDryRun,
+  PluginUpdateResult,
 } from "./plugins/service-opts";
+// An update's dry run: the hook context key its hooks are handed, and what
+// the collection service's `updateEntry` takes to make one.
+export {
+  DRY_RUN_CONTEXT,
+  type UpdateDryRun,
+} from "./domains/collections/services/update-dry-run";
 // Exported alongside `PluginCollectionService` because a plugin typing its own
 // helper against `ctx.services.singles` needs to name the type, and an
 // unexported one leaves it reaching into a deep path or widening to `unknown`.

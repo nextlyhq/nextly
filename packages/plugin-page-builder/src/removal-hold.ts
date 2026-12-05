@@ -42,7 +42,7 @@ import {
   type DocumentLimits,
   type RetiredExposures,
 } from "@nextlyhq/blocks-engine";
-import { NextlyError } from "@nextlyhq/plugin-sdk";
+import { DRY_RUN_CONTEXT, NextlyError } from "@nextlyhq/plugin-sdk";
 
 import type { ClassUsageDirectApi } from "./class-usage-runtime";
 import { retiredKey } from "./collections/component-retired-exposures";
@@ -575,6 +575,7 @@ export function registerPublishRecount(args: {
       data?: unknown;
       originalData?: unknown;
       executor?: unknown;
+      context?: unknown;
     };
     const data = fields.data;
     if (!isPlainRecord(data)) return;
@@ -609,9 +610,13 @@ export function registerPublishRecount(args: {
     if (grown.length === 0) return;
     // A hold whose count has grown is ended with the refusal, so the publish
     // asked again takes a hold for the new count and is judged on that one
-    // alone, rather than refused until the old lease runs out.
-    for (const hold of grown) {
-      await args.holds().release(String(id), hold.token);
+    // alone, rather than refused until the old lease runs out. Not by a dry
+    // run: the release deletes on its own connection, which the dry run's
+    // rollback cannot undo, and the publish that is made ends it.
+    if (!isDryRun(fields.context)) {
+      for (const hold of grown) {
+        await args.holds().release(String(id), hold.token);
+      }
     }
     throw NextlyError.validation({
       errors: [
@@ -623,6 +628,11 @@ export function registerPublishRecount(args: {
       ],
     });
   });
+}
+
+/** Whether a hook's context is a dry run's (`DRY_RUN_CONTEXT`). */
+function isDryRun(context: unknown): boolean {
+  return isPlainRecord(context) && context[DRY_RUN_CONTEXT] === true;
 }
 
 /**

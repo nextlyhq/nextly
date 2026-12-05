@@ -143,16 +143,21 @@ function useSetPublishQuestion(set: SetMode): JSX.Element {
         if (!next) question?.answer(false);
       }}
     >
-      <AlertDialogContent className="max-w-md" data-set-publish="">
-        <AlertDialogHeader className="text-left sm:text-left">
+      <AlertDialogContent
+        className="nx-pb-hf-question--narrow"
+        data-set-publish=""
+      >
+        <AlertDialogHeader className="nx-pb-hf-question__header">
           <AlertDialogTitle>{words}</AlertDialogTitle>
           <AlertDialogDescription>
             Every page that uses this header & footer shows its header and
             footer as published here, as soon as you publish.
           </AlertDialogDescription>
         </AlertDialogHeader>
-        <AlertDialogFooter className="gap-2">
-          <AlertDialogCancel className="mt-0">Cancel</AlertDialogCancel>
+        <AlertDialogFooter className="nx-pb-hf-question__footer">
+          <AlertDialogCancel className="nx-pb-hf-question__cancel">
+            Cancel
+          </AlertDialogCancel>
           <Button type="button" onClick={() => question?.answer(true)}>
             {words.replace(/\?$/, "")}
           </Button>
