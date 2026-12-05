@@ -107,6 +107,7 @@ import {
 } from "./frame/tier";
 import {
   CardTitleCountContext,
+  titleCountAction,
   titleCountSpoken,
   titleCountText,
   type TitleCount,
@@ -424,6 +425,7 @@ export function WidgetCard(props: WidgetCardProps): JSX.Element {
                 leading={props.leading}
                 quick={props.quick}
                 quickInert={flags.quickInert}
+                countActionInert={customizing}
                 headerAction={props.headerAction}
                 // Offered at rest only: in customise mode the body is out of reach.
               />
@@ -635,6 +637,7 @@ function WidgetCardHeader({
   leading,
   quick,
   quickInert,
+  countActionInert,
   headerAction,
 }: {
   titleId: string;
@@ -648,6 +651,8 @@ function WidgetCardHeader({
   leading?: ReactNode;
   quick?: ReactNode;
   quickInert: boolean;
+  /** Whether the count's action is out of reach: in customise mode, where the body it leads to is. */
+  countActionInert: boolean;
   headerAction?: ReactNode;
 }) {
   const subtitle = givenSubtitle || bodySubtitle;
@@ -674,7 +679,7 @@ function WidgetCardHeader({
           <span className={subtitle ? "truncate" : "line-clamp-2 break-words"}>
             {title}
           </span>
-          <TitleCountMark count={titleCount} />
+          <TitleCountMark count={titleCount} inert={countActionInert} />
         </h2>
         {subtitle && (
           <p
@@ -737,10 +742,19 @@ function headerClassName(): string {
 
 /**
  * The count beside the title, muted, and read after it as ", N items" (", N or more items" for a
- * floor, drawn "N+"); nothing without one.
+ * floor, drawn "N+"); nothing without one. A phrase with an action has it after a dot, as a small
+ * muted button in the count's own size.
  */
-function TitleCountMark({ count }: { count: TitleCount | undefined }) {
+function TitleCountMark({
+  count,
+  inert,
+}: {
+  count: TitleCount | undefined;
+  /** Customise mode: the action keeps its place, so the header keeps its shape, out of reach. */
+  inert: boolean;
+}) {
   if (count === undefined) return null;
+  const action = titleCountAction(count);
   return (
     <>
       <span
@@ -749,8 +763,25 @@ function TitleCountMark({ count }: { count: TitleCount | undefined }) {
         data-testid="widget-card-title-count"
       >
         {titleCountText(count)}
+        {action && " · "}
       </span>
       <span className="sr-only">{titleCountSpoken(count)}</span>
+      {action && (
+        <span
+          className="shrink-0"
+          inert={inert || undefined}
+          aria-disabled={inert || undefined}
+        >
+          <button
+            type="button"
+            onClick={action.activate}
+            className="shrink-0 rounded-sm text-xs font-normal text-muted-foreground underline underline-offset-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            data-testid="widget-card-title-count-action"
+          >
+            {action.words}
+          </button>
+        </span>
+      )}
     </>
   );
 }

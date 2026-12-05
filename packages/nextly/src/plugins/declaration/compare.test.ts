@@ -44,14 +44,24 @@ function definition(
   });
 }
 
-/** The declaration that agrees with {@link definition}. */
+/** A declaration in format 2, the one that may say the plugin sends email. */
+type Format2Declaration = Extract<PluginPackageDeclaration, { format: 2 }>;
+
+/**
+ * The declaration that agrees with {@link definition}: in format 1, or in
+ * format 2 when the overrides name it, as only format 2 holds `sendsEmail`.
+ */
 function declaration(
-  overrides: Partial<PluginPackageDeclaration> = {}
+  overrides: Partial<Format2Declaration> = {}
 ): PluginPackageDeclaration {
-  return {
-    format: 1,
+  const { format, sendsEmail, ...shared } = overrides;
+  const agreeing = {
     core: "^0.0.2-alpha.81",
-    databases: ["postgresql", "mysql", "sqlite"],
+    databases: [
+      "postgresql",
+      "mysql",
+      "sqlite",
+    ] as PluginPackageDeclaration["databases"],
     plugins: {
       requires: { "@acme/forms": "^2.0.0" },
       worksWith: { "@acme/media-tools": ">=1.0.0" },
@@ -60,10 +70,16 @@ function declaration(
     tables: ["seo_redirects"],
     collections: ["redirects"],
     singles: ["seo-settings"],
-    extends: ["posts", { every: ["collection", "single"], except: ["users"] }],
+    extends: [
+      "posts",
+      { every: ["collection", "single"], except: ["users"] },
+    ] as PluginPackageDeclaration["extends"],
     steps: { install: true, uninstall: false },
-    ...overrides,
+    ...shared,
   };
+  return format === 2
+    ? { ...agreeing, format, sendsEmail }
+    : { ...agreeing, format: 1 };
 }
 
 describe("comparing a declaration with the plugin's definition", () => {
@@ -77,7 +93,7 @@ describe("comparing a declaration with the plugin's definition", () => {
   it.each<
     [
       string,
-      Partial<PluginPackageDeclaration>,
+      Partial<Format2Declaration>,
       Partial<PluginDefinition>,
       string,
       RegExp,
@@ -313,6 +329,53 @@ describe("comparing a declaration with the plugin's definition", () => {
         kind: "collections",
         message:
           'The plugin\'s definition has the collection "legacy", which the declaration does not list.',
+      },
+    ]);
+  });
+
+  it("names a plugin that says it sends email on one side only, or with other words", () => {
+    const sends = { reason: "your forms need it" };
+    // The must-differ half: both sides saying the same agree.
+    expect(
+      comparePluginPackageDeclaration(
+        declaration({ format: 2, sendsEmail: sends }),
+        definition({ sendsEmail: sends })
+      )
+    ).toEqual([]);
+    expect(
+      comparePluginPackageDeclaration(
+        declaration(),
+        definition({ sendsEmail: sends })
+      )
+    ).toEqual([
+      {
+        kind: "sends-email",
+        message:
+          'The plugin\'s definition says it sends email ("your forms need it"), and the declaration does not say so.',
+      },
+    ]);
+    expect(
+      comparePluginPackageDeclaration(
+        declaration({ format: 2, sendsEmail: sends }),
+        definition()
+      )
+    ).toEqual([
+      {
+        kind: "sends-email",
+        message:
+          "The declaration says the plugin sends email, and its definition does not say so.",
+      },
+    ]);
+    expect(
+      comparePluginPackageDeclaration(
+        declaration({ format: 2, sendsEmail: sends }),
+        definition({ sendsEmail: { reason: "your newsletter needs it" } })
+      )
+    ).toEqual([
+      {
+        kind: "sends-email",
+        message:
+          'The declaration says the plugin sends email because "your forms need it", and its definition says "your newsletter needs it".',
       },
     ]);
   });

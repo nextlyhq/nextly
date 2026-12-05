@@ -5,9 +5,16 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { superAdmin, stored, steps } = vi.hoisted(() => ({
+const { superAdmin, stored, held, refused, reads, steps } = vi.hoisted(() => ({
   superAdmin: vi.fn(),
+  // A write to one of these keys is refused, as a database that drops a connection does.
+  refused: new Set<string>(),
+  // The read numbered `failing` (from 1) rejects, as a database that drops a connection does.
+  reads: { count: 0, failing: 0 },
   stored: new Map<string, string>(),
+  // A write to one of these keys lands only once its promise settles: a slow write, to order
+  // two writers' steps.
+  held: new Map<string, Promise<void>>(),
   steps: vi.fn(),
 }));
 vi.mock("../../../services/lib/permissions", async importOriginal => ({
@@ -27,6 +34,10 @@ vi.mock("../../dashboard/dashboard-preferences", () => ({
       userId: string,
       keys: readonly string[]
     ): Promise<Map<string, string>> {
+      reads.count += 1;
+      if (reads.count === reads.failing) {
+        return Promise.reject(new Error("connection reset"));
+      }
       const values = new Map<string, string>();
       for (const key of keys) {
         const value = stored.get(`${userId}:${key}`);
@@ -35,8 +46,26 @@ vi.mock("../../dashboard/dashboard-preferences", () => ({
       return Promise.resolve(values);
     }
     set(userId: string, key: string, value: string): Promise<void> {
-      stored.set(`${userId}:${key}`, value);
-      return Promise.resolve();
+      const at = `${userId}:${key}`;
+      const hold = held.get(at) ?? Promise.resolve();
+      return hold.then(() => {
+        if (refused.has(at)) throw new Error("connection reset");
+        stored.set(at, value);
+      });
+    }
+    // Every value or none, as the repository's one transaction writes them.
+    async setMany(
+      userId: string,
+      values: ReadonlyMap<string, string>
+    ): Promise<void> {
+      const at = (key: string) => `${userId}:${key}`;
+      await Promise.all(
+        [...values.keys()].map(key => held.get(at(key)) ?? Promise.resolve())
+      );
+      if ([...values.keys()].some(key => refused.has(at(key)))) {
+        throw new Error("connection reset");
+      }
+      for (const [key, value] of values) stored.set(at(key), value);
     }
   },
 }));
@@ -78,6 +107,7 @@ const open: SetupAnswer = {
   ],
   done: 1,
   total: 2,
+  skipped: 0,
 };
 const finished: SetupAnswer = {
   known: true,
@@ -87,13 +117,25 @@ const finished: SetupAnswer = {
   ],
   done: 2,
   total: 2,
+  skipped: 0,
 };
 
 beforeEach(() => {
   vi.clearAllMocks();
   stored.clear();
+  held.clear();
+  refused.clear();
+  reads.count = 0;
+  reads.failing = 0;
   superAdmin.mockResolvedValue(true);
   steps.mockResolvedValue(open);
+});
+
+describe("who may finish the site's setup", () => {
+  it("is one decision: the route's guard is the steps' own, never a copy that could drift", async () => {
+    const steps = await import("../setup");
+    expect(isSetupReader).toBe(steps.isSetupReader);
+  });
 });
 
 describe("who the card shows to", () => {
@@ -235,11 +277,101 @@ describe('"You\'re all set", once', () => {
     expect(stored.has("ana:setup-retired")).toBe(false);
   });
 
-  it("counts a skipped step as done, so a skip can finish setup", async () => {
+  it("takes a skipped step out of the total, so a skip can finish setup without counting as done", async () => {
     await changeSetupState("ana", { skip: { kind: "invite", skipped: true } });
     const card = await setupCardData(person, now);
     expect(card.allSet).toBe(true);
-    expect(card.setup.known && card.setup.done).toBe(2);
+    expect(
+      card.setup.known && {
+        done: card.setup.done,
+        total: card.setup.total,
+        skipped: card.setup.skipped,
+      }
+    ).toEqual({ done: 1, total: 1, skipped: 1 });
+  });
+
+  it('shows the card again once a step skipped is restored from "You\'re all set"', async () => {
+    await changeSetupState("ana", { skip: { kind: "invite", skipped: true } });
+    expect((await setupCardData(person, now)).allSet).toBe(true);
+    expect(await setupShownTo(person)).toBe(false);
+    await changeSetupState("ana", { skip: { kind: "invite", skipped: false } });
+    // The restored step is open again, so the card is shown with it and not all set.
+    expect(await setupShownTo(person)).toBe(true);
+    expect((await setupCardData(person, now)).allSet).toBe(false);
+  });
+
+  it("does not stay retired over a step restored while the load was judging it", async () => {
+    // The load reads the skip, a restore lands, then the load records "all set": the card must
+    // still show the restored step.
+    await changeSetupState("ana", { skip: { kind: "invite", skipped: true } });
+    steps.mockImplementation(async () => {
+      await new Promise(resolve => setTimeout(resolve, 5));
+      await changeSetupState("ana", {
+        skip: { kind: "invite", skipped: false },
+      });
+      return open;
+    });
+    const card = await setupCardData(person, now);
+    expect(card.allSet).toBe(false);
+    expect(await setupShownTo(person)).toBe(true);
+  });
+
+  it("does not stay retired when a load records it while a restore's skip is still being written", async () => {
+    // The restore's skip write is slow. A load that records "all set" in the meantime reads the
+    // skip still there; the restore's clear of the retirement must come after its skip lands,
+    // so it undoes that record rather than racing ahead of it.
+    await changeSetupState("ana", { skip: { kind: "invite", skipped: true } });
+    let land: () => void = () => undefined;
+    held.set(
+      "ana:setup-skipped-invite",
+      new Promise<void>(resolve => {
+        land = resolve;
+      })
+    );
+    const restore = changeSetupState("ana", {
+      skip: { kind: "invite", skipped: false },
+    });
+    await new Promise(resolve => setTimeout(resolve, 5));
+    expect((await setupCardData(person, now)).allSet).toBe(true);
+    land();
+    await restore;
+    expect(await setupShownTo(person)).toBe(true);
+    expect((await setupCardData(person, now)).allSet).toBe(false);
+  });
+
+  it("does not leave the card retired when the read after recording it fails", async () => {
+    // Recorded, then the check over the reader's skips cannot be made: a restore may have landed
+    // in between, so the record is undone and the next load records it again.
+    await changeSetupState("ana", { skip: { kind: "invite", skipped: true } });
+    reads.count = 0;
+    // The load's own read is the first; the one after the record is the second.
+    reads.failing = 2;
+    await setupCardData(person, now);
+    expect(stored.get("ana:setup-retired") ?? "").toBe("");
+    expect(await setupShownTo(person)).toBe(true);
+  });
+
+  it("keeps the reader's state from before a restore that cannot clear the retirement", async () => {
+    // Restored but still retired, the step would be open on a card nobody is shown: the skip and
+    // the retirement's clear are written together or not at all, so a failed restore changes
+    // nothing and can be tried again.
+    await changeSetupState("ana", { skip: { kind: "invite", skipped: true } });
+    expect((await setupCardData(person, now)).allSet).toBe(true);
+    refused.add("ana:setup-retired");
+    await expect(
+      changeSetupState("ana", { skip: { kind: "invite", skipped: false } })
+    ).rejects.toThrow("connection reset");
+    expect(stored.get("ana:setup-skipped-invite")).toBe("true");
+    refused.clear();
+    expect((await setupCardData(person, now)).allSet).toBe(true);
+    expect(await setupShownTo(person)).toBe(false);
+  });
+
+  it("keeps the card retired when a step is skipped rather than restored", async () => {
+    steps.mockResolvedValue(finished);
+    await setupCardData(person, now);
+    await changeSetupState("ana", { skip: { kind: "email", skipped: true } });
+    expect(await setupShownTo(person)).toBe(false);
   });
 });
 

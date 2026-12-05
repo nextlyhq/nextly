@@ -386,8 +386,10 @@ export {
   drawnSetup,
   isSkippableKind,
   setupAllSet,
+  stepCounted,
   stepFinished,
   talliedSetup,
+  type EmailSetupStep,
   type SampleRoute,
   type SampleRun,
   type SampleSetupStep,
@@ -398,6 +400,8 @@ export {
   type SetupStepKind,
   type SetupStepStatus,
   type SkippableSetupStepKind,
+  type StorageSetupStep,
+  type StyleSetupStep,
 } from "./domains/widgets/setup-steps";
 export type {
   SourcelessWidgetQuery,

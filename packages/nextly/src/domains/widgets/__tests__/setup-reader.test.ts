@@ -69,8 +69,14 @@ describe("reading a reader's setup state", () => {
         "setup-collapsed",
         "setup-dismissed",
         "setup-retired",
-        "setup-skipped-singles",
+        "setup-skipped-email",
+        "setup-skipped-storage",
+        "setup-skipped-sample",
+        "setup-skipped-style",
         "setup-skipped-invite",
+        "setup-skipped-collection",
+        "setup-skipped-entry",
+        "setup-skipped-singles",
       ],
     });
     expect(state).toEqual({

@@ -4,9 +4,10 @@
  *
  * A step is DETECTED, never self-reported, and offered only to someone who
  * could finish it: a step a reader cannot complete is an offer that lands on a
- * surface that refuses them. Five kinds, in order: start with sample content,
- * create a collection, add a first entry, fill in the Singles (one step for
- * all of them) and invite a teammate.
+ * surface that refuses them. In order: the admin account, email, image
+ * storage, sample content, a style and inviting the team, then creating a
+ * collection, adding a first entry and filling in the Singles (one step for
+ * all of them).
  *
  * "Not known" is an answer of its own, and it is the answer's as a whole: a
  * registry that cannot be listed, a count that ran out of time, a check that
@@ -20,7 +21,19 @@ import { callerMayPerform } from "../../auth/access/route-gate-adapters";
 import { authorizationGroups } from "../../auth/entity-read-access";
 import type { SampleContentState } from "../../database/seeders/sample-content";
 import { getService } from "../../di";
+import type { ReadCaller } from "../../services/dashboard/readable-resources";
+import { isSuperAdminOrRefuse } from "../../services/lib/permissions";
 import { isBuilderEnabled } from "../../shared/builder-access";
+import {
+  lastCheckedStorage,
+  mediaUploadRoute,
+  storageInUse,
+  storagePlace,
+  type StorageInUse,
+  type StoragePlace,
+} from "../../storage/setup-check";
+import { getMediaStorage } from "../../storage/storage";
+import { providerTestAccepted } from "../email/delivery-record";
 
 import type { ConditionProbe } from "./condition-probe";
 import {
@@ -31,10 +44,12 @@ import {
 import {
   isSkippableKind,
   talliedSetup,
+  type EmailSetupStep,
   type SetupAnswer,
   type SetupSingle,
   type SetupStep,
   type SkippableSetupStepKind,
+  type StorageSetupStep,
 } from "./setup-steps";
 
 /** At most this many Singles' stored documents are read at once by the fallback. */
@@ -76,7 +91,9 @@ async function sampleStep(probe: ConditionProbe): Promise<StepAnswer> {
   const state: SampleContentState | undefined = await probe
     .sampleContent()
     .catch(() => undefined);
-  if (state?.answer !== undefined) return { kind: "sample", status: "done" };
+  if (state?.answer !== undefined) {
+    return { kind: "sample", status: "done", answer: state.answer };
+  }
   if (state?.run !== undefined) {
     return { kind: "sample", status: "open", run: state.run };
   }
@@ -99,6 +116,166 @@ async function sampleOffer(
   return readable
     ? { kind: "sample", status: "open" }
     : { kind: "sample", status: "open", unreadable: true };
+}
+
+/** "Create your admin account": done for whoever reads the card, who made one to sign in. */
+function accountStep(): StepAnswer {
+  return { kind: "account", status: "done" };
+}
+
+/** At most this many characters of one plugin's reason reach the hint. */
+const MAX_REASON_LENGTH = 80;
+
+/** A reason as the hint says it: trimmed, and cut short with "…" past the limit. */
+function shortReason(reason: string): string {
+  const trimmed = reason.trim();
+  return trimmed.length <= MAX_REASON_LENGTH
+    ? trimmed
+    : `${trimmed.slice(0, MAX_REASON_LENGTH - 1).trimEnd()}…`;
+}
+
+/**
+ * The reason each installed plugin that says it sends email gives, in the
+ * plugins' order, as the booted instance registered them: the plugin's own
+ * words, so core names no plugin. A plugin turned off says nothing, each
+ * reason is said once, and one that is not text (a plugin written in
+ * JavaScript is not held to its types) is passed over, never thrown on.
+ */
+function emailReasons(): string[] {
+  const reasons: string[] = [];
+  for (const plugin of getService("config").plugins ?? []) {
+    if (plugin.enabled === false) continue;
+    const reason: unknown = plugin.sendsEmail?.reason;
+    if (typeof reason !== "string" || reason.trim() === "") continue;
+    const said = shortReason(reason);
+    if (!reasons.includes(said)) reasons.push(said);
+  }
+  return reasons;
+}
+
+/**
+ * Whether this reader can finish the site's own setup: a person who holds
+ * super-admin, as the setup card, Settings › Email, the storage check and every
+ * skip are theirs alone. An API key never is. The one decision: the email and
+ * storage steps are offered by it, and the setup route (`PUT
+ * /api/dashboard/setup`) is guarded by it, so what the card offers and what the
+ * route allows cannot drift apart. A role read that fails rejects: the steps'
+ * deadline wrapper takes that as not known, so the card says it could not
+ * check setup, and the route refuses.
+ */
+export async function isSetupReader(caller: ReadCaller): Promise<boolean> {
+  if (caller.authenticatedScope?.actorType === "apiKey") return false;
+  return isSuperAdminOrRefuse(caller.user.id);
+}
+
+/**
+ * "Set up email": done once a provider is on and a test send from it was
+ * accepted, read from the email domain's own record of the send. Its hint
+ * carries why installed plugins need it. Offered only to a reader who can
+ * finish the site's setup (`siteSetup`).
+ */
+async function emailStep(
+  siteSetup: Promise<boolean>,
+  signal: AbortSignal
+): Promise<StepAnswer> {
+  if (!(await siteSetup)) return undefined;
+  signal.throwIfAborted();
+  const accepted = await providerTestAccepted(getService("adapter"), signal);
+  signal.throwIfAborted();
+  const neededBy = emailReasons();
+  const step: EmailSetupStep = {
+    kind: "email",
+    status: accepted ? "done" : "open",
+  };
+  return neededBy.length === 0 ? step : { ...step, neededBy };
+}
+
+/** The storages' names as the card says them, by type; a plugin's storage gives its own. */
+const STORAGE_NAMES: Readonly<Record<string, string>> = {
+  local: "the project folder",
+  "vercel-blob": "Vercel Blob",
+  s3: "S3",
+  uploadthing: "UploadThing",
+};
+
+/** What decides "Check image storage": the storage in use, the host, and the last success. */
+export interface StorageFacts extends StorageInUse {
+  /** Whether the site runs on Vercel, read from Vercel's own variable. */
+  onVercel: boolean;
+  /** Where the storage in use points, as a check records it. */
+  place?: string;
+  /** The storage the last successful check went through, if any did. */
+  checked: StoragePlace | undefined;
+}
+
+/**
+ * "Check image storage", decided from the storage in use and the host: offered
+ * where the storage needs keys (any storage but the project's folder), or where
+ * the site runs on Vercel and keeps images in the project's folder, which every
+ * deploy loses. Done once a check through the storage in use, pointing where it
+ * points now, succeeded; never
+ * for the project's folder on Vercel, which no check can fix.
+ */
+export function storageStepOf(
+  facts: StorageFacts
+): StorageSetupStep | undefined {
+  const storage = STORAGE_NAMES[facts.type] ?? facts.name ?? facts.type;
+  if (facts.type === "local") {
+    if (!facts.onVercel) return undefined;
+    return { kind: "storage", status: "open", storage, lostOnDeploy: true };
+  }
+  return {
+    kind: "storage",
+    status:
+      facts.checked?.storage === facts.type &&
+      facts.checked.place === facts.place
+        ? "done"
+        : "open",
+    storage,
+  };
+}
+
+/**
+ * Whether the site runs on Vercel, from the host's own signal: Vercel sets
+ * `VERCEL=1` on every build and function it runs, as the proxy posture reads
+ * it (`auth/handlers/proxy-posture`).
+ */
+function runsOnVercel(
+  env: Readonly<Record<string, string | undefined>> = process.env
+): boolean {
+  return env.VERCEL === "1";
+}
+
+/**
+ * "Check image storage", read from the media storage, the host and the site's
+ * record. Offered only to a reader who can finish the site's setup (`siteSetup`).
+ */
+async function storageStep(
+  siteSetup: Promise<boolean>,
+  signal: AbortSignal
+): Promise<StepAnswer> {
+  if (!(await siteSetup)) return undefined;
+  signal.throwIfAborted();
+  // The storage and folder the check writes through, so the place read here
+  // is the one a success there recorded.
+  const { adapter, folder } = mediaUploadRoute(getMediaStorage());
+  const inUse = storageInUse(adapter);
+  const onVercel = runsOnVercel();
+  if (inUse.type === "local" && !onVercel) return undefined;
+  signal.throwIfAborted();
+  const checked = await lastCheckedStorage(getService("metaService"));
+  const { place } = storagePlace(adapter, folder);
+  return storageStepOf({
+    ...inUse,
+    ...(place === undefined ? {} : { place }),
+    onVercel,
+    checked,
+  });
+}
+
+/** "Pick a style": later until style presets exist, and so not counted. */
+function styleStep(): StepAnswer {
+  return { kind: "style", status: "open", later: true };
 }
 
 /**
@@ -376,7 +553,7 @@ async function inviteStep(
  * Every step this reader is offered, in order, with what each says, before any
  * of the reader's skips; or not known.
  *
- * The five rules are asked together, so the slowest bounds the answer rather
+ * The rules are asked together, so the slowest bounds the answer rather
  * than their sum, and the whole answer is held to one deadline: a rule that has
  * not answered by `budgetMs`, or whose check threw, makes the whole answer not
  * known. The deadline also stops the work: the rules are handed its signal, and
@@ -399,13 +576,20 @@ export async function setupSteps(
   });
   const bounded = (work: Promise<StepAnswer>): Promise<StepAnswer> =>
     Promise.race([work.catch((): NotKnown => NOT_KNOWN), deadline]);
+  // Asked once for the two steps that are the site's own setup.
+  const siteSetup = isSetupReader(probe.caller);
   try {
+    // In the card's order: the six first steps, then the content steps.
     const answers = await Promise.all([
+      Promise.resolve(accountStep()),
+      bounded(emailStep(siteSetup, stop.signal)),
+      bounded(storageStep(siteSetup, stop.signal)),
       bounded(sampleStep(probe)),
+      Promise.resolve(styleStep()),
+      bounded(inviteStep(probe, stop.signal)),
       bounded(collectionStep(probe, stop.signal)),
       bounded(entryStep(probe, stop.signal)),
       bounded(singlesStep(probe, stop.signal)),
-      bounded(inviteStep(probe, stop.signal)),
     ]);
     if (answers.includes(NOT_KNOWN)) return { known: false };
     return talliedSetup(
@@ -421,8 +605,10 @@ export async function setupSteps(
 
 /**
  * The answer with this reader's skips applied: an open step of a skippable
- * kind that they skipped reads as skipped, which "N of M done" counts as done.
- * A step already done stays done, and an answer not known stays not known.
+ * kind that they skipped reads as skipped, which leaves the total of "N of M
+ * done". A step already done stays done, and an answer not known stays not
+ * known. A sample load the site started stays open, whoever skipped it: its
+ * outcome waits on someone, and a skip would hide it.
  */
 export function withSkips(
   answer: SetupAnswer,
@@ -433,7 +619,8 @@ export function withSkips(
     answer.steps.map(step =>
       step.status === "open" &&
       isSkippableKind(step.kind) &&
-      skipped.has(step.kind)
+      skipped.has(step.kind) &&
+      !(step.kind === "sample" && step.run !== undefined)
         ? { ...step, status: "skipped" as const }
         : step
     )

@@ -4,8 +4,9 @@
  * in their order.
  *
  * A vertical checklist, half the row wide by default and up to the whole
- * row, for super-admins only, detected from the site's data (`domains/widgets/setup`): start with sample content, create
- * a collection, add a first entry, fill in the Singles, invite a teammate.
+ * row, for super-admins only, detected from the site's data (`domains/widgets/setup`): the
+ * admin account, email, image storage, sample content, a style and inviting the team, then
+ * creating a collection, adding a first entry and filling in the Singles.
  *
  * - Only a super-admin is told it exists: its id is in `SUPER_ADMIN_WIDGET_IDS`,
  *   which the dashboard's audience reads (`widgetAudience`), so nobody else is
@@ -77,7 +78,11 @@ const PART_WAY: SetupCardData = {
   setup: {
     known: true,
     steps: [
-      { kind: "sample", status: "done" },
+      { kind: "account", status: "done" },
+      { kind: "email", status: "open" },
+      { kind: "sample", status: "done", answer: "loaded" },
+      { kind: "style", status: "open", later: true },
+      { kind: "invite", status: "skipped" },
       { kind: "collection", status: "done" },
       { kind: "entry", status: "open", collection: "posts" },
       {
@@ -88,10 +93,10 @@ const PART_WAY: SetupCardData = {
           { slug: "about", filledIn: false },
         ],
       },
-      { kind: "invite", status: "open" },
     ],
-    done: 2,
-    total: 5,
+    done: 3,
+    total: 6,
+    skipped: 1,
   },
   collapsed: false,
   allSet: false,
@@ -102,12 +107,16 @@ const ALL_SET: SetupCardData = {
   setup: {
     known: true,
     steps: [
+      { kind: "account", status: "done" },
+      { kind: "email", status: "done" },
+      { kind: "style", status: "open", later: true },
+      { kind: "invite", status: "skipped" },
       { kind: "collection", status: "done" },
       { kind: "entry", status: "done" },
-      { kind: "invite", status: "skipped" },
     ],
-    done: 3,
-    total: 3,
+    done: 4,
+    total: 4,
+    skipped: 1,
   },
   collapsed: false,
   allSet: true,
