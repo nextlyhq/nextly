@@ -377,6 +377,16 @@ async function registerFromThisRequest(
     }
   }
 
+  // When the site first started, which `getNextly`'s start records in the
+  // post-init tasks this boot never runs: the same step, so a site that only
+  // ever boots here still gets its new-site grace and an upgraded one records
+  // it. Loaded here, as the registry is, so importing the route handler does
+  // not load the start's tasks.
+  const { recordSiteFirstStartAtStart } = await import(
+    "../init/post-init-tasks"
+  );
+  await recordSiteFirstStartAtStart();
+
   // The same seeding the instrumentation boot performs, so an app that cold
   // boots only through `createDynamicHandlers` ends up with the same rows.
   // Shared rather than mirrored: this path used to seed system, collection
