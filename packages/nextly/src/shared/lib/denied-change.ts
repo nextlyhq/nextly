@@ -1310,7 +1310,7 @@ function hasOwn(record: object, key: string): boolean {
  * them. Only an object made from `{}` or from a null prototype carries
  * children worth descending into.
  */
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return false;
   }

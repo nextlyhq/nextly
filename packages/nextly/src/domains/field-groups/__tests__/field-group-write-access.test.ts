@@ -5,17 +5,33 @@
  * An instance in its own table that the live document does not hold is new,
  * so the save will create it, and the field groups held inline inside it are
  * created with it: the pass must ask them the create question the save asks.
+ *
+ * Also the opener a save judges its read rules through: the document the rules
+ * are served must be the one an ordinary read serves.
  */
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { FieldConfig } from "../../../collections/fields/types";
 import {
+  clearFieldTypes,
+  registerFieldType,
+} from "../../schema/field-types/field-type-registry";
+import {
   clearFieldFunctions,
   registerFieldFunctions,
 } from "../../../shared/lib/field-level-registry";
-import { applyFieldGroupWriteAccessToDocument } from "../field-group-write-access";
+import {
+  applyFieldGroupWriteAccessToDocument,
+  openStoredDocumentBuilder,
+} from "../field-group-write-access";
+import type { FieldGroupFieldsBySlug } from "../field-group-instances";
 
-afterEach(() => clearFieldFunctions());
+afterEach(() => {
+  clearFieldFunctions();
+  clearFieldTypes();
+});
+
+const noFieldGroups: FieldGroupFieldsBySlug = { get: () => undefined };
 
 function fields(...defs: Record<string, unknown>[]): FieldConfig[] {
   return defs as unknown as FieldConfig[];
@@ -93,5 +109,104 @@ describe("applyFieldGroupWriteAccessToDocument", () => {
     });
 
     expect(document.b).toEqual([{ id: "x-1" }]);
+  });
+});
+
+describe("the opener a save judges its rules through", () => {
+  it("preserves an object-valued scalar the schema stores as a value", () => {
+    // A date the row carries as a Date: an ordinary read serves it as the
+    // Date it is, never as the empty object a record descent would rebuild
+    // out of an object with no enumerable keys of its own.
+    const when = new Date("2026-12-05T10:00:00.000Z");
+    const fields = [
+      { name: "when", type: "date" },
+      {
+        name: "card",
+        type: "group",
+        fields: [{ name: "note", type: "text" }],
+      },
+    ] as unknown as FieldConfig[];
+    const opened = openStoredDocumentBuilder(
+      fields,
+      noFieldGroups
+    )({
+      when,
+      card: { note: "n" },
+    });
+    expect(opened.when).toBe(when);
+    expect(opened.card).toEqual({ note: "n" });
+  });
+
+  it("reads a legacy bare component reference as the one-item list a read serves", () => {
+    // A component many-to-many column that still carries a single legacy id:
+    // the text is opened, and the reference reads as the one-element list an
+    // ordinary read serves, not as the string the column held.
+    const fields = [
+      {
+        name: "tags",
+        type: "relationship",
+        relationTo: "tag-targets",
+        options: { relationType: "manyToMany" },
+      },
+    ] as unknown as FieldConfig[];
+    const opened = openStoredDocumentBuilder(
+      fields,
+      noFieldGroups
+    )({
+      tags: '"t1"',
+    });
+    expect(opened.tags).toEqual(["t1"]);
+  });
+
+  it("opens a declared JSON storage primitive's text for the rules", () => {
+    // A plugin type whose storage primitive is JSON: its stored text reaches
+    // the rules as the document it holds, as an ordinary read serves it.
+    registerFieldType({
+      type: "payloadjson",
+      storage: "json",
+      component: "@test/payloadjson/admin#Payload",
+    });
+    const fields = [
+      { name: "payload", type: "payloadjson" },
+    ] as unknown as FieldConfig[];
+    const opened = openStoredDocumentBuilder(
+      fields,
+      noFieldGroups
+    )({
+      payload: '{"key":"value"}',
+    });
+    expect(opened.payload).toEqual({ key: "value" });
+  });
+
+  it("keeps a text field's stored text, and text it holds that parses", () => {
+    const fields = [{ name: "note", type: "text" }] as unknown as FieldConfig[];
+    const opened = openStoredDocumentBuilder(
+      fields,
+      noFieldGroups
+    )({
+      note: '{"key":"value"}',
+    });
+    expect(opened.note).toBe('{"key":"value"}');
+  });
+
+  it("rebuilds a stored __proto__ key as the key it is, not a prototype", () => {
+    // A JSON document can carry "__proto__" as an own key (JSON.parse makes
+    // one), so the rebuilt container must hold it as a key, with the
+    // accumulator's prototype untouched.
+    const fields = [
+      {
+        name: "card",
+        type: "group",
+        fields: [{ name: "note", type: "text" }],
+      },
+    ] as unknown as FieldConfig[];
+    const opened = openStoredDocumentBuilder(
+      fields,
+      noFieldGroups
+    )(JSON.parse('{"card":{"note":"n","__proto__":{"polluted":true}}}'));
+    const card = opened.card as Record<string, unknown>;
+    expect(Object.getPrototypeOf(card)).toBe(Object.prototype);
+    expect(Object.keys(card)).toContain("__proto__");
+    expect(card.note).toBe("n");
   });
 });

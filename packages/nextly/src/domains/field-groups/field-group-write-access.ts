@@ -17,6 +17,7 @@ import {
   type AddressableField,
 } from "../../shared/addressable-fields";
 import {
+  isRecord,
   keepDeniedAtStored,
   storedProvenance,
   type UnreadValues,
@@ -38,7 +39,6 @@ import { resolveComponentFieldMap } from "../versions/tag-component-types";
 
 import {
   forEachFieldGroupInstance,
-  isRecord,
   type FieldGroupInstanceVisit,
   nameOf,
   rowsOf,
@@ -51,7 +51,10 @@ import {
   type FieldGroupFieldsSource,
 } from "./live-read-access";
 import type { FieldGroupWriteAccess } from "./services/field-group-mutation-service";
-import { shouldTreatAsJson } from "./services/field-group-utils";
+import {
+  asComponentReferenceList,
+  shouldTreatAsJson,
+} from "./services/field-group-utils";
 import { extractFieldGroupReferences } from "./storage/field-group-field-type";
 import { readFieldGroupType } from "./storage/field-group-type-key";
 
@@ -196,7 +199,12 @@ function servesOpenedJson(field: AddressableField): boolean {
  * JSON-backed columns arrive as text — and never by what a text happens to
  * parse as.
  */
-function openStoredDocumentBuilder(
+/**
+ * Test seam, and the one place the walk is built: the opener `unreadBy` hands
+ * a save. Exported so a test can judge the document the rules are served
+ * without booting a service.
+ */
+export function openStoredDocumentBuilder(
   fields: readonly FieldConfig[],
   fieldGroupFields: FieldGroupFieldsBySlug
 ): (document: Record<string, unknown>) => Record<string, unknown> {
@@ -208,6 +216,13 @@ function openStoredDocumentBuilder(
       return value;
     }
   };
+
+  /**
+   * The container descent is load-bearing on `isRecord`: a `Date` (or any
+   * other object the store round-trips as a value rather than a shape) is no
+   * record, so a descent never rebuilds one as `{}` — a Date has no
+   * enumerable keys of its own.
+   */
 
   /** The fields a container's row is judged by, where the schema knows one. */
   const childFieldsOf = (
@@ -224,17 +239,25 @@ function openStoredDocumentBuilder(
   };
 
   const walkField = (field: AddressableField, value: unknown): unknown => {
-    const opened =
+    const declared = field as unknown as FieldConfig;
+    let opened =
       servesOpenedJson(field) && typeof value === "string"
         ? openJson(value)
         : value;
+    // A component many-to-many is read as the list it always is: a row still
+    // carrying a legacy bare id reads as a one-element list, as an ordinary
+    // read serves it.
+    if (declared.type === "relationship" || declared.type === "upload") {
+      opened = asComponentReferenceList(declared, opened);
+    }
     if (Array.isArray(opened)) {
       return opened.map(row =>
         isRecord(row) ? walkLevel(childFieldsOf(field, row), row) : row
       );
     }
-    if (isRecord(opened))
+    if (isRecord(opened)) {
       return walkLevel(childFieldsOf(field, opened), opened);
+    }
     return opened;
   };
 
@@ -252,11 +275,20 @@ function openStoredDocumentBuilder(
     );
     const out: Record<string, unknown> = {};
     // Value-driven, so the store's own keys and anything the config no longer
-    // names ride along as they are.
+    // names ride along as they are. Assigned per key through defineProperty:
+    // a plain `out[key] = value` for a stored "__proto__" invokes the
+    // inherited setter — the authored key is lost and the accumulator takes
+    // that value as its prototype. The same assignment `denied-change` makes.
     for (const key of Object.keys(value)) {
       const field = byName.get(key);
-      out[key] =
+      const walked =
         field === undefined ? value[key] : walkField(field, value[key]);
+      Object.defineProperty(out, key, {
+        value: walked,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
     }
     return out;
   };
