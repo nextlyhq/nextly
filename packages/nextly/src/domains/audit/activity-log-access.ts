@@ -26,6 +26,7 @@
  */
 
 import { superAdminRefusedOn } from "../../auth/access/closed-to-super-admin-refusal";
+import { scopeHoldsSuperAdmin } from "../../auth/authenticated-scope";
 import {
   callerIsSuperAdmin,
   readableEntities,
@@ -166,7 +167,9 @@ export async function resolveActivityViewer(
 
 /**
  * Whether `auth` and `caller` are one person, asking the same way: the same
- * user, both a session or both one API key with the same grants.
+ * user, and both a session or both one API key, with the same grants and the
+ * same super-admin authority. The grants are compared as sets, so a list
+ * padded with repeats cannot pass for one it does not hold.
  */
 function samePerson(auth: AuthContext, caller: ReadCaller): boolean {
   if (!auth.userId || String(caller.user.id) !== auth.userId) return false;
@@ -174,10 +177,14 @@ function samePerson(auth: AuthContext, caller: ReadCaller): boolean {
   const keyed = scope?.actorType === "apiKey";
   if ((auth.authMethod === "api-key") !== keyed) return false;
   if (!keyed) return true;
+  const scoped = new Set(scope.permissions);
   const granted = new Set(auth.permissions);
+  const sameGrants =
+    scoped.size === granted.size &&
+    [...scoped].every(slug => granted.has(slug));
   return (
-    scope.permissions.length === granted.size &&
-    scope.permissions.every(slug => granted.has(slug))
+    sameGrants &&
+    scopeHoldsSuperAdmin(scope) === (auth.keyHoldsSuperAdmin === true)
   );
 }
 

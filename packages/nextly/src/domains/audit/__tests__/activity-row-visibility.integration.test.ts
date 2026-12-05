@@ -45,6 +45,8 @@ import {
   type TestNextly,
 } from "../../../plugins/test-nextly";
 import { activityMetadataOf } from "../../../services/dashboard/activity-changes";
+import { apiKeyScopeFrom } from "../../../auth/authenticated-scope";
+import type { AuthContext } from "../../../auth/middleware";
 import { writeStoredClosedMark } from "../../meta/closed-to-super-admin-marks";
 import {
   resolveActivityViewer,
@@ -671,6 +673,56 @@ describe.each(getConfiguredTestDialects())(
       ).toEqual({ kind: "none" });
       expect((await viewerOf(f.owner)).kind).toBe("resolved");
       expect((await viewerOf(f.admin)).kind).toBe("resolved");
+    });
+
+    it("judges an API key only against the key it is: the same grants and the same authority", async () => {
+      const f = await boot(dialect);
+      const slugs = ["read-activity-log", `read-${POSTS}`];
+      // A key as authentication hands it over, holding no super-admin
+      // authority, and the reader its own scope makes of it.
+      const key: AuthContext = {
+        userId: f.custom,
+        authMethod: "api-key",
+        permissions: slugs,
+        grants: slugs.map(slug => ({
+          slug,
+          action: "read",
+          resource: slug.slice("read-".length),
+        })),
+        roles: [],
+        keyHoldsSuperAdmin: false,
+      };
+      const readerFor = (scopeOf: Parameters<typeof apiKeyScopeFrom>[0]) => ({
+        user: { id: f.custom, roles: [] },
+        authenticatedScope: apiKeyScopeFrom(scopeOf),
+      });
+
+      // The same key: judged.
+      expect((await resolveActivityViewer(key, readerFor(key))).kind).toBe(
+        "resolved"
+      );
+      // The same grants, but a scope carrying super-admin authority.
+      expect(
+        await resolveActivityViewer(
+          key,
+          readerFor({
+            ...key,
+            keyHoldsSuperAdmin: true,
+            keyStandingAskedAt: performance.now(),
+          })
+        )
+      ).toEqual({ kind: "none" });
+      // A scope whose grants are a subset, padded to the same length.
+      expect(
+        await resolveActivityViewer(
+          key,
+          readerFor({
+            permissions: ["read-activity-log", "read-activity-log"],
+            roles: [],
+            keyHoldsSuperAdmin: false,
+          })
+        )
+      ).toEqual({ kind: "none" });
     });
 
     it("refuses one row by id exactly when the list leaves it out", async () => {
