@@ -21,8 +21,18 @@ import {
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
+  Input,
 } from "@nextlyhq/ui";
-import { Fragment, useId, type JSX, type ReactNode } from "react";
+import {
+  Fragment,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type JSX,
+  type ReactNode,
+  type RefObject,
+} from "react";
 
 import { ToolbarLabel } from "@admin/components/features/entries/EntryForm/toolbar-density";
 import { ChevronDown, Globe } from "@admin/components/icons";
@@ -75,6 +85,13 @@ export interface LanguagesButtonProps {
 }
 
 const ROW_CLASS = "items-center gap-3 px-2.5 py-2";
+
+/**
+ * A site whose languages the menu still shows all of at once. Past it the menu opens a field
+ * that narrows the rows to the languages named by what was typed, so a row of many is found
+ * without the menu reaching past its frame.
+ */
+const LANGUAGES_SHOWN_UNTIL_FILTER = 8;
 
 /** A row's line: its parts set apart by a dot for the eye, and by a comma where it is spoken. */
 function StatusLine({ parts }: { parts: string[] }): JSX.Element | null {
@@ -155,6 +172,71 @@ function actionWord(
 ): string {
   if (mayChange !== true) return "Open";
   return isDefault ? "Edit" : "Translate";
+}
+
+/** The field that narrows the rows to the languages named by what was typed. */
+function LanguagesFilter({
+  value,
+  onFilter,
+  rowsRef,
+}: {
+  value: string;
+  onFilter: (next: string) => void;
+  /** The group holding the rows, which the field hands the keyboard to. */
+  rowsRef: RefObject<HTMLDivElement | null>;
+}): JSX.Element {
+  const fieldRef = useRef<HTMLInputElement>(null);
+  // The field is where the menu opens on a site whose languages it narrows:
+  // whoever opened it starts typing, without having to find it first. A menu
+  // holds its keys to its rows, so nothing else can place this focus.
+  useEffect(() => {
+    fieldRef.current?.focus();
+  }, []); /** Puts the keyboard on a row, where the menu's own arrows take it from. */
+  const focusRow = (at: "first" | "last"): void => {
+    const rows = rowsRef.current?.querySelectorAll<HTMLElement>(
+      '[role="menuitem"]:not([aria-disabled="true"])'
+    );
+    const row = at === "first" ? rows?.[0] : rows?.[rows.length - 1];
+    row?.focus();
+  };
+  return (
+    <div className="p-1.5">
+      <Input
+        ref={fieldRef}
+        type="search"
+        aria-label="Filter languages"
+        placeholder="Filter languages…"
+        className="h-8 text-xs"
+        value={value}
+        onChange={event => onFilter(event.target.value)}
+        onKeyDown={event => {
+          if (event.key.length === 1) {
+            // Characters feed the field, not the menu's typeahead.
+            event.stopPropagation();
+          } else if (event.key === "ArrowDown") {
+            // The menu's arrows move between rows only, so the field hands
+            // the keyboard to the rows itself.
+            event.preventDefault();
+            focusRow("first");
+          } else if (event.key === "ArrowUp") {
+            event.preventDefault();
+            focusRow("last");
+          }
+        }}
+      />
+    </div>
+  );
+}
+
+/** The rows a filter leaves: those whose name or code holds what was typed, case apart. */
+function filteredRows(rows: LanguageRow[], filter: string): LanguageRow[] {
+  const needle = filter.trim().toLocaleLowerCase();
+  if (needle === "") return rows;
+  return rows.filter(
+    row =>
+      row.name.toLocaleLowerCase().includes(needle) ||
+      row.code.toLocaleLowerCase().includes(needle)
+  );
 }
 
 /** A language's row: the way to it, or a note that it is the one on screen. */
@@ -282,9 +364,20 @@ export function LanguagesButton({
   iconOnly = false,
 }: LanguagesButtonProps): JSX.Element | null {
   const reasonId = useId();
+  const rowsRef = useRef<HTMLDivElement>(null);
+  const [filter, setFilter] = useState("");
   if (model === null || model.rows.length < 2) return null;
+  // Read after the early return, so the state is asked for the same draws the
+  // menu exists on, and a filter typed into a closed menu is never held.
+  const rows = filteredRows(model.rows, filter);
+  const narrows = model.rows.length > LANGUAGES_SHOWN_UNTIL_FILTER;
   return (
-    <DropdownMenu>
+    <DropdownMenu
+      onOpenChange={open => {
+        // The next opening names languages afresh, not whatever was left typed.
+        if (!open) setFilter("");
+      }}
+    >
       <DropdownMenuTrigger asChild>
         <Button
           type="button"
@@ -313,6 +406,11 @@ export function LanguagesButton({
         align="end"
         collisionPadding={16}
         className="w-[18.75rem] max-w-[calc(100vw-2rem)]"
+        onOpenAutoFocus={event => {
+          // Where the menu narrows its languages, the field is what opens
+          // focused, and the field's own placing of it stands.
+          if (narrows) event.preventDefault();
+        }}
       >
         {heldReason === undefined ? null : (
           <DropdownMenuLabel
@@ -322,14 +420,22 @@ export function LanguagesButton({
             {heldReason}
           </DropdownMenuLabel>
         )}
+        {narrows ? (
+          <LanguagesFilter
+            value={filter}
+            onFilter={setFilter}
+            rowsRef={rowsRef}
+          />
+        ) : null}
         {/* Described by the reason, which the keyboard does not stop on by itself. */}
         <DropdownMenuGroup
+          ref={rowsRef}
           aria-label="Languages"
           {...(heldReason === undefined
             ? {}
             : { "aria-describedby": reasonId })}
         >
-          {model.rows.map(row => (
+          {rows.map(row => (
             <LanguageMenuRow
               key={row.code}
               row={row}
@@ -341,6 +447,13 @@ export function LanguagesButton({
               heldBy={heldReason === undefined ? undefined : reasonId}
             />
           ))}
+          {rows.length === 0 ? (
+            // Said where the languages are, so a filter that kept nothing is
+            // heard, and not read as the menu having failed.
+            <DropdownMenuLabel className="px-2.5 py-2 text-xs font-normal text-muted-foreground">
+              {`No language matches "${filter}".`}
+            </DropdownMenuLabel>
+          ) : null}
         </DropdownMenuGroup>
         <MenuActions
           onPublishOthers={onPublishOthers}

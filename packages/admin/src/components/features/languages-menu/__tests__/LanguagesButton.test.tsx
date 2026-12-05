@@ -453,6 +453,143 @@ describe("what the server answers about each language", () => {
   });
 });
 
+describe("a menu of many languages", () => {
+  const MANY: readonly (readonly [code: string, label: string])[] = [
+    ["en", "English"],
+    ["es", "Spanish"],
+    ["ar", "Arabic"],
+    ["fr", "French"],
+    ["de", "German"],
+    ["it", "Italian"],
+    ["ja", "Japanese"],
+    ["ko", "Korean"],
+    ["pt", "Portuguese"],
+  ];
+
+  /** The model of one document on a site with `MANY`, English its default. */
+  function modelOfMany(count: number) {
+    return languagesMenuModel({
+      languages: MANY.slice(0, count).map(([code, label]) => ({
+        code,
+        label,
+        rtl: code === "ar",
+      })),
+      defaultLanguage: "en",
+      translations: { en: LIVE },
+      documentStatus: "published",
+    });
+  }
+
+  beforeEach(() => {
+    answers.byLocale = Object.fromEntries(
+      MANY.map(([code]) => [code, true])
+    ) as Record<string, boolean>;
+  });
+
+  it("shows eight languages all at once, with nothing to narrow them by", async () => {
+    const { menu } = await open({ model: modelOfMany(8) });
+    expect(within(menu).queryByRole("searchbox")).toBeNull();
+    expect(within(menu).getAllByRole("menuitem")).toHaveLength(8);
+  });
+
+  it("opens a field that narrows the rows past eight languages", async () => {
+    const { menu } = await open({ model: modelOfMany(9) });
+    const field = within(menu).getByRole("searchbox", {
+      name: "Filter languages",
+    });
+    expect(field).toBeVisible();
+  });
+
+  it("narrows the rows to the languages named by what was typed", async () => {
+    const { user, menu } = await open({ model: modelOfMany(9) });
+    await user.type(
+      within(menu).getByRole("searchbox", { name: "Filter languages" }),
+      "fren"
+    );
+    expect(within(menu).getAllByRole("menuitem")).toEqual([
+      row("French, Not started, Translate"),
+    ]);
+  });
+
+  it("narrows by a code as well as a name", async () => {
+    const { user, menu } = await open({ model: modelOfMany(9) });
+    await user.type(
+      within(menu).getByRole("searchbox", { name: "Filter languages" }),
+      "pt"
+    );
+    expect(within(menu).getAllByRole("menuitem")).toEqual([
+      row("Portuguese, Not started, Translate"),
+    ]);
+  });
+
+  it("says so when what was typed names no language", async () => {
+    const { user, menu } = await open({ model: modelOfMany(9) });
+    await user.type(
+      within(menu).getByRole("searchbox", { name: "Filter languages" }),
+      "zzz"
+    );
+    expect(within(menu).queryByRole("menuitem")).toBeNull();
+    expect(within(menu).getByText('No language matches "zzz".')).toBeVisible();
+  });
+
+  it("names languages afresh the next time the menu opens", async () => {
+    const { user } = draw({ model: modelOfMany(9) });
+    await user.click(theButton());
+    const menu = await screen.findByRole("menu");
+    await user.type(
+      within(menu).getByRole("searchbox", { name: "Filter languages" }),
+      "fren"
+    );
+    await user.keyboard("{Escape}");
+    await menuIsClosed();
+    await user.click(theButtonBehind());
+    const reopened = await screen.findByRole("menu");
+    expect(
+      within(reopened).getByRole("searchbox", { name: "Filter languages" })
+    ).toHaveValue("");
+    expect(within(reopened).getAllByRole("menuitem")).toHaveLength(9);
+  });
+
+  it("opens on the field, and hands the keyboard from it to the rows", async () => {
+    const { user } = draw({ model: modelOfMany(9) });
+    await user.tab();
+    expect(theButton()).toHaveFocus();
+    await user.keyboard("{Enter}");
+    const menu = await screen.findByRole("menu");
+    // The field is where opening lands on a site the menu narrows.
+    const field = within(menu).getByRole("searchbox", {
+      name: "Filter languages",
+    });
+    await waitFor(() => expect(field).toHaveFocus());
+    await user.type(field, "ko");
+    await waitFor(() =>
+      expect(row("Korean, Not started, Translate")).toBeInTheDocument()
+    );
+    // The menu's arrows hold to its rows, so the field hands them over.
+    await user.keyboard("{ArrowDown}");
+    await waitFor(() =>
+      expect(row("Korean, Not started, Translate")).toHaveFocus()
+    );
+    await user.keyboard("{Enter}");
+    expect(vi.mocked(navigateTo).mock.calls).toEqual([
+      ["/admin/collections/posts/p1/translate/ko"],
+    ]);
+    await menuIsClosed();
+  });
+
+  it("keeps a site with few languages opening on its first row", async () => {
+    const { user } = draw({ model: modelOfMany(8) });
+    await user.tab();
+    expect(theButton()).toHaveFocus();
+    await user.keyboard("{Enter}");
+    await screen.findByRole("menu");
+    await waitFor(() =>
+      expect(row("English, default, Live, Edit")).toHaveFocus()
+    );
+    expect(screen.queryByRole("searchbox")).toBeNull();
+  });
+});
+
 describe("while something holds the language on screen", () => {
   const HELD = "You are viewing a past version.";
 
