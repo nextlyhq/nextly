@@ -279,6 +279,13 @@ export async function keepDeniedAtStored(input: {
 export interface UnreadValues {
   /** The document as it stands, with the pending change its editors are shown. */
   stored: Record<string, unknown>;
+  /**
+   * The top-level fields of `stored` whose value an ordinary read serves
+   * opened: the ones the schema declares JSON-backed. Only these are opened
+   * before the rules run; every other value stays as it is stored, so a rule
+   * reads a text field as the string it holds, whatever the text is.
+   */
+  opened: ReadonlySet<string>;
   /** Applies the writer's field READ rules to the document it is given, in place. */
   applyRules: (document: Record<string, unknown>) => Promise<void>;
 }
@@ -294,9 +301,15 @@ async function withUnread(
   update: Record<string, unknown>,
   unread: UnreadValues
 ): Promise<Record<string, unknown>> {
+  // Opened only where an ordinary read serves it opened, so a rule judges each
+  // stored value as a read serves it: a text field stays the string it holds.
   const stored: Record<string, unknown> = {};
   for (const key of Object.keys(unread.stored)) {
-    assign(stored, key, opened(unread.stored[key]));
+    assign(
+      stored,
+      key,
+      unread.opened.has(key) ? opened(unread.stored[key]) : unread.stored[key]
+    );
   }
   // Copies, since what is put back must reach neither the row nor the caller's own values.
   const kept = detachData(update);
@@ -312,7 +325,13 @@ async function withUnread(
   return kept;
 }
 
-/** A container kept as JSON text, opened; any other value as it is. */
+/**
+ * A container kept as JSON text, opened; any other value as it is.
+ *
+ * Asked only for a field the schema declares JSON-backed (see
+ * {@link UnreadValues.opened}): a text field is never parsed, so its value
+ * reaches the rules exactly as an ordinary read serves it.
+ */
 function opened(value: unknown): unknown {
   if (typeof value !== "string") return value;
   try {

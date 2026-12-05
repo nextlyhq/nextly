@@ -12,6 +12,7 @@
 
 import { isFieldGroupField } from "../../collections/fields/guards";
 import type { FieldConfig } from "../../collections/fields/types";
+import { addressableFields } from "../../shared/addressable-fields";
 import {
   keepDeniedAtStored,
   storedProvenance,
@@ -25,9 +26,11 @@ import {
   callerAccessGrants,
   getFieldFunctions,
   hidesInsideContainer,
+  storedAtThisLevel,
   type EntityKind,
   type FieldFunctions,
 } from "../../shared/lib/field-level-registry";
+import { isJsonBacked } from "../../shared/lib/normalize-stored-value";
 import { resolveComponentFieldMap } from "../versions/tag-component-types";
 
 import {
@@ -154,6 +157,42 @@ export function mayHideInside(
 }
 
 /**
+ * The fields of `fields` whose value an ordinary read serves opened: those the
+ * schema declares JSON-backed, named at the level their value is stored at, so
+ * an unnamed layout group's children are read where they sit. The stored
+ * document is judged as a read serves it, never by what a text happens to
+ * parse as.
+ */
+function openedFieldNames(fields: readonly FieldConfig[]): Set<string> {
+  const names = new Set<string>();
+  for (const field of addressableFields([...fields], {
+    descendInto: storedAtThisLevel,
+  })) {
+    // Read through a record: the walk answers wider than a FieldConfig (a
+    // plugin's field, an unvalidated one), and every property is optional on
+    // one arm of its union.
+    const declared = field as {
+      name: string;
+      type?: unknown;
+      hasMany?: unknown;
+      repeatable?: unknown;
+      relationTo?: unknown;
+    };
+    if (
+      isJsonBacked({
+        type: typeof declared.type === "string" ? declared.type : "",
+        hasMany: declared.hasMany === true,
+        repeatable: declared.repeatable === true,
+        relationTo: declared.relationTo,
+      })
+    ) {
+      names.add(declared.name);
+    }
+  }
+  return names;
+}
+
+/**
  * What a writer may not read of the document they save: `stored`, the document
  * as its editors are shown it, judged by the entity's own read rules and those
  * of the field groups it holds, as a read of it is. `id` is the document's, as
@@ -182,6 +221,7 @@ export async function unreadBy(params: {
   );
   return {
     stored: await params.stored(),
+    opened: openedFieldNames(fields),
     applyRules: async document => {
       // The id as stored, never one the update carries.
       if (id !== undefined) document.id = id;
