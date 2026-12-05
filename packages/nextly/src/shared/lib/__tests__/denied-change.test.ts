@@ -741,12 +741,37 @@ it("pathsKeptFromCaller names the values kept over a different one, or over none
 // A save held over another writer's pending change keeps that change's value of each field the
 // writer may not write, and refuses a value there that neither the live row nor the change holds.
 describe("keepDeniedAtStored keeps what the writer may not read", () => {
+  /** Opens a field's stored text the way a read serves it, where it parses. */
+  function openJsonText(value: string): unknown {
+    try {
+      return JSON.parse(value) as unknown;
+    } catch {
+      return value;
+    }
+  }
+
+  /**
+   * The opener the unit's schema builds: exactly the named fields' stored
+   * strings are opened. The fixtures hold `meta` and `rows` in memory, where
+   * opening either is a no-op, and a test whose field must not be opened
+   * passes a set without it.
+   */
+  const openStoredAsRead =
+    (openedFields: ReadonlySet<string>) =>
+    (document: Record<string, unknown>): Record<string, unknown> =>
+      Object.fromEntries(
+        Object.entries(document).map(([key, value]) => [
+          key,
+          openedFields.has(key) && typeof value === "string"
+            ? openJsonText(value)
+            : value,
+        ])
+      );
+
   /**
    * A save of `update` over `stored`, by a writer whose read rules are `reads`.
    * `openedFields` names the fields of `stored` the schema declares
-   * JSON-backed; the fixtures hold `meta` and `rows` in memory, where opening
-   * either is a no-op, and a test whose field must not be opened passes a set
-   * without it.
+   * JSON-backed.
    */
   async function saved(
     update: Record<string, unknown>,
@@ -759,7 +784,11 @@ describe("keepDeniedAtStored keeps what the writer may not read", () => {
       update,
       stored,
       applyRules: rules,
-      unread: { stored, applyRules: reads, opened: openedFields },
+      unread: {
+        stored,
+        applyRules: reads,
+        openStored: openStoredAsRead(openedFields),
+      },
     });
     return kept;
   }
@@ -1068,7 +1097,7 @@ describe("keepDeniedAtStored keeps what the writer may not read", () => {
           ]),
         },
         // A repeater is JSON-backed, so its stored text is opened for the rules.
-        opened: new Set(["rows"]),
+        openStored: openStoredAsRead(new Set(["rows"])),
         applyRules: hidesRowSecrets,
       },
     });
@@ -1120,7 +1149,7 @@ describe("keepDeniedAtStored keeps what the writer may not read", () => {
       unread: {
         stored,
         applyRules: denies("meta.secret"),
-        opened: new Set(["meta"]),
+        openStored: openStoredAsRead(new Set(["meta"])),
       },
     });
     expect([...storedProvenance(kept, permitted).paths]).toEqual([

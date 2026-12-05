@@ -12,7 +12,10 @@
 
 import { isFieldGroupField } from "../../collections/fields/guards";
 import type { FieldConfig } from "../../collections/fields/types";
-import { addressableFields } from "../../shared/addressable-fields";
+import {
+  addressableFields,
+  type AddressableField,
+} from "../../shared/addressable-fields";
 import {
   keepDeniedAtStored,
   storedProvenance,
@@ -35,6 +38,7 @@ import { resolveComponentFieldMap } from "../versions/tag-component-types";
 
 import {
   forEachFieldGroupInstance,
+  isRecord,
   type FieldGroupInstanceVisit,
   nameOf,
   rowsOf,
@@ -47,6 +51,7 @@ import {
   type FieldGroupFieldsSource,
 } from "./live-read-access";
 import type { FieldGroupWriteAccess } from "./services/field-group-mutation-service";
+import { shouldTreatAsJson } from "./services/field-group-utils";
 import { extractFieldGroupReferences } from "./storage/field-group-field-type";
 import { readFieldGroupType } from "./storage/field-group-type-key";
 
@@ -157,39 +162,106 @@ export function mayHideInside(
 }
 
 /**
- * The fields of `fields` whose value an ordinary read serves opened: those the
- * schema declares JSON-backed, named at the level their value is stored at, so
- * an unnamed layout group's children are read where they sit. The stored
- * document is judged as a read serves it, never by what a text happens to
+ * Whether an ordinary read serves this field's stored value opened: the read
+ * model's JSON-backed set, joined with the field-group storage classifier — a
+ * plugin type declaring a JSON storage primitive and a component many-to-many
+ * relationship are stored as text and served as their object or array, and
+ * neither is in the read model's set on its own.
+ */
+function servesOpenedJson(field: AddressableField): boolean {
+  // The walk answers wider than a FieldConfig (a plugin's field, an
+  // unvalidated one), so both classifiers are asked through what they read.
+  const declared = field as {
+    type?: unknown;
+    hasMany?: unknown;
+    repeatable?: unknown;
+    relationTo?: unknown;
+  };
+  return (
+    isJsonBacked({
+      type: typeof declared.type === "string" ? declared.type : "",
+      hasMany: declared.hasMany === true,
+      repeatable: declared.repeatable === true,
+      relationTo: declared.relationTo,
+    }) || shouldTreatAsJson(field as unknown as FieldConfig)
+  );
+}
+
+/**
+ * Builds the opener a save judges its read rules through: a walk over the
+ * document against the schema, opening every value the schema stores as JSON
+ * at the level its field declares, through groups, repeaters and the field
+ * groups the entry reaches. What the fields' own records hold is judged as an
+ * ordinary read serves it — including a field-group instance on SQLite, whose
+ * JSON-backed columns arrive as text — and never by what a text happens to
  * parse as.
  */
-function openedFieldNames(fields: readonly FieldConfig[]): Set<string> {
-  const names = new Set<string>();
-  for (const field of addressableFields([...fields], {
-    descendInto: storedAtThisLevel,
-  })) {
-    // Read through a record: the walk answers wider than a FieldConfig (a
-    // plugin's field, an unvalidated one), and every property is optional on
-    // one arm of its union.
-    const declared = field as {
-      name: string;
-      type?: unknown;
-      hasMany?: unknown;
-      repeatable?: unknown;
-      relationTo?: unknown;
-    };
-    if (
-      isJsonBacked({
-        type: typeof declared.type === "string" ? declared.type : "",
-        hasMany: declared.hasMany === true,
-        repeatable: declared.repeatable === true,
-        relationTo: declared.relationTo,
-      })
-    ) {
-      names.add(declared.name);
+function openStoredDocumentBuilder(
+  fields: readonly FieldConfig[],
+  fieldGroupFields: FieldGroupFieldsBySlug
+): (document: Record<string, unknown>) => Record<string, unknown> {
+  /** A field's stored text, as a read serves it: parsed where it parses. */
+  const openJson = (value: string): unknown => {
+    try {
+      return JSON.parse(value) as unknown;
+    } catch {
+      return value;
     }
-  }
-  return names;
+  };
+
+  /** The fields a container's row is judged by, where the schema knows one. */
+  const childFieldsOf = (
+    field: AddressableField,
+    value: Record<string, unknown>
+  ): readonly FieldConfig[] | undefined => {
+    const declared = field as unknown as FieldConfig;
+    if (isFieldGroupField(declared)) {
+      const { single, many } = extractFieldGroupReferences(declared);
+      const slug = many !== undefined ? readFieldGroupType(value) : single;
+      return slug === undefined ? undefined : fieldGroupFields.get(slug);
+    }
+    return subFieldsOf(declared);
+  };
+
+  const walkField = (field: AddressableField, value: unknown): unknown => {
+    const opened =
+      servesOpenedJson(field) && typeof value === "string"
+        ? openJson(value)
+        : value;
+    if (Array.isArray(opened)) {
+      return opened.map(row =>
+        isRecord(row) ? walkLevel(childFieldsOf(field, row), row) : row
+      );
+    }
+    if (isRecord(opened))
+      return walkLevel(childFieldsOf(field, opened), opened);
+    return opened;
+  };
+
+  const walkLevel = (
+    levelFields: readonly FieldConfig[] | undefined,
+    value: Record<string, unknown>
+  ): Record<string, unknown> => {
+    const byName = new Map(
+      addressableFields(levelFields ?? [], {
+        descendInto: storedAtThisLevel,
+      }).map(field => [
+        nameOf(field as unknown as FieldConfig) as string,
+        field,
+      ])
+    );
+    const out: Record<string, unknown> = {};
+    // Value-driven, so the store's own keys and anything the config no longer
+    // names ride along as they are.
+    for (const key of Object.keys(value)) {
+      const field = byName.get(key);
+      out[key] =
+        field === undefined ? value[key] : walkField(field, value[key]);
+    }
+    return out;
+  };
+
+  return document => walkLevel(fields, document);
 }
 
 /**
@@ -213,15 +285,24 @@ export async function unreadBy(params: {
   }
   const access = withGrants(params.access, executor);
   const grants = access.grants ?? callerAccessGrants(access.user);
+  // One resolution for both passes that ask the schemas: the opener below and
+  // the field-group read pass read the same map, so the write's own connection
+  // answers a field group's schema once.
+  const fieldGroupFields = await resolveFieldGroupFields(
+    fields,
+    source,
+    executor
+  );
   const readFieldGroups = await liveFieldGroupReadPass(
     fields,
     source && {
-      getComponentFields: slug => source.getComponentFields(slug, executor),
+      getComponentFields: slug =>
+        Promise.resolve(fieldGroupFields.get(slug)?.slice() ?? null),
     }
   );
   return {
     stored: await params.stored(),
-    opened: openedFieldNames(fields),
+    openStored: openStoredDocumentBuilder(fields, fieldGroupFields),
     applyRules: async document => {
       // The id as stored, never one the update carries.
       if (id !== undefined) document.id = id;
