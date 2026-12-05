@@ -189,6 +189,35 @@ describe("the opener a save judges its rules through", () => {
     expect(opened.note).toBe('{"key":"value"}');
   });
 
+  it("keeps a contributed hasMany field's scalar as the storage stores it", () => {
+    // A contributed type's hasMany option names nothing about its storage:
+    // the storage classifier keeps the scalar its primitive declares, and an
+    // ordinary read serves the scalar, so the save judges it as one — the
+    // stored text stays the text it is, beside the container its rule hides.
+    registerFieldType({
+      type: "taglist",
+      storage: "text",
+      component: "@test/taglist/admin#TagList",
+    });
+    const fields = [
+      { name: "taglist", type: "taglist", hasMany: true },
+      {
+        name: "card",
+        type: "group",
+        fields: [{ name: "note", type: "text" }],
+      },
+    ] as unknown as FieldConfig[];
+    const opened = openStoredDocumentBuilder(
+      fields,
+      noFieldGroups
+    )({
+      taglist: '{"key":"value"}',
+      card: { note: "n", secret: "s" },
+    });
+    expect(opened.taglist).toBe('{"key":"value"}');
+    expect(opened.card).toEqual({ note: "n", secret: "s" });
+  });
+
   it("rebuilds a stored __proto__ key as the key it is, not a prototype", () => {
     // A JSON document can carry "__proto__" as an own key (JSON.parse makes
     // one), so the rebuilt container must hold it as a key, with the

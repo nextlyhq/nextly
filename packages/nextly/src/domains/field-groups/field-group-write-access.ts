@@ -35,6 +35,7 @@ import {
   type FieldFunctions,
 } from "../../shared/lib/field-level-registry";
 import { isJsonBacked } from "../../shared/lib/normalize-stored-value";
+import { getFieldType } from "../schema/field-types/field-type-registry";
 import { resolveComponentFieldMap } from "../versions/tag-component-types";
 
 import {
@@ -165,11 +166,13 @@ export function mayHideInside(
 }
 
 /**
- * Whether an ordinary read serves this field's stored value opened: the read
- * model's JSON-backed set, joined with the field-group storage classifier — a
- * plugin type declaring a JSON storage primitive and a component many-to-many
- * relationship are stored as text and served as their object or array, and
- * neither is in the read model's set on its own.
+ * Whether an ordinary read serves this field's stored value opened: the
+ * field-group storage classifier, joined with the read model's JSON-backed
+ * set for the fields that set alone would miss (`chips`). A CONTRIBUTED type
+ * is decided by its storage primitive alone — its `hasMany` option names
+ * nothing about its storage, where a built-in relationship's does — so the
+ * read model's `hasMany` branch is not asked of one, or a text-backed
+ * contributed field would be parsed into an object no read serves.
  */
 function servesOpenedJson(field: AddressableField): boolean {
   // The walk answers wider than a FieldConfig (a plugin's field, an
@@ -180,13 +183,18 @@ function servesOpenedJson(field: AddressableField): boolean {
     repeatable?: unknown;
     relationTo?: unknown;
   };
+  const type = typeof declared.type === "string" ? declared.type : "";
+  const fieldConfig = field as unknown as FieldConfig;
+  if (type !== "" && getFieldType(type) !== undefined) {
+    return shouldTreatAsJson(fieldConfig);
+  }
   return (
     isJsonBacked({
-      type: typeof declared.type === "string" ? declared.type : "",
+      type,
       hasMany: declared.hasMany === true,
       repeatable: declared.repeatable === true,
       relationTo: declared.relationTo,
-    }) || shouldTreatAsJson(field as unknown as FieldConfig)
+    }) || shouldTreatAsJson(fieldConfig)
   );
 }
 
