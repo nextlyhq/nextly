@@ -40,6 +40,26 @@ import type { TranslationField } from "./translation-fields";
 import { CardRow, useCards } from "./TranslationCards";
 import { directionOf, useValueLanguage } from "./useValueLanguage";
 
+/**
+ * The field as the translation's own control takes it: not required, at both
+ * the flat (`field.required`) and nested (`field.validation.required`) shapes.
+ * A language other than the default may hold it empty — its readers are shown
+ * another language's — so its control must not stand in the way of that (a
+ * required select would suppress clearing it), and the save's schema relaxes
+ * the same rule.
+ */
+function relaxedRequired(
+  field: TranslationField["field"]
+): TranslationField["field"] {
+  const validation = (field as { validation?: Record<string, unknown> })
+    .validation;
+  return {
+    ...field,
+    required: false,
+    ...(validation ? { validation: { ...validation, required: false } } : {}),
+  } as TranslationField["field"];
+}
+
 /** A language as the page names and draws it. */
 export interface TranslationLanguage {
   code: string;
@@ -187,10 +207,11 @@ function TargetHalf({
         className={cn(outOfDate && "[&_label]:pr-28")}
       >
         <FieldRenderer
-          field={translated.field}
+          field={relaxedRequired(translated.field)}
           basePath={basePath}
           mode="edit"
           readOnly={gate.readOnly}
+          disabled={gate.disabled}
         />
       </div>
       {source === undefined ? (
