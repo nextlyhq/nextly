@@ -33,7 +33,7 @@ import {
   storedValueOf,
 } from "@admin/lib/form/default-values";
 
-import { OWN_EDITOR_TYPES, type TranslationField } from "./translation-fields";
+import type { TranslationField } from "./translation-fields";
 import {
   PROVENANCE_KEY,
   type ProvenanceClaim,
@@ -80,6 +80,12 @@ interface ContainerShape {
   componentFields?: FieldConfig[];
   componentSchemas?: Record<string, { fields?: FieldConfig[] } | undefined>;
 }
+
+/**
+ * Field types whose text is written in an editor of its own. The walk leaves
+ * them to that editor wherever they stand, as the top of the document does.
+ */
+export const OWN_EDITOR_TYPES: ReadonlySet<string> = new Set(["blocks"]);
 
 const shapeOf = (field: FieldConfig): ContainerShape =>
   field as unknown as ContainerShape;

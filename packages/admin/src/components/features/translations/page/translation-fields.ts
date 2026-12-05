@@ -20,7 +20,7 @@ import { fieldAdminGates } from "@admin/components/features/entries/fields/field
 import { fieldLabel } from "@admin/lib/field-label";
 import { addressableFieldsWithin } from "@admin/lib/plugins/document-view-registry";
 
-import { holdsText } from "./nested-text";
+import { holdsText, OWN_EDITOR_TYPES } from "./nested-text";
 
 /** One field the page names: its declaration, and what it is called. */
 export interface TranslationField {
@@ -68,7 +68,6 @@ export function valuesPerLanguage(
 const CONTAINER_TYPES: ReadonlySet<string> = new Set(["group", "repeater"]);
 
 /** Field types whose text is written in an editor of its own. */
-export const OWN_EDITOR_TYPES: ReadonlySet<string> = new Set(["blocks"]);
 
 function isContainer(field: FieldConfig): boolean {
   // Widened: a plugin contributes types the catalog's own union does not name.
