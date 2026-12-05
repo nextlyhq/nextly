@@ -37,6 +37,7 @@ import {
   checkedCaller,
   checkedRoleChange,
   createRequestContext,
+  directApiSecurityActor,
   isNotFoundError,
   mergeConfig,
   toListResult,
@@ -236,19 +237,9 @@ export function createUsersNamespace(ctx: NextlyContext): UsersNamespace {
         data;
       const id = args.id;
       // Who the update is made by, for the security rows of the roles it
-      // gives or takes: the call's user, as a key when the call is scoped to
-      // one, whether it is checked or trusted. The scope carries no key id,
-      // so none is recorded. No user: trusted server code.
-      const actingUserId = args.user?.id;
-      const by = actingUserId
-        ? {
-            userId: String(actingUserId),
-            actor:
-              args.actor?.actorType === "apiKey"
-                ? { type: "apiKey" as const }
-                : { type: "user" as const, id: String(actingUserId) },
-          }
-        : undefined;
+      // gives or takes: the user the call is authorized as, as a key when
+      // its scope is one. No user: trusted server code.
+      const by = directApiSecurityActor(ctx.defaultConfig, args) ?? undefined;
       const user = await checkedRoleChange(
         ctx.defaultConfig,
         args,
@@ -286,19 +277,8 @@ export function createUsersNamespace(ctx: NextlyContext): UsersNamespace {
       }
 
       const id = args.id;
-      // Who the deletion is made by, for its security row: the call's user,
-      // as a key when the call is scoped to one, as for update. No user: the
-      // context decides, as before.
-      const actingUserId = args.user?.id;
-      const by = actingUserId
-        ? {
-            userId: String(actingUserId),
-            actor:
-              args.actor?.actorType === "apiKey"
-                ? { type: "apiKey" as const }
-                : { type: "user" as const, id: String(actingUserId) },
-          }
-        : undefined;
+      // Who the deletion is made by, for its security row, as for update.
+      const by = directApiSecurityActor(ctx.defaultConfig, args) ?? undefined;
       await checkedRoleChange(
         ctx.defaultConfig,
         args,

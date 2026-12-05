@@ -9,6 +9,8 @@
  * same: both escape `write`, so the change fails instead of committing what
  * is left of it statement by statement.
  */
+import type { SQL } from "drizzle-orm";
+import { MySqlDialect } from "drizzle-orm/mysql-core";
 import { describe, expect, it, vi } from "vitest";
 
 // The MySQL tables, as a MySQL install's adapter would load them.
@@ -18,7 +20,13 @@ vi.mock("../../../database/index", async () => {
   return { getDialectTables: () => ({ auditLog, users }) };
 });
 
+import {
+  getNextlyLogger,
+  setNextlyLogger,
+} from "../../../observability/logger";
+import { runInPluginTransactionFlow } from "../../../plugins/database/plugin-transaction-in-flow";
 import { buildAuditLogWriter, type AuditEvent } from "../audit-log-writer";
+import { markHoldsDeletionLock } from "../principal-digest";
 
 /** A driver error as Drizzle hands it on: wrapped, with the number on `cause`. */
 function driverError(errno: number, message: string): Error {
@@ -27,28 +35,39 @@ function driverError(errno: number, message: string): Error {
   });
 }
 
+/** How MySQL reads the statements the writer sends. */
+const MYSQL = new MySqlDialect();
+
+/** A statement as sent, without the savepoint's generated name. */
+function statementOf(query: SQL): string {
+  return MYSQL.sqlToQuery(query)
+    .sql.replace(/`[^`]*`/g, "")
+    .trim();
+}
+
 /**
  * A handle the row may be written through: every statement it sends is
- * counted in `sent`, and every insert it runs in `inserted`. The row's
- * insert fails with `insertError`, and the statement after the SAVEPOINT
- * fails when `failSecond` is set. Its `transaction` runs the work on the
- * handle itself, as a pool handle's own transaction would.
+ * kept in `sent`, as its text without the savepoint's name, and every row
+ * it inserts in `inserted`. The row's insert fails with `insertError`, and
+ * the statement after the SAVEPOINT fails when `failSecond` is set. Its
+ * `transaction` runs the work on the handle itself, as a pool handle's own
+ * transaction would.
  */
 function handle(insertError?: Error, failSecond = false) {
-  const sent: number[] = [];
-  const inserted: number[] = [];
+  const sent: string[] = [];
+  const inserted: unknown[] = [];
   const tx = {
-    execute: async () => {
-      sent.push(sent.length + 1);
+    execute: async (query: SQL) => {
+      sent.push(statementOf(query));
       if (failSecond && sent.length === 2) {
         throw driverError(1305, "SAVEPOINT does not exist");
       }
       return [];
     },
     insert: () => ({
-      values: async () => {
+      values: async (row: unknown) => {
         if (insertError) throw insertError;
-        inserted.push(inserted.length + 1);
+        inserted.push(row);
       },
     }),
     transaction: async <T>(work: (inner: unknown) => Promise<T>) => work(tx),
@@ -93,6 +112,13 @@ function callerTransaction(insertError?: Error, failSecond = false) {
   return { ...h, write: writer(h.tx) };
 }
 
+/** The row `CORE_ROW` is stored as, in the parts that name it. */
+const STORED_ROW = expect.objectContaining({
+  kind: "role-assigned",
+  actorKind: "core",
+  actorUserId: null,
+});
+
 /** A row naming no account, so the insert is the row's one statement. */
 const CORE_ROW: AuditEvent = {
   kind: "role-assigned",
@@ -136,8 +162,7 @@ describe("a MySQL security row in the caller's transaction", () => {
     const { tx, sent, write } = callerTransaction(timeout);
 
     await expect(write.write(CORE_ROW, { tx })).resolves.toBeUndefined();
-    // SAVEPOINT, then ROLLBACK TO SAVEPOINT.
-    expect(sent).toHaveLength(2);
+    expect(sent).toEqual(["SAVEPOINT", "ROLLBACK TO SAVEPOINT"]);
   });
 
   it("goes on without a row that cannot be stored, rolled back to its savepoint", async () => {
@@ -145,17 +170,15 @@ describe("a MySQL security row in the caller's transaction", () => {
     const { tx, sent, write } = callerTransaction(unknownColumn);
 
     await expect(write.write(CORE_ROW, { tx })).resolves.toBeUndefined();
-    // SAVEPOINT, then ROLLBACK TO SAVEPOINT.
-    expect(sent).toHaveLength(2);
+    expect(sent).toEqual(["SAVEPOINT", "ROLLBACK TO SAVEPOINT"]);
   });
 
   it("stores the row and releases its savepoint", async () => {
     const { tx, sent, inserted, write } = callerTransaction();
 
     await expect(write.write(CORE_ROW, { tx })).resolves.toBeUndefined();
-    expect(inserted).toHaveLength(1);
-    // SAVEPOINT, then RELEASE SAVEPOINT.
-    expect(sent).toHaveLength(2);
+    expect(inserted).toEqual([STORED_ROW]);
+    expect(sent).toEqual(["SAVEPOINT", "RELEASE SAVEPOINT"]);
   });
 });
 
@@ -175,9 +198,8 @@ describe("a MySQL security row on Drizzle's own transaction handle", () => {
     await expect(
       writer(other.tx, true).write(CORE_ROW, { tx: native })
     ).resolves.toBeUndefined();
-    expect(inserted).toHaveLength(1);
-    // SAVEPOINT, then RELEASE SAVEPOINT.
-    expect(sent).toHaveLength(2);
+    expect(inserted).toEqual([STORED_ROW]);
+    expect(sent).toEqual(["SAVEPOINT", "RELEASE SAVEPOINT"]);
   });
 });
 
@@ -186,8 +208,8 @@ describe("a MySQL security row on a handle that is not the open transaction's", 
     const { tx, sent, inserted } = handle();
 
     await expect(writer().write(CORE_ROW, { tx })).resolves.toBeUndefined();
-    expect(inserted).toHaveLength(1);
-    expect(sent).toHaveLength(0);
+    expect(inserted).toEqual([STORED_ROW]);
+    expect(sent).toEqual([]);
   });
 
   it("stores the row through the handle's own transaction while another handle's is open", async () => {
@@ -199,8 +221,96 @@ describe("a MySQL security row on a handle that is not the open transaction's", 
     await expect(
       writer(other.tx, true).write(CORE_ROW, { tx })
     ).resolves.toBeUndefined();
-    expect(inserted).toHaveLength(1);
-    expect(sent).toHaveLength(0);
-    expect(other.sent).toHaveLength(0);
+    expect(inserted).toEqual([STORED_ROW]);
+    expect(sent).toEqual([]);
+    expect(other.sent).toEqual([]);
+  });
+});
+
+describe("a security row naming a person, joined to the caller's transaction, in a plugin transaction holding the deleted-people lock", () => {
+  /** A PostgreSQL adapter whose flow's open transaction owns `own`. */
+  function postgresWriter(own: unknown) {
+    const adapter = {
+      dialect: "postgresql",
+      getCapabilities: () => ({ dialect: "postgresql" }),
+      transactionOpenInFlow: () => true,
+      transactionInFlow: () => ({
+        transaction: {},
+        undone: () => false,
+        runsOn: (executor: unknown) => executor === own,
+      }),
+    };
+    return buildAuditLogWriter(
+      name => (name === "adapter" ? adapter : undefined),
+      { secrets: () => ["test-secret"] }
+    );
+  }
+
+  /** Run `work` in a plugin transaction's flow that holds the lock. */
+  function inLockingPluginTransaction<T>(work: () => Promise<T>): Promise<T> {
+    const pluginHandle = {};
+    markHoldsDeletionLock(pluginHandle);
+    return runInPluginTransactionFlow(pluginHandle, work);
+  }
+
+  const NAMING_A_PERSON: AuditEvent = {
+    kind: "role-assigned",
+    actorKind: "core",
+    targetPrincipal: { kind: "member", id: "m-1" },
+    metadata: { roleId: "r", role: "editor" },
+  };
+
+  it("fails the change when `tx` is not that transaction, rather than write the row into the plugin's", async () => {
+    const { tx, inserted } = handle();
+    const other = handle();
+
+    await expect(
+      inLockingPluginTransaction(() =>
+        postgresWriter(other.tx).write(NAMING_A_PERSON, { tx })
+      )
+    ).rejects.toMatchObject({
+      code: "INTERNAL_ERROR",
+      logContext: { reason: "audit-row-outside-its-transaction" },
+    });
+    expect(inserted).toEqual([]);
+  });
+
+  it("keeps writing a row naming no person through the caller's transaction", async () => {
+    const { tx, inserted } = handle();
+    const other = handle();
+
+    await expect(
+      inLockingPluginTransaction(() =>
+        postgresWriter(other.tx).write(CORE_ROW, { tx })
+      )
+    ).resolves.toBeUndefined();
+    expect(inserted).toEqual([STORED_ROW]);
+  });
+
+  it("does not refuse a row whose `tx` is the flow's own transaction", async () => {
+    const { tx, inserted } = handle();
+    const refusals: unknown[] = [];
+    const saved = getNextlyLogger();
+    setNextlyLogger({
+      error: () => {},
+      warn: (...args: unknown[]) => refusals.push(...args),
+      info: () => {},
+      debug: () => {},
+    });
+    try {
+      // Routed as before, into the plugin's transaction; this one is not
+      // linked, so the write fails there and is logged, never refused.
+      await expect(
+        inLockingPluginTransaction(() =>
+          postgresWriter(tx).write(NAMING_A_PERSON, { tx })
+        )
+      ).resolves.toBeUndefined();
+    } finally {
+      setNextlyLogger(saved);
+    }
+    expect(inserted).toEqual([]);
+    expect(JSON.stringify(refusals)).not.toContain(
+      "audit-row-outside-its-transaction"
+    );
   });
 });

@@ -20,6 +20,7 @@ import { eq, sql } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { getDialectTables } from "../../../database/index";
+import { Nextly } from "../../../direct-api/nextly";
 import {
   createTestNextly,
   getConfiguredTestDialects,
@@ -117,6 +118,8 @@ function named(row: SecurityRow) {
 /**
  * Run `statement` in a transaction of its own and hold it open, its locks
  * taken, until `release` is called; `done` settles when it has committed.
+ * Should the transaction fail before its statement holds its locks, that
+ * failure rejects at once rather than leave the wait to time out.
  */
 async function holdThen(
   statement: unknown
@@ -135,7 +138,8 @@ async function holdThen(
     held();
     await mayCommit;
   });
-  await taken;
+  // `done` settles only after `release`, unless the transaction failed.
+  await Promise.race([taken, done]);
   return { release, done };
 }
 
@@ -449,6 +453,42 @@ describe.each(getConfiguredTestDialects())(
       }
     );
 
+    // A change waits on a transaction taking the key's role from it, as a
+    // deletion of the role does (`on delete set null`), and its row names the
+    // key as the change leaves it: with no role.
+    it.runIf(dialect === "postgresql")(
+      "names a key's role as the change leaves it, after its role was taken while the change waited",
+      async () => {
+        const { admin } = await boot(dialect);
+        const role = await makeRole(handle!, "build-bot");
+        const created = await create(admin, {
+          name: "builder",
+          tokenType: "role-based",
+          roleId: role,
+          expiresIn: "7d",
+        });
+        const unrole = await holdThen(
+          sql`update api_keys set role_id = null where id = ${created.doc.id}`
+        );
+        const change = apiKeys().updateApiKey(
+          created.doc.id,
+          admin,
+          { description: "nightly" },
+          { allUsers: true }
+        );
+        await releaseOnceWaitedOn(unrole.release, [unrole.done, change]);
+
+        await expect(unrole.done).resolves.toBeUndefined();
+        await expect(change).resolves.toBeDefined();
+        const updated = (await keyRows()).filter(
+          row => row.kind === "api-key-updated"
+        );
+        expect(updated.map(row => row.metadata?.roleId ?? null)).toEqual([
+          null,
+        ]);
+      }
+    );
+
     // A revocation waits on a rename holding the key, and its row names the
     // key as the revocation leaves it: renamed.
     it.runIf(dialect === "postgresql")(
@@ -565,6 +605,88 @@ describe.each(getConfiguredTestDialects())(
       expect((await keyRows()).map(row => row.kind)).toEqual([
         "api-key-created",
       ]);
+    });
+
+    /** The Direct API's apiKeys namespace, on an instance with `defaults`. */
+    function apiKeysOn(defaults: Record<string, unknown>) {
+      return (
+        new Nextly(defaults) as unknown as {
+          apiKeys: {
+            update: (args: Record<string, unknown>) => Promise<unknown>;
+          };
+        }
+      ).apiKeys;
+    }
+
+    /** Who each `api-key-updated` row names. */
+    async function updatedBy() {
+      return (await keyRows())
+        .filter(row => row.kind === "api-key-updated")
+        .map(row => [row.actorKind, row.actorUserId]);
+    }
+
+    // Who a Direct API call is recorded as made by is who it is authorized
+    // as: the call's user over the instance's, read as a checked call reads
+    // them.
+    it("names the instance's default user on a Direct API key change that names none", async () => {
+      const { admin } = await boot(dialect);
+      const made = await create(admin, {
+        name: "kept",
+        tokenType: "read-only",
+        expiresIn: "7d",
+      });
+
+      await apiKeysOn({ user: { id: admin } }).update({
+        id: made.doc.id,
+        name: "renamed",
+        overrideAccess: true,
+      });
+
+      expect(await updatedBy()).toEqual([["staff", admin]]);
+    });
+
+    it("names a Direct API key change's own user over the instance's key, as a person", async () => {
+      const { admin } = await boot(dialect);
+      const other = await makeUser(handle!, "other@example.com");
+      const made = await create(admin, {
+        name: "kept",
+        tokenType: "read-only",
+        expiresIn: "7d",
+      });
+
+      // A user named without a key drops the instance's key scope.
+      await apiKeysOn({
+        user: { id: admin },
+        actor: {
+          actorType: "apiKey",
+          permissions: apiKeyPermissionSlugsFor("update"),
+        },
+      }).update({
+        id: made.doc.id,
+        name: "renamed",
+        user: { id: other },
+        overrideAccess: true,
+      });
+
+      expect(await updatedBy()).toEqual([["staff", other]]);
+    });
+
+    it("records a Direct API key change that clears the instance's user as core", async () => {
+      const { admin } = await boot(dialect);
+      const made = await create(admin, {
+        name: "kept",
+        tokenType: "read-only",
+        expiresIn: "7d",
+      });
+
+      await apiKeysOn({ user: { id: admin } }).update({
+        id: made.doc.id,
+        name: "renamed",
+        user: undefined,
+        overrideAccess: true,
+      });
+
+      expect(await updatedBy()).toEqual([["core", null]]);
     });
 
     it("names who made a Direct API key change: the call's user, or core without one", async () => {

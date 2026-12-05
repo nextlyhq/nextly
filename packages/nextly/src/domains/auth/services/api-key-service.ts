@@ -199,7 +199,7 @@ export function securityActorColumns(
   };
 }
 
-/** The Drizzle surface {@link lockSecurityActor} reads through. */
+/** The Drizzle surface a row is read through under its lock. */
 interface ActorLockDb {
   select(fields: unknown): {
     from(table: unknown): {
@@ -1071,15 +1071,16 @@ export class ApiKeyService extends BaseService {
         // A key gone since it was read above (its maker's account deleted,
         // which takes the key with it) was not changed, and is not recorded.
         if (changedRows === 0) return;
+        const left = await this.keyAsLeftIn(tx, id);
         await recordApiKeyChange(
           tx,
           "api-key-updated",
           by,
           {
             id: existing.id,
-            name: (await this.keyNameIn(tx, id)) ?? input.name ?? existing.name,
+            name: left?.name ?? input.name ?? existing.name,
             tokenType: existing.tokenType,
-            roleId: existing.role?.id ?? null,
+            roleId: left ? left.roleId : (existing.role?.id ?? null),
             expiresAt: existing.expiresAt,
           },
           (["name", "description"] as const).filter(
@@ -1108,21 +1109,31 @@ export class ApiKeyService extends BaseService {
   }
 
   /**
-   * The key's name as the change in `tx` leaves it, read in that transaction
-   * after its update: a rename committed while the change waited on the key
-   * is the name now, and the update's own lock keeps any other from
-   * landing before the change commits.
+   * The key's name and role as the change in `tx` leaves them, read in that
+   * transaction after its update: a rename, or the key's role deleted, that
+   * committed while the change waited on the key is how the key stands now.
+   * Read under the row's exclusive lock, which the update already holds, so
+   * the read is never answered from a snapshot older than the update, as a
+   * plain read could be on MySQL inside a caller's transaction that had read
+   * before.
    */
-  private async keyNameIn(
+  private async keyAsLeftIn(
     tx: unknown,
     id: string
-  ): Promise<string | undefined> {
-    const [current] = (await (tx as typeof this.db)
-      .select({ name: this.apiKeysTable.name })
-      .from(this.apiKeysTable)
-      .where(eq(this.apiKeysTable.id, id))
-      .limit(1)) as Array<{ name: string }>;
-    return current?.name;
+  ): Promise<{ name: string; roleId: string | null } | undefined> {
+    const [current] = (await readUnderRowLock(
+      (tx as ActorLockDb)
+        .select({
+          name: this.apiKeysTable.name,
+          roleId: this.apiKeysTable.roleId,
+        })
+        .from(this.apiKeysTable)
+        .where(eq(this.apiKeysTable.id, id))
+        .limit(1),
+      rowLockServer(this.adapter, this.dialect),
+      "exclusive"
+    )) as Array<{ name: string; roleId: string | null }>;
+    return current;
   }
 
   /**
@@ -1180,11 +1191,12 @@ export class ApiKeyService extends BaseService {
           this.dialect
         );
         if (revoked === 0) return;
+        const left = await this.keyAsLeftIn(tx, id);
         await recordApiKeyChange(tx, "api-key-revoked", by, {
           id: existing.id,
-          name: (await this.keyNameIn(tx, id)) ?? existing.name,
+          name: left?.name ?? existing.name,
           tokenType: existing.tokenType,
-          roleId: existing.role?.id ?? null,
+          roleId: left ? left.roleId : (existing.role?.id ?? null),
           expiresAt: existing.expiresAt,
         });
       });

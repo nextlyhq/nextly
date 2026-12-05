@@ -19,6 +19,7 @@ import { asc, eq, inArray, or } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { getDialectTables } from "../../../database/index";
+import { Nextly } from "../../../direct-api/nextly";
 import { NextlyError } from "../../../errors";
 import {
   createTestNextly,
@@ -466,6 +467,75 @@ describe.each(getConfiguredTestDialects())(
           { actorKind: "apiKey", actorUserId: "sentinel", metadata: null },
         ]);
       }
+    });
+
+    /** The Direct API's users namespace, on an instance with `defaults`. */
+    function usersOn(defaults: Record<string, unknown>) {
+      return (
+        new Nextly(defaults) as unknown as {
+          users: {
+            delete: (args: Record<string, unknown>) => Promise<unknown>;
+          };
+        }
+      ).users;
+    }
+
+    /** Make an account to delete, and return its id. */
+    async function someone(email: string): Promise<string> {
+      const made = await users.createLocalUser({
+        email,
+        name: "Someone",
+        password: "TestPassword123!",
+        isActive: true,
+      });
+      return String(made.id);
+    }
+
+    /** Who the one deletion row for `gone` names. */
+    async function deletedBy(gone: string) {
+      return (await deletionRowsFor(gone)).map(row => [
+        row.actorKind,
+        row.actorUserId,
+      ]);
+    }
+
+    // Who a Direct API call is recorded as made by is who it is authorized
+    // as: the call's user over the instance's, read as a checked call reads
+    // them.
+    it("names the instance's default user on a Direct API users.delete that names none", async () => {
+      const gone = await someone("gone-default@test.local");
+
+      await usersOn({ user: { id: "sentinel" } }).delete({
+        id: gone,
+        overrideAccess: true,
+      });
+
+      expect(await deletedBy(gone)).toEqual([["staff", "sentinel"]]);
+    });
+
+    it("names a Direct API users.delete's own user over the instance's key, as a person", async () => {
+      const gone = await someone("gone-override@test.local");
+      const other = await someone("deleter@test.local");
+
+      // A user named without a key drops the instance's key scope.
+      await usersOn({
+        user: { id: "sentinel" },
+        actor: { actorType: "apiKey", permissions: ["delete-users"] },
+      }).delete({ id: gone, user: { id: other }, overrideAccess: true });
+
+      expect(await deletedBy(gone)).toEqual([["staff", other]]);
+    });
+
+    it("records a Direct API users.delete that clears the instance's user as core", async () => {
+      const gone = await someone("gone-cleared@test.local");
+
+      await usersOn({ user: { id: "sentinel" } }).delete({
+        id: gone,
+        user: undefined,
+        overrideAccess: true,
+      });
+
+      expect(await deletedBy(gone)).toEqual([["core", null]]);
     });
 
     it("records a deletion made by trusted server code as core's", async () => {

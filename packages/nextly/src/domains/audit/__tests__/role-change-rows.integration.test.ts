@@ -20,6 +20,7 @@ import { and, eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { getDialectTables } from "../../../database/index";
+import { Nextly } from "../../../direct-api/nextly";
 import { ServiceDispatcher } from "../../../dispatcher";
 import {
   createTestNextly,
@@ -59,7 +60,7 @@ interface Direct {
     update: (a: {
       id: string;
       data: Record<string, unknown>;
-      user?: { id: string };
+      user?: { id: string } | undefined;
       actor?: { actorType: "apiKey"; permissions: string[] };
       overrideAccess: boolean;
     }) => Promise<unknown>;
@@ -295,6 +296,77 @@ describe.each(getConfiguredTestDialects())(
           metadata: { roleId: i.role, role: "desk-editor" },
         },
       ]);
+    });
+
+    // Who a Direct API call is recorded as made by is who it is authorized
+    // as: the call's user over the instance's, read as a checked call reads
+    // them.
+    it("names the instance's default user on a Direct API users.update that names none", async () => {
+      const i = await boot(dialect);
+      const asAdmin = new Nextly({
+        user: { id: i.admin },
+      }) as unknown as Direct;
+
+      await asAdmin.users.update({
+        id: i.person,
+        data: { roles: [i.role] },
+        overrideAccess: true,
+      });
+
+      expect(
+        (await roleRows()).map(row => [
+          row.kind,
+          row.actorKind,
+          row.actorUserId,
+        ])
+      ).toEqual([["role-assigned", "staff", i.admin]]);
+    });
+
+    it("names a Direct API users.update's own user over the instance's key, as a person", async () => {
+      const i = await boot(dialect);
+      const other = await makeUser(handle!, "other@example.com");
+      const asAdminKey = new Nextly({
+        user: { id: i.admin },
+        actor: { actorType: "apiKey", permissions: ["update-users"] },
+      }) as unknown as Direct;
+
+      // A user named without a key drops the instance's key scope.
+      await asAdminKey.users.update({
+        id: i.person,
+        data: { roles: [i.role] },
+        user: { id: other },
+        overrideAccess: true,
+      });
+
+      expect(
+        (await roleRows()).map(row => [
+          row.kind,
+          row.actorKind,
+          row.actorUserId,
+        ])
+      ).toEqual([["role-assigned", "staff", other]]);
+    });
+
+    it("records a Direct API users.update that clears the instance's user as core", async () => {
+      const i = await boot(dialect);
+      const asAdmin = new Nextly({
+        user: { id: i.admin },
+      }) as unknown as Direct;
+
+      await asAdmin.users.update({
+        id: i.person,
+        data: { roles: [i.role] },
+        user: undefined,
+        overrideAccess: true,
+      });
+
+      expect(
+        (await roleRows()).map(row => [
+          row.kind,
+          row.actorKind,
+          row.actorUserId,
+        ])
+      ).toEqual([["role-assigned", "core", null]]);
     });
 
     it("names a key scope on the Direct API's users.update as the key, checked or trusted", async () => {

@@ -45,6 +45,7 @@ import { NEXTLY_ERROR_STATUS } from "../../errors/error-codes";
 import { NextlyError } from "../../errors/nextly-error";
 import { env } from "../../lib/env";
 import { getNextlyLogger } from "../../observability/logger";
+import { pluginTransactionInFlow } from "../../plugins/database/plugin-transaction-in-flow";
 import type { PrincipalRef } from "../../plugins/principals/types";
 import type { RowLockServer } from "../../shared/lib/row-lock";
 import type { SerializingAdapter } from "../../shared/lib/run-adapter-transaction";
@@ -63,6 +64,7 @@ import {
 } from "./erasure-aware-insert";
 import { runLockedWrite } from "./person-write";
 import {
+  holdsDeletionLock,
   principalDigestTablesOf,
   readPrincipalDigests,
   type PrincipalDigestDb,
@@ -847,6 +849,9 @@ async function writeRow(
   ) {
     return writeInMysqlSavepoint(tx, () => write(tx as ErasureAwareDb));
   }
+  if (joinsCaller && namesPerson) {
+    refuseRowLeavingItsTransaction(adapter, dialect, tx);
+  }
   return runLockedWrite(
     adapter,
     joinsCaller ? tx : adapter.getDrizzle(),
@@ -858,6 +863,36 @@ async function writeRow(
     // connection of its own, and outlive the change's rollback.
     { namesPerson, needsLock: joinsCaller || erasureNeedsLock(input) },
     "audit write"
+  );
+}
+
+/**
+ * Refuse a row naming a person, joined to the caller's transaction `tx`,
+ * while the calling flow is inside a plugin transaction that holds the
+ * deleted-people lock and `tx` is not that transaction. Such a row is
+ * written in the plugin's transaction, so as not to wait on the lock it
+ * holds (`runLockedWrite`), and would then commit with the plugin's work
+ * even when the change it records, in `tx`, rolls back. Nothing in Nextly
+ * passes `tx` with a person named; the refusal keeps the row from ever
+ * outliving its change. Escapes the writer, so the change fails.
+ */
+function refuseRowLeavingItsTransaction(
+  adapter: unknown,
+  dialect: SupportedDialect,
+  tx: unknown
+): void {
+  if (dialect === "sqlite") return;
+  const flow = pluginTransactionInFlow();
+  if (flow === undefined || !holdsDeletionLock(flow)) return;
+  if (runsOnOpenTransaction(adapter, tx)) return;
+  throw escaping(
+    NextlyError.internal({
+      logContext: {
+        reason: "audit-row-outside-its-transaction",
+        message:
+          "A security row naming a person was written with `tx` while the flow is in a plugin transaction holding the deleted-people lock, and `tx` is not that transaction. It would commit with the plugin's transaction, not the change.",
+      },
+    })
   );
 }
 
@@ -1015,6 +1050,13 @@ async function writeInMysqlSavepoint<R>(
   return result;
 }
 
+/** Whether `err` was marked to escape the writer ({@link escaping}). */
+function escapesWriter(err: unknown): boolean {
+  return (
+    typeof err === "object" && err !== null && endsCallersTransaction.has(err)
+  );
+}
+
 /** Report a row that could not be written, which the change goes on without. */
 function reportWriteFailure(event: AuditEvent, err: unknown): void {
   getNextlyLogger().warn({
@@ -1052,9 +1094,7 @@ export function buildAuditLogWriter(
         await offerRetentionPass(getService);
       } catch (err) {
         // The one failure that escapes: the caller's transaction is gone.
-        if (typeof err === "object" && err !== null) {
-          if (endsCallersTransaction.has(err)) throw err;
-        }
+        if (escapesWriter(err)) throw err;
         reportWriteFailure(event, err);
       }
     },
