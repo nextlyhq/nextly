@@ -111,6 +111,8 @@ const PAGES = "av_pages";
 /** Closed to super-admin in code: health or pay records, say. */
 const CLOSED = "av_closed";
 const HOME = "av-home";
+/** A Single whose read rule refuses everyone a super admin is not. */
+const LOCKED = "av-locked";
 /** Its read rule admits the entries titled "open", and no other. */
 const RULES = "av_rules";
 /** A collection since removed: no longer registered. */
@@ -179,6 +181,18 @@ interface Selects {
   };
 }
 
+/** The address a preview link's row may carry: never shown to a reader. */
+const HOME_URL = "https://example.test/preview/av-home?token=redacted";
+
+/** A preview link's row, as its writer records one for a Single. */
+const singlePreviewOf = (single: string, linkId: string) => ({
+  scope: "single",
+  single,
+  linkId,
+  generation: 1,
+  expiresAt: "2026-12-31T00:00:00.000Z",
+});
+
 /** A preview link's row, as its writer records one for a collection's entry. */
 const previewOf = (collection: string, entryId: string, linkId: string) => ({
   scope: "collection",
@@ -220,6 +234,11 @@ async function boot(dialect: TestDialect): Promise<Fixture> {
     ],
     singles: [
       defineSingle({ slug: HOME, fields: [text({ name: "headline" })] }),
+      defineSingle({
+        slug: LOCKED,
+        access: { read: () => false },
+        fields: [text({ name: "headline" })],
+      }),
     ],
   });
   current = t;
@@ -347,17 +366,30 @@ async function boot(dialect: TestDialect): Promise<Fixture> {
       "preview-link-minted",
       previewOf(CLOSED, closed, "pl-closed"),
     ],
-    // A Single's link records the Single, not which of its documents.
+    // A Single's links: judged by the Single's own read rule.
+    ["preview-home", "preview-link-minted", singlePreviewOf(HOME, "pl-home")],
     [
-      "preview-home",
+      "preview-home-revoked",
+      "preview-link-revoked",
+      { scope: "single", single: HOME, linkId: "pl-home-2", url: HOME_URL },
+    ],
+    [
+      "preview-home-all-revoked",
+      "preview-links-revoked",
+      { scope: "single", single: HOME, revoked: 2 },
+    ],
+    ["preview-locked", "preview-link-minted", singlePreviewOf(LOCKED, "pl-l")],
+    // A Single's link under a slug a collection holds now, and under one
+    // that names nothing: nothing can judge them.
+    [
+      "preview-single-now-collection",
       "preview-link-minted",
-      {
-        scope: "single",
-        single: HOME,
-        linkId: "pl-home",
-        generation: 1,
-        expiresAt: "2026-12-31T00:00:00.000Z",
-      },
+      singlePreviewOf(POSTS, "pl-now-collection"),
+    ],
+    [
+      "preview-single-gone",
+      "preview-link-minted",
+      singlePreviewOf("av-gone-single", "pl-gone-single"),
     ],
     ["preview-site-wide", "preview-links-revoked", { revoked: 3 }],
     [
@@ -477,6 +509,9 @@ const CONTENT = [
   "download-closed",
   "preview-closed",
   "rule-open",
+  "preview-home",
+  "preview-home-revoked",
+  "preview-home-all-revoked",
 ];
 /** The rows about the collection closed to super-admin's entries. */
 const CLOSED_ROWS = ["closed", "download-closed", "preview-closed"];
@@ -486,7 +521,8 @@ const API_KEY_ROWS = ["api-key-created", "api-key-updated", "api-key-revoked"];
 const UNJUDGEABLE = [
   "legacy-providers",
   "single-under-collection",
-  "preview-home",
+  "preview-single-now-collection",
+  "preview-single-gone",
   "download-gone",
   "removed-collection",
   "closed-gone",
@@ -506,8 +542,9 @@ describe.each(getConfiguredTestDialects())(
         // The closed collection's rows included, without the entry: the
         // next case says what is left of them.
         ...CONTENT,
-        // A super admin is not held to a collection's read rule.
+        // A super admin is not held to a collection's or a Single's read rule.
         "rule-hidden",
+        "preview-locked",
         // Settings, people, roles, keys, a plugin's row.
         "providers",
         "plugin-settings",
@@ -674,9 +711,8 @@ describe.each(getConfiguredTestDialects())(
     it("shows rows that might name a removed or replaced document to owners only, without it", async () => {
       // A legacy row under a settings area's name may be a removed
       // collection's document; a Single's row under a slug a collection now
-      // holds names a document no read check can be asked about; a Single's
-      // preview link does not record which of the Single's documents it was
-      // made for.
+      // holds names a document no read check can be asked about; so does a
+      // Single's preview link under such a slug, or under one naming nothing.
       const f = await boot(dialect);
       const stored = Object.fromEntries(
         f.rows.map(entry => [f.labelOf(entry), entry.row])
@@ -685,8 +721,8 @@ describe.each(getConfiguredTestDialects())(
         STORED_DETAIL
       );
       expect(
-        activityMetadataOf(stored["preview-home"]?.metadata)
-      ).toHaveProperty("linkId", "pl-home");
+        activityMetadataOf(stored["preview-single-gone"]?.metadata)
+      ).toHaveProperty("linkId", "pl-gone-single");
 
       const owner = Object.fromEntries(
         (await visibleActivityRows(f.rows, await viewerOf(f.owner))).map(
@@ -700,9 +736,14 @@ describe.each(getConfiguredTestDialects())(
           metadata: null,
         });
       }
-      const preview = activityMetadataOf(owner["preview-home"]?.metadata);
-      expect(preview).toMatchObject({ single: HOME });
-      expect(preview).not.toHaveProperty("linkId");
+      for (const label of [
+        "preview-single-now-collection",
+        "preview-single-gone",
+      ]) {
+        const preview = activityMetadataOf(owner[label]?.metadata);
+        expect(preview, label).toHaveProperty("single");
+        expect(preview, label).not.toHaveProperty("linkId");
+      }
 
       // A reader of the settings area and of the Single is shown none of them.
       for (const reader of [f.admin, f.editor]) {
@@ -710,13 +751,81 @@ describe.each(getConfiguredTestDialects())(
         for (const label of [
           "legacy-providers",
           "single-under-collection",
-          "preview-home",
+          "preview-single-now-collection",
+          "preview-single-gone",
         ]) {
           expect(seen).not.toContain(label);
         }
         // The control: the same reader sees the Single's own row.
         expect(seen).toContain("home");
       }
+    });
+
+    it("judges a Single's preview-link rows by the Single's read rule, without the link", async () => {
+      const f = await boot(dialect);
+      const singleRows = [
+        "preview-home",
+        "preview-home-revoked",
+        "preview-home-all-revoked",
+      ];
+      const stored = Object.fromEntries(
+        f.rows.map(entry => [f.labelOf(entry), entry.row])
+      );
+      // The control: what was stored held the link and its address.
+      expect(
+        activityMetadataOf(stored["preview-home"]?.metadata)
+      ).toHaveProperty("linkId", "pl-home");
+      expect(
+        activityMetadataOf(stored["preview-home-revoked"]?.metadata)
+      ).toMatchObject({ linkId: "pl-home-2", url: HOME_URL });
+
+      // Readers of the Single: each row, without the link or its address.
+      for (const reader of [f.admin, f.editor]) {
+        const shown = Object.fromEntries(
+          (await visibleActivityRows(f.rows, await viewerOf(reader))).map(
+            entry => [f.labelOf(entry), entry.row]
+          )
+        );
+        for (const label of singleRows) {
+          expect(shown[label], label).toBeDefined();
+          const metadata = activityMetadataOf(shown[label]?.metadata);
+          expect(metadata, label).toMatchObject({
+            scope: "single",
+            single: HOME,
+          });
+          expect(metadata, label).not.toHaveProperty("linkId");
+          expect(metadata, label).not.toHaveProperty("url");
+          expect(shown[label], label).toMatchObject({
+            kind: stored[label]?.kind,
+            actorUserId: stored[label]?.actorUserId,
+          });
+        }
+        expect(
+          activityMetadataOf(shown["preview-home"]?.metadata)
+        ).toMatchObject({ generation: 1 });
+        // The Single its read rule refuses them: not shown.
+        expect(shown["preview-locked"]).toBeUndefined();
+      }
+      // A person who reads no Single sees none of them.
+      const custom = await seenBy(f, f.custom);
+      for (const label of [...singleRows, "preview-locked"]) {
+        expect(custom).not.toContain(label);
+      }
+      // The owner: every row whole, the link included.
+      const owner = Object.fromEntries(
+        (await visibleActivityRows(f.rows, await viewerOf(f.owner))).map(
+          entry => [f.labelOf(entry), entry.row]
+        )
+      );
+      expect(
+        activityMetadataOf(owner["preview-home"]?.metadata)
+      ).toHaveProperty("linkId", "pl-home");
+      expect(
+        activityMetadataOf(owner["preview-home-revoked"]?.metadata)
+      ).toMatchObject({ linkId: "pl-home-2", url: HOME_URL });
+      expect(
+        activityMetadataOf(owner["preview-locked"]?.metadata)
+      ).toHaveProperty("linkId", "pl-l");
     });
 
     it("shows no rows, the owner's included, when a settings area's check fails", async () => {

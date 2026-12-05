@@ -248,8 +248,16 @@ type RowNeed =
   | { readonly kind: "lists"; readonly lists: readonly SystemList[] }
   /** The read of this settings area. */
   | { readonly kind: "area"; readonly area: string }
-  /** The read rule of this collection or Single, with no document named. */
-  | { readonly kind: "entity"; readonly slug: string }
+  /**
+   * The read rule of this collection or Single, with no document named. With
+   * `linkForOwnersOnly`, anyone but an owner is shown the row without the
+   * link it names.
+   */
+  | {
+      readonly kind: "entity";
+      readonly slug: string;
+      readonly linkForOwnersOnly?: true;
+    }
   /** The read rule of this document. */
   | { readonly kind: "document"; readonly ref: DocumentRef };
 
@@ -274,14 +282,19 @@ const AUDIT_KINDS_BY_LISTS: ReadonlyMap<string, readonly SystemList[]> =
     ["api-key-revoked", ["apiKeys"]],
   ]);
 
+/** The security rows about a preview link, made or ended. */
+const PREVIEW_LINK_KINDS: ReadonlySet<string> = new Set([
+  "preview-link-minted",
+  "preview-link-revoked",
+  "preview-links-revoked",
+]);
+
 /**
  * The security rows about one document: a preview link made or ended for it,
  * and a private file handed out from it.
  */
 const DOCUMENT_AUDIT_KINDS: ReadonlySet<string> = new Set([
-  "preview-link-minted",
-  "preview-link-revoked",
-  "preview-links-revoked",
+  ...PREVIEW_LINK_KINDS,
   "file.downloaded",
 ]);
 
@@ -295,22 +308,56 @@ function textOf(value: unknown): string | undefined {
  * (`collection` with `entryId`, or `id` for a download), in the language the
  * row names. `undefined` where it names none, as a site-wide revocation of
  * every preview link does.
- *
- * `null` for a Single's row (`single`): it records the Single, not which of
- * its documents, and a Single deleted and made again is a new document under
- * the same name. Judging it against today's document would show a removed
- * Single's links to the readers of its replacement, so nothing judges it.
  */
 function auditDocumentOf(
   metadata: Record<string, unknown> | null
-): DocumentRef | null | undefined {
+): DocumentRef | undefined {
   if (!metadata) return undefined;
-  if (textOf(metadata.single) !== undefined) return null;
   const locale = textOf(metadata.locale) ?? null;
   const slug = textOf(metadata.collection);
   const entryId = textOf(metadata.entryId) ?? textOf(metadata.id);
   if (slug === undefined || entryId === undefined) return undefined;
   return { kind: "collection", slug, entryId, locale };
+}
+
+/**
+ * What a security row about a Single needs of its reader.
+ *
+ * A preview link's row records the Single, not which of its documents, so it
+ * is judged by the Single's current read rule. A Single removed and made
+ * again under the same slug is judged by the new Single's rule: anyone but an
+ * owner is shown the row without the link's id and address, so all such a
+ * reader learns is that a link was made or ended, when and by whom. A slug
+ * that names no Single today, or one a collection now holds, and any other
+ * kind of row about a Single, is judged by nothing but an owner.
+ */
+function singleRowNeed(
+  kind: string,
+  slug: string,
+  documents: DocumentVisibilityScope
+): RowNeed {
+  return PREVIEW_LINK_KINDS.has(kind) && documents.kinds.get(slug) === "single"
+    ? { kind: "entity", slug, linkForOwnersOnly: true }
+    : { kind: "unjudgeable" };
+}
+
+/** What a security row about one document needs of its reader. */
+function documentRowNeed(
+  kind: string,
+  row: Record<string, unknown>,
+  documents: DocumentVisibilityScope
+): RowNeed {
+  const metadata = activityMetadataOf(row.metadata);
+  const single = textOf(metadata?.single);
+  if (single !== undefined) return singleRowNeed(kind, single, documents);
+  const ref = auditDocumentOf(metadata);
+  // No document named (a site-wide revocation): an owner's.
+  if (ref === undefined) return { kind: "owner" };
+  // One in a collection the site no longer has: nothing can judge it.
+  if (documents.kinds.get(ref.slug) !== ref.kind) {
+    return { kind: "unjudgeable" };
+  }
+  return { kind: "document", ref };
 }
 
 /** What a security row needs of its reader, by its kind. */
@@ -322,15 +369,7 @@ function auditNeed(
   const lists = AUDIT_KINDS_BY_LISTS.get(kind);
   if (lists) return { kind: "lists", lists };
   if (DOCUMENT_AUDIT_KINDS.has(kind)) {
-    const ref = auditDocumentOf(activityMetadataOf(row.metadata));
-    // No document named (a site-wide revocation): an owner's.
-    if (ref === undefined) return { kind: "owner" };
-    // A Single's row, or one in a collection the site no longer has: nothing
-    // can judge it.
-    if (ref === null || documents.kinds.get(ref.slug) !== ref.kind) {
-      return { kind: "unjudgeable" };
-    }
-    return { kind: "document", ref };
+    return documentRowNeed(kind, row, documents);
   }
   // A plugin's kind (`<plugin>.<name>`): plugins declare no permission for
   // their kinds, so the site settings read decides.
@@ -615,6 +654,25 @@ function refusedContent<T extends ActivityLogRow>(
   return content.closedToOwner.has(slug) ? [asClosedToOwners(entry)] : [];
 }
 
+/**
+ * A row judged by a collection's or Single's read rule, with no document
+ * named, as `viewer` is shown it: whole, without its link for anyone but an
+ * owner where the row says so, or as a refused row may still be shown.
+ */
+function shownForEntity<T extends ActivityLogRow>(
+  entry: T,
+  need: Extract<RowNeed, { kind: "entity" }>,
+  viewer: ResolvedViewer,
+  content: ContentVerdicts<T>
+): T[] {
+  if (!content.entities.has(need.slug)) {
+    return refusedContent(entry, need.slug, content);
+  }
+  return need.linkForOwnersOnly && !viewer.owner
+    ? [withoutDocumentFor(entry)]
+    : [entry];
+}
+
 /** `entry` as `viewer` is shown it, or nothing. */
 function shownAs<T extends ActivityLogRow>(
   { entry, need }: Judged<T>,
@@ -625,9 +683,7 @@ function shownAs<T extends ActivityLogRow>(
     case "unjudgeable":
       return viewer.owner ? [withoutDocumentFor(entry)] : [];
     case "entity":
-      return content.entities.has(need.slug)
-        ? [entry]
-        : refusedContent(entry, need.slug, content);
+      return shownForEntity(entry, need, viewer, content);
     case "document":
       return content.shown.has(entry)
         ? [entry]
