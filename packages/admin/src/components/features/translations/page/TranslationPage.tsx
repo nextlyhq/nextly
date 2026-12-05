@@ -676,6 +676,59 @@ function putSuggestionInField(
   view.editing.form.setValue(path, value, { shouldDirty: true });
 }
 
+/**
+ * What the translator may do with a suggestion held for the text at `path`:
+ * put it in the field — naming what the suggestion itself was made from, so
+ * the save records that rather than the source on screen — or take it off the
+ * document. Undefined where there is none, or where the reader may not change
+ * the text.
+ */
+function suggestionChoicesOf(
+  path: string,
+  suggested:
+    | {
+        id: string;
+        value: unknown;
+        sourceLocale: string;
+        sourceFingerprint: string;
+      }
+    | undefined,
+  writable: boolean,
+  view: ReturnType<typeof useTranslationView>,
+  props: PartProps
+):
+  | {
+      onUse: () => void;
+      onEdit: () => void;
+      onDismiss: () => void;
+    }
+  | undefined {
+  if (suggested === undefined || !writable) return undefined;
+  return {
+    onUse: () => {
+      view.sources.usedSuggestion(path, suggested);
+      putSuggestionInField(path, suggested.value, view);
+    },
+    onEdit: () => {
+      view.sources.usedSuggestion(path, suggested);
+      putSuggestionInField(path, suggested.value, view);
+    },
+    onDismiss: () => {
+      void dismissTranslationSuggestion(
+        documentPathOf(props.document),
+        suggested.id,
+        props.target.code
+      )
+        .then(() => props.reload?.())
+        .catch(error =>
+          toast.error(
+            apiErrorMessage(error, "The suggestion couldn't be dismissed.")
+          )
+        );
+    },
+  };
+}
+
 /** One field's row, or one text's inside a container, by its path. */
 function RowAt({
   props,
@@ -695,37 +748,13 @@ function RowAt({
   const unit = sources.unitAt(path);
   const suggested = unit?.suggestion ?? undefined;
   const writable = !readOnly && unit?.canEdit !== false;
-  const suggestionChoices =
-    suggested === undefined || !writable
-      ? undefined
-      : {
-          // The save says where the writing came from: the suggestion's own
-          // source, not the one on screen where they differ.
-          onUse: () => {
-            sources.usedSuggestion(path, suggested);
-            putSuggestionInField(path, suggested.value, view);
-          },
-          onEdit: () => {
-            sources.usedSuggestion(path, suggested);
-            putSuggestionInField(path, suggested.value, view);
-          },
-          onDismiss: () => {
-            void dismissTranslationSuggestion(
-              documentPathOf(props.document),
-              suggested.id,
-              props.target.code
-            )
-              .then(() => props.reload?.())
-              .catch(error =>
-                toast.error(
-                  apiErrorMessage(
-                    error,
-                    "The suggestion couldn't be dismissed."
-                  )
-                )
-              );
-          },
-        };
+  const suggestionChoices = suggestionChoicesOf(
+    path,
+    suggested,
+    writable,
+    view,
+    props
+  );
   return (
     <TranslationFieldRow
       translated={translated}
