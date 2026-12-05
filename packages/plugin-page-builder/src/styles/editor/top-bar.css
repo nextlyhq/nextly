@@ -67,6 +67,15 @@
   color: var(--nx-builder-text-muted);
 }
 
+/*
+ * The document's status pill, a word the crowded bar sets aside: a flex box,
+ * so the pill sits in the row as it does on its own.
+ */
+.nx-pb-top-bar__status {
+  display: flex;
+  flex-shrink: 0;
+}
+
 /* A square button holding only its icon. */
 .nx-pb-top-bar__icon-button {
   width: var(--nx-builder-control-height);
@@ -96,12 +105,15 @@
 }
 
 /*
- * Keyboard focus draws no outline here. The bar's text size is the builder's
- * own top-bar rule's, which sets every button in the bar.
+ * Keyboard focus draws a 2px ring in the ring colour, as the bar's other
+ * buttons do, offset so it reads clear of a hovered fill. An outline rather
+ * than a shadow, so forced colours keep it. The bar's text size is the
+ * builder's own top-bar rule's, which sets every button in the bar.
  */
 .nx-pb-title-switcher:focus-visible,
 .nx-pb-history__button:focus-visible {
-  outline-style: none;
+  outline: 2px solid var(--nx-ring);
+  outline-offset: 2px;
 }
 
 .nx-pb-title-switcher__menu {
