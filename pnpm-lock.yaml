@@ -998,6 +998,64 @@ importers:
         specifier: ^5.0.5
         version: 5.0.5(@types/node@22.20.5)(@vitest/coverage-v8@5.0.5)(@vitest/ui@5.0.5)(jsdom@27.1.0(supports-color@7.2.0))(vite@7.3.7(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.32.0)(terser@5.44.1)(tsx@4.21.0)(yaml@2.8.3))
 
+  packages/ai:
+    dependencies:
+      '@ai-sdk/amazon-bedrock':
+        specifier: 5.0.152
+        version: 5.0.152(zod@4.6.7)
+      '@ai-sdk/anthropic':
+        specifier: 4.0.113
+        version: 4.0.113(zod@4.6.7)
+      '@ai-sdk/azure':
+        specifier: 4.0.135
+        version: 4.0.135(zod@4.6.7)
+      '@ai-sdk/gateway':
+        specifier: 4.0.160
+        version: 4.0.160(zod@4.6.7)
+      '@ai-sdk/google':
+        specifier: 4.0.130
+        version: 4.0.130(zod@4.6.7)
+      '@ai-sdk/mistral':
+        specifier: 4.0.93
+        version: 4.0.93(zod@4.6.7)
+      '@ai-sdk/openai':
+        specifier: 4.0.127
+        version: 4.0.127(zod@4.6.7)
+      '@ai-sdk/openai-compatible':
+        specifier: 3.0.98
+        version: 3.0.98(zod@4.6.7)
+      ai:
+        specifier: 7.0.187
+        version: 7.0.187(zod@4.6.7)
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@nextlyhq/adapter-sqlite':
+        specifier: workspace:*
+        version: link:../adapter-sqlite
+      '@nextlyhq/plugin-sdk':
+        specifier: workspace:*
+        version: link:../plugin-sdk
+      '@nextlyhq/tsconfig':
+        specifier: workspace:*
+        version: link:../tsconfig
+      '@types/node':
+        specifier: ^22.20.5
+        version: 22.20.5
+      nextly:
+        specifier: workspace:*
+        version: link:../nextly
+      tsdown:
+        specifier: ^0.23.1
+        version: 0.23.1(@arethetypeswrong/core@0.18.5)(publint@0.3.18)(tsx@4.21.0)(typescript@7.0.2)
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
+      vitest:
+        specifier: ^5.0.5
+        version: 5.0.5(@types/node@22.20.5)(@vitest/coverage-v8@5.0.5)(@vitest/ui@5.0.5)(jsdom@27.1.0(supports-color@7.2.0))(vite@7.3.7(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.32.0)(terser@5.44.1)(tsx@4.21.0)(yaml@2.8.3))
+
   packages/blocks-engine:
     dependencies:
       css-tree:
@@ -2226,6 +2284,74 @@ packages:
 
   '@adobe/css-tools@4.4.4':
     resolution: {integrity: sha512-Elp+iwUx5rN5+Y8xLt5/GRoG20WGoDCQ/1Fb+1LiGtvwbDavuSk0jhD/eZdckHAuzcDzccnkv+rEjyWfRx18gg==}
+
+  '@ai-sdk/amazon-bedrock@5.0.152':
+    resolution: {integrity: sha512-bVaS5bf2FuhWADSODwZawt9RJ4XYbI4oscWPTMKP0Law+53QstmQd6hKl9qS/kIKP6YRh0rY4Hbol2En/Vpcnw==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      zod: ^3.25.76 || ^4.1.8
+
+  '@ai-sdk/anthropic@4.0.113':
+    resolution: {integrity: sha512-suUNIYg845/2cFPp2iHZLZWTwdYyB5poipxIPJVEIEh2Li/Ps1s0DtQkc8QZLoqgOXg7nEltVl7zlmdPryLG0Q==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      zod: ^3.25.76 || ^4.1.8
+
+  '@ai-sdk/azure@4.0.135':
+    resolution: {integrity: sha512-2e2CkurYR4rPMCCZ/AAzSEWOoTucOnqU/n4L7l2mUaKpH87LDRuhVlpCh1+0zt39iQ5SBgFNmaaxowgMZjIC4g==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      zod: ^3.25.76 || ^4.1.8
+
+  '@ai-sdk/deepseek@3.0.93':
+    resolution: {integrity: sha512-eJ8uQiPBsIgg5VZ+fftfMFw33WbskJpd52uTY6Gc8D1NrE0aPCEIVwU4GNIDZkYOWQPs34auMuvjU13kYw+Xfw==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      zod: ^3.25.76 || ^4.1.8
+
+  '@ai-sdk/gateway@4.0.160':
+    resolution: {integrity: sha512-CE5n2rOyNNcxX3Ao2NndCDXGnb7jhikeM581XPkzlIh1U6iOayZAibbcTDNRPdI5cWa5Ei4QNjN4ZuJWmt+IGA==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      zod: ^3.25.76 || ^4.1.8
+
+  '@ai-sdk/google@4.0.130':
+    resolution: {integrity: sha512-IPj+56euGGY35jnV+mmMwAgo78dPBIF64TjO1nrVryQzAwfNuyeK9Y8XxpfDhG3n+fnXSBDqWUr7Fhfg5sA03w==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      zod: ^3.25.76 || ^4.1.8
+
+  '@ai-sdk/mistral@4.0.93':
+    resolution: {integrity: sha512-CUX8UpGZObPhoc1bhLdZMAbSRglKXMUbZs4qToYXe4dkqMm1pezXl1iuiopltAOW3yFDtxb9aqsMq6e5268cYA==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      livekit-client: ^2.23.0
+      zod: ^3.25.76 || ^4.1.8
+    peerDependenciesMeta:
+      livekit-client:
+        optional: true
+
+  '@ai-sdk/openai-compatible@3.0.98':
+    resolution: {integrity: sha512-u2v3HEoPsDo2Y+m5bHXHe3gZGTIq8D+EG5hVEa2325+ZH6GsER5NjutSejq/ll8VdKYWw9havDAJRj8g7XGMkw==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      zod: ^3.25.76 || ^4.1.8
+
+  '@ai-sdk/openai@4.0.127':
+    resolution: {integrity: sha512-PaHEWnldgPuWD2nvWf7oWO6wmxnRrcOqHfzlA23vp/RurkDT/78okV6vUYT49/B5pER7rwEpyQmF/Hl78HFuhQ==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      zod: ^3.25.76 || ^4.1.8
+
+  '@ai-sdk/provider-utils@5.0.87':
+    resolution: {integrity: sha512-sBCPLn2nKKgBw6p5Fn/w5CmNnBQaKfAcsQYe4MC2oNur87lz8/ZtwT/EM1lEqzFkqLyK4HQGxfjz+pPRkzmCzQ==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      zod: ^3.25.76 || ^4.1.8
+
+  '@ai-sdk/provider@4.0.40':
+    resolution: {integrity: sha512-NtOF+ZFG6L1LIADoPAWy3yKMJgUOMlnB26eF/Qo9G5rMT6QkorqjJ03jX+i0t0Qm8fpC6ZkL7cInn92r6cmngA==}
+    engines: {node: '>=22'}
 
   '@alloc/quick-lru@5.2.0':
     resolution: {integrity: sha512-UrcABB+4bUrFABwbluTIBErXwvbsU/V7TZWfmbgJfbkwiBuziS9gxdODUyuiecfdGQ85jglMW6juS3+z5TsKLw==}
@@ -5219,8 +5345,16 @@ packages:
     resolution: {integrity: sha512-i0dk2t5B+CwV/dcJdUHILYkOQF5lof8f44dFCfDWToGCxjT9YQ+CgHqTAvJxzc3+zqQwm2QtVoJ5IqiNar/CnQ==}
     engines: {node: '>=18.0.0'}
 
+  '@smithy/core@3.41.1':
+    resolution: {integrity: sha512-24LyiHSY0R/MLcbTylurWXU6Uy4lzI6KJgsdzxkNnjT9/OLWc2zGPb/3k5AM1f0vcgCGrExanUG339t+TBiIrA==}
+    engines: {node: '>=18.0.0'}
+
   '@smithy/credential-provider-imds@4.4.10':
     resolution: {integrity: sha512-MJenAe4OKRZUo1LdYYFDCsSHxaHvInIU/z52GsheO9vl1/VSySVCr0zkyKD6TFiGkSUaWGxvKZ/70OvgUZR5HQ==}
+    engines: {node: '>=18.0.0'}
+
+  '@smithy/eventstream-codec@4.5.2':
+    resolution: {integrity: sha512-u4EAkaviMcQYlorFSnxFUgF/Dnbgiu2TzGmqOU4h3CL4MbvrYyNCXpFkcBwvAEU11EvspKX2zzS2uX7q+43VdQ==}
     engines: {node: '>=18.0.0'}
 
   '@smithy/fetch-http-handler@5.6.7':
@@ -5237,6 +5371,14 @@ packages:
 
   '@smithy/types@4.16.1':
     resolution: {integrity: sha512-0JFs3V2y2M9tKW5na/qxe69Zv+uxLMO7QBbhxF/FHu/Gp2NFZAAL9tWl9PU02xxo07pb3G9FTyjNc6D5uZrJIg==}
+    engines: {node: '>=18.0.0'}
+
+  '@smithy/types@4.20.0':
+    resolution: {integrity: sha512-lCA6QG22dPk9ecHbv91jDQZsmtPUjdS1aE2Il6NNPqe7DrYc0dZQi6DhcESk2KYXH2sp5xbAcGdYMZDFnuzA2A==}
+    engines: {node: '>=18.0.0'}
+
+  '@smithy/util-utf8@4.5.2':
+    resolution: {integrity: sha512-7wNWV7SugHpcMA7uzEawJNpE0GrasXM7a9E+1+Wm6NxVuDClESac/AKt+G7jMZNUz5vBLWqKlqVV7Sv7AtUr6Q==}
     engines: {node: '>=18.0.0'}
 
   '@standard-schema/spec@1.0.0-beta.4':
@@ -5904,6 +6046,10 @@ packages:
       ws:
         optional: true
 
+  '@vercel/oidc@3.2.0':
+    resolution: {integrity: sha512-UycprH3T6n3jH0k44NHMa7pnFHGu/N05MjojYr+Mc6I7obkoLIJujSWwin1pCvdy/eOxrI/l3uDLQsmcrOb4ug==}
+    engines: {node: '>= 20'}
+
   '@vercel/oidc@3.8.10':
     resolution: {integrity: sha512-sPw1kIfQEA6/2dB+zlAJHnhhNBRJ8t/t4HfFvKO+g0EPBA7NbCKyGovuhgAV6Mnl865ka7HqCEguIy596czdAw==}
     engines: {node: '>= 20'}
@@ -5959,6 +6105,9 @@ packages:
 
   '@vitest/utils@5.0.5':
     resolution: {integrity: sha512-/rBu7gzLDQI/SC79Tn98b5DwOgaHU/Gt4I9OVeP3YofzNaYtbImRCOJQmT1S6vOJg9gEIlWC+r3QxKkjuSa1nQ==}
+
+  '@workflow/serde@4.1.0':
+    resolution: {integrity: sha512-pav4F2BoirECWR7Nf1TKt+2eETcBj7jj4cBefQ8VXQCA6NPkaKeLfj/zMgi+3zYV5ZIBT4GuUiphsj0/b9hPQQ==}
 
   '@yuku-core/binding-android-arm64@0.19.0':
     resolution: {integrity: sha512-wdL2XmTiZixAOaHk9Z0JJZ8u9Qm8d333Zjpc6gaxXFX+UR5BlsfxZ7a2+2Rm71pamppsPYGUGFq2oVLbh6DISw==}
@@ -6046,6 +6195,12 @@ packages:
   agent-base@7.1.4:
     resolution: {integrity: sha512-MnA+YT8fwfJPgBx3m60MNqakm30XOkyIoH1y6huTQvC0PwZG7ki8NacLBcrPbNoo8vEZy7Jpuk7+jMO+CUovTQ==}
     engines: {node: '>= 14'}
+
+  ai@7.0.187:
+    resolution: {integrity: sha512-/y9UgXmbqHSFdHjOMxBd5Q015rkopcGmmUYHUCZayN+N8qAd0FZBRxRw5pp6xck4KwmTLGksYlSP+lnB/TAxcw==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      zod: ^3.25.76 || ^4.1.8
 
   ajv-formats@3.0.1:
     resolution: {integrity: sha512-8iUql50EUR+uUcdRQ3HDqa6EVyo3docL8g5WJ3FNcWmu62IbkGUue/pEyLBW8VGKKucTPgqeks4fIU1DA4yowQ==}
@@ -6144,6 +6299,9 @@ packages:
   aws-ssl-profiles@1.1.2:
     resolution: {integrity: sha512-NZKeq9AfyQvEeNlN0zSYAaWrmBffJh3IELMZfRpJVWgrpEbtEpnjvzqBPf+mxoI287JohRDoa+/nsfqqiZmF6g==}
     engines: {node: '>= 6.0.0'}
+
+  aws4fetch@1.0.20:
+    resolution: {integrity: sha512-/djoAN709iY65ETD6LKCtyyEI04XIBP5xVvfmNxsEP0uJB5tyaGBztSryRr4HqMStr9R06PisQE7m9zDTXKu6g==}
 
   axe-core@4.14.1:
     resolution: {integrity: sha512-FHfa+lmNjQZfJz1q8wKqIDwC6DExcHt/pkjNQb09a3NPjCKg2rhu5qb2S4r76ASyFNNtuFooJpZe37OgudVGtQ==}
@@ -7431,6 +7589,9 @@ packages:
 
   json-schema-typed@8.0.2:
     resolution: {integrity: sha512-fQhoXdcvc3V28x7C7BMs4P5+kNlgUURe2jmUT1T//oBRMDrqy1QPelJimwZGo7Hg9VPV3EQV5Bnq4hbFy2vetA==}
+
+  json-schema@0.4.0:
+    resolution: {integrity: sha512-es94M3nTIfsEPisRafak+HDLfHXnKBhV3vU5eqPcS3flIWqcxJWgXHXiey3YrpaNsanY5ei1VoYEbOzijuq9BA==}
 
   json-stable-stringify-without-jsonify@1.0.1:
     resolution: {integrity: sha512-Bdboy+l7tA3OGW6FjyFHWkP5LuByj1Tk33Ljyq0axyzdk9//JSi2u3fP1QSmd1KNwq6VOKYGlAu87CisVir6Pw==}
@@ -9405,6 +9566,80 @@ snapshots:
   '@acemir/cssom@0.9.31': {}
 
   '@adobe/css-tools@4.4.4': {}
+
+  '@ai-sdk/amazon-bedrock@5.0.152(zod@4.6.7)':
+    dependencies:
+      '@ai-sdk/anthropic': 4.0.113(zod@4.6.7)
+      '@ai-sdk/openai': 4.0.127(zod@4.6.7)
+      '@ai-sdk/provider': 4.0.40
+      '@ai-sdk/provider-utils': 5.0.87(zod@4.6.7)
+      '@smithy/eventstream-codec': 4.5.2
+      '@smithy/util-utf8': 4.5.2
+      aws4fetch: 1.0.20
+      zod: 4.6.7
+
+  '@ai-sdk/anthropic@4.0.113(zod@4.6.7)':
+    dependencies:
+      '@ai-sdk/provider': 4.0.40
+      '@ai-sdk/provider-utils': 5.0.87(zod@4.6.7)
+      zod: 4.6.7
+
+  '@ai-sdk/azure@4.0.135(zod@4.6.7)':
+    dependencies:
+      '@ai-sdk/deepseek': 3.0.93(zod@4.6.7)
+      '@ai-sdk/openai': 4.0.127(zod@4.6.7)
+      '@ai-sdk/provider': 4.0.40
+      '@ai-sdk/provider-utils': 5.0.87(zod@4.6.7)
+      zod: 4.6.7
+
+  '@ai-sdk/deepseek@3.0.93(zod@4.6.7)':
+    dependencies:
+      '@ai-sdk/provider': 4.0.40
+      '@ai-sdk/provider-utils': 5.0.87(zod@4.6.7)
+      zod: 4.6.7
+
+  '@ai-sdk/gateway@4.0.160(zod@4.6.7)':
+    dependencies:
+      '@ai-sdk/provider': 4.0.40
+      '@ai-sdk/provider-utils': 5.0.87(zod@4.6.7)
+      '@vercel/oidc': 3.2.0
+      zod: 4.6.7
+
+  '@ai-sdk/google@4.0.130(zod@4.6.7)':
+    dependencies:
+      '@ai-sdk/provider': 4.0.40
+      '@ai-sdk/provider-utils': 5.0.87(zod@4.6.7)
+      zod: 4.6.7
+
+  '@ai-sdk/mistral@4.0.93(zod@4.6.7)':
+    dependencies:
+      '@ai-sdk/provider': 4.0.40
+      '@ai-sdk/provider-utils': 5.0.87(zod@4.6.7)
+      zod: 4.6.7
+
+  '@ai-sdk/openai-compatible@3.0.98(zod@4.6.7)':
+    dependencies:
+      '@ai-sdk/provider': 4.0.40
+      '@ai-sdk/provider-utils': 5.0.87(zod@4.6.7)
+      zod: 4.6.7
+
+  '@ai-sdk/openai@4.0.127(zod@4.6.7)':
+    dependencies:
+      '@ai-sdk/provider': 4.0.40
+      '@ai-sdk/provider-utils': 5.0.87(zod@4.6.7)
+      zod: 4.6.7
+
+  '@ai-sdk/provider-utils@5.0.87(zod@4.6.7)':
+    dependencies:
+      '@ai-sdk/provider': 4.0.40
+      '@standard-schema/spec': 1.1.0
+      '@workflow/serde': 4.1.0
+      eventsource-parser: 3.1.1
+      zod: 4.6.7
+
+  '@ai-sdk/provider@4.0.40':
+    dependencies:
+      json-schema: 0.4.0
 
   '@alloc/quick-lru@5.2.0': {}
 
@@ -12356,10 +12591,20 @@ snapshots:
       '@smithy/types': 4.16.1
       tslib: 2.8.1
 
+  '@smithy/core@3.41.1':
+    dependencies:
+      '@smithy/types': 4.20.0
+      tslib: 2.8.1
+
   '@smithy/credential-provider-imds@4.4.10':
     dependencies:
       '@smithy/core': 3.29.5
       '@smithy/types': 4.16.1
+      tslib: 2.8.1
+
+  '@smithy/eventstream-codec@4.5.2':
+    dependencies:
+      '@smithy/core': 3.41.1
       tslib: 2.8.1
 
   '@smithy/fetch-http-handler@5.6.7':
@@ -12382,6 +12627,15 @@ snapshots:
 
   '@smithy/types@4.16.1':
     dependencies:
+      tslib: 2.8.1
+
+  '@smithy/types@4.20.0':
+    dependencies:
+      tslib: 2.8.1
+
+  '@smithy/util-utf8@4.5.2':
+    dependencies:
+      '@smithy/core': 3.41.1
       tslib: 2.8.1
 
   '@standard-schema/spec@1.0.0-beta.4': {}
@@ -12953,6 +13207,8 @@ snapshots:
       '@aws-sdk/credential-provider-web-identity': 3.972.65
       ws: 8.21.3
 
+  '@vercel/oidc@3.2.0': {}
+
   '@vercel/oidc@3.8.10':
     dependencies:
       '@vercel/cli-config': 0.3.1
@@ -13026,6 +13282,8 @@ snapshots:
       convert-source-map: 2.0.0
       tinyrainbow: 3.2.0
 
+  '@workflow/serde@4.1.0': {}
+
   '@yuku-core/binding-android-arm64@0.19.0':
     optional: true
 
@@ -13076,6 +13334,13 @@ snapshots:
   acorn@8.15.0: {}
 
   agent-base@7.1.4: {}
+
+  ai@7.0.187(zod@4.6.7):
+    dependencies:
+      '@ai-sdk/gateway': 4.0.160(zod@4.6.7)
+      '@ai-sdk/provider': 4.0.40
+      '@ai-sdk/provider-utils': 5.0.87(zod@4.6.7)
+      zod: 4.6.7
 
   ajv-formats@3.0.1(ajv@8.20.0):
     optionalDependencies:
@@ -13163,6 +13428,8 @@ snapshots:
       postcss-value-parser: 4.2.0
 
   aws-ssl-profiles@1.1.2: {}
+
+  aws4fetch@1.0.20: {}
 
   axe-core@4.14.1: {}
 
@@ -14365,6 +14632,8 @@ snapshots:
   json-schema-traverse@1.0.0: {}
 
   json-schema-typed@8.0.2: {}
+
+  json-schema@0.4.0: {}
 
   json-stable-stringify-without-jsonify@1.0.1: {}
 

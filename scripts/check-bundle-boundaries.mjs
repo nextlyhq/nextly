@@ -21,6 +21,7 @@
  *   node scripts/check-bundle-boundaries.mjs [--root <dir>]
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { dirname, join, posix, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -32,6 +33,7 @@ import {
 
 import { exportTargets } from "../packages/admin/scripts/check-published-build.mjs";
 
+import { isAILibrary } from "./check-core-ai-libraries.mjs";
 import { isCliEntry } from "./cli-entry.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -89,6 +91,176 @@ export const TEST_ENTRIES = [
     sources: ["src/testing.ts", "src/testing/admin.ts"],
   },
 ];
+
+/**
+ * The AI and MCP libraries stay out of what a site without `@nextlyhq/ai` builds.
+ *
+ * `check-core-ai-libraries.mjs` keeps every library on its list out of core's resolved dependency
+ * tree. This reads the other side, the built output: no chunk or declaration file of the packages
+ * every site is built from (`siteRoots` and the workspace packages they install, as their manifests
+ * say) imports one of those libraries or `owner` (by `import`, `export`, `import()` or `require`),
+ * or holds the AI SDK bundled in, found by `marker`. Code bundled in is what a dependency tree
+ * cannot show.
+ *
+ * `marker` is the tag every error of the SDK carries. It is checked against `sdk` as installed for
+ * `owner`, which must declare it, so a rename upstream fails this rule rather than leaving it
+ * matching nothing.
+ */
+export const AI_OUTPUT = {
+  owner: "packages/ai",
+  sdk: "ai",
+  marker: "vercel.ai.error",
+  siteRoots: ["packages/nextly", "packages/admin"],
+};
+
+/** Dependency fields a published manifest can install a package through. */
+const INSTALLING_FIELDS = [
+  "dependencies",
+  "peerDependencies",
+  "optionalDependencies",
+];
+
+/** Every package under `base/packages`, by name: its directory from `base` and its manifest. */
+function workspacePackages(base) {
+  const found = new Map();
+  for (const entry of readdirSync(join(base, "packages"), {
+    withFileTypes: true,
+  })) {
+    const manifestPath = join(base, "packages", entry.name, "package.json");
+    if (!entry.isDirectory() || !existsSync(manifestPath)) continue;
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+    found.set(manifest.name, { dir: `packages/${entry.name}`, manifest });
+  }
+  return found;
+}
+
+/** The directories of `roots` and every workspace package they install, sorted. */
+export function siteBuiltFrom(workspace, roots) {
+  const byDir = new Map([...workspace].map(([name, pkg]) => [pkg.dir, name]));
+  const seen = new Set();
+  const queue = roots.map(dir => byDir.get(dir) ?? dir);
+  while (queue.length > 0) {
+    const name = queue.shift();
+    const pkg = workspace.get(name);
+    if (pkg === undefined || seen.has(pkg.dir)) continue;
+    seen.add(pkg.dir);
+    for (const field of INSTALLING_FIELDS)
+      queue.push(...Object.keys(pkg.manifest[field] ?? {}));
+  }
+  return [...seen].sort();
+}
+
+/**
+ * The module specifiers a built file names: those `specifiersOf` reads, and every `require` of a
+ * literal, which a CommonJS chunk loads its dependencies by.
+ */
+function builtSpecifiersOf(code, fileName) {
+  const found = specifiersOf(code, fileName);
+  walk(parseSource(code, fileName).program, node => {
+    if (
+      node.type === "CallExpression" &&
+      node.callee?.type === "Identifier" &&
+      node.callee.name === "require"
+    ) {
+      const source = literalText(node.arguments?.[0]);
+      if (source) found.add(source);
+    }
+  });
+  return found;
+}
+
+/** The package a bare specifier names: `@scope/name` or `name`, without its subpath. */
+function packageOf(specifier) {
+  const segments = specifier.split("/");
+  return specifier.startsWith("@")
+    ? segments.slice(0, 2).join("/")
+    : segments[0];
+}
+
+/** What a built file of a site's package carries of the AI libraries, one line per problem. */
+function aiCarriedBy(file, base, rule, ownerName) {
+  const text = readFileSync(file, "utf8");
+  const rel = relative(base, file).split("\\").join("/");
+  const problems = [];
+  if (text.includes(rule.marker))
+    problems.push(`${rel} holds the AI SDK bundled in ("${rule.marker}")`);
+  for (const source of builtSpecifiersOf(text, file)) {
+    if (isAILibrary(packageOf(source)) || names(source, ownerName))
+      problems.push(`${rel} imports ${source}`);
+  }
+  return problems;
+}
+
+/**
+ * The control's problems: the owner must declare the SDK, and the SDK as installed for it must hold
+ * the marker, or the scan below would match nothing and pass.
+ */
+function sdkMarkerProblems(base, rule, owner) {
+  if (!INSTALLING_FIELDS.some(field => owner.manifest[field]?.[rule.sdk])) {
+    return [
+      `${rule.owner} does not declare ${rule.sdk}: is it still the AI SDK's name?`,
+    ];
+  }
+  let sdkDir;
+  try {
+    sdkDir = dirname(
+      createRequire(join(base, rule.owner, "package.json")).resolve(
+        `${rule.sdk}/package.json`
+      )
+    );
+  } catch {
+    return [`${rule.sdk} is not installed for ${rule.owner}: run pnpm install`];
+  }
+  const holdsMarker = filesUnder(join(sdkDir, "dist"), name =>
+    /\.[cm]?js$/.test(name)
+  ).some(file => readFileSync(file, "utf8").includes(rule.marker));
+  return holdsMarker
+    ? []
+    : [
+        `${rule.sdk} as installed for ${rule.owner} does not hold "${rule.marker}": is it still the SDK's marker?`,
+      ];
+}
+
+/** What the built output of one package a site is built from carries, or that it is not built. */
+function packageOutputProblems(base, dir, rule, ownerName) {
+  const files = filesUnder(join(base, dir, "dist"), name =>
+    /\.(?:[cm]?js|d\.[cm]?ts)$/.test(name)
+  );
+  if (files.length === 0)
+    return [`${dir} is not built: its dist holds no file to read`];
+  return files.sort().flatMap(file => aiCarriedBy(file, base, rule, ownerName));
+}
+
+/**
+ * What is wrong with the AI libraries' boundary in the built output of the checkout at `base`, one
+ * line per problem; empty when it holds.
+ */
+export function aiOutputProblems(base = root, rule = AI_OUTPUT) {
+  const workspace = workspacePackages(base);
+  const ownerEntry = [...workspace].find(([, pkg]) => pkg.dir === rule.owner);
+  if (ownerEntry === undefined) return [`${rule.owner} holds no package`];
+  const [ownerName, owner] = ownerEntry;
+
+  const packageDirs = new Set([...workspace.values()].map(pkg => pkg.dir));
+  const site = siteBuiltFrom(workspace, rule.siteRoots);
+  return [
+    ...sdkMarkerProblems(base, rule, owner),
+    ...rule.siteRoots
+      .filter(dir => !packageDirs.has(dir))
+      .map(
+        dir =>
+          `${dir} holds no package, so what a site is built from is not read`
+      ),
+    ...(site.includes(rule.owner)
+      ? [
+          `every site is built from ${rule.owner}: ${rule.siteRoots.join(" or ")} installs it`,
+        ]
+      : []),
+    ...site
+      .filter(dir => dir !== rule.owner)
+      .flatMap(dir => packageOutputProblems(base, dir, rule, ownerName)),
+  ];
+}
 
 /** Every file under `dir` whose name passes `keep`, as absolute paths. */
 export function filesUnder(dir, keep) {
@@ -343,40 +515,49 @@ export function testEntryProblems(spec, base = root) {
   ];
 }
 
+/**
+ * Prints one check's verdict: its passing line when `problems` is empty, else its failing line and
+ * each problem. Answers whether it failed.
+ */
+function reported(problems, passing, failing) {
+  if (problems.length === 0) {
+    console.log(`bundle-boundaries: OK — ${passing}`);
+    return false;
+  }
+  console.error(`bundle-boundaries: ${failing}:`);
+  for (const problem of problems) console.error(`  ${problem}`);
+  return true;
+}
+
 /** Checks every boundary and returns the exit code: 0 when all hold, 1 when one does not. */
 export function main(
   base = root,
   boundaries = BOUNDARIES,
-  testEntries = TEST_ENTRIES
+  testEntries = TEST_ENTRIES,
+  aiRule = AI_OUTPUT
 ) {
-  let failed = 0;
-  for (const spec of testEntries) {
-    const problems = testEntryProblems(spec, base);
-    if (problems.length === 0) {
-      console.log(
-        `bundle-boundaries: OK — ${spec.packageDir}'s test entries stay out of its production build`
-      );
-      continue;
-    }
-    failed += 1;
-    console.error(
-      `bundle-boundaries: ${spec.packageDir}'s test entries reach production:`
-    );
-    for (const problem of problems) console.error(`  ${problem}`);
-  }
-  for (const boundary of boundaries) {
-    const problems = boundaryProblems(boundary, base);
-    if (problems.length === 0) {
-      console.log(
-        `bundle-boundaries: OK — the ${boundary.name} loads only where a view asks for it`
-      );
-      continue;
-    }
-    failed += 1;
-    console.error(`bundle-boundaries: the ${boundary.name} is out of bounds:`);
-    for (const problem of problems) console.error(`  ${problem}`);
-  }
-  return failed === 0 ? 0 : 1;
+  const failures = [
+    reported(
+      aiOutputProblems(base, aiRule),
+      "the AI libraries stay in @nextlyhq/ai, out of every site built without it",
+      "an AI library reaches a site that did not add @nextlyhq/ai"
+    ),
+    ...testEntries.map(spec =>
+      reported(
+        testEntryProblems(spec, base),
+        `${spec.packageDir}'s test entries stay out of its production build`,
+        `${spec.packageDir}'s test entries reach production`
+      )
+    ),
+    ...boundaries.map(boundary =>
+      reported(
+        boundaryProblems(boundary, base),
+        `the ${boundary.name} loads only where a view asks for it`,
+        `the ${boundary.name} is out of bounds`
+      )
+    ),
+  ];
+  return failures.includes(true) ? 1 : 0;
 }
 
 if (isCliEntry(import.meta.url)) {

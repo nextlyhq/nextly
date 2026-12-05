@@ -10,11 +10,14 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
+  AI_OUTPUT,
+  aiOutputProblems,
   BOUNDARIES,
   boundaryProblems,
   eagerChunks,
   chunkGraph,
   publishedEntries,
+  siteBuiltFrom,
   specifiersOf,
   TEST_ENTRIES,
   testEntryProblems,
@@ -293,5 +296,185 @@ describe("a package's test entries", () => {
       ["packages/admin", ["testing.mjs"]],
       ["packages/plugin-sdk", ["testing.mjs", "testing/admin.mjs"]],
     ]);
+  });
+});
+
+describe("the AI and MCP libraries in what a site builds", () => {
+  const write = (path, text) => {
+    mkdirSync(dirname(join(base, path)), { recursive: true });
+    writeFileSync(join(base, path), text);
+  };
+  const manifest = (dir, body) =>
+    write(`${dir}/package.json`, JSON.stringify(body));
+
+  /**
+   * A checkout where core installs one adapter, the admin stands alone, a plugin is built into no
+   * site, and `@nextlyhq/ai` declares the SDK, installed with its marker.
+   */
+  function checkout() {
+    manifest("packages/ai", {
+      name: "@nextlyhq/ai",
+      dependencies: { ai: "7.0.0", "@ai-sdk/openai": "4.0.0" },
+    });
+    manifest("packages/ai/node_modules/ai", { name: "ai", version: "7.0.0" });
+    write(
+      "packages/ai/node_modules/ai/dist/index.mjs",
+      'const marker = Symbol.for("vercel.ai.error");\n'
+    );
+    manifest("packages/nextly", {
+      name: "nextly",
+      dependencies: { "@nextlyhq/adapter-x": "workspace:*", zod: "4.0.0" },
+    });
+    write(
+      "packages/nextly/dist/index.mjs",
+      'export const provides = ["ai"];\n'
+    );
+    write("packages/nextly/dist/index.d.mts", "export declare const a: 1;\n");
+    manifest("packages/admin", { name: "@nextlyhq/admin" });
+    write("packages/admin/dist/index.mjs", "export const admin = 1;\n");
+    manifest("packages/adapter-x", { name: "@nextlyhq/adapter-x" });
+    write("packages/adapter-x/dist/index.cjs", "module.exports = {};\n");
+    manifest("packages/plugin-x", { name: "@nextlyhq/plugin-x" });
+  }
+
+  it('holds on a checkout that keeps them in @nextlyhq/ai, a string "ai" in core included', () => {
+    checkout();
+    expect(aiOutputProblems(base)).toEqual([]);
+  });
+
+  it("reads what a site is built from out of the manifests: the roots and what they install", () => {
+    const workspace = new Map([
+      [
+        "nextly",
+        {
+          dir: "packages/nextly",
+          manifest: { dependencies: { "@nextlyhq/adapter-x": "*" } },
+        },
+      ],
+      ["@nextlyhq/admin", { dir: "packages/admin", manifest: {} }],
+      ["@nextlyhq/adapter-x", { dir: "packages/adapter-x", manifest: {} }],
+      ["@nextlyhq/plugin-x", { dir: "packages/plugin-x", manifest: {} }],
+    ]);
+    expect(
+      siteBuiltFrom(workspace, ["packages/nextly", "packages/admin"])
+    ).toEqual(["packages/adapter-x", "packages/admin", "packages/nextly"]);
+  });
+
+  it("fails when a chunk of a package core installs requires an AI provider", () => {
+    checkout();
+    write(
+      "packages/adapter-x/dist/index.cjs",
+      'const { openai } = require("@ai-sdk/openai");\nmodule.exports = { openai };\n'
+    );
+    expect(aiOutputProblems(base)).toEqual([
+      "packages/adapter-x/dist/index.cjs imports @ai-sdk/openai",
+    ]);
+  });
+
+  it.each([
+    [
+      "an import of a subpath",
+      'import { stream } from "ai/rsc";\n',
+      "imports ai/rsc",
+    ],
+    [
+      "a dynamic import",
+      'export const load = () => import("ai");\n',
+      "imports ai",
+    ],
+    [
+      "an import of @nextlyhq/ai",
+      'export { ai } from "@nextlyhq/ai";\n',
+      "imports @nextlyhq/ai",
+    ],
+    [
+      "the SDK bundled in",
+      'const tag = "vercel.ai.error";\n',
+      'holds the AI SDK bundled in ("vercel.ai.error")',
+    ],
+  ])(
+    "fails when the admin's chunk carries one through %s",
+    (_, code, problem) => {
+      checkout();
+      write("packages/admin/dist/chunk.mjs", code);
+      expect(aiOutputProblems(base)).toEqual([
+        `packages/admin/dist/chunk.mjs ${problem}`,
+      ]);
+    }
+  );
+
+  it("fails when a published declaration names one", () => {
+    checkout();
+    write(
+      "packages/nextly/dist/index.d.mts",
+      'export declare const m: import("@ai-sdk/provider").LanguageModelV3;\n'
+    );
+    expect(aiOutputProblems(base)).toEqual([
+      "packages/nextly/dist/index.d.mts imports @ai-sdk/provider",
+    ]);
+  });
+
+  it("names a library from the core list beyond the AI SDK, an MCP server's SDK among them", () => {
+    // The names are check-core-ai-libraries.mjs's, so the built output is held to the same list
+    // as core's dependency tree.
+    checkout();
+    write(
+      "packages/nextly/dist/mcp.mjs",
+      'import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";\nimport OpenAI from "openai";\nexport { McpServer, OpenAI };\n'
+    );
+    expect(aiOutputProblems(base)).toEqual([
+      "packages/nextly/dist/mcp.mjs imports @modelcontextprotocol/sdk/server/mcp.js",
+      "packages/nextly/dist/mcp.mjs imports openai",
+    ]);
+  });
+
+  it("reads only what a site is built from: a plugin a site may leave out is not its concern", () => {
+    checkout();
+    write("packages/plugin-x/dist/index.mjs", 'import "ai";\n');
+    expect(aiOutputProblems(base)).toEqual([]);
+  });
+
+  it("fails when core installs @nextlyhq/ai, so every site would be built from it", () => {
+    checkout();
+    manifest("packages/nextly", {
+      name: "nextly",
+      dependencies: {
+        "@nextlyhq/adapter-x": "workspace:*",
+        "@nextlyhq/ai": "workspace:*",
+      },
+    });
+    expect(aiOutputProblems(base)).toEqual([
+      "every site is built from packages/ai: packages/nextly or packages/admin installs it",
+    ]);
+  });
+
+  it("fails on an unbuilt package a site is built from, rather than finding nothing wrong", () => {
+    checkout();
+    rmSync(join(base, "packages/adapter-x/dist"), { recursive: true });
+    expect(aiOutputProblems(base)).toEqual([
+      "packages/adapter-x is not built: its dist holds no file to read",
+    ]);
+  });
+
+  it("fails when its names or marker no longer match the SDK, rather than matching nothing", () => {
+    checkout();
+    write("packages/ai/node_modules/ai/dist/index.mjs", "export {};\n");
+    expect(aiOutputProblems(base)).toEqual([
+      'ai as installed for packages/ai does not hold "vercel.ai.error": is it still the SDK\'s marker?',
+    ]);
+    manifest("packages/ai", { name: "@nextlyhq/ai", dependencies: {} });
+    expect(aiOutputProblems(base)).toEqual([
+      "packages/ai does not declare ai: is it still the AI SDK's name?",
+    ]);
+  });
+
+  it("keeps them in packages/ai, out of what core and the admin build every site from", () => {
+    expect(AI_OUTPUT).toEqual(
+      expect.objectContaining({
+        owner: "packages/ai",
+        sdk: "ai",
+        siteRoots: ["packages/nextly", "packages/admin"],
+      })
+    );
   });
 });
