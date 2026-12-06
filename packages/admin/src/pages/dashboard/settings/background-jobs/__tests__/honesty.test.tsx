@@ -171,6 +171,7 @@ describe("what the background jobs screen admits to", () => {
       "running",
       "done",
       "failed",
+      "cancelled",
     ]);
   });
 
