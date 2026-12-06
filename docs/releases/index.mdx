@@ -633,14 +633,18 @@ in Needs your attention for super-admins:
 
 - **Late** (a warning): no pass has started in the last 15 minutes, or ever, and a job has
   been due for more than 15 minutes.
-- **Not running** (critical): the same, and a release or a single document's scheduled
-  publish is overdue, 10 minutes past its time. This counts with an empty jobs queue too,
-  since a scheduler that never ran queued nothing for the release. It says how many releases
-  were missed.
+- **Not running** (critical): no pass has started in the last 15 minutes, or ever, and a
+  release or a single document's scheduled publish is overdue, 10 minutes past its time.
+  No job needs to be waiting: a scheduler that never ran queued nothing for the release. It
+  says how many releases were missed.
 
 A new site is given its first hour, while no pass has ever run, to set up a scheduler; and
 nothing is reported while the site runs under `next dev`. The warning clears on the next
 read after a pass leaves nothing due.
+
+While scheduled work is late or not running, a document held by a scheduled release is
+warned about even when its release is due later: it won't go out on time unless scheduled
+work starts running again.
 
 A due release can still look applied to readers while this is reported, as above. The
 release itself, its history, its owner's notice, its email and its webhook events wait for

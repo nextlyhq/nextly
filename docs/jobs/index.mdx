@@ -251,10 +251,10 @@ The answer has two levels:
 | Level | When |
 |---|---|
 | **Late** (warning) | No pass has started in the last 15 minutes, or ever, and a job has been due for more than 15 minutes |
-| **Not running** (critical) | The same, and a [release](/docs/releases) or a single document's scheduled publish is overdue, which means still scheduled 10 minutes after its time |
+| **Not running** (critical) | No pass has started in the last 15 minutes, or ever, and a [release](/docs/releases) or a single document's scheduled publish is overdue, which means still scheduled 10 minutes after its time. No job needs to be waiting |
 
-An overdue release counts as due work on its own, even with an empty queue: a runner that
-never ran has queued nothing for it. Both levels show in System health and in Needs your
+An overdue release counts as due work on its own, whether or not any job is queued: a
+runner that never ran has queued nothing for it. When both hold, not running is reported. Both levels show in System health and in Needs your
 attention for super-admins, with when the last pass ran (or "never") and, for not running,
 how many releases were missed. A pass that runs and leaves nothing due clears the warning
 on the next read.
@@ -338,6 +338,11 @@ started and how many releases were missed; people who may read releases get the 
 alone; a person who may read a scheduled document but neither releases nor jobs, naming the
 document (`?scopeKind=collection&scopeSlug=posts&entryId=…`), is told only whether it
 won't go out on time; anyone else is refused. It is experimental.
+
+A document is reported as not going out on time as soon as a scheduled release holds it and
+scheduled work is late or not running, even when its release is due later. It won't go out
+on time unless scheduled work starts running again, so it says so while there is still time
+to fix it.
 
 ## Plugin schedules
 

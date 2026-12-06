@@ -60,7 +60,12 @@ type ScheduledWorkAnswer =
   | {
       access: "document";
       document: ScheduledWorkDocument;
-      /** Whether this document won't go out on time. */
+      /**
+       * Whether this document won't go out on time: a scheduled release holds
+       * it and scheduled work is late or not running. True before its release
+       * is due too, since it won't go out on time unless scheduled work starts
+       * running again.
+       */
       delayed: boolean;
     };
 
@@ -176,6 +181,9 @@ async function answerFor(
   if (!(await isScheduled(adapter, document))) {
     return { access: "document", document, delayed: false };
   }
+  // Warned before its release is due as well: while scheduled work is late or
+  // not running, it won't go out on time unless scheduled work starts running
+  // again, and saying so early leaves time to fix it.
   const { level } = await readScheduledWorkHealth(adapter);
   return { access: "document", document, delayed: level !== "none" };
 }

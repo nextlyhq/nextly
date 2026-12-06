@@ -234,9 +234,14 @@ function jobsLine(jobs: SystemHealthData["jobs"]): string {
   return `Background jobs: ${of(jobs.queued)} queued · ${of(jobs.running)} running · ${of(jobs.failed)} failed in 24 h`;
 }
 
-/** What each level of scheduled work is written as. */
+/**
+ * What each level of scheduled work is written as. Nothing to report is "OK",
+ * as the System health card says it, never "running": it is also the answer
+ * for a new site, under `next dev` and with nothing due, where no pass may
+ * ever have run. The last pass beside it says which.
+ */
 const SCHEDULED_WORK_LEVEL: Readonly<Record<string, string>> = {
-  none: "running",
+  none: "OK",
   late: "late",
   "not-running": "not running",
 };

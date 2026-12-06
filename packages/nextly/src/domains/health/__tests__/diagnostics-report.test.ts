@@ -78,7 +78,7 @@ describe("buildDiagnosticsReport", () => {
       "Storage: Vercel Blob · last write OK",
       "Email: Resend",
       "Background jobs: 2 queued · 0 running · 0 failed in 24 h",
-      "Scheduled work: running · last pass 2026-11-10 17:15 UTC · 0 missed releases",
+      "Scheduled work: OK · last pass 2026-11-10 17:15 UTC · 0 missed releases",
       "Plugins (2):",
       "  @nextlyhq/plugin-form-builder 0.0.2-alpha.74",
       "  @nextlyhq/plugin-seo 0.0.2-alpha.74",
@@ -159,6 +159,24 @@ describe("buildDiagnosticsReport", () => {
     });
     expect(sqlite).toContain("Database: SQLite 3.45.1 · 0 ms round trip");
     expect(sqlite).not.toContain("encrypted");
+  });
+
+  it('says "OK" with "last pass never" when nothing is due and no pass ever ran, never "running"', () => {
+    // The level is fine while the site is new, under next dev or with
+    // nothing due; that is no claim that anything has run.
+    const text = report({
+      scheduledWork: {
+        level: "none",
+        lastPassStartedAt: null,
+        missedReleases: 0,
+      },
+    });
+    expect(text).toContain(
+      "Scheduled work: OK · last pass never · 0 missed releases"
+    );
+    expect(
+      text.split("\n").filter(line => line.startsWith("Scheduled work:"))
+    ).toEqual(["Scheduled work: OK · last pass never · 0 missed releases"]);
   });
 
   it("says unknown for a line that could not be read", () => {
