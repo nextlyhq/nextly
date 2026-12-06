@@ -1,38 +1,32 @@
 /**
- * `nextly codemods run <name> [paths...]`: runs a codemod over a project's own
- * source files, writes what it rewrote (nothing under `--dry-run`), and says
- * which calls it rewrote and which it could not, so the author changes those
- * by hand.
+ * `nextly codemods run <name> [paths...]`: reads a project's own source files
+ * and reports the calls the change in Nextly may affect, each with where it
+ * is and what to do about it, so a person decides each one. It changes no
+ * file.
  *
- * It reads and writes the project's files only, never a database. Folders a
- * build or a package manager writes (`node_modules`, `.next`, `dist` and the
- * like) are never read, and a package's `build`, `out` and `coverage` beside
- * its `package.json` are not either. A dry run prints the plan as every
- * command's dry run does. Either run exits 0: what is left for hand is
- * listed, and `--json` names it for a script to act on.
+ * It reads the project's files only, never a database. Folders a build or a
+ * package manager writes (`node_modules`, `.next`, `dist` and the like) are
+ * never read, and a package's `build`, `out` and `coverage` beside its
+ * `package.json` are not either. A run exits 0 whatever it finds, and non-zero
+ * only when it could not run; `--json` lists what it found for a script.
  *
  * @module cli/commands/codemods/run-codemod
  */
-import { readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
 
-import type { parse } from "@babel/parser";
 import type { Command } from "commander";
 
 import { createContext } from "../../context";
-import { projectPath, reportDryRun } from "../../dry-run";
+import { projectPath } from "../../dry-run";
 import { exitWithError } from "../../errors";
 import type { CodemodName } from "../codemods.command";
 
-import {
-  configuresSharedInstance,
-  rewriteCheckedServerCalls,
-  type CallSite,
-} from "./checked-server-calls";
+import { findCheckedServerCalls, type CallSite } from "./checked-server-calls";
 
 /** The codemods this command runs, by the names it accepts. */
-const CODEMODS: Record<CodemodName, typeof rewriteCheckedServerCalls> = {
-  "checked-server-calls": rewriteCheckedServerCalls,
+const CODEMODS: Record<CodemodName, typeof findCheckedServerCalls> = {
+  "checked-server-calls": findCheckedServerCalls,
 };
 
 /** The source files a codemod reads. */
@@ -69,15 +63,13 @@ const SKIPPED_BESIDE_PACKAGE: ReadonlySet<string> = new Set([
 ]);
 
 interface CodemodOptions {
-  dryRun?: boolean;
   json?: boolean;
 }
 
-/** What one file came to. */
+/** The calls one file holds that the report names. */
 interface FileReport {
   path: string;
-  rewritten: CallSite[];
-  unrewritable: CallSite[];
+  calls: CallSite[];
 }
 
 /** Every source file under `path`, or `path` itself when it is one. */
@@ -107,9 +99,9 @@ function counted(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
 
-/** One call as the report names it: where it is and what it is. */
+/** One call as the report names it: where it is, what it is, and what to do. */
 function where(file: string, site: CallSite): string {
-  return `${file}:${site.line}:${site.column}  ${site.call}`;
+  return `${file}:${site.line}:${site.column}  ${site.call}: ${site.edit}`;
 }
 
 /** Every source file the paths name, read from `root`: the whole project when none is named. */
@@ -126,32 +118,11 @@ type Logger = ReturnType<typeof createContext>["logger"];
 /** What a run came to. */
 type Ran = Awaited<ReturnType<typeof runOver>>;
 
-/** What the codemod came to over `files`, written unless `dryRun`. */
-/**
- * The first of `files` that configures the shared instance with
- * `requireNextly(config)`, by its project path. Read before any file is
- * rewritten: that call sets the default every shared-instance call in the
- * project follows, wherever they are.
- */
-async function configuringFile(
-  files: string[],
-  root: string,
-  parser: typeof parse
-): Promise<string | undefined> {
-  for (const file of files) {
-    const source = await readFile(file, "utf8");
-    if (configuresSharedInstance(source, file, parser)) {
-      return projectPath(root, file);
-    }
-  }
-  return undefined;
-}
-
+/** What the report found over `files`. It reads them and writes nothing. */
 async function runOver(
   files: string[],
   root: string,
-  codemod: typeof rewriteCheckedServerCalls,
-  dryRun: boolean
+  find: typeof findCheckedServerCalls
 ): Promise<{
   reports: FileReport[];
   unreadable: { path: string; error: string }[];
@@ -159,95 +130,44 @@ async function runOver(
   const { parse } = await import("@babel/parser");
   const reports: FileReport[] = [];
   const unreadable: { path: string; error: string }[] = [];
-  // The default the shared instance's calls follow is set wherever in the
-  // project `requireNextly(config)` is called, whichever paths this run
-  // rewrites, so every project file is read for it, skipping the same folders.
-  const sharedConfiguredIn = await configuringFile(
-    await sourceFiles(root),
-    root,
-    parse
-  );
   for (const file of files) {
     const source = await readFile(file, "utf8");
     const path = projectPath(root, file);
-    const result = codemod(
-      source,
-      file,
-      parse,
-      sharedConfiguredIn === undefined ? {} : { sharedConfiguredIn }
-    );
+    const result = find(source, file, parse);
     if ("unreadable" in result) {
       unreadable.push({ path, error: result.unreadable });
       continue;
     }
-    const { rewritten, unrewritable } = result;
-    if (rewritten.length === 0 && unrewritable.length === 0) continue;
-    reports.push({ path, rewritten, unrewritable });
-    if (!dryRun && result.output !== source) {
-      await writeFile(file, result.output, "utf8");
-    }
+    if (result.calls.length > 0) reports.push({ path, calls: result.calls });
   }
   return { reports, unreadable };
 }
 
-/** The calls a run left for hand, and the files it could not read, as lines. */
-function leftForHand(ran: Ran): { calls: string[]; files: string[] } {
-  return {
-    calls: ran.reports.flatMap(report =>
-      report.unrewritable.map(
-        site => `${where(report.path, site)}: ${site.reason ?? ""}`
-      )
-    ),
-    files: ran.unreadable.map(file => `${file.path}: ${file.error}`),
-  };
-}
-
-/** A dry run's plan, worded as every command's dry run is. */
-function tellDryRun(logger: Logger, ran: Ran): void {
-  const left = leftForHand(ran);
-  reportDryRun(logger, {
-    changes: ran.reports.flatMap(report =>
-      report.rewritten.map(site => ({
-        action: "edit",
-        target: `${where(report.path, site)} to ask for trust`,
-      }))
-    ),
-    notes: [
-      ...left.calls.map(line => `Left for you to change by hand: ${line}`),
-      ...left.files.map(line => `Could not read, left as it is: ${line}`),
-    ],
-  });
-}
-
-/** The report, told as lines for a person. */
+/** The report, told as lines for a person, with its count. */
 function tell(logger: Logger, ran: Ran, filesRead: number): void {
-  const { reports } = ran;
-  const rewritten = reports.flatMap(report =>
-    report.rewritten.map(site => where(report.path, site))
+  const { reports, unreadable } = ran;
+  const found = reports.reduce(
+    (total, report) => total + report.calls.length,
+    0
   );
-  const { calls: unrewritable, files: unreadable } = leftForHand(ran);
-  if (rewritten.length === 0) {
-    logger.info(`No call needed changing in ${counted(filesRead, "file")}.`);
+  if (found === 0) {
+    logger.info(
+      `Found no call that may rely on trusted access in ${counted(filesRead, "file")}.`
+    );
   } else {
-    const changed = reports.filter(report => report.rewritten.length > 0);
-    logger.success(
-      `Rewrote ${counted(rewritten.length, "call")} in ${counted(changed.length, "file")}:`
-    );
-    for (const line of rewritten) logger.item(line);
-  }
-  if (unrewritable.length > 0) {
-    logger.newline();
     logger.warn(
-      `Could not rewrite ${counted(unrewritable.length, "call")}; change each by hand:`
+      `Found ${counted(found, "call")} in ${counted(reports.length, "file")} that may rely on trusted access. No file was changed: decide each one.`
     );
-    for (const line of unrewritable) logger.item(line);
+    for (const report of reports) {
+      for (const site of report.calls) logger.item(where(report.path, site));
+    }
   }
   if (unreadable.length > 0) {
     logger.newline();
     logger.warn(
-      `Could not read ${counted(unreadable.length, "file")}, left as they were:`
+      `Could not read ${counted(unreadable.length, "file")}; check them by hand:`
     );
-    for (const line of unreadable) logger.item(line);
+    for (const file of unreadable) logger.item(`${file.path}: ${file.error}`);
   }
 }
 
@@ -261,17 +181,19 @@ export async function runCodemodAction(
   const globalOpts = cmd.optsWithGlobals<{ cwd?: string }>();
   const { logger } = createContext(globalOpts);
   try {
-    const dryRun = options.dryRun === true;
     const root = resolve(globalOpts.cwd ?? process.cwd());
     const files = await filesUnder(root, paths);
-    const ran = await runOver(files, root, CODEMODS[name], dryRun);
+    const ran = await runOver(files, root, CODEMODS[name]);
     if (options.json === true) {
       process.stdout.write(
         `${JSON.stringify(
           {
             codemod: name,
-            dryRun,
             filesRead: files.length,
+            found: ran.reports.reduce(
+              (total, report) => total + report.calls.length,
+              0
+            ),
             files: ran.reports,
             unreadable: ran.unreadable,
           },
@@ -281,8 +203,7 @@ export async function runCodemodAction(
       );
       return;
     }
-    if (dryRun) tellDryRun(logger, ran);
-    else tell(logger, ran, files.length);
+    tell(logger, ran, files.length);
   } catch (error) {
     exitWithError(logger, error);
   }

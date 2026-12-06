@@ -1,26 +1,38 @@
 /**
- * `nextly codemods run` over a project's folders: which files it reads, that a
- * dry run writes nothing, and what it reports.
+ * `nextly codemods run` over a project's folders: which files it reads, that
+ * it writes nothing, and what it reports.
  *
  * What separates it from a plausible broken run:
- * - a dry run that writes (the file is compared byte for byte after it);
+ * - a run that writes (every file is compared byte for byte after it);
  * - a walk that reads a package's build output, or one that skips an app's own
  *   folder that happens to be named `build`;
- * - a report naming files by absolute path, or leaving out a call left for hand.
+ * - a report naming files by absolute path, leaving out a call, its line or
+ *   what to do, or counting wrong.
  */
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { Command } from "commander";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { DIRECT_EDIT, SERVICE_EDIT } from "../checked-server-calls";
 import { runCodemodAction } from "../run-codemod";
 
-const TRUSTED_READ =
+const SHARED_READ =
   'import { nextly } from "nextly";\nexport const a = () => nextly.find({ collection: "a" });\n';
-const LEFT_FOR_HAND =
+const SERVICE_CALL =
   "export const b = (ctx, opts) => ctx.services.collections.listEntries('a', {}, opts);\n";
+const HOOK =
+  'export const hook = async ({ req }) => {\n  await req.nextly.create({ collection: "logs", data: {} });\n};\n';
 
 let root = "";
 
@@ -41,12 +53,30 @@ async function project(files: Record<string, string>): Promise<void> {
   }
 }
 
-/** Run the codemod, returning what it printed. */
+/** Every file under the project folder, by its path, with its text and when it was last written. */
+async function snapshot(): Promise<
+  Record<string, { text: string; mtime: number }>
+> {
+  const files: Record<string, { text: string; mtime: number }> = {};
+  const read = async (dir: string): Promise<void> => {
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) await read(path);
+      else {
+        files[path.slice(root.length + 1)] = {
+          text: await readFile(path, "utf8"),
+          mtime: (await stat(path)).mtimeMs,
+        };
+      }
+    }
+  };
+  await read(root);
+  return files;
+}
+
+/** Run the report, returning what it printed. */
 async function run(
-  options: {
-    dryRun?: boolean;
-    json?: boolean;
-  },
+  options: { json?: boolean },
   paths: string[] = []
 ): Promise<string> {
   const printed: string[] = [];
@@ -62,149 +92,100 @@ async function run(
   return printed.join("\n");
 }
 
+/** The JSON a run prints. */
+interface JsonReport {
+  codemod: string;
+  filesRead: number;
+  found: number;
+  files: {
+    path: string;
+    calls: { line: number; call: string; edit: string }[];
+  }[];
+  unreadable: { path: string }[];
+}
+
 describe("nextly codemods run", () => {
   it("reads an app's own build folder, and skips a package's build output and node_modules", async () => {
     await project({
       "package.json": "{}",
-      "app/build/page.ts": TRUSTED_READ,
-      "build/out.js": TRUSTED_READ,
-      "coverage/x.js": TRUSTED_READ,
-      "node_modules/pkg/index.js": TRUSTED_READ,
-      "dist/index.js": TRUSTED_READ,
+      "app/build/page.ts": SHARED_READ,
+      "build/out.js": SHARED_READ,
+      "coverage/x.js": SHARED_READ,
+      "node_modules/pkg/index.js": SHARED_READ,
+      "dist/index.js": SHARED_READ,
     });
-    const report = JSON.parse(await run({ dryRun: true, json: true })) as {
-      filesRead: number;
-      files: { path: string }[];
-    };
+    const report = JSON.parse(await run({ json: true })) as JsonReport;
     expect(report.files.map(file => file.path)).toEqual(["app/build/page.ts"]);
     expect(report.filesRead).toBe(1);
   });
 
-  it("writes nothing on a dry run, and says what it would change and what it leaves", async () => {
-    await project({ "src/a.ts": TRUSTED_READ, "src/b.ts": LEFT_FOR_HAND });
-    const printed = await run({ dryRun: true });
-    expect(await readFile(join(root, "src/a.ts"), "utf8")).toBe(TRUSTED_READ);
-    expect(printed).toContain("Would edit src/a.ts:2:");
-    expect(printed).toContain("Left for you to change by hand: src/b.ts:1:");
-    expect(printed).toContain("Dry run: nothing was changed.");
-  });
-
-  it.each([
-    [
-      "by its own name",
-      "export const boot = () => requireNextly({ overrideAccess: false });\n",
-    ],
-    [
-      "under an alias imported from Nextly",
-      'import { requireNextly as getCms } from "nextly/runtime";\nexport const boot = () => getCms({ overrideAccess: false });\n',
-    ],
-    [
-      "with a comment before its arguments",
-      "export const boot = () => requireNextly /* keep callers checked */ ({ overrideAccess: false });\n",
-    ],
-    [
-      "with a type argument",
-      "export const boot = () => requireNextly<Config>({ overrideAccess: false });\n",
-    ],
-    [
-      "in a file written without semicolons, before an import",
-      'export const boot = () => requireNextly({ overrideAccess: false })\nimport { x } from "y"\n',
-    ],
-    [
-      "on a line after a string holding //",
-      'const url = "https://example.com"; export const boot = () => requireNextly({ overrideAccess: false });\n',
-    ],
-    [
-      "through a whole-module import read by a computed member",
-      'import * as runtime from "nextly/runtime";\nexport const boot = () => runtime["requireNextly"]({ overrideAccess: false });\n',
-    ],
-    [
-      "through a whole-module import handed on",
-      'import * as runtime from "nextly/runtime";\nexport const boot = () => start(runtime);\n',
-    ],
-    [
-      "through a second name for the getter",
-      "const get = requireNextly;\nexport const boot = () => get({ overrideAccess: false });\n",
-    ],
-  ])(
-    "lists the shared instance's calls in every file when one file configures it %s",
-    async (_how, configuring) => {
-      // `requireNextly(config)` sets the default every shared-instance call in
-      // the project follows, wherever it is made.
-      await project({
-        "instrumentation.ts": configuring,
-        "app/page.ts": TRUSTED_READ,
-      });
-      const report = JSON.parse(await run({ dryRun: true, json: true })) as {
-        files: {
-          path: string;
-          rewritten: unknown[];
-          unrewritable: { reason: string }[];
-        }[];
-      };
-      const page = report.files.find(file => file.path === "app/page.ts");
-      expect(page?.rewritten).toEqual([]);
-      expect(page?.unrewritable.map(site => site.reason)).toEqual([
-        expect.stringContaining("instrumentation.ts"),
-      ]);
-    }
-  );
-
-  it("reads a file that only imports the getter, or calls it with nothing, as configuring nothing", async () => {
+  it("reports each call with its file, line, call and what to do, and a count", async () => {
     await project({
-      "lib/cms.ts":
-        'import { requireNextly } from "nextly/runtime";\nimport * as runtime from "nextly/runtime";\n// requireNextly(config) is never called here.\nconst note = "requireNextly(config)";\nexport const cms = () => requireNextly( /* no defaults */ );\nexport const again = () => runtime.requireNextly();\nexport const other = () => runtime.getNextly();\n',
-      "app/page.ts": TRUSTED_READ,
+      "src/a.ts": SHARED_READ,
+      "src/b.ts": SERVICE_CALL,
+      "src/hook.ts": HOOK,
+      "src/none.ts": "export const c = [1, 2].find(n => n > 1);\n",
     });
-    const report = JSON.parse(await run({ dryRun: true, json: true })) as {
-      files: { path: string; rewritten: unknown[] }[];
-    };
-    const page = report.files.find(file => file.path === "app/page.ts");
-    expect(page?.rewritten).toHaveLength(1);
-  });
-
-  it("finds the file that configures the shared instance anywhere in the project, when only some paths are rewritten", async () => {
-    // A boot file outside the paths named still sets the default the shared
-    // instance's calls follow: trust given to them would make calls that ran
-    // checked trusted. Folders a build writes are still not read: sorted,
-    // `node_modules` comes before `server`, so a scan reading it would name it.
-    await project({
-      "server/boot.ts":
-        "export const boot = () => requireNextly({ overrideAccess: false });\n",
-      "node_modules/lib/index.js":
-        "export const x = () => requireNextly({ overrideAccess: false });\n",
-      "app/page.ts": TRUSTED_READ,
-    });
-    const report = JSON.parse(
-      await run({ dryRun: true, json: true }, ["app"])
-    ) as {
-      files: {
-        path: string;
-        rewritten: unknown[];
-        unrewritable: { reason: string }[];
-      }[];
-    };
-    expect(report.files.map(file => file.path)).toEqual(["app/page.ts"]);
-    const [page] = report.files;
-    expect(page?.rewritten).toEqual([]);
-    expect(page?.unrewritable.map(site => site.reason)).toEqual([
-      expect.stringContaining("server/boot.ts"),
+    const printed = await run({});
+    expect(printed).toContain(
+      "Found 3 calls in 3 files that may rely on trusted access"
+    );
+    expect(printed).toContain("No file was changed");
+    expect(printed).toContain(`src/a.ts:2:24  nextly.find: ${DIRECT_EDIT}`);
+    expect(printed).toContain(
+      `src/b.ts:1:33  ctx.services.collections.listEntries: ${SERVICE_EDIT}`
+    );
+    // A request's instance is reported, never changed.
+    expect(printed).toContain(
+      `src/hook.ts:2:9  req.nextly.create: ${DIRECT_EDIT}`
+    );
+    const report = JSON.parse(await run({ json: true })) as JsonReport;
+    expect(report.found).toBe(3);
+    expect(
+      report.files.map(file => [
+        file.path,
+        file.calls.map(c => [c.line, c.call]),
+      ])
+    ).toEqual([
+      ["src/a.ts", [[2, "nextly.find"]]],
+      ["src/b.ts", [[1, "ctx.services.collections.listEntries"]]],
+      ["src/hook.ts", [[2, "req.nextly.create"]]],
     ]);
   });
 
-  it("rewrites on a real run, and lists the call it could not", async () => {
-    await project({ "src/a.ts": TRUSTED_READ, "src/b.ts": LEFT_FOR_HAND });
-    const report = JSON.parse(await run({ json: true })) as {
-      dryRun: boolean;
-      files: { path: string; unrewritable: unknown[] }[];
-    };
-    expect(await readFile(join(root, "src/a.ts"), "utf8")).toContain(
-      "overrideAccess: true"
+  it("edits no file, a reported one included", async () => {
+    await project({
+      "src/a.ts": SHARED_READ,
+      "src/b.ts": SERVICE_CALL,
+      "src/hook.ts": HOOK,
+      "src/broken.ts": "export const = ;\n",
+    });
+    const before = await snapshot();
+    await run({});
+    await run({ json: true }, ["src"]);
+    expect(await snapshot()).toEqual(before);
+  });
+
+  it("says so when it finds nothing, and names a file it could not read", async () => {
+    await project({
+      "src/none.ts": "export const c = 1;\n",
+      "src/broken.ts": "export const = ;\n",
+    });
+    const printed = await run({});
+    expect(printed).toContain(
+      "Found no call that may rely on trusted access in 2 files."
     );
-    expect(await readFile(join(root, "src/b.ts"), "utf8")).toBe(LEFT_FOR_HAND);
-    expect(report.dryRun).toBe(false);
-    expect(
-      report.files.find(file => file.path === "src/b.ts")?.unrewritable
-    ).toHaveLength(1);
+    expect(printed).toContain("Could not read 1 file; check them by hand:");
+    expect(printed).toContain("src/broken.ts");
+    const report = JSON.parse(await run({ json: true })) as JsonReport;
+    expect(report.found).toBe(0);
+    expect(report.unreadable.map(file => file.path)).toEqual(["src/broken.ts"]);
+  });
+
+  it("reads only the paths named", async () => {
+    await project({ "src/a.ts": SHARED_READ, "other/b.ts": SHARED_READ });
+    const report = JSON.parse(await run({ json: true }, ["src"])) as JsonReport;
+    expect(report.files.map(file => file.path)).toEqual(["src/a.ts"]);
+    expect(report.filesRead).toBe(1);
   });
 });

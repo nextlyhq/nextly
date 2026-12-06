@@ -90,7 +90,7 @@ const allPosts = await nextly.find({
 });
 ```
 
-Earlier releases trusted every call that did not say `overrideAccess: false`. To spell out the trust existing code relied on, run `npx nextly codemods run checked-server-calls` (experimental); see [Upgrading → Server calls are checked by default](/docs/guides/upgrading#server-calls-are-checked-by-default).
+Earlier releases trusted every call that did not say `overrideAccess: false`. To list the calls in existing code that may have relied on it, for you to decide each one, run `npx nextly codemods run checked-server-calls` (experimental; it changes no file); see [Upgrading → Server calls are checked by default](/docs/guides/upgrading#server-calls-are-checked-by-default).
 
 A collection's `read` rule may also answer with a filter, which limits a list and its count to the entries it matches (experimental; see [A read rule that answers with a filter](/docs/permissions#a-read-rule-that-answers-with-a-filter-experimental)).
 

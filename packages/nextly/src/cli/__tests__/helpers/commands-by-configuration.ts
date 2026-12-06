@@ -68,7 +68,7 @@ export const NOT_CHECKED: ReadonlyMap<string, string> = new Map([
   ["upgrade", "runs other commands, each checked as itself"],
   [
     "codemods run",
-    "rewrites the project's source files, reading no configuration",
+    "reads the project's source files, reading no configuration",
   ],
   ["add", "edits the configuration, and loads it once edited"],
   ["plugins add", "edits the configuration, and loads it once edited"],

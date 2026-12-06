@@ -7,7 +7,6 @@
  */
 import { Argument, type Command } from "commander";
 
-import { withDryRun } from "../dry-run";
 import { declareFirstLine, startLine } from "../first-line";
 import { lazyAction } from "../lazy-action";
 
@@ -21,26 +20,26 @@ export function registerCodemodsCommand(program: Command): void {
   const codemods = program
     .command("codemods")
     .description(
-      "Rewrite a project's own code for a change in Nextly (experimental)"
+      "Report the code a change in Nextly affects, for a person to decide (experimental)"
     );
 
+  // It reads and reports only, and changes no file, so it takes no
+  // `--dry-run`: a run already is one.
   declareFirstLine(
-    withDryRun(
-      codemods
-        .command("run")
-        .addArgument(
-          new Argument("<name>", "the codemod to run").choices(CODEMOD_NAMES)
+    codemods
+      .command("run")
+      .addArgument(
+        new Argument("<name>", "the codemod to run").choices(CODEMOD_NAMES)
+      )
+      .addArgument(
+        new Argument(
+          "[paths...]",
+          "files or folders to read; the whole project by default"
         )
-        .addArgument(
-          new Argument(
-            "[paths...]",
-            "files or folders to read; the whole project by default"
-          )
-        )
-        .description(
-          "Run a codemod over the project's source files, or the files and folders given. checked-server-calls: make server calls that relied on trusted access ask for it"
-        )
-    )
+      )
+      .description(
+        "Report the calls in the project's source files, or the files and folders given, that a change in Nextly affects, each with what to do; changes no file. checked-server-calls: server calls that may have relied on trusted access"
+      )
       .option("--json", "Output as JSON for scripting/CI", false)
       .action(
         lazyAction(

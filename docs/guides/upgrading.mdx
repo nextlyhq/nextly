@@ -33,8 +33,7 @@ until it asks for trust.
   plugin to act as itself.
 - `as` is `"system"`, `"user"` or `"public"`. Any other value, such as a misspelt `"sytem"`, ran as
   the system before and is now refused with `INVALID_INPUT`, naming the option. TypeScript accepts
-  only those three; in JavaScript, check the spelling, since the codemod leaves such a call as it
-  is.
+  only those three; in JavaScript, check the spelling.
 - `ctx.services.users`, the media reads (`findById`, `listMedia`, the folder reads, `copyOf`,
   `copiesOf`, `isInUse` and `readBytes`) and the history reads (`ctx.services.versions.list`, `get`,
   `getAutosave` and `pendingEditRows`) now take the same options, where some took a request
@@ -83,86 +82,41 @@ Two things are not checked, as before:
 - `nextly.forms` reads and submits as a signed-out visitor whatever its options say: it does not
   pass `overrideAccess` or `user` on.
 
-Run the codemod once, after upgrading the packages, to spell out the trust your code relied on:
+After upgrading the packages, list the calls this change affects:
 
 ```bash
-npx nextly codemods run checked-server-calls --dry-run
 npx nextly codemods run checked-server-calls
 ```
 
-The first run changes nothing and lists the calls it would rewrite. The second rewrites them, then
-lists every other call it found that may have relied on the old default. **It rewrites only what it
-is certain of, and lists the rest: look at every listed call before you upgrade.** It never
-follows a value from one name to another to decide whether a call was trusted, since a wrong guess
-there would give trust to a call that ran checked.
+It reads your project's source files and **changes none of them**. It lists every Direct API and
+plugin service call that may have relied on the old trusted default, each with its file and line,
+the call, and what to do: add `overrideAccess: true` (on a plugin service, `as: "system"`) if the
+call must keep bypassing access rules; otherwise leave it, and it runs as a visitor (or as the
+`user` it names). It ends with a count. **Decide each listed call before you deploy.**
 
-It rewrites, adding `overrideAccess: true` first in the options (or `as: "system"` on a plugin
-service):
+It does not rewrite them for you, on purpose. Whether a call was trusted cannot be read from the
+code: the shared instance, an instance of your own and the one a request carries share one type, so
+no tool can tell a call that relied on trust from one that was already checked, and adding trust to
+the second would widen what it may do. So it lists, and a person decides.
 
-- a Direct API call made directly on the shared instance: `nextly` imported from `nextly` or
-  `nextly/runtime` under its own name; the result of `getNextly()`, `getCachedNextly()` or
-  `requireNextly()` with no arguments, each imported from Nextly under its own name, or of the
-  `getNextlyInstance()` helper `nextly init` writes, imported from your own module; and a hook's
-  `req.nextly` or `request.nextly`, where `req` is a parameter of your function
-  (`({ req, doc }) => ...`). Namespaces count:
-  `nextly.users.find(...)`, `nextly.media.folders.list(...)`;
-- a plugin service call made directly on `ctx.services.<service>`, where `ctx` is a parameter of a
-  hook your `definePlugin(...)` definition holds, or a parameter typed `PluginContext`, with
-  `definePlugin` or `PluginContext` imported from a Nextly package under its own name;
-- `new Nextly()` and `new Nextly({ ... })`, with `Nextly` imported from `nextly` under its own
-  name.
+It errs toward listing: a call is listed wherever it may be such a call, by its names and its
+method, including calls through a name your code gives the instance or a service, a hook's
+`req.nextly`, `deps.nextly`, a method chosen at run time, options it cannot read, and a `.services`
+call on any object. A listed call that is not Nextly's costs a look. It does not list a call whose
+options already say who it is made as (a literal `overrideAccess`, `as` or `principal`), nor one
+on a namespace the default does not judge (`access`, `jobs`, `notices`, `files`, `principals`,
+`forms`). It also lists `new Nextly(...)` whose options don't say `overrideAccess`, and
+`requireNextly(...)` defaults that now throw.
 
-Each name in such a call must be given a value exactly once in the file, and the options must be
-an object literal whose keys are all plain names, or left out.
+It can miss a call through a method taken off the instance (`const { find } = nextly`) or a
+shared-name method on another object whose options name no collection or Single (`api.find(query)`):
+search for those by hand. It never reads the database, and skips `node_modules`, `.next`, `dist` and
+a package's own `build`, `out` and `coverage`. Give it files or folders after its name to limit it
+to those. It exits 0 whatever it finds, and non-zero only when it could not run; `--json` prints the
+same list for a script. The command is experimental: its name may change in a later release.
 
-It lists, with the file and line and the reason, for you to change by hand:
-
-- a call through a second name for the instance, the context, the services container or a
-  service: `const api = nextly`, `import { nextly as cms }`, `const { nextly: api } = req`,
-  `const s = ctx.services`, `const { media } = ctx.services`, `const files = media`, a name a
-  hook saved the context under, and a getter imported under another name or reached through a
-  whole-module import (`runtime.requireNextly()`);
-- a name given a value more than once in the file (a parameter, a variable, a loop variable or an
-  assignment of the same name, `ctx = client`), a callback inside a hook, and a request the file
-  builds or reaches as a member (`args.req.nextly`);
-- options held in a name, spread in, or written with a key that is not a plain name
-  (`{ [key]: value }`, `{ ["user"]: editor }`), arguments spread into the call, and a method
-  chosen at run time;
-- an access option whose value may be undefined, and a plugin service call naming a `user` with no
-  `as`;
-- a media read that passes none of its arguments (`listMedia()`), and `ctx.services.versions`
-  calls;
-- `requireNextly(...)` itself where its defaults set `overrideAccess: true`, a `user` or an
-  `actor`, or can't be read, since those now throw: take them off it, and ask for trust or name
-  the person on each call;
-- a call on `requireNextly(config)`'s instance. Where any file in the project may configure the
-  shared instance, every call on it is listed, since that call sets the default they all follow.
-  The project is searched for that file even when you name paths to rewrite, and the search errs
-  toward listing: any mention of `requireNextly` in code, outside imports and exports, counts
-  unless it is an empty call `requireNextly()`, and so does a whole-module import of
-  `nextly/runtime` read by anything but a plain member, or a file that does not parse;
-- a `.services` call on anything else, in any file, and `collections.<method>` called outside
-  `.services`;
-- a call on a value that mentions Nextly (`deps.nextly`, a parameter named `nextly` or typed
-  `Nextly`), a method only the Direct API has (`findByID`, `findSingle`, ...) on anything, and a
-  Direct API method whose options name a `collection` or a `slug`, whatever it is called on;
-- a namespace's method (`cms.users.find(...)`) on a value imported from a module of your own or on
-  what a function returns;
-- `new Nextly(...)` through an alias or a whole-module import, or whose options are held in a
-  name or spread in.
-
-It leaves alone a call on another object whose method the Direct API shares and whose options name
-no collection or Single (`items.find(fn)`, `api.find(query)`), and it does not see an instance
-handed into a function of your own under another name (`loadSettings({ cms })`) or a method taken
-off the instance (`const { find } = nextly`): search for those by hand. It reads your project's
-source files only, never the database, and skips `node_modules`, `.next`, `dist` and a package's
-own `build`, `out` and `coverage`. Give it files or folders after the codemod's name to limit it to
-those. Each run exits 0; `--json` lists what is left for a script to act on. The command is
-experimental: its name may change in a later release.
-
-A call the codemod puts `overrideAccess: true` on behaves exactly as it did before. Where a call
-serves a page anyone may see, you may prefer to leave trust off, so visitors see only what your
-rules let them.
+Where a call serves a page anyone may see, you may prefer to leave trust off, so visitors see only
+what your rules let them.
 
 In a plugin's own tests, `createTestNextly`'s `t.nextly` stays trusted, as your test's own setup
 code. The code under test is checked: `getNextly()`, `requireNextly()` and a hook's `req.nextly`.
