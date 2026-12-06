@@ -629,6 +629,18 @@ describe("a plugin service call that relied on the trusted default", () => {
       expect(rewritten, source).toEqual([]);
       expect(unrewritable, source).toHaveLength(1);
     }
+    // A name given a second value (`s = client.services`) may hold either.
+    const reassigned = `import { definePlugin } from "nextly";\nexport default definePlugin({ init(ctx) { let s = ctx.services; s = client.services; s.users.findById(id, {}); } });`;
+    expect(run(reassigned).output).toBe(reassigned);
+    expect(run(reassigned).unrewritable).toHaveLength(1);
+    // A second name for a service is the service, as surely as the first.
+    expect(
+      runPlugin(
+        `const media = ctx.services.media;\nconst files = media;\nawait files.findById(id, {});`
+      ).output
+    ).toBe(
+      `const media = ctx.services.media;\nconst files = media;\nawait files.findById(id, { as: "system" });`
+    );
     // A hook held deeper in the definition, in an object or a list, is.
     expect(
       run(

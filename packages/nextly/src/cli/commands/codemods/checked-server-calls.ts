@@ -868,6 +868,18 @@ function bindsServices(name: string, value: unknown, bound: Bound): boolean {
     }
     return true;
   }
+  // `const files = media`: a second name for a service, as sure as the first.
+  const service =
+    isNode(value) && value.type === "Identifier"
+      ? (value.name as string)
+      : undefined;
+  if (service !== undefined && bound.services.has(service)) {
+    bound.services.set(name, bound.services.get(service)!);
+    if (bound.provenServices.has(service) && !bound.reused.has(name)) {
+      bound.provenServices.add(name);
+    }
+    return true;
+  }
   return isNode(value) && isContainer(value.object, bound.containers);
 }
 
@@ -1293,13 +1305,26 @@ function reusedNames(root: SyntaxNode): Set<string> {
   const seen = new Set<string>();
   const reused = new Set<string>();
   walk(root, node => {
-    for (const id of declaredIdentifiers(node)) {
+    for (const id of givenIdentifiers(node)) {
       const name = id.name as string;
       if (seen.has(name)) reused.add(name);
       seen.add(name);
     }
   });
   return reused;
+}
+
+/**
+ * The identifiers `node` gives a value: what it declares, and what an
+ * assignment sets (`s = client.services`). A `let` with no value gives none,
+ * so `let saved; saved = ctx` gives `saved` one value, not two.
+ */
+function givenIdentifiers(node: SyntaxNode): SyntaxNode[] {
+  if (node.type === "VariableDeclarator" && node.init == null) return [];
+  if (node.type === "AssignmentExpression") {
+    return bindingIdentifiers(node.left);
+  }
+  return declaredIdentifiers(node);
 }
 
 /** The identifiers `node` declares: a function's, class's or catch's names and parameters, a variable's. */
