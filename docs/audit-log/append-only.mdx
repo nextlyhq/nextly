@@ -145,9 +145,11 @@ A few things to know:
 - Creating a trigger needs the `TRIGGER` privilege, and while binary logging is on, as it is by
   default, also `SUPER` or the server setting `log_bin_trust_function_creators`. Some hosted MySQL
   services grant neither; there, set `log_bin_trust_function_creators` in the service's settings.
-- A column a later Nextly release adds to either log isn't in the trigger, so the site's user
-  could change it. When the release notes say a log gained a column, drop both triggers and
-  create them again from this page.
+- A column added to either log later, by a Nextly release or by a plugin that extends the table,
+  isn't in the trigger, so the site's user could change it. When a log gains a column, drop both
+  triggers and create them again from this page, adding the plugin's columns to the list. On
+  PostgreSQL a new column needs nothing: the site's user may update only the columns granted
+  above.
 
 ## Deleting only what is past the window
 
