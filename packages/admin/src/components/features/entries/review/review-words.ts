@@ -9,6 +9,7 @@
 import type {
   PartReview,
   ReviewStateAnswer,
+  ReviewStep,
   ReviewWaitingFor,
 } from "@admin/types/workflows";
 
@@ -95,29 +96,33 @@ export function storedStampOf(
 /**
  * Who can move a part on from its stage, as a sentence, from whom it waits for: the people who
  * may take its stage's leading step (`part-waits-for` on the server names them), with what that
- * step does. "Sam Okafor can approve it.", "Anyone in Editors or Publishers can approve it." Null
- * where it waits for no one.
+ * step does. "Sam Okafor can approve it.", "Anyone with the Editors or Publishers role can
+ * approve it." Null where it waits for no one.
  */
 export function whoCanMoveOn(
   part: Pick<PartReview, "waitingFor" | "steps">
 ): string | null {
-  const who =
-    part.waitingFor?.kind === "user"
-      ? (part.waitingFor.name ?? "The assignee")
-      : part.waitingFor?.kind === "roles"
-        ? waitingForWords(part.waitingFor)
-        : null;
-  if (who === null) return null;
-  const step = leadingReviewStep(part.steps);
-  const act =
-    step === undefined
-      ? "move it on"
-      : step.kind === "approve"
-        ? "approve it"
-        : step.kind === "submit"
-          ? "submit it for review"
-          : `take “${step.label}”`;
-  return part.waitingFor?.kind === "user"
-    ? `${who} can ${act}.`
-    : `Anyone in ${who} can ${act}.`;
+  const waitingFor = part.waitingFor;
+  if (waitingFor === null) return null;
+  const act = stepWords(leadingReviewStep(part.steps));
+  if (waitingFor.kind === "user") {
+    return `${waitingFor.name ?? "The assignee"} can ${act}.`;
+  }
+  const names = waitingFor.roles.map(role => role.name ?? "a removed role");
+  if (names.length === 0) return null;
+  return `Anyone with the ${listWithOr(names)} role can ${act}.`;
+}
+
+/** What a stage's leading step does, as the end of "… can approve it". */
+function stepWords(step: ReviewStep | undefined): string {
+  if (step === undefined) return "move it on";
+  if (step.kind === "approve") return "approve it";
+  if (step.kind === "submit") return "submit it for review";
+  return `take “${step.label}”`;
+}
+
+/** Names as one list: "A", "A or B", "A, B or C". */
+function listWithOr(names: readonly string[]): string {
+  if (names.length <= 1) return names.join("");
+  return `${names.slice(0, -1).join(", ")} or ${names[names.length - 1]}`;
 }

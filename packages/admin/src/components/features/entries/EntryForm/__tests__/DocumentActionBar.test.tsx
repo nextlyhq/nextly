@@ -741,7 +741,7 @@ describe("a Publish the workflow holds, pressed", () => {
         enteredAt: null,
         dueAt: null,
       },
-      unblock: "Anyone in Editors can approve it.",
+      unblock: "Anyone with the Editors role can approve it.",
     },
   };
   const withoutReview = {
@@ -771,7 +771,7 @@ describe("a Publish the workflow holds, pressed", () => {
     // are what a screen reader says first.
     await waitFor(() => expect(panel).toHaveFocus());
     expect(panel).toHaveAccessibleDescription(
-      /One thing blocks publishing\..*Not approved yet.*Blocks publishing.*In review, waiting for Editors\..*Anyone in Editors can approve it\./
+      /One thing blocks publishing\..*Not approved yet.*Blocks publishing.*In review, waiting for Editors\..*Anyone with the Editors role can approve it\./
     );
     expect(press).toHaveAttribute("aria-expanded", "true");
     // Not the one-line reason beside the press: the panel replaces it.

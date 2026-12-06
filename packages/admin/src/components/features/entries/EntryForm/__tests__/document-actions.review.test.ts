@@ -344,7 +344,7 @@ describe("what holds a held Publish, for Ready to publish?", () => {
         ...inReview(false),
         enteredAt: "2026-12-01T09:00:00.000Z",
         dueAt: "2026-12-09T00:00:00.000Z",
-        unblock: "Anyone in Editors can approve it.",
+        unblock: "Anyone with the Editors role can approve it.",
       },
     });
     expect(actionFor(s)?.hold).toEqual({
@@ -355,7 +355,7 @@ describe("what holds a held Publish, for Ready to publish?", () => {
         enteredAt: "2026-12-01T09:00:00.000Z",
         dueAt: "2026-12-09T00:00:00.000Z",
       },
-      unblock: "Anyone in Editors can approve it.",
+      unblock: "Anyone with the Editors role can approve it.",
     });
     // The one-line reason is the same state's, said shorter.
     expect(actionFor(s)?.disabledReason).toBe(

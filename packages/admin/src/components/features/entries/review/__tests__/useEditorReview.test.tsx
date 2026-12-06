@@ -655,7 +655,9 @@ describe("a held Publish, pressed in the editor", () => {
     });
     expect(panel).toHaveTextContent("Not approved yet");
     expect(panel).toHaveTextContent("In review, waiting for Editors.");
-    expect(panel).toHaveTextContent("Anyone in Editors can approve it.");
+    expect(panel).toHaveTextContent(
+      "Anyone with the Editors role can approve it."
+    );
     expect(stepSpy).not.toHaveBeenCalled();
   });
 });
