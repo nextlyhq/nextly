@@ -1271,8 +1271,9 @@ function contextIdentifiers(
 }
 
 /**
- * The names a plugin's context is given that the file also declares as
- * something else (`Bound.shadowed`): declared more often than as a context.
+ * The names a plugin's context is given that the file also gives another
+ * value (`Bound.shadowed`): a declaration of something else, or an
+ * assignment (`ctx = client`).
  */
 function shadowedContexts(
   root: SyntaxNode,
@@ -1289,7 +1290,7 @@ function shadowedContexts(
       contexts.add(id);
       declare(id);
     }
-    for (const id of declaredIdentifiers(node)) declare(id);
+    for (const id of givenIdentifiers(node)) declare(id);
   });
   const shadowed = new Set<string>();
   for (const id of contexts) {

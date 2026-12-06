@@ -633,6 +633,10 @@ describe("a plugin service call that relied on the trusted default", () => {
     const reassigned = `import { definePlugin } from "nextly";\nexport default definePlugin({ init(ctx) { let s = ctx.services; s = client.services; s.users.findById(id, {}); } });`;
     expect(run(reassigned).output).toBe(reassigned);
     expect(run(reassigned).unrewritable).toHaveLength(1);
+    // So may the context itself, given another value (`ctx = client`).
+    const contextReassigned = `import { definePlugin } from "nextly";\nexport default definePlugin({ init(ctx) { ctx = client; ctx.services.users.findById(id, {}); } });`;
+    expect(run(contextReassigned).output).toBe(contextReassigned);
+    expect(run(contextReassigned).unrewritable).toHaveLength(1);
     // A second name for a service is the service, as surely as the first.
     expect(
       runPlugin(
