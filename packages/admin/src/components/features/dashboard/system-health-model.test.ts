@@ -11,6 +11,7 @@ import {
   COULD_NOT_CHECK,
   ENCRYPTION_DOCS,
   MIGRATIONS_DOCS,
+  SCHEDULED_WORK_DOCS,
   healthSummary,
   pluginDetails,
   runtimeDetails,
@@ -37,6 +38,11 @@ const HEALTHY = {
   storage: { status: "ok", type: "vercel-blob" },
   email: { provider: "Resend" },
   jobs: { queued: 2, running: 0, failed: 0 },
+  scheduledWork: {
+    level: "none",
+    lastPassStartedAt: "2026-10-30T09:57:00.000Z",
+    missedReleases: 0,
+  },
   runtime: { node: "24.11.0", next: "16.0.1", react: "19.2.0" },
   plugins: [{ name: "@nextlyhq/plugin-seo", version: "0.0.2-alpha.74" }],
 };
@@ -52,7 +58,7 @@ const summaryOf = (data: unknown) =>
   healthSummary(systemHealthFacts(data, NOW));
 
 describe("System health's facts", () => {
-  it("draws the eight facts in order", () => {
+  it("draws the nine facts in order", () => {
     expect(systemHealthFacts(HEALTHY, NOW).map(item => item.id)).toEqual([
       "version",
       "environment",
@@ -62,6 +68,7 @@ describe("System health's facts", () => {
       "storage",
       "email",
       "jobs",
+      "scheduledWork",
     ]);
   });
 
@@ -80,6 +87,7 @@ describe("System health's facts", () => {
       ["Storage", "Vercel Blob", "OK"],
       ["Email", "Resend", "OK"],
       ["Background jobs", "2 queued · 0 failed (24 h)", undefined],
+      ["Scheduled work", "Last ran 3m ago", "OK"],
     ]);
   });
 
@@ -379,6 +387,100 @@ describe("System health's facts", () => {
       );
     });
   });
+
+  describe("Scheduled work", () => {
+    const work = (scheduledWork: unknown) =>
+      factOf({ ...HEALTHY, scheduledWork }, "scheduledWork");
+    const HOW_TO_FIX = [
+      { label: "How to fix", href: SCHEDULED_WORK_DOCS, external: true },
+    ];
+
+    it("is a warning while late, saying when it last ran, with the setup guide", () => {
+      expect(
+        work({
+          level: "late",
+          lastPassStartedAt: "2026-10-30T09:18:00.000Z",
+          missedReleases: 0,
+        })
+      ).toMatchObject({
+        value: "Last ran 42m ago",
+        chip: { label: "Late", tone: "warning" },
+        actions: HOW_TO_FIX,
+        problems: 0,
+        warnings: 1,
+      });
+      expect(
+        work({ level: "late", lastPassStartedAt: null, missedReleases: 0 })
+          .value
+      ).toBe("Never ran");
+    });
+
+    it("is a problem once a scheduled release was missed, saying how many", () => {
+      const fact = work({
+        level: "not-running",
+        lastPassStartedAt: null,
+        missedReleases: 2,
+      });
+      expect(fact).toMatchObject({
+        value: "Never ran",
+        chip: { label: "Not running", tone: "destructive" },
+        detail: "2 scheduled releases missed",
+        actions: HOW_TO_FIX,
+        problems: 1,
+        warnings: 0,
+      });
+      expect(
+        work({
+          level: "not-running",
+          lastPassStartedAt: null,
+          missedReleases: 1,
+        }).detail
+      ).toBe("1 scheduled release missed");
+    });
+
+    it("reports nothing when the server says nothing is due, however long ago it ran", () => {
+      // The level is the server's: a pass a day ago with nothing waiting is
+      // not late, and the card does not work it out again from the time.
+      expect(
+        work({
+          level: "none",
+          lastPassStartedAt: "2026-10-29T10:00:00.000Z",
+          missedReleases: 0,
+        })
+      ).toMatchObject({
+        value: "Last ran 1d ago",
+        chip: { label: "OK" },
+        problems: 0,
+        warnings: 0,
+        actions: [],
+      });
+      expect(
+        work({ level: "none", lastPassStartedAt: null, missedReleases: 0 })
+      ).toMatchObject({ value: "Never ran", problems: 0, warnings: 0 });
+      expect(
+        work({ level: "none", lastPassStartedAt: null, missedReleases: 0 })
+      ).not.toHaveProperty("chip");
+    });
+
+    it.each([
+      ["could not be read", null],
+      [
+        "has a level it does not know",
+        { level: "soon", lastPassStartedAt: null },
+      ],
+      ["has no last pass", { level: "late" }],
+    ])(
+      "reads couldn't check, counting nothing, when it %s",
+      (_case, answer) => {
+        expect(work(answer)).toMatchObject({
+          value: COULD_NOT_CHECK,
+          unread: true,
+          problems: 0,
+          warnings: 0,
+        });
+      }
+    );
+  });
 });
 
 describe("the status line's counting rule", () => {
@@ -426,6 +528,28 @@ describe("the status line's counting rule", () => {
       { email: { provider: null } },
       "warning",
     ],
+    [
+      "scheduled work that is late",
+      {
+        scheduledWork: {
+          level: "late",
+          lastPassStartedAt: null,
+          missedReleases: 0,
+        },
+      },
+      "warning",
+    ],
+    [
+      "scheduled work that isn't running",
+      {
+        scheduledWork: {
+          level: "not-running",
+          lastPassStartedAt: null,
+          missedReleases: 1,
+        },
+      },
+      "problem",
+    ],
   ];
 
   it("reads everything is working with neither", () => {
@@ -461,11 +585,12 @@ describe("the status line's counting rule", () => {
       { ...HEALTHY }
     );
     // The database's two cases cannot both hold, and the migrations' two are
-    // one line: one of each is in `everything`, as the last listed wins.
+    // one line, as are scheduled work's: one of each is in `everything`, as
+    // the last listed wins.
     expect(summaryOf(everything)).toEqual({
-      problems: 3,
+      problems: 4,
       warnings: 3,
-      text: "3 problems need attention · 3 things to check",
+      text: "4 problems need attention · 3 things to check",
       tone: "destructive",
     });
   });

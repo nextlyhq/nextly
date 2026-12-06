@@ -28,6 +28,8 @@
 
 import { LATE_QUEUED_EMAIL_MS } from "../email/queued-email-warning";
 
+import type { ScheduledWorkLevel } from "./health-types";
+
 /**
  * How long without a pass, and how long a job may be due, before scheduled
  * work counts as late. The same 15 minutes as queued email's server-log
@@ -70,7 +72,7 @@ export interface ScheduledWorkInputs {
 }
 
 /** Nothing to report, late (a warning) or not running (critical). */
-export type ScheduledWorkLevel = "none" | "late" | "not-running";
+export type { ScheduledWorkLevel };
 
 /** The answer. */
 export interface ScheduledWorkState {
