@@ -26,6 +26,8 @@ import { principalRefOf } from "../../plugins/principals/ref";
 import { getPrincipalKind } from "../../plugins/principals/registry";
 import type { PrincipalRef } from "../../plugins/principals/types";
 
+import { reportDroppedFacts } from "./activity-types";
+
 /** One audit event a plugin asks to record. */
 export interface PluginAuditEvent {
   kind: string;
@@ -118,8 +120,12 @@ export function projectPluginAuditEvent(
   if (!people) return null;
 
   const metadata: Record<string, string | number | boolean> = {};
+  const undeclared: string[] = [];
   for (const [key, value] of Object.entries(event.metadata ?? {})) {
-    if (!allowedKeys.has(key)) continue;
+    if (!allowedKeys.has(key)) {
+      undeclared.push(key);
+      continue;
+    }
     const kept = storableMetadataValue(value, {
       plugin: pluginName,
       auditKind: event.kind,
@@ -127,6 +133,13 @@ export function projectPluginAuditEvent(
     });
     if (kept !== undefined) metadata[key] = kept;
   }
+  // Reported as every writer reports a fact its kind does not declare: by
+  // name, naming the kind; the row is still written without it.
+  reportDroppedFacts(
+    { trail: "audit", kind: event.kind },
+    undeclared,
+    "undeclared"
+  );
 
   return {
     kind: event.kind,

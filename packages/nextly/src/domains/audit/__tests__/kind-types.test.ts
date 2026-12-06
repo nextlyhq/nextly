@@ -1,0 +1,176 @@
+/**
+ * Every kind of row core writes has a Type and a label, declared where the
+ * kind is declared, and every reader places a row by that declaration.
+ *
+ * Walks the declarations themselves (the security kinds, the settings
+ * namespaces and the content rows), so a kind added to one of them is held
+ * to this without being listed here, and checks that the lists read from
+ * them (the security kinds' union, the dotted kinds, the namespaces) hold
+ * exactly what they declare.
+ */
+import { describe, expect, it } from "vitest";
+
+import { EMAIL_DELIVERY_ACTIVITY_COLLECTION } from "../../email/address-search-activity";
+import { EMAIL_PROVIDER_ACTIVITY_COLLECTION } from "../../email/provider-activity";
+import { EMAIL_TEMPLATE_ACTIVITY_COLLECTION } from "../../email/template-activity";
+import { PLUGIN_SETTINGS_ACTIVITY_COLLECTION } from "../../plugins/settings-activity";
+import { RELEASE_ACTIVITY_COLLECTION } from "../../releases/release-activity";
+import { WORKFLOW_SETTINGS_ACTIVITY_COLLECTION } from "../../workflows/workflow-settings-api";
+import {
+  ACTIVITY_TYPE_LABELS,
+  ACTIVITY_TYPES,
+  isActivityType,
+  type ActivityKindDeclaration,
+} from "../activity-types";
+import { CORE_DOTTED_AUDIT_KINDS } from "../core-dotted-kinds";
+import { activityRowKindReading, auditKindReading } from "../kind-readings";
+import { CONTENT_ACTIVITY_KINDS } from "../record-activity";
+import { SECURITY_KINDS } from "../security-kinds";
+import {
+  SETTINGS_ACTIVITY_KINDS,
+  SETTINGS_ACTIVITY_NAMESPACES,
+} from "../settings-activity-namespaces";
+
+/** Every core kind with the declaration it was given, by where it lives. */
+const CORE_KINDS: Array<[string, ActivityKindDeclaration]> = [
+  ...Object.entries(SECURITY_KINDS).map(
+    ([kind, d]) => [`audit:${kind}`, d] as [string, ActivityKindDeclaration]
+  ),
+  ...Object.entries(SETTINGS_ACTIVITY_KINDS).map(
+    ([kind, d]) => [`settings:${kind}`, d] as [string, ActivityKindDeclaration]
+  ),
+  ...Object.entries(CONTENT_ACTIVITY_KINDS).map(
+    ([kind, d]) => [`content:${kind}`, d] as [string, ActivityKindDeclaration]
+  ),
+];
+
+describe("the six Types", () => {
+  it("are the six, in the order a reader is shown them, with their names", () => {
+    expect(ACTIVITY_TYPES.map(type => ACTIVITY_TYPE_LABELS[type])).toEqual([
+      "Content",
+      "Settings",
+      "People and access",
+      "Sign-ins and security",
+      "Agents and AI access",
+      "Data and system",
+    ]);
+  });
+});
+
+describe("every core kind declares its Type and label", () => {
+  it("walks a kind of every kind of row", () => {
+    // The instrument's own control: a walk that found nothing would pass
+    // every case below.
+    expect(CORE_KINDS.length).toBe(Object.keys(SECURITY_KINDS).length + 5 + 2);
+  });
+
+  it.each(CORE_KINDS)("%s has one of the six Types and a label", (_, d) => {
+    expect(isActivityType(d.type)).toBe(true);
+    expect(d.label.trim()).toBe(d.label);
+    expect(d.label.length).toBeGreaterThan(0);
+    expect(d.label.length).toBeLessThanOrEqual(80);
+  });
+
+  it.each(CORE_KINDS)("%s declares its facts as plain names", (_, d) => {
+    for (const fact of d.facts) expect(fact).toMatch(/^[a-zA-Z][a-zA-Z0-9]*$/);
+    expect(new Set(d.facts).size).toBe(d.facts.length);
+  });
+
+  it("gives no two core kinds the same label, so a reader can tell them apart", () => {
+    const labels = CORE_KINDS.map(([, d]) => d.label);
+    expect(new Set(labels).size).toBe(labels.length);
+  });
+
+  it("files the kinds readers rely on finding in a given Type there", () => {
+    // Placements a reader relies on; a declaration moving one of these is a
+    // change of meaning, not of wording.
+    expect(SECURITY_KINDS["login-failed"].type).toBe("security");
+    expect(SECURITY_KINDS["csrf-failed"].type).toBe("security");
+    expect(SECURITY_KINDS["preview-link-minted"].type).toBe("security");
+    expect(SECURITY_KINDS["file.downloaded"].type).toBe("security");
+    expect(SECURITY_KINDS["collection-super-admin-access-changed"].type).toBe(
+      "security"
+    );
+    expect(SECURITY_KINDS["role-assigned"].type).toBe("people");
+    expect(SECURITY_KINDS["role-revoked"].type).toBe("people");
+    expect(SECURITY_KINDS["user-deleted"].type).toBe("people");
+    expect(SECURITY_KINDS["api-key-created"].type).toBe("people");
+    expect(SETTINGS_ACTIVITY_KINDS["email-providers"].type).toBe("settings");
+    expect(SETTINGS_ACTIVITY_KINDS["content-releases"].type).toBe("content");
+    expect(CONTENT_ACTIVITY_KINDS.collection.type).toBe("content");
+    expect(CONTENT_ACTIVITY_KINDS.single.type).toBe("content");
+  });
+});
+
+describe("the lists read from the declarations", () => {
+  it("names every namespace a settings writer files under, and nothing else", () => {
+    const writers = new Set([
+      EMAIL_PROVIDER_ACTIVITY_COLLECTION,
+      EMAIL_TEMPLATE_ACTIVITY_COLLECTION,
+      PLUGIN_SETTINGS_ACTIVITY_COLLECTION,
+      WORKFLOW_SETTINGS_ACTIVITY_COLLECTION,
+      RELEASE_ACTIVITY_COLLECTION,
+      EMAIL_DELIVERY_ACTIVITY_COLLECTION,
+    ]);
+    expect([...SETTINGS_ACTIVITY_NAMESPACES].sort()).toEqual(
+      [...writers].sort()
+    );
+    expect([...SETTINGS_ACTIVITY_NAMESPACES].sort()).toEqual(
+      Object.keys(SETTINGS_ACTIVITY_KINDS).sort()
+    );
+  });
+
+  it("reserves exactly the declared security kinds that hold a dot", () => {
+    expect([...CORE_DOTTED_AUDIT_KINDS]).toEqual(["file.downloaded"]);
+  });
+});
+
+describe("a stored row is placed by its kind's declaration", () => {
+  it.each(Object.entries(SECURITY_KINDS))("a security row of %s", (kind, d) => {
+    expect(auditKindReading(kind)).toEqual({ type: d.type, label: d.label });
+  });
+
+  it.each(Object.entries(SETTINGS_ACTIVITY_KINDS))(
+    "a settings row of %s, and one written before subject_kind existed",
+    (namespace, d) => {
+      const reading = { type: d.type, label: d.label };
+      expect(
+        activityRowKindReading({
+          subjectKind: "settings",
+          collection: namespace,
+        })
+      ).toEqual(reading);
+      expect(
+        activityRowKindReading({ subjectKind: null, collection: namespace })
+      ).toEqual(reading);
+    }
+  );
+
+  it("an entry's row, a Single's, and an older entry row with no subject_kind", () => {
+    expect(
+      activityRowKindReading({ subjectKind: "collection", collection: "posts" })
+    ).toEqual({ type: "content", label: "Entries" });
+    expect(
+      activityRowKindReading({ subjectKind: "single", collection: "footer" })
+    ).toEqual({ type: "content", label: "Singles" });
+    expect(
+      activityRowKindReading({ subjectKind: null, collection: "posts" })
+    ).toEqual({ type: "content", label: "Entries" });
+  });
+
+  it("a kind nothing declares is Data and system, under its raw name", () => {
+    expect(auditKindReading("acme.thing-happened")).toEqual({
+      type: "data",
+      label: "acme.thing-happened",
+    });
+    expect(
+      activityRowKindReading({
+        subjectKind: "settings",
+        collection: "not-declared",
+      })
+    ).toEqual({ type: "data", label: "not-declared" });
+    expect(
+      activityRowKindReading({ subjectKind: "media", collection: "uploads" })
+    ).toEqual({ type: "data", label: "media" });
+  });
+});

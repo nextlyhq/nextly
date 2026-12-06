@@ -221,11 +221,22 @@ export function storedName(value: unknown): string | undefined {
  * being at most 63 characters, so a long one is kept.
  */
 function holdsCredential(name: string): boolean {
+  return holdsKnownCredential(name) || LONG_UNBROKEN_RUN.test(name);
+}
+
+/**
+ * Whether `text` holds a credential of a known shape anywhere in it: one the
+ * running-text scanner finds, a whole value with a credential's shape, or a
+ * Nextly API key. The part of {@link holdsCredential} that judges by shape
+ * alone, without the long-run rule a name is held to, so a row's short facts
+ * (a request path, a collection's slug) are judged by the same shapes without
+ * a long path being taken for a token.
+ */
+export function holdsKnownCredential(text: string): boolean {
   return (
-    looksLikeSecret(name) ||
-    redactCredentialsInText(name) !== name ||
-    NEXTLY_KEY.test(name) ||
-    LONG_UNBROKEN_RUN.test(name)
+    looksLikeSecret(text) ||
+    redactCredentialsInText(text) !== text ||
+    NEXTLY_KEY.test(text)
   );
 }
 

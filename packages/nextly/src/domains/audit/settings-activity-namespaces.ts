@@ -16,10 +16,11 @@
  * `changedFields: ["host", "username", "password"]` against the rows that send
  * password-reset mail. Losing that is losing a credential-change audit trail.
  *
- * So the namespaces are named here, once, composed from the constants their own
- * writers already export rather than restated as literals — a second spelling
- * of `"email-providers"` is exactly how a reader and a writer drift apart
- * silently.
+ * So the namespaces are named here, once, each held by its type to the
+ * constant its own writer exports — a second spelling of `"email-providers"`
+ * that nothing checks is exactly how a reader and a writer drift apart
+ * silently. Each is declared with its Type, its label and the facts its rows
+ * may carry.
  *
  * This is a list of CANDIDATES, never of grants. Every consumer still asks
  * `canReadEntity` per name, and each has a real answer: `read-email-providers`,
@@ -29,34 +30,103 @@
  * authorizes the corresponding routes with. Appending a name here widens what may be CONSIDERED, never what is
  * allowed.
  *
- * A new `recordSettingsActivity` caller belongs in this list. It is deliberately
+ * A new `recordSettingsActivity` namespace belongs in this list: a namespace
+ * not declared here keeps no facts on its rows. It is deliberately
  * in the audit domain, beside the writer that creates the namespace, so that a
  * new writer and the readers of its rows are one file apart.
  *
  * @module domains/audit/settings-activity-namespaces
  */
 
-import { EMAIL_DELIVERY_ACTIVITY_COLLECTION } from "../email/address-search-activity";
-import { EMAIL_PROVIDER_ACTIVITY_COLLECTION } from "../email/provider-activity";
-import { EMAIL_TEMPLATE_ACTIVITY_COLLECTION } from "../email/template-activity";
-import { PLUGIN_SETTINGS_ACTIVITY_COLLECTION } from "../plugins/settings-activity";
-import { RELEASE_ACTIVITY_COLLECTION } from "../releases/release-activity";
+import type { EMAIL_DELIVERY_ACTIVITY_COLLECTION } from "../email/address-search-activity";
+import type { EMAIL_PROVIDER_ACTIVITY_COLLECTION } from "../email/provider-activity";
+import type { EMAIL_TEMPLATE_ACTIVITY_COLLECTION } from "../email/template-activity";
+import type { PLUGIN_SETTINGS_ACTIVITY_COLLECTION } from "../plugins/settings-activity";
+import type { RELEASE_ACTIVITY_COLLECTION } from "../releases/release-activity";
+
+import type { ActivityKindDeclaration } from "./activity-types";
 
 /**
- * Every non-content `activity_log.collection` a production writer emits.
+ * Every non-content `activity_log.collection` a production writer emits, as
+ * the type of the constant its writer exports.
  *
- * `as const` so a consumer can narrow against the union rather than against
- * `string`, and so an accidental mutation is a type error rather than a
- * scope that grows at runtime.
+ * The writers' constants are imported as TYPES only. Each of those writers
+ * imports `recordSettingsActivity`, which reads the declarations below, so a
+ * value import here would close a cycle in which this module could read a
+ * writer's constant before that writer had set it. The type keeps the two
+ * spellings joined all the same: a namespace below that is not exactly a
+ * writer's constant, or a writer's constant with no namespace below, does not
+ * compile.
  */
-export const SETTINGS_ACTIVITY_NAMESPACES = [
-  EMAIL_PROVIDER_ACTIVITY_COLLECTION,
-  EMAIL_TEMPLATE_ACTIVITY_COLLECTION,
-  PLUGIN_SETTINGS_ACTIVITY_COLLECTION,
+export type SettingsActivityNamespace =
+  | typeof EMAIL_PROVIDER_ACTIVITY_COLLECTION
+  | typeof EMAIL_TEMPLATE_ACTIVITY_COLLECTION
+  | typeof PLUGIN_SETTINGS_ACTIVITY_COLLECTION
+  | typeof RELEASE_ACTIVITY_COLLECTION
+  | typeof EMAIL_DELIVERY_ACTIVITY_COLLECTION;
+
+/** The field names a settings change touched, which every namespace may carry. */
+const CHANGED_FIELDS = "changedFields";
+
+/**
+ * Each settings namespace with its Type, its label and the facts its rows may
+ * carry beside the changed field names: the one home of what these kinds of
+ * row are.
+ */
+export const SETTINGS_ACTIVITY_KINDS = {
+  "email-providers": {
+    type: "settings",
+    label: "Email providers",
+    facts: ["providerType", CHANGED_FIELDS],
+  },
+  "email-templates": {
+    type: "settings",
+    label: "Email templates",
+    facts: ["templateKind", "operation", CHANGED_FIELDS],
+  },
+  // A plugin's settings, and a workflow's (entries `workflow:<slug>`), which
+  // share the resource their routes are authorized with.
+  settings: {
+    type: "settings",
+    label: "Plugin and workflow settings",
+    facts: ["plugin", "workflow", "grants", CHANGED_FIELDS],
+  },
   // Renamed and deleted releases. Read under `read-content-releases`, the
-  // permission the release list itself asks.
-  RELEASE_ACTIVITY_COLLECTION,
-  // Searches of the delivery log by address. Read under
-  // `read-email-deliveries`, the permission the search itself asks.
-  EMAIL_DELIVERY_ACTIVITY_COLLECTION,
-] as const;
+  // permission the release list itself asks. Content, as a release is what
+  // publishes content.
+  "content-releases": {
+    type: "content",
+    label: "Releases",
+    facts: ["state", CHANGED_FIELDS],
+  },
+  // Searches of the delivery log by address, and a queued email retried or
+  // cancelled. Read under `read-email-deliveries`, the permission the search
+  // itself asks.
+  "email-deliveries": {
+    type: "settings",
+    label: "Email delivery log",
+    facts: ["found", "operation", CHANGED_FIELDS],
+  },
+} as const satisfies Record<SettingsActivityNamespace, ActivityKindDeclaration>;
+
+/**
+ * Every non-content `activity_log.collection` a production writer emits:
+ * the namespaces declared above, read from them rather than listed again.
+ *
+ * Read-only so an accidental mutation is a type error rather than a scope
+ * that grows at runtime.
+ */
+export const SETTINGS_ACTIVITY_NAMESPACES: readonly SettingsActivityNamespace[] =
+  Object.freeze(
+    Object.keys(SETTINGS_ACTIVITY_KINDS) as SettingsActivityNamespace[]
+  );
+
+/** Whether `collection` is one of the settings namespaces. Own keys only. */
+export function isSettingsActivityNamespace(
+  collection: unknown
+): collection is SettingsActivityNamespace {
+  return (
+    typeof collection === "string" &&
+    Object.prototype.hasOwnProperty.call(SETTINGS_ACTIVITY_KINDS, collection)
+  );
+}

@@ -36,7 +36,9 @@ import {
 } from "../../../plugins/test-nextly";
 import type { ActivityLogService } from "../../../services/dashboard/activity-log-service";
 import { allResources } from "../../../services/dashboard/readable-resources";
+import { UserMutationService } from "../../users/services/user-mutation-service";
 import { attachVersionAuthors } from "../../versions/author-hydration";
+import { actorWording, rowActor } from "../actor-kinds";
 import type { ActorAttribution } from "../attribution";
 import { buildAuditLogWriter } from "../audit-log-writer";
 
@@ -150,6 +152,28 @@ async function activityRows(t: TestNextly): Promise<ActivityRow[]> {
 async function auditRows(t: TestNextly): Promise<AuditRow[]> {
   return t.adapter.select<AuditRow>("audit_log");
 }
+
+/**
+ * A person's name as a read resolves it from the accounts table: `null` once
+ * the account is gone.
+ */
+async function accountName(
+  t: TestNextly,
+  id: string | null
+): Promise<string | null> {
+  if (id === null) return null;
+  const [row] = await t.adapter.select<{ name: string | null }>("users", {
+    where: { and: [{ column: "id", op: "=", value: id }] },
+  });
+  return row?.name ?? null;
+}
+
+const silentLogger = {
+  debug: () => {},
+  info: () => {},
+  warn: () => {},
+  error: () => {},
+};
 
 function auditWriter(t: TestNextly) {
   return buildAuditLogWriter(name =>
@@ -444,6 +468,69 @@ describe.each(getConfiguredTestDialects())(
         agentName: null,
         credentialId: null,
       });
+    });
+
+    it("reads an agent's rows, once the person it acted for is deleted, as the agent for Deleted user", async () => {
+      const t = await boot(dialect);
+      const attribution: ActorAttribution = {
+        door: "command",
+        agent: { name: "Claude Code", sessionId: SESSION_ID },
+        approval: { requestId: PASS_ID, approvedBy: APPROVER, via: "phone" },
+      };
+      await createAs(t, attribution);
+      await auditWriter(t).write({
+        kind: "login-succeeded",
+        actorUserId: PERSON.id,
+        attribution,
+      });
+
+      /** Each trail's row, worded as a reader is shown it. */
+      async function worded(): Promise<Array<[string, string]>> {
+        const [activity] = await activityRows(t);
+        const [audit] = await auditRows(t);
+        const activityActor = rowActor({
+          actorType: activity.actorType,
+          actorId: activity.userId,
+          agentName: activity.agentName,
+          approvedVia: activity.approvedVia,
+          approvalDecision: activity.approvalDecision,
+        });
+        const auditActor = rowActor({
+          actorType: audit.actorKind,
+          actorId: audit.actorUserId,
+          agentName: audit.agentName,
+          approvedVia: audit.approvedVia,
+          approvalDecision: audit.approvalDecision,
+        });
+        return [
+          [
+            activityActor.kind,
+            actorWording(activityActor, { name: activity.userName }),
+          ],
+          [
+            auditActor.kind,
+            actorWording(auditActor, {
+              name: await accountName(t, audit.actorUserId),
+            }),
+          ],
+        ];
+      }
+
+      // The control: before the deletion, both rows name the person.
+      expect(await worded()).toEqual([
+        ["agent", "Claude Code, for Sara Malik, approved on phone"],
+        ["agent", "Claude Code, for Sara Malik, approved on phone"],
+      ]);
+
+      await new UserMutationService(t.adapter, silentLogger).deleteUser(
+        PERSON.id
+      );
+
+      // The person is gone from both; the kind and the agent's name stay.
+      expect(await worded()).toEqual([
+        ["agent", "Claude Code, for Deleted user, approved on phone"],
+        ["agent", "Claude Code, for Deleted user, approved on phone"],
+      ]);
     });
 
     it("records a deployment's run by host and commit, on both trails", async () => {
