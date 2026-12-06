@@ -32,7 +32,7 @@ import {
   textStylesOf,
 } from "@nextlyhq/blocks-engine";
 
-import { EDITOR_WORDS, TEXT_PREVIEW_WORDS } from "../../editor-words";
+import { EDITOR_WORDS, TEXT_PREVIEW_WORDS } from "../../glossary/editor-words";
 import { declarationsText } from "../../inspector/code-hints";
 import { fluidRange, lengthInPx } from "../../styles/fluid-size";
 import { sharedStyleName } from "../../styles/shared-style-library";

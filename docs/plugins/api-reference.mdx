@@ -1237,6 +1237,77 @@ export function TitleLength() {
 }
 ```
 
+`useDocumentFieldsOfType(type)` (`@experimental`) answers a function that reads
+every field of that type the document holds now, drawn or not: one in a
+collapsed group, in each repeater row, or beside the field a full-screen view
+draws. Each is `{ path, value, perLanguage }`, by form path (`hero.body`,
+`sections.0.body`); `perLanguage` says whether the field keeps a value per
+language, so goes live with a language rather than with the shared fields. A
+question asked before a publish uses it to judge everything the publish
+stores. Called `read({ saved: true })`, it reads the document as last loaded
+or saved instead of as typed, rows as stored, for a surface acting for what is
+stored.
+
+A before-action handler (`useBeforeDocumentAction`) can give a step to run
+right before the work goes live, with `store.beforeGoingLive(step)`
+(`@experimental`). The step is given the same `writesSettled` and
+`checkBeforeWrite` as the handler. It runs before a Publish of the language on
+screen, again only where its check finds the work changed, and not at all where
+**Publish** opens **Choose what to publish…** instead. Throwing an `AbortError`
+calls the publish off.
+
+That dialog takes sections of its own. A component inside the editor registers
+one with `usePublishPartsSection(section)`, usually from a field type's
+companion (below); the section is drawn under the parts
+with `{ document, locales, shared }` as chosen, and the dialog draws none of its
+words. Inside it, `useBeforePublishParts(step)` runs once the person confirms,
+before the parts go live, with the parts as sent and a `signal` that aborts if
+the person closes the dialog meanwhile (check it before acting on the server):
+the confirm waits for it, an
+`AbortError` keeps the dialog open with nothing published, and any other error is
+shown in the dialog. A step registered while an earlier one waits (a section
+whose own code arrives meanwhile) runs too, in its turn. Both are
+`@experimental`.
+
+```tsx
+import {
+  useBeforePublishParts,
+  usePublishPartsSection,
+  type PublishPartsSectionProps,
+} from "@nextlyhq/plugin-sdk/admin";
+
+function ReviewNote({ locales }: PublishPartsSectionProps) {
+  useBeforePublishParts(async chosen => {
+    await fetch("/api/review-log", {
+      method: "POST",
+      body: JSON.stringify(chosen),
+    });
+  });
+  return <p>{locales.length} languages will be logged for review.</p>;
+}
+
+export function ReviewLog() {
+  usePublishPartsSection(ReviewNote);
+  return null;
+}
+```
+
+A field's own component is drawn only while the field is, so a field in a
+collapsed group or a repeater row not yet open has none on screen. For what a
+plugin does for every field of one of its types at once,
+`registerFieldTypeCompanion(fieldType, component)` (`@experimental`) draws
+`component` once in each document editor whose fields include a field of that
+type, at any depth and whether or not it is drawn. It is given the document's
+form (`{ control }`), is drawn in the document's own editor only, never in a
+nested form such as a related entry created in a dialog, and is registered as
+your admin entry loads, as your components are.
+
+```tsx
+import { registerFieldTypeCompanion } from "@nextlyhq/plugin-sdk/admin";
+
+registerFieldTypeCompanion("review-notes", ReviewLog);
+```
+
 The entry list draws blocks around its own header (`toolbar`) and its list
 (`table`); declared columns after the collection's own, a `field` column through
 that field's own cell and a component column one cell at a time, each cell

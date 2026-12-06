@@ -56,6 +56,7 @@ import {
 } from "@admin/hooks/queries/useRecentActivity";
 import { useMediaQuery } from "@admin/hooks/useMediaQuery";
 import { formatRelativeTime } from "@admin/lib/dashboard";
+import { adminMediaSrc } from "@admin/lib/media-utils";
 import { useDocumentAddress } from "@admin/lib/navigation/useDocumentAddress";
 import type { Activity } from "@admin/types/dashboard/activity";
 
@@ -214,7 +215,7 @@ function activityListModel(
     hrefOf: ({ href }) => href,
     leadingOf: ({ activity }) => (
       <Avatar className="size-full">
-        <AvatarImage src={activity.user.avatar} alt="" />
+        <AvatarImage src={adminMediaSrc(activity.user.avatar)} alt="" />
         {/* The initials take the page's ink, not `text-primary`: a site's brand primary sets
             that token, so 10px initials on its own 5% tint fall under 4.5:1 for many brands. */}
         <AvatarFallback className="bg-primary/5 text-foreground text-[10px] font-semibold">

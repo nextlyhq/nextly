@@ -193,6 +193,79 @@ describe("Media's first page, read ahead", () => {
     expect(viaAuthFetch).toEqual([FIRST_PAGE_ADDRESS]);
   });
 
+  /**
+   * A reader who may not read Media is refused for good: asked again, the
+   * read is only refused again, a second request the route's guard already
+   * answered. The control is the case above, a refusal a refreshed session
+   * changes, which is asked again.
+   */
+  it("refused as forbidden while the screen reads it, is not asked again", async () => {
+    const client = adminClient();
+    const early = held();
+    network.mockImplementationOnce(() => early.response);
+    startMediaFirstPage();
+    const screen = screenReads(client);
+    early.answer(refusal(403, "FORBIDDEN"));
+    await waitFor(() => expect(screen.result.current.isError).toBe(true));
+    expect(asked()).toHaveLength(1);
+    expect(viaAuthFetch).toEqual([]);
+  });
+
+  /**
+   * The route is preloaded by each way into it, a link's hover and the visit
+   * itself among them, and each start asks again where nothing is kept. A
+   * refusal for good is kept, so the next start asks nothing; a refusal a
+   * session could change is not, and the next start asks again (the case
+   * below).
+   */
+  it("refused for good with no screen reading it, is not asked again by the next start", async () => {
+    const client = adminClient();
+    network.mockImplementation(() =>
+      Promise.resolve(refusal(403, "FORBIDDEN"))
+    );
+    startMediaFirstPage();
+    await waitFor(() =>
+      expect(
+        client.getQueryState(mediaListKey(mediaFirstPageParams()))?.status
+      ).toBe("error")
+    );
+    startMediaFirstPage();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(asked()).toHaveLength(1);
+  });
+
+  /**
+   * A passing failure is not the answer: the admin's reads retry a 503 by
+   * their own rule, so the screen waiting on the entry asks again as it asks,
+   * as it would after an expired session.
+   */
+  it("failed for a passing reason while the screen reads it, is asked again as the screen asks", async () => {
+    const client = adminClient();
+    const early = held();
+    network
+      .mockImplementationOnce(() => early.response)
+      .mockImplementationOnce(() => Promise.resolve(listOf("recovered")));
+    startMediaFirstPage();
+    const screen = screenReads(client);
+    early.answer(refusal(503, "SERVICE_UNAVAILABLE"));
+    await waitFor(() =>
+      expect(ids(screen.result.current.data)).toEqual(["recovered"])
+    );
+    expect(screen.result.current.isError).toBe(false);
+  });
+
+  it("failed for a passing reason with no screen reading it, is asked again by the next start", async () => {
+    adminClient();
+    network.mockImplementation(() =>
+      Promise.resolve(refusal(503, "SERVICE_UNAVAILABLE"))
+    );
+    startMediaFirstPage();
+    await waitFor(() => expect(asked()).toHaveLength(1));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    startMediaFirstPage();
+    await waitFor(() => expect(asked()).toHaveLength(2));
+  });
+
   it("refused with no screen reading it, leaves nothing behind and moves no one", async () => {
     const client = adminClient();
     network.mockImplementationOnce(() =>

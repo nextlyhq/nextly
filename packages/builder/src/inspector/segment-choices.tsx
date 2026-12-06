@@ -7,7 +7,7 @@
  */
 import * as React from "react";
 
-import { radioGroupStep } from "../roving-radios";
+import { radioGroupStep } from "../shared/roving-radios";
 
 import { CssHint } from "./css-hint";
 

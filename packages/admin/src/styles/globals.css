@@ -358,31 +358,14 @@
   font-weight: 500;
 }
 
-/**
-    * Spacing & Layout Utilities
-    * 
-    * Consistent spacing scale and layout patterns
-    */
-
-/**
-    * Responsive & Layout Enhancements
-    * 
-    * Better responsive behavior and container queries
-    */
-
-/* Applies at all widths: `.border-input` is used app-wide, so it must not be
-   gated behind a breakpoint or narrow viewports fall back to the default border. */
-.border-input {
-  border-color: var(--nx-input);
-}
-
-.text-primary {
-  color: var(--nx-primary);
-}
-
-.ring-offset-background {
-  --tw-ring-offset-color: var(--nx-background);
-}
+/*
+ * No rule here reuses a Tailwind utility's name (`.border-input`,
+ * `.text-primary`). A rule outside the cascade layers beats every layered
+ * one, so it would outrank the utility's own state variants: an input's
+ * `aria-invalid:border-destructive` or `hover:border-primary` would lose to
+ * its resting `border-input`. The utilities already draw from the same
+ * tokens; `unlayered-utility-rules.test.tsx` holds the built sheet to this.
+ */
 
 /**
  * Lexical Editor Typeahead Styles

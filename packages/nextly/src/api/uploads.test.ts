@@ -37,6 +37,21 @@ vi.mock("../auth/middleware", () => ({
   requirePermission: vi.fn(async () =>
     mocks.callerReads ? { userId: "reader" } : { statusCode: 401 }
   ),
+  // A collection's own gate: the visitor's question admits as the Public
+  // role does here, the caller's as the credential does.
+  requireCollectionAccess: vi.fn(
+    async (
+      _request: Request,
+      _action: string,
+      _slug: string,
+      operation?: { admitsVisitor?: boolean }
+    ) => {
+      if (operation?.admitsVisitor === true) {
+        return mocks.visitorReads ? null : { statusCode: 401 };
+      }
+      return mocks.callerReads ? { userId: "reader" } : { statusCode: 401 };
+    }
+  ),
   isErrorResponse: (result: object | null) =>
     result !== null && "statusCode" in result,
 }));

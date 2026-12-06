@@ -16,6 +16,7 @@ import {
   type TestNextly,
 } from "@nextlyhq/plugin-sdk/testing";
 import { NextlyError } from "nextly";
+import { createDynamicHandlers } from "nextly/runtime";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { FORM_FILES_SLUG } from "../collections/files";
@@ -214,7 +215,44 @@ describe.each(getConfiguredTestDialects())(
           await t.nextly.find({ collection: FORM_FILES_SLUG, limit: 100 })
         ).items.length;
       };
-      return { send, submissions, uploads, fileExists, fileCount };
+      /**
+       * A file uploaded as a page's script uploads one when it is picked:
+       * through the form's upload route, from the same visitor. Its id.
+       */
+      const upload = async (field: string, file: File) => {
+        const body = new FormData();
+        body.append("field", field);
+        body.append("file", file);
+        const res = await createDynamicHandlers().POST(
+          new Request("http://localhost/api/forms/apply/upload", {
+            method: "POST",
+            body,
+            headers: { "x-forwarded-for": ip },
+          }),
+          { params: Promise.resolve({ params: ["forms", "apply", "upload"] }) }
+        );
+        expect(res.status).toBe(201);
+        return String(((await res.json()) as { fileId: unknown }).fileId);
+      };
+      /** A post naming uploaded files' ids in their fields, sending no bytes. */
+      const sendIds = (answers: Record<string, string[]>) =>
+        provider.accept(String(form.item.id), {
+          answers: new Map(Object.entries(answers)),
+          files: new Map(),
+          request: new Request(
+            "http://localhost/admin/api/plugins/x/forms/send",
+            { method: "POST", headers: { "x-forwarded-for": ip } }
+          ),
+        });
+      return {
+        send,
+        sendIds,
+        upload,
+        submissions,
+        uploads,
+        fileExists,
+        fileCount,
+      };
     }
 
     it("stores each file, records it, and the submission claims it", async () => {
@@ -234,6 +272,31 @@ describe.each(getConfiguredTestDialects())(
       for (const id of ids) expect(await fileExists(id)).toBe(true);
       const recorded = await uploads();
       expect(recorded.map(row => row.file).sort()).toEqual([...ids].sort());
+      for (const row of recorded) {
+        expect(row.submission).toBe(submission?.id);
+      }
+    });
+
+    it("takes the files a page's script uploaded as they were picked, every one named", async () => {
+      const { sendIds, upload, submissions, uploads } = await boot();
+      const cv = await upload("cv", pdf("cv"));
+      const one = await upload("papers", pdf("one"));
+      const two = await upload("papers", pdf("two"));
+
+      const result = await sendIds({
+        email: ["ada@example.com"],
+        cv: [cv],
+        papers: [one, two],
+      });
+      expect(result).toEqual({ kind: "sent" });
+
+      const [submission] = await submissions();
+      expect(submission?.data.cv).toBe(cv);
+      expect(submission?.data.papers).toEqual([one, two]);
+      const recorded = await uploads();
+      expect(recorded.map(row => row.file).sort()).toEqual(
+        [cv, one, two].sort()
+      );
       for (const row of recorded) {
         expect(row.submission).toBe(submission?.id);
       }

@@ -10,6 +10,7 @@ import {
   render,
   renderHook,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -109,12 +110,13 @@ import {
   usePageLayoutAsk,
   usePageLayoutRegions,
   usePageLayoutSettings,
+  useSavedPageLayoutAsk,
   useUnsavedPageChoice,
 } from "./page-layout";
 import { useComponentFacts } from "./component-facts-client";
-import { DocumentSettingsPanel } from "./editor/document-settings-panel";
-import { withBuilderSets } from "./editor/editor-inspector";
-import { ManageSetsContext } from "./editor/manage-sets";
+import { DocumentSettingsPanel } from "./editor/page-settings/document-settings-panel";
+import { withBuilderSets } from "./editor/inspector/editor-inspector";
+import { ManageSetsContext } from "./editor/header-footer/manage-sets";
 
 const read = vi.mocked(usePluginRoute);
 const identity = vi.mocked(useDocumentIdentity);
@@ -1163,6 +1165,62 @@ describe("what a publish asks about the page's Layout", () => {
   });
 });
 
+describe("what a publish of the stored parts asks about the page's Layout", () => {
+  it("asks about the Layout stored, not one chosen since and unsaved", async () => {
+    const { result } = renderHook(() => {
+      const form = useForm({
+        defaultValues: { layout: "landing", noHeaderFooter: false },
+      });
+      return { form, ask: useSavedPageLayoutAsk(form.control) };
+    });
+    act(() => {
+      result.current.form.setValue("layout", "main", { shouldDirty: true });
+    });
+
+    await waitFor(() =>
+      expect(result.current.form.getValues("layout")).toBe("main")
+    );
+    expect(result.current.ask).toEqual({
+      layout: "landing",
+      siteDefault: false,
+    });
+  });
+
+  it("asks about a page's Layout drawn outside its editor, from the page it is told of", async () => {
+    // A dialog beside the editor, where no document is in context.
+    identity.mockImplementation(() => null);
+    const { result } = renderHook(() => {
+      const form = useForm({
+        defaultValues: { layout: "landing", noHeaderFooter: false },
+      });
+      return useSavedPageLayoutAsk(form.control, {
+        kind: "collection",
+        slug: "pages",
+      });
+    });
+
+    await waitFor(() =>
+      expect(result.current).toEqual({ layout: "landing", siteDefault: false })
+    );
+  });
+
+  it("asks about the Layout as saved once the form is reset to what was stored", async () => {
+    const { result } = renderHook(() => {
+      const form = useForm({
+        defaultValues: { layout: "landing", noHeaderFooter: false },
+      });
+      return { form, ask: useSavedPageLayoutAsk(form.control) };
+    });
+    act(() => {
+      result.current.form.reset({ layout: "main", noHeaderFooter: false });
+    });
+
+    await waitFor(() =>
+      expect(result.current.ask).toEqual({ layout: "main", siteDefault: false })
+    );
+  });
+});
+
 describe("the default's empty areas, where the canvas draws its band", () => {
   function emptyFor(defaults: FieldValues) {
     return renderHook(() => {
@@ -1359,7 +1417,7 @@ describe("the menu on a site with one header & footer", () => {
 
   it("makes the page its own header named after it, chooses it and starts editing its header in place", async () => {
     answering(oneSet(true));
-    const asks = await import("./editor/region-edit-asks");
+    const asks = await import("./editor/header-footer/region-edit-asks");
     renderInBuilder();
     await choose("Use a different header on this page");
     await vi.waitFor(() =>
@@ -1368,7 +1426,9 @@ describe("the menu on a site with one header & footer", () => {
     expect(ownHeaderWrites.makeOwnHeader).toHaveBeenCalledWith("Pricing");
     // The edit waits for the canvas to draw the new header & footer.
     const edited = vi.fn();
-    const { useRegionAsks } = await import("./editor/region-editing");
+    const { useRegionAsks } = await import(
+      "./editor/header-footer/region-editing"
+    );
     renderHook(() =>
       useRegionAsks({
         cards: [
@@ -1522,7 +1582,7 @@ describe("the menu on a site with one header & footer", () => {
     const options = toasts.success.mock.calls[0]?.[1] as {
       action: { onClick: (event: { preventDefault: () => void }) => void };
     };
-    const asks = await import("./editor/region-edit-asks");
+    const asks = await import("./editor/header-footer/region-edit-asks");
     asks.setEditedRegionSet("own");
     const preventDefault = vi.fn();
     await act(async () => {

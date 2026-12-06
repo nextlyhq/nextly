@@ -19,7 +19,7 @@
  * breakpoint could not be undone in), so every link in those files is read
  * from its source.
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -78,10 +78,51 @@ function restingClasses(className: string): string[] {
     .filter(name => name !== "" && !name.includes(":"));
 }
 
-/** The theme colour token the words' `text-*` class paints. */
+/**
+ * The declarations the editor's stylesheet gives these editor classes: the
+ * page editor's links draw from `nx-pb-*` rules rather than utilities.
+ */
+function editorRules(classes: readonly string[]): string[] {
+  const sheets = resolve(here, "../styles/editor");
+  const rules = readdirSync(sheets)
+    .filter(file => file.endsWith(".css"))
+    .map(file => readFileSync(resolve(sheets, file), "utf8"))
+    .join("\n");
+  return classes
+    .filter(name => name.startsWith("nx-pb-"))
+    .flatMap(name =>
+      [
+        ...rules.matchAll(
+          new RegExp(
+            `\\.${name.replace(/[^\w-]/g, "\\$&")}\\s*\\{([^}]*)\\}`,
+            "g"
+          )
+        ),
+      ].map(([, body]) => body ?? "")
+    );
+}
+
+/**
+ * The theme colour token the words' `text-*` class paints; for an editor
+ * class, the one its rule's builder token is declared from.
+ */
 function wordsToken(classes: string[]): string {
   for (const name of classes) {
     const token = /^text-([a-z-]+)$/.exec(name)?.[1];
+    if (token && scale.has(`--color-${token}`)) return token;
+  }
+  const builder = readFileSync(
+    resolve(here, "../../../builder/src/styles/base.css"),
+    "utf8"
+  );
+  for (const body of editorRules(classes)) {
+    const named = /(?:^|[\s;])color:\s*var\((--nx-builder-[\w-]+)\)/.exec(
+      body
+    )?.[1];
+    if (named === undefined) continue;
+    const token = new RegExp(`${named}:\\s*var\\(--nx-([\\w-]+)\\)`).exec(
+      builder
+    )?.[1];
     if (token && scale.has(`--color-${token}`)) return token;
   }
   throw new Error(`no theme text colour in "${classes.join(" ")}"`);
@@ -113,8 +154,15 @@ function expectReadableLink(className: string, what: string): void {
     ratio,
     `${what} in text-${wordsToken(classes)} reads ${ratio.toFixed(2)}:1 on ${where}`
   ).toBeGreaterThanOrEqual(SMALL_TEXT);
-  // Told from the words around it by more than colour.
-  expect(classes, `${what} is not underlined at rest`).toContain("underline");
+  // Told from the words around it by more than colour: by its class, or by
+  // the editor rule it names.
+  expect(
+    classes.includes("underline") ||
+      editorRules(classes).some(body =>
+        /text-decoration-line:\s*underline/.test(body)
+      ),
+    `${what} is not underlined at rest`
+  ).toBe(true);
 }
 
 /** The links each file draws, and how many, so a missed one is noticed. */
@@ -123,7 +171,7 @@ const LINK_FILES: Record<string, number> = {
   "./RemoveLayoutMove.tsx": 1,
   "./DeleteComponentDialog.tsx": 1,
   "./TemplateDesignDetails.tsx": 1,
-  "./editor/breakpoint-undo-step.tsx": 1,
+  "./editor/site-settings/breakpoint-undo-step.tsx": 1,
 };
 
 /**
@@ -164,7 +212,7 @@ describe("the Page Builder's small links", () => {
 describe("the title switcher's New page item", () => {
   it("reads under an indigo brand", () => {
     const source = readFileSync(
-      resolve(here, "./editor/page-title-switcher.tsx"),
+      resolve(here, "./editor/top-bar/page-title-switcher.tsx"),
       "utf8"
     );
     const item =

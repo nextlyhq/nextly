@@ -63,7 +63,7 @@ import {
 } from "lucide-react";
 import * as React from "react";
 
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import type { Rect } from "../geometry";
 import type {
   ContentServices,

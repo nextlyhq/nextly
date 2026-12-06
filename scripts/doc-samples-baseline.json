@@ -25,8 +25,8 @@
       "compiled": 1
     },
     "docs/configuration/collections.mdx": {
-      "samples": 11,
-      "compiled": 3
+      "samples": 12,
+      "compiled": 4
     },
     "docs/configuration/environment.mdx": {
       "samples": 1,
@@ -185,7 +185,7 @@
       "compiled": 2
     },
     "docs/page-builder/forms.mdx": {
-      "samples": 1,
+      "samples": 2,
       "compiled": 1
     },
     "docs/page-builder/home-page.mdx": {
@@ -229,16 +229,16 @@
       "compiled": 1
     },
     "docs/plugins/admin-ui.mdx": {
-      "samples": 34,
-      "compiled": 20
+      "samples": 35,
+      "compiled": 21
     },
     "docs/plugins/ai-tasks.mdx": {
       "samples": 1,
       "compiled": 1
     },
     "docs/plugins/api-reference.mdx": {
-      "samples": 38,
-      "compiled": 7
+      "samples": 40,
+      "compiled": 9
     },
     "docs/plugins/auth.mdx": {
       "samples": 5,
@@ -313,8 +313,8 @@
       "compiled": 25
     },
     "docs/plugins/services.mdx": {
-      "samples": 21,
-      "compiled": 7
+      "samples": 22,
+      "compiled": 8
     },
     "docs/plugins/signed-in-people.mdx": {
       "samples": 11,
@@ -552,12 +552,12 @@
       "reader-file #12 error TS2307: Cannot find module '../../../nextly.config' or its corresponding type declarations.": 1
     },
     "docs/plugins/admin-ui.mdx": {
-      "uninstalled #33 error TS2307: Cannot find module '@acme/nextly-plugin-reports' or its corresponding type declarations.": 1,
+      "uninstalled #34 error TS2307: Cannot find module '@acme/nextly-plugin-reports' or its corresponding type declarations.": 1,
       "reader-file #0 error TS2307: Cannot find module './ReportsView' or its corresponding type declarations.": 1,
       "reader-file #1 error TS2882: Cannot find module or type declarations for side-effect import of '../../../types/generated/plugin-admin-imports.generated'.": 1,
       "reader-file #2 error TS2307: Cannot find module '../../../../nextly.config' or its corresponding type declarations.": 1,
       "reader-file #2 error TS2307: Cannot find module '../../../types/generated/plugin-admin-components.generated' or its corresponding type declarations.": 1,
-      "reader-file #30 error TS2307: Cannot find module './widgets' or its corresponding type declarations.": 1
+      "reader-file #31 error TS2307: Cannot find module './widgets' or its corresponding type declarations.": 1
     },
     "docs/plugins/commerce/index.mdx": {
       "uninstalled #0 error TS2307: Cannot find module '@nextlyhq/plugin-commerce' or its corresponding type declarations.": 1,

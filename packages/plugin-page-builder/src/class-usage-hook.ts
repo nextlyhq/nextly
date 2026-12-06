@@ -68,6 +68,7 @@ import {
 } from "./class-usage-runtime";
 import { reconcileWrittenDocument, usageTarget } from "./class-usage-write";
 import { componentUsageIndex } from "./component-usage";
+import { formUsageIndex } from "./form-usage";
 import type { SingleToWalk } from "./host-rewrite/site";
 import { tokenUsageIndex } from "./token-usage";
 import type { UsageIndexStores } from "./usage-index-tables";
@@ -336,6 +337,7 @@ async function forget(
     stores.classIndex,
     stores.componentIndex,
     stores.tokenIndex,
+    stores.formIndex,
   ]) {
     try {
       await forgetDeletedDocument({
@@ -443,6 +445,7 @@ function indexWork(
       usageTarget(classUsageIndex, stores.classIndex),
       usageTarget(componentUsageIndex, stores.componentIndex),
       usageTarget(tokenUsageIndex, stores.tokenIndex),
+      usageTarget(formUsageIndex, stores.formIndex),
     ],
     read: classUsageDocumentReader(nextly),
     locales: args.locales(),

@@ -34,7 +34,7 @@ import {
 } from "vitest";
 
 import { keyboardFocus, withNavigationNoted } from "./css-hint";
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import { InspectorPanel } from "./inspector-panel";
 import { StyleInspectorPanel } from "./style-inspector/style-inspector-panel";
 

@@ -1,0 +1,307 @@
+/*
+ * Site settings: its tab, the screen sizes' removal and undo steps with their
+ * status rows, the homepage choice, and the site default header & footer
+ * line. Site code and the CSS variable prefix are in site-code.css, and the
+ * dialog itself is drawn as Page settings' (page-settings.css).
+ *
+ * Drawn in the Site settings dialog, which carries the builder's tokens.
+ * Surfaces the builder has no token for (the muted ground, the background a
+ * held bar sits on, success green) keep the admin's.
+ */
+
+/* Children spaced as a column: a gap below each but the last. */
+.nx-pb-bp-step__status-words > :not(:last-child) {
+  margin-block: 0 0.125rem;
+}
+
+.nx-pb-site-homepage__line > :not(:last-child) {
+  margin-block: 0 0.25rem;
+}
+
+.nx-pb-site-homepage > :not(:last-child) {
+  margin-block: 0 0.375rem;
+}
+
+.nx-pb-bp-step__box > :not(:last-child) {
+  margin-block: 0 0.5rem;
+}
+
+.nx-pb-bp-step > :not(:last-child),
+.nx-pb-bp-step__box--wide > :not(:last-child),
+.nx-pb-bp-step__removed > :not(:last-child) {
+  margin-block: 0 0.75rem;
+}
+
+.nx-pb-site-tab > :not(:last-child) {
+  margin-block: 0 1.5rem;
+}
+
+/* ------------------------------------------------------------- the tab */
+.nx-pb-site-tab {
+  padding-top: 0.5rem;
+}
+
+.nx-pb-site-tab__failed {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding-top: 1rem;
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+}
+
+.nx-pb-site-tab__failed-icon {
+  color: var(--nx-builder-danger);
+}
+
+/* The site default header & footer, and the way to change it. */
+.nx-pb-site-default {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.25rem 0.75rem;
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+}
+
+.nx-pb-site-default__label {
+  color: var(--nx-builder-text-muted);
+}
+
+.nx-pb-site-default__name {
+  font-weight: 500;
+}
+
+.nx-pb-site-default__link {
+  font-size: var(--text-sm);
+  font-weight: 500;
+  line-height: var(--text-sm--line-height);
+  text-decoration-line: underline;
+  text-underline-offset: 4px;
+  color: var(--nx-builder-text);
+}
+
+/* ------------------------------------------------------------ homepage */
+.nx-pb-site-homepage__line {
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+}
+
+.nx-pb-site-homepage__label {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  line-height: var(--text-sm--line-height);
+}
+
+.nx-pb-site-homepage__trigger {
+  height: 2.25rem;
+}
+
+/* ----------------------------------------- removing a screen size, undo */
+.nx-pb-bp-step__focus,
+.nx-pb-bp-step__title {
+  outline-style: none;
+}
+
+/* A step's question or progress, framed. */
+.nx-pb-bp-step__box {
+  padding: 1rem;
+  border: 1px solid var(--nx-builder-border);
+  border-radius: calc(var(--radius) - 2px);
+}
+
+.nx-pb-bp-step__title {
+  font-size: var(--text-base);
+  font-weight: 600;
+  line-height: var(--text-base--line-height);
+}
+
+.nx-pb-bp-step__title--refused {
+  color: var(--nx-builder-danger);
+}
+
+.nx-pb-bp-step__subtitle {
+  font-size: var(--text-sm);
+  font-weight: 500;
+  line-height: var(--text-sm--line-height);
+}
+
+/* A note with its lead in the text colour, on the muted ground. */
+.nx-pb-bp-step__note {
+  padding: 0.625rem 0.75rem;
+  border-radius: calc(var(--radius) - 2px);
+  background-color: var(--nx-muted);
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+  color: var(--nx-builder-text-muted);
+}
+
+.nx-pb-bp-step__note-lead {
+  font-weight: 500;
+  color: var(--nx-builder-text);
+}
+
+/* The buttons at a step's end, and while confirming, held in view. */
+.nx-pb-bp-step__actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.nx-pb-bp-step__actions--held {
+  position: sticky;
+  bottom: -1.5rem;
+  margin-bottom: -1.5rem;
+  padding-top: 0.75rem;
+  padding-bottom: 1.5rem;
+  background-color: var(--nx-background);
+}
+
+.nx-pb-bp-step__actions-note {
+  margin-right: auto;
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+  color: var(--nx-builder-text-muted);
+}
+
+/* The screen sizes as they will be, a removed one struck through. */
+.nx-pb-bp-step__sizes {
+  border: 1px solid var(--nx-builder-border);
+  border-radius: calc(var(--radius) - 2px);
+}
+
+.nx-pb-bp-step__sizes > :not(:last-child),
+.nx-pb-bp-step__counts > :not(:last-child) {
+  border-color: var(--nx-builder-border);
+  border-block-style: solid;
+  border-top-width: 0;
+  border-bottom-width: 1px;
+}
+
+.nx-pb-bp-step__size {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+}
+
+.nx-pb-bp-step__size--removed {
+  text-decoration-line: line-through;
+  color: var(--nx-builder-text-muted);
+}
+
+.nx-pb-bp-step__name {
+  font-weight: 500;
+}
+
+.nx-pb-bp-step__muted {
+  color: var(--nx-builder-text-muted);
+}
+
+/* What a removal reaches, counted. */
+.nx-pb-bp-step__counts {
+  border-block: 1px solid var(--nx-builder-border);
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+}
+
+.nx-pb-bp-step__count {
+  display: flex;
+  justify-content: space-between;
+  padding-block: 0.375rem;
+}
+
+.nx-pb-bp-step__number {
+  font-variant-numeric: tabular-nums;
+}
+
+.nx-pb-bp-step__checking {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+  color: var(--nx-builder-text-muted);
+}
+
+/* Work under way, with no measure of how far: a moving bar. */
+.nx-pb-bp-step__progress {
+  position: relative;
+  height: 0.375rem;
+  overflow: hidden;
+  border-radius: 3.40282e38px;
+  background-color: var(--nx-muted);
+}
+
+.nx-pb-bp-step__progress-bar {
+  position: absolute;
+  inset-block: 0;
+  left: 25%;
+  width: 33.3333%;
+  border-radius: 3.40282e38px;
+  background-color: var(--nx-builder-text);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .nx-pb-bp-step__progress-bar {
+    animation: var(--animate-pulse);
+  }
+}
+
+/* Where a removal or an undo stands, once it is under way or done. */
+.nx-pb-bp-step__status {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.625rem;
+  padding: 0.75rem 0.875rem;
+  border: 1px solid var(--nx-builder-border);
+  border-radius: calc(var(--radius) - 2px);
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+}
+
+.nx-pb-bp-step__status-icon {
+  margin-top: 0.125rem;
+}
+
+.nx-pb-bp-step__status-icon--left {
+  color: var(--nx-builder-warning);
+}
+
+.nx-pb-bp-step__status-words {
+  flex: 1;
+}
+
+/* An undo's list of what it put back, and what it couldn't. */
+.nx-pb-bp-undo__lines {
+  margin-top: 0.375rem;
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+}
+
+.nx-pb-bp-undo__line {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 0.5rem;
+  padding-block: 0.25rem;
+  border-top: 1px solid var(--nx-builder-border);
+}
+
+.nx-pb-bp-undo__line:first-child {
+  border-top-width: 0;
+}
+
+.nx-pb-bp-undo__name {
+  color: var(--nx-builder-text);
+}
+
+.nx-pb-bp-undo__link {
+  font-weight: 500;
+  text-decoration-line: underline;
+  text-underline-offset: 2px;
+  color: var(--nx-builder-text);
+}

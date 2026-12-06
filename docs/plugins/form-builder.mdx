@@ -114,8 +114,65 @@ const fb = formBuilder({
 
   // Collections that can serve as redirect targets after submission
   redirectRelationships: ["pages"],
+
+  // Your own words for what visitors see that no form's author wrote,
+  // per language (experimental)
+  words: {
+    fr: { choose: "Faites un choix…" },
+    pl: { submit: "Wyślij", other: "Inne" },
+  },
 });
 ```
+
+### Words visitors see in their language
+
+A form on a page shows some words its author didn't write: a dropdown's empty first choice
+("Choose…") where it has no placeholder, the send button ("Submit") where the form names
+none, the required marks, the messages a send comes back to, an Other choice's "Other" and
+"Please say", and why an answer was refused. They follow the page's language. The plugin
+ships them in English, Spanish (`es`), French (`fr`), German (`de`), Portuguese (`pt`),
+Italian (`it`) and Dutch (`nl`); where a browser says the same thing in its own form checks,
+the words are the browser's own. A regional language (`fr-CA`) reads its base language's
+words, and a language the plugin doesn't ship reads English. A page in the site's default
+language reads that language's words, one chosen in Settings included; a site with no
+languages reads English.
+
+The experimental `words` option gives your own, for any language code, word by word; yours
+come first, then the plugin's. The words are `submit`, `choose`, `required` (said to a
+screen reader after a required field's label), `requiredNote` (after the `*` above a form),
+`sent`, `invalid` (also over the list of refused answers a page shows after a refused
+send), `closed`, `error`, `refused` (beside a refused field with no reason of its own), `other`, `otherPlaceholder`, `otherEmpty` and `atLeastOne`. A word the plugin has
+no place for, or one that isn't text, stops the app at start-up with the option named.
+Words a form's author wrote (a placeholder, an Other choice's words, the button, the
+confirmation message) always come first, in each language the form is written in.
+
+#### Changing the words in the admin
+
+Authors change the same words without code, in **Forms → Visitor words**. The screen lists
+every word under where visitors meet it, each box showing its default as its placeholder:
+the developer's word from the `words` option where there is one (marked "Set in code"),
+otherwise the plugin's. Type in a box to change the word, or leave it empty (**Use default**)
+to keep the default. Where the site has more than one language, the header's **Words in**
+select switches language; each language is saved on its own, and switching with unsaved
+changes asks first, as does leaving the screen. A save reaches every page that shows a form on its next view, with no
+redeploy.
+
+For each word, a visitor reads the first of: the word saved on the screen for the page's
+language, then the `words` option's, then the plugin's, then English, each looked up by the
+exact language code and then its base language. A word saved for one language is never shown
+in another.
+
+A word for a number of picks must keep its placeholders: "Choose `{min}` to `{max}`." can't
+be saved without `{max}`, and the screen says so beside the box. A placeholder the word has
+no number for, such as `{count}`, is refused too, and a word is at most 200 characters.
+
+The screen and its route need the **Change the words visitors see on forms** permission
+(`edit-form-words`), which the built-in Admin role holds; grant it to other roles on the Roles
+screen. The words are kept in the plugin's hidden `form-visitor-words` Single, which only the
+screen writes. Existing installations receive it through their migrations: run
+`nextly migrate:create` and then `nextly migrate` (or `nextly db:sync` in development). Until
+then, forms show the `words` option's and the plugin's words, and the server log says the
+migration is waiting.
 
 ### Collection Overrides
 
@@ -202,6 +259,57 @@ can carry a `description`: a second line under its label, such as
 `{ label: "Pay by the hour", value: "hourly", description: "Billed in 15-minute steps" }`.
 In the builder, each such option has **+ Add description** under it. A one-choice
 dropdown's options show one line, so it offers none.
+
+In the builder, a `select`'s or a `radio` list's default is marked on its choice's own row: a
+radio for a field taking one answer, a checkbox on each row for a `select` with
+`allowMultiple`, whose `defaultValue` is then a list. **Clear default** above the choices
+removes it. Turning **Allow several choices** off keeps the first default. Each choice's
+stored `value` is taken from its label and kept out of sight until **Show values** is on;
+the switch stays on while a value differs from the one its label gives, or two values are
+the same, so a value you set is never hidden.
+
+A `radio` list and a `select` with `allowMultiple` can also take, in the builder under their
+choices (all experimental):
+
+- **Pictures**: `choicePictures: "images"` draws each option's `image` (a media item's id)
+  above its label, and `"icons"` its `icon` (such as `"lucide:star"`). Each option sets its
+  picture on its own row: **+ Add image**, or an icon picker. A choice without one, or whose
+  image can't be read, shows its label alone. Turning images on lays the choices out three to
+  a row.
+- **+ Add "Other" choice**: `otherChoice: { label?, placeholder? }` adds a last choice,
+  "Other" unless worded otherwise, with a text box beside it, "Please say" unless worded
+  otherwise. What the visitor types is saved as the field's answer, as they typed it (beside
+  the other picks of a set of checkboxes), up to 200 characters. Other picked with nothing
+  typed is refused with "Please say what your other answer is." A required field with Other
+  is checked when it is sent rather than by the browser, since words typed with nothing
+  picked are an answer.
+- **Layout**: `choiceLayout` sets how the choices sit: `"list"` (one under another, the
+  default), `"2-columns"`, `"3-columns"`, or `"inline"` (side by side, wrapping). Columns
+  become one on a form narrower than 640 px.
+- **Shuffle choices**: `shuffleChoices: true` shows the choices in a new order for each
+  visitor, "Other" kept last. It needs JavaScript in the visitor's browser: the plugin's page
+  script orders them, without moving the page's own markup, and the list stays out of sight
+  until it has (shown in the stored order after a moment if the script never runs). With
+  JavaScript off the choices are in the order stored. The builder's preview shows the stored
+  order.
+  - **Keep in place**: while the choices shuffle, each option's row has a **Keep in place**
+    box. An option with `keepInPlace: true` stays at its place in the stored list while the
+    others move around it, such as "None of the above" last or "Prefer not to say" first.
+    Dragging the option to another row moves the place it keeps. The setting is kept, unused,
+    while **Shuffle choices** is off. A `keepInPlace` that isn't `true` or `false` is refused
+    when the form is saved.
+
+A `select` with `allowMultiple` can ask for a number of picks (experimental):
+`choiceLimits: { min?, max? }`, in the builder **Fewest picks** and **Most picks** under its
+choices. Blank is no limit; the same number in both asks for exactly that many; "Other"
+counts as a pick. The rule is said under the field's label in the page's language ("Choose 2
+to 3."), the browser holds the send until the count fits, and the server refuses any other
+count ("Please choose 2 to 3."), beside the field when the form was sent with no JavaScript.
+An optional field may still be left with none. Limits that can't be met (not whole numbers
+from 1, the most fewer than the fewest, or more than the choices) are refused when the form
+is saved. The words are among those the `words` option takes: `picksRange`, `picksAtLeast`,
+`picksAtMost`, `picksExactly` and the hints `hintRange`, `hintAtLeast`, `hintAtMost`,
+`hintExactly`, each naming its numbers as `{min}` and `{max}`.
 
 ## Creating Forms
 
@@ -912,14 +1020,23 @@ same validation, storage, emails, honeypot, rate limit, bot check and one-respon
   first choice reads its `placeholder`, and `startEmpty: false` leaves it out. An option's
   `description` is drawn under its label, in quieter text, and read by a screen reader as
   the choice's description. Its style parts are `choice-label` and `choice-description`.
+- A choice field's **layout**, **pictures** and **Other** choice all work without
+  JavaScript. A choice with a picture is drawn as a card (style parts `choice-card` and
+  `choice-picture`), its radio or checkbox kept in sight; the chosen card's border takes the
+  site's primary colour, and a card with keyboard focus shows a ring. Its image is read as
+  an Image block reads its own, and is decoration: the label names the choice. The Other
+  box is always shown beside its choice (style part `choice-other`); words typed with
+  nothing picked count as Other.
 - A second answer to a **one-response** form is answered as "This form isn't taking answers
   right now."
 - **Conditional fields** all show on the page, and the plugin ignores the answers to any
   whose condition does not hold, as it does for every submission.
 - A form with a **bot check** loads one small script of this plugin's own on pages that
   draw it, which renders the Turnstile or reCAPTCHA widget, and holds a send until its
-  token is made. Without JavaScript no token is
-  sent, and the submission is kept as spam, as at the JSON address.
+  token is made. A token is used by one send: once a send goes, the script clears it and
+  asks for a new one, so a send refused and answered on the page goes again with a fresh
+  token. Without JavaScript no token is sent, and the submission is kept as spam, as at the
+  JSON address.
 - A form with a **file** field is sent with its files in one plain post, with or without
   JavaScript. Each file goes through the same checks as this plugin's upload route
   (`POST /api/forms/:slug/upload`): uploads switched on, the visitor's upload limit, the
@@ -936,10 +1053,45 @@ same validation, storage, emails, honeypot, rate limit, bot check and one-respon
   mounted at `/admin/api`, as a scaffolded project mounts it.
 - A **conditional** field that is required is checked by the server only while its condition
   holds; the page does not ask the browser to require it.
+- The words the form shows that its author didn't write follow the page's language (see
+  [Words visitors see in their language](#words-visitors-see-in-their-language)).
+- A send refused for an answer the browser can't check itself (a required set of
+  checkboxes with none ticked, or Other picked and its box left empty) comes back with every
+  refused field's reason beside it, a list of them above the form, and the visitor's
+  answers kept, with or without JavaScript (see [A refused send](/docs/page-builder/forms#a-refused-send)).
+  A form with a file field comes back to its first refused field alone, its answers not
+  kept.
 
 The JSON address, `POST /api/forms/:slug/submit`, is unchanged. The two plugins reach each
 other only through the page builder's `forms` service and the plugin SDK's form provider
 contract, which is experimental.
+
+### Where a form is used
+
+With the page builder installed, the Forms admin says where each form is placed:
+
+- The form editor's bar shows **Used on 2 pages**. It opens the list: each page's title,
+  whether it is published or a draft, and a link to open it. A Single that places the form,
+  such as a homepage, is listed by its name and opens the Single. A page you may not open is
+  counted, never named.
+- A form inside a component that a **header & footer** set uses is shown on every page the
+  set wraps. The set is listed apart from the pages ("Used on 2 pages + header & footer"),
+  with a link to edit it, and marked **Site default** when it is the site's default.
+- The Forms list has a **Pages** column: how many pages place each form, "—" for none, and
+  "+ header & footer" where a set places it.
+- Before you **delete** a form that is on pages or in a header & footer, or move a live one
+  to **Draft** or **Closed**, the question names the pages (up to five, then "and N more")
+  and the sets, says when a set is the site default (every page that follows the default
+  shows the form), and says what the pages will show: nothing where the form was once it is
+  deleted or while it is a draft, and its closed message once it is closed. It asks; it
+  never stops you.
+
+A page counts when its published version or its working draft places the form, directly or
+inside a component it places. Pages are named as their collection names its entries. While
+the page builder is still recording the pages a site had before this version, a count reads
+"at least N", and the list says it may be missing some. Each time you open the form or the
+Forms list, the answer is read again. Without the page builder, none of this is shown, and
+the Pages column shows "—".
 
 ## Exporting Submissions
 

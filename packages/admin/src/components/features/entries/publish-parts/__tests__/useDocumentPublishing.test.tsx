@@ -127,6 +127,7 @@ function Page({
         disabled={publishing.smartPublish === undefined}
         onClick={() =>
           void publishing.smartPublish?.({
+            goingLive: () => Promise.resolve(null),
             publish,
             save,
             unsaved: () => save !== undefined,

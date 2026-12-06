@@ -14,22 +14,22 @@ import type {
 import type { DocumentIdentity } from "@nextlyhq/plugin-sdk/admin";
 import type { ComponentProps } from "react";
 
-import type { useComponentSettingHold } from "./component-setting-hold";
-import type { EditorPanels } from "./editor-panels";
-import type {
-  ReadMediaSummary,
-  SearchMediaSummaries,
-} from "./media-summary-reader";
-import type { RegionEditingHost } from "./region-editing";
-import type { Reveal } from "./reveal-hidden";
-import type { SetMode } from "./set-regions";
-import type { ComponentView } from "./use-component-view";
-import type { EditorMount } from "./use-editor-mount";
+import type { Reveal } from "./canvas/reveal-hidden";
 import type {
   CanvasInputs,
   SiteStyleInputs,
   useBoundCanvasRender,
-} from "./use-render-inputs";
+} from "./canvas/use-render-inputs";
+import type { useComponentSettingHold } from "./components/component-setting-hold";
+import type { ComponentView } from "./components/use-component-view";
+import type { RegionEditingHost } from "./header-footer/region-editing";
+import type { SetMode } from "./header-footer/set-regions";
+import type {
+  ReadMediaSummary,
+  SearchMediaSummaries,
+} from "./inspector/media-summary-reader";
+import type { EditorMount } from "./mount/use-editor-mount";
+import type { EditorPanels } from "./panels/editor-panels";
 
 /** Everything the shell's slots are filled from. */
 export type EditorView = EditorMount &

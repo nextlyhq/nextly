@@ -329,6 +329,22 @@ export interface CustomSidebarGroup {
 }
 
 /**
+ * Whether a Single's preview link must name a language, from its schema read.
+ *
+ * @experimental
+ */
+export interface SinglePreviewLinkLanguage {
+  /** Whether a link must name a language: the server refuses one naming none. */
+  readonly required: boolean;
+  /**
+   * The language a link names where the editor names none: the site's
+   * default, as the server knows it. `null` where none is required, or the
+   * server has none to name.
+   */
+  readonly defaultLocale: string | null;
+}
+
+/**
  * API Single interface - represents a Single from the API
  *
  * This interface includes all metadata fields needed for the Single
@@ -369,6 +385,15 @@ export interface ApiSingle extends RemovedFromCodeMark {
    * shows the per-language switcher. Backed by `dynamic_singles.localized`.
    */
   localized?: boolean;
+
+  /**
+   * Whether a preview link of this Single names a language, and which one
+   * where the editor names none, as the server's mint decides it. Absent from
+   * an older server, where the `localized` flag decides as it did.
+   *
+   * @experimental
+   */
+  previewLinkLanguage?: SinglePreviewLinkLanguage;
 
   /**
    * Whether a status-less save on this Single is HELD as a pending change

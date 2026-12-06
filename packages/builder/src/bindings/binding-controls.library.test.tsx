@@ -26,7 +26,7 @@ import {
 } from "vitest";
 
 import type { BindingFieldSource } from "./binding-services";
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import { inspectSelection, propLabel } from "../inspector/inspector";
 import { InspectorPanel } from "../inspector/inspector-panel";
 import { propGroupsOf } from "../inspector/content/prop-groups";

@@ -17,6 +17,7 @@ import {
 } from "../direct-api/namespaces/helpers";
 import type { DirectAPIConfig } from "../direct-api/types";
 import type { MutationResult } from "../direct-api/types/shared";
+import type { UpdateDryRun } from "../domains/collections/services/update-dry-run";
 import { withCurrentLanguages } from "../domains/i18n/configured-locales";
 import { isLocaleSelector } from "../domains/i18n/locale-selector";
 import type { SingleEntryService } from "../domains/singles/services/single-entry-service";
@@ -201,7 +202,40 @@ export interface ServiceOpts {
    * `?fallback=document`: a list or a write has no one document to answer for.
    */
   wholeDocumentFallback?: boolean;
+
+  /**
+   * @experimental A dry run, for `collections.updateEntry` only: the update is
+   * made in full, as the caller, its gates, hooks and row lock included, and
+   * then rolled back. Its `item` is the entry the update would store, before
+   * any field-level `afterChange` hook would run, and nothing is stored: no
+   * `afterUpdate` or `afterChange` hook runs, and no event or revalidation
+   * follows. A refusal is thrown as the real update's would be.
+   *
+   * `within` runs inside the update's transaction, after everything it writes
+   * and before the rollback, with a token for that transaction and the entry
+   * as written. Read what the update would leave through the `*InTransaction`
+   * methods there; what it answers comes back as the result's `judged`.
+   *
+   * The hooks it runs are handed `DRY_RUN_CONTEXT` in their context. A dry run
+   * inside a transaction is refused, as it rolls back its own. Every other
+   * method refuses it (`400`).
+   */
+  dryRun?: PluginUpdateDryRun;
 }
+
+/**
+ * @experimental A plugin's dry run of `collections.updateEntry`: `true`, or
+ * the work to do inside its transaction before it rolls back. See
+ * {@link ServiceOpts.dryRun}.
+ */
+export type PluginUpdateDryRun =
+  | true
+  | {
+      within?: (
+        tx: PluginCollectionTransaction,
+        written: CollectionEntry
+      ) => Promise<unknown>;
+    };
 
 /**
  * What resolving a caller needs from the outside: the roles a user holds, by
@@ -346,6 +380,14 @@ export async function resolveServiceOpts(
     throw NextlyError.invalidInput({
       message: "wholeDocumentFallback applies to findEntryById only.",
       logContext: { reason: "service-opts-whole-document-fallback" },
+    });
+  }
+  // The same for a dry run, honoured by `updateEntry` alone: dropped
+  // anywhere else, the write it was asked only to try would be made.
+  if (opts.dryRun !== undefined) {
+    throw NextlyError.invalidInput({
+      message: "dryRun applies to updateEntry only.",
+      logContext: { reason: "service-opts-dry-run" },
     });
   }
   // What travels whatever the caller is, built once. Each branch below used to
@@ -554,7 +596,19 @@ type ReplaceTrailingContext<F> = F extends (
  */
 type WriteResult<K extends WriteMethod> = K extends "deleteEntry"
   ? MutationResult<{ id: string }>
-  : MutationResult<CollectionEntry>;
+  : K extends "updateEntry"
+    ? PluginUpdateResult
+    : MutationResult<CollectionEntry>;
+
+/**
+ * @experimental What `collections.updateEntry` resolves to: the mutation
+ * envelope, and for a dry run (`ServiceOpts.dryRun`) `dryRun: true`, with
+ * what its `within` answered as `judged`.
+ */
+export type PluginUpdateResult = MutationResult<CollectionEntry> & {
+  dryRun?: true;
+  judged?: unknown;
+};
 
 /** Replace a write's trailing context AND widen its result to the envelope. */
 type PluginWriteMethod<K extends WriteMethod> =
@@ -1101,11 +1155,13 @@ function translateServiceOpts(
       ];
       const accessCall = async (args: unknown[]) => {
         const named = (args[idx] as ServiceOpts | undefined) ?? {};
-        // Whole-document fallback answers for one document, so only the read
-        // of one takes it off here; left on, `resolveServiceOpts` refuses it.
-        const { wholeDocumentFallback, ...rest } = named;
+        const { opts, wholeDocumentFallback, dryRun } = methodOptionsOf(
+          prop,
+          named
+        );
         const wholeDocument = prop === "findEntryById";
-        const opts = wholeDocument ? rest : named;
+        // What a dry run's `within` answers, kept for the envelope.
+        const dry = coreDryRun(dryRun);
         // A transactional write's caller is resolved on its transaction: read
         // on the pool, its roles would be another connection's, blind to a
         // role the transaction changed, and a field rule reading
@@ -1133,6 +1189,7 @@ function translateServiceOpts(
           ...(wholeDocument && wholeDocumentFallback === true
             ? { wholeDocumentFallback }
             : {}),
+          ...(dry === undefined ? {} : { dryRun: dry.dryRun }),
         } satisfies RequestContext;
         next.push(...(trusted[prop as string] ?? []));
         // The scope this call runs under becomes the ambient one for its whole
@@ -1174,6 +1231,7 @@ function translateServiceOpts(
         // already open still receives the same failures, so an in-process write
         // cannot hide one from the request waiting on it.
         const { result, warnings } = await collectingWarnings(call);
+        if (dry !== undefined) return dryRunEnvelope(result, warnings, dry);
         return {
           message: buildMutationMessage(args[0] as string, verb as "created"),
           // `deleteEntry` resolves to `void`; the id the caller passed is the
@@ -1189,6 +1247,111 @@ function translateServiceOpts(
       return (...args: unknown[]) => runWithAccessMemo(() => accessCall(args));
     },
   });
+}
+
+/**
+ * The options one method takes off a plugin's `ServiceOpts` before the rest
+ * is resolved: the whole-document fallback for the read of one document, a
+ * dry run for an update. Each is left on for every other method, where
+ * `resolveServiceOpts` refuses it rather than dropping it.
+ */
+function methodOptionsOf(
+  method: string | symbol,
+  named: ServiceOpts
+): {
+  opts: ServiceOpts;
+  wholeDocumentFallback?: boolean;
+  dryRun?: unknown;
+} {
+  const { wholeDocumentFallback, dryRun, ...rest } = named;
+  if (method === "findEntryById") {
+    return {
+      opts: { ...rest, ...(dryRun === undefined ? {} : { dryRun }) },
+      wholeDocumentFallback,
+    };
+  }
+  if (method === "updateEntry") {
+    return {
+      opts: {
+        ...rest,
+        ...(wholeDocumentFallback === undefined
+          ? {}
+          : { wholeDocumentFallback }),
+      },
+      dryRun,
+    };
+  }
+  return { opts: named };
+}
+
+/** The envelope a dry run of an update resolves to (`PluginUpdateResult`). */
+function dryRunEnvelope(
+  result: unknown,
+  warnings: unknown,
+  dry: { readonly answered: boolean; readonly judged: unknown }
+): Record<string, unknown> {
+  return {
+    message: "Dry run: the entry was not updated.",
+    item: result,
+    ...(warnings ? { warnings } : {}),
+    dryRun: true,
+    ...(dry.answered ? { judged: dry.judged } : {}),
+  };
+}
+
+/**
+ * A plugin's dry run as core makes it, or undefined where none was asked: its
+ * `within` handed a token for the update's transaction, as a plugin's
+ * transactional work is, and what it answers kept for the envelope's
+ * `judged`. A value that is no dry run is refused before anything runs.
+ */
+function coreDryRun(dryRun: unknown):
+  | {
+      dryRun: UpdateDryRun;
+      readonly answered: boolean;
+      readonly judged: unknown;
+    }
+  | undefined {
+  if (dryRun === undefined) return undefined;
+  if (dryRun === true)
+    return { dryRun: true, answered: false, judged: undefined };
+  const within =
+    typeof dryRun === "object" && dryRun !== null
+      ? (dryRun as { within?: unknown }).within
+      : null;
+  if (within !== undefined && typeof within !== "function") {
+    throw NextlyError.invalidInput({
+      message: "dryRun is true, or { within } with within a function.",
+      logContext: { reason: "service-opts-dry-run-shape" },
+    });
+  }
+  if (within === undefined) {
+    return { dryRun: {}, answered: false, judged: undefined };
+  }
+  const work = within as Exclude<
+    Exclude<PluginUpdateDryRun, true>["within"],
+    undefined
+  >;
+  const outcome = { answered: false, judged: undefined as unknown };
+  return {
+    dryRun: {
+      within: async (tx, written) => {
+        outcome.judged = await withWriteTransactionToken(
+          tx,
+          token => work(token, written as CollectionEntry),
+          "ctx.services.collections.updateEntry"
+        );
+        outcome.answered = true;
+        return outcome.judged;
+      },
+    },
+    get answered() {
+      return outcome.answered;
+    },
+    get judged() {
+      return outcome.judged;
+    },
+  };
 }
 
 /*

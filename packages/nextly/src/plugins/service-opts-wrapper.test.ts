@@ -1015,3 +1015,96 @@ describe("a plugin's field rewrite", () => {
     ).rejects.toMatchObject({ code: "STALE_VERSION" });
   });
 });
+
+describe("an update's dry run", () => {
+  // The adapter's transaction the update's dry run runs in.
+  const TX = { adapterTransaction: true, getDrizzle: () => ({}) };
+
+  it("reaches the update beside the caller, and is answered as a dry run", async () => {
+    const m = mockCollections();
+    const answer = await wrapCollectionsForPlugin(m as never).updateEntry(
+      "vault",
+      "1",
+      { status: "published" },
+      { as: "system", dryRun: true }
+    );
+    expect(m.updateEntry).toHaveBeenCalledWith(
+      "vault",
+      "1",
+      { status: "published" },
+      { ...SYSTEM_CTX, dryRun: true }
+    );
+    expect(answer).toMatchObject({ item: { id: "1" }, dryRun: true });
+    expect(answer.message).toMatch(/not updated/);
+    expect(Object.hasOwn(answer, "judged")).toBe(false);
+  });
+
+  it("hands `within` a token for the update's transaction, and answers what it read", async () => {
+    const m = {
+      ...mockCollections(),
+      updateEntryInTransaction: vi.fn().mockResolvedValue({ id: "2" }),
+      updateEntry: vi.fn(
+        async (
+          _slug: string,
+          _id: string,
+          _data: unknown,
+          ctx: {
+            dryRun: {
+              within: (tx: unknown, written: unknown) => Promise<unknown>;
+            };
+          }
+        ) => {
+          await ctx.dryRun.within(TX, { id: "1", title: "as written" });
+          return { id: "1" };
+        }
+      ),
+    };
+    const facade = wrapCollectionsForPlugin(m as never);
+    const answer = await facade.updateEntry(
+      "vault",
+      "1",
+      {},
+      {
+        as: "system",
+        dryRun: {
+          within: async (tx, written) => {
+            // The token reaches the update's own transaction.
+            await facade.updateEntryInTransaction(tx, "notes", "2", {}, {});
+            return written.title;
+          },
+        },
+      }
+    );
+    expect(m.updateEntryInTransaction.mock.calls[0]?.[0]).toBe(TX);
+    expect(answer).toMatchObject({ dryRun: true, judged: "as written" });
+  });
+
+  it("is refused on any other method, before delegating", async () => {
+    // Dropped instead, the write it was asked only to try would be made.
+    const m = mockCollections();
+    await expect(
+      wrapCollectionsForPlugin(m as never).createEntry(
+        "vault",
+        {},
+        { as: "system", dryRun: true }
+      )
+    ).rejects.toMatchObject({ code: "INVALID_INPUT" });
+    expect(m.createEntry).not.toHaveBeenCalled();
+    await expect(
+      resolveServiceOpts({ as: "system", dryRun: true })
+    ).rejects.toMatchObject({ code: "INVALID_INPUT" });
+  });
+
+  it("is refused when it is no dry run, before delegating", async () => {
+    const m = mockCollections();
+    await expect(
+      wrapCollectionsForPlugin(m as never).updateEntry(
+        "vault",
+        "1",
+        {},
+        { as: "system", dryRun: { within: "not work" } as never }
+      )
+    ).rejects.toMatchObject({ code: "INVALID_INPUT" });
+    expect(m.updateEntry).not.toHaveBeenCalled();
+  });
+});

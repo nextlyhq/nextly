@@ -429,6 +429,7 @@ expectTypeOf<adminEntry.FieldTypeSettings>().toEqualTypeOf<{
       ComponentType<adminEntry.FieldSettingsControlProps>
     >
   >;
+  definesDefault?: boolean;
 }>();
 // The field it edits carries the definition's own keys, so a surface can map
 // its storage to and from it.
@@ -486,6 +487,17 @@ expectTypeOf(adminEntry.Breadcrumbs)
 expectTypeOf<adminEntry.BreadcrumbItem>().toMatchTypeOf<{
   label: React.ReactNode;
   href?: string;
+}>();
+
+// A plugin page's leave guard: whether there is unsaved work, and the page.
+expectTypeOf(adminEntry.LeaveGuard)
+  .parameter(0)
+  .toEqualTypeOf<adminEntry.LeaveGuardProps>();
+expectTypeOf<adminEntry.LeaveGuardProps>().toEqualTypeOf<{
+  isDirty: boolean;
+  disabled?: boolean;
+  onDiscard?: () => void;
+  children: ReactNode;
 }>();
 
 expectTypeOf(adminEntry.SegmentedChoice)
@@ -640,3 +652,9 @@ expectTypeOf<adminEntry.SchemaTemplateField["pluginOptions"]>().toEqualTypeOf<
 // What a template needs is read from its fields, so a declaration has no
 // separate list of what it needs to keep in agreement with them.
 expectTypeOf<adminEntry.SchemaTemplate>().not.toHaveProperty("needs");
+
+// The admin's icon set, loaded on demand, is the source ui's icon field and
+// glyph read: a plugin draws an icon by id from the same chunk.
+expectTypeOf(adminEntry.loadLucideIcons).toEqualTypeOf<
+  () => Promise<import("@nextlyhq/ui").IconSource>
+>();

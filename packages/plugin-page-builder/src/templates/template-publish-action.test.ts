@@ -81,19 +81,34 @@ beforeEach(() => {
   site.readable = new Set(["p1", "p2"]);
 });
 
-/** A caller holding exactly `granted`, each as `<action>-<resource>`. */
+/**
+ * A caller holding exactly `granted`, each as `<action>-<resource>`, with an
+ * update whose dry run makes `write` on its transaction, then runs `within`
+ * on the same one.
+ */
 function contextFor(granted: readonly string[]) {
   const tx = { name: "the publish's transaction" };
   const written: unknown[] = [];
-  const updateEntryInTransaction = vi.fn(
-    async (
-      inTx: unknown,
-      _collection: string,
-      _id: string,
-      data: Record<string, unknown>
-    ) => {
-      written.push(inTx);
+  const write = vi.fn(
+    async (_collection: string, _id: string, data: Record<string, unknown>) => {
+      written.push(tx);
       return { item: { ...site.template, ...data } };
+    }
+  );
+  const updateEntry = vi.fn(
+    async (
+      collection: string,
+      id: string,
+      data: Record<string, unknown>,
+      opts?: {
+        dryRun?: true | { within?: (inTx: unknown) => Promise<unknown> };
+      }
+    ) => {
+      if (opts?.dryRun === undefined) return { item: site.template };
+      const answered = await write(collection, id, data);
+      const within = opts.dryRun === true ? undefined : opts.dryRun.within;
+      if (within === undefined) return { ...answered, dryRun: true };
+      return { ...answered, dryRun: true, judged: await within(tx) };
     }
   );
   const ctx = {
@@ -107,18 +122,14 @@ function contextFor(granted: readonly string[]) {
     self: { collections: {}, singles: {} },
     services: {
       collections: {
-        updateEntryInTransaction,
-        updateEntry: vi.fn(async () => ({ item: site.template })),
-        withTransaction: vi.fn(async (run: (inTx: unknown) => Promise<never>) =>
-          run(tx)
-        ),
+        updateEntry,
         getCollection: vi.fn(async (slug: string) =>
           slug === "posts" ? POSTS : null
         ),
       },
     },
   } as unknown as TemplateActionsContext;
-  return { ctx, tx, written, updateEntryInTransaction };
+  return { ctx, tx, written, write };
 }
 
 function setupWith(
@@ -222,12 +233,10 @@ describe("publish-template's dry run", () => {
   it("reads the address the published draft carries, as the write left the template", async () => {
     // Live, the template stores none; its working draft, which the publish
     // promotes, sets one.
-    const { ctx, updateEntryInTransaction } = contextFor(RIGHTS);
-    updateEntryInTransaction.mockImplementationOnce(
-      async (_tx, _collection, _id, data) => ({
-        item: { ...site.template, ...data, address: "/journal" },
-      })
-    );
+    const { ctx, write } = contextFor(RIGHTS);
+    write.mockImplementationOnce(async (_collection, _id, data) => ({
+      item: { ...site.template, ...data, address: "/journal" },
+    }));
     const { setup } = setupWith(new Map());
 
     const item = (await publish(ctx, setup)).item as TemplateActionResult;
@@ -261,8 +270,8 @@ describe("publish-template's dry run", () => {
   });
 
   it("answers the refusal, and no reach, where the write is refused", async () => {
-    const { ctx, updateEntryInTransaction } = contextFor(RIGHTS);
-    updateEntryInTransaction.mockRejectedValueOnce(
+    const { ctx, write } = contextFor(RIGHTS);
+    write.mockRejectedValueOnce(
       NextlyError.validation({
         errors: [{ path: "content", code: "X", message: "Not today." }],
       })

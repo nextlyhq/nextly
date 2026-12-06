@@ -19,9 +19,9 @@ import {
 } from "@nextlyhq/blocks-engine";
 import { NODE_ID_ATTRIBUTE } from "@nextlyhq/blocks-react";
 
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import type { Point, Rect } from "../geometry";
-import type { LockDropRefusal, LockRefusalFacts } from "../lock-refusal";
+import type { LockDropRefusal, LockRefusalFacts } from "../store/lock-refusal";
 import type { OpPosition } from "../op-vocabulary";
 
 import { isOutermostForAddress, nodeAddressOf } from "./canvas";

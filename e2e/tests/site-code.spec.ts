@@ -197,7 +197,18 @@ test("adds site code from Settings, says what it is, and it runs on a public pag
       .click();
     const dialog = page.getByRole("dialog", { name: "Site settings" });
     const section = dialog.getByRole("region", { name: "Code" });
-    await expect(section.getByText("Nothing yet")).toHaveCount(2);
+    // The summary names each place code is kept, the site's CSS first, and
+    // says nothing is saved in any of them yet.
+    await expect(section.locator("dl dt")).toHaveText([
+      "CSS",
+      "Head",
+      "End of body",
+    ]);
+    await expect(section.locator("dl dd")).toHaveText([
+      "Nothing yet",
+      "Nothing yet",
+      "Nothing yet",
+    ]);
     await section.getByRole("button", { name: "Add code" }).click();
     const head = section.getByRole("textbox", { name: "Head" });
 

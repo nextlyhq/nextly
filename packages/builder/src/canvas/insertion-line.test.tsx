@@ -29,7 +29,7 @@ import { NODE_ID_ATTRIBUTE } from "@nextlyhq/blocks-react";
 import { DEFAULT_LIMITS } from "@nextlyhq/blocks-engine";
 import { screen, within } from "@testing-library/react";
 
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import { InsertPanel } from "../panels/add/insert-panel";
 
 import { Canvas } from "./canvas";

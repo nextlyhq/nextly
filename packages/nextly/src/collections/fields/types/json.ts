@@ -481,6 +481,19 @@ export interface JSONFieldAdminOptions extends FieldAdminOptions {
  * };
  * ```
  */
+/**
+ * The media items a `json` field's value names by id, each with the keys it
+ * sits under in the value, lists passed through (`"options.image"` for
+ * `[{ options: [{ image }] }]`), joined to the field's own name in the
+ * library's "Used in". Given the stored value, parsed. A bare id in a JSON
+ * value is otherwise no reference, since a value's own ids are not media's.
+ *
+ * @experimental
+ */
+export type JsonFieldMediaReferences = (
+  value: unknown
+) => ReadonlyArray<{ readonly path?: string; readonly mediaId: string }>;
+
 export interface JSONFieldConfig
   extends Omit<
     BaseFieldConfig,
@@ -540,6 +553,17 @@ export interface JSONFieldConfig
    * Admin UI configuration options.
    */
   admin?: JSONFieldAdminOptions;
+
+  /**
+   * The media items this field's value names by id, so the media library
+   * counts them as used: lists the document under the item's "Used in", and
+   * asks before the item is deleted. Read from the configuration, at every
+   * save and rebuild of the usage record; a value naming items only by
+   * address (`src`, `url`) needs none.
+   *
+   * @experimental
+   */
+  mediaReferences?: JsonFieldMediaReferences;
 
   /**
    * Custom validation function.

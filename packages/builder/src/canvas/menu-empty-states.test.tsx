@@ -16,7 +16,7 @@ import {
 import * as React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
 import { ADD_LINK_ITEM } from "../inspector/content/menu-links-control";
 import { CANVAS_ROOT_CLASS } from "../shell-state";
 

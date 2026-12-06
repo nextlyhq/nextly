@@ -43,6 +43,8 @@ import {
   type ContentEventQuery,
   type ContentEventRecord,
 } from "../domains/content-events/repository";
+import { RELEASE_CONTENT_EVENT_KINDS } from "../domains/releases/release-events";
+import { ReleasesRepository } from "../domains/releases/releases-repository";
 import { resolveSingleDocumentId } from "../domains/singles/services/single-document-access";
 import type { UserContext } from "../domains/singles/types";
 import { NextlyError } from "../errors/nextly-error";
@@ -179,12 +181,52 @@ function optionalString(value: unknown): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
-/** A page of a subject's events, newest first. */
+/**
+ * What a document's history shows of a release that published or unpublished
+ * it, beside the release named as the event's actor.
+ *
+ * @experimental
+ */
+export interface PublishingReleaseView {
+  /** Whether the release's name may link to it: it exists and may be read. */
+  link: boolean;
+  /**
+   * Who started the run, from the release's own last scheduling or Publish
+   * now before the event. Null for a reader who may not read releases, or when
+   * the release recorded neither.
+   */
+  startedBy: { how: "scheduled" | "publish-now"; name: string | null } | null;
+}
+
+/** One event of a subject's history, as the read answers it. */
+export type SubjectEventItem = ContentEventRecord & {
+  /** Present on an event a release made; see {@link PublishingReleaseView}. */
+  release?: PublishingReleaseView;
+};
+
+/**
+ * A page of a subject's events, newest first, typed as the record alone: the
+ * shape the plugin service publishes. The items are the ones
+ * {@link readSubjectEventItems} answers, so an event a release made still
+ * carries `release` at runtime.
+ */
 export async function readSubjectEvents(
   subject: ContentEventSubject,
   query: SubjectEventsQuery,
   caller: SubjectEventsCaller
 ): Promise<{ items: ContentEventRecord[]; meta: PaginationMeta }> {
+  return readSubjectEventItems(subject, query, caller);
+}
+
+/**
+ * A page of a subject's events, newest first, with what a document's history
+ * shows beside an event a release made (`release`).
+ */
+export async function readSubjectEventItems(
+  subject: ContentEventSubject,
+  query: SubjectEventsQuery,
+  caller: SubjectEventsCaller
+): Promise<{ items: SubjectEventItem[]; meta: PaginationMeta }> {
   const limit = query.limit ?? DEFAULT_PAGE;
   // Malformed paging fails before any read, by the repository's own bounds.
   assertPageSize(limit);
@@ -215,11 +257,17 @@ export async function readSubjectEvents(
   const { nameEventPeople } = await import(
     "../domains/content-events/named-event-people"
   );
+  // A document's events a release made say whether its name links and who
+  // started its run; a release's own history needs neither.
+  const shown =
+    subject.kind === "release"
+      ? items
+      : await withPublishingReleases(items, caller, repository);
   return {
     // A takeover and an overwrite keep the person they displaced or replaced
     // by id; they are named here, as they are now, so a deleted account is
     // never named from the record.
-    items: await nameEventPeople(items),
+    items: await nameEventPeople(shown),
     // A cursor walk: page and total describe the window returned, and the
     // next page passes the last item's id as `before`.
     meta: {
@@ -232,6 +280,110 @@ export async function readSubjectEvents(
       ...(nextBefore === null ? {} : { nextBefore }),
     },
   };
+}
+
+/** The release kinds that say who started a run, and how. */
+const RUN_STARTERS: ReadonlyMap<string, "scheduled" | "publish-now"> = new Map([
+  [RELEASE_CONTENT_EVENT_KINDS.scheduled.name, "scheduled"],
+  [RELEASE_CONTENT_EVENT_KINDS.rescheduled.name, "scheduled"],
+  [RELEASE_CONTENT_EVENT_KINDS.publishNow.name, "publish-now"],
+]);
+
+/**
+ * The page's events a release made, each with what its history shows of the
+ * release.
+ *
+ * A reader who may not read releases is given the name the event recorded and
+ * nothing more: no link, no one who started it, and no release read for them.
+ * For any other reader each release on the page is read once, whatever number
+ * of its events the page holds: whether it still exists, and the scheduling
+ * and Publish now events that say who started its runs.
+ */
+async function withPublishingReleases(
+  items: ContentEventRecord[],
+  caller: SubjectEventsCaller,
+  repository: ContentEventsRepository
+): Promise<SubjectEventItem[]> {
+  const ids = [
+    ...new Set(
+      items.flatMap(event =>
+        event.actorKind === "release" && event.actorId !== null
+          ? [event.actorId]
+          : []
+      )
+    ),
+  ];
+  if (ids.length === 0) return items;
+
+  const mayRead = await getService("releasesService").mayRead(
+    releaseActorOf(caller)
+  );
+  if (!mayRead) {
+    return items.map(event =>
+      event.actorKind === "release"
+        ? { ...event, release: { link: false, startedBy: null } }
+        : event
+    );
+  }
+
+  const existing = new Set(
+    (
+      await new ReleasesRepository(
+        container.get<DrizzleAdapter>("adapter")
+      ).findReleases({ ids })
+    ).map(release => release.id)
+  );
+  const starters = new Map(
+    await Promise.all(
+      ids.map(async id => [id, await runStartersOf(id, repository)] as const)
+    )
+  );
+  return items.map(event => {
+    if (event.actorKind !== "release" || event.actorId === null) return event;
+    return {
+      ...event,
+      release: {
+        link: existing.has(event.actorId),
+        startedBy: startedBefore(starters.get(event.actorId) ?? [], event),
+      },
+    };
+  });
+}
+
+/** How many of a release's scheduling events a history read looks back on. */
+const RUN_STARTER_LOOKBACK = 100;
+
+/** A release's scheduling and Publish now events, newest first, in one read. */
+async function runStartersOf(
+  id: string,
+  repository: ContentEventsRepository
+): Promise<ContentEventRecord[]> {
+  const { items } = await repository.listForSubject(
+    { kind: "release", id },
+    { kinds: [...RUN_STARTERS.keys()], limit: RUN_STARTER_LOOKBACK }
+  );
+  return items;
+}
+
+/**
+ * Who started the run that made `event`: the last starter recorded before it.
+ * Two events can share a timestamp (SQLite keeps whole seconds), so a tie is
+ * broken by the event ids, which are time-ordered: a Publish now pressed just
+ * after the event, in the same second, did not start it.
+ */
+function startedBefore(
+  starters: readonly ContentEventRecord[],
+  event: Pick<ContentEventRecord, "id" | "occurredAt">
+): PublishingReleaseView["startedBy"] {
+  const at = event.occurredAt.getTime();
+  const starter = starters.find(candidate => {
+    const when = candidate.occurredAt.getTime();
+    return when < at || (when === at && candidate.id < event.id);
+  });
+  const how =
+    starter === undefined ? undefined : RUN_STARTERS.get(starter.kind);
+  if (starter === undefined || how === undefined) return null;
+  return { how, name: starter.actorName };
 }
 
 /**

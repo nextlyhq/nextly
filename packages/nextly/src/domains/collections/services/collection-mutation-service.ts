@@ -617,6 +617,13 @@ import {
   refuseUnstoredKeys,
 } from "./stored-field-read";
 import {
+  DRY_RUN_CONTEXT,
+  DryRunRolledBack,
+  dryRunInTransactionRefusal,
+  dryRunWithin,
+  type UpdateDryRun,
+} from "./update-dry-run";
+import {
   prepareWriteMatch,
   writeMatchOf,
   type FilteredWriteMatch,
@@ -2293,6 +2300,11 @@ type UpdateEntryParams = {
    * @internal
    */
   goingLiveBatch?: GoingLiveRelationsBatch;
+  /**
+   * @experimental Make the update and roll it back: the answer is what it
+   * would store, and nothing is stored. See `update-dry-run`.
+   */
+  dryRun?: UpdateDryRun;
 };
 
 /** The Drizzle select surface a main row's structures are read through. */
@@ -17585,6 +17597,18 @@ export class CollectionMutationService extends BaseService {
     body: Record<string, unknown>,
     depth?: number
   ): Promise<CollectionServiceResult> {
+    // A dry run rolls back its own transaction, so inside a caller's it would
+    // take the caller's work with it: refused before anything runs.
+    if (
+      requested.dryRun !== undefined &&
+      this.adapter.transactionOpenInFlow()
+    ) {
+      return errorToServiceResult(
+        dryRunInTransactionRefusal(),
+        { defaultMessage: "Failed to update entry" },
+        this.dialect
+      );
+    }
     const rawParams = this.inConfiguredLocale(requested);
     return this.inUpdateParts(
       {
@@ -17887,6 +17911,17 @@ export class CollectionMutationService extends BaseService {
       from: string | null;
       data: Record<string, unknown>;
     }[] = [];
+    // A dry run makes the whole update and rolls it back at its end (see
+    // `update-dry-run`).
+    const dryRun = params.dryRun !== undefined;
+    // Set at the dry run's rollback point, before the rollback is thrown: the
+    // row the update wrote, read on its transaction, and what the caller's
+    // `within` answered there. Declared out here and read after the rollback,
+    // since the adapter wraps what the transaction threw and only this says
+    // the rollback was the dry run's.
+    let dryRunOutcome:
+      | { row: Record<string, unknown> | undefined; judged: unknown }
+      | undefined;
     try {
       // reject an unknown write locale before doing anything else.
       const badLocale = this.rejectInvalidWriteLocale(params.locale);
@@ -18183,9 +18218,14 @@ export class CollectionMutationService extends BaseService {
 
       // Shared context between all hooks in this request, however often the
       // update is made
+      // update. A dry run's hooks are told it is one, so a hook whose effect a
+      // rollback cannot undo leaves it to the update that commits.
       const sharedContext: Record<string, unknown> = await tries.once(
         "context",
-        () => ({ ...params.context })
+        () => ({
+          ...params.context,
+          ...(dryRun ? { [DRY_RUN_CONTEXT]: true } : {}),
+        })
       );
       // Resolved once for the whole operation, so every hook phase is told the
       // same thing about the caller and none of them re-reads a header.
@@ -20667,23 +20707,56 @@ export class CollectionMutationService extends BaseService {
           // written and before it commits; a gate that finds what it judged has changed throws, and
           // the save rolls back.
           if (settleGate) await settleGate();
+          // A dry run ends here, with everything the update does done: the row
+          // as written is read on this transaction, as the commit would leave
+          // it, the caller's `within` reads what else it needs here, and the
+          // transaction is rolled back.
+          if (dryRun) {
+            const row = await this.rowOnTransaction(tx, schema, params.entryId);
+            const within = dryRunWithin(params.dryRun);
+            let judged: unknown;
+            if (within !== undefined && row !== undefined) {
+              // The entry as the update answers it, shaped as below once the
+              // transaction has ended: a held draft as it is, otherwise the row
+              // with the values written in the language laid over it.
+              const entry = { ...row };
+              if (localizedUpdate) {
+                mergeWrittenTranslations(entry, localizedUpdate);
+              }
+              judged = await within(
+                tx,
+                workingDraftDocument ??
+                  withTranslation(entry, writtenTranslation)
+              );
+            }
+            dryRunOutcome = { row, judged };
+            throw new DryRunRolledBack();
+          }
         },
         transactionOptions,
         // Compared, under the hold, with the registry row this update loaded its fields from: a
         // field it sets, its hooks' included, that a save removed while it waited is refused by
         // name, and an update made for a definition that changed otherwise is made again.
         loadedRegistryRowOf(collection, writtenNames, { tries })
-      );
+      ).catch((error: unknown) => {
+        // The dry run's own rollback, told by the outcome it recorded first;
+        // any other failure is the update's.
+        if (dryRunOutcome === undefined) throw error;
+      });
       // The transaction committed (skipped if the retry ultimately threw), so
       // the event is durable; a later hook failure must not hide the delivery.
-      eventRecorded = recorded;
+      // A dry run's rolled back, so it recorded nothing.
+      eventRecorded = dryRunOutcome === undefined && recorded;
 
-      // Fetch the updated entry to return it and use in hooks
-      const [updated] = await this.db
-        .select()
-        .from(schema)
-        .where(eq(schema.id, params.entryId))
-        .limit(1);
+      // Fetch the updated entry to return it and use in hooks: for a dry run,
+      // the row its transaction wrote before it rolled back.
+      const [updated] = dryRunOutcome
+        ? [dryRunOutcome.row]
+        : await this.db
+            .select()
+            .from(schema)
+            .where(eq(schema.id, params.entryId))
+            .limit(1);
 
       if (!updated) {
         return {
@@ -20709,11 +20782,14 @@ export class CollectionMutationService extends BaseService {
 
       // Past the 404 guard the row exists and the transaction committed, so this
       // is a durable write — flagged for the retention pass independent of the
-      // recording/revalidation opt-outs below.
-      committedWrite = true;
-      await this.recheckReleasesHolding(params.collectionName, [
-        params.entryId,
-      ]);
+      // recording/revalidation opt-outs below. A dry run committed nothing, so
+      // no release holding the entry has anything to look at again.
+      if (!dryRunOutcome) {
+        committedWrite = true;
+        await this.recheckReleasesHolding(params.collectionName, [
+          params.entryId,
+        ]);
+      }
 
       // A pure draft edit leaves the live row untouched, so the re-fetched
       // `updated` is the OLD published content. Everything that reports what this
@@ -20748,8 +20824,9 @@ export class CollectionMutationService extends BaseService {
       // the outbox-event flag: reaching here past the 404 guard means the row was
       // written, so an opted-out (`webhooks: false`) update — which records no
       // event — must still bust its tags, exactly as create and delete do. A
-      // draft edit changes nothing a visitor sees, so it busts no public tags.
-      if (!workingDraftDocument) {
+      // draft edit changes nothing a visitor sees, so it busts no public tags,
+      // and nor does a dry run, which changed nothing at all.
+      if (!workingDraftDocument && !dryRunOutcome) {
         revalidationIntent = buildEntryRevalidationIntent(
           params.collectionName,
           readRevalidateConfig(collection),
@@ -20770,6 +20847,8 @@ export class CollectionMutationService extends BaseService {
       // payload is the stored row as committed, for the same reason.
       const updatedAtCommit = { ...(updated as Record<string, unknown>) };
       await this.afterCommitOver(responseSource, async committed => {
+        // None of it runs for a dry run: nothing committed for it to describe.
+        if (dryRunOutcome) return;
         // Post-commit reaction event (D8/D51), first, as on create. Skipped for
         // a pure draft edit: the live document did not change, so no cache
         // reaction is owed — mirroring the outbox `entry.updated` event, which
@@ -20920,17 +20999,21 @@ export class CollectionMutationService extends BaseService {
 
       // Field-level afterChange hooks observe the PERSISTED values — run
       // before response expansion so hooks see stored IDs, not the
-      // populated relationship objects the response returns.
-      await this.afterCommitOver(responseSource, committed =>
-        runFieldHooks({
-          kind: "collection",
-          slug: params.collectionName,
-          phase: "afterChange",
-          data: committed,
-          operation: "update",
-          user: params.user,
-        })
-      );
+      // populated relationship objects the response returns. Not for a dry
+      // run, which persisted nothing: its answer is the entry as stored,
+      // before any of them would run.
+      if (!dryRunOutcome) {
+        await this.afterCommitOver(responseSource, committed =>
+          runFieldHooks({
+            kind: "collection",
+            slug: params.collectionName,
+            phase: "afterChange",
+            data: committed,
+            operation: "update",
+            user: params.user,
+          })
+        );
+      }
 
       // Expand relationships in response if depth is specified. Runs on the
       // draft document too for a draft edit, so a trusted editor's save response
@@ -21007,7 +21090,24 @@ export class CollectionMutationService extends BaseService {
       if (workingDraftDocument) {
         responseEntry._isWorkingDraft = true;
       }
-      setDocumentVersion(responseEntry, writtenVersion);
+      // Not for a dry run: the version it wrote was rolled back, so no stored
+      // state holds it, and a save sent back with it would name none.
+      if (!dryRunOutcome) setDocumentVersion(responseEntry, writtenVersion);
+
+      if (dryRunOutcome) {
+        // What the update would store, and what the caller's `within` read
+        // inside it; nothing was recorded, revalidated or committed.
+        return {
+          success: true,
+          statusCode: 200,
+          message: "Dry run: the entry was not updated.",
+          data: responseEntry,
+          eventRecorded: false,
+          committed: false,
+          dryRun: true,
+          judged: dryRunOutcome.judged,
+        };
+      }
 
       return {
         success: true,
@@ -24003,6 +24103,25 @@ export class CollectionMutationService extends BaseService {
         revalidationIntent,
       };
     }
+  }
+
+  /**
+   * Entry `entryId`'s row in `schema`, read on `tx`: what that transaction
+   * has written, before it commits or rolls back.
+   */
+  private async rowOnTransaction(
+    tx: TransactionContext,
+    // The table as `loadDynamicSchema` builds it, which types it loosely.
+    schema: Awaited<ReturnType<CollectionFileManager["loadDynamicSchema"]>>,
+    entryId: string
+  ): Promise<Record<string, unknown> | undefined> {
+    const [row] = await tx
+      .getDrizzle<typeof this.db>()
+      .select()
+      .from(schema)
+      .where(eq(schema.id, entryId))
+      .limit(1);
+    return row as Record<string, unknown> | undefined;
   }
 
   /**
