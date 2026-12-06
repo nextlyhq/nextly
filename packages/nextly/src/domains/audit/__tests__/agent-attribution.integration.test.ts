@@ -484,10 +484,23 @@ describe.each(getConfiguredTestDialects())(
         attribution,
       });
 
-      /** Each trail's row, worded as a reader is shown it. */
+      /**
+       * Each trail's row, worded as a reader is shown it. Each is picked by
+       * what it records, not by position: deleting the person writes a
+       * security row of its own, and an unordered read returns rows in the
+       * order the database keeps them, which MySQL takes from the random id.
+       */
       async function worded(): Promise<Array<[string, string]>> {
-        const [activity] = await activityRows(t);
-        const [audit] = await auditRows(t);
+        const created = (await activityRows(t)).filter(
+          row => row.collection === "posts" && row.action === "create"
+        );
+        const signedIn = (await auditRows(t)).filter(
+          row => row.kind === "login-succeeded"
+        );
+        expect(created).toHaveLength(1);
+        expect(signedIn).toHaveLength(1);
+        const [activity] = created;
+        const [audit] = signedIn;
         const activityActor = rowActor({
           actorType: activity.actorType,
           actorId: activity.userId,
