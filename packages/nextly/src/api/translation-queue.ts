@@ -1,0 +1,789 @@
+/**
+ * The translation queue endpoint — one language's missing and out-of-date FIELDS, one
+ * document at a time.
+ *
+ *   GET /api/translations/fields?locale=es&state=missing&limit=50&cursor=
+ *
+ * The worklist (`GET /api/translations`) answers for a LANGUAGE — which documents are
+ * untranslated, unreviewed — and its paging holds only while nobody translates. This
+ * endpoint answers for a document's FIELDS, and pages by a cursor that survives a save:
+ * a document translated mid-run leaves the list without shifting the page under the
+ * reader, and there is no cap past which work silently stops being listed.
+ *
+ * Read-only, authenticated like the worklist, and answered only for what the caller may
+ * read: the coarse read gate narrows the sources before anything is queried, each
+ * collection's own read rules run per row inside `listEntries`, and a field whose read
+ * rule refuses it in a language is absent from that language's values (`_allLocales` is
+ * stripped per language), so the queue names no field its caller may not see.
+ *
+ * The pure parts — the cursor, the merge order, the per-field classification — live in
+ * `domains/i18n/services/translation-queue-service`. This module is the fan-out around
+ * them, on the same shape as the worklist's: parse, authorize, delegate, respond.
+ *
+ * @module api/translation-queue
+ */
+
+import {
+  readLanguagesFor,
+  withRuleLanguage,
+} from "../auth/access/rule-language";
+import { container, getService } from "../di";
+import { getAdapterFromDI } from "../dispatcher/helpers/di";
+import { COMPANION_UPDATED_AT_COLUMN } from "../domains/i18n/companion-columns";
+import { resolveCompanionColumn } from "../domains/i18n/runtime/companion-readiness";
+import {
+  fieldProvenanceOf,
+  provenanceFieldsOf,
+} from "../domains/i18n/provenance/field-status";
+import { translationProvenancePresent } from "../domains/i18n/provenance/record-provenance";
+import { buildCompanionSchema } from "../domains/i18n/runtime/companion-io";
+import { appLocalization } from "../domains/i18n/configured-locales";
+import {
+  byQueueOrder,
+  classifyQueueFields,
+  decodeQueueCursor,
+  encodeQueueCursor,
+  type QueueCursor,
+  type QueueDocument,
+} from "../domains/i18n/services/translation-queue-service";
+import {
+  AUTHORIZATION_CONCURRENCY,
+  countIsTrustworthy,
+  classifyForWorklist,
+  hasTranslatableFields,
+  inBoundedBatches,
+  notConsultedSources,
+  planWorklistFanOut,
+  worklistId,
+  worklistTitle,
+  worklistUpdatedAt,
+} from "../domains/i18n/services/translation-worklist-service";
+import {
+  TRANSLATION_QUEUE_WORK,
+  type TranslationQueueWork,
+} from "../domains/i18n/translation-queue-states";
+import { resolveSingleDocumentId } from "../domains/singles/services/single-document-access";
+import { NextlyError } from "../errors/nextly-error";
+import { getCachedNextly } from "../init";
+import type { CollectionsHandler } from "../services/collections-handler";
+import type { ReadCaller } from "../services/dashboard/readable-resources";
+
+import {
+  authenticatedRead,
+  readCaller,
+  PRIVATE_NO_STORE_HEADERS,
+} from "./authenticated-read";
+import { respondData } from "./response-shapes";
+import {
+  assertConfiguredLocale,
+  DEFAULT_LIMIT,
+  localizedCollections,
+  MAX_LIMIT,
+  parseLimit,
+  readableCollections,
+  resolveStalenessCapability,
+} from "./translations";
+import { withErrorHandler } from "./with-error-handler";
+
+/**
+ * The work asked for, from `?state=`. Defaulted rather than required: "what is
+ * missing" is the question the queue exists for, as it is for the worklist.
+ */
+function parseWork(raw: string | null): TranslationQueueWork {
+  if (raw === null || raw === "") return "missing";
+  const match = TRANSLATION_QUEUE_WORK.find(work => work === raw);
+  if (match === undefined) {
+    throw NextlyError.validation({
+      errors: [
+        {
+          path: "state",
+          code: "invalid_state",
+          message: `Unknown queue state "${raw}". Expected one of: ${TRANSLATION_QUEUE_WORK.join(", ")}.`,
+        },
+      ],
+    });
+  }
+  return match;
+}
+
+/**
+ * The seek predicate for one collection's next page: rows standing strictly after
+ * `position` in the queue's order. The read is sorted `-updatedAt` and the id breaks
+ * the ties the sort key leaves (`sort-order.ts` appends it, ascending), so "after" is
+ * an earlier updatedAt, or the same one with a greater id. Spelled as a compound
+ * filter rather than an offset, because an offset counts ROWS and a saved document is
+ * one fewer row — everything after it would shift up one place and the next page
+ * would step over it. A position names a row, and the seek asks for the rows past
+ * that row, however many remain.
+ */
+function seekAfter(
+  position: readonly [string, string]
+): Record<string, unknown> {
+  const [updatedAt, id] = position;
+  return {
+    or: [
+      { updatedAt: { less_than: updatedAt } },
+      {
+        and: [
+          { updatedAt: { equals: updatedAt } },
+          { id: { greater_than: id } },
+        ],
+      },
+    ],
+  };
+}
+
+/** The values every language holds beside a row, where the read carried them. */
+function perLanguageOf(
+  row: Record<string, unknown>
+): Record<string, Record<string, unknown>> {
+  const every = row._allLocales;
+  const out: Record<string, Record<string, unknown>> = {};
+  if (typeof every !== "object" || every === null) return out;
+  for (const [name, values] of Object.entries(every as Record<string, unknown>)) {
+    if (typeof values === "object" && values !== null && !Array.isArray(values)) {
+      out[name] = values as Record<string, unknown>;
+    }
+  }
+  return out;
+}
+
+/** One language's overview entry, where the read carried one. */
+interface FieldAnswer {
+  origin?: string;
+  sourceLocale?: string;
+  outOfDate?: boolean;
+}
+
+function overviewOf(
+  row: Record<string, unknown>,
+  locale: string
+): { stale?: boolean; fields?: Record<string, FieldAnswer> } | undefined {
+  const all = row._translations;
+  if (typeof all !== "object" || all === null) return undefined;
+  const mine = (all as Record<string, unknown>)[locale];
+  if (typeof mine !== "object" || mine === null) return undefined;
+  return mine as { stale?: boolean; fields?: Record<string, FieldAnswer> };
+}
+
+/** A field's label as its schema names it, or its name where it names none. */
+function labelOfField(
+  fields: readonly unknown[] | undefined,
+  name: string
+): string {
+  const field = (fields ?? []).find(
+    f =>
+      typeof f === "object" &&
+      f !== null &&
+      (f as { name?: unknown }).name === name
+  );
+  const label =
+    typeof field === "object" && field !== null
+      ? (field as { label?: unknown }).label
+      : undefined;
+  return typeof label === "string" && label.trim() !== "" ? label : name;
+}
+
+/**
+ * One source's page answer, carried so the cut below can place its cursor: its slug,
+ * the documents it classified, whether its read failed (named, and cursorless), how
+ * many rows the read returned, and how many documents remain for it where its count ran.
+ */
+interface SourceAnswer {
+  slug: string;
+  failed: boolean;
+  documents: QueueDocument[];
+  /** Rows the read returned, against `limit` — the exhausted test. */
+  readCount: number;
+  /** Documents left for this source after this page, where its count ran. */
+  remaining: number | null;
+}
+
+/**
+ * Whether a collection's translations table can be asked where its values came from,
+ * built the way the source-review pipeline builds its own — from the registry record,
+ * so a collection held in the registry rather than declared in configuration answers
+ * too. `null` where the collection keeps no per-language values at all.
+ */
+function companionFor(
+  record: {
+    slug: string;
+    tableName: string;
+    fields: readonly unknown[];
+    hasStatus: boolean;
+  },
+  dialect: Parameters<typeof buildCompanionSchema>[0]["dialect"]
+) {
+  return buildCompanionSchema({
+    slug: record.slug,
+    tableName: record.tableName,
+    fields: record.fields as Parameters<typeof buildCompanionSchema>[0]["fields"],
+    dialect,
+    status: record.hasStatus,
+  });
+}
+
+/**
+ * The queue's page. `nextCursor` travels the state back, so the request after this one
+ * continues where this one ended; its absence says this page was everything. A source
+ * read to its limit is left ACTIVE in the cursor whether or not more followed it, and
+ * the next page settles that — so "maybe more" never has to be a third state on the
+ * wire, and a confirming empty page is the way a run ends.
+ */
+export interface TranslationQueueResponse {
+  items: QueueDocument[];
+  meta: {
+    /** Documents left across every source whose count ran, including this page's. */
+    total: number;
+    limit: number;
+    /** The cursor for the next page; absent when this page was the last. */
+    nextCursor?: string;
+    /** Sources this answer did not consult, named rather than dropped. */
+    notConsulted?: string[];
+    /** Sources that cannot answer the staleness half of the question, named separately. */
+    unanswerable?: string[];
+    unanswerableRemedy?: "migrate" | "sync";
+  };
+}
+
+/**
+ * GET /api/translations/fields
+ *
+ * Query params:
+ *   - locale: required. The language being worked on.
+ *   - state:  one of missing | outOfDate | all (default: missing)
+ *   - limit:  1..200 (default: 50) — at most this many documents per source per page
+ *   - cursor: the previous answer's `meta.nextCursor`, as it was given
+ */
+export const getTranslationQueue = withErrorHandler(async (req: Request) => {
+  const { auth, searchParams } = await authenticatedRead(req);
+  const requested = searchParams.get("locale");
+  // Required, and refused rather than defaulted: a queue for a language nobody
+  // asked about is a list of work that is not theirs, as for the worklist.
+  if (requested === null || requested === "") {
+    throw NextlyError.validation({
+      errors: [
+        {
+          path: "locale",
+          code: "required",
+          message: "A `locale` is required: the queue answers for one language.",
+        },
+      ],
+    });
+  }
+  const work = parseWork(searchParams.get("state"));
+  const limit = parseLimit(searchParams.get("limit"));
+  const cursor = decodeQueueCursor(searchParams.get("cursor"));
+
+  await getCachedNextly();
+  const locale = assertConfiguredLocale(requested);
+  // The locale check above threw if the app has no localization, so the config
+  // is here — the default language is what every missing field is missing from.
+  const defaultLocale =
+    appLocalization()?.defaultLocale ?? locale;
+  const handler = container.get<CollectionsHandler>("collectionsHandler");
+  const caller = await readCaller(auth);
+  const adapter = getAdapterFromDI();
+
+  const localized = await localizedCollections();
+  // The read decision is told the languages this queue reads: the one worked on,
+  // and those its titles are read in, as the worklist resolves them.
+  const titleLanguages = readLanguagesFor(appLocalization(), undefined).locales;
+  const readable = await withRuleLanguage(
+    { locale, locales: [...new Set([...titleLanguages, locale])] },
+    () =>
+      readableCollections(
+        caller,
+        localized.map(c => c.slug)
+      )
+  );
+
+  // The staleness half of the question is only answerable where the translations
+  // table records when each language was written. Resolved for the states that
+  // read it, and its cost left unpaid for `missing`.
+  const staleCapability =
+    work === "missing"
+      ? null
+      : await resolveStalenessCapability(localized, readable);
+  const withCapability = staleCapability?.collections ?? localized;
+
+  // The same classification the worklist applies. `all` keeps every readable
+  // source — its missing half is answerable everywhere — and names the ones
+  // whose staleness half cannot be told in `unanswerable` without dropping
+  // their rows.
+  const { eligible, unanswerable } = classifyForWorklist(
+    withCapability,
+    work === "missing" ? "missing" : "stale",
+    readable
+  );
+  const { queried } = planWorklistFanOut(eligible, Number.POSITIVE_INFINITY);
+  const bySlug = new Map(eligible.map(c => [c.slug, c]));
+
+  const provenancePresent =
+    adapter !== undefined
+      ? await translationProvenancePresent(adapter)
+      : false;
+  const drizzle =
+    adapter !== undefined && provenancePresent
+      ? adapter.getDrizzle<never>()
+      : undefined;
+
+  const perCollection = await inBoundedBatches(
+    queried,
+    AUTHORIZATION_CONCURRENCY,
+    async (coll): Promise<SourceAnswer> => {
+      const position = cursor?.collections[coll.slug];
+      // Read to its end on an earlier page: nothing is asked again, and its
+      // remaining count stays what it was — nothing.
+      if (position === null) {
+        return {
+          slug: coll.slug,
+          failed: false,
+          documents: [],
+          readCount: 0,
+          remaining: 0,
+        };
+      }
+      const record = bySlug.get(coll.slug);
+      const result = await handler
+        .listEntries({
+          collectionName: coll.slug,
+          user: caller.user,
+          ...(caller.authenticatedScope === undefined
+            ? {}
+            : { authenticatedScope: caller.authenticatedScope }),
+          // The coarse read gate was already decided for this collection, by
+          // `canReadEntity` — attesting it here elides only that redundant
+          // re-check, as the worklist's read does. The read that follows still
+          // applies the collection's field-level rules against the real user.
+          routeAuthorized: true,
+          where: {
+            _translationQueue: { locale, work },
+            ...(position === undefined ? {} : seekAfter(position)),
+          } as never,
+          limit,
+          sort: "-updatedAt",
+          depth: 0,
+          // The lifecycle scope is stated, as the worklist states it: a
+          // document still in draft is absent from no state, because it is
+          // precisely the document a translator needs before it is published.
+          status: "all" as const,
+          // The language being worked on, with no fallback: a field it holds
+          // no value of reads as absent, which is what "missing" means here —
+          // and no other language's text stands in for it.
+          locale,
+          fallbackLocale: false,
+          // Every language's values beside each row, each language withheld
+          // where a read rule refuses it there — the source and the current
+          // value of every field, in one read.
+          translations: "all",
+          // The per-language overview, whose staleness answer and per-field
+          // records the classification reads.
+          translationStatus: true,
+        })
+        .catch(() => null);
+      // A FAILED read is not an empty collection, as on the worklist: the
+      // source is named as unconsulted, and one failure does not empty the
+      // page for every source that answered.
+      if (result?.success !== true || result.data === null) {
+        return {
+          slug: coll.slug,
+          failed: true,
+          documents: [],
+          readCount: 0,
+          remaining: null,
+        };
+      }
+      const docs = (result.data.docs ?? []) as Record<string, unknown>[];
+      // A count that contradicts its own rows did not run, as on the worklist:
+      // the source is named as unconsulted and its rows are left out, so
+      // `notConsulted` keeps ONE meaning.
+      if (!countIsTrustworthy(result.data.totalDocs, docs.length)) {
+        return {
+          slug: coll.slug,
+          failed: true,
+          documents: [],
+          readCount: 0,
+          remaining: null,
+        };
+      }
+      // Where values' origins are recorded, the held drafts are too: one read
+      // of the draft records for this page's documents, so a field drafted
+      // text stands in is left out of the missing work, and the draft is
+      // judged by its own answer rather than by the live value still shown.
+      const companion =
+        drizzle !== undefined && record !== undefined
+          ? companionFor(record, adapter.dialect)
+          : null;
+      const drafted =
+        companion !== null && drizzle !== undefined
+          ? await fieldProvenanceOf(
+              drizzle as never,
+              adapter.dialect,
+              {
+                scopeKind: "collection",
+                scopeSlug: coll.slug,
+                ...provenanceFieldsOf(companion.localizedFields),
+              },
+              docs.map(doc => worklistId(doc)),
+              "draft"
+            ).catch(
+              () => new Map<string, Record<string, FieldAnswer>>()
+            )
+          : new Map<string, Record<string, FieldAnswer>>();
+      const documents: QueueDocument[] = [];
+      for (const doc of docs) {
+        const id = worklistId(doc);
+        const overview = overviewOf(doc, locale);
+        const fields = classifyQueueFields({
+          work,
+          locale,
+          defaultLocale,
+          perLanguage: perLanguageOf(doc),
+          provenance: overview?.fields,
+          drafted: drafted.get(`${id}::${locale}`),
+          documentOutOfDate: overview?.stale === true,
+          labelOf: name => labelOfField(record?.fields, name),
+        });
+        // A document whose only work is in fields the caller may not read has
+        // no work here. Its count may still include it — the count is the SQL
+        // predicate's answer, and the predicate sees the columns, not the
+        // caller's rights — so a page may come back shorter than its total
+        // says. Said once in the PR, not on every row.
+        if (fields.length === 0) continue;
+        documents.push({
+          kind: "collection",
+          collection: coll.slug,
+          collectionLabel: coll.label,
+          id,
+          title: worklistTitle(doc, record?.useAsTitle),
+          updatedAt: worklistUpdatedAt(doc.updatedAt ?? doc.updated_at),
+          fields,
+        });
+      }
+      return {
+        slug: coll.slug,
+        failed: false,
+        documents,
+        readCount: docs.length,
+        remaining:
+          typeof result.data.totalDocs === "number"
+            ? result.data.totalDocs
+            : null,
+      };
+    }
+  );
+
+  // Each Single the caller may read, one document apiece, classified per field
+  // like a collection's rows.
+  const singles = await singleWork({
+    locale,
+    work,
+    caller,
+    defaultLocale,
+    done: cursor?.singlesDone ?? [],
+    adapter,
+    provenancePresent,
+  });
+
+  const notConsulted = notConsultedSources(
+    perCollection.filter(r => r.failed).map(r => r.slug),
+    singles.failed
+  );
+  // For `all`, a source that cannot compare stamps keeps its rows (its missing
+  // half is honest) and is named here, so the out-of-date half it cannot answer
+  // is not read as "nothing to review there". For `outOfDate` it was excluded
+  // by the classification above, and named there.
+  const unanswerableSources = notConsultedSources(
+    unanswerable,
+    work === "all"
+      ? withCapability
+          .filter(c => c.canAnswerStaleness === false)
+          .map(c => c.slug)
+      : [],
+    staleCapability?.probeFailed ?? [],
+    singles.unanswerable
+  );
+
+  // Merged across sources, then cut. The order is the seek order, so the next
+  // page starts exactly where this one ends, whatever each source contributed.
+  const merged = [
+    ...perCollection.flatMap(r => r.documents),
+    ...singles.documents,
+  ].sort((a, b) => byQueueOrder(a, b));
+  const items = merged.slice(0, limit);
+  const includedKeys = new Set(items.map(d => `${d.collection}:${d.id}`));
+
+  // Where each source's next page starts: the last row of its own that made the
+  // page. A source whose rows all sort past the cut keeps the position it read
+  // from, and its rows are asked again next page — re-read rather than skipped,
+  // which is the whole difference from the offset paging this cursor replaces.
+  const nextCollections: QueueCursor["collections"] = {};
+  let anyActive = false;
+  for (const answer of perCollection) {
+    if (answer.failed) continue;
+    const served = answer.documents.filter(d =>
+      includedKeys.has(`${d.collection}:${d.id}`)
+    );
+    const exhaustedRead = answer.readCount < limit;
+    if (exhaustedRead && served.length === answer.documents.length) {
+      // Read to its end, and everything it held is on this page: there is
+      // nothing after the last row it served.
+      nextCollections[answer.slug] = null;
+      continue;
+    }
+    const last = served[served.length - 1];
+    if (last !== undefined) {
+      nextCollections[answer.slug] = [last.updatedAt, last.id];
+      anyActive = true;
+    } else if (positionOf(cursor, answer.slug) !== undefined) {
+      // Nothing served, rows still owed: the read position stands, and the
+      // source is asked again from it.
+      nextCollections[answer.slug] = positionOf(cursor, answer.slug) as [
+        string,
+        string,
+      ];
+      anyActive = true;
+    } else if (answer.readCount >= limit) {
+      // Nothing served, position unset, and the read filled its limit: rows
+      // may follow, and only the next page can settle that.
+      anyActive = true;
+    }
+    // Nothing served, position unset, read short: the source held fewer rows
+    // than one page and none of them served, which cannot be — they were all
+    // candidates, so they are all either served or cut. A cut that leaves a
+    // short read entirely unserved is one whose limit was filled elsewhere,
+    // and `merged.length > items.length` below says there is a next page; this
+    // source is asked again from its start, as the missing entry says.
+  }
+  const singlesDone = [
+    ...new Set([
+      ...(cursor?.singlesDone ?? []),
+      ...singles.documents
+        .filter(d => includedKeys.has(`${d.collection}:${d.id}`))
+        .map(d => d.collection),
+    ]),
+  ];
+  const more =
+    merged.length > items.length ||
+    anyActive ||
+    singles.documents.some(d => !includedKeys.has(`${d.collection}:${d.id}`));
+
+  // Each source's own count of what remains for it, summed — including this
+  // page's rows, which are still work until they are served. A count that did
+  // not run contributed a `notConsulted` name instead of a zero.
+  const total = [
+    ...perCollection.map(r => r.remaining ?? 0),
+    ...singles.remaining,
+  ].reduce((sum, n) => sum + n, 0);
+
+  const body: TranslationQueueResponse = {
+    items,
+    meta: {
+      total,
+      limit,
+      ...(more
+        ? {
+            nextCursor: encodeQueueCursor({
+              v: 1,
+              collections: nextCollections,
+              singlesDone,
+            }),
+          }
+        : {}),
+      ...(notConsulted.length === 0 ? {} : { notConsulted }),
+      ...(unanswerableSources.length === 0
+        ? {}
+        : {
+            unanswerable: unanswerableSources,
+            unanswerableRemedy:
+              process.env.NODE_ENV === "production"
+                ? ("migrate" as const)
+                : ("sync" as const),
+          }),
+    },
+  };
+  return respondData(body, { headers: PRIVATE_NO_STORE_HEADERS });
+});
+
+/** Where the request's cursor had `slug`, or `undefined` where it had none. */
+function positionOf(
+  cursor: ReturnType<typeof decodeQueueCursor>,
+  slug: string
+): readonly [string, string] | undefined {
+  return cursor?.collections[slug] ?? undefined;
+}
+
+/**
+ * One language's outstanding work in Singles, classified per field like a
+ * collection's: read in the worked-on language with every language's values and
+ * the overview beside them, judged, and either offered or remembered as served.
+ * A Single with no document isn't listed, and must not be created by the read.
+ * One already served on an earlier page of the same run is not asked again.
+ */
+async function singleWork(args: {
+  locale: string;
+  work: TranslationQueueWork;
+  caller: ReadCaller;
+  defaultLocale: string;
+  /** Singles already served on an earlier page of this run. */
+  done: readonly string[];
+  adapter: ReturnType<typeof getAdapterFromDI>;
+  provenancePresent: boolean;
+}): Promise<{
+  documents: QueueDocument[];
+  failed: string[];
+  unanswerable: string[];
+  /** One count per document offered, for the sum. */
+  remaining: number[];
+}> {
+  const {
+    locale,
+    work,
+    caller,
+    defaultLocale,
+    done,
+    adapter,
+    provenancePresent,
+  } = args;
+  const registry = getService("singleRegistryService");
+  const singleEntries = getService("singleEntryService");
+  const localized = (
+    (await registry.getAllSinglesForRead()) as readonly {
+      slug: string;
+      label: string;
+      localized?: boolean;
+      fields?: readonly unknown[];
+      status?: unknown;
+      tableName?: string;
+    }[]
+  ).filter(
+    single =>
+      single.localized === true &&
+      hasTranslatableFields(single.fields ?? []) &&
+      !done.includes(single.slug)
+  );
+  const failed: string[] = [];
+  const unanswerable: string[] = [];
+  const drizzle =
+    adapter !== undefined && provenancePresent
+      ? adapter.getDrizzle<never>()
+      : undefined;
+  const found = await inBoundedBatches(
+    localized,
+    AUTHORIZATION_CONCURRENCY,
+    async (single): Promise<QueueDocument | "failed" | null> => {
+      // A lookup that fails is this Single's answer missing, not the queue's:
+      // named as not consulted, as a Single whose read fails is.
+      let id: string | null;
+      try {
+        id = await resolveSingleDocumentId(single.slug);
+      } catch {
+        failed.push(single.slug);
+        return "failed";
+      }
+      if (id === null) return null;
+      // A Single whose translations table predates the stamp column cannot
+      // answer its staleness half: named as unanswerable, as a collection is.
+      // Nothing was learned about its schema, so a FAILED probe names it as
+      // not consulted instead of unanswerable.
+      if (work !== "missing" && adapter !== undefined) {
+        try {
+          const answers = await resolveCompanionColumn(
+            adapter,
+            `${single.tableName}_locales`,
+            COMPANION_UPDATED_AT_COLUMN
+          );
+          if (!answers) {
+            unanswerable.push(single.slug);
+            if (work === "outOfDate") return null;
+          }
+        } catch {
+          failed.push(single.slug);
+          return "failed";
+        }
+      }
+      const result = await singleEntries
+        .get(single.slug, {
+          user: caller.user,
+          ...(caller.authenticatedScope === undefined
+            ? {}
+            : { authenticatedScope: caller.authenticatedScope }),
+          overrideAccess: false,
+          routeAuthorized: false,
+          locale,
+          translationStatus: true,
+          translations: "all" as const,
+          fallbackLocale: false,
+          depth: 0,
+          status: "all" as const,
+        })
+        .catch(() => null);
+      if (!result?.success) {
+        if (result && result.statusCode !== 403 && result.statusCode !== 404) {
+          failed.push(single.slug);
+        }
+        return null;
+      }
+      const doc = (result.data ?? {}) as Record<string, unknown>;
+      const overview = overviewOf(doc, locale);
+      const companion =
+        adapter !== undefined && drizzle !== undefined
+          ? companionFor(
+              {
+                slug: single.slug,
+                tableName: single.tableName ?? single.slug,
+                fields: single.fields ?? [],
+                hasStatus: single.status === true,
+              },
+              adapter.dialect
+            )
+          : null;
+      const drafted =
+        companion !== null && drizzle !== undefined
+          ? await fieldProvenanceOf(
+              drizzle as never,
+              adapter.dialect,
+              {
+                scopeKind: "single",
+                scopeSlug: single.slug,
+                ...provenanceFieldsOf(companion.localizedFields),
+              },
+              [id],
+              "draft"
+            ).catch(() => new Map<string, Record<string, FieldAnswer>>())
+          : new Map<string, Record<string, FieldAnswer>>();
+      const fields = classifyQueueFields({
+        work,
+        locale,
+        defaultLocale,
+        perLanguage: perLanguageOf(doc),
+        provenance: overview?.fields,
+        drafted: drafted.get(`${id}::${locale}`),
+        documentOutOfDate: overview?.stale === true,
+        labelOf: name => labelOfField(single.fields, name),
+      });
+      if (fields.length === 0) return null;
+      return {
+        kind: "single",
+        collection: single.slug,
+        collectionLabel: single.label,
+        id,
+        title: single.label,
+        updatedAt: worklistUpdatedAt(doc.updatedAt ?? doc.updated_at),
+        fields,
+      };
+    }
+  );
+  const documents = found.filter(
+    (row): row is QueueDocument => row !== null && row !== "failed"
+  );
+  return {
+    documents,
+    failed,
+    unanswerable,
+    // A Single in the answer is one document of remaining work; a refused,
+    // missing, or finished one is none.
+    remaining: documents.map(() => 1),
+  };
+}

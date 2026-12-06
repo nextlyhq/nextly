@@ -1,0 +1,487 @@
+/**
+ * The translation queue lists, for one language, every missing and out-of-date
+ * translatable FIELD across the collections and Singles the caller may read, page by page
+ * by a cursor that survives a save. Its access is the worklist's: a collection refused at
+ * the gate contributes nothing and is not named, a read that FAILS is named as not
+ * consulted, and a field whose read rule withholds it in a language is listed for no one.
+ */
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("../../auth/middleware", async importActual => {
+  const actual = await importActual<typeof import("../../auth/middleware")>();
+  return {
+    ...actual,
+    requireAuthentication: vi.fn(async () => ({
+      userId: "u1",
+      userEmail: "u@x.test",
+      userName: "U",
+      authMethod: "session" as const,
+      permissions: [] as string[],
+      claims: {},
+    })),
+  };
+});
+
+// A Single's document lookup fails for the slugs named here, as a database error would.
+const lookup = vi.hoisted(() => ({ fails: new Set<string>() }));
+vi.mock(
+  "../../domains/singles/services/single-document-access",
+  async importActual => {
+    const actual =
+      await importActual<
+        typeof import("../../domains/singles/services/single-document-access")
+      >();
+    return {
+      ...actual,
+      resolveSingleDocumentId: vi.fn(
+        async (
+          ...args: Parameters<typeof actual.resolveSingleDocumentId>
+        ): ReturnType<typeof actual.resolveSingleDocumentId> => {
+          if (lookup.fails.has(args[0])) throw new Error("lookup failed");
+          return actual.resolveSingleDocumentId(...args);
+        }
+      ),
+    };
+  }
+);
+
+import { TRANSLATION_PROVENANCE_TABLE } from "../../schemas/translation-provenance";
+import { userWhoMay } from "../../__tests__/fixtures/permission-holders";
+import { defineCollection, defineSingle, text } from "../../config";
+import { createTestNextly, type TestNextly } from "../../plugins/test-nextly";
+import type { CollectionsHandler } from "../../services/collections-handler";
+
+let current: TestNextly | undefined;
+afterEach(async () => {
+  lookup.fails.clear();
+  await current?.destroy();
+  current = undefined;
+});
+
+interface QueueField {
+  name: string;
+  label: string;
+  state: string;
+  origin?: string;
+  sourceLocale?: string;
+}
+
+interface QueueItem {
+  kind?: string;
+  collection: string;
+  id: string;
+  title?: string;
+  fields: QueueField[];
+}
+
+interface QueueBody {
+  items: QueueItem[];
+  meta: {
+    total: number;
+    limit: number;
+    nextCursor?: string;
+    notConsulted?: string[];
+    unanswerable?: string[];
+  };
+}
+
+async function queue(query: string): Promise<QueueBody> {
+  const { getTranslationQueue } = await import("../translation-queue");
+  const res = await getTranslationQueue(
+    new Request(`http://t/api/translations/fields?${query}`)
+  );
+  expect(res.status).toBe(200);
+  return (await res.json()) as QueueBody;
+}
+
+/** Every page from `first`, following `meta.nextCursor` until it is gone. */
+async function wholeQueue(query: string): Promise<QueueBody[]> {
+  const pages: QueueBody[] = [];
+  let next: string | undefined;
+  let q = query;
+  for (let guard = 0; guard < 50; guard += 1) {
+    const page = await queue(next ? `${q}&cursor=${next}` : q);
+    pages.push(page);
+    next = page.meta.nextCursor;
+    if (next === undefined) return pages;
+    // A cursor rides the SAME state and limit it was given under; the loop
+    // re-asks with the original query plus the cursor, as the admin does.
+    q = query;
+  }
+  throw new Error("the queue never ended");
+}
+
+async function boot(drafts = false): Promise<TestNextly> {
+  current = await createTestNextly({
+    collections: [
+      defineCollection({
+        slug: "pages",
+        localized: true,
+        ...(drafts ? { versions: { drafts: true } } : {}),
+        // The caller reads only the public pages.
+        access: {
+          read: () => ({ team: { equals: "public" } }) as unknown as boolean,
+        },
+        fields: [
+          text({ name: "title", localized: true }),
+          text({ name: "summary", localized: true }),
+          // A field no reader may read: the queue names no field its caller
+          // cannot see, whatever the predicate or the provenance answer says.
+          text({ name: "internal", localized: true, access: { read: () => false } }),
+          text({ name: "team", localized: false }),
+        ],
+      }),
+      defineCollection({
+        slug: "notes",
+        localized: true,
+        access: { read: () => true },
+        fields: [text({ name: "body", localized: true })],
+      }),
+      // A collection the caller may not read at all: excluded at the gate,
+      // and not named — a source one may not read is not "not consulted".
+      defineCollection({
+        slug: "secrets",
+        localized: true,
+        fields: [text({ name: "title", localized: true })],
+      }),
+    ],
+    singles: [
+      defineSingle({
+        slug: "banner",
+        localized: true,
+        fields: [text({ name: "headline", localized: true })],
+      }),
+    ],
+    localization: { locales: ["en", "de"], defaultLocale: "en" },
+  });
+  await userWhoMay(current, "u1", "read", ["pages", "notes", "banner"]);
+  return current;
+}
+
+type Update = (id: string, locale: string, data: Record<string, unknown>) => Promise<unknown>;
+
+function writerOf(t: TestNextly): { entry: Update } {
+  const handler = t.getService(
+    "collectionsHandler"
+  ) as unknown as CollectionsHandler;
+  return {
+    entry: (id, locale, data) =>
+      handler.updateEntry(
+        {
+          collectionName: "pages",
+          entryId: id,
+          overrideAccess: true,
+          locale,
+          user: { id: "u1" },
+        },
+        { ...data, _overwrite: true }
+      ),
+  };
+}
+
+async function createPage(
+  t: TestNextly,
+  data: Record<string, unknown>
+): Promise<string> {
+  const created = (await t.nextly.create({
+    collection: "pages",
+    locale: "en",
+    data: { team: "public", ...data },
+  })) as unknown as { item: { id: string } };
+  return created.item.id;
+}
+
+describe("the translation queue, per field", () => {
+  it("lists a partly translated document with only its missing fields", async () => {
+    const t = await boot();
+    const { entry } = writerOf(t);
+    const id = await createPage(t, { title: "Hello", summary: "A summary" });
+    await entry(id, "de", { title: "Hallo" });
+
+    const { items, meta } = await queue("locale=de&state=missing");
+    // The public `missing` state never shows this document — it IS partly
+    // translated — and the queue exists so it still appears, naming the one
+    // field that is missing and not the one that is written.
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ collection: "pages", id });
+    expect(items[0].fields).toEqual([
+      { name: "summary", label: "summary", state: "missing" },
+    ]);
+    expect(meta.total).toBe(1);
+  });
+
+  it("pages across collections and a Single with no repeats or gaps, rows sharing one second", async () => {
+    const t = await boot();
+    const { entry } = writerOf(t);
+    // Created back to back, so most share one updatedAt second on SQLite and
+    // the id tie-break decides their order — the case an offset page breaks.
+    const ids: string[] = [];
+    for (const title of ["A", "B", "C", "D", "E"]) {
+      ids.push(await createPage(t, { title }));
+    }
+    // One note partly translated, so both sources hold work on every page.
+    const note = (await t.nextly.create({
+      collection: "notes",
+      locale: "en",
+      data: { body: "A note" },
+    })) as unknown as { item: { id: string } };
+    await t.nextly.create({
+      collection: "pages",
+      locale: "en",
+      data: { title: "Done", team: "private" },
+    });
+    await t.nextly.updateSingle({
+      slug: "banner",
+      locale: "en",
+      data: { headline: "Sale", _overwrite: true },
+    } as never);
+    await entry(ids[4], "de", { title: "E (de)" });
+
+    const pages = await wholeQueue("locale=de&state=missing&limit=2");
+    const seen = pages.flatMap(p => p.items);
+    const keys = seen.map(d => `${d.collection}:${d.id}`);
+    expect(new Set(keys).size).toBe(keys.length);
+    // Nothing private, and every unfinished document exactly once.
+    expect(keys.filter(k => k.startsWith("pages:")).sort()).toEqual(
+      [...ids].sort().map(id => `pages:${id}`)
+    );
+    expect(seen.filter(d => d.collection === "notes").map(d => d.id)).toEqual([
+      note.item.id,
+    ]);
+    expect(seen.filter(d => d.kind === "single")).toEqual([
+      expect.objectContaining({ collection: "banner", kind: "single" }),
+    ]);
+    // Page totals describe work still owed, so the first page counts
+    // everything the run will serve.
+    expect(pages[0].meta.total).toBe(seen.length);
+  });
+
+  it("reaches past five hundred documents, where the worklist's paging stopped", async () => {
+    const t = await boot();
+    const { entry } = writerOf(t);
+    const ids: string[] = [];
+    for (let i = 0; i < 501; i += 1) {
+      ids.push(await createPage(t, { title: `Doc ${i}` }));
+    }
+    // One translated, so the page boundaries hold a saved document too.
+    await entry(ids[250], "de", { title: "Doc 250 (de)" });
+
+    const pages = await wholeQueue("locale=de&state=missing&limit=200");
+    const seen = pages.flatMap(p => p.items).map(d => d.id);
+    expect(seen).toHaveLength(501);
+    expect(new Set(seen).size).toBe(501);
+    expect(ids.every(id => seen.includes(id))).toBe(true);
+  }, 120_000);
+
+  it("lists an out-of-date field, and a translation with no recorded origin as may be out of date", async () => {
+    const t = await boot();
+    const { entry } = writerOf(t);
+    const toldId = await createPage(t, { title: "Told", summary: "S" });
+    const legacyId = await createPage(t, { title: "Legacy" });
+    await entry(toldId, "de", { title: "Told (de)", summary: "S (de)" });
+    await entry(legacyId, "de", { title: "Legacy (de)" });
+    // A second later, so a stamp comparison sees both sources move.
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    await entry(toldId, "en", { title: "Told, changed" });
+    await entry(legacyId, "en", { title: "Legacy, changed" });
+    // The legacy document's records are removed: its translation now reads as
+    // one made before origins were recorded, which no field answer can tell.
+    const adapter = t.adapter as unknown as {
+      executeQuery(statement: string): Promise<unknown>;
+    };
+    await adapter.executeQuery(
+      `DELETE FROM ${TRANSLATION_PROVENANCE_TABLE} WHERE scope_slug = 'pages' AND entry_id = '${legacyId}'`
+    );
+
+    const { items } = await queue("locale=de&state=outOfDate");
+    expect(items.map(d => d.id).sort()).toEqual([legacyId, toldId].sort());
+    const told = items.find(d => d.id === toldId);
+    expect(told?.fields).toEqual([
+      {
+        name: "title",
+        label: "title",
+        state: "outOfDate",
+        // The German was saved through the handler with no claim of its own,
+        // so it is recorded as a person's translation from the default.
+        origin: "person",
+        sourceLocale: "en",
+      },
+    ]);
+    const legacy = items.find(d => d.id === legacyId);
+    expect(legacy?.fields).toEqual([
+      { name: "title", label: "title", state: "mayBeOutOfDate" },
+    ]);
+  });
+
+  it("lists no field whose default-language value is blank", async () => {
+    const t = await boot();
+    const { entry } = writerOf(t);
+    // The summary is never written in English: there is nothing to carry over,
+    // so it is not missing work however blank it is in German.
+    const blank = await createPage(t, { title: "Only a title" });
+    await entry(blank, "de", { title: "Nur ein Titel" });
+    // Beside it, one whose summary DOES have a source value: that one is work.
+    const held = await createPage(t, { title: "Both", summary: "S" });
+    await entry(held, "de", { title: "Beides" });
+
+    const { items } = await queue("locale=de&state=missing");
+    expect(items.map(d => d.id)).toEqual([held]);
+    expect(items[0].fields.map(f => f.name)).toEqual(["summary"]);
+  });
+
+  it("answers each filter with its own fields, and all with their union", async () => {
+    const t = await boot();
+    const { entry } = writerOf(t);
+    const missingOnly = await createPage(t, { title: "Fresh" });
+    const staleId = await createPage(t, { title: "Old" });
+    await entry(staleId, "de", { title: "Alt" });
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    await entry(staleId, "en", { title: "Old, changed" });
+
+    const missing = await queue("locale=de&state=missing");
+    expect(missing.items.map(d => d.id)).toEqual([missingOnly]);
+    const outOfDate = await queue("locale=de&state=outOfDate");
+    expect(outOfDate.items.map(d => d.id)).toEqual([staleId]);
+    const all = await queue("locale=de&state=all");
+    expect(all.items.map(d => d.id).sort()).toEqual(
+      [missingOnly, staleId].sort()
+    );
+    // `all` names each field once, in its own state.
+    const fresh = all.items.find(d => d.id === missingOnly);
+    expect(fresh?.fields[0].state).toBe("missing");
+    const old = all.items.find(d => d.id === staleId);
+    expect(old?.fields[0].state).toBe("outOfDate");
+  });
+
+  it("refuses at the gate in silence, keeps out the rows a rule refuses, and a field no one may read", async () => {
+    const t = await boot();
+    const { entry } = writerOf(t);
+    // The internal field holds English text the caller may not read: the
+    // predicate counts it, the answer must not name it.
+    const id = await createPage(t, {
+      title: "Public",
+      summary: "Shown",
+      internal: "Hidden work",
+    });
+    await createPage(t, { title: "Private page", team: "private" });
+    // A document whose only untranslated readable field is none: its one
+    // missing field is the hidden one, and the document has no work to show.
+    await createPage(t, { title: "Only hidden", internal: "Hidden too" });
+    await t.nextly.create({
+      collection: "secrets",
+      locale: "en",
+      data: { title: "Secret" },
+    });
+
+    const { items } = await queue("locale=de&state=missing");
+    // Only the public page. The secrets collection is not listed and not
+    // named: the caller may not know it exists. The hidden-only document is
+    // absent: work nobody may see is not work this queue offers.
+    expect(items.map(d => `${d.collection}:${d.id}`)).toEqual([`pages:${id}`]);
+    // The hidden field is absent by name, by value and by origin; the readable
+    // missing field is named beside it.
+    expect(items[0].fields).toEqual([
+      { name: "summary", label: "summary", state: "missing" },
+      { name: "title", label: "title", state: "missing" },
+    ]);
+  });
+
+  it("leaves a field a held draft stands in out of the missing work", async () => {
+    const t = await boot(true);
+    const { entry } = writerOf(t);
+    const id = await createPage(t, { title: "Drafted", summary: "S" });
+    // A status-less edit of a drafts-held language is a working draft: the
+    // live German row stays blank, and the draft is where the title stands.
+    await entry(id, "de", { title: "Entwurf" });
+
+    const { items } = await queue("locale=de&state=missing");
+    const mine = items.find(d => d.id === id);
+    // The title has drafted text waiting: someone has claimed it. The summary
+    // is still untouched work.
+    expect(mine?.fields.map(f => f.name)).toEqual(["summary"]);
+  });
+
+  it("names a source whose answer is broken as not consulted, and answers for the rest", async () => {
+    const t = await boot();
+    await t.nextly.updateSingle({
+      slug: "banner",
+      locale: "en",
+      data: { headline: "Sale", _overwrite: true },
+    } as never);
+    await createPage(t, { title: "Home" });
+    lookup.fails.add("banner");
+
+    const { items, meta } = await queue("locale=de&state=missing");
+    expect(items.map(d => d.collection)).toEqual(["pages"]);
+    expect(meta.notConsulted).toEqual(expect.arrayContaining(["banner"]));
+  });
+
+  it("lists no Single that has no document, and creates none by asking", async () => {
+    const t = await boot();
+    const id = await createPage(t, { title: "Home" });
+
+    const { items } = await queue("locale=de&state=missing");
+    expect(items.map(d => `${d.collection}:${d.id}`)).toEqual([`pages:${id}`]);
+    // The read must not have brought the Single into being.
+    const lookup2 = await import(
+      "../../domains/singles/services/single-document-access"
+    );
+    await expect(lookup2.resolveSingleDocumentId("banner")).resolves.toBeNull();
+  });
+
+  it("refuses a state the queue does not answer, and leaves the worklist's answer as it is", async () => {
+    await boot();
+    // The queue's own vocabulary is missing | outOfDate | all.
+    const refused = await import("../translation-queue");
+    const res = await refused.getTranslationQueue(
+      new Request("http://t/api/translations/fields?locale=de&state=stale")
+    );
+    expect(res.status).toBe(400);
+
+    // And the worklist still answers its own, unchanged.
+    const { getTranslationWorklist } = await import("../translations");
+    const listed = await getTranslationWorklist(
+      new Request("http://t/api/translations?locale=de&state=missing")
+    );
+    expect(listed.status).toBe(200);
+    const body = (await listed.json()) as {
+      items: unknown[];
+      meta: Record<string, unknown>;
+    };
+    expect(body.meta).toMatchObject({ page: 1, limit: 50 });
+    expect(Array.isArray(body.items)).toBe(true);
+  });
+
+  it("serves a Single's fields beside a collection's, out of date and missing alike", async () => {
+    const t = await boot();
+    await t.nextly.updateSingle({
+      slug: "banner",
+      locale: "en",
+      data: { headline: "Sale" },
+    } as never);
+    // The Single's headline translated, then its source changed: one
+    // out-of-date field on a Single, beside the collection's missing ones.
+    await t.nextly.update({
+      slug: "banner",
+      locale: "de",
+      data: { headline: "Angebot", _overwrite: true },
+    } as never);
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    await t.nextly.updateSingle({
+      slug: "banner",
+      locale: "en",
+      data: { headline: "Sale, changed", _overwrite: true },
+    } as never);
+
+    const { items } = await queue("locale=de&state=outOfDate");
+    expect(items).toEqual([
+      expect.objectContaining({
+        kind: "single",
+        collection: "banner",
+        fields: [
+          expect.objectContaining({ name: "headline", state: "outOfDate" }),
+        ],
+      }),
+    ]);
+  });
+});

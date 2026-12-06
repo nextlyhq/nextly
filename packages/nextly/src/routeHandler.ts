@@ -115,6 +115,7 @@ import {
 } from "./api/response-shapes";
 import { getRolesScreen, setClosedToSuperAdmin } from "./api/roles-screen";
 import { getSchemaJournal } from "./api/schema-journal";
+import { getTranslationQueue } from "./api/translation-queue";
 import { getTranslationWorklist } from "./api/translations";
 import {
   deleteWidgetLayout,
@@ -687,6 +688,8 @@ async function handleTranslationsRequest(
   switch (method) {
     case "getTranslationWorklist":
       return getTranslationWorklist(req);
+    case "getTranslationQueue":
+      return getTranslationQueue(req);
     default:
       return new Response(
         JSON.stringify({ error: "Unknown translations operation" }),
