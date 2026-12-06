@@ -325,6 +325,37 @@ describe.each(getConfiguredTestDialects())(
         }
       });
 
+      it("lets exactly one of a cancel's write and a claim win, whichever lands first", async () => {
+        // The interleaving the race above can't force: both have read the job
+        // as waiting, and then one writes. The cancel's write names the free
+        // lease it read, so a claim that landed first makes it match nothing,
+        // and a cancel that landed first leaves nothing to claim.
+        const t = await boot(dialect);
+        const { slug } = kind();
+        const repo = new JobsRepository(t.adapter);
+        const cancelWrite = (id: string) =>
+          repo.cancelNotRunning({
+            id,
+            from: "pending",
+            personActions: "[]",
+            now: new Date(),
+          });
+
+        const claimedFirst = await queue(t, slug);
+        expect(
+          await repo.claim(claimedFirst, "runner", new Date(), 30_000)
+        ).not.toBeNull();
+        expect(await cancelWrite(claimedFirst)).toBe(false);
+        expect((await stored(t, claimedFirst)).state).toBe("pending");
+
+        const cancelledFirst = await queue(t, slug);
+        expect(await cancelWrite(cancelledFirst)).toBe(true);
+        expect(
+          await repo.claim(cancelledFirst, "runner", new Date(), 30_000)
+        ).toBeNull();
+        expect((await stored(t, cancelledFirst)).state).toBe("cancelled");
+      });
+
       for (const outcome of ["fails", "succeeds"] as const) {
         it(`starts no further attempt on a running job, whose attempt then ${outcome}`, async () => {
           const t = await boot(dialect);
