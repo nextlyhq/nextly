@@ -28,6 +28,7 @@ import { useReturnFocusOnClose } from "@admin/components/features/releases/dialo
 import { Loader2 } from "@admin/components/icons";
 
 import { editorMainAction } from "./editor-focus";
+import { rereadingProps, rereadingWords } from "./rereading-busy";
 import { StepRefusalNote } from "./StepRefusalNote";
 
 /**
@@ -43,6 +44,12 @@ export interface StepCommentDialogProps {
   label: string;
   /** Whether the step is on its way. */
   pending: boolean;
+  /**
+   * Whether the review state is being read again: the comment can still be
+   * written, but Send waits, busy and focusable, sending nothing until the
+   * read lands.
+   */
+  rereading?: boolean;
   /** Whether the step sends the work back for changes, which the prompt says. */
   asksForChanges: boolean;
   onSend: (comment: string) => void;
@@ -55,6 +62,7 @@ export function StepCommentDialog({
   open,
   label,
   pending,
+  rereading = false,
   asksForChanges,
   onSend,
   onCancel,
@@ -118,10 +126,13 @@ export function StepCommentDialog({
           <Button
             type="button"
             disabled={pending || trimmed === ""}
-            onClick={() => onSend(trimmed)}
+            // Busy, not disabled, while the review is read again: the step
+            // is sent once the read lands, and focus stays where it was.
+            {...rereadingProps(rereading)}
+            onClick={rereading ? undefined : () => onSend(trimmed)}
           >
             {pending ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-            {label}
+            <span className={rereadingWords(rereading)}>{label}</span>
           </Button>
         </DialogFooter>
       </DialogContent>

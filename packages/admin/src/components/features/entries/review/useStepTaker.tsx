@@ -22,11 +22,7 @@ import {
   useTakeStep,
 } from "@admin/hooks/queries/useReviewState";
 import type { ReleaseDocumentRef } from "@admin/types/releases";
-import type {
-  PartReview,
-  ReviewStateAnswer,
-  ReviewStep,
-} from "@admin/types/workflows";
+import type { PartReview, ReviewStep } from "@admin/types/workflows";
 
 import type { DocumentActionOutcome } from "../EntryForm/useDocumentActionBindings";
 
@@ -92,30 +88,12 @@ export interface StepTaker {
   dialog: ReactNode;
 }
 
-/**
- * `parts` as the review state now reads them: a step refused as stale reads the state again, so
- * a retry from the comment dialog is sent with each part's revision and version as they stand,
- * not those of when it was asked. A part the state no longer names is sent as it was.
- */
-function freshParts(
-  parts: readonly PartReview[],
-  answer: ReviewStateAnswer | undefined
-): readonly PartReview[] {
-  if (answer?.attached !== true) return parts;
-  const now = answer.review.parts;
-  return parts.map(
-    each => now.find(candidate => candidate.part === each.part) ?? each
-  );
-}
-
 export function useStepTaker(
   document: ReleaseDocumentRef | undefined
 ): StepTaker {
   const mutation = useTakeStep(document);
   // The same query, under the same key, every surface reads the review from.
-  const query = useReviewState(document);
-  const answer = query.data;
-  const rereading = isReviewRereading(query);
+  const rereading = isReviewRereading(useReviewState(document));
   const [asking, setAsking] = useState<Asking | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
 
@@ -177,7 +155,8 @@ export function useStepTaker(
       open={asking !== null}
       label={asking?.step.label ?? ""}
       asksForChanges={asking?.step.kind === "request-changes"}
-      pending={mutation.isPending || rereading}
+      pending={mutation.isPending}
+      rereading={rereading}
       refusal={refusal}
       onCancel={() => {
         asking?.resolve(CANCELLED);
@@ -185,14 +164,15 @@ export function useStepTaker(
       }}
       onSend={comment => {
         if (asking === null) return;
-        void send(asking.step, freshParts(asking.parts, answer), comment).then(
-          outcome => {
-            // A refused step keeps the dialog, and the comment, for a retry.
-            if (!outcome.ok) return;
-            asking.resolve(outcome);
-            setAsking(null);
-          }
-        );
+        // Sent with the parts as they were when the step was asked: an
+        // approval or a request is of the version the person looked at, so
+        // a retry after a stale refusal is never re-stamped to a newer one.
+        void send(asking.step, asking.parts, comment).then(outcome => {
+          // A refused step keeps the dialog, and the comment, for a retry.
+          if (!outcome.ok) return;
+          asking.resolve(outcome);
+          setAsking(null);
+        });
       }}
     />
   );
