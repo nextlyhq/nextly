@@ -374,7 +374,9 @@ resent by itself. You are then offered, once, to resend the missed events:
 Both need a signed-in person who may manage webhooks (`update-webhooks`). Only events from
 while the endpoint was disabled are resent, never one delivered normally after it was turned
 back on. A missed event that already had a delivery is sent again on that delivery, so it
-keeps one entry in the delivery history. Events are kept 30 days by default
+keeps one entry in the delivery history. Until the offer is resent or declined, the
+endpoint's delivery history is kept whatever its age, so an event delivered while it was
+back on is never mistaken for a missed one. Events are kept 30 days by default
 ([retention](/docs/webhooks/retention)), so missed events older than the outbox keeps can't
 be resent.
 

@@ -190,9 +190,6 @@ export class WebhookEndpointRegistry {
    * resent once a person turns it back on, so they must be recorded even
    * when no endpoint is enabled.
    */
-  // Reached through the service container (`webhookEndpointRegistry`), as
-  // the recording gate's presence refresher.
-  // fallow-ignore-next-line unused-class-member
   async hasEndpointsToRecordFor(): Promise<boolean> {
     if (await this.hasEnabledEndpoints()) return true;
     const switchedOff = await this.reader.select<{ id: unknown }>(

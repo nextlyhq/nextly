@@ -87,8 +87,7 @@ export const nextlyEvents = pgTable(
  * once at creation. `secretHash` is a JSON array of active-secret hashes so
  * zero-downtime rotation can be added later without a migration.
  */
-// The same table in each dialect's Drizzle builders: each dialect's column
-// functions are distinct, so the declarations cannot be shared.
+// Kept parallel per dialect: each dialect's Drizzle column builders differ.
 // fallow-ignore-next-line code-duplication
 export const nextlyWebhooks = pgTable(
   "nextly_webhooks",

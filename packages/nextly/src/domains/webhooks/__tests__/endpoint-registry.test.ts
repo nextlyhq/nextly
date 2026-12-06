@@ -176,3 +176,49 @@ describe("WebhookEndpointRegistry", () => {
     expect(await some).toBe(true);
   });
 });
+
+describe("hasEndpointsToRecordFor", () => {
+  /**
+   * A reader answering the enabled-endpoints read and the switched-off read
+   * by the conditions each asks with.
+   */
+  function readerOf(rows: {
+    enabled: Record<string, unknown>[];
+    switchedOff: Record<string, unknown>[];
+  }): WebhookEndpointReader {
+    return {
+      select: async <T>(
+        _table: string,
+        options?: { where?: { and: Array<{ column: string }> } }
+      ) => {
+        const columns = options?.where?.and.map(c => c.column) ?? [];
+        return (
+          columns.includes("switchedOffAt") ? rows.switchedOff : rows.enabled
+        ) as T[];
+      },
+    };
+  }
+
+  it("records for an enabled endpoint", async () => {
+    const registry = new WebhookEndpointRegistry(
+      readerOf({ enabled: [row("wh_1")], switchedOff: [] })
+    );
+    expect(await registry.hasEndpointsToRecordFor()).toBe(true);
+  });
+
+  it("records for an endpoint the site switched off, with none enabled", async () => {
+    const registry = new WebhookEndpointRegistry(
+      readerOf({ enabled: [], switchedOff: [{ id: "wh_off" }] })
+    );
+    expect(await registry.hasEndpointsToRecordFor()).toBe(true);
+    // Positive control: the enabled-only answer says no.
+    expect(await registry.hasEnabledEndpoints()).toBe(false);
+  });
+
+  it("records for nothing when there is neither", async () => {
+    const registry = new WebhookEndpointRegistry(
+      readerOf({ enabled: [], switchedOff: [] })
+    );
+    expect(await registry.hasEndpointsToRecordFor()).toBe(false);
+  });
+});

@@ -232,7 +232,16 @@ export async function recordFailureForGood(
   });
   if (row === undefined || !delivering(row)) return null;
 
-  const run = runAfterFailure(storedRun(row), at);
+  // A run is broken by any delivery that arrived since it began. The
+  // delivery engine ends the run when it sees one, but it reads without a
+  // lock, so a failure committed between its read and its write leaves a run
+  // the success never ended; asked here, under the lock, it is never carried.
+  const stored = storedRun(row);
+  const unbroken =
+    stored !== null && !(await deliveredSince(tx, webhookId, stored.since))
+      ? stored
+      : null;
+  const run = runAfterFailure(unbroken, at);
   const where = { and: [{ column: "id", op: "=", value: webhookId }] };
   if (!switchesOff(run, at)) {
     await tx.update(
@@ -340,6 +349,36 @@ export async function endQueuedDeliveries(
       ],
     }
   );
+}
+
+/**
+ * Whether a delivery to this endpoint arrived at or after `since`, the start
+ * of its run: one indexed read of its delivered rows. A delivery in the same
+ * stored second as the run's start counts as after it, since SQLite and MySQL
+ * keep whole seconds and one that may have come after must not be left to
+ * carry the run into a switch-off.
+ */
+async function deliveredSince(
+  tx: Pick<DeliverTx, "select">,
+  webhookId: string,
+  since: Date
+): Promise<boolean> {
+  const rows = await tx.select<{ id: unknown }>(DELIVERIES_TABLE, {
+    columns: ["id"],
+    where: {
+      and: [
+        { column: "webhookId", op: "=", value: webhookId },
+        { column: "status", op: "=", value: "delivered" },
+        {
+          column: "updatedAt",
+          op: ">=",
+          value: new Date(Math.floor(since.getTime() / 1000) * 1000),
+        },
+      ],
+    },
+    limit: 1,
+  });
+  return rows.length > 0;
 }
 
 /**

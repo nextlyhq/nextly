@@ -52,6 +52,8 @@ import {
 } from "../failure-run";
 import { fanOutDueEvents, missedEvents } from "../fan-out";
 import { toEndpoint } from "../endpoint-registry";
+import { resolveWebhookRetentionConfig } from "../retention-config";
+import { pruneWebhookData } from "../prune";
 import { recordEvent } from "../record-event";
 import { decryptWebhookSecret } from "../secret";
 import { WebhookEndpointService } from "../services/webhook-endpoint-service";
@@ -263,31 +265,27 @@ async function failAt(t: TestNextly, webhookId: string, at: Date) {
 
 /** The webhook as stored. */
 async function stored(t: TestNextly, webhookId: string) {
-  const [row] = await t.adapter.select<{
-    enabled: unknown;
-    failureCount: unknown;
-    failingSince: unknown;
-    switchedOffAt: unknown;
-    switchedOffReason: unknown;
-    switchedOffUntil: unknown;
-  }>("nextly_webhooks", {
-    columns: [
-      "enabled",
-      "failureCount",
-      "failingSince",
-      "switchedOffAt",
-      "switchedOffReason",
-      "switchedOffUntil",
-    ],
-    where: { and: [{ column: "id", op: "=", value: webhookId }] },
-  });
+  const [row = {}] = await t.adapter.select<Record<string, unknown>>(
+    "nextly_webhooks",
+    { where: { and: [{ column: "id", op: "=", value: webhookId }] } }
+  );
   return {
-    enabled: row?.enabled === true || row?.enabled === 1,
-    failureCount: countOf(row?.failureCount),
-    switchedOffAt: row?.switchedOffAt ?? null,
-    switchedOffReason: row?.switchedOffReason ?? null,
-    switchedOffUntil: row?.switchedOffUntil ?? null,
+    enabled: isOn(row.enabled),
+    failureCount: countOf(row.failureCount),
+    switchedOffAt: orNull(row.switchedOffAt),
+    switchedOffReason: orNull(row.switchedOffReason),
+    switchedOffUntil: orNull(row.switchedOffUntil),
   };
+}
+
+/** A stored flag: a boolean, or 1 and 0 on SQLite. */
+function isOn(value: unknown): boolean {
+  return value === true || value === 1;
+}
+
+/** A stored value, with an absent one read as `null`. */
+function orNull(value: unknown): unknown {
+  return value ?? null;
 }
 
 /** A stored count as a number, or `null` for none. */
@@ -960,6 +958,121 @@ describe.each(getConfiguredTestDialects())(
       for (const delivery of resent) expect(delivery.status).toBe("pending");
       expect(await deliverAt(t, soon(), answering(200))).toMatchObject({
         delivered: 2,
+      });
+    });
+
+    it("keeps the delivery rows of an endpoint whose window is held, so delivered events are never missed", async () => {
+      const t = await boot(dialect);
+      const hook = await webhook(t, null);
+      await switchOff(t, hook, second(Date.now() - 25 * HOUR));
+      // On again, the offer left unanswered; events delivered as usual.
+      await endpointsOf(t).setEnabled(hook, true);
+      const delivered: string[] = [];
+      for (let i = 0; i < 2; i += 1) delivered.push(await event(t));
+      await fanOut(t);
+      expect(await deliverAt(t, soon(), answering(200))).toMatchObject({
+        delivered: 2,
+      });
+      // Off again: the window keeps its start, and now spans them.
+      await switchOff(t, hook, new Date(Date.now() + HOUR));
+      expect(await missedOf(t, hook)).not.toEqual(
+        expect.arrayContaining([delivered[0]])
+      );
+
+      // A retention pass past the deliveries' 7 days, inside the events' 30.
+      const policy = resolveWebhookRetentionConfig({});
+      expect(policy).not.toBeNull();
+      await pruneWebhookData(
+        {
+          adapter: t.adapter as never,
+          now: () => new Date(Date.now() + 8 * 24 * HOUR),
+        },
+        policy as NonNullable<typeof policy>
+      );
+
+      const missed = await missedOf(t, hook);
+      for (const id of delivered) expect(missed).not.toContain(id);
+      await endpointsOf(t).setEnabled(hook, true);
+      await endpointsOf(t).resendMissedEvents(hook);
+      for (const id of delivered) {
+        expect(
+          (await deliveriesOf(t, hook)).filter(d => d.eventId === id)
+        ).toEqual([expect.objectContaining({ status: "delivered" })]);
+      }
+      // Positive control: once the offer is answered, the same pass prunes
+      // them.
+      expect((await stored(t, hook)).switchedOffAt).toBeNull();
+      await pruneWebhookData(
+        {
+          adapter: t.adapter as never,
+          now: () => new Date(Date.now() + 8 * 24 * HOUR),
+        },
+        policy as NonNullable<typeof policy>
+      );
+      for (const id of delivered) {
+        expect(
+          (await deliveriesOf(t, hook)).filter(d => d.eventId === id)
+        ).toEqual([]);
+      }
+    });
+
+    it("restarts a run that a delivery broke while its failure was being counted", async () => {
+      const t = await boot(dialect);
+      const hook = await webhook(t, null);
+      const t0 = second(Date.now() - 30 * HOUR);
+      const success = new Date(t0.getTime() + 2 * HOUR);
+      await lastRetry(t, hook);
+
+      // The delivery that arrives reads the webhook with no run; a failure
+      // then commits one before the delivery records its own outcome.
+      let hooked = false;
+      const db = new Proxy(t.adapter, {
+        get(target, prop) {
+          if (prop === "select") {
+            return async (table: string, options?: { columns?: string[] }) => {
+              const rows = await target.select(table, options as never);
+              // The read that asks whether there is a run to end.
+              if (
+                table === "nextly_webhooks" &&
+                options?.columns?.includes("failureCount") === true &&
+                !hooked
+              ) {
+                hooked = true;
+                await failAt(t, hook, t0);
+              }
+              return rows;
+            };
+          }
+          const value: unknown = Reflect.get(target, prop, target);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+      expect(
+        await deliverDueDeliveries({
+          db: db as never,
+          decryptSecret: ciphertext => decryptWebhookSecret(ciphertext),
+          transport: answering(200),
+          now: () => success,
+        })
+      ).toMatchObject({ delivered: 1 });
+      expect(hooked).toBe(true);
+      // The success never saw the run, so it is still there.
+      expect(await stored(t, hook)).toMatchObject({ failureCount: 1 });
+
+      // The next failure finds the delivery and starts the run again.
+      const next = new Date(t0.getTime() + 24.5 * HOUR);
+      await failAt(t, hook, next);
+      expect(await stored(t, hook)).toMatchObject({
+        enabled: true,
+        failureCount: 1,
+      });
+      // Four more within a day of the success: five in a row, no switch-off.
+      for (const hours of [24.7, 24.9, 25.1, 25.3]) {
+        await failAt(t, hook, new Date(t0.getTime() + hours * HOUR));
+      }
+      expect(await stored(t, hook)).toMatchObject({
+        enabled: true,
+        failureCount: 5,
       });
     });
 

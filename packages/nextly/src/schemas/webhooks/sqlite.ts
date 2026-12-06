@@ -56,8 +56,7 @@ export const nextlyEvents = sqliteTable(
   ]
 );
 
-// The same table in each dialect's Drizzle builders: each dialect's column
-// functions are distinct, so the declarations cannot be shared.
+// Kept parallel per dialect: each dialect's Drizzle column builders differ.
 // fallow-ignore-next-line code-duplication
 export const nextlyWebhooks = sqliteTable(
   "nextly_webhooks",
