@@ -238,6 +238,112 @@ running its own pass can call `runJobsPass` directly and pass `leaseMs`, which i
 raising where an event loop pause or a slow database can plausibly exceed 30 seconds,
 because the renewal timer cannot fire during a stall either.
 
+## When scheduled work stops
+
+A runner that stopped cannot report itself, so Nextly does not wait for it to. Each time
+the admin asks, it works out from the database whether scheduled work is running, using two
+stored times: when the last jobs pass started, and when the site first started. A pass
+records its start whichever way it was called, the shared secret or a signed-in person, and
+before it claims anything. Running one job on demand does not count as a pass.
+
+The answer has two levels:
+
+| Level | When |
+|---|---|
+| **Late** (warning) | No pass has started in the last 15 minutes, or ever, and a job has been due for more than 15 minutes |
+| **Not running** (critical) | No pass has started in the last 15 minutes, or ever, and a [release](/docs/releases) or a single document's scheduled publish is overdue, which means still scheduled 10 minutes after its time. No job needs to be waiting |
+
+An overdue release counts as due work on its own, whether or not any job is queued: a
+runner that never ran has queued nothing for it. When both hold, not running is reported. Both levels show in System health and in Needs your
+attention for super-admins, with when the last pass ran (or "never") and, for not running,
+how many releases were missed. A pass that runs and leaves nothing due clears the warning
+on the next read.
+
+Nothing is reported in two cases:
+
+- **A new site.** For its first hour, while no pass has ever run, so there is time to set
+  up a scheduler. The first start is recorded once; a site that existed before this was
+  added records it on its next start, and gets the same hour.
+- **`next dev`.** While the site runs under `next dev`, nothing is reported. It goes by how
+  the server runs, not by the environment's name, so a staging site running `next start`
+  is reported like production.
+
+A scheduler that runs rarely, once a day say, is reported whenever work waits past 15
+minutes between its calls. That is accurate: the work is waiting. Call the route at least
+every 5 minutes to stay clear of it.
+
+### Setting up a scheduler
+
+Any of these works. Each calls the [jobs route](#running-the-queue) with the shared
+secret.
+
+**Vercel Cron.** Add the route to `vercel.json`, and set `CRON_SECRET` (at least 32
+characters) in the project's environment variables. Vercel sends it as a bearer token with
+a `GET`, which the route accepts:
+
+```json title="vercel.json"
+{
+  "crons": [{ "path": "/admin/api/jobs/run", "schedule": "*/5 * * * *" }]
+}
+```
+
+Vercel runs crons on the production deployment only, and each plan limits how often a cron
+may run. Check yours: a cron limited to once a day leaves scheduled work late for most of
+it, and an outside scheduler or a monitor's own pings (below) can call the route instead.
+
+**A server cron line.** On a machine or container you run, one crontab line calls the route
+every 5 minutes. cron does not read your shell's environment, so the line loads the secret
+from a file only the cron user can read:
+
+```bash
+*/5 * * * * . /etc/nextly/jobs.env && curl -fsS -X POST -H "Authorization: Bearer $NEXTLY_DRAIN_SECRET" https://example.com/admin/api/jobs/run > /dev/null
+```
+
+**A worker.** A long-running process beside the site calls the route in a loop. Run it
+under whatever keeps processes alive on your host (systemd, a container restart policy, a
+platform's worker type):
+
+```js title="jobs-worker.mjs"
+const url = "https://example.com/admin/api/jobs/run";
+const headers = { authorization: `Bearer ${process.env.NEXTLY_DRAIN_SECRET}` };
+
+for (;;) {
+  const response = await fetch(url, { method: "POST", headers });
+  if (!response.ok) console.error(`jobs pass refused: ${response.status}`);
+  await new Promise(resolve => setTimeout(resolve, 60_000));
+}
+```
+
+### Being told when nobody opens the admin
+
+The warning is worked out when the admin is read, so a site nobody visits can stop
+running scheduled work without anyone seeing it. An outside monitor closes that gap: it
+expects a ping on a schedule and alerts you, by email, chat or a pager, when one does not
+arrive. Ping it from the same scheduler, after a call to the jobs route succeeds:
+
+- [Healthchecks.io](https://healthchecks.io): create a check with your schedule and a grace
+  time, and request its ping URL after the call, for example
+  `curl -fsS ... /admin/api/jobs/run && curl -fsS https://hc-ping.com/<uuid>`.
+- [Cronitor](https://cronitor.io): create a job monitor and request its telemetry URL in the
+  same way, or wrap the crontab line with the `cronitor exec` command.
+- [Sentry Crons](https://docs.sentry.io/product/crons/): create a cron monitor, or report
+  check-ins from the worker with Sentry's SDK if the site already uses Sentry.
+
+A ping only after the call succeeds means a refused call (a wrong path or a missing secret,
+the 404, 401 and 403 above) is caught too, not only a scheduler that stopped.
+
+The read the admin makes, `GET /admin/api/scheduled-work`, answers by who asks:
+super-admins and people with `manage-background-jobs` get the level, when the last pass
+started and how many releases were missed; people who may read releases get the level
+alone; a person who may read a scheduled document but neither releases nor jobs, naming the
+document (`?scopeKind=collection&scopeSlug=posts&entryId=…`), is told only whether it
+won't go out on time; anyone else is refused. It is experimental.
+
+A document is reported as not going out on time as soon as a scheduled release holds it and
+scheduled work is late or not running, even when its release is due later. It won't go out
+on time unless scheduled work starts running again, so it says so while there is still time
+to fix it.
+
 ## Plugin schedules
 
 A plugin can run one of its own jobs on a cron schedule. Declare the schedule beside the job:
