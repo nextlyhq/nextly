@@ -368,12 +368,13 @@ async function stopHopelessReleases(
   // there is nothing to fence against, and its WHOLE component is left for the
   // next pass, which re-plans against a set it can fence completely.
   let blocked = 0;
+  // The reasons are for the stops' webhook events only; each stop is the same.
+  const reasonOf = stopReasonsOf(permanent, outcomes);
   for (const entries of componentsToStop(plan, permanent, id => {
     const at = plannedInstants.get(id);
     return at === undefined
       ? undefined
-      : // The reason is for the stop's webhook event only; the stop is the same.
-        { id, scheduledAt: at, reason: stopReasonOf(id, permanent, outcomes) };
+      : { id, scheduledAt: at, reason: reasonOf(id) };
   })) {
     // A component stopped for holds alone stays scheduled once part of it is written. Asked
     // again inside the stop's transaction (`unlessBegun`), for a receipt this pass committed
@@ -475,31 +476,44 @@ async function withinComponent(
 }
 
 /**
- * Why this pass stops release `id`, as its `release.stopped` webhook event
+ * Why this pass stops each release, as its `release.stopped` webhook event
  * says: a release whose own documents failed for good is stopped for them, as
  * one no longer approved when that is all that failed; a release with no
  * failure of its own, including one a component's hold refuses only for
  * another release's document, is stopped for sharing documents with it.
+ *
+ * The outcomes are walked once, grouped by release, and each release is then
+ * looked up: a pass stopping many releases would otherwise walk every outcome
+ * again for each of them.
+ *
+ * @returns the reason for release `id`, of those `permanent` names or beside them
  */
-function stopReasonOf(
-  id: string,
+export function stopReasonsOf(
   permanent: ReadonlySet<string>,
-  outcomes: readonly MaterialisationOutcome[]
-): ReleaseStopReason {
-  if (!permanent.has(id)) return "shares-documents";
-  // Its own failures no retry could fix: the ones that stopped it. An action
-  // held only for another document of the component is not one of them.
-  const own = outcomes.filter(
-    o =>
-      o.releaseId === id &&
-      o.failure !== null &&
-      !RETRY_COULD_HELP[o.failure] &&
-      o.heldForAnother !== true
-  );
-  if (own.length === 0) return "shares-documents";
-  return own.every(o => o.failure === "NOT_APPROVED")
-    ? "not-approved"
-    : "document-problem";
+  outcomes: Iterable<MaterialisationOutcome>
+): (id: string) => ReleaseStopReason {
+  // Each release with a failure of its own no retry could fix, the ones that
+  // stopped it, and whether every such failure is a withdrawn approval. An
+  // action held only for another document of the component is not one of them.
+  const onlyNotApproved = new Map<string, boolean>();
+  for (const o of outcomes) {
+    if (
+      o.failure === null ||
+      RETRY_COULD_HELP[o.failure] ||
+      o.heldForAnother === true
+    ) {
+      continue;
+    }
+    onlyNotApproved.set(
+      o.releaseId,
+      (onlyNotApproved.get(o.releaseId) ?? true) && o.failure === "NOT_APPROVED"
+    );
+  }
+  return id => {
+    const own = permanent.has(id) ? onlyNotApproved.get(id) : undefined;
+    if (own === undefined) return "shares-documents";
+    return own ? "not-approved" : "document-problem";
+  };
 }
 
 /**
