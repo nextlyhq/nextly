@@ -376,6 +376,47 @@ const pluginDriver: Driver = async i => {
   });
 };
 
+/**
+ * A plugin declaring its kinds the older way, without a Type: one kind with
+ * keys and one without, written through its `ctx.audit`.
+ */
+const OLDER_KIND = "acme-legacy.linked";
+const OLDER_BARE_KIND = "acme-legacy.unlinked";
+const olderPluginDriver: Driver = async i => {
+  const audit = createPluginAudit({
+    name: "@acme/legacy",
+    version: "1.0.0",
+    nextly: "*",
+    contributes: {
+      audit: {
+        kinds: [
+          { kind: OLDER_KIND, metadataKeys: ["provider"] },
+          { kind: OLDER_BARE_KIND },
+        ],
+      },
+    },
+  });
+  await audit.write({
+    kind: OLDER_KIND,
+    actorUserId: i.admin,
+    targetUserId: i.admin,
+    metadata: { provider: "github", note: VALUE },
+  });
+  await audit.write({
+    kind: OLDER_BARE_KIND,
+    actorUserId: i.admin,
+    targetUserId: i.admin,
+    metadata: { provider: "github" },
+  });
+};
+
+/** A stored row's metadata, decoded: JSON on PostgreSQL and MySQL, text on SQLite. */
+function decoded(metadata: unknown): Record<string, unknown> | null {
+  return typeof metadata === "string"
+    ? (JSON.parse(metadata) as Record<string, unknown>)
+    : ((metadata as Record<string, unknown> | null) ?? null);
+}
+
 /** Every column of every row of `table`, as text. */
 async function storedText(t: TestNextly, table: string): Promise<string[]> {
   const rows = await t.adapter.select<Record<string, unknown>>(table);
@@ -411,6 +452,7 @@ describe.each(getConfiguredTestDialects())(
         ...Object.values(CONTENT_DRIVERS),
         ...Object.values(SETTINGS_DRIVERS),
         pluginDriver,
+        olderPluginDriver,
         ...Object.values(SECURITY_DRIVERS),
       ]) {
         await drive(i);
@@ -420,7 +462,12 @@ describe.each(getConfiguredTestDialects())(
       // rows that exist rather than satisfied by their absence.
       const audit = await i.t.adapter.select<{ kind: string }>("audit_log");
       expect(new Set(audit.map(row => row.kind))).toEqual(
-        new Set([...Object.keys(SECURITY_KINDS), PLUGIN_KIND])
+        new Set([
+          ...Object.keys(SECURITY_KINDS),
+          PLUGIN_KIND,
+          OLDER_KIND,
+          OLDER_BARE_KIND,
+        ])
       );
       const activity = await i.t.adapter.select<{
         collection: string;
@@ -454,16 +501,21 @@ describe.each(getConfiguredTestDialects())(
 
       // And the facts each kind does declare were kept: a writer that dropped
       // every fact would pass the search above.
-      const roleRow = (
-        await i.t.adapter.select<{ kind: string; metadata: unknown }>(
-          "audit_log"
-        )
-      ).find(row => row.kind === "role-assigned");
-      const metadata =
-        typeof roleRow?.metadata === "string"
-          ? (JSON.parse(roleRow.metadata) as Record<string, unknown>)
-          : (roleRow?.metadata as Record<string, unknown>);
-      expect(metadata).toMatchObject({ roleId: i.role, role: "desk-editor" });
+      const stored = await i.t.adapter.select<{
+        kind: string;
+        metadata: unknown;
+      }>("audit_log");
+      const metadataOf = (kind: string) =>
+        decoded(stored.find(row => row.kind === kind)?.metadata);
+      expect(metadataOf("role-assigned")).toMatchObject({
+        roleId: i.role,
+        role: "desk-editor",
+      });
+      expect(metadataOf(PLUGIN_KIND)).toEqual({ provider: "google" });
+      // A plugin declaring its kinds the older way keeps what it kept before:
+      // its declared keys, and none on a kind that declared none.
+      expect(metadataOf(OLDER_KIND)).toEqual({ provider: "github" });
+      expect(metadataOf(OLDER_BARE_KIND) ?? {}).toEqual({});
     });
   }
 );

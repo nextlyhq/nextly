@@ -718,3 +718,41 @@ describe("projectPluginAuditEvent: a fact its kind does not declare", () => {
     expect(warn).not.toHaveBeenCalled();
   });
 });
+
+describe("an older plugin's kind keeps what it kept before Types existed", () => {
+  // A plugin that declares its kinds without a Type is not on the newer
+  // contract and must lose nothing: the same keys kept, the same dropped.
+  const older = () =>
+    collectPluginAuditKinds("acme-legacy", [
+      { kind: "acme-legacy.linked", metadataKeys: ["provider", "attempts"] },
+      { kind: "acme-legacy.unlinked" },
+    ]);
+
+  it("keeps every key it declared, with its value", () => {
+    const projected = projectPluginAuditEvent(
+      {
+        kind: "acme-legacy.linked",
+        actorUserId: "u1",
+        metadata: { provider: "google", attempts: 2 },
+      },
+      older(),
+      "@acme/legacy"
+    );
+    expect(projected?.metadata).toEqual({ provider: "google", attempts: 2 });
+  });
+
+  it("keeps no key on a kind that declared none, as it never did", () => {
+    const projected = projectPluginAuditEvent(
+      {
+        kind: "acme-legacy.unlinked",
+        actorUserId: "u1",
+        metadata: { provider: "google" },
+      },
+      older(),
+      "@acme/legacy"
+    );
+    // The row is still written, without the key.
+    expect(projected).not.toBeNull();
+    expect(projected?.metadata).toEqual({});
+  });
+});
