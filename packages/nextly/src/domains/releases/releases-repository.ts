@@ -69,6 +69,7 @@ import {
   SYSTEM_RELEASE_EVENT_ACTOR,
   type ReleaseEventActor,
   type ReleaseEventInput,
+  type ReleaseStopReason,
   type LockingReadTx,
   type ReleaseEventTx,
   type ReleaseRunHistory,
@@ -280,6 +281,11 @@ export interface BlockRequest {
    * schedule does.
    */
   revision?: number;
+  /**
+   * Why the caller is stopping this release, for its `release.stopped`
+   * webhook event only: the stop itself is the same whatever the reason.
+   */
+  reason?: ReleaseStopReason;
 }
 
 /** The document a member points at. */
@@ -1636,6 +1642,8 @@ export class ReleasesRepository {
           payload: { scheduledAt: isoOf(entry.scheduledAt) },
           fromState: "scheduled",
           toState: "blocked",
+          // The caller's reason, carried to the stop's webhook event.
+          stopReason: entry.reason,
         });
         // Stopped, the release is no longer overdue: an overdue alert it had
         // is fixed with the stop, which leaves the new stopped alert open.
