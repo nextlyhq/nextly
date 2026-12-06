@@ -5,9 +5,9 @@
  * - a reviewer assigns the note to themself and unassigns it from the Review section's Assign…
  *   picker, focus back on Assign… each time; opens Request changes, leaves it with Escape
  *   (focus back on the press), then sends a comment, focus landing in the editor;
- * - a publisher reaches the held Publish, hears why it is held, opens that reason with Enter
- *   and leaves it with Escape, focus back on Publish; once the note is approved, publishes it
- *   with Enter;
+ * - a publisher reaches the held Publish, hears why it is held, opens "Ready to publish?" with
+ *   Enter and leaves it with Escape, focus back on Publish; once the note is approved,
+ *   publishes it with Enter;
  * - a person who may publish without review opens "Choose what to publish…" from the arrow's
  *   menu, gives a reason and publishes.
  */
@@ -21,6 +21,7 @@ import {
   NOTES,
   openNote,
   publishControl,
+  readyToPublish,
   resetReviewSettings,
   reviewAnnouncer,
   reviewedNote,
@@ -228,10 +229,12 @@ test("each person's part of a workflow is done by keyboard alone, with focus sho
     await tabTo(publisher.page, publish);
     await expect(publish).toHaveAccessibleDescription(/^Needs approval: /);
     await publisher.page.keyboard.press("Enter");
-    const why = publisher.page
-      .getByRole("dialog")
-      .filter({ hasText: /^Needs approval: / });
+    // "Ready to publish?" opens with focus inside it, saying what blocks
+    // publishing and who can approve it; Escape hands focus back.
+    const why = readyToPublish(publisher.page);
     await expect(why).toBeVisible();
+    await expect(why).toBeFocused();
+    await expect(why).toHaveAccessibleDescription(/Not approved yet/);
     await publisher.page.keyboard.press("Escape");
     await expect(why).toBeHidden();
     await expect.poll(() => focused(publish)).toBe(true);

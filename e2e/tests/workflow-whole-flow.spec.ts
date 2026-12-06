@@ -90,6 +90,10 @@ test("a writer submits, a reviewer approves, and a publisher publishes, Publish 
     await expect(statusLine(writer.page)).toContainText(
       "Draft · In review · waiting for "
     );
+    // In review: the half-filled circle, in place of a colour dot.
+    await expect(
+      statusLine(writer.page).locator('[data-stage-glyph="in-review"]')
+    ).toBeVisible();
     // Each person leaves the note before the next opens it, which would
     // otherwise find it held and open it read-only.
     await leaveNote(writer, page, id);
@@ -121,6 +125,10 @@ test("a writer submits, a reviewer approves, and a publisher publishes, Publish 
     await expectStage(reviewer, id, "approved");
     // Approved allows publishing, so nobody is waited for any more.
     await expect(statusLine(reviewer.page)).toHaveText("Draft · Approved");
+    // Approved: the ticked disc.
+    await expect(
+      statusLine(reviewer.page).locator('[data-stage-glyph="approved"]')
+    ).toBeVisible();
     await leaveNote(reviewer, page, id);
 
     // The publisher, once it is approved: Publish leads and runs.

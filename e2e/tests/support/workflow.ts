@@ -290,9 +290,11 @@ export function publishControl(page: Page): Locator {
  * Publish held until the note is approved, as the header draws it: an enabled
  * button with a lock, never `disabled` or `aria-disabled`, so it stays in the
  * Tab order, described by its reason. Pressed, by keyboard or pointer, it
- * shows that reason beside it and publishes nothing; Escape closes the reason
- * and focus stays on the press. Its look is held to WCAG 2.2 AA by
- * {@link expectEditorAccessible} like any enabled control.
+ * opens "Ready to publish?" with what blocks publishing and who can approve
+ * it, focus moved into the panel so that is what a screen reader says, and
+ * publishes nothing; Escape, and the panel's Close, hand focus back to the
+ * press. The panel is held to WCAG 2.2 AA while it is open, and the press's
+ * look by {@link expectEditorAccessible} like any enabled control.
  */
 export async function expectPublishHeldForReview(
   page: Page,
@@ -305,17 +307,29 @@ export async function expectPublishHeldForReview(
   await held.focus();
   await expect(held).toBeFocused();
   await expect(held).toHaveAccessibleDescription(reason);
-  const said = page.getByRole("dialog").filter({ hasText: reason });
+  await expect(held).toHaveAttribute("aria-haspopup", "dialog");
+  const panel = readyToPublish(page);
   // Pressed by keyboard, as a person reaching it by Tab would, then by pointer.
   await page.keyboard.press("Enter");
-  await expect(said).toBeVisible();
+  await expect(panel).toBeVisible();
+  await expect(panel).toBeFocused();
+  await expect(panel).toHaveAccessibleDescription(
+    /^One thing blocks publishing\. Not approved yet Blocks publishing .*waiting for .*can approve it\.$/
+  );
+  await expectNoAxeViolations(page, { include: "[data-held-publish]" });
   await page.keyboard.press("Escape");
-  await expect(said).toBeHidden();
+  await expect(panel).toBeHidden();
   await expect(held).toBeFocused();
   await held.click();
-  await expect(said).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(said).toBeHidden();
+  await expect(panel).toBeVisible();
+  await panel.getByRole("button", { name: "Close" }).last().click();
+  await expect(panel).toBeHidden();
+  await expect(held).toBeFocused();
+}
+
+/** "Ready to publish?", as a held Publish opens it. */
+export function readyToPublish(page: Page): Locator {
+  return page.getByRole("dialog", { name: "Ready to publish?" });
 }
 
 /**
