@@ -107,6 +107,8 @@ describe("a Direct API call that may rely on the trusted default", () => {
       `nextly.find({ collection: "posts", ["overrideAccess"]: true });`,
       `nextly.find({ collection: "posts", [key]: value });`,
       `nextly.find({ ...base, collection: "posts" });`,
+      `nextly.create({ collection: "posts", data, overrideAccess: true, ...options });`,
+      `nextly.create({ collection: "posts", data, overrideAccess: false, [key]: value });`,
       `nextly.findSingle(args);`,
       `nextly.find(...args);`,
     ]) {
@@ -173,6 +175,7 @@ describe("a plugin service call that may rely on the trusted default", () => {
       "ctx.services.collections.createEntry(slug, data, opts);",
       "ctx.services.collections.createEntry(slug, data, { ...opts });",
       'ctx.services.collections.listEntries("posts", {}, { ["as"]: "system" });',
+      'ctx.services.collections.createEntry(slug, data, { as: "system", ...opts });',
       "ctx.services.collections[op](slug, data);",
     ]) {
       expect(edits(plugin(call)), call).toEqual([

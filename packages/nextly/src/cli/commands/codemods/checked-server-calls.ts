@@ -701,12 +701,25 @@ function statesAccess(
   key: "overrideAccess" | "as"
 ): boolean {
   const object = objectLiteral(((call.arguments as unknown[]) ?? [])[at]);
-  if (!object) return false;
+  // A spread or a key that is not a plain name may set the option to
+  // anything, `undefined` included, whatever the literal beside it says.
+  if (!object || !plainOptions(object)) return false;
   const values = optionValues(object);
   const kind = key === "as" ? "StringLiteral" : "BooleanLiteral";
   return (
     (values.has(key) && isLiteral(values.get(key), kind)) ||
     (values.has("principal") && surelyDefined(values.get("principal")))
+  );
+}
+
+/** Whether every property of an options literal is a plain `key: value` or `key`, read as written. */
+function plainOptions(object: SyntaxNode): boolean {
+  return ((object.properties as unknown[]) ?? []).every(
+    property =>
+      isNode(property) &&
+      property.type === "ObjectProperty" &&
+      property.computed !== true &&
+      identifierName(property.key) !== undefined
   );
 }
 
