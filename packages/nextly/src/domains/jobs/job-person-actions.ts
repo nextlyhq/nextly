@@ -154,21 +154,64 @@ async function jobOrRefuse(
   return job;
 }
 
-/** A refusal over the job's state, with words a person can act on. */
-function refuse(message: string, job: JobRow, reason: string): NextlyError {
+/**
+ * Why a Retry or a Cancel was refused, as a client reads it in the error's
+ * `data.reason` (and the log records it): one list, so a client can tell the
+ * refusals apart without reading their words. Each says no more than its
+ * message does: `run-as-inactive` and `run-as-missing` name nobody.
+ *
+ * - `sweep`: one of the site's recurring sweeps, which every pass queues again;
+ * - `not-failed`: Retry of a job that is not failed;
+ * - `run-as-inactive`, `run-as-missing`: Retry of a job whose run-as person is
+ *   deactivated, or no longer exists;
+ * - `finished`: Cancel of a job that already succeeded;
+ * - `not-cancellable`: Cancel of a job in a state no rule covers;
+ * - `changed`: the job kept changing under the action; read it again.
+ *
+ * @experimental
+ */
+export type JobActionRefusalReason =
+  | "sweep"
+  | "not-failed"
+  | "run-as-inactive"
+  | "run-as-missing"
+  | "finished"
+  | "not-cancellable"
+  | "changed";
+
+/**
+ * A refusal, with words a person can act on and its reason for a client. The
+ * reason the log records and the one the client reads are the same value.
+ */
+function refused(
+  message: string | undefined,
+  reason: JobActionRefusalReason,
+  logContext: Record<string, unknown>
+): NextlyError {
   return NextlyError.conflict({
     reason: "state",
-    message,
-    logContext: { jobId: job.id, slug: job.slug, state: job.state, reason },
+    ...(message === undefined ? {} : { message }),
+    data: { reason },
+    logContext: { ...logContext, reason },
+  });
+}
+
+/** A refusal over the job's state. */
+function refuse(
+  message: string,
+  job: JobRow,
+  reason: JobActionRefusalReason
+): NextlyError {
+  return refused(message, reason, {
+    jobId: job.id,
+    slug: job.slug,
+    state: job.state,
   });
 }
 
 /** The job changed under every attempt to write: ask the person to retry. */
 function changedTooOften(id: string): NextlyError {
-  return NextlyError.conflict({
-    reason: "state",
-    logContext: { jobId: id, reason: "job-changed-during-action" },
-  });
+  return refused(undefined, "changed", { jobId: id });
 }
 
 /** A person's name, else their email, or `null` for no such person. */
@@ -319,7 +362,9 @@ export function retryJob(
           ? "This job can't be retried: the person it runs as is deactivated."
           : "This job can't be retried: the person it runs as no longer exists.",
         job,
-        identity.reason
+        identity.reason === "JOB_IDENTITY_DISABLED"
+          ? "run-as-inactive"
+          : "run-as-missing"
       );
     }
     const by = await whoActed(deps.db, call.actor);
@@ -359,7 +404,7 @@ function cancelSettled(
     );
   }
   if (job.state !== "pending" && job.state !== "failed") {
-    throw refuse("This job can't be cancelled now.", job, "unknown-state");
+    throw refuse("This job can't be cancelled now.", job, "not-cancellable");
   }
   return undefined;
 }

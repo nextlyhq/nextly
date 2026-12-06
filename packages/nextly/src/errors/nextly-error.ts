@@ -10,6 +10,7 @@ import {
   type NextlyErrorCode,
 } from "./error-codes";
 import type {
+  JobActionRefusalPublicData,
   NotMigratedPublicData,
   PublicData,
   ReleaseNotDeletablePublicData,
@@ -654,7 +655,8 @@ export class NextlyError extends Error {
       | ReleaseProblemsPublicData
       | ReleaseNotDeletablePublicData
       | SharedFieldsConflictPublicData
-      | WorkflowRefusalPublicData;
+      | WorkflowRefusalPublicData
+      | JobActionRefusalPublicData;
     cause?: Error;
     logContext?: Record<string, unknown>;
   }): NextlyError {

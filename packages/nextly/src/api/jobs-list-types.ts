@@ -30,6 +30,13 @@ export {
   type JobDisplayStatus,
 } from "../domains/jobs/job-display-status";
 export type { JobPersonAction } from "../domains/jobs/job-person-action-record";
+/**
+ * Why a Retry or a Cancel was refused (`error.data.reason`), so a client can
+ * tell the refusals apart without reading their words.
+ *
+ * @experimental
+ */
+export type { JobActionRefusalReason } from "../domains/jobs/job-person-actions";
 
 /**
  * How long a finished job is kept BY DEFAULT.

@@ -6,6 +6,8 @@
  * the caller didn't already provide, or operator-only context.
  */
 
+import type { JobActionRefusalReason } from "../domains/jobs/job-person-actions";
+
 export type ValidationPublicData = {
   errors: Array<{
     /** Dotted/bracketed path: "user.email", "items[2].quantity" */
@@ -266,8 +268,19 @@ export type RefusedPartwayPublicData = {
   refused: { code: string; errors?: ValidationPublicData["errors"] };
 };
 
+/**
+ * Why a person's Retry or Cancel of a background job was refused, beside the
+ * refusal's words. The reasons are the jobs rule's own list.
+ *
+ * @experimental
+ */
+export type JobActionRefusalPublicData = {
+  reason: JobActionRefusalReason;
+};
+
 export type PublicData =
   | ValidationPublicData
+  | JobActionRefusalPublicData
   | StoppedSavePublicData
   | RefusedPartwayPublicData
   | StaleVersionPublicData

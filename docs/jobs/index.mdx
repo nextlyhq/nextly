@@ -334,9 +334,22 @@ POST /admin/api/jobs/{id}/cancel
 ```
 
 Both take no body and answer `{ message, item }`, where `item` is the job as the jobs list
-shows it. A caller without `manage-background-jobs` is refused before the job is read; a
-refusal over the job's state (not failed, a sweep, already finished, a run-as user who is
-gone) is a 409 whose message says why.
+shows it. A caller without `manage-background-jobs` is refused before the job is read. A
+refusal over the job is a 409 `CONFLICT` whose message says why, and whose `error.data.reason`
+says which, so a client can tell them apart without reading the words (experimental; the type
+is `JobActionRefusalReason`):
+
+| `reason` | Refused because |
+|---|---|
+| `sweep` | the job is one of the site's recurring sweeps (Retry or Cancel) |
+| `not-failed` | Retry of a job that is not failed |
+| `run-as-inactive` | Retry of a job whose run-as user is deactivated |
+| `run-as-missing` | Retry of a job whose run-as user no longer exists |
+| `finished` | Cancel of a job that already succeeded |
+| `not-cancellable` | Cancel of a job in a state Cancel has no rule for |
+| `changed` | the job kept changing while the request was handled; read it and try again |
+
+The Direct API throws the same error, with the reason in its `publicData`.
 
 ### From the Direct API
 

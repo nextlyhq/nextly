@@ -572,6 +572,124 @@ describe.each(getConfiguredTestDialects())(
       });
     });
 
+    describe("each refusal's reason", () => {
+      /** A sweep's one row, failed for good when `failed` says so. */
+      async function sweepRow(t: TestNextly, failed: boolean): Promise<string> {
+        const [sweep] = registry().sweeps();
+        if (sweep === undefined) throw new Error("no sweep is registered");
+        const repo = new JobsRepository(t.adapter);
+        const { id } = await repo.enqueue({
+          slug: sweep.slug,
+          input: null,
+          runAt: null,
+          runAsUserId: null,
+          dedupeKey: sweepDedupeKey(sweep.slug),
+          now: new Date(),
+        });
+        if (failed) {
+          const at = new Date();
+          await repo.claim(id, "runner", at, 30_000);
+          await repo.finalize({
+            id,
+            runnerId: "runner",
+            outcome: "failed",
+            nextAttemptAt: null,
+            lastError: "down",
+            now: at,
+          });
+        }
+        return id;
+      }
+
+      /** A job of its own kind, run once: failing, or succeeding. */
+      async function ranOnce(
+        t: TestNextly,
+        opts: { succeed?: boolean; runAs?: string } = {}
+      ): Promise<string> {
+        const { slug, control } = kind();
+        control.fail = opts.succeed !== true;
+        const id = await queue(t, slug, { runAs: opts.runAs });
+        await run(t, id);
+        return id;
+      }
+
+      const cases: {
+        reason: string;
+        action: "retry" | "cancel";
+        setup: (t: TestNextly, editor: string) => Promise<string>;
+      }[] = [
+        { reason: "sweep", action: "retry", setup: t => sweepRow(t, true) },
+        { reason: "sweep", action: "cancel", setup: t => sweepRow(t, false) },
+        {
+          reason: "not-failed",
+          action: "retry",
+          setup: async t => queue(t, kind().slug),
+        },
+        {
+          reason: "run-as-inactive",
+          action: "retry",
+          setup: async (t, editor) => {
+            const id = await ranOnce(t, { runAs: editor });
+            await setActive(t, editor, false);
+            return id;
+          },
+        },
+        {
+          // A person id that resolves to nobody: the runner fails the job
+          // for good at once, as it does once its person is deleted.
+          reason: "run-as-missing",
+          action: "retry",
+          setup: t => ranOnce(t, { runAs: "nobody-by-this-id" }),
+        },
+        {
+          reason: "finished",
+          action: "cancel",
+          setup: t => ranOnce(t, { succeed: true }),
+        },
+        {
+          // A stored state no rule covers, which nothing writes today.
+          reason: "not-cancellable",
+          action: "cancel",
+          setup: async t => {
+            const id = await queue(t, kind().slug);
+            await t.adapter.update(
+              "nextly_jobs",
+              { state: "running" },
+              { and: [{ column: "id", op: "=", value: id }] }
+            );
+            return id;
+          },
+        },
+      ];
+
+      for (const { reason, action, setup } of cases) {
+        it(`${action} answers ${reason} through REST and the Direct API alike`, async () => {
+          const t = await boot(dialect);
+          const { operator, editor } = await people(t);
+          const id = await setup(t, editor);
+
+          const rest = await post(
+            ["jobs", id, action],
+            await sessionOf(operator)
+          );
+          expect(rest.status).toBe(409);
+          const error = rest.body.error as
+            | { code?: string; data?: unknown }
+            | undefined;
+          expect(error?.code).toBe("CONFLICT");
+          // Only the reason: nothing beyond what the message already says.
+          expect(error?.data).toEqual({ reason });
+
+          await expect(
+            t.nextly.jobs[action]({ id, ...as(operator) })
+          ).rejects.toMatchObject({
+            code: "CONFLICT",
+            publicData: { reason },
+          });
+        });
+      }
+    });
+
     describe("the record and the two doors", () => {
       it("keeps who acted and when, and the jobs list returns it", async () => {
         const t = await boot(dialect);
