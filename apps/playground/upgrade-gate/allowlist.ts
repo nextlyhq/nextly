@@ -122,7 +122,7 @@ const INBOX_INDEX_ADDED =
  * the list of who retried or cancelled it.
  */
 const JOB_PERSON_MARKS_ADDED =
-  "The jobs table gains two nullable columns: when a person cancelled a running job, and who retried or cancelled a job and when. Each is new and NULL on every job an installation already holds, so nothing it held changes.";
+  "The jobs table gains three nullable columns: when a person cancelled a running job, who retried or cancelled a job and when, and the dedupe key a failed job released, which a retry gives back. Each is new and NULL on every job an installation already holds, so nothing it held changes.";
 
 export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
   {
@@ -144,6 +144,17 @@ export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
   {
     operation: "add column nextly_jobs.person_actions: text null",
     dialects: ["postgresql", "sqlite"],
+    reason: JOB_PERSON_MARKS_ADDED,
+  },
+  {
+    operation: "add column nextly_jobs.released_dedupe_key: text null",
+    dialects: ["postgresql", "sqlite"],
+    reason: JOB_PERSON_MARKS_ADDED,
+  },
+  {
+    operation:
+      "add column nextly_jobs.released_dedupe_key: varchar(191) null collate utf8mb4_0900_ai_ci",
+    dialects: ["mysql"],
     reason: JOB_PERSON_MARKS_ADDED,
   },
   {
