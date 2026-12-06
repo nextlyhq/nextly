@@ -144,6 +144,8 @@ function denySessionOnly(
     | "redeliver"
     | "rotate"
     | "expire-secrets"
+    | "resend-missed"
+    | "decline-missed"
 ): never {
   throw NextlyError.personOnly({
     doing: "manage webhooks",
@@ -493,6 +495,68 @@ export function redeliverWebhookDelivery(
     return respondMutation("Redelivery queued.", delivery, {
       headers: { [SKIP_TIMEZONE_FORMAT_HEADER]: "1" },
     });
+  })(req);
+}
+
+/**
+ * @experimental Resend the events an endpoint missed while the site had it
+ * switched off after a day of failing, once, as new deliveries; offered after
+ * a person turned it back on, and ended by this answer.
+ *
+ * Auth: **session only** + `update-webhooks`.
+ *
+ * Response: `{ message, item: { resent } }` via `respondMutation`, where
+ * `resent` is how many deliveries were queued.
+ */
+export function resendMissedWebhookEvents(
+  req: Request,
+  id: string
+): Promise<Response> {
+  return answerMissedEvents(req, "resend-missed", async () => {
+    const result = await (await getWebhookService()).resendMissedEvents(id);
+    // Offer the post-response fast drain so the new deliveries go out
+    // promptly; the scheduled drain is the backstop.
+    if (result.resent > 0 && container.has("webhookFastDrainScheduler")) {
+      container
+        .get<WebhookFastDrainScheduler>("webhookFastDrainScheduler")
+        .offer();
+    }
+    return respondMutation("Missed events queued.", result);
+  });
+}
+
+/**
+ * @experimental Decline to resend an endpoint's missed events: the offer made
+ * after it was turned back on ends, and nothing is sent.
+ *
+ * Auth: **session only** + `update-webhooks`.
+ *
+ * Response: `{ message, id }` via `respondAction`.
+ */
+export function declineMissedWebhookEvents(
+  req: Request,
+  id: string
+): Promise<Response> {
+  return answerMissedEvents(req, "decline-missed", async () => {
+    await (await getWebhookService()).declineMissedEvents(id);
+    return respondAction("Missed events will not be resent.", { id });
+  });
+}
+
+/**
+ * The one gate both answers to the missed-events offer pass: a signed-in
+ * person who may manage webhooks, then `answer`.
+ */
+function answerMissedEvents(
+  req: Request,
+  action: "resend-missed" | "decline-missed",
+  answer: () => Promise<Response>
+): Promise<Response> {
+  return withErrorHandler(async (request: Request) => {
+    const authResult = await requireWebhookPermission(request, "update");
+    if (isErrorResponse(authResult)) throw toNextlyAuthError(authResult);
+    if (authResult.authMethod !== "session") denySessionOnly(action);
+    return answer();
   })(req);
 }
 

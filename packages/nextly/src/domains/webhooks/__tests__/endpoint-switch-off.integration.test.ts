@@ -1,0 +1,688 @@
+/**
+ * An endpoint that keeps failing, through the real delivery engine and the
+ * endpoint service: marked failing twelve hours into its run, switched off by
+ * the failure that comes a day into the run with at least five in a row, its
+ * creator and the people who may manage webhooks emailed once, the events it
+ * misses while off counted from the outbox, and the way back: turned on, its
+ * missed events resent once or the offer declined.
+ *
+ * Every failure here is a receiver answering 500 until the delivery's retries
+ * run out. Each failure is told apart by the time the engine is given, so a
+ * day of failing takes no real time; reads use the real clock, so a run is
+ * placed that far in the past.
+ *
+ * Runs against whichever dialects the integration run configures; CI covers
+ * SQLite, PostgreSQL and MySQL.
+ */
+process.env.NEXTLY_SECRET =
+  process.env.NEXTLY_SECRET ??
+  "test-secret-must-be-at-least-32-characters-long!!";
+
+import { randomUUID } from "node:crypto";
+
+import { afterEach, describe, expect, it } from "vitest";
+
+import { container } from "../../../di/container";
+import { seedPermissionsAndRolePresets } from "../../../init/seed-permissions";
+import { definePlugin } from "../../../plugins/plugin-context";
+import {
+  createTestNextly,
+  getConfiguredTestDialects,
+  type TestDialect,
+  type TestNextly,
+} from "../../../plugins/test-nextly";
+import { NOTICES_TABLE } from "../../../schemas/notices/table-name";
+import { defineEmailProvider } from "../../email/provider-definition";
+import type { EmailProviderAdapter } from "../../email/types";
+import {
+  deactivate,
+  seedLiveAuthor,
+} from "../../releases/__tests__/helpers/live-author";
+import { deliverDueDeliveries, type DeliverTransport } from "../deliver";
+import { WEBHOOK_DELIVERY_FAILED_NOTICE } from "../delivery-failed-notice";
+import { DEFAULT_MAX_ATTEMPTS } from "../delivery-policy";
+import type { WebhookEndpointRegistry } from "../endpoint-registry";
+import { buildEnvelope } from "../envelope";
+import { fanOutDueEvents } from "../fan-out";
+import { recordEvent } from "../record-event";
+import { decryptWebhookSecret } from "../secret";
+import type { WebhookEndpointService } from "../services/webhook-endpoint-service";
+import type { WebhookEventType } from "../types";
+
+const HOUR = 60 * 60 * 1000;
+/** An address literal, so the endpoint service needs no name resolution. */
+const HOST = "93.184.216.34";
+/** Its path and query stand in for the secret a receiver's address carries. */
+const URL_WITH_SECRET = `https://${HOST}/hooks/s3cret-path?token=abc123`;
+
+const sent: Array<Parameters<EmailProviderAdapter["send"]>[0]> = [];
+let current: TestNextly | undefined;
+
+afterEach(async () => {
+  await current?.destroy();
+  current = undefined;
+  sent.length = 0;
+});
+
+const capturing = defineEmailProvider<Record<string, never>>({
+  type: "capturing-webhook-switch-off",
+  label: "Capturing",
+  configFields: [],
+  parseConfig: () => ({}),
+  createAdapter: () => ({
+    send: async options => {
+      sent.push(options);
+      return { success: true, messageId: "captured" };
+    },
+  }),
+});
+
+/** An instance that sends email through the capturing provider. */
+async function boot(dialect: TestDialect): Promise<TestNextly> {
+  const t = await createTestNextly({
+    dialect,
+    plugins: [
+      definePlugin({
+        name: "mailer",
+        version: "1.0.0",
+        nextly: ">=0.0.0",
+        contributes: { emailProviders: [capturing] },
+      } as never),
+    ],
+  });
+  current = t;
+  await t.nextly.emailProviders.create({
+    data: {
+      name: "Capturing",
+      type: "capturing-webhook-switch-off",
+      fromEmail: "provider@example.com",
+      configuration: {},
+      isDefault: true,
+    },
+  });
+  return t;
+}
+
+function endpointsOf(t: TestNextly): WebhookEndpointService {
+  return t.getService(
+    "webhookEndpointService"
+  ) as unknown as WebhookEndpointService;
+}
+
+function directOf(t: TestNextly) {
+  return t.nextly as unknown as {
+    roles: {
+      create: (args: {
+        data: Record<string, unknown>;
+      }) => Promise<{ item: { id: string } }>;
+    };
+    users: {
+      update: (args: {
+        id: string;
+        data: Record<string, unknown>;
+      }) => Promise<unknown>;
+    };
+  };
+}
+
+/**
+ * The people of one site: its super admin (the first account), two people
+ * whose role may manage webhooks, and an editor whose role may not.
+ */
+async function people(t: TestNextly) {
+  const admin = await seedLiveAuthor(t);
+  const keeper = await seedLiveAuthor(t);
+  const other = await seedLiveAuthor(t);
+  const editor = await seedLiveAuthor(t);
+  await seedPermissionsAndRolePresets();
+  const [update] = await t.adapter.select<{ id: unknown }>("permissions", {
+    columns: ["id"],
+    where: { and: [{ column: "slug", op: "=", value: "update-webhooks" }] },
+  });
+  expect(update).toBeDefined();
+  const role = await directOf(t).roles.create({
+    data: {
+      name: "Webhooks keeper",
+      slug: "webhooks-keeper",
+      permissionIds: [String(update?.id)],
+    },
+  });
+  for (const id of [keeper, other]) {
+    await directOf(t).users.update({ id, data: { roles: [role.item.id] } });
+  }
+  return { admin, keeper, other, editor };
+}
+
+/** Their addresses, as the email goes to them. */
+async function addressOf(t: TestNextly, id: string): Promise<string> {
+  const [row] = await t.adapter.select<{ email: string }>("users", {
+    columns: ["email"],
+    where: { and: [{ column: "id", op: "=", value: id }] },
+  });
+  return String(row?.email);
+}
+
+/** A webhook made by `createdBy`, listening for updates. */
+async function webhook(
+  t: TestNextly,
+  createdBy: string | null
+): Promise<string> {
+  const { endpoint } = await endpointsOf(t).createEndpoint(
+    { name: "Orders", url: URL_WITH_SECRET, eventTypes: ["entry.updated"] },
+    createdBy
+  );
+  // Made two days ago, so every event here comes after it. MySQL rounds the
+  // stored creation time to the second, which can place it after an event
+  // recorded within the same second, and fan-out never sends an endpoint an
+  // event from before it existed.
+  await t.adapter.update(
+    "nextly_webhooks",
+    { created_at: new Date(Date.now() - 48 * HOUR) },
+    { and: [{ column: "id", op: "=", value: endpoint.id }] }
+  );
+  return endpoint.id;
+}
+
+/** An instant to the whole second, as every dialect stores it. */
+function second(ms: number): Date {
+  return new Date(Math.floor(ms / 1000) * 1000);
+}
+
+/**
+ * A second from now: past the time a delivery fanned out just now is due,
+ * which a whole-second clock reading would fall short of.
+ */
+function soon(): Date {
+  return new Date(Date.now() + 1000);
+}
+
+/** Record one event of `type` in the outbox, as a content write would. */
+async function event(
+  t: TestNextly,
+  type: WebhookEventType = "entry.updated"
+): Promise<string> {
+  const id = randomUUID();
+  const envelope = buildEnvelope({
+    id,
+    type,
+    timestamp: new Date(),
+    resource: { kind: "entry", collection: "posts", id: "p1" },
+    data: { id: "p1", title: "Hello" },
+  });
+  await t.adapter.transaction(async tx => recordEvent(tx, { envelope }));
+  return id;
+}
+
+/**
+ * A delivery of a fresh event on its last retry, long due: the next attempt
+ * that fails fails it for good.
+ */
+async function lastRetry(t: TestNextly, webhookId: string): Promise<string> {
+  const id = randomUUID();
+  await t.adapter.insert("nextly_webhook_deliveries", {
+    id,
+    webhook_id: webhookId,
+    event_id: await event(t),
+    status: "retrying",
+    attempt_count: DEFAULT_MAX_ATTEMPTS - 1,
+    next_attempt_at: new Date("2000-01-01T00:00:00.000Z"),
+  });
+  return id;
+}
+
+/** A receiver answering every request with `status`. */
+function answering(status: number): DeliverTransport {
+  return async () => new Response("answer", { status });
+}
+
+/** One pass of the delivery engine, as if run at `at`. */
+function deliverAt(t: TestNextly, at: Date, transport: DeliverTransport) {
+  return deliverDueDeliveries({
+    db: t.adapter as never,
+    decryptSecret: ciphertext => decryptWebhookSecret(ciphertext),
+    transport,
+    now: () => at,
+  });
+}
+
+/** One delivery to the webhook failing for good at `at`, its 500 answer the last. */
+async function failAt(t: TestNextly, webhookId: string, at: Date) {
+  await lastRetry(t, webhookId);
+  expect(await deliverAt(t, at, answering(500))).toMatchObject({ failed: 1 });
+}
+
+/** The webhook as stored. */
+async function stored(t: TestNextly, webhookId: string) {
+  const [row] = await t.adapter.select<{
+    enabled: unknown;
+    failureCount: unknown;
+    failingSince: unknown;
+    switchedOffAt: unknown;
+    switchedOffReason: unknown;
+    switchedOffUntil: unknown;
+  }>("nextly_webhooks", {
+    columns: [
+      "enabled",
+      "failureCount",
+      "failingSince",
+      "switchedOffAt",
+      "switchedOffReason",
+      "switchedOffUntil",
+    ],
+    where: { and: [{ column: "id", op: "=", value: webhookId }] },
+  });
+  return {
+    enabled: row?.enabled === true || row?.enabled === 1,
+    failureCount: countOf(row?.failureCount),
+    switchedOffAt: row?.switchedOffAt ?? null,
+    switchedOffReason: row?.switchedOffReason ?? null,
+    switchedOffUntil: row?.switchedOffUntil ?? null,
+  };
+}
+
+/** A stored count as a number, or `null` for none. */
+function countOf(value: unknown): number | null {
+  return value === null || value === undefined ? null : Number(value);
+}
+
+/** The same instant, give or take the second a dialect may round it by. */
+function near(actual: Date | null | undefined, expected: Date): void {
+  expect(actual).toBeInstanceOf(Date);
+  expect(
+    Math.abs((actual as Date).getTime() - expected.getTime())
+  ).toBeLessThanOrEqual(1000);
+}
+
+/**
+ * Five failures in the run's first hour, starting at `start`, then the one
+ * that switches it off a day and an hour in.
+ */
+async function switchOff(t: TestNextly, webhookId: string, start: Date) {
+  for (const minutes of [0, 10, 20, 30, 40]) {
+    await failAt(t, webhookId, new Date(start.getTime() + minutes * 60_000));
+  }
+  await failAt(t, webhookId, new Date(start.getTime() + 25 * HOUR));
+}
+
+/** Fan the outbox out, as the drain's first phase does. */
+async function fanOut(t: TestNextly) {
+  const registry = container.get<WebhookEndpointRegistry>(
+    "webhookEndpointRegistry"
+  );
+  await fanOutDueEvents({
+    db: t.adapter as never,
+    loadEndpoints: () => registry.getEnabledEndpointsFresh(),
+  });
+}
+
+/** This webhook's deliveries: their events and statuses. */
+async function deliveriesOf(t: TestNextly, webhookId: string) {
+  return t.adapter.select<{
+    eventId: string;
+    status: string;
+    lastError: unknown;
+  }>("nextly_webhook_deliveries", {
+    columns: ["eventId", "status", "lastError"],
+    where: { and: [{ column: "webhookId", op: "=", value: webhookId }] },
+  });
+}
+
+describe.each(getConfiguredTestDialects())(
+  "an endpoint that keeps failing (%s)",
+  dialect => {
+    it("is switched off by the failure a day into a run of five or more, and records when and why", async () => {
+      const t = await boot(dialect);
+      const { keeper } = await people(t);
+      const hook = await webhook(t, keeper);
+      const start = second(Date.now() - 25 * HOUR);
+
+      for (const minutes of [0, 10, 20, 30, 40]) {
+        await failAt(t, hook, new Date(start.getTime() + minutes * 60_000));
+      }
+      // Five in a row inside the day: still on, and the run counted.
+      expect(await stored(t, hook)).toMatchObject({
+        enabled: true,
+        failureCount: 5,
+        switchedOffAt: null,
+      });
+      // A delivery still queued when it is switched off.
+      const queuedEvent = await event(t);
+      await t.adapter.insert("nextly_webhook_deliveries", {
+        id: randomUUID(),
+        webhook_id: hook,
+        event_id: queuedEvent,
+        status: "retrying",
+        attempt_count: 1,
+        next_attempt_at: new Date(Date.now() + HOUR),
+      });
+
+      const at = new Date(start.getTime() + 25 * HOUR);
+      await failAt(t, hook, at);
+
+      const row = await stored(t, hook);
+      expect(row).toMatchObject({
+        enabled: false,
+        failureCount: 6,
+        switchedOffReason: "500 Internal Server Error",
+        switchedOffUntil: null,
+      });
+      near(row.switchedOffAt as Date, at);
+      // The queued delivery ended as a person's disabling ends it.
+      expect(
+        (await deliveriesOf(t, hook)).filter(d => d.eventId === queuedEvent)
+      ).toEqual([
+        expect.objectContaining({
+          status: "failed",
+          lastError: "webhook disabled",
+        }),
+      ]);
+      const read = await endpointsOf(t).getEndpoint(hook);
+      expect(read?.enabled).toBe(false);
+      expect(read?.failing).toBeNull();
+      expect(read?.switchedOff).toMatchObject({
+        reason: "500 Internal Server Error",
+        missedEvents: 0,
+        until: null,
+      });
+      near(read?.switchedOff?.at, at);
+      // The list reads it the same way.
+      const [listed] = await endpointsOf(t).listEndpoints();
+      expect(listed?.switchedOff?.reason).toBe("500 Internal Server Error");
+    });
+
+    it("is marked failing at hour 13 with no delivery since its first hour, then switched off by the next failure past the day", async () => {
+      const t = await boot(dialect);
+      const hook = await webhook(t, null);
+      const start = second(Date.now() - 13 * HOUR);
+      for (const minutes of [0, 10, 20, 30, 40]) {
+        await failAt(t, hook, new Date(start.getTime() + minutes * 60_000));
+      }
+
+      const read = await endpointsOf(t).getEndpoint(hook);
+      expect(read?.enabled).toBe(true);
+      near(read?.failing?.since, start);
+      near(read?.failing?.switchOffAt, new Date(start.getTime() + 24 * HOUR));
+      expect(read?.switchedOff).toBeNull();
+
+      // No delivery until hour 25: the first failure then switches it off.
+      await failAt(t, hook, new Date(start.getTime() + 25 * HOUR));
+      expect(await stored(t, hook)).toMatchObject({ enabled: false });
+      expect((await endpointsOf(t).getEndpoint(hook))?.failing).toBeNull();
+    });
+
+    it("ends the run and clears the mark when a delivery arrives", async () => {
+      const t = await boot(dialect);
+      const hook = await webhook(t, null);
+      const start = second(Date.now() - 13 * HOUR);
+      for (const minutes of [0, 10, 20, 30]) {
+        await failAt(t, hook, new Date(start.getTime() + minutes * 60_000));
+      }
+      expect((await endpointsOf(t).getEndpoint(hook))?.failing).not.toBeNull();
+
+      await lastRetry(t, hook);
+      expect(await deliverAt(t, soon(), answering(200))).toMatchObject({
+        delivered: 1,
+      });
+
+      expect(await stored(t, hook)).toMatchObject({
+        enabled: true,
+        failureCount: null,
+      });
+      expect((await endpointsOf(t).getEndpoint(hook))?.failing).toBeNull();
+      // The count starts again from one.
+      await failAt(t, hook, second(Date.now()));
+      expect(await stored(t, hook)).toMatchObject({
+        enabled: true,
+        failureCount: 1,
+      });
+    });
+
+    it("does not count a test send, or a delivery to an endpoint already off", async () => {
+      const t = await boot(dialect);
+      const hook = await webhook(t, null);
+      const start = second(Date.now() - 26 * HOUR);
+      for (const minutes of [0, 10, 20, 30, 40]) {
+        await failAt(t, hook, new Date(start.getTime() + minutes * 60_000));
+      }
+      // Positive control: the run is one counted failure from switching off.
+      expect(await stored(t, hook)).toMatchObject({ failureCount: 5 });
+
+      const probe = await endpointsOf(t).testEndpoint(hook, {
+        transport: answering(500),
+      });
+      expect(probe.delivered).toBe(false);
+      expect(await stored(t, hook)).toMatchObject({
+        enabled: true,
+        failureCount: 5,
+        switchedOffAt: null,
+      });
+
+      await endpointsOf(t).setEnabled(hook, false);
+      await lastRetry(t, hook);
+      expect(
+        await deliverAt(t, second(Date.now()), answering(500))
+      ).toMatchObject({ failed: 1 });
+      expect(await stored(t, hook)).toMatchObject({
+        enabled: false,
+        failureCount: 5,
+        switchedOffAt: null,
+      });
+      // A person turning it back on starts the count again.
+      await endpointsOf(t).setEnabled(hook, true);
+      expect(await stored(t, hook)).toMatchObject({
+        enabled: true,
+        failureCount: null,
+        switchedOffAt: null,
+      });
+    });
+
+    it("does not count a failure that lands after a person turned the endpoint off mid-request", async () => {
+      const t = await boot(dialect);
+      const hook = await webhook(t, null);
+      const start = second(Date.now() - 26 * HOUR);
+      for (const minutes of [0, 10, 20, 30, 40]) {
+        await failAt(t, hook, new Date(start.getTime() + minutes * 60_000));
+      }
+      await lastRetry(t, hook);
+      // The request is in flight when a person turns the endpoint off; the
+      // receiver then answers 500. Turning it off ended the delivery, so the
+      // late answer is dropped rather than recorded, and never counted.
+      const offMidRequest: DeliverTransport = async () => {
+        await endpointsOf(t).setEnabled(hook, false);
+        return new Response("answer", { status: 500 });
+      };
+      expect(
+        await deliverAt(t, second(Date.now()), offMidRequest)
+      ).toMatchObject({ failed: 0, abandoned: 1 });
+
+      expect(await stored(t, hook)).toMatchObject({
+        enabled: false,
+        failureCount: 5,
+        switchedOffAt: null,
+      });
+      expect(sent).toEqual([]);
+    });
+
+    it("emails its creator and the people who may manage webhooks once, and closes its failure alerts", async () => {
+      const t = await boot(dialect);
+      const { admin, keeper, other, editor } = await people(t);
+      const hook = await webhook(t, keeper);
+      const start = second(Date.now() - 25 * HOUR);
+      for (const minutes of [0, 10, 20, 30, 40]) {
+        await failAt(t, hook, new Date(start.getTime() + minutes * 60_000));
+      }
+      expect(sent).toEqual([]);
+      const openAlerts = async () =>
+        (
+          await t.adapter.select<{ resolvedAt: unknown }>(NOTICES_TABLE, {
+            columns: ["resolvedAt"],
+            where: {
+              and: [
+                {
+                  column: "kind",
+                  op: "=",
+                  value: WEBHOOK_DELIVERY_FAILED_NOTICE.key,
+                },
+                { column: "subjectId", op: "=", value: hook },
+              ],
+            },
+          })
+        ).filter(row => row.resolvedAt === null || row.resolvedAt === undefined)
+          .length;
+      // Positive control: each failure so far raised its alert.
+      expect(await openAlerts()).toBeGreaterThan(0);
+
+      const at = new Date(start.getTime() + 25 * HOUR);
+      await failAt(t, hook, at);
+
+      const to = sent.map(message => message.to).sort();
+      expect(to).toEqual(
+        (
+          await Promise.all([admin, keeper, other].map(id => addressOf(t, id)))
+        ).sort()
+      );
+      expect(to).not.toContain(await addressOf(t, editor));
+      for (const message of sent) {
+        expect(message.subject).toBe("Webhook disabled: Orders");
+        expect(message.html).toContain(HOST);
+        expect(message.html).toContain("6 deliveries failed for good");
+        expect(message.html).toContain("500 Internal Server Error");
+        expect(message.html).toContain("kept for 30 days");
+        // The address's host only: its path and query carry its secret.
+        expect(message.html).not.toContain("s3cret-path");
+        expect(message.html).not.toContain("abc123");
+      }
+      // The switch-off closes the endpoint's failure alerts, as a person's
+      // disabling does.
+      expect(await openAlerts()).toBe(0);
+
+      // A delivery that was in flight fails after the switch-off, and the
+      // drain runs again: no second email.
+      await lastRetry(t, hook);
+      await deliverAt(t, new Date(at.getTime() + HOUR), answering(500));
+      await deliverAt(t, new Date(at.getTime() + 2 * HOUR), answering(500));
+      expect(sent).toHaveLength(3);
+    });
+
+    it("emails only the others when its creator was deactivated", async () => {
+      const t = await boot(dialect);
+      const { admin, keeper, other } = await people(t);
+      const hook = await webhook(t, keeper);
+      await deactivate(t, keeper);
+
+      await switchOff(t, hook, second(Date.now() - 25 * HOUR));
+
+      expect(await stored(t, hook)).toMatchObject({ enabled: false });
+      expect(sent.map(message => message.to).sort()).toEqual(
+        (await Promise.all([admin, other].map(id => addressOf(t, id)))).sort()
+      );
+    });
+
+    it("lists the events it would have received while off, and keeps recording them with no other endpoint", async () => {
+      const t = await boot(dialect);
+      const hook = await webhook(t, null);
+      await switchOff(t, hook, second(Date.now() - 25 * HOUR));
+      expect(await stored(t, hook)).toMatchObject({ enabled: false });
+
+      // Its being off does not stop the outbox recording for it.
+      const registry = container.get<WebhookEndpointRegistry>(
+        "webhookEndpointRegistry"
+      );
+      // The shared list is cached for a short while across processes; read
+      // it afresh, as the presence refresh does once the cache expires.
+      registry.invalidate();
+      expect(await registry.hasEnabledEndpoints()).toBe(false);
+      expect(await registry.hasEndpointsToRecordFor()).toBe(true);
+
+      for (let i = 0; i < 3; i += 1) await event(t, "entry.updated");
+      // One its subscription does not match.
+      await event(t, "entry.created");
+      await fanOut(t);
+
+      expect(
+        (await endpointsOf(t).getEndpoint(hook))?.switchedOff?.missedEvents
+      ).toBe(3);
+
+      // Deleted, nothing is recorded for it any more.
+      await endpointsOf(t).deleteEndpoint(hook);
+      expect(await registry.hasEndpointsToRecordFor()).toBe(false);
+    });
+
+    it("turned back on, resends only what it missed while off, once, and a later failure starts a new count", async () => {
+      const t = await boot(dialect);
+      const hook = await webhook(t, null);
+      await switchOff(t, hook, second(Date.now() - 25 * HOUR));
+      const missed: string[] = [];
+      for (let i = 0; i < 3; i += 1) missed.push(await event(t));
+      await fanOut(t);
+
+      // Not while it is still off.
+      await expect(
+        endpointsOf(t).resendMissedEvents(hook)
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+
+      const enabled = await endpointsOf(t).setEnabled(hook, true);
+      expect(enabled.enabled).toBe(true);
+      expect(enabled.failing).toBeNull();
+      expect(enabled.switchedOff).toMatchObject({ missedEvents: 3 });
+      expect(enabled.switchedOff?.until).toBeInstanceOf(Date);
+      expect(await stored(t, hook)).toMatchObject({ failureCount: null });
+
+      // An event after it was turned back on is delivered as usual.
+      const after = await event(t);
+      await fanOut(t);
+      await deliverAt(t, soon(), answering(200));
+      expect(
+        (await deliveriesOf(t, hook)).filter(d => d.eventId === after)
+      ).toEqual([expect.objectContaining({ status: "delivered" })]);
+      expect(
+        (await endpointsOf(t).getEndpoint(hook))?.switchedOff?.missedEvents
+      ).toBe(3);
+
+      expect(await endpointsOf(t).resendMissedEvents(hook)).toEqual({
+        resent: 3,
+      });
+      const deliveries = await deliveriesOf(t, hook);
+      for (const id of missed) {
+        expect(deliveries.filter(d => d.eventId === id)).toEqual([
+          expect.objectContaining({ status: "pending" }),
+        ]);
+      }
+      // The event delivered after it was turned on is not sent again.
+      expect(deliveries.filter(d => d.eventId === after)).toHaveLength(1);
+      // The offer is made once.
+      expect((await endpointsOf(t).getEndpoint(hook))?.switchedOff).toBeNull();
+      await expect(
+        endpointsOf(t).resendMissedEvents(hook)
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+      expect(await deliverAt(t, soon(), answering(200))).toMatchObject({
+        delivered: 3,
+      });
+
+      // One more failure counts from one: it stays on.
+      await failAt(t, hook, second(Date.now()));
+      expect(await stored(t, hook)).toMatchObject({
+        enabled: true,
+        failureCount: 1,
+      });
+    });
+
+    it("turned back on, resends nothing when the offer is declined", async () => {
+      const t = await boot(dialect);
+      const hook = await webhook(t, null);
+      await switchOff(t, hook, second(Date.now() - 25 * HOUR));
+      for (let i = 0; i < 2; i += 1) await event(t);
+      await fanOut(t);
+      const before = (await deliveriesOf(t, hook)).length;
+
+      await endpointsOf(t).setEnabled(hook, true);
+      await endpointsOf(t).declineMissedEvents(hook);
+
+      expect((await deliveriesOf(t, hook)).length).toBe(before);
+      expect((await endpointsOf(t).getEndpoint(hook))?.switchedOff).toBeNull();
+      await expect(
+        endpointsOf(t).resendMissedEvents(hook)
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+    });
+  }
+);

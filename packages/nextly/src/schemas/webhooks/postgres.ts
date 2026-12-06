@@ -87,6 +87,9 @@ export const nextlyEvents = pgTable(
  * once at creation. `secretHash` is a JSON array of active-secret hashes so
  * zero-downtime rotation can be added later without a migration.
  */
+// The same table in each dialect's Drizzle builders: each dialect's column
+// functions are distinct, so the declarations cannot be shared.
+// fallow-ignore-next-line code-duplication
 export const nextlyWebhooks = pgTable(
   "nextly_webhooks",
   {
@@ -120,6 +123,19 @@ export const nextlyWebhooks = pgTable(
     // (the delivery foreign key still resolves to a real endpoint). NULL means
     // live; a timestamp means retired and hidden from every read.
     deletedAt: timestamp("deleted_at", { withTimezone: false }),
+    // The run of deliveries that failed for good with no success between
+    // them: how many, and when the first failed. NULL when there is no run.
+    // Kept on the row, beside the delivery's own write, so the switch-off
+    // rule never scans the delivery log.
+    failureCount: integer("failure_count"),
+    failingSince: timestamp("failing_since", { withTimezone: false }),
+    // When the site switched the endpoint off after a day of failing, and
+    // why (the last error, in plain words). `switched_off_until` is when a
+    // person turned it back on: the window the missed events come from,
+    // kept until they are resent or the offer is declined.
+    switchedOffAt: timestamp("switched_off_at", { withTimezone: false }),
+    switchedOffReason: text("switched_off_reason"),
+    switchedOffUntil: timestamp("switched_off_until", { withTimezone: false }),
   },
   t => [index("nextly_webhooks_enabled_idx").on(t.enabled)]
 );

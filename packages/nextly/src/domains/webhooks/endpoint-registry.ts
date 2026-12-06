@@ -57,7 +57,7 @@ export interface WebhookEndpointReader {
  * JSON columns already parsed) to the typed endpoint. JSON columns are declared
  * `unknown`, so each is narrowed to its stored shape here.
  */
-function toEndpoint(row: Record<string, unknown>): WebhookEndpoint {
+export function toEndpoint(row: Record<string, unknown>): WebhookEndpoint {
   // Normalize the JSON array columns to arrays: a malformed row (e.g. a legacy
   // or manual write that stored a non-array) must not later throw inside
   // `.includes(...)`/`new Set(...)` during matching and stall the drain.
@@ -181,6 +181,33 @@ export class WebhookEndpointRegistry {
    */
   async hasEnabledEndpoints(): Promise<boolean> {
     return (await this.getEnabledEndpoints()).length > 0;
+  }
+
+  /**
+   * Whether the outbox should record events for an endpoint: one is enabled,
+   * or one the site switched off is still off. The events such an endpoint
+   * would have received are its missed events, read from the outbox and
+   * resent once a person turns it back on, so they must be recorded even
+   * when no endpoint is enabled.
+   */
+  // Reached through the service container (`webhookEndpointRegistry`), as
+  // the recording gate's presence refresher.
+  // fallow-ignore-next-line unused-class-member
+  async hasEndpointsToRecordFor(): Promise<boolean> {
+    if (await this.hasEnabledEndpoints()) return true;
+    const switchedOff = await this.reader.select<{ id: unknown }>(
+      "nextly_webhooks",
+      {
+        where: {
+          and: [
+            { column: "switchedOffAt", op: "IS NOT NULL", value: null },
+            { column: "switchedOffUntil", op: "IS NULL", value: null },
+            { column: "deletedAt", op: "IS NULL", value: null },
+          ],
+        },
+      }
+    );
+    return switchedOff.length > 0;
   }
 
   private async load(): Promise<WebhookEndpoint[]> {

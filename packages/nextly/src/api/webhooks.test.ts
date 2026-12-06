@@ -33,11 +33,13 @@ import { publishWebhookEventTypes } from "../domains/webhooks/event-type-registr
 
 import {
   createWebhook,
+  declineMissedWebhookEvents,
   deleteWebhook,
   getWebhookById,
   listWebhookEventTypes,
   listWebhooks,
   redeliverWebhookDelivery,
+  resendMissedWebhookEvents,
   revealWebhookSecret,
   testWebhookEndpoint,
   updateWebhook,
@@ -582,5 +584,86 @@ describe("redeliverWebhookDelivery", () => {
 
     expect(res.status).toBe(403);
     expect(redeliverDelivery).not.toHaveBeenCalled();
+  });
+});
+
+describe("resending and declining an endpoint's missed events", () => {
+  const post = (path: string) =>
+    new Request(`http://x/api/webhooks/wh_1/missed-events/${path}`, {
+      method: "POST",
+    });
+  /** The only permission either answer accepts: managing webhooks. */
+  const MANAGE = [
+    { action: "update", resource: "webhooks" },
+    { action: "update", resource: "webhooks" },
+  ];
+
+  it("resends under the permission to manage webhooks", async () => {
+    asSession();
+    const resendMissedEvents = vi.fn().mockResolvedValue({ resent: 3 });
+    withServices({ webhookEndpointService: { resendMissedEvents } });
+
+    const res = await resendMissedWebhookEvents(post("resend"), "wh_1");
+
+    expect(res.status).toBe(200);
+    expect(requireAnyPermission).toHaveBeenCalledWith(
+      expect.anything(),
+      MANAGE
+    );
+    expect(resendMissedEvents).toHaveBeenCalledWith("wh_1");
+    const json = (await res.json()) as {
+      message: string;
+      item: { resent: number };
+    };
+    expect(json.message).toBe("Missed events queued.");
+    expect(json.item).toEqual({ resent: 3 });
+  });
+
+  it("declines under the same permission", async () => {
+    asSession();
+    const declineMissedEvents = vi.fn().mockResolvedValue(undefined);
+    withServices({ webhookEndpointService: { declineMissedEvents } });
+
+    const res = await declineMissedWebhookEvents(post("decline"), "wh_1");
+
+    expect(res.status).toBe(200);
+    expect(requireAnyPermission).toHaveBeenCalledWith(
+      expect.anything(),
+      MANAGE
+    );
+    expect(declineMissedEvents).toHaveBeenCalledWith("wh_1");
+  });
+
+  it("refuses a caller who may not manage webhooks, resending nothing", async () => {
+    (requireAnyPermission as ReturnType<typeof vi.fn>).mockResolvedValueOnce(
+      new Response(null, { status: 403 })
+    );
+    (isErrorResponse as ReturnType<typeof vi.fn>).mockReturnValueOnce(true);
+    const resendMissedEvents = vi.fn();
+    withServices({ webhookEndpointService: { resendMissedEvents } });
+
+    const res = await resendMissedWebhookEvents(post("resend"), "wh_1");
+
+    expect(res.status).not.toBe(200);
+    expect(resendMissedEvents).not.toHaveBeenCalled();
+  });
+
+  it("refuses an API key (session-only) for both answers", async () => {
+    const resendMissedEvents = vi.fn();
+    const declineMissedEvents = vi.fn();
+    withServices({
+      webhookEndpointService: { resendMissedEvents, declineMissedEvents },
+    });
+
+    asApiKey();
+    expect(
+      (await resendMissedWebhookEvents(post("resend"), "wh_1")).status
+    ).toBe(403);
+    asApiKey();
+    expect(
+      (await declineMissedWebhookEvents(post("decline"), "wh_1")).status
+    ).toBe(403);
+    expect(resendMissedEvents).not.toHaveBeenCalled();
+    expect(declineMissedEvents).not.toHaveBeenCalled();
   });
 });

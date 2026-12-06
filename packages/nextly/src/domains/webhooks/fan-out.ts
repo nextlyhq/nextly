@@ -271,3 +271,124 @@ export async function fanOutDueEvents(deps: FanOutDeps): Promise<FanOutResult> {
 
   return { eventsProcessed, deliveriesCreated };
 }
+
+/** Events read per statement while missed events are worked out. */
+const MISSED_EVENTS_PAGE = 500;
+/** Ids per statement: SQLite's lowest per-statement parameter limit is 999. */
+const ID_CHUNK = 500;
+
+/**
+ * The time an endpoint switched off by the site missed events in: from its
+ * switch-off, until it was turned back on (`null` while it is still off).
+ */
+export interface MissedEventsWindow {
+  from: Date;
+  until: Date | null;
+}
+
+/** The reads missed events need (satisfied by the adapter and its transaction). */
+export interface MissedEventsReader {
+  select<T = unknown>(table: string, options?: SelectOptions): Promise<T[]>;
+}
+
+/**
+ * The events an endpoint switched off by the site missed, oldest first, by
+ * id: those the outbox still holds (within their retention) that its
+ * subscription and filter match, recorded or fanned out from the switch-off
+ * on, recorded no later than it was turned back on, and with no delivery to
+ * it. Read, never copied: fan-out passes over an endpoint that is off, so a
+ * missed event is one with no delivery row for it.
+ *
+ * The delivery row is the boundary at both ends. An event recorded just
+ * before the switch-off but fanned out after it got no delivery, so it is
+ * missed; one fanned out after the endpoint was turned back on got an
+ * ordinary delivery, so it is not, whatever the stored times' precision.
+ */
+export async function missedEventIds(
+  db: MissedEventsReader,
+  endpoint: WebhookEndpoint,
+  window: MissedEventsWindow
+): Promise<string[]> {
+  // Matched as if it were on: its being off is why the events were missed.
+  const target = { ...endpoint, enabled: true };
+  const matching: string[] = [];
+  for (let offset = 0; ; offset += MISSED_EVENTS_PAGE) {
+    const events = await db.select<EventRow>("nextly_events", {
+      columns: ["id", "payload"],
+      where: {
+        and: [
+          {
+            or: [
+              { column: "createdAt", op: ">=", value: window.from },
+              { column: "fannedOutAt", op: ">=", value: window.from },
+            ],
+          },
+          ...(window.until === null
+            ? []
+            : [
+                { column: "createdAt", op: "<=" as const, value: window.until },
+              ]),
+        ],
+      },
+      orderBy: [
+        { column: "createdAt", direction: "asc" },
+        { column: "id", direction: "asc" },
+      ],
+      limit: MISSED_EVENTS_PAGE,
+      offset,
+    });
+    for (const event of events) {
+      const envelope = parseEnvelope(event.payload);
+      if (envelope && selectDeliveryTargets([target], envelope).length > 0) {
+        matching.push(event.id);
+      }
+    }
+    if (events.length < MISSED_EVENTS_PAGE) break;
+  }
+
+  const delivered = new Set<string>();
+  for (let at = 0; at < matching.length; at += ID_CHUNK) {
+    const rows = await db.select<{ eventId: string }>(
+      "nextly_webhook_deliveries",
+      {
+        columns: ["eventId"],
+        where: {
+          and: [
+            { column: "webhookId", op: "=", value: endpoint.id },
+            {
+              column: "eventId",
+              op: "IN",
+              value: matching.slice(at, at + ID_CHUNK),
+            },
+          ],
+        },
+      }
+    );
+    for (const row of rows) delivered.add(String(row.eventId));
+  }
+  return matching.filter(id => !delivered.has(id));
+}
+
+/**
+ * Fan these missed events out to the endpoint once, as new deliveries due
+ * now, in `tx`. The unique (webhook, event) index makes a second insert of
+ * the same pair impossible; the caller read the events in the same
+ * transaction, so none already has one.
+ */
+export async function insertMissedDeliveries(
+  tx: Pick<FanOutTx, "insertMany">,
+  webhookId: string,
+  eventIds: readonly string[],
+  now: Date,
+  newId: () => string = () => crypto.randomUUID()
+): Promise<void> {
+  const rows = eventIds.map(eventId =>
+    deliveryRow(newId(), webhookId, eventId, now)
+  );
+  for (let i = 0; i < rows.length; i += DELIVERY_INSERT_CHUNK) {
+    await tx.insertMany(
+      "nextly_webhook_deliveries",
+      rows.slice(i, i + DELIVERY_INSERT_CHUNK)
+    );
+  }
+}
