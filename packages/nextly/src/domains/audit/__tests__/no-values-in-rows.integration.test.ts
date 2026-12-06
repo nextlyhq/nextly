@@ -719,7 +719,12 @@ describe.each(getConfiguredTestDialects())(
           table
         ).toEqual([]);
         expect(createdKey).not.toBe("");
-        const secret = createdKey.split("_").at(-1) ?? createdKey;
+        // The secret is all of the key after `nx_live_<hex id>_`. It is
+        // base64url and may itself hold an underscore, so splitting on the
+        // last one could leave a fragment short enough to turn up inside any
+        // random id; its full 43 characters are what must never be stored.
+        const secret = createdKey.replace(/^nx_live_[0-9a-f]+_/, "");
+        expect(secret).toHaveLength(43);
         expect(
           text.filter(row => row.includes(createdKey) || row.includes(secret)),
           table
