@@ -22,12 +22,6 @@
 
 import type { JobListRow } from "../../api/jobs-list-types";
 import { container } from "../../di/container";
-import { toJobListRow } from "../../domains/jobs/job-list-row";
-import {
-  cancelJob,
-  installedJobPersonActionDeps,
-  retryJob,
-} from "../../domains/jobs/job-person-actions";
 import type { JobsRepository } from "../../domains/jobs/jobs-repository";
 import { NextlyError } from "../../errors/nextly-error";
 import type {
@@ -110,17 +104,23 @@ function repository(): JobsRepository {
 /**
  * Run a person action as this call: its caller judged by the rule (`null`
  * for a trusted call), its actor recorded on the job.
+ *
+ * The rule and its row mapping are imported when a person acts, not with the
+ * namespace: they bring the access decision's whole graph, which queueing a
+ * job (what nearly every caller of this namespace does) never needs.
  */
 async function personAction(
   ctx: NextlyContext,
   args: JobActionArgs,
-  action: typeof retryJob
+  action: "retryJob" | "cancelJob"
 ): Promise<MutationResult<JobListRow>> {
   // Read before anything else, so a checked call naming nobody is refused
   // before the job is looked at.
   const caller = checkedCaller(ctx.defaultConfig, args);
-  const deps = installedJobPersonActionDeps();
-  const { message, job } = await action(deps, {
+  const rule = await import("../../domains/jobs/job-person-actions");
+  const { toJobListRow } = await import("../../domains/jobs/job-list-row");
+  const deps = rule.installedJobPersonActionDeps();
+  const { message, job } = await rule[action](deps, {
     id: args.id,
     caller,
     actor: directApiActor(ctx.defaultConfig, args),
@@ -131,8 +131,8 @@ async function personAction(
 export function createJobsNamespace(ctx: NextlyContext): JobsNamespace {
   return {
     ...createJobsQueueNamespace(),
-    retry: args => personAction(ctx, args, retryJob),
-    cancel: args => personAction(ctx, args, cancelJob),
+    retry: args => personAction(ctx, args, "retryJob"),
+    cancel: args => personAction(ctx, args, "cancelJob"),
   };
 }
 

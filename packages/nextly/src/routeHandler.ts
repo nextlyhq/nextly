@@ -81,7 +81,6 @@ import {
   getGeneralSettings,
   updateGeneralSettings,
 } from "./api/general-settings";
-import { jobActionRoute } from "./api/jobs-action-route";
 import { listJobsRoute } from "./api/jobs-list-route";
 import { runJobsRoute } from "./api/jobs-run-route";
 import { withLanguageCodeDeprecation } from "./api/language-code-deprecation";
@@ -1807,8 +1806,11 @@ async function serveServiceRequest(
     // dangerous operation must never be what an unrecognised name falls into.
     if (method === "listJobs") return listJobsRoute(req);
     if (method === "runJobs") return runJobsRoute(req);
-    // A person's Retry or Cancel on one job, named by the path.
+    // A person's Retry or Cancel on one job, named by the path. Imported when
+    // asked for: the rule brings the access decision's graph, which no other
+    // jobs route needs.
     if (method === "retryJob" || method === "cancelJob") {
+      const { jobActionRoute } = await import("./api/jobs-action-route");
       return jobActionRoute(method, routeParams?.jobId ?? "")(req);
     }
     throw NextlyError.notFound({
