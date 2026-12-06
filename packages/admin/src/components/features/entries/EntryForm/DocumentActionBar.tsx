@@ -52,6 +52,7 @@ import { cn } from "@admin/lib/utils";
 
 import {
   REREADING_LOOK,
+  REREADING_WORDS,
   rereadingAttributes,
   rereadingProps,
 } from "../review/rereading-busy";
@@ -414,7 +415,9 @@ export function DocumentActionBar({
           {pending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
           {/* Its words at every width: the button draws no icon, so a label
             that collapsed would leave it empty. */}
-          {action.label}
+          <span className={cn(action.busy === true && REREADING_WORDS)}>
+            {action.label}
+          </span>
         </Button>
       ))}
 
@@ -610,6 +613,7 @@ function MainPress({
               label={primary.action.label}
               held={hold !== undefined}
               pending={pending}
+              busy={primary.action.busy === true}
             />
           </Button>
         </PopoverAnchor>
@@ -812,16 +816,19 @@ function PressContents({
   label,
   held,
   pending,
+  busy,
 }: {
   label: string;
   held: boolean;
   pending: boolean;
+  /** Waiting on the review's re-read, which fades its words. */
+  busy: boolean;
 }) {
   return (
     <>
       {held ? <Lock className="h-3.5 w-3.5" aria-hidden="true" /> : null}
       {pending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-      {label}
+      <span className={cn(busy && REREADING_WORDS)}>{label}</span>
     </>
   );
 }

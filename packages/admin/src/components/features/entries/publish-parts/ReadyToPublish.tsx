@@ -17,7 +17,11 @@ import { Button, Label, Textarea } from "@admin/components/ui";
 import { cn } from "@admin/lib/utils";
 import type { ReleaseDocumentRef } from "@admin/types/releases";
 
-import { REREADING_LOOK, rereadingAttributes } from "../review/rereading-busy";
+import {
+  REREADING_LOOK,
+  REREADING_WORDS,
+  rereadingAttributes,
+} from "../review/rereading-busy";
 import { useAnnouncedStepTaker } from "../review/step-announcement";
 import { StepRefusalNote } from "../review/StepRefusalNote";
 
@@ -86,7 +90,9 @@ export function ReadyToPublish({
                     });
                   }}
                 >
-                  {problem.fix.step.label}
+                  <span className={cn(taker.rereading && REREADING_WORDS)}>
+                    {problem.fix.step.label}
+                  </span>
                 </Button>
               )}
             </div>

@@ -868,6 +868,10 @@ describe("an action waiting on the review state's re-read", () => {
     expect(press).toBeEnabled();
     expect(press).toHaveAttribute("aria-busy", "true");
     expect(press).toHaveAttribute("aria-disabled", "true");
+    // Its words fade, not the control: on a phone the top bar lays its
+    // controls over the trail, which a see-through control would show.
+    expect(press).not.toHaveClass("opacity-50");
+    expect(within(press).getByText("Publish")).toHaveClass("opacity-50");
     press.focus();
     await user.keyboard("{Enter}");
     await user.click(press);

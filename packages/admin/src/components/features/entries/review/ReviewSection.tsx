@@ -38,7 +38,11 @@ import { leadingReviewStep } from "../EntryForm/document-actions";
 import { PanelSection } from "../EntryForm/panels/PanelSection";
 
 import { AssignPicker } from "./AssignPicker";
-import { REREADING_LOOK, rereadingAttributes } from "./rereading-busy";
+import {
+  REREADING_LOOK,
+  REREADING_WORDS,
+  rereadingAttributes,
+} from "./rereading-busy";
 import {
   partsOnScreen,
   takeableOnEvery,
@@ -270,7 +274,9 @@ function PartSteps({
           {...rereadingAttributes(taker.rereading)}
           onClick={taker.rereading ? undefined : () => take(step)}
         >
-          {step.label}
+          <span className={cn(taker.rereading && REREADING_WORDS)}>
+            {step.label}
+          </span>
         </Button>
       ))}
       {/* What holds every step is said first, and the shared approval's
