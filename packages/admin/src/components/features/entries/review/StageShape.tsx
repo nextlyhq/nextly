@@ -1,14 +1,14 @@
 /**
  * A workflow stage as the admin shows it wherever it names one: its words, with a small shape
  * for the kind of stage it is, so the stage never rests on colour alone. A dashed ring for a
- * stage still being written, a half-filled circle for one in review, a ticked ring for one that
- * allows publishing, and a triangle where changes were asked for. A stage the workflow no longer
- * has never reaches here: the review state reads a part stored in one as the workflow's first
- * stage, so it is drawn as that stage is.
+ * stage still being written, a half-filled circle for one in review, a ticked disc for one that
+ * allows publishing, and a triangle with an exclamation mark where changes were asked for. A
+ * stage the workflow no longer has never reaches here: the review state reads a part stored in
+ * one as the workflow's first stage, so it is drawn as that stage is.
  *
  * The shape is drawn in the stage's colour as Settings saved it, or in the text's own colour for
- * a stage with none, and is hidden from assistive technology: the words are what is read. It is never a control, so a stage reads as a fact and not as something to
- * press.
+ * a stage with none, and is hidden from assistive technology: the words are what is read. It is
+ * never a control, so a stage reads as a fact and not as something to press.
  *
  * @module components/features/entries/review/StageShape
  */
@@ -98,8 +98,15 @@ function glyphColour(colour: string | null | undefined): {
 }
 
 /**
- * The shape alone, 12px square, in the stage's colour where one is given and the text's
- * otherwise. Drawn in place of a stage's colour dot, so one mark carries both.
+ * The shape alone, 14px square as the design draws it, in the stage's colour where one is given
+ * and the text's otherwise. Drawn in place of a stage's colour dot, so one mark carries both:
+ *
+ * - a dashed ring for a stage still being written;
+ * - a ring half filled for one in review;
+ * - a filled disc with a tick knocked out of it, in the page's background token, once approved;
+ * - a triangle with an exclamation mark where changes were asked for.
+ *
+ * Each kind differs in outline as well as fill, so the shapes stay apart with no colour at all.
  */
 export function StageGlyph({
   shape,
@@ -114,35 +121,72 @@ export function StageGlyph({
       data-stage-glyph={shape}
       aria-hidden="true"
       focusable="false"
-      viewBox="0 0 12 12"
-      className={cn("h-3 w-3 shrink-0", className)}
+      viewBox="0 0 14 14"
+      className={cn("h-3.5 w-3.5 shrink-0 overflow-visible", className)}
       style={style}
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
     >
-      {shape === "drafting" ? (
-        <circle cx="6" cy="6" r="4.5" strokeDasharray="2.2 1.6" />
-      ) : null}
-      {shape === "in-review" ? (
-        <>
-          <circle cx="6" cy="6" r="4.5" />
-          <path d="M6 1.5a4.5 4.5 0 0 0 0 9z" fill="currentColor" />
-        </>
-      ) : null}
-      {shape === "approved" ? (
-        <>
-          <circle cx="6" cy="6" r="4.5" />
-          <path
-            d="M3.9 6.1l1.5 1.5 2.8-3"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </>
-      ) : null}
-      {shape === "changes-requested" ? (
-        <path d="M6 1.4l4.9 8.6H1.1z" strokeLinejoin="round" />
-      ) : null}
+      {GLYPHS[shape]}
     </svg>
   );
 }
+
+/** Each kind's drawing, on a 14-unit square, in the colour the glyph is given. */
+const GLYPHS: Record<StageShapeKind, JSX.Element> = {
+  drafting: (
+    <circle
+      cx="7"
+      cy="7"
+      r="5.25"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeDasharray="2.4 2"
+    />
+  ),
+  "in-review": (
+    <>
+      <circle
+        cx="7"
+        cy="7"
+        r="5.25"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+      />
+      <path d="M7 1.75a5.25 5.25 0 0 1 0 10.5z" fill="currentColor" />
+    </>
+  ),
+  approved: (
+    <>
+      <circle cx="7" cy="7" r="6" fill="currentColor" />
+      {/* The tick in the background's token, a cut through the disc that
+          reads against it in light and dark. */}
+      <path
+        d="m4.4 7.1 1.8 1.8 3.5-3.6"
+        fill="none"
+        className="stroke-background"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </>
+  ),
+  "changes-requested": (
+    <>
+      <path
+        d="M7 1.2 12.8 11.6H1.2z"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M7 5.2v2.9"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+      />
+      <circle cx="7" cy="10" r=".8" fill="currentColor" />
+    </>
+  ),
+};
