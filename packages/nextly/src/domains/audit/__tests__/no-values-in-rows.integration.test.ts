@@ -57,7 +57,10 @@ import { buildAuditLogWriter, type AuditEvent } from "../audit-log-writer";
 import { CONTENT_ACTIVITY_KINDS } from "../record-activity";
 import { recordSettingsActivity } from "../record-settings-activity";
 import { resolveAuditRetentionConfig } from "../retention-config";
-import { recordRetentionWindowChange } from "../retention-window-check";
+import {
+  checkTransaction,
+  recordRetentionWindowChange,
+} from "../retention-window-check";
 import { SECURITY_KINDS, type SecurityKind } from "../security-kinds";
 import {
   SETTINGS_ACTIVITY_KINDS,
@@ -347,12 +350,10 @@ const SECURITY_DRIVERS: Record<SecurityKind, Driver> = {
   // The start's check, with a window other than the default: a first start
   // that records a custom window writes the row.
   "audit-retention-changed": async i => {
-    const adapter = i.t.adapter;
     await recordRetentionWindowChange(
       {
         meta: i.t.getService("metaService"),
-        transaction: work =>
-          adapter.transaction(tx => work(tx.getDrizzle())) as never,
+        transaction: checkTransaction(i.t.adapter as never),
         audit: auditWriter(i.t),
       },
       resolveAuditRetentionConfig({ activityMaxAgeMs: 7 * 24 * 60 * 60 * 1000 })

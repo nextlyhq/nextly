@@ -17,6 +17,7 @@
  *
  * @module domains/audit/retention-window-check
  */
+import { runAdapterTransaction } from "../../shared/lib/run-adapter-transaction";
 import type { MetaService } from "../meta/services/meta-service";
 
 import type { AuditLogWriter } from "./audit-log-writer";
@@ -110,6 +111,40 @@ export interface RetentionWindowCheckDeps {
   /** Runs `work` in one transaction, handing it the transaction's executor. */
   transaction: <T>(work: (executor: unknown) => Promise<T>) => Promise<T>;
   audit: AuditLogWriter;
+}
+
+/** The adapter surface {@link checkTransaction} opens a transaction through. */
+interface CheckAdapter {
+  readonly dialect: string;
+  getDrizzle(): unknown;
+  transaction<T>(work: () => Promise<T>): Promise<T>;
+}
+
+/**
+ * The transaction the check runs in, opened as a service opens one
+ * (`BaseService.withTransaction`): on SQLite the adapter's, handing the work
+ * the adapter's Drizzle handle on its one connection; elsewhere the pooled
+ * Drizzle handle's, which joins a transaction already open in the flow.
+ *
+ * Not the adapter's transaction context's own Drizzle handle. The security
+ * writer joins the transaction it is handed through that handle's
+ * `transaction`, and on Drizzle's own handle that sends a second BEGIN down
+ * the connection and COMMITs the check's transaction before the record moves.
+ */
+export function checkTransaction(
+  adapter: CheckAdapter
+): RetentionWindowCheckDeps["transaction"] {
+  if (adapter.dialect === "sqlite") {
+    return work =>
+      runAdapterTransaction(
+        run => adapter.transaction(() => run()),
+        () => work(adapter.getDrizzle())
+      );
+  }
+  const db = adapter.getDrizzle() as {
+    transaction<T>(work: (tx: unknown) => Promise<T>): Promise<T>;
+  };
+  return work => db.transaction(work);
 }
 
 /**

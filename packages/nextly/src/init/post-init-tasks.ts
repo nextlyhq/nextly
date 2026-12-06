@@ -152,28 +152,22 @@ async function recordRetentionWindowsAtStart(): Promise<void> {
   try {
     const [
       { activeAuditRetention },
-      { recordRetentionWindowChange },
+      { checkTransaction, recordRetentionWindowChange },
       { buildAuditLogWriter },
-      { runAdapterTransaction },
     ] = await Promise.all([
       import("../domains/audit/retention-config"),
       import("../domains/audit/retention-window-check"),
       import("../domains/audit/audit-log-writer"),
-      import("../shared/lib/run-adapter-transaction"),
     ]);
     // The policy a pass prunes with. None when services were registered
     // without a resolved configuration, which prunes nothing and so has no
     // window to record.
     const policy = activeAuditRetention(getService("config").auditRetention);
     if (!policy) return;
-    const adapter = getService("adapter");
     await recordRetentionWindowChange(
       {
         meta: getService("metaService"),
-        transaction: work =>
-          runAdapterTransaction(adapter.transaction.bind(adapter), tx =>
-            work(tx.getDrizzle())
-          ),
+        transaction: checkTransaction(getService("adapter")),
         audit: buildAuditLogWriter(name =>
           getService(name as Parameters<typeof getService>[0])
         ),

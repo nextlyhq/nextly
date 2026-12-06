@@ -45,7 +45,6 @@ import {
   setHandlerConfig,
 } from "../../../route-handler/auth-handler";
 import { createDynamicHandlers } from "../../../routeHandler";
-import { runAdapterTransaction } from "../../../shared/lib/run-adapter-transaction";
 import { _resetEnvCache } from "../../../shared/lib/env";
 import { consoleLogger } from "../../../shared/types";
 import type { NextlyConfig } from "../../../shared/types/config";
@@ -53,6 +52,7 @@ import { MetaService } from "../../meta/services/meta-service";
 import { buildAuditLogWriter } from "../audit-log-writer";
 import { resolveAuditRetentionConfig } from "../retention-config";
 import {
+  checkTransaction,
   RETENTION_WINDOWS_META_KEY,
   recordRetentionWindowChange,
   type RetentionWindowCheckDeps,
@@ -266,6 +266,39 @@ describe.each(getConfiguredTestDialects())(
       ]);
     }, 300_000);
 
+    it("leaves neither the record nor the row when the start fails after writing them", async () => {
+      await migrated();
+      await boot("getNextly");
+      const before = await stored();
+      const adapter = await adapterFor();
+      try {
+        const writer = buildAuditLogWriter(name =>
+          name === "adapter" ? adapter : undefined
+        );
+        await expect(
+          recordRetentionWindowChange(
+            {
+              meta: new MetaService(adapter, consoleLogger),
+              transaction: checkTransaction(adapter),
+              // The row is written in the check's transaction, then the
+              // start fails before that transaction ends.
+              audit: {
+                write: async (event, options) => {
+                  await writer.write(event, options);
+                  throw new Error("the start failed");
+                },
+              },
+            },
+            resolveAuditRetentionConfig({ activityMaxAgeMs: 12 * DAY })
+          )
+        ).rejects.toThrow("the start failed");
+      } finally {
+        await adapter.disconnect().catch(() => undefined);
+      }
+      // One transaction held both, so the failure took both back.
+      expect(await stored()).toEqual(before);
+    }, 300_000);
+
     // Two starts at once need two connections, which SQLite's one writer
     // never has: its transactions take turns.
     it.skipIf(dialect === "sqlite")(
@@ -306,10 +339,7 @@ describe.each(getConfiguredTestDialects())(
                 compareAndSet: (key, expected, next, executor) =>
                   meta.compareAndSet(key, expected, next, executor),
               },
-              transaction: work =>
-                runAdapterTransaction(adapter.transaction.bind(adapter), tx =>
-                  work(tx.getDrizzle())
-                ),
+              transaction: checkTransaction(adapter),
               // The writer resolves its adapter by name; nothing else is
               // registered, so the retention pass it offers has nothing to run.
               audit: buildAuditLogWriter(name =>
