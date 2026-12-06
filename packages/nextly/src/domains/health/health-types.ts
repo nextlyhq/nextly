@@ -10,9 +10,6 @@
  */
 import type { ConnectionInspection } from "@nextlyhq/adapter-drizzle/types";
 
-// A type alone, erased from what runs: the rule's module is never loaded here.
-import type { ScheduledWorkLevel } from "./scheduled-work-state";
-
 /** The database line, as the card, Details and the report read it. */
 export interface DatabaseHealth {
   dialect: "postgresql" | "mysql" | "sqlite";
@@ -43,6 +40,14 @@ export interface JobsHealth {
   /** Failed for good within the last 24 hours. */
   failed: number;
 }
+
+/**
+ * Whether scheduled work is running: nothing to report, late (a warning) or
+ * not running (critical). Declared here, where nothing is imported, so the
+ * widget's types reach none of the rule's own imports; the rule
+ * (`scheduled-work-state`) answers in it.
+ */
+export type ScheduledWorkLevel = "none" | "late" | "not-running";
 
 /**
  * Whether scheduled work is running, as the admin is handed it: the rule's
