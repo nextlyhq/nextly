@@ -252,60 +252,90 @@ export async function runJobs(deps: RunJobsDeps): Promise<RunJobsResult> {
     // the row would wait out the lease for no reason.
     if (now().getTime() - startedAt >= maxDurationMs) break;
 
-    const found = await deps.store.claimForRun(
-      candidate.id,
-      runnerId,
-      now(),
-      leaseMs
+    await runCandidate(
+      deps,
+      candidate,
+      { runnerId, now, deadline, leaseMs },
+      alerts,
+      result
     );
-    // The claim finished a cancel instead: the job ended, so a retried job's
-    // failure alert is over too.
-    if (found.kind === "cancelled") {
-      result.cancelled += 1;
-      await reportCancelled(alerts, alertedJob(found.job));
-      continue;
-    }
-    // Another runner won it, it stopped being due, or it vanished. Not ours,
-    // and not an error.
-    if (found.kind === "none") continue;
-    const job = found.job;
-    result.claimed += 1;
-
-    const outcome = await runOne(deps, job, runnerId, now, deadline);
-    if (outcome === LEASE_LOST) {
-      result.unrecorded += 1;
-      continue;
-    }
-    const alerted = alertedJob(job);
-    if (outcome === CANCELLED_BEFORE_START) {
-      // Cancelled after the claim and before the handler ran: nothing ran,
-      // so the attempt is not charged.
-      const wrote = await deps.store.cancelBeforeStart({
-        id: job.id,
-        runnerId,
-        attemptCount: job.attemptCount,
-        now: now(),
-      });
-      countOutcome(result, wrote ? "cancelled" : null);
-      if (wrote) await reportCancelled(alerts, alerted);
-      continue;
-    }
-    const earlier = await earlierFailuresFixedBy(alerts, alerted, outcome);
-    // The key the claimed job holds, kept by a failure for good so a person's
-    // Retry gives the same value back.
-    const recorded = await deps.store.finalizeOutcome({
-      ...outcome,
-      dedupeKey: job.dedupeKey,
-    });
-    countOutcome(result, recorded);
-    // Only a write that landed is reported: one the fence refused belongs to
-    // the runner that holds the job now.
-    if (recorded !== null) {
-      await reportOutcome(alerts, alerted, recorded, outcome, earlier);
-    }
   }
 
   return result;
+}
+
+/** What one pass hands each candidate it runs. */
+interface PassContext {
+  runnerId: string;
+  now: () => Date;
+  deadline: Date;
+  leaseMs: number;
+}
+
+/**
+ * Claim one candidate and see it through: run it and record what it did, or
+ * finish the cancel the claim found, or leave it to whoever holds it. Counts
+ * into `result`, and tells the failure alert what was recorded.
+ */
+async function runCandidate(
+  deps: RunJobsDeps,
+  candidate: JobRow,
+  pass: PassContext,
+  alerts: JobFailureAlerts,
+  result: RunJobsResult
+): Promise<void> {
+  const { runnerId, now } = pass;
+  const found = await deps.store.claimForRun(
+    candidate.id,
+    runnerId,
+    now(),
+    pass.leaseMs
+  );
+  // The claim finished a cancel instead: the job ended, so a retried job's
+  // failure alert is over too.
+  if (found.kind === "cancelled") {
+    result.cancelled += 1;
+    await reportCancelled(alerts, alertedJob(found.job));
+    return;
+  }
+  // Another runner won it, it stopped being due, or it vanished. Not ours,
+  // and not an error.
+  if (found.kind === "none") return;
+  const job = found.job;
+  result.claimed += 1;
+
+  const outcome = await runOne(deps, job, runnerId, now, pass.deadline);
+  if (outcome === LEASE_LOST) {
+    result.unrecorded += 1;
+    return;
+  }
+  const alerted = alertedJob(job);
+  if (outcome === CANCELLED_BEFORE_START) {
+    // Cancelled after the claim and before the handler ran: nothing ran, so
+    // the attempt is not charged.
+    const wrote = await deps.store.cancelBeforeStart({
+      id: job.id,
+      runnerId,
+      attemptCount: job.attemptCount,
+      now: now(),
+    });
+    countOutcome(result, wrote ? "cancelled" : null);
+    if (wrote) await reportCancelled(alerts, alerted);
+    return;
+  }
+  const earlier = await earlierFailuresFixedBy(alerts, alerted, outcome);
+  // The key the claimed job holds, kept by a failure for good so a person's
+  // Retry gives the same value back.
+  const recorded = await deps.store.finalizeOutcome({
+    ...outcome,
+    dedupeKey: job.dedupeKey,
+  });
+  countOutcome(result, recorded);
+  // Only a write that landed is reported: one the fence refused belongs to
+  // the runner that holds the job now.
+  if (recorded !== null) {
+    await reportOutcome(alerts, alerted, recorded, outcome, earlier);
+  }
 }
 
 /** The runner's own logger, when the install has one. */
