@@ -68,11 +68,11 @@ const READ_ONLY_ACTIONS = new Set(["read"]);
 
 /**
  * System resources whose read the Viewer preset does not take: the staff
- * accounts and the API keys. Reading them tells who can sign in and what each
- * key may do, which is not content, and a person given Viewer to look at a
- * site's content has no need of it.
+ * accounts, the API keys and the Activity log. Reading them tells who can
+ * sign in, what each key may do and what everyone did, which is not content,
+ * and a person given Viewer to look at a site's content has no need of it.
  */
-const VIEWER_WITHHELD_READS = new Set(["users", "api-keys"]);
+const VIEWER_WITHHELD_READS = new Set(["users", "api-keys", "activity-log"]);
 
 /**
  * The slugs of the built-in preset roles, the names a collection's
