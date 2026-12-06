@@ -15,7 +15,6 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type { WidgetScope } from "../widgets/widget-scope";
 
 import type { ScheduledWorkHealth } from "./health-types";
-import { readScheduledWorkState } from "./read-scheduled-work-state";
 import type { ScheduledWorkState } from "./scheduled-work-state";
 
 export type { ScheduledWorkHealth } from "./health-types";
@@ -64,13 +63,20 @@ export function readScheduledWorkHealth(
   adapter: DrizzleAdapter,
   options: ScheduledWorkReadOptions = {}
 ): Promise<ScheduledWorkHealth> {
-  const read = async () =>
-    scheduledWorkHealth(
+  const read = async () => {
+    // Loaded when asked: System health's problem list is read by every core
+    // widget's declaration, and the loader brings the jobs and releases
+    // repositories with it, which none of them needs until a read is made.
+    const { readScheduledWorkState } = await import(
+      "./read-scheduled-work-state"
+    );
+    return scheduledWorkHealth(
       await readScheduledWorkState(
         adapter,
         options.now === undefined ? {} : { now: options.now }
       )
     );
+  };
   return options.scope === undefined
     ? read()
     : options.scope.getOrCompute(SCOPE_KEY, read);
