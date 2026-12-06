@@ -203,16 +203,17 @@ test("marks a collection whose code narrows it, naming what the code limits", as
 test("folds a plugin under its name and saves its collections' levels and its own permission", async ({
   page,
 }) => {
-  // The form builder contributes forms, submissions, their sends and resends
-  // and the files sent with them, and declares an export permission of its
-  // own, outside every collection. A role that may read each of them holds
-  // one level across the plugin.
+  // The form builder contributes forms, submissions, their sends and resends,
+  // the files sent with them and the private files visitors upload, and
+  // declares an export permission of its own, outside every collection. A
+  // role that may read each of them holds one level across the plugin.
   const roleId = await roleHolding([
     "read-forms",
     "read-form-submissions",
     "read-form-submission-sends",
     "read-form-submission-resends",
     "read-form-uploads",
+    "read-form-files",
   ]);
 
   await gotoAdmin(page, `/security/roles/edit/${roleId}`);
@@ -283,7 +284,7 @@ test("shows super-admin as holding every permission, with nothing to change", as
   await gotoAdmin(page, `/security/roles/edit/${roleId}`);
   await expect(
     page.getByText(
-      "Super-admins have every permission, including new collections and plugins. This role can't be edited."
+      /^Super-admins have every permission, including new collections and plugins, and the role's permissions can't be edited\./
     )
   ).toBeVisible();
   await expect(

@@ -24,6 +24,8 @@ const STAMP = `${Date.now().toString(36)}${Math.round(Math.random() * 1e4)}`;
 const MAIN = `Main ${STAMP}`;
 const LANDING = `Landing ${STAMP}`;
 const UNFINISHED = `Unfinished ${STAMP}`;
+/** What a header & footer other than the site default is called where picked. */
+const named = (title: string): string => `Header & footer: ${title}`;
 const MAIN_HEADER = `Main header ${STAMP}`;
 const LANDING_HEADER = `Landing header ${STAMP}`;
 
@@ -202,7 +204,7 @@ test("offers one menu with pictures, the same on the entry page and in Settings,
   await expect(cardPicker).toBeVisible({ timeout: 30_000 });
   // The name, read past the picture, whose drawn text is the set's own.
   await expect(cardPicker.locator('[data-slot="hf-name"]')).toHaveText(
-    `Site default (${MAIN})`
+    "Site default"
   );
   await expect(
     cardPicker.locator('.nx-pb-hf-picture .nx-picture[data-state="drawn"]')
@@ -216,14 +218,14 @@ test("offers one menu with pictures, the same on the entry page and in Settings,
   const picker = settings.getByRole("combobox", { name: "Header & footer" });
   await expect(picker).toBeVisible();
   await expect(picker.locator('[data-slot="hf-name"]')).toHaveText(
-    `Site default (${MAIN})`
+    "Site default"
   );
   await expect(
     picker.locator('.nx-pb-hf-picture .nx-picture[data-state="drawn"]')
   ).toHaveCount(1);
   await expect(
     settings.getByText(
-      `Follows the site default, ${MAIN}, because this page doesn't choose its own header & footer set.`
+      "Follows the site default, because this page doesn't choose its own header & footer."
     )
   ).toBeVisible();
 
@@ -236,26 +238,29 @@ test("offers one menu with pictures, the same on the entry page and in Settings,
     .getByRole("option")
     .locator('[data-slot="hf-name"]')
     .allTextContents();
-  expect(names[0]).toBe(`Site default (${MAIN})`);
-  await expect(option(page, `Site default (${MAIN})`)).toContainText(
+  expect(names[0]).toBe("Site default");
+  await expect(option(page, "Site default")).toContainText(
     "Follows the site if the default changes"
   );
   expect(names.at(-1)).toBe("None");
   await expect(option(page, "None")).toContainText("No header or footer");
   expect(names).not.toContain(MAIN);
-  expect(names.indexOf(LANDING)).toBeGreaterThan(0);
-  expect(names.indexOf(UNFINISHED)).toBeGreaterThan(names.indexOf(LANDING));
-  await expect(option(page, LANDING)).toContainText("Header only");
-  await expect(option(page, UNFINISHED)).toContainText(
+  expect(names).not.toContain(named(MAIN));
+  expect(names.indexOf(named(LANDING))).toBeGreaterThan(0);
+  expect(names.indexOf(named(UNFINISHED))).toBeGreaterThan(
+    names.indexOf(named(LANDING))
+  );
+  await expect(option(page, named(LANDING))).toContainText("Header only");
+  await expect(option(page, named(UNFINISHED))).toContainText(
     "Not published: the site default shows until it is"
   );
   // Each published set is drawn from its published header; one not
   // published has nothing to draw.
   await expect(
-    option(page, LANDING).locator('.nx-picture[data-state="drawn"]')
+    option(page, named(LANDING)).locator('.nx-picture[data-state="drawn"]')
   ).toHaveCount(1);
   await expect(
-    option(page, UNFINISHED).locator('.nx-picture[data-state="empty"]')
+    option(page, named(UNFINISHED)).locator('.nx-picture[data-state="empty"]')
   ).toHaveCount(1);
   // After a separator, the way to the list of sets: in the editor, the
   // Pages panel in this window, so no new tab is named.
@@ -264,10 +269,10 @@ test("offers one menu with pictures, the same on the entry page and in Settings,
   ).toBeVisible();
   await page.keyboard.press("Escape");
 
-  await choose(page, UNFINISHED);
+  await choose(page, named(UNFINISHED));
   await expect(
     settings.getByText(
-      `${UNFINISHED} (not published, so the site default shows)`
+      `${named(UNFINISHED)} (not published, so the site default shows)`
     )
   ).toBeVisible();
 
@@ -277,8 +282,10 @@ test("offers one menu with pictures, the same on the entry page and in Settings,
   ).toBeVisible();
   await expect(await region(page, "header")).toHaveCount(0);
 
-  await choose(page, LANDING);
-  await expect(picker.locator('[data-slot="hf-name"]')).toHaveText(LANDING);
+  await choose(page, named(LANDING));
+  await expect(picker.locator('[data-slot="hf-name"]')).toHaveText(
+    named(LANDING)
+  );
 });
 
 test("draws the set's regions on the canvas around the page, selected as a whole", async ({
@@ -306,13 +313,13 @@ test("draws the set's regions on the canvas around the page, selected as a whole
   // selected.
   await openLayers(page);
   const row = page.getByRole("button", {
-    name: `Site header, ${MAIN} header & footer`,
+    name: "Site header, Site default",
   });
   await expect(row).toHaveAttribute("aria-pressed", "true");
 
   // Changing the set redraws the canvas at once, before anything is saved.
   await openSettings(page);
-  await choose(page, LANDING);
+  await choose(page, named(LANDING));
   await expect(await region(page, "header")).toContainText(LANDING_HEADER);
 
   // Nothing is stored until the page is saved: reloaded without saving, the
@@ -328,5 +335,5 @@ test("draws the set's regions on the canvas around the page, selected as a whole
       .getByRole("dialog", { name: /^Page settings · / })
       .getByRole("combobox", { name: "Header & footer" })
       .locator('[data-slot="hf-name"]')
-  ).toHaveText(`Site default (${MAIN})`);
+  ).toHaveText("Site default");
 });

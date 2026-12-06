@@ -46,6 +46,7 @@ import { formatDateWithAdminTimezone } from "@admin/hooks/useAdminDateFormatter"
 import { useDebouncedValue } from "@admin/hooks/useDebouncedValue";
 import { usePagination } from "@admin/hooks/usePagination";
 import { useRowSelection } from "@admin/hooks/useRowSelection";
+import { adminMediaSrc } from "@admin/lib/media-utils";
 import { navigateTo } from "@admin/lib/navigation";
 import type { UserFieldDefinitionRecord } from "@admin/services/userFieldsApi";
 import type { UserApiResponse } from "@admin/types/user";
@@ -295,7 +296,7 @@ export default function UserTable(): JSX.Element {
               {/* Width and height are set together so the circular avatar
                   cannot flatten into an ellipse. */}
               <Avatar className="size-9">
-                <AvatarImage src={row.image} alt={row.name} />
+                <AvatarImage src={adminMediaSrc(row.image)} alt={row.name} />
                 <AvatarFallback className="bg-muted text-foreground">
                   {initial}
                 </AvatarFallback>
@@ -319,28 +320,7 @@ export default function UserTable(): JSX.Element {
       },
       {
         ...USERS_LIST_COLUMNS.roles,
-        cell: ({ row }) => (
-          <div className="flex flex-wrap gap-2 text-left">
-            {row.roles.length > 0 ? (
-              row.roles.map(role => (
-                <Badge
-                  key={role.id}
-                  variant="default"
-                  className="capitalize shadow-none"
-                >
-                  {role.name}
-                </Badge>
-              ))
-            ) : (
-              <Badge
-                variant="default"
-                className="font-normal text-muted-foreground"
-              >
-                No role
-              </Badge>
-            )}
-          </div>
-        ),
+        cell: ({ row }) => <RoleBadges roles={row.roles} />,
       },
       ...customColumns,
       {
@@ -508,5 +488,51 @@ export default function UserTable(): JSX.Element {
         onConfirm={handleConfirmBulkDelete}
       />
     </>
+  );
+}
+
+/**
+ * A user's roles on one line, whatever their names or number: the first
+ * role's badge, cut short with its full name on hover, and "+N" for the rest,
+ * naming them. A badge is a fixed height, so a name wrapped inside it spills
+ * over the next one, and badges wrapped onto a second line make that row
+ * taller than its neighbours and than the outline drawn before the list.
+ */
+function RoleBadges({
+  roles,
+}: {
+  roles: ReadonlyArray<{ id: string; name: string }>;
+}): JSX.Element {
+  const [first, ...rest] = roles;
+  if (first === undefined) {
+    return (
+      <Badge variant="default" className="font-normal text-muted-foreground">
+        No role
+      </Badge>
+    );
+  }
+  const others = rest.map(role => role.name).join(", ");
+  return (
+    <div className="flex min-w-0 items-center gap-1.5 text-left">
+      <Badge
+        variant="default"
+        className="min-w-0 capitalize shadow-none"
+        title={first.name}
+      >
+        <span className="truncate">{first.name}</span>
+      </Badge>
+      {rest.length === 0 ? null : (
+        <Badge
+          variant="default"
+          className="shrink-0 shadow-none"
+          title={others}
+        >
+          {/* A label on a plain element is not read out, so the names are
+              spoken as text and the count is for the eye alone. */}
+          <span aria-hidden="true">+{rest.length}</span>
+          <span className="sr-only">{`and ${others}`}</span>
+        </Badge>
+      )}
+    </div>
   );
 }

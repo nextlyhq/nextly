@@ -180,6 +180,10 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
   // No document around the field: the state every case here was written
   // against, and the one that offers every component.
   useDocumentIdentity: () => null,
+  // The template's live address, read by the publish question: none here.
+  useDocumentValues: () => null,
+  useDocumentFieldsOfType: () => null,
+  usePublishPartsSection: () => undefined,
   navigateTo: vi.fn(),
   // Nor a language the field could know: the component read asks for the
   // app default.
@@ -282,7 +286,7 @@ function Host(): React.JSX.Element {
 async function openEditor(): Promise<void> {
   render(<Host />);
   await act(async () => {
-    await import("./editor/site-style-fonts");
+    await import("./editor/design/site-style-fonts");
   });
 }
 

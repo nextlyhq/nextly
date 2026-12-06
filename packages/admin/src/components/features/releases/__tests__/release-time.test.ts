@@ -54,6 +54,23 @@ describe("releaseTimeText", () => {
     );
   });
 
+  it("names the zone the times are read in, when that is not the reader's own", () => {
+    const text = releaseTimeText("2026-10-17T02:00:00.000Z", {
+      readerZone: "America/New_York",
+      scheduledZone: "Asia/Karachi",
+      now: 0,
+    });
+    // The default stays the reader's own clock, for every other caller.
+    expect(plain(text ? releaseTimeSentence(text) : null)).toMatch(
+      /10:00 PM your time · /
+    );
+    expect(
+      plain(text ? releaseTimeSentence(text, "America/New York") : null)
+    ).toBe(
+      "Fri, Oct 16, 2026 10:00 PM America/New York · Sat, Oct 17, 2026 7:00 AM Asia/Karachi (as scheduled)"
+    );
+  });
+
   it("gives only the scheduled zone's time when both clocks are on the same day", () => {
     const text = releaseTimeText("2026-10-17T04:00:00.000Z", {
       readerZone: "Europe/London",
@@ -144,6 +161,11 @@ describe("relativeTime", () => {
   it("has words for under a minute either side of now", () => {
     expect(relativeTime(now + 20_000, now)).toBe("in under a minute");
     expect(relativeTime(now - 20_000, now)).toBe("just now");
+  });
+
+  it("says the moment itself in the past tense: at its time a release has run", () => {
+    expect(relativeTime(now, now)).toBe("just now");
+    expect(relativeTime(now + 1, now)).toBe("in under a minute");
   });
 });
 

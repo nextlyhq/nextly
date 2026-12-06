@@ -15,7 +15,7 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { definePlugin } from "../../../../plugins/plugin-context";
+import { definePlugin } from "../../../../plugins/define-plugin";
 import { clearActiveExtensionSchema } from "../../extension/active-schema";
 import type { ExtensionSchema } from "../../extension/build-extension-schema";
 import { col, defineTable } from "../../extension/dsl";

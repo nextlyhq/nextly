@@ -122,7 +122,7 @@ async function seed(api: APIRequestContext): Promise<Seeded> {
         status: "published",
       },
     }),
-    "creating the header & footer set"
+    "creating the header & footer"
   );
   const sections = SECTION_TITLES.map((_, i) => `s${i + 1}`);
   const pageId = await idOf(
@@ -396,7 +396,7 @@ test("a new post the form's rules refuse stays on the form, with the errors show
     .getByRole("textbox", { name: "Title", exact: true });
   // The form's own refusal, naming the field.
   await expect(page.getByText("Please fix the following errors")).toBeVisible();
-  await expect(page.getByText("This field is required").first()).toBeVisible();
+  await expect(page.getByText("Title is required.").first()).toBeVisible();
   await expect(title).toHaveValue("");
   await expect(page).toHaveURL(/\/admin\/collections\/posts\/create$/);
   // Still the form, still offering the way in.

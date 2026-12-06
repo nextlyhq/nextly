@@ -25,7 +25,9 @@ import { useId, useState } from "react";
 import { X } from "@admin/components/icons";
 import { useFieldTypeLabel } from "@admin/lib/builder/field-type-label";
 
-import { fieldApiPath } from "./field-api-path";
+import { FieldTypeMark } from "../field-list-row";
+
+import { fieldPath } from "./field-api-path";
 import { ConditionsTab } from "./tabs/ConditionsTab";
 import { DisplayTab } from "./tabs/DisplayTab";
 import { GeneralTab } from "./tabs/GeneralTab";
@@ -36,8 +38,10 @@ import type {
   FieldSettingsSurface,
   FieldSettingsSurfaceControlProps,
   FieldSettingsTab,
+  FieldSettingsWords,
   FixedFieldSetting,
 } from "./types";
+import { NEUTRAL_FIELD_SETTINGS_WORDS } from "./types";
 import {
   useFieldTypeSettings,
   type FieldTypeSettingsLookup,
@@ -50,6 +54,25 @@ const TABS: readonly { value: FieldSettingsTab; label: string }[] = [
   { value: "conditions", label: "Conditions" },
   { value: "advanced", label: "Advanced" },
 ];
+
+/** A tab's value as the panel's own, for the value Radix and the menu hand back. */
+function isSettingsTab(value: string): value is FieldSettingsTab {
+  return TABS.some(each => each.value === value);
+}
+
+/**
+ * The tabs a surface shows, in the panel's order: those it says it fills, and
+ * General always, since every field has a label and a name.
+ */
+function shownTabs(
+  filled: readonly FieldSettingsTab[] | undefined
+): ReadonlySet<FieldSettingsTab> {
+  return new Set(
+    TABS.map(each => each.value).filter(
+      value => value === "general" || !filled || filled.includes(value)
+    )
+  );
+}
 
 /** The reason a surface gives for fixing a setting, when it is fixed now. */
 function fixedReason(
@@ -72,6 +95,7 @@ export function FieldSettingsPanel({
   onChange,
   onClose,
   actions,
+  nameAction,
 }: FieldSettingsPanelProps): JSX.Element {
   const [tab, setTab] = useState<FieldSettingsTab>("general");
   const headingId = useId();
@@ -101,23 +125,54 @@ export function FieldSettingsPanel({
 
   const Defining = typeSettings?.defining;
   const advanced = additions("advanced");
+  const shown = shownTabs(surface.tabs);
+  const openTab = (value: string) => {
+    if (isSettingsTab(value)) setTab(value);
+  };
+  // The surface's words for who fills the field in, and where; the neutral
+  // ones for any it leaves out.
+  // Word by word, so one the surface gives as undefined keeps the neutral one.
+  const words: FieldSettingsWords = {
+    labelHelp:
+      surface.words?.labelHelp ?? NEUTRAL_FIELD_SETTINGS_WORDS.labelHelp,
+    requiredHelp:
+      surface.words?.requiredHelp ?? NEUTRAL_FIELD_SETTINGS_WORDS.requiredHelp,
+    defaultValueHelp:
+      surface.words?.defaultValueHelp ??
+      NEUTRAL_FIELD_SETTINGS_WORDS.defaultValueHelp,
+    hiddenHelp:
+      surface.words?.hiddenHelp ?? NEUTRAL_FIELD_SETTINGS_WORDS.hiddenHelp,
+  };
+  const path = fieldPath(ancestors, field);
 
   return (
     <section
       aria-labelledby={headingId}
       className="flex h-full min-h-0 flex-col bg-background"
     >
+      {/* As the board heads it: the type's box, the label, and under it the
+          plain type name and the field's path in the database and API. */}
       <header className="flex items-start justify-between gap-2 border-b border-border p-4">
-        <div className="min-w-0">
-          <h2 id={headingId} className="truncate text-base font-semibold">
-            {field.label || "Untitled field"}
-          </h2>
-          <p className="text-xs text-muted-foreground">
-            <span>Type:</span> {typeLabel}
-          </p>
-          {typeFixedReason && (
-            <p className="text-xs text-muted-foreground">{typeFixedReason}</p>
-          )}
+        <div className="flex min-w-0 items-center gap-2.5">
+          <FieldTypeMark type={field.type} />
+          <div className="min-w-0">
+            <h2 id={headingId} className="truncate text-base font-semibold">
+              {field.label || "Untitled field"}
+            </h2>
+            <p className="truncate text-xs text-muted-foreground">
+              {typeLabel}
+              {/* A field with no name anywhere yet has no path to show. */}
+              {path !== "" && (
+                <>
+                  {" · "}
+                  <code className="font-mono">{path}</code>
+                </>
+              )}
+            </p>
+            {typeFixedReason && (
+              <p className="text-xs text-muted-foreground">{typeFixedReason}</p>
+            )}
+          </div>
         </div>
         <div className="flex shrink-0 items-center gap-1">
           {actions}
@@ -138,13 +193,21 @@ export function FieldSettingsPanel({
 
       <Tabs
         value={tab}
-        onValueChange={value => setTab(value as FieldSettingsTab)}
+        onValueChange={openTab}
         className="flex min-h-0 flex-1 flex-col"
       >
-        {/* Scrolls sideways where the panel is too narrow for five tabs (a
-            phone, a card), rather than cutting the last ones off. */}
-        <TabsList scrollable className="mt-3 justify-start px-4">
-          {TABS.map(each => (
+        {/* Every tab on one row with nothing scrolling sideways; where the
+            panel is too narrow even for that (a phone), one menu button
+            naming the open tab. Only the tabs the surface fills. */}
+        <TabsList
+          fit={{
+            value: tab,
+            onValueChange: openTab,
+            label: "Field settings sections",
+          }}
+          className="mt-3 px-4"
+        >
+          {TABS.filter(each => shown.has(each.value)).map(each => (
             <TabsTrigger key={each.value} value={each.value}>
               {each.label}
             </TabsTrigger>
@@ -165,8 +228,11 @@ export function FieldSettingsPanel({
               checkName={surface.checkName}
               deriveName={surface.deriveName}
               nameFixedReason={fixedReason(surface.fixed, "name", saved)}
-              apiPath={fieldApiPath(ancestors, field)}
+              words={words}
+              nameAction={nameAction}
               width={surface.widthSetting !== false}
+              // The type's own settings mark its default where they say so.
+              defaultValue={typeSettings?.definesDefault !== true}
               defining={
                 Defining && (
                   <TypeOwnSettings readOnly={readOnly}>
@@ -180,47 +246,57 @@ export function FieldSettingsPanel({
               {additions("general")}
             </GeneralTab>
           </TabsContent>
-          <TabsContent value="validation">
-            <div className="space-y-4">
-              <ValidationTab
+          {/* A tab the surface does not fill has no panel either. */}
+          {shown.has("validation") && (
+            <TabsContent value="validation">
+              <div className="space-y-4">
+                <ValidationTab
+                  surface={surface.surface}
+                  field={field}
+                  readOnly={readOnly}
+                  onChange={onChange}
+                  narrow={surface.validationRules}
+                />
+                {additions("validation")}
+              </div>
+            </TabsContent>
+          )}
+          {shown.has("display") && (
+            <TabsContent value="display">
+              <DisplayTab
                 surface={surface.surface}
                 field={field}
                 readOnly={readOnly}
                 onChange={onChange}
-                narrow={surface.validationRules}
-              />
-              {additions("validation")}
-            </div>
-          </TabsContent>
-          <TabsContent value="display">
-            <DisplayTab
-              surface={surface.surface}
-              field={field}
-              readOnly={readOnly}
-              onChange={onChange}
-              switches={surface.displaySwitches !== false}
-            >
-              {additions("display")}
-            </DisplayTab>
-          </TabsContent>
-          <TabsContent value="conditions">
-            <div className="space-y-4">
-              <ConditionsContent
-                conditions={surface.conditions}
-                control={surfaceControl}
-              />
-              {additions("conditions")}
-            </div>
-          </TabsContent>
-          <TabsContent value="advanced">
-            {advanced.length > 0 ? (
-              <div className="space-y-4">{advanced}</div>
-            ) : (
-              <p className="text-sm text-muted-foreground">
-                This field has no advanced settings here.
-              </p>
-            )}
-          </TabsContent>
+                switches={surface.displaySwitches !== false}
+                hiddenHelp={words.hiddenHelp}
+              >
+                {additions("display")}
+              </DisplayTab>
+            </TabsContent>
+          )}
+          {shown.has("conditions") && (
+            <TabsContent value="conditions">
+              <div className="space-y-4">
+                <ConditionsContent
+                  conditions={surface.conditions}
+                  control={surfaceControl}
+                />
+                {additions("conditions")}
+              </div>
+            </TabsContent>
+          )}
+          {shown.has("advanced") && (
+            <TabsContent value="advanced">
+              {advanced.length > 0 ? (
+                <div className="space-y-4">{advanced}</div>
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  This field has no advanced settings here.
+                </p>
+              )}
+            </TabsContent>
+          )}
         </div>
       </Tabs>
     </section>

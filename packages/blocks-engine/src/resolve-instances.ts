@@ -65,6 +65,7 @@ import {
 } from "./resolve-instances-run";
 import { inlineForest } from "./resolve-instances-walk";
 import { withSettingDefaults } from "./setting-defaults";
+import { blockStyleIndex } from "./style/component-style";
 
 export { COMPONENT_UNRESOLVED_REASONS } from "./resolve-instances-contract";
 export type {
@@ -223,6 +224,12 @@ export function resolveComponentInstances(
     maxNodes: limits.maxNodes,
     maxComposedDepth: options.maxComposedDepth ?? MAX_COMPOSED_DEPTH,
     exposures: options.exposures === true,
+    // Read once per resolution: every copy on the page asks it.
+    blockStyles:
+      options.namedClasses === undefined
+        ? undefined
+        : blockStyleIndex(options.namedClasses),
+    readBlockStyle: false,
     carryConditions: options.conditioned === "carry",
     // What is LEFT under the cap, not the cap itself. `maxNodes` bounds a
     // document, and the composed tree IS the document every later pass walks —
@@ -253,5 +260,6 @@ export function resolveComponentInstances(
     unresolved: run.unresolved,
     renamedDomIds: run.renamedDomIds,
     loopsClosed: run.loopsClosed,
+    ...(run.readBlockStyle ? { readsBlockStyles: true as const } : {}),
   };
 }

@@ -21,6 +21,14 @@ import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { TokensPanel } from "./tokens-panel";
 import type { VariableReach, VariablesAccess } from "./variable-usage";
 
+/** The last colour group's own add row, which adds at the end of its list. */
+function lastAddRow(): HTMLElement {
+  const rows = screen.getAllByRole("button", { name: /^Add color to / });
+  const row = rows[rows.length - 1];
+  if (row === undefined) throw new Error("no colour add row");
+  return row;
+}
+
 afterEach(cleanup);
 
 beforeAll(() => {
@@ -146,7 +154,7 @@ function listed(): string[] {
   ].map(name => name.textContent ?? "");
 }
 
-const filter = () => screen.getByRole("radiogroup", { name: "Show colours" });
+const filter = () => screen.getByRole("radiogroup", { name: "Show colors" });
 const option = (name: string) => within(filter()).getByRole("radio", { name });
 
 describe("the Colours tab's usage filter", () => {
@@ -176,6 +184,26 @@ describe("the Colours tab's usage filter", () => {
     expect(listed()).toEqual([]);
   });
 
+  it("says honestly, never as counting, when some pages can't be counted", async () => {
+    const base = access(false);
+    const forGood: VariablesAccess = {
+      ...base,
+      usage: async (ids, signal) => ({
+        ...(await base.usage(ids, signal)),
+        counting: false,
+      }),
+    };
+    render(<Panel usage={forGood} />);
+    fireEvent.click(option("Unused"));
+    expect(
+      await screen.findByText(
+        "Some pages can't be counted, so unused colors can't be listed safely."
+      )
+    ).toBeDefined();
+    expect(screen.queryByText("Counting usage…")).toBeNull();
+    expect(listed()).toEqual([]);
+  });
+
   it("lists under Used on this page what the open page uses, following it as it changes", () => {
     const view = render(
       <Panel usage={access()} usedOnPage={new Set(["color.spare"])} />
@@ -195,7 +223,7 @@ describe("the Colours tab's usage filter", () => {
     render(<Panel usage={access()} />);
     fireEvent.click(option("Unused"));
     await waitFor(() => expect(listed()).toEqual(["Spare", "Button"]));
-    fireEvent.click(screen.getByRole("button", { name: "Add colour" }));
+    fireEvent.click(lastAddRow());
     expect(
       await screen.findByRole("dialog", { name: "Edit New colour" })
     ).toBeDefined();

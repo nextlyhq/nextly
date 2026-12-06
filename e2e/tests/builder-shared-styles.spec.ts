@@ -24,6 +24,7 @@ import {
 } from "./canvas/editor-driver";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
+import { countEveryPage } from "./support/usage-count";
 
 // The homepage Single is reseeded and edited here, as the other builder files
 // do, and the site's shared styles are changed and restored.
@@ -171,13 +172,13 @@ async function groundsOf(page: Page, dark: boolean): Promise<[string, string]> {
 }
 
 /**
- * The Text section's Colour field. Its name carries where its value
- * comes from ("Colour From Card"), so it is matched by its start.
+ * The Text section's Color field. Its name carries where its value
+ * comes from ("Color From Card"), so it is matched by its start.
  */
 const colourField = (page: Page) =>
   page
     .getByRole("region", { name: /^Text(\s?has changes)?$/ })
-    .getByRole("textbox", { name: /^Colour( |$)/ });
+    .getByRole("textbox", { name: /^Color( |$)/ });
 
 test.describe("shared styles on a block", () => {
   test.describe.configure({ timeout: 180_000 });
@@ -256,6 +257,10 @@ test.describe("shared styles on a block", () => {
     await expect(await block(page, B)).toHaveCSS("color", NAVY.rgb);
 
     // The style becomes the target by keyboard, and says how far it reaches.
+    // Every page counted first: the suite's server runs no scheduler, so a
+    // fresh database's pages are counted only when asked, and until then the
+    // reach is a floor ("at least").
+    await countEveryPage(page.request);
     await targetChip(page).focus();
     await page.keyboard.press("Enter");
     await expect(page.getByRole("menu")).toBeVisible();
@@ -268,11 +273,10 @@ test.describe("shared styles on a block", () => {
     await expect(bar(page).getByRole("status")).toHaveText(
       "Now editing shared style Card"
     );
-    await expect(bar(page).locator("[data-shared-reach]")).toContainText(
-      "Shared style · 2 blocks on this page"
-    );
-    await expect(bar(page).locator("[data-shared-reach]")).toContainText(
-      "Changes here change all of them."
+    // Counted across the site, whole: both blocks, on the one page that
+    // holds them.
+    await expect(bar(page).locator("[data-shared-reach]")).toHaveText(
+      "Shared style · used on 2 blocks on 1 page. Changes here change all of them."
     );
 
     // A change to the style reaches both blocks.
@@ -320,7 +324,11 @@ test.describe("shared styles on a block", () => {
 
     // Only Colour holds a value in this test, so the section is its scope.
     const field = page.getByRole("region", { name: /^Text(\s?has changes)?$/ });
-    await expect(field.getByRole("img", { name: "From Card" })).toBeVisible();
+    // The tag beside the label names the shared style; its whole source is
+    // its name and tooltip.
+    const tag = field.getByRole("note", { name: "Comes from Card" });
+    await expect(tag).toBeVisible();
+    await expect(tag).toHaveText("Card");
 
     // Overridden on this block.
     await colourField(page).fill(BLACK.hex);
@@ -330,7 +338,7 @@ test.describe("shared styles on a block", () => {
 
     // Reset shows the style's value again.
     await field
-      .getByRole("button", { name: /^Reset Colour on this block/ })
+      .getByRole("button", { name: /^Reset Color on this block/ })
       .click();
     await expect(await block(page, A)).toHaveCSS("color", NAVY.rgb);
     await expect(field).not.toContainText("Set on this block");
@@ -344,7 +352,7 @@ test.describe("shared styles on a block", () => {
       field.locator('[data-shared-line="move"] [data-shared-line-text]')
     ).toHaveText("Set on this block");
     const moved = styleWrite(page);
-    await field.getByRole("button", { name: "Move Colour to Card" }).click();
+    await field.getByRole("button", { name: "Move Color to Card" }).click();
     await moved;
     expect((await storedClasses(page))?.[0]?.styles).toEqual(colour(BLACK.hex));
     await expect(field).not.toContainText("Set on this block");

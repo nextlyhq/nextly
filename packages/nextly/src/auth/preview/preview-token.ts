@@ -166,6 +166,21 @@ export interface SignPreviewTokenOptions {
    * claiming a row that does not exist would simply never open.
    */
   recorded?: boolean;
+  /**
+   * Whether the preview may also show the latest saved drafts of what the
+   * document EMBEDS (the components it places, and the header and footer it
+   * is drawn inside), not only its own.
+   *
+   * Signed in rather than decided by the route, so whoever holds the link
+   * cannot add it: an ordinary link reads every embedded document published.
+   * It reveals only what its sharer may preview: a route honouring it asks,
+   * per embedded document and on every render, whether the sharer may still
+   * preview that document's draft. An entry's link only: a Single's route
+   * never honours it, so asking for it there is refused at the mint.
+   *
+   * @experimental
+   */
+  embeddedDrafts?: boolean;
 }
 
 export type PreviewVerifyResult =
@@ -205,6 +220,14 @@ export type PreviewVerifyResult =
        * recorded, which no row describes.
        */
       linkId?: string;
+      /**
+       * Present, and `true`, exactly when the link was minted to show the
+       * drafts of what its document embeds
+       * ({@link SignPreviewTokenOptions.embeddedDrafts}).
+       *
+       * @experimental
+       */
+      embeddedDrafts?: true;
     }
   /** Signature, audience, shape, or anything else that makes it not a token. */
   | { valid: false; reason: "invalid" }
@@ -280,6 +303,19 @@ export async function signPreviewToken(
   // Refused rather than defaulted: there is no safe stand-in for "whose
   // permissions is this seen through", and inventing one would authorize a view
   // nobody asked for.
+  if (options.embeddedDrafts === true && isSingleScope(scope)) {
+    throw NextlyError.validation({
+      errors: [
+        {
+          path: "embeddedDrafts",
+          code: "INVALID_FORMAT",
+          message:
+            "Only a collection entry's preview can include embedded drafts.",
+        },
+      ],
+    });
+  }
+
   if (
     typeof options.minter !== "string" ||
     options.minter.trim().length === 0
@@ -318,6 +354,9 @@ export async function signPreviewToken(
     mnt: options.minter,
     gen: options.generation,
     ...(options.recorded === true ? { rec: 1 } : {}),
+    // Absent on every link that did not ask, so those tokens stay
+    // byte-identical to the ones minted before the grant existed.
+    ...(options.embeddedDrafts === true ? { emb: 1 } : {}),
   })
     .setProtectedHeader({ alg: ALGORITHM })
     .setAudience(
@@ -413,6 +452,28 @@ function decodeLink(
 }
 
 /**
+ * What qualifies the document a verified payload names: the language it is
+ * limited to, and whether the drafts of what it embeds may be shown; `null`
+ * when either claim is present and unreadable.
+ *
+ * Present-but-unreadable is NOT the same as absent, for both. An absent
+ * locale covers every locale by design, so silently dropping a malformed one
+ * would widen the grant rather than narrow it, the one direction a scope
+ * check must never fail in. The signer writes the embedded-drafts claim only
+ * as `1`, so anything else is not a token it made.
+ */
+function decodeQualifiers(
+  payload: Record<string, unknown>
+): { locale: string | null; embeddedDrafts: boolean } | null {
+  const localeClaim = payload.loc;
+  const locale = readString(localeClaim);
+  if (localeClaim !== undefined && locale === null) return null;
+  const embeddedClaim = payload.emb;
+  if (embeddedClaim !== undefined && embeddedClaim !== 1) return null;
+  return { locale, embeddedDrafts: embeddedClaim === 1 };
+}
+
+/**
  * Check a preview token and report the ONE document it authorizes.
  *
  * Returns a result rather than throwing, matching the session verifier: a
@@ -460,15 +521,9 @@ export async function verifyPreviewToken(
     typeof payload.exp === "number" ? new Date(payload.exp * 1000) : null;
   if (expiresAt === null) return { valid: false, reason: "invalid" };
 
-  // Present-but-unreadable is NOT the same as absent. An absent locale covers
-  // every locale by design, so silently dropping a malformed one would widen
-  // the grant rather than narrow it — the one direction a scope check must
-  // never fail in.
-  const localeClaim = payload.loc;
-  const locale = readString(localeClaim);
-  if (localeClaim !== undefined && locale === null) {
-    return { valid: false, reason: "invalid" };
-  }
+  const qualifiers = decodeQualifiers(payload);
+  if (qualifiers === null) return { valid: false, reason: "invalid" };
+  const { locale, embeddedDrafts } = qualifiers;
 
   const minter = readString(payload.mnt);
 
@@ -482,6 +537,7 @@ export async function verifyPreviewToken(
     expiresAt,
     issuedAt: link.issuedAt,
     ...(link.linkId === undefined ? {} : { linkId: link.linkId }),
+    ...(embeddedDrafts ? { embeddedDrafts: true as const } : {}),
   };
 }
 

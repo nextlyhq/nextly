@@ -19,6 +19,7 @@ import migration10 from "./20261112_193109_764_seed_composition_graph_lock";
 import migration11 from "./20261117_054612_570_create_binding_uses_table";
 import migration12 from "./20261117_132736_174_reset_binding_uses_fill";
 import migration13 from "./20261117_184525_129_add_class_usage_blocks";
+import migration14 from "./20261203_201140_255_create_form_usage_table";
 
 export const migrations: PluginMigration[] = [
   migration0,
@@ -35,4 +36,5 @@ export const migrations: PluginMigration[] = [
   migration11,
   migration12,
   migration13,
+  migration14,
 ];

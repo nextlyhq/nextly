@@ -36,7 +36,7 @@ import {
   vi,
 } from "vitest";
 
-import { useEditorState, type EditorState } from "../editor-state";
+import { useEditorState, type EditorState } from "../store/editor-state";
 import { InspectorPanel } from "./inspector-panel";
 
 beforeAll(() => {
@@ -170,9 +170,11 @@ describe("Find a setting", () => {
     // The panel stays on Style, and every tab says how many it holds.
     expect(tab("Style").getAttribute("data-state")).toBe("active");
     for (const name of ["Content", "Style", "Advanced"]) {
-      expect(
-        tab(name).querySelector(".nx-inspector__tab-count")
-      ).not.toBeNull();
+      const count = tab(name).querySelector(".nx-inspector__tab-count");
+      expect(count).not.toBeNull();
+      // Placed from the tab's own words, so it sits beside them.
+      expect(count?.parentElement?.className).toBe("nx-inspector__tab-label");
+      expect(count?.parentElement?.textContent).toMatch(new RegExp(`^${name}`));
     }
   });
 
@@ -181,7 +183,7 @@ describe("Find a setting", () => {
     openTab("Style");
     type("nofollow");
     expect(shownPanel().textContent).toContain("No setting matches here.");
-    // A Button's Link relationship is an HTML detail, in Advanced.
+    // A Button's Tell search engines is an HTML detail, in Advanced.
     fireEvent.click(
       within(shownPanel()).getByRole("button", { name: "1 in Advanced" })
     );
@@ -192,7 +194,7 @@ describe("Find a setting", () => {
       slot => !slot.hasAttribute("hidden") && slot.childElementCount > 0
     );
     expect(kept).toHaveLength(1);
-    expect(kept[0]?.textContent).toContain("Link relationship");
+    expect(kept[0]?.textContent).toContain("Tell search engines");
   });
 
   it("says when no tab has a match", () => {
@@ -372,7 +374,7 @@ describe("Style while filtered", () => {
     if (size.getAttribute("aria-expanded") !== "true") fireEvent.click(size);
     const width = () =>
       shownPanel().querySelector<HTMLInputElement>(
-        '[data-property="width"] input'
+        '[data-property="maxWidth"] input'
       )!;
     fireEvent.change(width(), { target: { value: "wide" } });
     fireEvent.blur(width());
@@ -382,12 +384,12 @@ describe("Style while filtered", () => {
   });
 });
 
-describe("a Section's Height presets over its min height", () => {
-  it("stay shown for a search that finds them", () => {
+describe("a Section's Full screen over its min height", () => {
+  it("stays shown for a search that finds it", () => {
     mount("section");
     openTab("Style");
     type("full screen");
-    const preset = screen.getByRole("radio", { name: "Full screen" });
+    const preset = screen.getByRole("button", { name: "Full screen" });
     expect(preset.closest("[hidden]")).toBeNull();
   });
 });

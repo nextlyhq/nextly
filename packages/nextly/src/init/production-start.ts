@@ -8,7 +8,8 @@
  * against the database leaves it as the deployment that migrated it left it.
  * Its only writes are its own: the setup token, the seals of stored secrets,
  * on SQLite the journal mode, and after it resolves the email templates'
- * reconciliation and on SQLite the one-time timestamp repair. A development
+ * reconciliation, on SQLite the one-time timestamp repair, and on its first
+ * start the site's first-start time in `nextly_meta`. A development
  * start (`next dev`) keeps the live sync, writing the bookkeeping from the
  * configuration as it changes.
  *

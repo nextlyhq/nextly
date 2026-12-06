@@ -106,6 +106,37 @@ describe("getProviderDefaults", () => {
   });
 });
 
+describe("getProviderDefaults inside next build", () => {
+  it("waits 30 s or more, under Next.js's 60 s page limit, for every provider on Vercel and off it", () => {
+    for (const serverless of [true, false]) {
+      for (const provider of ["standard", "neon", "supabase"] as const) {
+        const wait = getProviderDefaults(provider, {
+          serverless,
+          build: true,
+        }).connectionTimeoutMs;
+        expect(wait).toBeGreaterThanOrEqual(30_000);
+        expect(wait).toBeLessThan(60_000);
+      }
+    }
+  });
+
+  it("keeps every other setting where the build runs", () => {
+    for (const serverless of [true, false]) {
+      for (const provider of ["standard", "neon", "supabase"] as const) {
+        const running = getProviderDefaults(provider, { serverless });
+        const building = getProviderDefaults(provider, {
+          serverless,
+          build: true,
+        });
+        expect({ ...building, connectionTimeoutMs: 0 }).toEqual({
+          ...running,
+          connectionTimeoutMs: 0,
+        });
+      }
+    }
+  });
+});
+
 describe("getProviderDefaults inside serverless functions", () => {
   it("gives every provider the serverless pool: 3 connections, none kept, 5 s idle", () => {
     for (const provider of ["standard", "neon", "supabase"] as const) {
@@ -118,7 +149,7 @@ describe("getProviderDefaults inside serverless functions", () => {
     }
   });
 
-  it("keeps each provider's other settings", () => {
+  it("keeps each provider's other settings, and waits 5 s for a connection except on Neon", () => {
     for (const provider of ["standard", "neon", "supabase"] as const) {
       const own = getProviderDefaults(provider);
       const serverless = getProviderDefaults(provider, { serverless: true });
@@ -127,8 +158,13 @@ describe("getProviderDefaults inside serverless functions", () => {
         poolMax: 3,
         poolMin: 0,
         idleTimeoutMs: 5000,
+        // Neon keeps its own: the same setting bounds opening a connection,
+        // and a Neon compute waking from suspend needs longer.
+        connectionTimeoutMs: provider === "neon" ? 20000 : 5000,
       });
     }
+    // The serverless wait is shorter than a long-running server's.
+    expect(getProviderDefaults("standard").connectionTimeoutMs).toBe(15000);
   });
 
   it("leaves a long-running server's pool as the provider sets it", () => {

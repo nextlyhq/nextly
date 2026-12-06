@@ -28,7 +28,7 @@ import type {
   ContentServices,
   LoopCollection,
 } from "../inspector/content/content-services";
-import { radioGroupStep } from "../roving-radios";
+import { radioGroupStep } from "../shared/roving-radios";
 
 import {
   planStartingList,

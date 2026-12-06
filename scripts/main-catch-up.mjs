@@ -58,8 +58,9 @@ export const WORKFLOWS = {
     "Browser tests (PostgreSQL)",
     "Browser tests (MySQL)",
     // Not in CI gate (it does not block a merge), but a commit whose browser
-    // suite never reached a verdict is not tested.
-    "Browser tests",
+    // suite never reached a verdict is not tested. Every part of it, by the
+    // prefix its parts' names share.
+    "Browser tests part (",
   ],
   "integration.yml": [
     "Integration (postgres) shard (1)",
@@ -68,6 +69,9 @@ export const WORKFLOWS = {
     "Integration (postgres) shard (4)",
     "Integration (postgres) shard (5)",
     "Integration (postgres) shard (6)",
+    "Integration (postgres) shard (7)",
+    "Integration (postgres) shard (8)",
+    "Integration (postgres) shard (9)",
     "Integration (mysql) shard (1)",
     "Integration (mysql) shard (2)",
     "Integration (mysql) shard (3)",
@@ -75,6 +79,9 @@ export const WORKFLOWS = {
     "Integration (mysql) shard (5)",
     "Integration (mysql) shard (6)",
     "Integration (mysql) shard (7)",
+    "Integration (mysql) shard (8)",
+    "Integration (mysql) shard (9)",
+    "Integration (mysql) shard (10)",
     "Integration (sqlite) shard (1)",
     "Integration (sqlite) shard (2)",
     "Integration (sqlite) shard (3)",

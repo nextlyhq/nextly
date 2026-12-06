@@ -66,35 +66,40 @@ export interface FieldTypeCatalogEntry<T extends string = FieldType> {
   icon: string;
 }
 
-/** Every built-in field type, described once. */
+/**
+ * Every built-in field type, described once. Each name and one-line
+ * description is in plain words, of what a person puts in the field rather
+ * than how it is built ("Yes or no: A single switch", not a boolean rendered
+ * as a checkbox), and every surface that offers a type shows the same ones.
+ */
 export const FIELD_TYPE_CATALOG: readonly FieldTypeCatalogEntry[] = [
   // Basic
   {
     type: "text",
     label: "Text",
     category: "Basic",
-    hint: "Single-line input",
+    hint: "One line, like a name or a title",
     icon: "Type",
   },
   {
     type: "textarea",
     label: "Long text",
     category: "Basic",
-    hint: "Multi-line input",
+    hint: "A few lines of plain text",
     icon: "AlignLeft",
   },
   {
     type: "richText",
     label: "Rich text",
     category: "Basic",
-    hint: "Lexical rich-text editor",
+    hint: "Headings, links and lists",
     icon: "Edit",
   },
   {
     type: "email",
     label: "Email",
     category: "Basic",
-    hint: "Validated email address",
+    hint: "An address, checked as you type",
     icon: "Mail",
   },
   {
@@ -108,7 +113,7 @@ export const FIELD_TYPE_CATALOG: readonly FieldTypeCatalogEntry[] = [
     type: "number",
     label: "Number",
     category: "Basic",
-    hint: "Integer or decimal",
+    hint: "Whole or decimal, with limits",
     icon: "Hash",
   },
   {
@@ -123,49 +128,49 @@ export const FIELD_TYPE_CATALOG: readonly FieldTypeCatalogEntry[] = [
     type: "code",
     label: "Code",
     category: "Advanced",
-    hint: "Code with syntax highlighting",
+    hint: "Code with highlighting",
     icon: "Code",
   },
   {
     type: "date",
     label: "Date",
     category: "Advanced",
-    hint: "Date or datetime",
+    hint: "A day, with or without a time",
     icon: "Calendar",
   },
   {
     type: "select",
-    label: "Select",
+    label: "Dropdown",
     category: "Advanced",
-    hint: "Dropdown of options",
+    hint: "Pick one from a list you set",
     icon: "List",
   },
   {
     type: "radio",
-    label: "Radio",
+    label: "Radio buttons",
     category: "Advanced",
-    hint: "One choice from a set",
+    hint: "Pick one, every option in view",
     icon: "Circle",
   },
   {
     type: "checkbox",
-    label: "Checkbox",
+    label: "Yes or no",
     category: "Advanced",
-    hint: "Boolean rendered as a checkbox",
+    hint: "A single switch",
     icon: "CheckSquare",
   },
   {
     type: "json",
     label: "JSON",
     category: "Advanced",
-    hint: "Raw JSON value",
+    hint: "Any value, stored as is",
     icon: "Braces",
   },
   {
     type: "chips",
     label: "Tags",
     category: "Advanced",
-    hint: "Free-form list of strings",
+    hint: "A list of short words",
     icon: "Tags",
   },
   // Media
@@ -173,7 +178,7 @@ export const FIELD_TYPE_CATALOG: readonly FieldTypeCatalogEntry[] = [
     type: "upload",
     label: "Image or file",
     category: "Media",
-    hint: "An uploaded file or image",
+    hint: "From the media library",
     icon: "Upload",
   },
   // Relational
@@ -181,7 +186,7 @@ export const FIELD_TYPE_CATALOG: readonly FieldTypeCatalogEntry[] = [
     type: "relationship",
     label: "Link to entries",
     category: "Relational",
-    hint: "Link to records in another collection",
+    hint: "Entries of another collection, like an author",
     icon: "Link2",
   },
   // Structured
@@ -189,14 +194,14 @@ export const FIELD_TYPE_CATALOG: readonly FieldTypeCatalogEntry[] = [
     type: "repeater",
     label: "Repeating rows",
     category: "Structured",
-    hint: "Repeating group of fields",
+    hint: "A list of rows, each with its own fields",
     icon: "Layers",
   },
   {
     type: "group",
     label: "Group",
     category: "Structured",
-    hint: "Nested set of fields",
+    hint: "Fields kept together under a heading",
     icon: "FolderOpen",
   },
   {
@@ -206,7 +211,7 @@ export const FIELD_TYPE_CATALOG: readonly FieldTypeCatalogEntry[] = [
     type: STORAGE_FORMAT.fieldType,
     label: "Field group",
     category: "Structured",
-    hint: "Embed a reusable field group",
+    hint: "A saved set of fields you reuse",
     icon: "Puzzle",
   },
 ];
@@ -861,20 +866,29 @@ const FIELD_TYPE_SYNONYMS: Readonly<
   >
 > = {
   text: ["string", "title", "name", "heading", "short text"],
-  textarea: ["paragraph", "multi-line", "excerpt", "summary", "plain text"],
+  textarea: [
+    "paragraph",
+    "multi-line",
+    "excerpt",
+    "summary",
+    "plain text",
+    "description",
+  ],
   // "Editor" is what the picker called this before it was named rich text.
   richText: ["editor", "wysiwyg", "body", "content", "markdown", "html"],
   email: ["mail", "e-mail", "contact"],
   password: ["secret", "credential"],
   number: ["integer", "decimal", "float", "price", "amount", "count"],
-  code: ["snippet", "script", "embed", "source"],
+  code: ["snippet", "script", "embed", "source", "html"],
   icon: ["symbol", "glyph", "emoji", "pictogram"],
-  date: ["time", "datetime", "calendar", "day", "timestamp"],
+  date: ["time", "datetime", "calendar", "day", "timestamp", "when"],
+  // "Select" is this type's earlier name and its id.
   select: ["dropdown", "choice", "option", "enum"],
   radio: ["radio buttons", "choice", "option", "one of"],
+  // "Checkbox" is this type's earlier name and its id.
   checkbox: ["boolean", "toggle", "switch", "yes or no", "true or false"],
   json: ["raw", "object", "data"],
-  chips: ["tags", "keywords", "labels"],
+  chips: ["tags", "keywords", "labels", "list"],
   // "Media" is this type's earlier name; image, photo and file are what
   // people look for.
   upload: ["media", "image", "photo", "picture", "file", "attachment", "pdf"],
@@ -885,8 +899,8 @@ const FIELD_TYPE_SYNONYMS: Readonly<
   group: ["object", "section", "nested", "fieldset"],
   // A field group is stored under two spellings; both, and the word the
   // admin used before "field group", find it.
-  component: ["fieldGroup", "field group", "reusable"],
-  fieldGroup: ["component", "field group", "reusable"],
+  component: ["fieldGroup", "field group", "reusable", "seo"],
+  fieldGroup: ["component", "field group", "reusable", "seo"],
   url: ["link", "website", "web address", "href"],
   phone: ["telephone", "mobile", "cell"],
   time: ["clock", "hour", "minute"],

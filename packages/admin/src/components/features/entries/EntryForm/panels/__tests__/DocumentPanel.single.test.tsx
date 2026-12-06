@@ -1,12 +1,14 @@
 /**
  * A Single's side panel: what it is, then Status and Publishing
  * where they apply, then when it was last changed and by whom, then the
- * sections plugins add, then "For developers" with its API address and ID.
+ * sections plugins add, then its "Details" with its API address and ID,
+ * last, under that name on both screens.
  *
  * The property separating this from a plausible broken panel is the ORDER,
- * with sections a plugin anchors after Details: "For developers" keeps
- * Details' place, so a section placed `after: "details"` stays straight
- * under it, and "Last changed" stays above every plugin section.
+ * with sections a plugin anchors after Details: Details ends the panel, a
+ * section placed `after: "details"` straight above it (the order the place
+ * answers, `placedPanelOrder`), and "Last changed" stays above every plugin
+ * section.
  */
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -136,12 +138,12 @@ afterEach(() => {
 });
 
 describe("a Single's side panel", () => {
-  it("with nothing else, reads what it is, when it last changed and by whom, then For developers", () => {
+  it("with nothing else, reads what it is, when it last changed and by whom, then Details", () => {
     singlePanel();
     expect(sectionTitles()).toEqual([
       "What this is",
       "Last changed",
-      "For developers",
+      "Details",
     ]);
     expect(section("What this is")).toHaveTextContent(
       "One entry the site uses in one place. There's only ever one Contact details."
@@ -149,15 +151,15 @@ describe("a Single's side panel", () => {
     expect(section("Last changed")).toHaveTextContent(
       "2 hours ago by Ana Lopez"
     );
-    // Details' own rows are an entry's: a Single says its last change once.
-    expect(screen.queryByRole("region", { name: "Details" })).toBeNull();
+    // An entry's dates are not a Single's: it says its last change once.
+    expect(screen.queryByText("For developers")).toBeNull();
     expect(screen.queryByText("Created")).toBeNull();
     expect(screen.queryByText("Updated")).toBeNull();
   });
 
-  it("shows API, then ID, each with a copy, under For developers", () => {
+  it("shows API, then ID, each with a copy, under Details", () => {
     singlePanel();
-    const developers = section("For developers");
+    const developers = section("Details");
     const labels = within(developers)
       .getAllByRole("term")
       .map(term => term.textContent);
@@ -213,7 +215,7 @@ describe("a Single's side panel", () => {
       "Status",
       "Publishing",
       "Last changed",
-      "For developers",
+      "Details",
     ]);
   });
 
@@ -230,7 +232,7 @@ describe("a Single's side panel", () => {
     expect(sectionTitles()).toEqual([
       "What this is",
       "Last changed",
-      "For developers",
+      "Details",
     ]);
   });
 
@@ -313,7 +315,7 @@ describe("a Single's side panel", () => {
     expect(time?.getAttribute("title")).toMatch(/2026/);
   });
 
-  it("keeps a section anchored after Details straight under For developers, and Last changed above every plugin section", () => {
+  it("keeps a section anchored after Details straight above it, Details last, and Last changed above every plugin section", () => {
     const order: PanelOrderEntry[] = [
       { kind: "builtIn", name: "status" },
       { kind: "builtIn", name: "publishing" },
@@ -325,8 +327,8 @@ describe("a Single's side panel", () => {
         title: "Notes",
         component: SEARCH,
       },
-      { kind: "builtIn", name: "details" },
-      // The SEO plugin's line, placed `after: "details"` at single.edit.
+      // The SEO plugin's line, placed `after: "details"` at single.edit,
+      // and Details moved after it, as the place's order answers.
       {
         kind: "section",
         id: "nextlyhq-plugin-seo.single-status",
@@ -334,14 +336,15 @@ describe("a Single's side panel", () => {
         title: "Search",
         component: SEARCH,
       },
+      { kind: "builtIn", name: "details" },
     ];
     singlePanel({ panelOrder: order, placedSectionProps: sectionProps });
     expect(sectionTitles()).toEqual([
       "What this is",
       "Last changed",
       "Notes",
-      "For developers",
       "Search",
+      "Details",
     ]);
   });
 });

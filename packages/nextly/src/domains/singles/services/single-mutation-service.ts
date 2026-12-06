@@ -152,6 +152,7 @@ import { refuseWriteIfRemovedFromCode } from "../../dynamic-collections/services
 import {
   keepDeniedAtStoredOnUpdate,
   keepDeniedFieldGroupsInDraft,
+  unreadBy,
   withStoredFieldGroups,
 } from "../../field-groups/field-group-write-access";
 import { passwordReachOf } from "../../field-groups/password-reach";
@@ -191,6 +192,7 @@ import {
   publishesPerLanguage,
   storesPerLanguage,
 } from "../../i18n/per-language-storage";
+import { forgetRemovedRowsSuggestions } from "../../i18n/pipeline/suggestion-rows";
 import {
   assertClaimsAllowed,
   assertCopySources,
@@ -198,6 +200,10 @@ import {
   type ProvenanceClaims,
 } from "../../i18n/provenance/provenance-claims";
 import { discardDraftProvenance } from "../../i18n/provenance/record-provenance";
+import {
+  assertSourcesEligible,
+  refuseTranslatedCreate,
+} from "../../i18n/provenance/translated-sources";
 import {
   configuredLocale,
   isValidLocale,
@@ -218,7 +224,10 @@ import {
   resolveCompanionReadiness,
   resolveCompanionSchemaReadiness,
 } from "../../i18n/runtime/companion-readiness";
-import { withComponentShapes } from "../../i18n/runtime/component-shapes";
+import {
+  withComponentShapes,
+  withComponentShapesOf,
+} from "../../i18n/runtime/component-shapes";
 import { languageIsLive } from "../../i18n/runtime/language-lifecycle";
 import {
   assembleStoredValue,
@@ -287,6 +296,7 @@ import {
   SHARED_DRAFT_SLOT,
   sharedFieldsJudged,
   storePartDrafts,
+  withPendingChange,
 } from "../../versions/part-drafts";
 import {
   languagesTold,
@@ -398,7 +408,8 @@ import {
   dropRemovedRowsText,
   recordSingleProvenance,
   singleProvenanceRecorded,
-  singleSourceTextKept,
+  singleSuggestionsKept,
+  singleSourcePruning,
   type SingleProvenanceDeps,
 } from "./single-provenance";
 import {
@@ -785,18 +796,20 @@ export class SingleMutationService extends BaseService {
    * (`assignRepeaterRowIds`). `stored` is the document as stored, hashes
    * included; a translated container's stored value is the write language's
    * row of the translations table. `undefined` where the fields hold neither
-   * a password nor a repeater, so such an update reads nothing more.
+   * a password nor a repeater, so such an update reads nothing more; read
+   * whatever they hold where no `reach` is given.
    */
   private async storedContainersForWrite(args: {
     stored: Record<string, unknown>;
     fields: Parameters<typeof carryStoredPasswords>[2];
-    reach: FieldGroupReach;
+    reach?: FieldGroupReach;
     companion: CompanionSchema | null;
     writeLocale: string | undefined;
     documentId: string;
     mainTableName: string;
   }): Promise<Record<string, unknown> | undefined> {
     if (
+      args.reach !== undefined &&
       !reachesPasswordField(args.fields, args.reach) &&
       !reachesRepeaterField(args.fields, args.reach)
     ) {
@@ -858,6 +871,67 @@ export class SingleMutationService extends BaseService {
       if (value !== undefined) translated[field.name] = value;
     }
     return { ...args.stored, ...translated };
+  }
+
+  /**
+   * The Single in the language a save of it writes, its containers' text with
+   * their structure, as its editors are shown it: with the change it holds in
+   * that language, where it keeps one, and none of its password hashes.
+   */
+  private async asItsEditorsSeeIt(args: {
+    slug: string;
+    singleMeta: DynamicSingleRecord;
+    stored: Record<string, unknown>;
+    companion: CompanionSchema | null;
+    writeLocale: string | undefined;
+    locale: string | undefined;
+  }): Promise<Record<string, unknown>> {
+    const { singleMeta, stored } = args;
+    const documentId = String(stored.id);
+    const inLanguage =
+      (await this.storedContainersForWrite({
+        stored,
+        fields: singleMeta.fields,
+        // The text a component held inside a container keeps per language, too.
+        companion: await withComponentShapesOf(args.companion),
+        writeLocale: args.writeLocale,
+        documentId,
+        mainTableName: singleMeta.tableName,
+      })) ?? stored;
+    const fields = singleMeta.fields ?? [];
+    // By the rule every read of "the draft" uses, so a pending change no read
+    // shows (one held before the Single could no longer hold it) lends the
+    // save nothing its writer was not shown.
+    const overlay =
+      singleMeta.versions?.drafts?.enabled === true
+        ? resolveDraftOverlay({
+            ...draftDocumentFacts(singleMeta),
+            entityKind: "single",
+            fields,
+            componentSchemas: await resolveComponentSchemas(fields),
+            includeWorkingDraft: true,
+            // A writer who may update the Single may edit it.
+            callerMayEdit: true,
+            requestLocale: args.locale ?? null,
+            defaultLocale: this.localization?.defaultLocale ?? null,
+          })
+        : undefined;
+    const seen = overlay?.overlay
+      ? await withPendingChange(
+          new VersionsRepository(this.adapter),
+          { scopeKind: "single", scopeSlug: args.slug, entryId: documentId },
+          overlay.draftLocale,
+          inLanguage,
+          singleMeta.fields
+        )
+      : inLanguage;
+    const shown = detachData(seen);
+    stripPasswordFieldValues(
+      shown,
+      singleMeta.fields,
+      await passwordReachOf(singleMeta.fields, this.fieldGroupDataService)
+    );
+    return shown;
   }
 
   /**
@@ -1612,10 +1686,39 @@ export class SingleMutationService extends BaseService {
             await discardDraftProvenance(
               tx,
               { ...discardedRef, locale: draftLocale },
-              (await singleSourceTextKept(this.provenanceDeps, tx))
-                ? tx
-                : undefined
+              await singleSourcePruning(this.provenanceDeps, tx)
             );
+          }
+          // A row only the discarded draft held keeps no suggestion now that
+          // no draft holds it: the save that made the draft protected the row
+          // from its prune, so the live structures are judged again here, on
+          // the same lock, with the draft gone.
+          if (
+            typeof draftLocale === "string" &&
+            singleMeta.localized &&
+            (await singleSuggestionsKept(this.provenanceDeps, tx))
+          ) {
+            const companion = this.translationsOf(singleMeta);
+            const row =
+              companion === null
+                ? undefined
+                : await tx.selectOne<Record<string, unknown>>(
+                    singleMeta.tableName,
+                    {}
+                  );
+            const written =
+              companion === null || row === undefined || row === null
+                ? []
+                : sharedStructuresIn(row, companion.localizedFields);
+            if (written.length > 0) {
+              await forgetRemovedRowsSuggestions(
+                tx,
+                discardedRef,
+                written,
+                () =>
+                  new VersionsRepository(tx).findAllWorkingDrafts(discardedRef)
+              );
+            }
           }
           // The discarded part has nothing unpublished left to review: its
           // review closes with the draft, in this transaction.
@@ -2643,22 +2746,22 @@ export class SingleMutationService extends BaseService {
     // it, and it is never stored, so it is dropped with the version below. Malformed, it is
     // refused as a version is.
     let withoutReview: { reason: string } | undefined;
-    let provenanceClaims: ProvenanceClaims | undefined;
+    // What the body claims about where its translated values came from.
+    let bodyClaims: ProvenanceClaims | undefined;
     try {
       versionCheck = versionCheckFor(data, {
         exempt: releaseRunExemptFor({ scopeKind: "single", scopeSlug: slug }),
       });
       restoredFrom = rawOptions.restoredFrom ?? restoredFromOf(data);
       withoutReview = withoutReviewOfBody(data);
-      // What the save claims about where its translated values came from,
-      // read before the key is dropped with the version below.
-      provenanceClaims = provenanceClaimsOf(data);
+      // Read before the key is dropped with the version below.
+      bodyClaims = provenanceClaimsOf(data);
       assertClaimsAllowed(
-        provenanceClaims,
+        bodyClaims,
         actorForWrite(rawOptions.actor, rawOptions.user)
       );
       // A copy's source must be another of the site's languages, as for a collection's save.
-      assertCopySources(provenanceClaims, {
+      assertCopySources(bodyClaims, {
         configured: this.localization?.locales.map(l => l.code) ?? [],
         target:
           rawOptions.locale === EVERY_LOCALE
@@ -2668,6 +2771,10 @@ export class SingleMutationService extends BaseService {
     } catch (error) {
       return buildSingleErrorResult(error, "Failed to update Single document");
     }
+    // An accepted suggestion's claims are server code's own, over the body's.
+    const provenanceClaims = rawOptions.acceptance
+      ? { ...bodyClaims, ...rawOptions.acceptance.claims }
+      : bodyClaims;
     // The version a client sends back with what it read is the server's to
     // decide, so it is dropped before any hook or gate reads the body.
     data = withoutDocumentVersionKeys(data);
@@ -2910,6 +3017,22 @@ export class SingleMutationService extends BaseService {
         singleMeta.fields,
         singleMeta.tableName
       );
+      // A language the body says a value was translated from must be one it may be, as the caller
+      // may know of it: asked once they may update the Single, and before any hook.
+      const claimed = {
+        claims: bodyClaims,
+        locale: options.locale,
+        defaultLocale: this.localization?.defaultLocale,
+      };
+      if (existingDoc) {
+        await assertSourcesEligible({
+          ...claimed,
+          document: { kind: "single", slug },
+          caller: options,
+        });
+      } else {
+        refuseTranslatedCreate(claimed);
+      }
 
       // 2. Resolve the document to write against. When the Single has never been
       // written, build its default in memory but DO NOT persist it yet. The
@@ -3230,6 +3353,22 @@ export class SingleMutationService extends BaseService {
         });
       const storedLocales = this.localization?.locales.map(l => l.code) ?? [];
       const storedForAccess = await storedFieldGroupsIn(options.locale);
+      const unread = await unreadBy({
+        entity: { kind: "single", slug },
+        id: documentId,
+        stored: () =>
+          this.asItsEditorsSeeIt({
+            slug,
+            singleMeta,
+            stored: existingDeserialized,
+            companion,
+            writeLocale,
+            locale: options.locale,
+          }),
+        fields: fieldConfigs,
+        source: this.fieldGroupDataService,
+        access: singleWriteAccess,
+      });
       // For a conditional write made whole, what this pass takes out or keeps
       // is recorded, and refuses it once every hook has run.
       const { storedPaths, storedValues } =
@@ -3248,6 +3387,7 @@ export class SingleMutationService extends BaseService {
               fields: fieldConfigs,
               source: this.fieldGroupDataService,
               access: singleWriteAccess,
+              unread,
               ownRules: document =>
                 applyFieldWriteAccess({
                   kind: "single",
@@ -6740,6 +6880,9 @@ export class SingleMutationService extends BaseService {
             user: options.user,
             context: sharedContext,
           });
+          // What an accepted suggestion does beside the save, on each attempt
+          // too.
+          await options.acceptance?.onWritten(tx);
           // After the in-transaction phase, whose writes go through this `tx`
           // too, so the after-hooks see what the transaction commits; read
           // only where there are after-hooks to hand it to. Decoded as the
@@ -7779,7 +7922,10 @@ export class SingleMutationService extends BaseService {
       // A container's overlay is recorded with the structure the rewrite put
       // on the main row, as a save records it.
       structures: main,
-      localizedFields: companion.localizedFields,
+      localizedFields: await withComponentShapes(
+        companion.localizedFields,
+        tx.getDrizzle()
+      ),
       languagesTable: companion.companionTableName,
       companionTable: companion.table,
       savedBy: args.actor,

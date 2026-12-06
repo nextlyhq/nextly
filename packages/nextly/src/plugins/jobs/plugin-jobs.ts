@@ -48,6 +48,7 @@ import {
 import type { JobsPassDatabase } from "../../domains/jobs/jobs-runner";
 import type { RunJobsResult } from "../../domains/jobs/run-jobs";
 import { NextlyError } from "../../errors/nextly-error";
+import { runWithRequestScope } from "../../hooks/request-scope";
 
 /**
  * The most a sweep run from a request may spend starting work: the budget the
@@ -108,8 +109,13 @@ export function contextSweepHost(services: {
       const { runSweepNow } = await import("../../domains/jobs/jobs-runner");
       const database = services.database();
       const registry = services.registry();
+      // On nobody's request, as a scheduled pass runs it: the caller and the
+      // HTTP request that started it both left behind, so a hook inside sees
+      // background work rather than the request that asked for it.
       return runDetachedFromRequest(() =>
-        runSweepNow(database, registry, slug, { maxDurationMs })
+        runWithRequestScope(undefined, () =>
+          runSweepNow(database, registry, slug, { maxDurationMs })
+        )
       );
     },
   };

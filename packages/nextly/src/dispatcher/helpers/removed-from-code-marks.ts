@@ -13,7 +13,7 @@
  *
  * Every other entity's body is left exactly as it was, so a client that never
  * heard of the mark reads what it always read; absent means not removed.
- * Builder and plugin entities are never removed from code.
+ * A Builder entity is never removed from code, and nor is a plugin's collection.
  *
  * @module dispatcher/helpers/removed-from-code-marks
  */
@@ -29,7 +29,7 @@ import {
   registryRowRemovedFromCode,
   type RemovableEntityKind,
 } from "../../domains/dynamic-collections/services/removed-from-code-writes";
-import { getHandlerConfig } from "../../route-handler/auth-handler";
+import { getHandlerConfig } from "../../route-handler/handler-config";
 import { DEFAULT_DB_CONFIG } from "../../shared/types/config";
 
 import { getAdapterFromDI } from "./di";

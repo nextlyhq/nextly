@@ -1,6 +1,7 @@
 /**
- * The zones the calendar can be read in, grouped as the zone control offers
- * them, and how each one is named.
+ * The zones the Releases views can be read in, grouped as the zone control
+ * offers them, how each one is named, and the one choice of zone the List,
+ * the Calendar and the Board share.
  *
  * The reader's own zone first, the one the list reads times in. Then the
  * zones the releases on screen were scheduled in: those are the ones this
@@ -10,7 +11,46 @@
  *
  * @module components/features/releases/release-calendar-zones
  */
+import { useMemo, useState } from "react";
+
 import { isValidTimezone } from "@admin/lib/dates/format";
+
+import { readerZone } from "./release-timezone";
+
+/**
+ * The zone the Releases views read their times in, chosen once for all
+ * three.
+ *
+ * Kept by the page rather than by each view: the views are swapped as the
+ * reader switches between them, and a zone each held for itself would reset
+ * to the reader's own at every switch, leaving two colleagues comparing the
+ * page reading different clocks without noticing.
+ */
+export interface ReleaseZoneChoice {
+  /** The zone times are shown in. */
+  zone: string;
+  /** The reader's own zone, where the choice starts. */
+  reader: string;
+  onChange: (zone: string) => void;
+}
+
+/** One zone choice, starting at the reader's own zone. */
+export function useReleaseZoneChoice(): ReleaseZoneChoice {
+  const reader = useMemo(() => readerZone(), []);
+  const [zone, setZone] = useState(reader);
+  return useMemo(() => ({ zone, reader, onChange: setZone }), [zone, reader]);
+}
+
+/**
+ * What a time read in the chosen zone is called beside it: "your time" in
+ * the reader's own zone, otherwise the zone's name, since "your time" would
+ * then be untrue.
+ */
+export function zoneChoiceLabel(choice: ReleaseZoneChoice): string {
+  return choice.zone === choice.reader
+    ? "your time"
+    : zoneDisplayName(choice.zone);
+}
 
 /** One group of the zone control. */
 export interface CalendarZoneGroup {

@@ -52,6 +52,7 @@ import {
   FirstQuestionWatch,
   landingPush,
 } from "../../domains/schema/builder-save/landing-push";
+import { settleKeptPerLanguage } from "../../domains/schema/builder-save/per-language-answers";
 import { pushCarriesValues } from "../../domains/schema/builder-save/push-carries-values";
 import {
   renamedFieldsOf,
@@ -104,6 +105,11 @@ import {
   reconcileBuilderCompanion,
   type BuilderCompanionReconcile,
 } from "../helpers/builder-schema-push";
+import {
+  confirmedDeletionsAnswer,
+  readConfirmedDeletions,
+  withCountedDrops,
+} from "../helpers/confirmed-deletions";
 import { refuseChangeDefinedInCode } from "../helpers/defined-in-code";
 import { buildFullDesiredSchema } from "../helpers/desired-schema";
 import {
@@ -118,6 +124,7 @@ import {
 } from "../helpers/readable-field-owners";
 import { readRequestLocalized } from "../helpers/request-localized";
 import { readRequestedMoves } from "../helpers/request-moves";
+import { respondTypeChangeTargets } from "../helpers/type-change-targets";
 import { requireParam, toNumber } from "../helpers/validation";
 import type { MethodHandler, Params } from "../types";
 
@@ -320,11 +327,7 @@ export const COMPONENTS_METHODS: Record<
       // The site's own field groups or the plugins', as conditions on the
       // same query. Field groups carry no per-reader allowlist, so the
       // plugins' list is the plugins' slugs.
-      const slugLists = await slugListsForOwner(
-        owner,
-        "fieldGroups",
-        undefined
-      );
+      const slugLists = slugListsForOwner(owner, "fieldGroups", undefined);
       const result = await svc.registry.listComponents({
         source: p.source as "code" | "ui" | undefined,
         // 🔴 Filtered by the DATABASE, not by the caller narrowing a page it was already sent.
@@ -524,6 +527,28 @@ export const COMPONENTS_METHODS: Record<
 
   // Preview component schema changes — dry-run diff returning rename candidates
   // and classification. Mirrors previewSchemaChanges in collection-dispatcher.
+  // The type picker's answer for a saved field of a field group, its values kept on component rows.
+  componentTypeChangeTargets: {
+    execute: async (svc, p, body) => {
+      const slug = requireParam(p, "slug", "Component slug");
+      const component = await svc.registry.getComponent(slug);
+      if (!component) {
+        throw NextlyError.notFound({ message: "Field group not found" });
+      }
+      refuseChangeDefinedInCode(component, "component", slug);
+      // A field group's save is applied by its push, which retypes no translations column.
+      return respondTypeChangeTargets({
+        fields: (component.fields ?? []) as unknown as FieldDefinition[],
+        body,
+        builtBy: "fieldGroup",
+        componentRow: true,
+        layout: {
+          perLanguage: storesPerLanguage(component),
+          fileRetypes: false,
+        },
+      });
+    },
+  },
   previewComponentSchemaChanges: {
     execute: async (svc, p, body) => {
       const slug = requireParam(p, "slug", "Component slug");
@@ -683,6 +708,9 @@ export const COMPONENTS_METHODS: Record<
 
       if (!confirmed) throw new Error("Schema changes must be confirmed");
       if (!fields) throw new Error("fields is required in request body");
+      // The counts of removed fields' values the review showed and the person confirmed, compared
+      // by the save just before it deletes them; refused here where malformed.
+      const confirmedDeletions = readConfirmedDeletions(body);
       // Same rules as the ui-schema.json mirror (see api/fields-payload):
       // an invalid field must fail HERE, not only at the file write, or
       // the DB and the committed manifest diverge silently.
@@ -777,9 +805,13 @@ export const COMPONENTS_METHODS: Record<
           assertSchemaVersionMatch(schemaVersion, currentVersion, slug);
           const tableName = component.tableName;
 
-          const legacyBundle = resolutions
-            ? { tableName, byFieldName: resolutions }
-            : undefined;
+          // A removed field whose count the person confirmed is its drop confirmed, as on a
+          // collection's save, unless the field answers itself.
+          const legacyBundle = withCountedDrops(
+            tableName,
+            resolutions ? { tableName, byFieldName: resolutions } : undefined,
+            confirmedDeletions
+          );
 
           const adapter = getAdapterFromDI();
           if (!adapter) throw new Error("Database adapter not initialized");
@@ -1045,10 +1077,35 @@ export const COMPONENTS_METHODS: Record<
             "component",
             companion
           );
+          // The push, then the answers for fields kept per language, which the push's questions, asked
+          // of the main table's columns, never reach: settled once the translations table is in
+          // step, as a Single's push settles its own. A field group's push states no row fills.
+          const pushThenSettle = async () => {
+            const pushed = await pushAndReconcileCompanion(
+              push,
+              desired,
+              "component",
+              companion
+            );
+            await settleKeptPerLanguage(
+              { db: adapter.getDrizzle(), dialect, entity: "field group" },
+              {
+                tableName,
+                localized: isLocalized,
+                oldFields: component.fields,
+                newFields: fields as unknown as FieldDefinition[],
+                eventResolutions,
+                legacy: legacyBundle,
+                fills: undefined,
+                rowFills: undefined,
+                renameResolutions,
+              }
+            );
+            return pushed;
+          };
           const { registryWritten } = await writeBuilderSchemaChange(
             builderSave,
-            () =>
-              pushAndReconcileCompanion(push, desired, "component", companion),
+            pushThenSettle,
             {
               kind: "fieldGroup",
               slug,
@@ -1065,6 +1122,7 @@ export const COMPONENTS_METHODS: Record<
                 ...(acknowledgedConversions === undefined
                   ? {}
                   : { acknowledgedConversions }),
+                ...confirmedDeletionsAnswer(confirmedDeletions),
               },
               // What the push moves beside the table, as a collection's save writes it: a renamed
               // nested field group's rows moved to its new name, and any junction tables.

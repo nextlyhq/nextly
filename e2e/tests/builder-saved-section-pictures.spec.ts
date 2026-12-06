@@ -88,8 +88,17 @@ function railButton(page: Page, name: string): Locator {
 async function openAdd(page: Page): Promise<void> {
   const add = railButton(page, "Add");
   if ((await add.getAttribute("aria-pressed")) !== "true") await add.click();
+  // The panel's tabs show on either tab; its search is named for the tab
+  // open, and the panel may still be on Saved sections from a step before.
+  await expect(page.getByRole("tab", { name: "Blocks" })).toBeVisible();
+}
+
+/** Switch the open Add panel to Saved sections. */
+async function openSavedSections(page: Page): Promise<void> {
+  await page.getByRole("tab", { name: "Saved sections" }).click();
+  // The Saved sections tab names its search for what it adds.
   await expect(
-    page.getByRole("combobox", { name: "Insert a block" })
+    page.getByRole("combobox", { name: "Add a saved section" })
   ).toBeVisible();
 }
 
@@ -130,7 +139,7 @@ async function expectPicturesIn(
   mode: "light" | "dark"
 ): Promise<void> {
   await openAdd(page);
-  await page.getByRole("tab", { name: "Saved sections" }).click();
+  await openSavedSections(page);
   for (const title of titles) {
     await tile(page, title).scrollIntoViewIfNeeded();
     const drawn = drawnPage(page, title);
@@ -220,7 +229,7 @@ test.describe("saved section pictures in the Add panel", () => {
       );
       await expect(page.locator(".nx-insert-panel .nx-picture")).toHaveCount(0);
 
-      await page.getByRole("tab", { name: "Saved sections" }).click();
+      await openSavedSections(page);
       for (const [title, text] of [
         [hero, `Hero heading ${tag}`],
         [pricing, `Pricing heading ${tag}`],

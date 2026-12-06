@@ -27,6 +27,7 @@ import type { DocumentViewMount } from "@admin/components/features/entries/Entry
 import { documentViewMount } from "@admin/components/features/entries/EntryForm/document-view-mount";
 import { DOCUMENT_COLUMN_INSET } from "@admin/components/features/entries/EntryForm/DocumentEditorLayout";
 import { DocumentViewGate } from "@admin/components/features/entries/EntryForm/DocumentViewGate";
+import { PublishPartsSectionsHost } from "@admin/components/features/entries/publish-parts/publish-parts-sections";
 import {
   pageActions,
   useDocumentPublishing,
@@ -42,6 +43,7 @@ import {
   SingleForm,
   type SingleSchema,
 } from "@admin/components/features/singles";
+import { useLanguageAddressRedirect } from "@admin/components/features/translations/page/useLanguageAddressRedirect";
 import {
   CONTENT_MEASURE_LENGTH,
   CONTENT_PAGE_MEASURE,
@@ -50,6 +52,7 @@ import { MeasuredPageFrame } from "@admin/components/layout/MeasuredPageFrame";
 import { PageContainer } from "@admin/components/layout/page-container";
 import { PageErrorFallback } from "@admin/components/shared/error-fallbacks";
 import { EditorOutline } from "@admin/components/shared/loading-frame/outlines";
+import { useMonoFaceReady } from "@admin/components/shared/loading-frame/use-mono-face-ready";
 import { QueryErrorBoundary } from "@admin/components/shared/query-error-boundary";
 import { toast } from "@admin/components/ui";
 import { Link } from "@admin/components/ui/link";
@@ -151,6 +154,10 @@ export default function SingleEditPage({
       ids: slug === undefined ? null : { kind: "single", slug, entryId: null },
     },
   ]);
+  // The monospace face the editor's address and ID are set in, asked for as
+  // the page opens, so it loads beside the page's reads and the editor is
+  // drawn in it rather than in a stand-in it then swaps out.
+  const monoFaceReady = useMonoFaceReady();
 
   // i18n: active content language for this editor. `undefined` = the app's default locale (the
   // backend resolves it). Switching triggers a refetch (useSingleDocument is keyed by locale) and
@@ -168,6 +175,14 @@ export default function SingleEditPage({
     isLoading: isLoadingSchema,
     error: schemaError,
   } = useSingleSchema(slug);
+
+  // Every language but the default is written on its translation page.
+  useLanguageAddressRedirect({
+    document: slug ? { kind: "single", slug } : undefined,
+    localized: schema?.localized === true,
+    view: params?.view,
+    copyingFrom: seedFromLocale,
+  });
 
   const { translateFrom, enterTranslationMode, exitTranslationMode } =
     useTranslationMode({
@@ -406,92 +421,96 @@ export default function SingleEditPage({
     <DocumentViewGate
       missing={documentViewMissing("single", slug, params?.view, schema.fields)}
     >
-      <QueryErrorBoundary fallback={<PageErrorFallback />}>
-        {/* Through the shared frame rather than a bare container: translation
+      {/* Plugins' sections of "Choose what to publish…": registered
+        inside the editor, drawn in the dialog beside it. */}
+      <PublishPartsSectionsHost>
+        <QueryErrorBoundary fallback={<PageErrorFallback />}>
+          {/* Through the shared frame rather than a bare container: translation
           mode asks to suppress `pageFrame` from inside the form, and only this
           component reacts to that. A page that declared its own measure here
           would keep the two-pane translation surface inside the content
           measure while the entry editor beside it took the whole panel. */}
-        <MeasuredPageFrame contentCarriesMeasure>
-          {schedule.dialog}
-          {publishing.dialog}
-          <SingleForm
-            shownCopy={shownCopy}
-            smartPublish={publishing.smartPublish}
-            onPublishOthers={
-              removedFromCode ? undefined : publishing.publishOthers
-            }
-            revealOutline={<SingleEditPageSkeleton />}
-            revealWaiting={partsStartup.pending}
-            /* Under the editor's header, for the reason the entry editor
+          <MeasuredPageFrame contentCarriesMeasure>
+            {schedule.dialog}
+            {publishing.dialog}
+            <SingleForm
+              shownCopy={shownCopy}
+              smartPublish={publishing.smartPublish}
+              onPublishOthers={
+                removedFromCode ? undefined : publishing.publishOthers
+              }
+              revealOutline={<SingleEditPageSkeleton />}
+              revealWaiting={partsStartup.pending || !monoFaceReady}
+              /* Under the editor's header, for the reason the entry editor
              gives. */
-            documentBanner={
-              <>
-                {/* First in the banner order: it changes what every control
+              documentBanner={
+                <>
+                  {/* First in the banner order: it changes what every control
                     below means, as nothing here can be changed. */}
-                {removedFromCode ? (
-                  <RemovedFromCodeNotice
-                    entity={{ kind: "single", label: singleLabel, slug }}
-                    state={schema.removedFromCodeState}
-                    variant="strip"
+                  {removedFromCode ? (
+                    <RemovedFromCodeNotice
+                      entity={{ kind: "single", label: singleLabel, slug }}
+                      state={schema.removedFromCodeState}
+                      variant="strip"
+                    />
+                  ) : null}
+                  <ScheduledReleaseBanner
+                    document={
+                      slug
+                        ? {
+                            scopeKind: "single",
+                            scopeSlug: slug,
+                            entryId: document.id,
+                          }
+                        : undefined
+                    }
+                    onDefaultLocale={!isNonDefaultLocale}
                   />
-                ) : null}
-                <ScheduledReleaseBanner
-                  document={
-                    slug
-                      ? {
-                          scopeKind: "single",
-                          scopeSlug: slug,
-                          entryId: document.id,
-                        }
-                      : undefined
-                  }
-                  onDefaultLocale={!isNonDefaultLocale}
-                />
-                {publishing.notice}
-              </>
-            }
-            // ApiSingle.fields is SchemaField[] (loose `type: string`); SingleSchema
-            // expects FieldConfig[] (discriminated). The runtime payload is the
-            // same; widening here until the schema layer unifies on FieldConfig.
-            schema={schema as unknown as SingleSchema}
-            document={document}
-            /* A Single is a release member exactly as a collection entry is — the
+                  {publishing.notice}
+                </>
+              }
+              // ApiSingle.fields is SchemaField[] (loose `type: string`); SingleSchema
+              // expects FieldConfig[] (discriminated). The runtime payload is the
+              // same; widening here until the schema layer unifies on FieldConfig.
+              schema={schema as unknown as SingleSchema}
+              document={document}
+              /* A Single is a release member exactly as a collection entry is — the
              engine models both and the release detail page links to both — so
              omitting this control here would leave the Single half reachable
              only through the API. With the form's own actions, matching the
              collection editor. */
-            documentActions={
-              removedFromCode
-                ? []
-                : pageActions(publishing, schedule.contributed, pin)
-            }
-            onSubmit={handleSubmit}
-            isSubmitting={isUpdating}
-            onCancel={handleCancel}
-            // i18n: active language + switcher + inline source values for translatable fields.
-            locale={locale}
-            onLocaleChange={changeLocale}
-            {...(seedFromLocale === undefined ? {} : { seedFromLocale })}
-            onSeedHandled={clearSeed}
-            sourceValues={isNonDefaultLocale ? sourceDoc : undefined}
-            translation={{
-              from: translateFrom,
-              sourceDocument: sourceDoc,
-              onEnter: enterTranslationMode,
-              onExit: exitTranslationMode,
-            }}
-            // collections, so the page route owns navigation. Breadcrumbs and
-            // DocumentTabs (Edit / API) are removed; the API view is reachable
-            // via the consolidated dropdown in the system header.
-            onViewApi={() =>
-              navigateTo(buildRoute(ROUTES.SINGLE_API, { slug }))
-            }
-            documentView={singleDocumentView(params)}
-            latest={latest}
-          />
-        </MeasuredPageFrame>
-      </QueryErrorBoundary>
+              documentActions={
+                removedFromCode
+                  ? []
+                  : pageActions(publishing, schedule.contributed, pin)
+              }
+              onSubmit={handleSubmit}
+              isSubmitting={isUpdating}
+              onCancel={handleCancel}
+              // i18n: active language + switcher + inline source values for translatable fields.
+              locale={locale}
+              onLocaleChange={changeLocale}
+              {...(seedFromLocale === undefined ? {} : { seedFromLocale })}
+              onSeedHandled={clearSeed}
+              sourceValues={isNonDefaultLocale ? sourceDoc : undefined}
+              translation={{
+                from: translateFrom,
+                sourceDocument: sourceDoc,
+                onEnter: enterTranslationMode,
+                onExit: exitTranslationMode,
+              }}
+              // collections, so the page route owns navigation. Breadcrumbs and
+              // DocumentTabs (Edit / API) are removed; the API view is reachable
+              // via the consolidated dropdown in the system header.
+              onViewApi={() =>
+                navigateTo(buildRoute(ROUTES.SINGLE_API, { slug }))
+              }
+              documentView={singleDocumentView(params)}
+              latest={latest}
+            />
+          </MeasuredPageFrame>
+        </QueryErrorBoundary>
+      </PublishPartsSectionsHost>
     </DocumentViewGate>
   );
 }

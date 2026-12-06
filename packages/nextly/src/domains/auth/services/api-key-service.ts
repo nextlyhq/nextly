@@ -95,6 +95,7 @@ import type { Logger } from "../../../services/shared";
 import { serializeOnSqlite } from "../../../shared/lib/run-adapter-transaction";
 import type { LastSuperAdminTx } from "../../users/services/last-super-admin";
 import { isPublishWithoutReview } from "../../workflows/permissions";
+import { closeApiKeyExpiryAlert } from "../api-key-expiry-alerts";
 import { mintApiKeyId } from "../lib/api-key-id";
 
 import { refuseLinkingPublicRole } from "./public-role";
@@ -920,6 +921,9 @@ export class ApiKeyService extends BaseService {
       // kind is produced (e.g. fk-violation → 400, not INTERNAL_ERROR).
       throw NextlyError.fromDatabaseError(toDbError(this.dialect, error));
     }
+    // A revoked key is no longer about to expire: close its expiry alert for
+    // everyone who received it. After the revoke, and never failing it.
+    await closeApiKeyExpiryAlert({ id, name: existing.name }, this.logger);
   }
 
   /**

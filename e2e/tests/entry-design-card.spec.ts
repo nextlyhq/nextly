@@ -2,18 +2,23 @@
  * A post's Design card at 1280px, laid out by a real browser.
  *
  * A post drawn by the Posts collection template shows the card in the
- * document panel, headed with the template's name and saying every post uses
- * it. Its Preview opens the post's preview beside the form and folds the
+ * document panel: one line with the template's name, its other actions in the
+ * card's menu. Its Preview opens the post's preview beside the form and folds the
  * panel, the same as the document bar's Preview: the split opens, the panel
  * leaves the screen, and the bar's own Preview reads open. The pane leaves the
  * editor under 600px wide, so the bar has folded its Preview into the
  * document's menu by then, where it offers to hide the pane.
+ *
+ * The card's "Open the … template" opens the template in the builder
+ * previewing the post it was opened from, not the most recent one, under the
+ * template's bar saying how many posts an edit reaches.
  */
 import { expect, type APIRequestContext, type Page } from "@playwright/test";
 
 import { gotoAdmin } from "./support/admin";
+import { mainMenuRow } from "./support/document-bar";
 import { LOCK } from "./support/locks";
-import { test } from "./support/test";
+import { freeDocumentAt, test } from "./support/test";
 
 // Posts have one template, which other files create, design, preview and
 // delete: hold it while this file publishes and reads it.
@@ -50,7 +55,7 @@ async function useThisSite(page: Page, baseURL: string): Promise<void> {
  */
 async function publishedPostsTemplate(
   api: APIRequestContext
-): Promise<{ title: string; restore: () => Promise<void> }> {
+): Promise<{ id: string; title: string; restore: () => Promise<void> }> {
   const made = await api.post(ACTIONS, {
     data: { action: { kind: "create-template", collection: "posts" } },
     headers: await pluginWriteHeaders(api),
@@ -81,6 +86,7 @@ async function publishedPostsTemplate(
   };
   if (!wasPublished) await setStatus("published");
   return {
+    id,
     title,
     restore: async () => {
       if (!wasPublished) await setStatus("draft");
@@ -122,35 +128,101 @@ test("a post's Design card names its template, and its Preview opens beside the 
     if (await show.isVisible()) await show.click();
     await expect(panel).toBeVisible();
     const card = panel.getByRole("region", { name: "Design", exact: true });
+    // One line: the template's name, Preview and View page; giving the post
+    // its own design is in the card's ⋯ menu.
     await expect(card).toContainText(`Design: ${title}`);
-    await expect(card).toContainText(
-      "Every post uses it. Edit the template to change all posts."
-    );
+    await card.getByRole("button", { name: "More design actions" }).click();
     await expect(
-      card.getByRole("button", { name: "Give this post its own design" })
+      page.getByRole("menuitem", { name: /^Give this post its own design/ })
     ).toBeVisible();
+    await page.keyboard.press("Escape");
 
-    // The bar's own pane toggle, which the card's Preview must match.
-    await expect(
-      page.getByTestId("document-bar").locator('[data-preview-lead="pane"]')
-    ).toHaveAttribute("aria-pressed", "false");
+    // The bar's own way to the pane, a row of its main button's menu, which
+    // the card's Preview must match: offered, and not yet open.
+    await expect(await mainMenuRow(page, "Show preview pane")).toBeVisible();
+    await page.keyboard.press("Escape");
     await expect(page.locator('[data-preview-split="open"]')).toHaveCount(0);
 
     await card.getByRole("button", { name: "Preview", exact: true }).click();
 
     await expect(page.locator('[data-preview-split="open"]')).toBeVisible();
     await expect(panel).toHaveCount(0);
-    // The bar's state is the pane's: its Preview, folded into the document's
-    // menu at the editor's width beside the pane, now offers to hide it.
+    // The bar's state is the pane's: its Preview, a row of the main button's
+    // menu, now offers to hide it.
     await expect(page.locator("[data-document-editor-frame]")).toHaveAttribute(
       "data-panel-mode",
       "sheet"
     );
-    await page.getByRole("button", { name: "More actions" }).click();
-    await expect(
-      page.getByRole("menuitem", { name: "Hide preview pane" })
-    ).toBeVisible();
+    await expect(await mainMenuRow(page, "Hide preview pane")).toBeVisible();
     await page.keyboard.press("Escape");
+  } finally {
+    await restore();
+  }
+});
+
+/** A published post of this run with this title, by its id. */
+async function postTitled(
+  api: APIRequestContext,
+  title: string
+): Promise<string> {
+  const created = await api.post(`${API}/collections/posts/entries`, {
+    data: {
+      title,
+      slug: `design-card-open-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      status: "published",
+    },
+  });
+  expect(created.ok(), await created.text()).toBe(true);
+  return ((await created.json()) as { item: { id: string } }).item.id;
+}
+
+test("opening the template from a post's Design card previews that post, under the template's bar", async ({
+  page,
+}, testInfo) => {
+  // The dev server compiles the entry screen and the builder on first use.
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await useThisSite(page, testInfo.project.use.baseURL!);
+  const { id, restore } = await publishedPostsTemplate(page.request);
+  try {
+    // Another file may have held the template open as another author, and a
+    // document someone else holds opens read-only, with no bar.
+    await freeDocumentAt(
+      page.request,
+      { scopeKind: "collection", slug: "templates", entryId: id },
+      "template"
+    );
+    const stamp = Date.now().toString(36);
+    const title = `Opened from ${stamp}`;
+    const postId = await postTitled(page.request, title);
+    // A newer post, so the most recent one is not the post the card is on.
+    await postTitled(page.request, `Newer than ${stamp}`);
+    await gotoAdmin(page, `/collections/posts/${postId}`);
+
+    const panel = page.getByRole("complementary", { name: "Document panel" });
+    const show = page.getByRole("button", { name: "Show document panel" });
+    await expect(show.or(panel)).toBeVisible({ timeout: 30_000 });
+    if (await show.isVisible()) await show.click();
+    const card = panel.getByRole("region", { name: "Design", exact: true });
+    // The card's one line keeps its actions in its menu.
+    await card.getByRole("button", { name: "More design actions" }).click();
+    await page
+      .getByRole("menuitem", { name: /^Open the .+ template$/ })
+      .click();
+
+    await expect(page).toHaveURL(/\/collections\/templates\/[^/]+\/builder/, {
+      timeout: 60_000,
+    });
+    await expect(
+      page.getByRole("button", { name: `Previewing ${title}, published` })
+    ).toBeVisible({ timeout: 60_000 });
+    // One bar: what is edited, how far it reaches, exactly, and the post.
+    const bar = page.getByRole("region", { name: /^Editing the .+ template$/ });
+    await expect(bar).toContainText(/changes show on \d+ posts? · Previewing/, {
+      timeout: 60_000,
+    });
+    await expect(bar).not.toContainText("at least");
+    await expect(page.locator(".nx-preview-strip")).toHaveCount(0);
   } finally {
     await restore();
   }

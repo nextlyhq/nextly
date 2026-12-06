@@ -62,6 +62,10 @@ export {
   // builder's shadow fields read a shadow the same way, so the fields and
   // the check agree on what a part is.
   shadowLayerParts,
+  // A layer colour at an opacity, read and written one way for the fields,
+  // the export and the check alike.
+  shadowColourOpacity,
+  writeShadowColourOpacity,
   // The other direction, public for the same reason. A caller that decoded a
   // name to compare it has to escape it again before writing it back, or a name
   // holding a space or a quote is emitted as tokens the parser reads apart.
@@ -98,6 +102,8 @@ export {
 export type {
   CssValueRejection,
   MayFetchUrl,
+  // What `shadowColourOpacity` returns, named so a caller can hold it.
+  ShadowColourOpacity,
   ShadowPart,
   ShadowPartKind,
 } from "../style/css-value";
@@ -217,6 +223,12 @@ export { sameJsonValue, sameSiteToken } from "../style/same-token";
 // A colour written as a value rather than through a variable, which the
 // inspector marks as not adapted to dark mode.
 export { isRawColour } from "../style/raw-colour";
+// The code name a name as written makes: the one rule for the Design
+// panel's new variable and an imported name with spaces. @experimental
+export { codeNameOf } from "../style/colour-text";
+// One pasted line read as a colour, the reader an imported string goes
+// through too, so Paste colors and import accept the same. @experimental
+export { readColourLine, type ColourLine } from "../style/colour-text";
 // Interop and judgement, both pure: the format other design-token tools read,
 // and the contrast a person needs while a colour picker is open.
 export {
@@ -343,9 +355,15 @@ export type { CompiledDeclarations, Declaration } from "../style/declarations";
 export { cssTextProperties, remapTokenReferences } from "../style/token-remap";
 export type { TokenRemap } from "../style/token-remap";
 
-// What a colour order the site can store is: the stored site style and a
-// design token file's reader ask the same rule.
-export { isColourOrder } from "../style/colour-order";
+// What an order the site can store is: the stored site style and a design
+// token file's reader ask the same rule; and how a list reads it and how a
+// move writes it, which the Design panel and every picker share.
+export {
+  inStoredOrder,
+  isColourOrder,
+  orderWithMove,
+} from "../style/colour-order";
+export type { OrderMove } from "../style/colour-order";
 /**
  * A background overlay's two custom properties, for an editor drawing their
  * controls.
@@ -448,6 +466,20 @@ export {
   TEXT_STYLE_PROPERTIES,
   textStylesOf,
 } from "../style/named-class";
+// A block style's icon: what a block draws beside its text when the style
+// it wears carries one, and the one rule its own icon goes over it by.
+// `@experimental` until button styles with an icon settle.
+export type { IconPlace, IconWearer, StyleIcon } from "../style/style-icon";
+export {
+  classIconOf,
+  drawnIcon,
+  ICON_PLACES,
+  MAX_ICON_ID_LENGTH,
+  NO_ICON,
+  styleIconIssue,
+  styleIconsKey,
+  styleIconsOf,
+} from "../style/style-icon";
 /**
  * @experimental A block type's looks (its named variants: a button's Outline), as the shared
  * styles a site receives, bound to the block type and written before every other shared style.
@@ -478,6 +510,8 @@ export type { StyleQuery, StyleSubject } from "../style/style-origin";
 // The stylesheet every page of a site shares, compiled once and addressed by its content.
 export type { SiteSheetArtifact, SiteSheetInput } from "../style/site-sheet";
 export { compileSiteSheet, compileSiteTokenSheet } from "../style/site-sheet";
+// How the compiler reads a stored row: the renderer asks the same question.
+export { directionRunsAsColumn, displayLinesUp } from "../style/contain-inset";
 // `outranksEntry` is published beside `styleOrigin` because that function
 // cannot answer every form of the question it answers: it is asked once per
 // STATE, so comparing two states' winners falls to the caller. Published, that
@@ -496,7 +530,12 @@ export { BREAKPOINT_AXES } from "../style/breakpoint-axes";
  * two would agree about what a breakpoint IS and disagree about which rows an
  * author defined and in what order they apply.
  */
-export { authoredBreakpoints, inCascadeOrder } from "../style/breakpoint-set";
+export {
+  authoredBreakpoints,
+  breakpointsOrBuiltIn,
+  BUILT_IN_BREAKPOINTS,
+  inCascadeOrder,
+} from "../style/breakpoint-set";
 
 /**
  * The value a size made with Fluid… takes, for a site's fluid range. Public

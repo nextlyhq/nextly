@@ -27,7 +27,11 @@ import { LAYOUT_AREAS, type LayoutArea } from "./collections/areas";
 import { COMPONENTS_SLUG } from "./collections/components";
 import type { DefaultLayoutDirectApi } from "./default-layout/store";
 import { entryOf } from "./entry-reads";
-import { LAYOUT_ID_MAX, LAYOUT_LOCALE_MAX } from "./layout-choices-contract";
+import {
+  LAYOUT_ID_MAX,
+  LAYOUT_LOCALE_MAX,
+  LAYOUT_SEARCH_MAX,
+} from "./layout-choices-contract";
 import {
   DEFAULT_COMPONENT_STORE,
   readingAsUser,
@@ -41,6 +45,7 @@ import {
   SET_AREA_CHOICES_LOCALE_PARAM,
   SET_AREA_CHOICES_PICTURES_PARAM,
   SET_AREA_CHOICES_ROUTE_PATH,
+  SET_AREA_CHOICES_SEARCH_PARAM,
   SET_AREA_CHOICES_SELECTED_PARAM,
   type SetAreaChoice,
   type SetAreaChoicesResponse,
@@ -63,6 +68,7 @@ const SetAreaChoicesQuery = z.object({
   [SET_AREA_CHOICES_SELECTED_PARAM]: optionalText(LAYOUT_ID_MAX),
   // "1" or nothing: the one value the admin sends.
   [SET_AREA_CHOICES_PICTURES_PARAM]: z.literal("1").optional(),
+  [SET_AREA_CHOICES_SEARCH_PARAM]: optionalText(LAYOUT_SEARCH_MAX),
 });
 
 /** What the read reads with: the Direct API's `find`, as the caller. */
@@ -75,6 +81,8 @@ export interface SetAreaChoicesRequest {
   /** The component the set's area holds now, by id, if any. */
   readonly selected: string | undefined;
   readonly pictures: boolean;
+  /** Text the titles must contain, or none to list from the first. */
+  readonly search?: string | undefined;
   readonly store: ComponentStore;
   readonly limits: DocumentLimits;
 }
@@ -121,10 +129,15 @@ export async function readSetAreaChoices(
     select: { id: true, title: true, area: true },
   };
   const read = (filter: {
-    where?: { id: { equals: string } };
+    where?: { id: { equals: string } } | { title: { contains: string } };
     limit: number;
   }) => nextly.find({ ...listing, ...filter });
-  const found = await read({ limit: MAX_SET_AREA_CHOICES });
+  const found = await read({
+    ...(request.search === undefined
+      ? {}
+      : { where: { title: { contains: request.search } } }),
+    limit: MAX_SET_AREA_CHOICES,
+  });
   const listed = found.items
     .map(row => choiceOf(row, request.area))
     .filter((item): item is SetAreaChoice => item !== undefined);
@@ -188,6 +201,7 @@ export function setAreaChoicesRoute(
           SET_AREA_CHOICES_LOCALE_PARAM,
           SET_AREA_CHOICES_SELECTED_PARAM,
           SET_AREA_CHOICES_PICTURES_PARAM,
+          SET_AREA_CHOICES_SEARCH_PARAM,
         ],
         SetAreaChoicesQuery,
         "set area choices route"
@@ -199,6 +213,7 @@ export function setAreaChoicesRoute(
           locale: query[SET_AREA_CHOICES_LOCALE_PARAM],
           selected: query[SET_AREA_CHOICES_SELECTED_PARAM],
           pictures: query[SET_AREA_CHOICES_PICTURES_PARAM] === "1",
+          search: query[SET_AREA_CHOICES_SEARCH_PARAM],
           store,
           limits: limits(),
         })

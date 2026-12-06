@@ -146,7 +146,11 @@ describe("the site's fonts", () => {
     expect(inter.getAttribute("aria-label")).toBe(
       "Inter, 3 styles: Regular 400, Bold 700, Italic 400, from Google Fonts"
     );
-    expect(within(inter).getByText("Aa").style.fontFamily).toBe('"Inter"');
+    // In the site's own Inter, loaded for previews under a name of its own,
+    // so the builder's own Inter is never restyled.
+    expect(within(inter).getByText("Aa").style.fontFamily).toMatch(
+      /^"nx-panel-font-\d+", var\(--font-sans/
+    );
     expect(within(inter).getByText("3 styles")).toBeTruthy();
     expect(within(row(/^Brand,/)).getByText("100\u2013900")).toBeTruthy();
     // The name is cut with an ellipsis when long, so it carries itself whole.
@@ -357,7 +361,10 @@ describe("the font variables", () => {
     panel({ onOpenTokens: vi.fn() });
     const body = row(/^Body/);
     expect(within(body).getByText("Inter")).toBeTruthy();
-    expect(within(body).getByText("Aa").style.fontFamily).toContain("Inter");
+    // The site's hosted Inter in the stack, by its preview-only name.
+    expect(within(body).getByText("Aa").style.fontFamily).toMatch(
+      /^"nx-panel-font-\d+"/
+    );
   });
 
   it("is named from text that starts with the words it shows", () => {

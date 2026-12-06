@@ -20,7 +20,7 @@ import {
   blockAddress,
   documentBuilderPath,
   singleBuilderPath,
-} from "../editor/builder-address";
+} from "../editor/mount/builder-address";
 
 /** The route's answer. */
 export interface BindingsToFixAnswer {

@@ -33,7 +33,7 @@ import {
   type VariantOption,
 } from "@nextlyhq/blocks-engine";
 
-import type { EditorState } from "../../editor-state";
+import type { EditorState } from "../../store/editor-state";
 import type { BuilderOp } from "../../op-vocabulary";
 
 import { envelopeOpFor } from "./component-fields";
@@ -120,7 +120,7 @@ function problemSentence(
 ): string {
   switch (problem) {
     case "invalid-value":
-      return `Not saved: this field ${needs ?? "needs a different value"}.`;
+      return `Not saved: this property ${needs ?? "needs a different value"}.`;
     case "invalid-label":
       return "A variant needs a name.";
     case "label-taken":
@@ -128,7 +128,7 @@ function problemSentence(
     case "unknown-variant":
       return "That variant is no longer on this component.";
     case "unknown-exposure":
-      return "That field is no longer on this component.";
+      return "That property is no longer on this component.";
     case "not-a-component":
       return "Variants belong to components, and this is not one.";
     case "exceeds-limits":

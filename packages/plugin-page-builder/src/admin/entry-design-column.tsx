@@ -10,8 +10,10 @@
  * every list (`"*"`) adds nothing itself: when a list asks for its columns,
  * it reads that collection's own designs, and only when the collection has a
  * template or own designs registers the column for that list, which the open
- * list then draws. A list key that is not a collection (users, media) is
- * answered with no template and gets no column.
+ * list then draws. A list that says it is not a collection's entry list
+ * (`ctx.collection === false`, as Media's does) gets no column and costs no
+ * read. A list that does not say is asked about as before, so a collection
+ * list drawn by code that predates the flag keeps its column.
  *
  * The column then follows the answer rather than the first one: each cell
  * reads the collection again as it is drawn, and when a settled answer says
@@ -89,7 +91,10 @@ let registered = false;
 export function registerEntryDesignColumn(): void {
   if (registered) return;
   registered = true;
-  registerColumns("*", ({ target, deciding }) => {
+  registerColumns("*", ({ target, collection, deciding }) => {
+    // A list that says it is not a collection's entry list has no designs to
+    // ask about.
+    if (collection === false) return [];
     askAbout(target);
     // While the read is out, the list is told its columns are not known yet,
     // so it holds its rows a moment rather than drawing them without the

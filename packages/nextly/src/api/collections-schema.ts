@@ -23,6 +23,7 @@ import { schemaListed } from "../auth/access/route-gate-adapters";
 import { getRBACService } from "../auth/code-access";
 import { COLLECTION_DEFINITION_PERMISSIONS } from "../auth/collection-definition-policy";
 import { getService } from "../di";
+import { withContentMenuGroups } from "../dispatcher/helpers/content-menu-groups";
 import { refuseFieldGroupFieldsChangedInHost } from "../domains/field-groups/field-group-fields-read-only";
 import { withSchemaChangeExcluded } from "../domains/schema/services/schema-change-exclusion";
 import { calculateSchemaHash } from "../domains/schema/services/schema-hash";
@@ -181,7 +182,9 @@ export const GET = withErrorHandler(async (request: Request) => {
   const navItems = await applyAdminNavFilter(filteredCollections, auth.userId);
 
   const { items, meta } = pageOf(navItems, limit, offset);
-  return respondList(items, meta);
+  // Each collection's `admin.group` answered as its one Content menu group,
+  // as the admin's own list answers it.
+  return respondList(await withContentMenuGroups(items), meta);
 });
 
 /**

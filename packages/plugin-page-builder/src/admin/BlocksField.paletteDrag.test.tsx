@@ -19,6 +19,7 @@
  */
 
 import type { BlockDocument } from "@nextlyhq/blocks-engine";
+import { TooltipProvider } from "@nextlyhq/ui";
 import { act, cleanup, render } from "@testing-library/react";
 import * as React from "react";
 import { useForm, type FieldValues } from "react-hook-form";
@@ -192,35 +193,55 @@ vi.mock("@nextlyhq/builder/shell", async importOriginal => {
       topBarEnd?: React.ReactNode;
       children?: React.ReactNode;
       notices?: {
-        notices: readonly { message: string }[];
+        notices: readonly {
+          message: string;
+          action?: { label: string; run: () => void };
+        }[];
         raise: (message: string) => void;
       };
       renderPanel?: (panel: string) => React.ReactNode;
     }): React.JSX.Element => (
-      <div>
-        {/*
-         * The top bar is rendered for the same reason the children are: the
-         * breakpoint manager lives there, and a stub that dropped the slot
-         * would leave its assertions passing on absence.
-         */}
-        {topBar}
-        {topBarCenter}
-        {topBarEnd}
-        {inspector}
-        {/*
-         * The real shell draws one panel at a time and this mock draws none,
-         * so the insert panel is asked for explicitly. Without it the recorder
-         * never mounts and "the panel was given a starter" would be an
-         * assertion about a component that was never rendered.
-         */}
-        {renderPanel?.(shownPanel)}
-        {children}
-        {/* The host's queue, drawn as the real shell draws it: a raise from
+      // Inside a tooltip provider, as the real shell renders everything: the
+      // top bar's device buttons carry tooltips, and a site stating no screen
+      // sizes has the built-in ones, so there are device buttons to draw.
+      <TooltipProvider>
+        <div>
+          {/*
+           * The top bar is rendered for the same reason the children are: the
+           * breakpoint manager lives there, and a stub that dropped the slot
+           * would leave its assertions passing on absence.
+           */}
+          {topBar}
+          {topBarCenter}
+          {topBarEnd}
+          {inspector}
+          {/*
+           * The real shell draws one panel at a time and this mock draws none,
+           * so the insert panel is asked for explicitly. Without it the recorder
+           * never mounts and "the panel was given a starter" would be an
+           * assertion about a component that was never rendered.
+           */}
+          {renderPanel?.(shownPanel)}
+          {children}
+          {/* The host's queue, drawn as the real shell draws it: a raise from
             above the shell has nowhere else to become visible. */}
-        <div data-recorder="notices">
-          {notices?.notices.map(notice => notice.message).join(" | ")}
+          <div data-recorder="notices">
+            {notices?.notices.map(notice => notice.message).join(" | ")}
+          </div>
+          {notices?.notices.map(notice =>
+            notice.action === undefined ? null : (
+              <button
+                key={notice.message}
+                type="button"
+                data-recorder="notice-action"
+                onClick={notice.action.run}
+              >
+                {notice.action.label}
+              </button>
+            )
+          )}
         </div>
-      </div>
+      </TooltipProvider>
     ),
     BreakpointManager: record("breakpoints"),
     InspectorPanel: record("inspector"),
@@ -363,6 +384,10 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
   // Which document the field sits in. Mutable so one case can put the
   // field inside a component's own row.
   useDocumentIdentity: () => documentIdentity,
+  // The template's live address, read by the publish question: none here.
+  useDocumentValues: () => null,
+  useDocumentFieldsOfType: () => null,
+  usePublishPartsSection: () => undefined,
   navigateTo: vi.fn(),
   // Nor a language the field could know: the component read asks for the
   // app default.
@@ -811,6 +836,137 @@ describe("what the editor reads before anyone asks for it", () => {
     expect(
       document.querySelector('[data-recorder="notices"]')?.textContent
     ).toContain("Heading can't hold blocks.");
+  });
+
+  it("offers a linked heading's refusal a button that uses its link for the card instead", () => {
+    openEditor();
+    const onPlacementRefused = editorOptions?.onPlacementRefused as (
+      r: unknown,
+      edit: unknown
+    ) => void;
+    const typed = {
+      kind: "update",
+      id: "h",
+      patch: { props: { text: "Plans", href: "/plans" } },
+    };
+    const applyInstead = vi.fn(() => null);
+    act(() => {
+      onPlacementRefused(
+        {
+          id: "h",
+          verdict: {
+            allowed: false,
+            reason: "content-model",
+            blockType: "core/heading",
+            kind: "linked-heading",
+            refusedBy: { kind: "linked-heading", type: "core/card", id: "k" },
+          },
+        },
+        {
+          ops: [typed],
+          result: {
+            formatVersion: 1,
+            kind: "page",
+            nodes: [
+              {
+                id: "k",
+                type: "core/card",
+                version: 1,
+                props: { link: "/pricing" },
+                slots: {
+                  children: [
+                    {
+                      id: "h",
+                      type: "core/heading",
+                      version: 1,
+                      props: { text: "Plans", href: "/plans" },
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+          applyInstead,
+        }
+      );
+    });
+    expect(
+      document.querySelector('[data-recorder="notices"]')?.textContent
+    ).toContain("A linked heading can't sit in a linked card.");
+    const button = document.querySelector<HTMLButtonElement>(
+      '[data-recorder="notice-action"]'
+    );
+    expect(button?.textContent).toBe("Use this heading's link for the card");
+    act(() => button?.click());
+    // The refused edit, then the card's link and the heading's cleared: one
+    // group, so one Undo.
+    expect(applyInstead).toHaveBeenCalledWith([
+      typed,
+      { kind: "update", id: "k", patch: { props: { link: "/plans" } } },
+      { kind: "update", id: "h", patch: { props: { text: "Plans" } } },
+    ]);
+  });
+
+  it("offers the latest refused heading link, when a second is refused before the first notice is closed", () => {
+    openEditor();
+    const onPlacementRefused = editorOptions?.onPlacementRefused as (
+      r: unknown,
+      edit: unknown
+    ) => void;
+    /** A link typed on the heading inside the linked card, refused. */
+    const refuse = (href: string, applyInstead: () => null) => {
+      const props = { text: "Plans", href };
+      act(() => {
+        onPlacementRefused(
+          {
+            id: "h",
+            verdict: {
+              allowed: false,
+              reason: "content-model",
+              blockType: "core/heading",
+              kind: "linked-heading",
+              refusedBy: { kind: "linked-heading", type: "core/card", id: "k" },
+            },
+          },
+          {
+            ops: [{ kind: "update", id: "h", patch: { props } }],
+            result: {
+              formatVersion: 1,
+              kind: "page",
+              nodes: [
+                {
+                  id: "k",
+                  type: "core/card",
+                  version: 1,
+                  props: { link: "/pricing" },
+                  slots: {
+                    children: [
+                      { id: "h", type: "core/heading", version: 1, props },
+                    ],
+                  },
+                },
+              ],
+            },
+            applyInstead,
+          }
+        );
+      });
+    };
+    const first = vi.fn(() => null);
+    const latest = vi.fn(() => null);
+    refuse("/plans", first);
+    refuse("/offers", latest);
+    const buttons = document.querySelectorAll<HTMLButtonElement>(
+      '[data-recorder="notice-action"]'
+    );
+    expect(buttons).toHaveLength(1);
+    act(() => buttons[0]?.click());
+    expect(first).not.toHaveBeenCalled();
+    expect(latest).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        { kind: "update", id: "k", patch: { props: { link: "/offers" } } },
+      ])
+    );
   });
 
   it("builds the editor under the same caps the canvas draws under, so an apply agrees with the preflight", () => {

@@ -13,12 +13,20 @@
  * (`support/font-catalogue-server.mjs`): plain http on localhost, which only a
  * development server may reach.
  *
+ * The Design panel's previews draw the same fonts in the builder's own
+ * document: with the Text tab open, every font file still comes from the
+ * site, and a site font named like the builder's own leaves the builder's
+ * buttons and labels as they were. At the panel's narrowest, 240px, every
+ * Site text sample is whole, the headings in the site's font and in the
+ * order of their sizes, a fluid H1 included.
+ *
  * @module tests/builder-fonts-network.spec
  */
 import { expect, type Page, type Request } from "@playwright/test";
 
 import { canvasRoot } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
+import { openTextTabGroup } from "./support/design-groups";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 import { countEveryPage } from "./support/usage-count";
@@ -307,7 +315,7 @@ async function openFonts(page: Page) {
         .getByRole("button", { name: "Design", exact: true })
         .click({ timeout: 2_000 });
     }
-    await panel.getByRole("tab", { name: "Type" }).click({ timeout: 2_000 });
+    await panel.getByRole("tab", { name: "Text" }).click({ timeout: 2_000 });
     await panel
       .getByRole("button", { name: "Manage fonts…" })
       .click({ timeout: 2_000 });
@@ -391,4 +399,257 @@ test("the catalogue loads no preview until the author asks, and keeps the choice
     .poll(() => foreignFonts(requests, own).length)
     .toBeGreaterThan(0);
   expect(offSite(requests), "requests to off-site font hosts").toEqual([]);
+});
+
+test("Design's text previews draw the site's fonts from the site only, and leave the builder's own font alone", async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  await gotoAdmin(page, "/");
+  const before = await stored(page);
+  try {
+    await addFromCatalogue(page, {
+      id: "fixture-sans",
+      weights: "variable",
+      styles: ["normal"],
+    });
+    await addFromCatalogue(page, {
+      id: "fixture-serif",
+      weights: [400, 700],
+      styles: ["normal"],
+    });
+    const added = (await stored(page)).fonts as { family: string }[];
+    // A site font called "Inter", as the builder's own font may be: the
+    // Fixture Sans file under that name.
+    const inter = added
+      .filter(face => face.family === "Fixture Sans")
+      .map(face => ({ ...face, family: "Inter" }));
+    await writeStyle(page, {
+      fonts: [...added, ...inter],
+      tokens: {
+        tokens: [
+          {
+            name: "font.body",
+            kind: "fontFamily",
+            values: { light: '"Inter", sans-serif' },
+          },
+          {
+            name: "font.heading",
+            kind: "fontFamily",
+            values: { light: '"Fixture Serif", serif' },
+          },
+        ],
+        siteText: {
+          body: { fontFamily: { $token: "font.body" } },
+          h1: {
+            fontSize: { $token: "font-size.h1" },
+            lineHeight: { $token: "line-height.h1" },
+            fontFamily: { $token: "font.heading" },
+          },
+        },
+      },
+    });
+    const created = await page.request.post(PAGES, {
+      data: {
+        title: `Font panel previews ${STAMP}`,
+        slug: `font-panel-previews-${STAMP}`,
+        status: "draft",
+        content: { formatVersion: 1, kind: "page", nodes: [] },
+      },
+    });
+    expect(created.ok(), `seeding the page: ${await created.text()}`).toBe(
+      true
+    );
+    const pageId = ((await created.json()) as { item: { id: string } }).item.id;
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await gotoAdmin(page, `/collections/pages/${pageId}/builder?field=content`);
+    const rail = page.getByRole("navigation", { name: "Editor panels" });
+    await rail.waitFor();
+    const chrome = rail.getByRole("button", { name: "Design", exact: true });
+    const chromeFont = () =>
+      chrome.evaluate(element => getComputedStyle(element).fontFamily);
+    /** The builder document's faces of one family, by status. */
+    const faces = (family: string) =>
+      page.evaluate(
+        name =>
+          [...document.fonts]
+            .filter(face => face.family.replace(/"/g, "") === name)
+            .map(face => face.status),
+        family
+      );
+    const fontBefore = await chromeFont();
+
+    const requests = record(page);
+    const panel = page.getByRole("region", { name: "Design panel" });
+    if (!(await panel.isVisible())) await chrome.click();
+    await panel.getByRole("tab", { name: /^Text/ }).click();
+    // A first visit opens only the tab's first section: open Site text.
+    await openTextTabGroup(panel, "Default text");
+    const section = panel.getByRole("region", { name: "Default text" });
+    const preview = (name: RegExp) =>
+      section.getByRole("button", { name }).locator(".nx-site-text__preview");
+    const heading = preview(/^Default text: Heading 1,/);
+    await expect(heading).toBeVisible();
+    // Both rows in a preview-only family, each face loaded in the builder.
+    const aliasOf = async (locator: typeof heading) =>
+      (await locator.evaluate(element => getComputedStyle(element).fontFamily))
+        .split(",")[0]
+        ?.replace(/"/g, "")
+        .trim() ?? "";
+    await expect.poll(() => aliasOf(heading)).toMatch(/^nx-panel-font-\d+$/);
+    const body = preview(/^Default text: Body,/);
+    await expect.poll(() => aliasOf(body)).toMatch(/^nx-panel-font-\d+$/);
+    for (const alias of [await aliasOf(heading), await aliasOf(body)]) {
+      await expect
+        .poll(async () => (await faces(alias)).includes("loaded"), {
+          timeout: 30_000,
+        })
+        .toBe(true);
+    }
+
+    expect(offSite(requests), "requests to off-site font hosts").toEqual([]);
+    const own = new URL(page.url()).origin;
+    expect(foreignFonts(requests, own), "preview fonts from elsewhere").toEqual(
+      []
+    );
+    // The builder's own font is as it was, and the previews wrote no face
+    // under a site font's own name. (A page drawn in the builder, such as a
+    // style card's, brings the site's sheet with it; that is not the
+    // previews', and its faces are not checked here.)
+    expect(await chromeFont()).toBe(fontBefore);
+    const previews = await page.evaluate(
+      () =>
+        document.head.querySelector("style[data-nx-panel-fonts]")
+          ?.textContent ?? ""
+    );
+    expect(previews).toMatch(/font-family:"nx-panel-font-\d+"/);
+    expect(previews).not.toMatch(
+      /font-family:"(Inter|Fixture Sans|Fixture Serif)"/
+    );
+  } finally {
+    await writeStyle(page, { tokens: before.tokens, fonts: before.fonts });
+  }
+});
+
+test("at 240px every Site text sample is whole, in the site's Headings font, and in size order", async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  await gotoAdmin(page, "/");
+  const before = await stored(page);
+  try {
+    await addFromCatalogue(page, {
+      id: "fixture-serif",
+      weights: [400, 700],
+      styles: ["normal"],
+    });
+    const headings = ["h1", "h2", "h3", "h4", "h5", "h6"] as const;
+    await writeStyle(page, {
+      fonts: (await stored(page)).fonts,
+      tokens: {
+        tokens: [
+          {
+            name: "font.heading",
+            kind: "fontFamily",
+            values: { light: '"Fixture Serif", serif' },
+          },
+          // H1 fluid from 32px on a 360px screen to 48px on a 1280px one.
+          {
+            name: "font-size.h1",
+            kind: "dimension",
+            values: { light: "clamp(2rem, 1.6087rem + 1.7391vw, 3rem)" },
+          },
+          { name: "line-height.h1", kind: "number", values: { light: "1.17" } },
+        ],
+        siteText: Object.fromEntries(
+          headings.map(level => [
+            level,
+            {
+              fontSize: { $token: `font-size.${level}` },
+              lineHeight: { $token: `line-height.${level}` },
+              fontFamily: { $token: "font.heading" },
+            },
+          ])
+        ),
+      },
+    });
+    const created = await page.request.post(PAGES, {
+      data: {
+        title: `Narrow Site text ${STAMP}`,
+        slug: `narrow-site-text-${STAMP}`,
+        status: "draft",
+        content: { formatVersion: 1, kind: "page", nodes: [] },
+      },
+    });
+    expect(created.ok(), `seeding the page: ${await created.text()}`).toBe(
+      true
+    );
+    const pageId = ((await created.json()) as { item: { id: string } }).item.id;
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await gotoAdmin(page, `/collections/pages/${pageId}/builder?field=content`);
+    const rail = page.getByRole("navigation", { name: "Editor panels" });
+    await rail.waitFor();
+    const panel = page.getByRole("region", { name: "Design panel" });
+    if (!(await panel.isVisible())) {
+      await rail.getByRole("button", { name: "Design", exact: true }).click();
+    }
+    await panel.getByRole("tab", { name: /^Text/ }).click();
+    // A first visit opens only the tab's first section: open Site text.
+    await openTextTabGroup(panel, "Default text");
+    const section = panel.getByRole("region", { name: "Default text" });
+    await page.getByRole("separator", { name: "Panel and canvas" }).focus();
+    await page.keyboard.press("Home");
+    await expect
+      .poll(async () => Math.round((await panel.boundingBox())?.width ?? 0))
+      .toBeLessThanOrEqual(240);
+
+    await expect(
+      section.getByRole("button", { name: /^Default text: Heading 1,/ })
+    ).toContainText("H1 · 32 → 48 / 1.17");
+    const samples = section.locator(".nx-site-text__preview");
+    await expect(samples).toHaveCount(10);
+    // Whole: no sample is cut or scrolls.
+    const cut = await samples.evaluateAll(elements =>
+      elements
+        .filter(
+          each =>
+            each.scrollWidth > each.clientWidth + 1 ||
+            getComputedStyle(each).textOverflow === "ellipsis"
+        )
+        .map(each => each.textContent)
+    );
+    expect(cut, "Site text samples cut short").toEqual([]);
+    await expect(samples.first()).toHaveText("Body text reads like this.");
+
+    // The heading samples in Fixture Serif, by its preview-only name.
+    const sample = (level: number) =>
+      section
+        .getByRole("button", {
+          name: new RegExp(`^Default text: Heading ${String(level)},`),
+        })
+        .locator(".nx-site-text__preview");
+    await expect
+      .poll(() =>
+        sample(1).evaluate(element => getComputedStyle(element).fontFamily)
+      )
+      .toMatch(/^"?nx-panel-font-\d+"?,/);
+
+    // In the order of their sizes, the fluid H1 measured at the canvas.
+    const sizes: number[] = [];
+    for (const level of [1, 2, 3, 4, 5, 6]) {
+      sizes.push(
+        await sample(level).evaluate(element =>
+          Number.parseFloat(getComputedStyle(element).fontSize)
+        )
+      );
+    }
+    for (let at = 1; at < sizes.length; at += 1) {
+      expect(
+        sizes[at - 1],
+        `Heading ${String(at)} over Heading ${String(at + 1)}`
+      ).toBeGreaterThan(sizes[at] ?? Infinity);
+    }
+  } finally {
+    await writeStyle(page, { tokens: before.tokens, fonts: before.fonts });
+  }
 });

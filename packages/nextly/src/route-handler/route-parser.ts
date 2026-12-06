@@ -585,6 +585,58 @@ function parseRoleRoutes(
   return null;
 }
 
+/** One POST action on an entity's schema: the operation its permission is judged as, and its method. */
+type SchemaAction = { operation: ParsedRoute["operation"]; method: string };
+
+/** POST /api/collections/schema/{slug}/[action], by action. */
+const COLLECTION_SCHEMA_ACTIONS: Readonly<Record<string, SchemaAction>> = {
+  // Preview schema changes (dry-run diff).
+  preview: { operation: "single", method: "previewSchemaChanges" },
+  // What each other type would do to a saved field's values, as the Builder's type picker lists them.
+  "type-change-targets": { operation: "single", method: "typeChangeTargets" },
+  // Apply confirmed schema changes.
+  apply: { operation: "update", method: "applySchemaChanges" },
+};
+
+/** POST /api/singles/schema/[slug]/[action], by action: as a collection's, under the Single's names. */
+const SINGLE_SCHEMA_ACTIONS: Readonly<Record<string, SchemaAction>> = {
+  "type-change-targets": {
+    operation: "single",
+    method: "singleTypeChangeTargets",
+  },
+  preview: { operation: "single", method: "previewSingleSchemaChanges" },
+  apply: { operation: "update", method: "applySingleSchemaChanges" },
+};
+
+/**
+ * The route of a POST action on one entity's schema (`/schema/{slug}/{action}`) that `actions`
+ * names, with the entity's address in `param`; null for any other request. An action spelled like
+ * an inherited member (`toString`) is none of them.
+ */
+function schemaActionRoute(
+  service: ParsedRoute["service"],
+  actions: Readonly<Record<string, SchemaAction>>,
+  request: {
+    id: string | undefined;
+    subresource: string | undefined;
+    subId: string | undefined;
+    httpMethod: string;
+  },
+  target: { routeParams: Record<string, string>; param: string }
+): ParsedRoute | null {
+  const { id, subresource, subId, httpMethod } = request;
+  if (id !== "schema" || !subresource || subId === undefined) return null;
+  if (httpMethod !== "POST" || !Object.hasOwn(actions, subId)) return null;
+  const action = actions[subId];
+  target.routeParams[target.param] = subresource;
+  return {
+    service,
+    operation: action.operation,
+    method: action.method,
+    routeParams: target.routeParams,
+  };
+}
+
 function parseCollectionRoutes(
   id: string | undefined,
   subresource: string | undefined,
@@ -621,9 +673,9 @@ function parseCollectionRoutes(
   );
   if (bulkUpdateByQueryRoute) return bulkUpdateByQueryRoute;
 
-  // What changed in a translated field's source, and keeping its translation
+  // An entry's translations: its units, a field's source, its suggestions
   // (more specific than getEntry/updateEntry)
-  const sourceReviewRoute = parseCollectionEntrySourceReviewRoute(
+  const translationRoute = parseCollectionEntryTranslationRoute(
     id,
     subresource,
     subId,
@@ -631,7 +683,7 @@ function parseCollectionRoutes(
     httpMethod,
     routeParams
   );
-  if (sourceReviewRoute) return sourceReviewRoute;
+  if (translationRoute) return translationRoute;
 
   // Check for duplicate route (more specific)
   const duplicateRoute = parseCollectionEntryDuplicateRoute(
@@ -685,37 +737,15 @@ function parseCollectionRoutes(
     };
   }
 
-  // POST /api/collections/schema/{slug}/preview → preview schema changes (dry-run diff)
-  if (
-    id === "schema" &&
-    subresource &&
-    subId === "preview" &&
-    httpMethod === "POST"
-  ) {
-    routeParams.collectionName = subresource;
-    return {
-      service: "collections",
-      operation: "single",
-      method: "previewSchemaChanges",
-      routeParams,
-    };
-  }
-
-  // POST /api/collections/schema/{slug}/apply → apply confirmed schema changes
-  if (
-    id === "schema" &&
-    subresource &&
-    subId === "apply" &&
-    httpMethod === "POST"
-  ) {
-    routeParams.collectionName = subresource;
-    return {
-      service: "collections",
-      operation: "update",
-      method: "applySchemaChanges",
-      routeParams,
-    };
-  }
+  // POST /api/collections/schema/{slug}/{preview|type-change-targets|apply}: the Builder save's
+  // actions on one collection's schema (`COLLECTION_SCHEMA_ACTIONS`).
+  const schemaAction = schemaActionRoute(
+    "collections",
+    COLLECTION_SCHEMA_ACTIONS,
+    { id, subresource, subId, httpMethod },
+    { routeParams, param: "collectionName" }
+  );
+  if (schemaAction) return schemaAction;
 
   // GET /api/collections/schema/{slug}/delete-impact → what deleting the
   // collection takes with it, by plugin (a dry run the delete dialog asks)
@@ -976,42 +1006,101 @@ function parseCollectionEntryPublishAllRoute(
   return null;
 }
 
-/**
- * What one action on a translated field's source is, by its verb and URL token:
- * reading what changed in it, admitted as a read of the document, and keeping
- * the translation as it is, admitted as an update (@experimental).
- */
-function sourceReviewAction(
-  httpMethod: string,
-  action: string | undefined
-): {
+/** One action on a document's translations: what admits it, and the method each kind names. */
+interface TranslationAction {
   operation: OperationType;
   entryMethod: string;
   singleMethod: string;
-} | null {
-  if (httpMethod === "GET" && action === "source-change") {
-    return {
-      operation: "single",
-      entryMethod: "getEntrySourceChange",
-      singleMethod: "getSingleSourceChange",
-    };
-  }
-  if (httpMethod === "POST" && action === "keep-current") {
-    return {
-      operation: "update",
-      entryMethod: "keepEntryTranslation",
-      singleMethod: "keepSingleTranslation",
-    };
-  }
-  return null;
 }
 
 /**
- * Parse the source review routes for a collection entry.
- * GET /api/collections/{slug}/entries/{id}/source-change
- * POST /api/collections/{slug}/entries/{id}/keep-current
+ * The actions on a document's translations, by verb and URL token
+ * (@experimental): what changed in a field's source and the document's units,
+ * each admitted as a read of the document, and keeping a translation as it is,
+ * admitted as an update.
  */
-function parseCollectionEntrySourceReviewRoute(
+const TRANSLATION_ACTIONS: ReadonlyMap<string, TranslationAction> = new Map<
+  string,
+  TranslationAction
+>([
+  [
+    "GET source-change",
+    {
+      operation: "single",
+      entryMethod: "getEntrySourceChange",
+      singleMethod: "getSingleSourceChange",
+    },
+  ],
+  [
+    "GET translation-units",
+    {
+      operation: "single",
+      entryMethod: "getEntryTranslationUnits",
+      singleMethod: "getSingleTranslationUnits",
+    },
+  ],
+  [
+    "POST keep-current",
+    {
+      operation: "update",
+      entryMethod: "keepEntryTranslation",
+      singleMethod: "keepSingleTranslation",
+    },
+  ],
+]);
+
+/** The actions on one suggestion for a document, each admitted as an update of it. */
+const SUGGESTION_ACTIONS: ReadonlyMap<string, TranslationAction> = new Map<
+  string,
+  TranslationAction
+>([
+  [
+    "POST accept",
+    {
+      operation: "update",
+      entryMethod: "acceptEntrySuggestion",
+      singleMethod: "acceptSingleSuggestion",
+    },
+  ],
+  [
+    "POST dismiss",
+    {
+      operation: "update",
+      entryMethod: "dismissEntrySuggestion",
+      singleMethod: "dismissSingleSuggestion",
+    },
+  ],
+]);
+
+/**
+ * The action the path past a document names, and the suggestion it is on.
+ * The route ends at the action: a path that goes on past it names nothing here.
+ */
+function translationAction(
+  httpMethod: string,
+  path: readonly string[]
+): { action: TranslationAction; suggestionId?: string } | null {
+  const [token, suggestionId, decision] = path;
+  if (path.length === 1) {
+    const action = TRANSLATION_ACTIONS.get(`${httpMethod} ${token}`);
+    return action ? { action } : null;
+  }
+  if (path.length !== 3 || token !== "suggestions" || !suggestionId) {
+    return null;
+  }
+  const action = SUGGESTION_ACTIONS.get(`${httpMethod} ${decision}`);
+  return action ? { action, suggestionId } : null;
+}
+
+/**
+ * Parse the translation routes for a collection entry.
+ * GET /api/collections/{slug}/entries/{id}/source-change
+ * GET /api/collections/{slug}/entries/{id}/translation-units
+ * POST /api/collections/{slug}/entries/{id}/keep-current
+ * POST /api/collections/{slug}/entries/{id}/suggestions/{suggestionId}/accept
+ * POST /api/collections/{slug}/entries/{id}/suggestions/{suggestionId}/dismiss
+ */
+function parseCollectionEntryTranslationRoute(
   id: string | undefined,
   subresource: string | undefined,
   subId: string | undefined,
@@ -1020,16 +1109,15 @@ function parseCollectionEntrySourceReviewRoute(
   routeParams: Record<string, string>
 ): ParsedRoute | null {
   if (!id || subresource !== "entries" || !subId) return null;
-  // The route ends at the action: a path that goes on past it names nothing here.
-  if (additionalParams.length !== 1) return null;
-  const action = sourceReviewAction(httpMethod, additionalParams[0]);
-  if (action === null) return null;
+  const named = translationAction(httpMethod, additionalParams);
+  if (named === null) return null;
   routeParams.collectionName = id;
   routeParams.entryId = subId;
+  if (named.suggestionId) routeParams.suggestionId = named.suggestionId;
   return {
     service: "collections",
-    operation: action.operation,
-    method: action.entryMethod,
+    operation: named.action.operation,
+    method: named.action.entryMethod,
     routeParams,
   };
 }
@@ -1623,25 +1711,28 @@ function parsePermissionRoutes(
 }
 
 /**
- * Parse the source review routes for a Single.
+ * Parse the translation routes for a Single.
  * GET /api/singles/{slug}/source-change
+ * GET /api/singles/{slug}/translation-units
  * POST /api/singles/{slug}/keep-current
+ * POST /api/singles/{slug}/suggestions/{suggestionId}/accept
+ * POST /api/singles/{slug}/suggestions/{suggestionId}/dismiss
  */
-function parseSingleSourceReviewRoute(
+function parseSingleTranslationRoute(
   id: string | undefined,
-  subresource: string | undefined,
-  subId: string | undefined,
+  path: readonly string[],
   httpMethod: string,
   routeParams: Record<string, string>
 ): ParsedRoute | null {
-  if (!id || subId) return null;
-  const action = sourceReviewAction(httpMethod, subresource);
-  if (action === null) return null;
+  if (!id) return null;
+  const named = translationAction(httpMethod, path);
+  if (named === null) return null;
   routeParams.slug = id;
+  if (named.suggestionId) routeParams.suggestionId = named.suggestionId;
   return {
     service: "singles",
-    operation: action.operation,
-    method: action.singleMethod,
+    operation: named.action.operation,
+    method: named.action.singleMethod,
     routeParams,
   };
 }
@@ -1778,37 +1869,15 @@ function parseSingleRoutes(
     };
   }
 
-  // POST /api/singles/schema/[slug]/preview → preview single schema changes (dry-run diff)
-  if (
-    id === "schema" &&
-    subresource &&
-    subId === "preview" &&
-    httpMethod === "POST"
-  ) {
-    routeParams.slug = subresource;
-    return {
-      service: "singles",
-      operation: "single",
-      method: "previewSingleSchemaChanges",
-      routeParams,
-    };
-  }
-
-  // POST /api/singles/schema/[slug]/apply → apply confirmed single schema changes
-  if (
-    id === "schema" &&
-    subresource &&
-    subId === "apply" &&
-    httpMethod === "POST"
-  ) {
-    routeParams.slug = subresource;
-    return {
-      service: "singles",
-      operation: "update",
-      method: "applySingleSchemaChanges",
-      routeParams,
-    };
-  }
+  // POST /api/singles/schema/[slug]/{type-change-targets|preview|apply}: the Builder save's actions
+  // on one Single's schema (`SINGLE_SCHEMA_ACTIONS`).
+  const schemaAction = schemaActionRoute(
+    "singles",
+    SINGLE_SCHEMA_ACTIONS,
+    { id, subresource, subId, httpMethod },
+    { routeParams, param: "slug" }
+  );
+  if (schemaAction) return schemaAction;
 
   // POST /api/singles/schema/address-check → what creating a Single under an address would
   // answer, asked before the create. Under the singles service, so the Single create's own
@@ -1934,6 +2003,12 @@ const COMPONENT_SCHEMA_ROUTES: Readonly<Record<string, ComponentRoute>> = {
   "POST preview": {
     operation: "single",
     method: "previewComponentSchemaChanges",
+  },
+  // POST /api/field-groups/schema/[slug]/type-change-targets → the Builder type picker's answer for
+  // a saved field, as a collection's
+  "POST type-change-targets": {
+    operation: "single",
+    method: "componentTypeChangeTargets",
   },
   // POST /api/field-groups/schema/[slug]/apply → apply confirmed component schema changes
   "POST apply": { operation: "update", method: "applyComponentSchemaChanges" },
@@ -3329,11 +3404,40 @@ function parseWebhookRoutes(
 // ============================================================================
 
 /**
+ * Parse the AI routes.
+ *
+ *   GET /api/ai/status → getAIStatus
+ *
+ * The handler owns its own auth: any signed-in caller, judged on their own
+ * grants.
+ */
+function parseAIRoutes(
+  id: string | undefined,
+  extra: readonly unknown[],
+  httpMethod: string,
+  routeParams: Record<string, string>
+): ParsedRoute | null {
+  // Only the documented path: a trailing segment is a different path.
+  if (extra.some(segment => segment !== undefined)) return null;
+  if (httpMethod !== "GET" || id !== "status") return null;
+  return {
+    service: "ai",
+    operation: "single",
+    method: "getAIStatus",
+    routeParams,
+  };
+}
+
+/**
  * Parse the notices routes: the signed-in person's own notices.
  *
  *   GET  /api/notices        → getNotices
  *   GET  /api/notices/count  → getNoticeCount
+ *   GET  /api/notices/kinds  → getNoticeKinds (experimental)
  *   POST /api/notices/read   → markNoticesRead
+ *   POST /api/notices/unread → markNoticesUnread
+ *   POST /api/notices/done   → markNoticesDone
+ *   POST /api/notices/undone → markNoticesUndone
  *
  * The handler owns its own auth: the person is always the signed-in user, so
  * no route carries a user.
@@ -3344,13 +3448,18 @@ function parseNoticeRoutes(
   httpMethod: string,
   routeParams: Record<string, string>
 ): ParsedRoute | null {
-  // Only the three documented paths: a trailing segment is a different path,
+  // Only the documented paths: a trailing segment is a different path,
   // and `POST /api/notices/read/anything` must not mark anything read.
   if (extra.some(segment => segment !== undefined)) return null;
   const routes: Record<string, { operation: OperationType; method: string }> = {
     "GET ": { operation: "list", method: "getNotices" },
     "GET count": { operation: "count", method: "getNoticeCount" },
+    // The kinds the person may receive, for the Inbox page's kind filter.
+    "GET kinds": { operation: "list", method: "getNoticeKinds" },
     "POST read": { operation: "update", method: "markNoticesRead" },
+    "POST unread": { operation: "update", method: "markNoticesUnread" },
+    "POST done": { operation: "update", method: "markNoticesDone" },
+    "POST undone": { operation: "update", method: "markNoticesUndone" },
   };
   const route = routes[`${httpMethod} ${id ?? ""}`];
   return route === undefined
@@ -3557,10 +3666,15 @@ function parseDocumentLockRoutes(
  *   POST /files/:slug/uploads               → startFileUpload
  *   POST /files/:slug/uploads/:id/complete  → completeFileUpload
  *   GET  /files/:slug/:id/download          → downloadFile
+ *   PUT  /files/local/:token                → receiveLocalFile
+ *   GET  /files/local/:token                → sendLocalFile
  *
  * Exact paths only: anything longer or of another method is no route, so a
  * mistyped path 404s rather than being taken for a near one. The handler owns
- * its authentication, which judges staff and signed-in people alike.
+ * its authentication, which judges staff and signed-in people alike. The two
+ * `local` routes are the ends of the local disk's signed private-file links,
+ * judged by their token alone; neither shape is one a collection's own routes
+ * take, so a collection named `local` keeps all of its routes.
  */
 function parseFileRoutes(
   slug: string | undefined,
@@ -3571,6 +3685,15 @@ function parseFileRoutes(
   routeParams: Record<string, string>
 ): ParsedRoute | null {
   if (!slug || subresource === undefined) return null;
+  const localLink = parseLocalFileLink(
+    slug,
+    subresource,
+    uploadId,
+    rest,
+    httpMethod,
+    routeParams
+  );
+  if (localLink !== null) return localLink;
   if (httpMethod === "GET") {
     return uploadId === "download" && rest.length === 0
       ? {
@@ -3596,6 +3719,38 @@ function parseFileRoutes(
       operation: "update",
       method: "completeFileUpload",
       routeParams: { ...routeParams, slug, uploadId },
+    };
+  }
+  return null;
+}
+
+/**
+ * A signed link of the local disk's private store: `PUT` sends a file's
+ * bytes, `GET` fetches them, both at `/files/local/:token` exactly.
+ */
+function parseLocalFileLink(
+  slug: string,
+  token: string,
+  next: string | undefined,
+  rest: string[],
+  httpMethod: string,
+  routeParams: Record<string, string>
+): ParsedRoute | null {
+  if (slug !== "local" || next !== undefined || rest.length > 0) return null;
+  if (httpMethod === "PUT") {
+    return {
+      service: "files",
+      operation: "update",
+      method: "receiveLocalFile",
+      routeParams: { ...routeParams, token },
+    };
+  }
+  if (httpMethod === "GET") {
+    return {
+      service: "files",
+      operation: "single",
+      method: "sendLocalFile",
+      routeParams: { ...routeParams, token },
     };
   }
   return null;
@@ -3819,10 +3974,9 @@ export function parseRestRoute(
     if (versionResult) return versionResult;
 
     const result =
-      parseSingleSourceReviewRoute(
+      parseSingleTranslationRoute(
         id,
-        subresource,
-        subId,
+        params.slice(2),
         httpMethod,
         routeParams
       ) ?? parseSingleRoutes(id, subresource, subId, httpMethod, routeParams);
@@ -3972,6 +4126,17 @@ export function parseRestRoute(
   // Handle the background job trigger
   if (resource === "jobs") {
     const result = parseJobRoutes(id, subresource, httpMethod, routeParams);
+    if (result) return result;
+  }
+
+  // Handle the AI routes
+  if (resource === "ai") {
+    const result = parseAIRoutes(
+      id,
+      [subresource, subId, ...additionalParams],
+      httpMethod,
+      routeParams
+    );
     if (result) return result;
   }
 

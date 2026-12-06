@@ -32,7 +32,8 @@ import {
 import { CircleAlert } from "lucide-react";
 import * as React from "react";
 
-import type { EditorState } from "../editor-state";
+import type { EditorState } from "../store/editor-state";
+import { STYLE_PROPERTY_WORDS } from "../glossary/words";
 import {
   chooseVariantOp,
   variantChoiceOf,
@@ -50,8 +51,10 @@ function encodeVariant(id: string): string {
 }
 
 /**
- * The picker for one placement, or nothing when its component offers no
- * variants and it holds none.
+ * The picker for one placement. When its component offers no variants and
+ * it holds none: "No variants yet · Add one in the component" for someone
+ * who may edit the component, and nothing for anyone else, who could not
+ * act on it.
  *
  * @experimental Settles when the component editor ships.
  */
@@ -60,12 +63,15 @@ export function VariantPicker({
   nodeId,
   definition,
   disabled,
+  mayEditComponent,
 }: {
   editor: EditorState;
   nodeId: string;
   definition: ComponentDocument | undefined;
   /** True while the placement is locked, so it cannot change. */
   disabled?: boolean;
+  /** Whether the person may edit the component, where variants are added. */
+  mayEditComponent?: boolean;
 }): React.JSX.Element | null {
   const node = findNode(editor.document.nodes, nodeId);
   const id = React.useId();
@@ -73,7 +79,9 @@ export function VariantPicker({
   // absence as "this variant was removed" would say something untrue.
   if (node === undefined || definition === undefined) return null;
   const choice = variantChoiceOf(definition, node);
-  if (choice.options.length === 0 && choice.chosen === undefined) return null;
+  if (choice.options.length === 0 && choice.chosen === undefined) {
+    return mayEditComponent === true ? <NoVariantsYet /> : null;
+  }
 
   // Read the node again at commit: a choice made after another edit replaced
   // the node must not write back the older props.
@@ -119,6 +127,23 @@ export function VariantPicker({
             </SelectContent>
           </Select>
         )}
+      </div>
+    </section>
+  );
+}
+
+/** The Variant row of a component with none, for someone who may add one. */
+function NoVariantsYet(): React.JSX.Element {
+  return (
+    <section
+      className="nx-inspector__fields nx-variant-picker"
+      data-variant-picker=""
+    >
+      <div className="nx-inspector__field">
+        <span className="nx-variant-picker__label">Variant</span>
+        <p className="nx-inspector__note nx-variant-picker__none">
+          {STYLE_PROPERTY_WORDS.noVariants}
+        </p>
       </div>
     </section>
   );

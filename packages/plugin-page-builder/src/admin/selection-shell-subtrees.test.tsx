@@ -194,7 +194,7 @@ vi.mock("@nextlyhq/ui", async importOriginal => {
 });
 
 // Page settings: counted, keeping whether it is open and the page it names.
-vi.mock("./editor/settings-dialog", () => ({
+vi.mock("./editor/page-settings/settings-dialog", () => ({
   SettingsDialog: (props: {
     open: boolean;
     pageTitle: string | undefined;
@@ -243,6 +243,10 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
   loadInlineRichTextEditor: () => new Promise<never>(() => {}),
   usePluginClientConfig: () => undefined,
   useDocumentIdentity: () => null,
+  // The template's live address, read by the publish question: none here.
+  useDocumentValues: () => null,
+  useDocumentFieldsOfType: () => null,
+  usePublishPartsSection: () => undefined,
   navigateTo: vi.fn(),
   useDocumentLocale: () => null,
   usePluginRoute: () => ({

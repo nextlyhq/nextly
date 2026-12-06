@@ -22,8 +22,14 @@ import {
   relationship,
 } from "nextly";
 
+import {
+  choiceLimitProblems,
+  keepInPlaceProblems,
+  otherValueCollisions,
+} from "../config/validate-form";
 import { FORM_EDITOR_VIEW } from "../form-pages";
-import type { ResolvedFormBuilderConfig } from "../types";
+import type { FormField, ResolvedFormBuilderConfig } from "../types";
+import { choiceImageReferences } from "../utils/choice-images";
 import {
   documentReachability,
   parseRedirectReference,
@@ -137,6 +143,27 @@ function withHostHooks<T>(
     merged[phase] = [...asList(merged[phase]), ...asList(handlers)];
   }
   return merged as T;
+}
+
+/**
+ * Refuse a write whose fields give a choice the value the Other tick sends,
+ * limits on picks that can't be met, or a choice's place that isn't a yes or
+ * a no, by the same rules a form in code is checked by. A write that sets no
+ * fields
+ * changes none, and is let through.
+ */
+function refuseOtherValueCollisions(data: unknown): void {
+  const fields = (data as { fields?: unknown } | null | undefined)?.fields;
+  if (!Array.isArray(fields)) return;
+  const errors = fields.flatMap((field, index) => [
+    ...otherValueCollisions(field as FormField, `fields.${String(index)}`),
+    ...choiceLimitProblems(field as FormField, `fields.${String(index)}`),
+    ...keepInPlaceProblems(field as FormField, `fields.${String(index)}`),
+  ]);
+  if (errors.length === 0) return;
+  throw NextlyError.validation({
+    errors: errors.map(({ path, message, code }) => ({ path, message, code })),
+  });
 }
 
 /**
@@ -1020,6 +1047,9 @@ export function formsCollection(
         description:
           "Form field configuration. Managed by the Form Builder UI.",
       },
+      // A choice names its picture by the media item's id, which the media
+      // library counts as used only where the field says so.
+      mediaReferences: choiceImageReferences,
     }),
 
     // ============================================================
@@ -1187,6 +1217,10 @@ export function formsCollection(
               });
             }
 
+            // A choice sending what the Other tick sends, refused as a form
+            // in code is; checked again in the trailing `beforeChange`.
+            refuseOtherValueCollisions(data);
+
             // Reported here so an author sees it beside the form's other
             // errors. The GUARANTEE is the trailing `beforeChange` call below,
             // which a host hook cannot run after.
@@ -1224,6 +1258,7 @@ export function formsCollection(
               pluginConfig.redirectTargetLocalization
             );
             stampFirstPublish(context);
+            refuseOtherValueCollisions(context.data);
             return context.data;
           },
         ],

@@ -150,7 +150,7 @@ its methods.
 | ------------- | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `collections` | `PluginCollectionService` | the methods above                                                                                                                                                                                                                                                                                                          |
 | `users`       | `PluginUserService`       | `create`, `findById`, `listUsersByIds`, `findByEmail`, `listUsers`, `update`, `delete`, `authenticate`, `changePassword`, `hasPassword`, `updateProfile`                                                                                                                                                                   |
-| `media`       | `PluginMediaService`      | `upload`, `findById`, `listMedia`, `update`, `delete`, `bulkUpload`, `bulkDelete`, `moveToFolder`, `getStorageType`, `hasStorage`, `createFolder`, `findFolderById`, `listRootFolders`, `listSubfolders`, `getFolderContents`, `updateFolder`, `deleteFolder`, `isImage`, `validateImage`, `getImageDimensions`, `isInUse` |
+| `media`       | `PluginMediaService`      | `upload`, `findById`, `listMedia`, `update`, `delete`, `bulkUpload`, `bulkDelete`, `moveToFolder`, `getStorageType`, `hasStorage`, `createFolder`, `findFolderById`, `listRootFolders`, `listSubfolders`, `getFolderContents`, `updateFolder`, `deleteFolder`, `isImage`, `validateImage`, `getImageDimensions`, `isInUse`, `readBytes` |
 | `email`       | `PluginEmailService`      | `send`, `sendWithTemplate`, `queue`, `queueWithTemplate`, `forgetSends`, `onQueuedEmailChange`, `readQueued`, `recipientDigest`, `sendPasswordResetEmail`, `sendEmailVerificationEmail`, `sendWelcomeEmail`, `isConfigured`, `canSendTemplate`                                                                             |
 | `versions`    | `PluginVersionsService`   | `list`, `get`, `setLabel`, `deleteWorkingDraft`, `autosave`, `getAutosave`, `pendingEditRows`, and `pins` (version pins on the plugin's own transaction; see [Pinning a version](/docs/versions#from-a-plugin))                                                                                                            |
 
@@ -305,6 +305,62 @@ if (warnings) {
 ```
 
 `deleteEntry` reports `item` as `{ id }`, since there is no row left to return.
+
+## Trying an update first
+
+`updateEntry` takes `dryRun` in its options (experimental). The update is made
+in full, as the caller, with its permission checks, validation, hooks and row
+lock, and then rolled back. Its `item` is the entry the update would store, as
+the real update stores it: a publish puts the pending working draft's values
+in it, and an update with a `locale` answers in that language. Nothing is
+stored, and nothing that follows a commit runs: no `afterChange` hook, no
+event, no webhook and no cache revalidation. A refusal throws exactly as the
+real update's would.
+
+Give `dryRun` a `within` function to read what the update would leave, inside
+its transaction, before the rollback. It is handed a transaction token for the
+`*InTransaction` methods and the entry as written; what it returns comes back
+as `judged`:
+
+```ts
+import type { PluginContext } from "@nextlyhq/plugin-sdk";
+
+export async function wouldPublish(
+  ctx: PluginContext,
+  id: string,
+  authorId: string
+) {
+  const answer = await ctx.services.collections.updateEntry(
+    "posts",
+    id,
+    { status: "published", _overwrite: true },
+    {
+      as: "system",
+      dryRun: {
+        // Whether the author is still there, as the publish would leave it.
+        within: tx =>
+          ctx.services.collections.holdEntryInTransaction(
+            tx,
+            "authors",
+            authorId
+          ),
+      },
+    }
+  );
+  answer.dryRun; // true
+  answer.item; // the post as the publish would store it
+  return answer.judged === true;
+}
+```
+
+The hooks a dry run runs are handed `DRY_RUN_CONTEXT` (from
+`@nextlyhq/plugin-sdk`) as `true` in their context. A hook of yours whose
+effect a rollback cannot undo, such as an email or a write made outside the
+write's transaction, checks it and leaves the effect to the update that
+commits; see
+[An update's dry run and outside effects](/docs/configuration/collections#an-updates-dry-run-and-outside-effects).
+A dry run inside `withTransaction` is refused, since it rolls back its own
+transaction, and every other method refuses `dryRun`.
 
 ## Versions and conflicts
 
@@ -957,6 +1013,16 @@ export async function srcsetOf(
     .flatMap(copy => (copy === null ? [] : [`${copy.url} ${copy.width}w`]))
     .join(", ");
 }
+```
+
+## Reading a media item's bytes
+
+`ctx.services.media.readBytes(mediaId, { maxBytes })` (`@experimental`) reads an item's stored file as it was uploaded, never a resized copy: for a plugin that copies a file elsewhere, such as into a collection of [private files](/docs/guides/private-files). It reads at most `maxBytes`: an item larger than that is refused with `STORAGE_READ_TOO_LARGE` by the size the library records, before any of it is read. It answers `null` when the item's record is there and its file is not, and a missing item is not found, as `findById` answers. It reads as trusted code: whoever calls it has decided the file may be read.
+
+```ts
+const bytes = await ctx.services.media.readBytes(mediaId, {
+  maxBytes: 10 * 1024 * 1024,
+});
 ```
 
 ## Freeing media nothing uses

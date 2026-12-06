@@ -151,12 +151,12 @@ describe("Focus", () => {
   it("adds at the end of the focused container, and offers no end add in a blocks field", async () => {
     const { probe, user } = setup();
     await focusOn(user, "meta");
-    await user.click(screen.getByRole("button", { name: "+ Add field" }));
+    await user.click(screen.getByRole("button", { name: "Add field here" }));
     expect(probe.addsAt).toEqual([{ parentFieldId: "f-meta" }]);
 
     await user.click(screen.getByRole("button", { name: "Exit focus" }));
     await focusOn(user, "body");
-    expect(screen.queryByRole("button", { name: "+ Add field" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add field here" })).toBeNull();
   });
 
   it("adds the first field of an empty focused container into it", async () => {
@@ -166,7 +166,7 @@ describe("Focus", () => {
     ]);
     await focusOn(user, "details");
     expect(drawn()).toEqual([]);
-    await user.click(screen.getByRole("button", { name: "+ Add field" }));
+    await user.click(screen.getByRole("button", { name: "Add field here" }));
     expect(probe.addsAt).toEqual([{ parentFieldId: "f-details" }]);
   });
 

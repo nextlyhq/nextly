@@ -5,15 +5,18 @@
  *
  * @module admin/components/builder/field-badges
  */
+import { widthBadge, type FieldListRowBadge } from "@nextlyhq/plugin-sdk/admin";
+
 import type { AnyFormField } from "../../../types";
 
-/** One badge: its words, and a longer description where the words are short. */
-export interface FieldBadge {
-  kind: "required" | "width" | "condition" | "default";
-  label: string;
-  /** The whole of what the badge stands for, for its tooltip. */
-  title?: string;
-}
+/**
+ * One badge, as the shared field-list row draws it: keyed by what it says
+ * (required, width, condition or default), with its words, what a screen
+ * reader says for a short one, and the whole of it for its tooltip.
+ */
+export type FieldBadge = FieldListRowBadge & {
+  key: "required" | "width" | "condition" | "default";
+};
 
 /** The longest default shown in full; a longer one is cut, with its whole in the title. */
 const DEFAULT_LENGTH = 24;
@@ -70,16 +73,22 @@ export function fieldBadges(
   labelOf: (name: string) => string = name => name
 ): FieldBadge[] {
   const badges: FieldBadge[] = [];
-  if (field.required) badges.push({ kind: "required", label: "Required" });
-  const width = field.admin?.width;
-  if (width !== undefined && width !== "100%") {
-    badges.push({ kind: "width", label: width, title: `${width} of the row` });
+  if (field.required) badges.push({ key: "required", text: "Required" });
+  // The width badge every field list shows, said in words ("half width").
+  const width = widthBadge(field.admin?.width);
+  if (width !== null) {
+    badges.push({
+      key: "width",
+      text: width.text,
+      spoken: width.spoken,
+      title: `${width.text} of the row`,
+    });
   }
   const condition = conditionTitle(field, labelOf);
   if (condition !== undefined) {
     badges.push({
-      kind: "condition",
-      label:
+      key: "condition",
+      text:
         field.conditionalLogic?.action === "hide" ? "Hidden if…" : "Shown if…",
       title: condition,
     });
@@ -91,8 +100,8 @@ export function fieldBadges(
         ? `${fallback.slice(0, DEFAULT_LENGTH - 1)}…`
         : fallback;
     badges.push({
-      kind: "default",
-      label: `= ${cut}`,
+      key: "default",
+      text: `= ${cut}`,
       title: `Default: ${fallback}`,
     });
   }

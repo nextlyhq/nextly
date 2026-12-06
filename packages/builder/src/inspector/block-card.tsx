@@ -34,9 +34,11 @@ import {
 } from "@nextlyhq/ui";
 import * as React from "react";
 
-import { BlockIconMark } from "../block-icon";
+import { BlockIconMark } from "../shared/block-icon";
+import { useLightTextWarning } from "../canvas/hovered-block";
 import { useAskedSharedVerbs } from "../canvas/selection-offer";
 import type { ToolbarActionId } from "../canvas/toolbar-actions";
+import { LIGHT_TEXT_WORDS } from "../glossary/editor-words";
 import type { SharedBlockVerbs } from "../shell/keyboard-actions";
 
 import { layersLockChangeable, type BlockLockStatus } from "./inspector";
@@ -174,7 +176,23 @@ export function BlockCard({
       {/* Under the head, so the title still says first what is selected. */}
       {placedIn === undefined ? null : <BackButton placedIn={placedIn} />}
       <LockLines lock={lock} reasonId={reasonId} />
+      <ContrastWarningLine />
     </div>
+  );
+}
+
+/**
+ * The contrast warning, while the canvas offers "Use light text" for this
+ * block: the canvas offers it only while the block is the one selected, which
+ * is the block this card is for. In words, as the lock lines are.
+ */
+function ContrastWarningLine(): React.JSX.Element | null {
+  const warned = useLightTextWarning();
+  if (warned === null) return null;
+  return (
+    <ul className="nx-block-card__status">
+      <li data-contrast-warning={warned}>{LIGHT_TEXT_WORDS.warning}</li>
+    </ul>
   );
 }
 

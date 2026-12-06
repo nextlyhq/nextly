@@ -183,6 +183,24 @@ describe("contributedAdminContributions", () => {
     ]);
   });
 
+  it("accepts a column drawn beside the row's title", () => {
+    const { contributions } = contributedAdminContributions([
+      plugin("@acme/support", [
+        {
+          id: "acme-support.flag",
+          kind: "column",
+          place: "collection.list",
+          label: "Flag",
+          component: "@acme/support/admin#Flag",
+          beside: "title",
+        },
+      ]),
+    ]);
+    expect(contributions).toMatchObject([
+      { id: "acme-support.flag", beside: "title" },
+    ]);
+  });
+
   it("accepts a tab that edits fields of the document, on either edit page", () => {
     const { contributions } = contributedAdminContributions([
       plugin("@acme/support", [
@@ -330,6 +348,28 @@ describe("contributedAdminContributions", () => {
         label: "C",
         field: "a",
         component: "x#Y",
+      },
+    ],
+    [
+      "a column placed beside something other than the title",
+      {
+        id: "acme-support.c",
+        kind: "column",
+        place: "collection.list",
+        label: "C",
+        component: "x#Y",
+        beside: "slug",
+      },
+    ],
+    [
+      "a field's column placed beside the title",
+      {
+        id: "acme-support.c",
+        kind: "column",
+        place: "collection.list",
+        label: "C",
+        field: "a",
+        beside: "title",
       },
     ],
     [

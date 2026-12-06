@@ -109,6 +109,8 @@
  * takes no width the number could use.
  */
 .nx-style-inspector__numeric .nx-style-inspector__unit {
+  /* The box's whole height, so the suffix is a 24px target, not its text's. */
+  align-self: stretch;
   min-width: 0;
   height: auto;
   gap: 0.125rem;
@@ -139,6 +141,37 @@
 .nx-style-inspector__colour-pick {
   flex: 1 1 auto;
   min-width: 0;
+}
+
+/* The typed box's holder, which hangs its suggestions from it: it takes the
+   box's place in the row, and the box fills it. */
+.nx-colour-suggest {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* The colour variables listed under a typed colour box, as wide as the box
+   and never narrower than a name with its swatches. Two classes, to outrank
+   the popover's own width and padding. */
+[data-slot="popover-content"].nx-colour-suggest__list {
+  width: var(--radix-popper-anchor-width, 14rem);
+  min-width: 12rem;
+  padding: 0.25rem;
+}
+
+/* A suggestion: its light and dark swatches, then its name. */
+.nx-colour-suggest__option {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  cursor: pointer;
+}
+
+.nx-colour-suggest__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* A variable shown as itself: its swatch, its name, and the list's chevron. */
@@ -259,9 +292,10 @@
 }
 
 /*
- * The colour picker's surface: the site's colour variables, then Custom
- * colour, which opens the raw picker in place. Wide enough for the raw picker
- * rather than sized to the trigger it hangs from; two classes, to outrank the
+ * The colour picker's surface, top to bottom: the search, Recent, the list
+ * ("Not set", "None", the site's colours in their groups), then Custom color,
+ * which opens the raw picker in place. Wide enough for the raw picker rather
+ * than sized to the trigger it hangs from; two classes, to outrank the
  * popover's own width and padding.
  */
 [data-slot="popover-content"].nx-style-inspector__picker {
@@ -275,18 +309,22 @@
   overflow-y: auto;
 }
 
+/*
+ * Never shrunk to make room: with Custom color open the surface is taller
+ * than the window, and it is the whole picker that scrolls, so the site's
+ * colours keep their rows (at least five beside "Not set" and "None") rather
+ * than being squeezed to a strip.
+ */
 .nx-style-inspector__variables {
   display: flex;
+  flex: none;
   flex-direction: column;
-  max-height: 16rem;
-  min-height: 0;
 }
 
-/* A list long enough to search keeps its full height while a search narrows
-   it, so the popover does not shrink and jump to the trigger's other side
-   under the author's typing. */
-.nx-style-inspector__variables:has(.nx-font-pick__search) {
-  height: 16rem;
+/* Nine rows at most, scrolling within beyond them. */
+.nx-style-inspector__variables .nx-font-pick__list {
+  flex: none;
+  max-height: 16rem;
 }
 
 /* A variable as the Variables tab draws it: swatch, name, light and dark. */
@@ -302,20 +340,58 @@
   text-overflow: ellipsis;
 }
 
+/* Where "Not set" gets its colour from, at the row's end. */
+.nx-style-inspector__row-note {
+  overflow: hidden;
+  max-width: 9rem;
+  color: var(--nx-muted-foreground);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+}
+
+/* "Not set": the inherited colour, dashed, as the field's own swatch draws
+   a colour that is not set here. */
+.nx-vars__swatch[data-row="unset"] {
+  border-style: dashed;
+  border-color: var(--nx-builder-text-muted);
+}
+
+/* "None (transparent)": the chequerboard of no colour, struck through. */
+.nx-vars__swatch[data-row="none"] {
+  background-image:
+    linear-gradient(
+      to top right,
+      transparent calc(50% - 1px),
+      var(--nx-builder-destructive-text) calc(50% - 1px),
+      var(--nx-builder-destructive-text) calc(50% + 1px),
+      transparent calc(50% + 1px)
+    ),
+    var(--nx-checkerboard);
+  background-size:
+    100% 100%,
+    0.5rem 0.5rem;
+}
+
 .nx-style-inspector__no-variables {
   margin: 0;
   padding: 0.625rem 0.75rem;
 }
 
 /*
- * Recent colours, between the variables and Custom colour: a heading and a
- * row of swatches, the same swatch the field's trigger is drawn with.
+ * Recent, under the search: a heading and a row of swatches, the same swatch
+ * the field's trigger is drawn with.
  */
 .nx-style-inspector__recent {
   display: grid;
   gap: 0.375rem;
   padding: 0.5rem 0.75rem 0.625rem;
-  border-top: 1px solid var(--nx-border);
+  border-bottom: 1px solid var(--nx-border);
+}
+
+/* A site colour among them, ringed in the green every value from a site
+   colour is drawn with. */
+.nx-style-inspector__recent-list .nx-style-inspector__swatch[data-variable] {
+  box-shadow: 0 0 0 1px var(--nx-builder-bound);
 }
 
 .nx-style-inspector__recent-heading {
@@ -340,9 +416,10 @@
 }
 
 .nx-style-inspector__custom-toggle {
-  display: flex;
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
+  gap: 0.5rem;
   width: 100%;
   padding: 0.5rem 0.75rem;
   border: 0;
@@ -369,7 +446,15 @@
 }
 
 .nx-style-inspector__custom-toggle[aria-expanded="true"] > svg {
-  transform: rotate(180deg);
+  transform: rotate(90deg);
+}
+
+/* Every hue, as a colour wheel is drawn: the sign of a colour of one's own. */
+.nx-style-inspector__custom-toggle .nx-style-inspector__custom-swatch {
+  width: 20px;
+  height: 20px;
+  /* prettier-ignore */
+  background: conic-gradient(#ff0000, #ffff00, #00ff00, #00ffff, #0000ff, #ff00ff, #ff0000); /* design-lint-ok: the hue wheel is the standard sign of a custom colour and must not move with the theme, as ui's own ColorPicker's hue strip does not */
 }
 
 .nx-style-inspector__custom-body {
@@ -589,44 +674,45 @@
 }
 
 /*
- * Content and Style as underlined tabs, set at the start of the panel: two
- * views of one block, not a choice of value, so drawn unlike the segmented
- * choices in the fields below. 12px semibold, the open tab in the panel's text
- * colour over a 2px line, the other muted, and one 1px divider under the row.
- * Unlayered, so these outrank the shared tabs' own utilities.
+ * Content, Style and Advanced as one segmented bar across the panel: three
+ * views of one block, on a muted track, the open one raised on the page's
+ * background at 600, as the Add panel's Blocks and Sections are drawn. Kept unlike a value's segments below (Fill / Fit /
+ * Fixed) on every count an author sees: taller, on a track where they are
+ * clear, and the open tab raised where a chosen value is filled with the
+ * text colour. Unlayered, so these outrank the shared tabs' own utilities.
  */
 .nx-inspector__tablist {
   display: flex;
-  justify-content: flex-start;
+  justify-content: stretch;
   align-items: stretch;
-  gap: 1rem;
-  height: var(--nx-builder-control-height);
-  padding: 0;
-  border: 0;
+  gap: 0.125rem;
+  inline-size: 100%;
+  height: calc(var(--nx-builder-control-height) + 0.25rem);
+  padding: 0.125rem;
   /* The builder's border token, which a request for more contrast promotes. */
-  border-block-end: 1px solid var(--nx-builder-border);
-  border-radius: 0;
-  background: transparent;
+  border: 1px solid var(--nx-builder-border);
+  border-radius: var(--radius-md);
+  /* Muted, so the open tab's background stands out in either scheme: white
+     on grey in light, black on grey in dark. */
+  background: var(--nx-muted);
 }
 
 /*
- * As tall as the row, so the whole 28px answers a click; its line sits over
- * the divider rather than under it.
+ * An equal share of the bar each, so the bar reads as one control, and as
+ * tall as the track inside it, so the whole share answers a click.
  */
 .nx-inspector__tab {
-  /* The match count is set over the label's end. */
-  position: relative;
-  flex: none;
+  flex: 1 1 0;
+  min-width: 0;
   height: auto;
-  margin: 0 0 -1px;
-  padding: 0;
+  margin: 0;
+  padding: 0 0.5rem;
   border: 0;
-  border-block-end: 2px solid transparent;
-  border-radius: 0;
+  border-radius: calc(var(--radius-md) - 0.125rem);
   background: transparent;
   box-shadow: none;
   font-size: var(--nx-builder-font-size);
-  font-weight: 600;
+  font-weight: 500;
   color: var(--nx-muted-foreground);
 }
 
@@ -635,14 +721,27 @@
 }
 
 /*
- * The open tab's words in the panel's own text colour, never the accent,
+ * The label and its match count, which is set over the label's end: the
+ * label, not the equal-width tab, is what the count is placed from, so it
+ * sits beside its own tab's words, never over the next tab.
+ */
+.nx-inspector__tab-label {
+  position: relative;
+}
+
+/*
+ * The open tab raised on the page's background with a hairline and a soft
+ * shadow, its words in the panel's own text colour at 600, never the accent,
  * which measured 4.09:1 as text on the panel surface, under the 4.5:1 text
- * this size needs; its line is the foreground too, so it holds in both
- * schemes.
+ * this size needs.
  */
 .nx-inspector__tab[data-state="active"] {
   color: var(--nx-builder-text, var(--nx-foreground));
-  border-block-end-color: var(--nx-foreground);
+  font-weight: 600;
+  background: var(--nx-background);
+  box-shadow:
+    0 0 0 1px var(--nx-builder-border),
+    0 1px 2px color-mix(in srgb, var(--nx-shadow-color) 10%, transparent);
 }
 
 .nx-inspector__tab:focus-visible {
@@ -650,10 +749,14 @@
   outline-offset: 1px;
 }
 
-/* Forced colours replace the palette: the open tab's line in a system colour. */
+/*
+ * Forced colours drop the surface and the shadow: the open tab is outlined,
+ * except while it has keyboard focus, which keeps its own 2px ring.
+ */
 @media (forced-colors: active) {
-  .nx-inspector__tab[data-state="active"] {
-    border-block-end-color: CanvasText;
+  .nx-inspector__tab[data-state="active"]:not(:focus-visible) {
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
   }
 }
 
@@ -1177,6 +1280,32 @@
   line-height: 1.2;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/*
+ * A chip's name of several words cut before its last word, which stays, so
+ * siblings sharing a start keep what tells them apart ("QA Ra…md").
+ */
+.nx-variable-chip__name--ends {
+  display: inline-flex;
+}
+
+.nx-variable-chip__name-head {
+  /* Gives way long before the last word does. */
+  flex: 0 1000 auto;
+  min-inline-size: 1ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
+/* Cut too, with an ellipsis, only once the rest has given way. */
+.nx-variable-chip__name-tail {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
 }
 
 /*

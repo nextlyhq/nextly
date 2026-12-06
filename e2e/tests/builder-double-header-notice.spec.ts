@@ -125,7 +125,7 @@ async function seed(page: Page): Promise<Seeded> {
         status: "published",
       },
     }),
-    "creating the header & footer set"
+    "creating the header & footer"
   );
   await makeDefault(page, set);
   seeded = {
@@ -175,7 +175,7 @@ function notice(page: Page) {
   return page.locator('[data-canvas-state="double-header"]');
 }
 
-test("says nothing while only the header & footer set draws a header", async ({
+test("says nothing while only the header & footer draws a header", async ({
   page,
 }) => {
   const { first } = await seed(page);
