@@ -93,7 +93,9 @@ export function HeldPublishPanel(props: HeldPublishPanelProps): JSX.Element {
           aria-labelledby={titleId}
           aria-describedby={described}
           data-held-publish="sheet"
-          className="gap-0 rounded-t-xl p-0 pb-[env(safe-area-inset-bottom)]"
+          // As tall as its words, up to most of the screen: beyond that the
+          // list scrolls between the heading and the buttons.
+          className="flex max-h-[85dvh] flex-col gap-0 rounded-t-xl p-0 pb-[env(safe-area-inset-bottom)]"
           onOpenAutoFocus={focusPanel}
           onCloseAutoFocus={props.onCloseAutoFocus}
         >
@@ -122,7 +124,10 @@ export function HeldPublishPanel(props: HeldPublishPanelProps): JSX.Element {
         aria-labelledby={titleId}
         aria-describedby={described}
         data-held-publish={props.panelMode === "docked" ? "below" : "hanging"}
-        className={`${PANEL_WIDTH} p-0`}
+        // Never taller than the room below Publish: a long list of who it
+        // waits for scrolls between the heading and the buttons, which stay
+        // on screen.
+        className={`${PANEL_WIDTH} flex max-h-[var(--radix-popover-content-available-height)] flex-col p-0`}
         onOpenAutoFocus={focusPanel}
         onInteractOutside={props.onInteractOutside}
         onCloseAutoFocus={props.onCloseAutoFocus}
@@ -169,7 +174,7 @@ function PanelBody({
   const Summary = panelMode === "sheet" ? SheetDescription : "p";
   return (
     <>
-      <div className="flex items-start justify-between gap-3 border-b border-border px-5 py-4">
+      <div className="flex shrink-0 items-start justify-between gap-3 border-b border-border px-5 py-4">
         <div className="min-w-0 space-y-0.5">
           <Title
             id={ids.titleId}
@@ -192,7 +197,12 @@ function PanelBody({
           <X className="h-4 w-4" aria-hidden="true" />
         </Button>
       </div>
-      <ul aria-label="Checks" className="px-5 py-4">
+      {/* Focusable, so a list taller than the panel scrolls by keyboard too. */}
+      <ul
+        aria-label="Checks"
+        tabIndex={0}
+        className="min-h-0 overflow-y-auto px-5 py-4"
+      >
         <li className="flex items-start gap-3">
           <XCircle
             className="mt-0.5 h-4 w-4 shrink-0 text-danger-text"
@@ -201,7 +211,7 @@ function PanelBody({
           <HoldWords hold={hold} id={ids.blockId} />
         </li>
       </ul>
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-5 py-3">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border px-5 py-3">
         {escape === undefined ? (
           <span />
         ) : (
