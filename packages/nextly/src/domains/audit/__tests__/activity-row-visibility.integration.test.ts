@@ -65,9 +65,25 @@ import { presetHolder, readerOf, session } from "./activity-log-viewers";
  * The content registry lookup, made to fail on demand: the scope a reader is
  * judged against then cannot be worked out.
  */
-const documentRead = vi.hoisted(() => ({
-  failsFor: undefined as string | undefined,
-}));
+/**
+ * The owner check made to fail on demand, once: the roles cannot be read for
+ * the reader's own check, and every later read of them answers as before.
+ */
+const ownerCheck = vi.hoisted(() => ({ failNext: 0 }));
+
+vi.mock("../../../services/lib/permissions", async importOriginal => {
+  const actual =
+    await importOriginal<typeof import("../../../services/lib/permissions")>();
+  return {
+    ...actual,
+    isSuperAdminOrRefuse: (
+      ...args: Parameters<typeof actual.isSuperAdminOrRefuse>
+    ) =>
+      ownerCheck.failNext > 0 && ownerCheck.failNext--
+        ? Promise.reject(new Error("the roles could not be read"))
+        : actual.isSuperAdminOrRefuse(...args),
+  };
+});
 
 const scopeLookup = vi.hoisted(() => ({
   fails: undefined as undefined | "throws" | "degraded",
@@ -80,28 +96,6 @@ vi.mock("../../../services/lib/document-visibility", async importOriginal => {
     >();
   return {
     ...actual,
-    // A collection's document read made to fail as a rule that cannot run,
-    // while its collection-level check still answers.
-    visibleDocuments: (async (
-      ...args: Parameters<typeof actual.visibleDocuments>
-    ) => {
-      const [items, refOf] = args;
-      const failing = documentRead.failsFor;
-      if (
-        failing !== undefined &&
-        items.some(item => refOf(item)?.slug === failing)
-      ) {
-        const { ruleCouldNotRun } = await import(
-          "../../../errors/rule-could-not-run"
-        );
-        throw ruleCouldNotRun({
-          subject: failing,
-          rule: "the read rule",
-          cause: new Error("waited for a database connection"),
-        });
-      }
-      return actual.visibleDocuments(...args);
-    }) as typeof actual.visibleDocuments,
     resolveDocumentVisibilityScope: async () => {
       if (scopeLookup.fails === "throws") {
         throw new Error("the content registry could not be read");
@@ -185,7 +179,7 @@ afterEach(async () => {
   scopeLookup.fails = undefined;
   areaCheck.failsFor = undefined;
   ruleFailure.on = false;
-  documentRead.failsFor = undefined;
+  ownerCheck.failNext = 0;
   vi.restoreAllMocks();
   await current?.destroy();
   current = undefined;
@@ -1039,11 +1033,20 @@ describe.each(getConfiguredTestDialects())(
       // The answer says rows were withheld, and one warning names whose.
       expect(after.incomplete).toBe(true);
       const warnings = warn.mock.calls
-        .map(([payload]) => JSON.stringify(payload))
-        .filter(text => text.includes("RULE_COULD_NOT_RUN"));
+        .map(([payload]) => payload as Record<string, unknown>)
+        .filter(payload => "withheld" in payload);
       expect(warnings).toHaveLength(1);
-      expect(warnings[0]).toContain(FRAGILE);
-      expect(warnings[0]).toContain(FRAGILE_SINGLE);
+      // Exactly these keys: whose rows and why, never a row's content.
+      expect(Object.keys(warnings[0] ?? {}).sort()).toEqual([
+        "msg",
+        "withheld",
+      ]);
+      expect(warnings[0]?.withheld).toEqual(
+        [
+          { slug: FRAGILE, code: "RULE_COULD_NOT_RUN" },
+          { slug: FRAGILE_SINGLE, code: "RULE_COULD_NOT_RUN" },
+        ].sort((a, b) => a.slug.localeCompare(b.slug))
+      );
       // An owner is not held to read rules, so theirs never run: the owner's
       // view is whole, and does not fail either.
       const owner = await visibleActivityRows(f.rows, await viewerOf(f.owner));
@@ -1054,7 +1057,7 @@ describe.each(getConfiguredTestDialects())(
       expect(owner.incomplete).toBe(false);
     });
 
-    it("leaves out a collection's document rows when only its document read cannot run", async () => {
+    it("leaves out a collection's document rows when its document query fails", async () => {
       const f = await boot(dialect);
       const documentRows = [
         "post",
@@ -1065,16 +1068,172 @@ describe.each(getConfiguredTestDialects())(
       const before = await seenBy(f, f.admin);
       for (const label of documentRows) expect(before).toContain(label);
 
-      documentRead.failsFor = POSTS;
-      const after = await visibleActivityRows(f.rows, await viewerOf(f.admin));
-      const labels = after.rows.map(f.labelOf).sort();
-      for (const label of documentRows) expect(labels).not.toContain(label);
-      // The rest is returned, the collection's row naming no document too.
-      expect(labels).toEqual(
-        before.filter(label => !documentRows.includes(label))
+      // The collection's documents can no longer be read: its table is gone
+      // from under it, while its read check, which reads no table, answers.
+      const record = await f.t
+        .getService("collectionRegistryService")
+        .getCollectionBySlug(POSTS);
+      const table = String(record?.tableName);
+      const q = (name: string) =>
+        f.t.adapter.dialect === "mysql" ? `\`${name}\`` : `"${name}"`;
+      const moved = `${table}_away`;
+      await f.t.adapter.executeQuery(
+        `ALTER TABLE ${q(table)} RENAME TO ${q(moved)}`
       );
-      expect(labels).toContain("posts-read");
+      try {
+        const warn = vi.spyOn(getNextlyLogger(), "warn");
+        const viewer = await viewerOf(f.admin);
+        const after = await visibleActivityRows(f.rows, viewer);
+        const labels = after.rows.map(f.labelOf).sort();
+        for (const label of documentRows) {
+          expect(labels).not.toContain(label);
+        }
+        // The rest is returned, the collection's row naming no document too.
+        expect(labels).toEqual(
+          before.filter(label => !documentRows.includes(label))
+        );
+        expect(labels).toContain("posts-read");
+        expect(after.incomplete).toBe(true);
+        // The warning names the collection and the failed query's code.
+        const withheld = warn.mock.calls
+          .map(([payload]) => payload as Record<string, unknown>)
+          .flatMap(payload =>
+            Array.isArray(payload.withheld)
+              ? (payload.withheld as { slug: string; code: string }[])
+              : []
+          );
+        expect(withheld.map(entry => entry.slug)).toEqual([POSTS]);
+        expect(withheld[0]?.code).toBeTruthy();
+        expect(withheld[0]?.code).not.toBe("RULE_COULD_NOT_RUN");
+      } finally {
+        await f.t.adapter.executeQuery(
+          `ALTER TABLE ${q(moved)} RENAME TO ${q(table)}`
+        );
+      }
+    });
+
+    it("judges no row in a language the site no longer has, but owners see it without the document", async () => {
+      // Rules admit the default language. Rows recorded in a language the
+      // site does not configure must not be read as the default's.
+      current = await createTestNextly({
+        dialect,
+        seedPublic: true,
+        localization: { locales: ["en", "fr"], defaultLocale: "en" },
+        collections: [
+          defineCollection({
+            slug: INTL_POSTS,
+            localized: true,
+            grants: { presets: ["admin"] },
+            access: {
+              read: ({ locale }: { locale?: string }) => locale === "en",
+            },
+            fields: [text({ name: "title", localized: true })],
+          }),
+        ],
+        singles: [
+          defineSingle({
+            slug: INTL,
+            localized: true,
+            access: {
+              read: ({ locale }: { locale?: string }) => locale === "en",
+            },
+            fields: [text({ name: "headline", localized: true })],
+          }),
+        ],
+      });
+      const t = current;
+      const owner = await superAdminUser(t, "av-gone-language-owner");
+      const admin = await presetHolder(t, "admin");
+      const tables = getDialectTables(t.adapter.dialect);
+      const db = t.adapter.getDrizzle() as unknown as Inserts & Selects;
+      const service = t.getService("activityLogService");
+      // `en` is the control; `de` is a language the site no longer has.
+      for (const locale of ["en", "de"]) {
+        const metadata = {
+          ...singlePreviewOf(INTL, `pl-${locale}`),
+          locale,
+        };
+        await db.insert(tables.auditLog).values({
+          id: `av-lang-${locale}`,
+          kind: "preview-link-minted",
+          actorUserId: owner,
+          metadata:
+            t.adapter.dialect === "sqlite"
+              ? JSON.stringify(metadata)
+              : metadata,
+          createdAt: new Date(),
+        });
+        await service.logActivity({
+          actorType: "user",
+          userId: owner,
+          action: "read",
+          collection: INTL_POSTS,
+          subjectKind: "collection",
+          locale,
+          entryTitle: `lang-read-${locale}`,
+        });
+      }
+      const rows: ActivityLogRow[] = [
+        ...(await db.select().from(tables.auditLog))
+          .filter(row => String(row.id).startsWith("av-lang-"))
+          .map(row => ({ source: "audit" as const, row })),
+        ...(await db.select().from(tables.activityLog))
+          .filter(row => String(row.entryTitle).startsWith("lang-read-"))
+          .map(row => ({ source: "activity" as const, row })),
+      ];
+      expect(rows).toHaveLength(4);
+      const labelOf = (entry: ActivityLogRow) =>
+        entry.source === "audit"
+          ? String(entry.row.id)
+          : String(rows.find(r => r.row.id === entry.row.id)?.row.entryTitle);
+
+      // The reader of `en` is shown the `en` pair only.
+      const shown = await visibleRowsOf(rows, await viewerOf(admin));
+      expect(shown.map(labelOf).sort()).toEqual(["av-lang-en", "lang-read-en"]);
+      // The owner sees the `de` pair, without the document.
+      const ownerRows = await visibleRowsOf(rows, await viewerOf(owner));
+      const byLabel = new Map(
+        ownerRows.map(entry => [labelOf(entry), entry.row])
+      );
+      expect([...byLabel.keys()].sort()).toEqual([
+        "av-lang-de",
+        "av-lang-en",
+        "lang-read-de",
+        "lang-read-en",
+      ]);
+      expect(
+        activityMetadataOf(byLabel.get("av-lang-de")?.metadata)
+      ).not.toHaveProperty("linkId");
+      expect(byLabel.get("lang-read-de")).toMatchObject({ entryTitle: null });
+      // The control: the owner's `en` rows are whole.
+      expect(
+        activityMetadataOf(byLabel.get("av-lang-en")?.metadata)
+      ).toHaveProperty("linkId", "pl-en");
+    });
+
+    it("says the answer is incomplete when the owner check cannot be answered", async () => {
+      const f = await boot(dialect);
+      // The control: the owner, checked, sees owner-only rows, whole.
+      const before = await visibleActivityRows(f.rows, await viewerOf(f.owner));
+      expect(before.incomplete).toBe(false);
+      expect(before.rows.map(f.labelOf)).toContain("csrf");
+
+      ownerCheck.failNext = 1;
+      const warn = vi.spyOn(getNextlyLogger(), "warn");
+      const viewer = await viewerOf(f.owner);
+      expect(viewer).toMatchObject({
+        kind: "resolved",
+        owner: false,
+        ownerUnknown: true,
+      });
+      const after = await visibleActivityRows(f.rows, viewer);
+      // Treated as no owner: fewer rows, and the answer says so, though no
+      // collection's or Single's check failed.
+      expect(after.rows.map(f.labelOf)).not.toContain("csrf");
       expect(after.incomplete).toBe(true);
+      expect(
+        warn.mock.calls.filter(([payload]) => "withheld" in (payload as object))
+      ).toEqual([]);
     });
 
     it("judges a localized Single's preview-link row, and a collection's row naming no document, in the language each records", async () => {
@@ -1183,8 +1342,14 @@ describe.each(getConfiguredTestDialects())(
       // The control: the same owner, with every check answering.
       expect((await viewerOf(f.owner)).kind).toBe("resolved");
       areaCheck.failsFor = "email-providers";
-      expect(await viewerOf(f.owner)).toEqual({ kind: "none" });
-      expect(await viewerOf(f.admin)).toEqual({ kind: "none" });
+      for (const reader of [f.owner, f.admin]) {
+        const viewer = await viewerOf(reader);
+        expect(viewer).toEqual({ kind: "none", reason: "unresolved" });
+        expect(await visibleActivityRows(f.rows, viewer)).toEqual({
+          rows: [],
+          incomplete: true,
+        });
+      }
     });
 
     it("lets an entry's own read rule decide, not only its collection's", async () => {
@@ -1230,12 +1395,19 @@ describe.each(getConfiguredTestDialects())(
       // The gate and the lists are asked of the first, the content rules of
       // the second: a mismatch gives no rows, and the control is each alone.
       const f = await boot(dialect);
-      expect(
-        await resolveActivityViewer(session(f.owner), readerOf(f.admin))
-      ).toEqual({ kind: "none" });
+      const refused = await resolveActivityViewer(
+        session(f.owner),
+        readerOf(f.admin)
+      );
+      expect(refused).toEqual({ kind: "none", reason: "refused" });
+      // A refusal is a whole answer: nothing was left out by a failure.
+      expect(await visibleActivityRows(f.rows, refused)).toEqual({
+        rows: [],
+        incomplete: false,
+      });
       expect(
         await resolveActivityViewer(session(f.admin), readerOf(f.owner))
-      ).toEqual({ kind: "none" });
+      ).toEqual({ kind: "none", reason: "refused" });
       expect((await viewerOf(f.owner)).kind).toBe("resolved");
       expect((await viewerOf(f.admin)).kind).toBe("resolved");
     });
@@ -1276,7 +1448,7 @@ describe.each(getConfiguredTestDialects())(
             keyStandingAskedAt: performance.now(),
           })
         )
-      ).toEqual({ kind: "none" });
+      ).toEqual({ kind: "none", reason: "refused" });
       // A scope whose grants are a subset, padded to the same length.
       expect(
         await resolveActivityViewer(
@@ -1287,7 +1459,7 @@ describe.each(getConfiguredTestDialects())(
             keyHoldsSuperAdmin: false,
           })
         )
-      ).toEqual({ kind: "none" });
+      ).toEqual({ kind: "none", reason: "refused" });
     });
 
     it("refuses one row by id exactly when the list leaves it out", async () => {
@@ -1334,8 +1506,11 @@ describe.each(getConfiguredTestDialects())(
 
         scopeLookup.fails = fails;
         const viewer = await viewerOf(f.owner);
-        expect(viewer).toEqual({ kind: "none" });
-        expect(await visibleRowsOf(f.rows, viewer)).toEqual([]);
+        expect(viewer).toEqual({ kind: "none", reason: "unresolved" });
+        expect(await visibleActivityRows(f.rows, viewer)).toEqual({
+          rows: [],
+          incomplete: true,
+        });
       }
     );
 

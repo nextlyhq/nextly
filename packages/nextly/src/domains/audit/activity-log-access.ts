@@ -45,6 +45,8 @@ import {
 } from "../../auth/list-read-gates";
 import { isErrorResponse, type AuthContext } from "../../auth/middleware";
 import { toNextlyAuthError } from "../../auth/middleware/to-nextly-error";
+import { safeCode } from "../../database/errors";
+import { ruleCouldNotRunIn } from "../../errors/rule-could-not-run";
 import { getNextlyLogger } from "../../observability/logger";
 import {
   activityMetadataOf,
@@ -53,10 +55,11 @@ import {
 import type { ReadCaller } from "../../services/dashboard/readable-resources";
 import {
   resolveDocumentVisibilityScope,
-  visibleDocuments,
+  settleVisibleDocuments,
   type DocumentRef,
   type DocumentVisibilityScope,
 } from "../../services/lib/document-visibility";
+import { isSuperAdminOrRefuse } from "../../services/lib/permissions";
 import { existingDocumentIds } from "../../services/lib/readable-documents";
 
 import {
@@ -103,18 +106,25 @@ const SYSTEM_LISTS: readonly SystemList[] = ["users", "roles", "apiKeys"];
  * A reader of the log, resolved once per request: what every row is judged
  * against. Build it with {@link resolveActivityViewer}.
  *
- * `none` is a reader whose access could not be worked out. It sees no row
- * and no owner-only field: a failure to learn what someone may read is never
- * an answer that lets them read more.
+ * `none` is a reader who sees no row and no owner-only field: `refused` where
+ * the reader is not who the content rules would judge, `unresolved` where
+ * what they may read could not be worked out. A failure to learn what someone
+ * may read is never an answer that lets them read more, and an `unresolved`
+ * reader's answer says it is incomplete.
  *
  * @experimental
  */
 export type ActivityViewer =
-  | { readonly kind: "none" }
+  | { readonly kind: "none"; readonly reason: "refused" | "unresolved" }
   | {
       readonly kind: "resolved";
       /** Holds super-admin authority, so passes every check but a content read rule. */
       readonly owner: boolean;
+      /**
+       * Whether the owner check could not be answered: the reader is then
+       * treated as no owner, and every answer for them is incomplete.
+       */
+      readonly ownerUnknown: boolean;
       /** Who is asking, as the content read rules judge them. */
       readonly caller: ReadCaller;
       /** The system lists (users, roles, API keys) this reader may open. */
@@ -125,7 +135,8 @@ export type ActivityViewer =
       readonly documents: DocumentVisibilityScope;
     };
 
-const NO_ROWS: ActivityViewer = { kind: "none" };
+const REFUSED: ActivityViewer = { kind: "none", reason: "refused" };
+const UNRESOLVED: ActivityViewer = { kind: "none", reason: "unresolved" };
 
 /**
  * The reader `auth` is, for judging rows of the log.
@@ -135,10 +146,11 @@ const NO_ROWS: ActivityViewer = { kind: "none" };
  * `caller` is the same person as `auth`, in the shape the content read rules
  * take (`readCaller` builds it from `auth`).
  *
- * Fails closed. A reader `caller` does not match, a lookup that throws and a
- * content registry that could not be listed each give a reader who sees no
- * rows. A settings area whose check fails is left out, and a failed owner
- * check reads as not an owner, so those give fewer rows.
+ * Fails closed. A reader `caller` does not match is refused. A lookup that
+ * throws, a settings area whose check fails and a content registry that could
+ * not be listed each give a reader who sees no rows, and whose answer says it
+ * is incomplete. A failed owner check reads as not an owner, so it gives
+ * fewer rows, and says so too.
  *
  * @experimental
  */
@@ -149,11 +161,11 @@ export async function resolveActivityViewer(
   await requireActivityLogReader(auth);
   // The gate and the lists are asked of `auth`, the content rules of `caller`:
   // two people would mix one person's gate with another's verdicts.
-  if (!samePerson(auth, caller)) return NO_ROWS;
+  if (!samePerson(auth, caller)) return REFUSED;
   try {
     const access = readAccessCaller(caller);
     const [owner, lists, areas, documents] = await Promise.all([
-      callerIsSuperAdmin(access),
+      ownerOf(access),
       readableLists(auth),
       readableAreas(access),
       resolveDocumentVisibilityScope(),
@@ -161,14 +173,42 @@ export async function resolveActivityViewer(
     // A registry that could not be listed is a floor, not the registry: a
     // live collection would read as gone, and its rows as nothing anyone can
     // judge. So no row is judged against it.
-    if (documents.degraded) return NO_ROWS;
-    return { kind: "resolved", owner, caller, lists, areas, documents };
+    if (documents.degraded) return UNRESOLVED;
+    return {
+      kind: "resolved",
+      owner: owner.holds,
+      ownerUnknown: owner.unknown,
+      caller,
+      lists,
+      areas,
+      documents,
+    };
   } catch (error) {
     getNextlyLogger().warn({
       msg: "The Activity log could not work out what this reader may see, so it shows them no rows.",
       error: error instanceof Error ? error.message : String(error),
     });
-    return NO_ROWS;
+    return UNRESOLVED;
+  }
+}
+
+/**
+ * Whether the reader holds super-admin authority, and whether that could be
+ * answered at all. A person's roles are read by the one super-admin decision,
+ * in the form that says so when they cannot be read rather than answering
+ * "no"; an API key carries its authority from authentication, so nothing is
+ * read for one.
+ */
+async function ownerOf(
+  access: ReturnType<typeof readAccessCaller>
+): Promise<{ holds: boolean; unknown: boolean }> {
+  if (access.authMethod === "api-key") {
+    return { holds: await callerIsSuperAdmin(access), unknown: false };
+  }
+  try {
+    return { holds: await isSuperAdminOrRefuse(access.userId), unknown: false };
+  } catch {
+    return { holds: false, unknown: true };
   }
 }
 
@@ -318,6 +358,22 @@ const DOCUMENT_AUDIT_KINDS: ReadonlySet<string> = new Set([
   "file.downloaded",
 ]);
 
+/**
+ * Whether a row's recorded language can be judged: none recorded, a site
+ * without languages, or one the site still configures. A language the site no
+ * longer has is not read as its default, as the document checks do not.
+ */
+function languageKnown(
+  locale: string | null,
+  documents: DocumentVisibilityScope
+): boolean {
+  return (
+    locale === null ||
+    documents.locales === null ||
+    documents.locales.has(locale)
+  );
+}
+
 /** A metadata value when it is a non-empty string. */
 function textOf(value: unknown): string | undefined {
   return typeof value === "string" && value !== "" ? value : undefined;
@@ -350,7 +406,8 @@ function auditDocumentOf(
  * owner is shown the row without the link's id and address, so all such a
  * reader learns is that a link was made or ended, when and by whom. A slug
  * that names no Single today, or one a collection now holds, and any other
- * kind of row about a Single, is judged by nothing but an owner.
+ * kind of row about a Single, is judged by nothing but an owner; so is a row
+ * recording a language the site no longer has.
  */
 function singleRowNeed(
   kind: string,
@@ -358,7 +415,9 @@ function singleRowNeed(
   locale: string | null,
   documents: DocumentVisibilityScope
 ): RowNeed {
-  return PREVIEW_LINK_KINDS.has(kind) && documents.kinds.get(slug) === "single"
+  return PREVIEW_LINK_KINDS.has(kind) &&
+    documents.kinds.get(slug) === "single" &&
+    languageKnown(locale, documents)
     ? {
         kind: "entity",
         slug,
@@ -440,15 +499,12 @@ function installLevelNeed(
   // A row naming no document is judged by its slug's rule only while the
   // slug is still the kind the row was written for: a collection's row (a
   // row from before rows stated their kind is a collection's) under a slug a
-  // Single now holds, or the reverse, is judged by nothing.
+  // Single now holds, or the reverse, is judged by nothing. So is one in a
+  // language the site no longer has.
   const stated = statedKindOf(row) ?? "collection";
-  return stated === registered
-    ? {
-        kind: "entity",
-        slug,
-        locale: textOf(row.locale) ?? null,
-        expected: registered,
-      }
+  const locale = textOf(row.locale) ?? null;
+  return stated === registered && languageKnown(locale, documents)
+    ? { kind: "entity", slug, locale, expected: registered }
     : { kind: "unjudgeable" };
 }
 
@@ -522,10 +578,11 @@ interface ContentVerdicts<T> {
    */
   failed: ReadonlySet<string>;
   /**
-   * The collections and Singles whose document read could not be checked:
-   * their rows naming a document are left out, with no other way to be shown.
+   * The document groups (a collection or Single, in a language; keyed by
+   * {@link verdictKey}) whose read could not be checked, with why: their rows
+   * naming a document are left out, with no other way to be shown.
    */
-  documentsFailed: ReadonlySet<string>;
+  documentsFailed: ReadonlyMap<string, string>;
   /** Rows whose document the reader may read. */
   shown: ReadonlySet<T>;
   /** Security rows about a deleted entry, which an owner is shown without it. */
@@ -543,6 +600,8 @@ interface ContentVerdicts<T> {
 interface EntityVerdicts {
   /** Keyed by {@link verdictKey}. */
   readable: Set<string>;
+  /** The slugs readable in at least one language asked. */
+  readableSlugs: Set<string>;
   /** By slug: a rule that could not run in any language leaves out the slug. */
   failed: Set<string>;
 }
@@ -575,7 +634,11 @@ async function entityVerdicts(
     if (slugs) slugs.push(slug);
     else byLocale.set(locale, [slug]);
   }
-  const verdicts: EntityVerdicts = { readable: new Set(), failed: new Set() };
+  const verdicts: EntityVerdicts = {
+    readable: new Set(),
+    readableSlugs: new Set(),
+    failed: new Set(),
+  };
   for (const [locale, slugs] of byLocale) {
     const ask = () => entityReadVerdicts(slugs, access);
     // A row's language is judged as a read of that language is.
@@ -586,6 +649,7 @@ async function entityVerdicts(
     for (const [slug, verdict] of answered) {
       if (verdict.kind === "readable") {
         verdicts.readable.add(verdictKey(slug, locale));
+        verdicts.readableSlugs.add(slug);
       }
       if (verdict.kind === "rule-could-not-run") verdicts.failed.add(slug);
     }
@@ -593,43 +657,55 @@ async function entityVerdicts(
   return verdicts;
 }
 
+/** Why a check could not be answered, as a code only: never its message. */
+function failureCode(error: unknown): string {
+  if (ruleCouldNotRunIn(error)) return "RULE_COULD_NOT_RUN";
+  return (
+    safeCode(error) ?? (error instanceof Error ? error.name : "UNKNOWN_ERROR")
+  );
+}
+
 /**
- * The document rows whose document the reader may read, asked per collection
- * or Single, so a document read that cannot be checked (a rule that cannot
- * run, or any other failure) leaves out that one's document rows (added to
- * `documentsFailed`) and no others. The same reads as one call: each
- * collection's documents are asked about together either way. The
- * collections are asked one after another, and each ask bounds its own reads
- * as one call did, so at most `AUTHORIZATION_CONCURRENCY` (8) are in flight.
+ * The document rows whose document the reader may read, in one settled ask
+ * (`settleVisibleDocuments`), so at most `AUTHORIZATION_CONCURRENCY` (8)
+ * reads are in flight, as one `visibleDocuments` call allows. A group (a
+ * collection or Single, in a language) whose read could not be checked, a
+ * rule that could not run or a failed query, is added to `documentsFailed`
+ * with its code, and its rows are left out; the rest still answer. Where the
+ * ask fails whole, every row's group is.
  */
 async function readableDocuments<T extends ActivityLogRow>(
   documentRows: readonly DocumentRow<T>[],
   viewer: ResolvedViewer,
   failed: ReadonlySet<string>,
-  documentsFailed: Set<string>
+  documentsFailed: Map<string, string>
 ): Promise<Set<T>> {
-  const bySlug = new Map<string, DocumentRow<T>[]>();
-  for (const row of documentRows) {
-    if (failed.has(row.ref.slug)) continue;
-    const rows = bySlug.get(row.ref.slug);
-    if (rows) rows.push(row);
-    else bySlug.set(row.ref.slug, [row]);
-  }
-  const readable = new Set<T>();
-  for (const [slug, rows] of bySlug) {
-    try {
-      const shown = await visibleDocuments(
-        rows,
-        row => row.ref,
-        viewer.caller,
-        viewer.documents
+  const asked = documentRows.filter(row => !failed.has(row.ref.slug));
+  try {
+    const settled = await settleVisibleDocuments(
+      asked,
+      row => row.ref,
+      viewer.caller,
+      viewer.documents
+    );
+    for (const group of settled.failed) {
+      documentsFailed.set(
+        verdictKey(group.slug, group.locale),
+        failureCode(group.error)
       );
-      for (const row of shown) readable.add(row.entry);
-    } catch {
-      documentsFailed.add(slug);
     }
+    return new Set(settled.visible.map(row => row.entry));
+  } catch (error) {
+    for (const row of asked) {
+      documentsFailed.set(groupKeyOf(row.ref), failureCode(error));
+    }
+    return new Set<T>();
   }
-  return readable;
+}
+
+/** The document group a document row is read in. */
+function groupKeyOf(ref: DocumentRef): string {
+  return verdictKey(ref.slug, ref.locale ?? null);
 }
 
 /**
@@ -655,8 +731,12 @@ async function contentVerdicts<T extends ActivityLogRow>(
   // A collection's read rule decides a row that names no document, and
   // whether a deleted document's row may be kept: the card keeps one only for
   // a reader of its collection.
-  const { readable: entities, failed } = await entityVerdicts(asked, viewer);
-  const documentsFailed = new Set<string>();
+  const {
+    readable: entities,
+    readableSlugs,
+    failed,
+  } = await entityVerdicts(asked, viewer);
+  const documentsFailed = new Map<string, string>();
   const readable = await readableDocuments(
     documentRows,
     viewer,
@@ -668,7 +748,7 @@ async function contentVerdicts<T extends ActivityLogRow>(
       !readable.has(row.entry) &&
       entities.has(row.ref.slug) &&
       !failed.has(row.ref.slug) &&
-      !documentsFailed.has(row.ref.slug)
+      !documentsFailed.has(groupKeyOf(row.ref))
   );
   // A refused activity row whose document is gone is kept, redacted, by the
   // card's own rule; a refused security row whose document is gone is one
@@ -686,7 +766,7 @@ async function contentVerdicts<T extends ActivityLogRow>(
   // even one a removed collection of the same name left behind.
   const refusedCollections = slugs.filter(
     slug =>
-      !entities.has(slug) &&
+      !readableSlugs.has(slug) &&
       !failed.has(slug) &&
       viewer.documents.kinds.get(slug) === "collection"
   );
@@ -875,7 +955,7 @@ function shownAs<T extends ActivityLogRow>(
       if (content.failed.has(need.slug)) return [];
       return shownForEntity(entry, need, viewer, content);
     case "document":
-      if (documentCheckFailed(need.ref.slug, content)) return [];
+      if (documentCheckFailed(need.ref, content)) return [];
       return content.shown.has(entry)
         ? [entry]
         : refusedContent(entry, need.ref.slug, content);
@@ -894,10 +974,13 @@ function shownAs<T extends ActivityLogRow>(
  * A row's IP address and browser are left in for an owner only, and taken
  * out of every row anyone else is given.
  *
- * `incomplete` is true when rows were left out because a collection's or a
- * Single's read rule could not run (its query waited out the database's
- * connection bound), so a door can say the answer is partial; one warning
- * per call names those collections and Singles.
+ * `incomplete` is true when rows were left out because a check could not be
+ * answered: a collection's or Single's read rule that could not run (its
+ * query waited out the database's connection bound), a document read that
+ * failed, a reader whose access could not be worked out, or an owner check
+ * that could not be answered. A door can then say the answer is partial. One
+ * warning per call names the collections and Singles left out and a code
+ * saying why.
  *
  * Every door onto the log takes its rows through this: the list, a row read
  * by id (refused when this leaves it out), the counts, the filter choices
@@ -909,18 +992,22 @@ export async function visibleActivityRows<T extends ActivityLogRow>(
   rows: readonly T[],
   viewer: ActivityViewer
 ): Promise<VisibleActivityRows<T>> {
-  if (viewer.kind === "none" || rows.length === 0) {
-    return { rows: [], incomplete: false };
+  if (viewer.kind === "none") {
+    return {
+      rows: [],
+      incomplete: viewer.reason === "unresolved" && rows.length > 0,
+    };
   }
+  if (rows.length === 0) return { rows: [], incomplete: false };
   const judged = needsOf(rows, viewer.documents);
   const content = await contentVerdicts(judged, viewer);
-  const withheld = withheldSlugs(judged, content);
+  const withheld = withheldRows(judged, content);
   if (withheld.length > 0) {
-    // Said once per request, naming whose rule and why, never a row's content.
+    // Said once per request, naming whose check and why (a code), never a
+    // row's content.
     getNextlyLogger().warn({
-      msg: "The Activity log left out the rows of collections or Singles whose read rule could not run.",
-      code: "RULE_COULD_NOT_RUN",
-      slugs: withheld,
+      msg: "The Activity log left out rows whose read could not be checked.",
+      withheld,
     });
   }
   // The owner-only fields are taken out here, so nothing this returns carries
@@ -933,36 +1020,51 @@ export async function visibleActivityRows<T extends ActivityLogRow>(
           ? entry
           : { ...entry, row: withoutOwnerOnlyFields(entry.row) }
       ),
-    incomplete: withheld.length > 0,
+    incomplete: withheld.length > 0 || viewer.ownerUnknown,
   };
 }
 
-/** Whether a row naming a document of `slug` could not be checked. */
+/** Whether a row naming `ref`'s document could not be checked. */
 function documentCheckFailed<T>(
-  slug: string,
+  ref: DocumentRef,
   content: ContentVerdicts<T>
 ): boolean {
-  return content.failed.has(slug) || content.documentsFailed.has(slug);
+  return (
+    content.failed.has(ref.slug) || content.documentsFailed.has(groupKeyOf(ref))
+  );
 }
 
-/** The slugs some of whose rows were left out because a rule could not run. */
-function withheldSlugs<T extends ActivityLogRow>(
+/** A collection or Single some of whose rows were left out, and why. */
+interface WithheldRows {
+  slug: string;
+  code: string;
+}
+
+/**
+ * The collections and Singles some of whose rows were left out because a
+ * check could not be answered, each with the code saying why, once each.
+ */
+function withheldRows<T extends ActivityLogRow>(
   judged: readonly Judged<T>[],
   content: ContentVerdicts<T>
-): string[] {
-  const withheld = new Set<string>();
+): WithheldRows[] {
+  const withheld = new Map<string, WithheldRows>();
+  const note = (slug: string, code: string) =>
+    withheld.set(`${slug} ${code}`, { slug, code });
   for (const { need } of judged) {
     if (need.kind === "entity" && content.failed.has(need.slug)) {
-      withheld.add(need.slug);
+      note(need.slug, "RULE_COULD_NOT_RUN");
     }
-    if (
-      need.kind === "document" &&
-      documentCheckFailed(need.ref.slug, content)
-    ) {
-      withheld.add(need.ref.slug);
+    if (need.kind !== "document") continue;
+    if (content.failed.has(need.ref.slug)) {
+      note(need.ref.slug, "RULE_COULD_NOT_RUN");
     }
+    const code = content.documentsFailed.get(groupKeyOf(need.ref));
+    if (code !== undefined) note(need.ref.slug, code);
   }
-  return [...withheld].sort();
+  return [...withheld.values()].sort((a, b) =>
+    `${a.slug} ${a.code}`.localeCompare(`${b.slug} ${b.code}`)
+  );
 }
 
 /**
