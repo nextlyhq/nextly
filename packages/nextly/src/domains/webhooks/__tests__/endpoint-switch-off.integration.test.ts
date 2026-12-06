@@ -50,10 +50,12 @@ import {
   recordFailureForGood,
   WEBHOOK_DISABLED_EMAIL_JOB,
 } from "../failure-run";
-import { fanOutDueEvents } from "../fan-out";
+import { fanOutDueEvents, missedEvents } from "../fan-out";
+import { toEndpoint } from "../endpoint-registry";
 import { recordEvent } from "../record-event";
 import { decryptWebhookSecret } from "../secret";
-import type { WebhookEndpointService } from "../services/webhook-endpoint-service";
+import { WebhookEndpointService } from "../services/webhook-endpoint-service";
+import { consoleLogger } from "../../../services/shared";
 import type { WebhookEventType } from "../types";
 
 const HOUR = 60 * 60 * 1000;
@@ -339,6 +341,51 @@ async function sendEmails(t: TestNextly) {
   }
 }
 
+/**
+ * What the email says of how long events are kept, from this install's
+ * configured retention: its number of days, or that they are kept.
+ */
+function keptWords(t: TestNextly): string {
+  const policy = (
+    t.getService("config") as unknown as {
+      webhookRetention?: { eventsMaxAgeMs: number | false } | null;
+    }
+  ).webhookRetention;
+  const days =
+    policy && policy.eventsMaxAgeMs !== false
+      ? Math.round(policy.eventsMaxAgeMs / (24 * HOUR))
+      : null;
+  return days === null
+    ? "Events sent while it’s disabled are kept. Once it’s turned back on, you’ll be offered to resend them."
+    : `Events sent while it’s disabled are kept for ${days} days. Once it’s turned back on, you’ll be offered to resend them.`;
+}
+
+/** Set an event's recorded and fanned-out times, as the drain would have. */
+async function eventAt(
+  t: TestNextly,
+  id: string,
+  times: { createdAt: Date; fannedOutAt: Date | null }
+) {
+  await t.adapter.update(
+    "nextly_events",
+    { created_at: times.createdAt, fanned_out_at: times.fannedOutAt },
+    { and: [{ column: "id", op: "=", value: id }] }
+  );
+}
+
+/** The ids of the events the endpoint's resend would send, as the offer reads them. */
+async function missedOf(t: TestNextly, webhookId: string): Promise<string[]> {
+  const [row] = await t.adapter.select<Record<string, unknown>>(
+    "nextly_webhooks",
+    { where: { and: [{ column: "id", op: "=", value: webhookId }] } }
+  );
+  const from = row?.switchedOffAt as Date;
+  const until = (row?.switchedOffUntil as Date | null) ?? null;
+  return (await missedEvents(t.adapter, toEndpoint(row ?? {}), { from, until }))
+    .map(event => event.eventId)
+    .sort();
+}
+
 /** Fan the outbox out, as the drain's first phase does. */
 async function fanOut(t: TestNextly) {
   const registry = container.get<WebhookEndpointRegistry>(
@@ -416,7 +463,8 @@ describe.each(getConfiguredTestDialects())(
       expect(read?.failing).toBeNull();
       expect(read?.switchedOff).toMatchObject({
         reason: "500 Internal Server Error",
-        missedEvents: 0,
+        // The delivery it ended is a missed event, resent on request.
+        missedEvents: 1,
         until: null,
       });
       near(read?.switchedOff?.at, at);
@@ -600,7 +648,7 @@ describe.each(getConfiguredTestDialects())(
         expect(message.html).toContain(HOST);
         expect(message.html).toContain("6 deliveries failed for good");
         expect(message.html).toContain("500 Internal Server Error");
-        expect(message.html).toContain("kept for 30 days");
+        expect(message.html).toContain(keptWords(t));
         // The address's host only: its path and query carry its secret.
         expect(message.html).not.toContain("s3cret-path");
         expect(message.html).not.toContain("abc123");
@@ -826,6 +874,275 @@ describe.each(getConfiguredTestDialects())(
       await expect(
         endpointsOf(t).resendMissedEvents(hook)
       ).rejects.toMatchObject({ code: "CONFLICT" });
+    });
+
+    it("keeps an unanswered window's start when it is switched off again", async () => {
+      const t = await boot(dialect);
+      const hook = await webhook(t, null);
+      // Off on day 1.
+      const day1 = second(Date.now() - 4 * 24 * HOUR);
+      await switchOff(t, hook, new Date(day1.getTime() - 25 * HOUR));
+      const firstOff = (await stored(t, hook)).switchedOffAt as Date;
+      near(firstOff, day1);
+      const early: string[] = [];
+      for (let i = 0; i < 3; i += 1) early.push(await event(t));
+      await fanOut(t);
+
+      // On again on day 3, the offer left unanswered.
+      await endpointsOf(t).setEnabled(hook, true);
+      // Off again two days later.
+      await switchOff(t, hook, new Date(Date.now() + HOUR));
+
+      const row = await stored(t, hook);
+      expect(row).toMatchObject({ enabled: false, switchedOffUntil: null });
+      near(row.switchedOffAt as Date, firstOff);
+      expect(await missedOf(t, hook)).toEqual(expect.arrayContaining(early));
+
+      await endpointsOf(t).setEnabled(hook, true);
+      await endpointsOf(t).resendMissedEvents(hook);
+      for (const id of early) {
+        expect(
+          (await deliveriesOf(t, hook)).filter(d => d.eventId === id)
+        ).toEqual([expect.objectContaining({ status: "pending" })]);
+      }
+    });
+
+    it("counts and resends the deliveries the switch-off ended, and those a late fan-out made", async () => {
+      const t = await boot(dialect);
+      const hook = await webhook(t, null);
+      const start = second(Date.now() - 25 * HOUR);
+      for (const minutes of [0, 10, 20, 30, 40]) {
+        await failAt(t, hook, new Date(start.getTime() + minutes * 60_000));
+      }
+      // Retrying, from before the switch-off, when it comes.
+      const retrying = await event(t);
+      await t.adapter.insert("nextly_webhook_deliveries", {
+        id: randomUUID(),
+        webhook_id: hook,
+        event_id: retrying,
+        status: "retrying",
+        attempt_count: 2,
+        next_attempt_at: new Date(Date.now() + HOUR),
+      });
+      const at = new Date(start.getTime() + 25 * HOUR);
+      await failAt(t, hook, at);
+
+      // A fan-out that read the endpoints before the switch-off makes its
+      // delivery after it; the next attempt ends it, the endpoint being off.
+      const late = await event(t);
+      await t.adapter.insert("nextly_webhook_deliveries", {
+        id: randomUUID(),
+        webhook_id: hook,
+        event_id: late,
+        status: "pending",
+        attempt_count: 0,
+        next_attempt_at: new Date("2000-01-01T00:00:00.000Z"),
+      });
+      expect(await deliverAt(t, new Date(), answering(200))).toMatchObject({
+        failed: 1,
+      });
+
+      expect(await missedOf(t, hook)).toEqual([late, retrying].sort());
+      expect(
+        (await endpointsOf(t).getEndpoint(hook))?.switchedOff?.missedEvents
+      ).toBe(2);
+
+      await endpointsOf(t).setEnabled(hook, true);
+      expect(await endpointsOf(t).resendMissedEvents(hook)).toEqual({
+        resent: 2,
+      });
+      const resent = (await deliveriesOf(t, hook)).filter(
+        d => d.eventId === retrying || d.eventId === late
+      );
+      // Sent again on the rows they had: one delivery each, due now.
+      expect(resent).toHaveLength(2);
+      for (const delivery of resent) expect(delivery.status).toBe("pending");
+      expect(await deliverAt(t, soon(), answering(200))).toMatchObject({
+        delivered: 2,
+      });
+    });
+
+    it("bounds the window by when events were fanned out, at both edges", async () => {
+      const t = await boot(dialect);
+      const hook = await webhook(t, null);
+      await switchOff(t, hook, second(Date.now() - 25 * HOUR));
+      const from = (await stored(t, hook)).switchedOffAt as Date;
+      const before = new Date(from.getTime() - 10 * 60_000);
+
+      // Recorded before the switch-off; fanned out exactly at it, or a second
+      // before it.
+      const atStart = await event(t);
+      await eventAt(t, atStart, { createdAt: before, fannedOutAt: from });
+      const beforeStart = await event(t);
+      await eventAt(t, beforeStart, {
+        createdAt: before,
+        fannedOutAt: new Date(from.getTime() - 1000),
+      });
+
+      await endpointsOf(t).setEnabled(hook, true);
+      const until = (await stored(t, hook)).switchedOffUntil as Date;
+      // Recorded while off; fanned out exactly when it was turned back on,
+      // or a second after.
+      const atEnd = await event(t);
+      await eventAt(t, atEnd, { createdAt: from, fannedOutAt: until });
+      const afterEnd = await event(t);
+      await eventAt(t, afterEnd, {
+        createdAt: from,
+        fannedOutAt: new Date(until.getTime() + 1000),
+      });
+
+      const missed = await missedOf(t, hook);
+      expect(missed).toContain(atStart);
+      expect(missed).toContain(atEnd);
+      expect(missed).not.toContain(beforeStart);
+      expect(missed).not.toContain(afterEnd);
+    });
+
+    it("leaves the webhook's row alone when a delivery arrives and there is no run", async () => {
+      const t = await boot(dialect);
+      const hook = await webhook(t, null);
+      await lastRetry(t, hook);
+      // Every statement the delivery's transactions make on the webhooks
+      // table, a lock or a write.
+      const touched: string[] = [];
+      const watch = (tx: object) =>
+        new Proxy(tx, {
+          get(target, prop) {
+            const value: unknown = Reflect.get(target, prop, target);
+            if (typeof value !== "function") return value;
+            return (table: unknown, ...rest: unknown[]) => {
+              if (table === "nextly_webhooks") touched.push(String(prop));
+              return (value as (...args: unknown[]) => unknown).call(
+                target,
+                table,
+                ...rest
+              );
+            };
+          },
+        });
+      const db = new Proxy(t.adapter, {
+        get(target, prop) {
+          if (prop === "transaction") {
+            return (work: (tx: object) => Promise<unknown>) =>
+              target.transaction(tx => work(watch(tx)));
+          }
+          const value: unknown = Reflect.get(target, prop, target);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+
+      expect(
+        await deliverDueDeliveries({
+          db: db as never,
+          decryptSecret: ciphertext => decryptWebhookSecret(ciphertext),
+          transport: answering(200),
+          now: () => soon(),
+        })
+      ).toMatchObject({ delivered: 1 });
+      expect(touched).toEqual([]);
+
+      // Positive control: with a run to end, the same delivery locks and
+      // writes the row.
+      await failAt(t, hook, second(Date.now()));
+      await lastRetry(t, hook);
+      await deliverDueDeliveries({
+        db: db as never,
+        decryptSecret: ciphertext => decryptWebhookSecret(ciphertext),
+        transport: answering(200),
+        now: () => soon(),
+      });
+      expect(touched).toEqual(["select", "update"]);
+      expect(await stored(t, hook)).toMatchObject({ failureCount: null });
+    });
+
+    it("ends two failures finalized at once in one switch-off and one email", async () => {
+      const t = await boot(dialect);
+      const hook = await webhook(t, null);
+      const start = second(Date.now() - 25 * HOUR);
+      for (const minutes of [0, 10, 20, 30, 40]) {
+        await failAt(t, hook, new Date(start.getTime() + minutes * 60_000));
+      }
+      await lastRetry(t, hook);
+      await lastRetry(t, hook);
+      // Both requests are in flight before either answer is recorded.
+      let release: () => void = () => undefined;
+      const bothSent = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      let inFlight = 0;
+      const together: DeliverTransport = async () => {
+        inFlight += 1;
+        if (inFlight === 2) release();
+        await bothSent;
+        return new Response("answer", { status: 500 });
+      };
+      const at = new Date(start.getTime() + 25 * HOUR);
+      await Promise.all([
+        deliverAt(t, at, together),
+        deliverAt(t, at, together),
+      ]);
+      expect(inFlight).toBe(2);
+
+      expect(await stored(t, hook)).toMatchObject({ enabled: false });
+      expect(await emailJobs(t)).toHaveLength(1);
+    });
+
+    it("re-enables wholly when a switch-off lands just before a person's change, and is wholly off when it lands just after", async () => {
+      for (const landing of ["before", "after"] as const) {
+        const t = await boot(dialect);
+        const hook = await webhook(t, null);
+        const start = second(Date.now() - 25 * HOUR);
+        for (const minutes of [0, 10, 20, 30, 40]) {
+          await failAt(t, hook, new Date(start.getTime() + minutes * 60_000));
+        }
+        const switchOffNow = () =>
+          failAt(t, hook, new Date(start.getTime() + 25 * HOUR));
+        // The endpoint service over the real database, whose first
+        // transaction has the switch-off commit just before it opens, or
+        // just after it commits.
+        let first = true;
+        const base = t.adapter;
+        const adapter = new Proxy(base, {
+          get(target, prop) {
+            if (prop === "transaction") {
+              return async (work: never, options?: never) => {
+                const forced = first;
+                first = false;
+                if (forced && landing === "before") await switchOffNow();
+                const result = await target.transaction(work, options);
+                if (forced && landing === "after") await switchOffNow();
+                return result;
+              };
+            }
+            const value: unknown = Reflect.get(target, prop, target);
+            return typeof value === "function" ? value.bind(target) : value;
+          },
+        });
+        const service = new WebhookEndpointService(
+          adapter,
+          consoleLogger,
+          container.get<WebhookEndpointRegistry>("webhookEndpointRegistry")
+        );
+
+        await service.updateEndpoint(hook, { name: "Renamed", enabled: true });
+
+        const row = await stored(t, hook);
+        expect(await emailJobs(t)).toHaveLength(1);
+        if (landing === "before") {
+          // Read as off inside the change, and turned back on whole.
+          expect(row).toMatchObject({ enabled: true, failureCount: null });
+          expect(row.switchedOffUntil).toBeInstanceOf(Date);
+        } else {
+          expect(row).toMatchObject({
+            enabled: false,
+            failureCount: 6,
+            switchedOffUntil: null,
+          });
+          expect(row.switchedOffAt).toBeInstanceOf(Date);
+        }
+        await t.destroy();
+        current = undefined;
+      }
     });
   }
 );

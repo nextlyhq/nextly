@@ -19,7 +19,12 @@
 
 import type { SelectOptions } from "@nextlyhq/adapter-drizzle/types";
 
+import { storedInstant } from "../auth/api-key-expiry-notice";
+
+import { ENDPOINT_OFF_ERROR } from "./delivery-policy";
+import type { DeliveryRowsWriter } from "./failure-run";
 import { matchesFilter, matchesSubscribedTypes } from "./filter";
+import { WEBHOOK_EVENT_WILDCARD } from "./types";
 import type { WebhookEndpoint, WebhookEvent } from "./types";
 
 /** Default number of un-fanned events a single `fanOutDueEvents` call claims. */
@@ -292,103 +297,275 @@ export interface MissedEventsReader {
 }
 
 /**
- * The events an endpoint switched off by the site missed, oldest first, by
- * id: those the outbox still holds (within their retention) that its
- * subscription and filter match, recorded or fanned out from the switch-off
- * on, recorded no later than it was turned back on, and with no delivery to
- * it. Read, never copied: fan-out passes over an endpoint that is off, so a
- * missed event is one with no delivery row for it.
- *
- * The delivery row is the boundary at both ends. An event recorded just
- * before the switch-off but fanned out after it got no delivery, so it is
- * missed; one fanned out after the endpoint was turned back on got an
- * ordinary delivery, so it is not, whatever the stored times' precision.
+ * One event an endpoint missed: by id, and the delivery row that was ended
+ * because the endpoint was off, where there is one. A resend sends that row
+ * again; an event with none gets a new one.
  */
-export async function missedEventIds(
+export interface MissedEvent {
+  eventId: string;
+  deliveryId: string | null;
+}
+
+/** A delivery of a page's events to the endpoint, as missed events read it. */
+interface EndedDelivery {
+  id: string;
+  eventId: string;
+  status: string;
+  lastError: string | null;
+  updatedAt: unknown;
+}
+
+/**
+ * Whether this delivery was ended because the endpoint was off, inside the
+ * window: failed with the disabled reason no earlier than the switch-off and,
+ * once it was turned back on, no later than that.
+ */
+function endedWhileOff(
+  row: Pick<EndedDelivery, "status" | "lastError" | "updatedAt">,
+  window: MissedEventsWindow
+): boolean {
+  if (row.status !== "failed" || row.lastError !== ENDPOINT_OFF_ERROR) {
+    return false;
+  }
+  const at = storedInstant(row.updatedAt);
+  return (
+    at !== null &&
+    at.getTime() >= window.from.getTime() &&
+    (window.until === null || at.getTime() <= window.until.getTime())
+  );
+}
+
+/**
+ * The events an endpoint switched off by the site missed: the one definition
+ * the missed count, the resend offer and the resend itself read.
+ *
+ * Two kinds, both still in the outbox (so within their retention):
+ *
+ * - a delivery to it that was ended because it was off, in the window: one
+ *   queued or retrying when it was switched off, or one a fan-out that read
+ *   the endpoints before the switch-off made afterwards;
+ * - an event with no delivery to it at all, fanned out (or still to be) from
+ *   the switch-off on and, once it was turned back on, fanned out no later
+ *   than that, which its subscription and filter match. Fan-out passes over
+ *   an endpoint that is off, so such an event is one it would have received.
+ *
+ * The window's edges are judged by the delivery rows and the fan-out time,
+ * never by when an event was recorded: an event recorded before the
+ * switch-off but fanned out after it was missed, and one fanned out after the
+ * endpoint was turned back on got an ordinary delivery.
+ *
+ * The events are read page by page in the order (created, id), narrowed in
+ * the database to the endpoint's event types; only an endpoint with a filter
+ * has each payload read to apply it.
+ */
+export async function missedEvents(
   db: MissedEventsReader,
   endpoint: WebhookEndpoint,
   window: MissedEventsWindow
-): Promise<string[]> {
-  // Matched as if it were on: its being off is why the events were missed.
-  const target = { ...endpoint, enabled: true };
-  const matching: string[] = [];
-  for (let offset = 0; ; offset += MISSED_EVENTS_PAGE) {
-    const events = await db.select<EventRow>("nextly_events", {
-      columns: ["id", "payload"],
+): Promise<MissedEvent[]> {
+  const missed = new Map<string, MissedEvent>();
+  for (const row of await db.select<EndedDelivery>(
+    "nextly_webhook_deliveries",
+    {
+      columns: ["id", "eventId", "status", "lastError", "updatedAt"],
       where: {
         and: [
-          {
-            or: [
-              { column: "createdAt", op: ">=", value: window.from },
-              { column: "fannedOutAt", op: ">=", value: window.from },
-            ],
-          },
-          ...(window.until === null
-            ? []
-            : [
-                { column: "createdAt", op: "<=" as const, value: window.until },
-              ]),
+          { column: "webhookId", op: "=", value: endpoint.id },
+          { column: "status", op: "=", value: "failed" },
+          { column: "lastError", op: "=", value: ENDPOINT_OFF_ERROR },
         ],
       },
-      orderBy: [
-        { column: "createdAt", direction: "asc" },
-        { column: "id", direction: "asc" },
-      ],
-      limit: MISSED_EVENTS_PAGE,
-      offset,
-    });
-    for (const event of events) {
-      const envelope = parseEnvelope(event.payload);
-      if (envelope && selectDeliveryTargets([target], envelope).length > 0) {
-        matching.push(event.id);
-      }
     }
-    if (events.length < MISSED_EVENTS_PAGE) break;
+  )) {
+    if (endedWhileOff(row, window)) {
+      missed.set(String(row.eventId), {
+        eventId: String(row.eventId),
+        deliveryId: String(row.id),
+      });
+    }
   }
 
-  const delivered = new Set<string>();
-  for (let at = 0; at < matching.length; at += ID_CHUNK) {
+  const types = endpoint.eventTypes.includes(WEBHOOK_EVENT_WILDCARD)
+    ? null
+    : [...endpoint.eventTypes];
+  if (types === null || types.length > 0) {
+    const target = { ...endpoint, enabled: true };
+    let after: { createdAt: Date; id: string } | null = null;
+    for (;;) {
+      const page: Array<EventRow & { createdAt: Date }> = await db.select<
+        EventRow & { createdAt: Date }
+      >("nextly_events", {
+        columns: [
+          "id",
+          "createdAt",
+          ...(endpoint.filter === null ? [] : ["payload"]),
+        ],
+        where: {
+          and: [
+            {
+              or: [
+                { column: "createdAt", op: ">=", value: window.from },
+                { column: "fannedOutAt", op: ">=", value: window.from },
+              ],
+            },
+            ...(window.until === null
+              ? []
+              : [
+                  {
+                    column: "fannedOutAt",
+                    op: "<=" as const,
+                    value: window.until,
+                  },
+                ]),
+            // Fan-out never sends an endpoint an event from before it.
+            {
+              column: "createdAt",
+              op: ">=" as const,
+              value: endpoint.createdAt,
+            },
+            ...(types === null
+              ? []
+              : [{ column: "type", op: "IN" as const, value: types }]),
+            ...(after === null
+              ? []
+              : [
+                  {
+                    or: [
+                      {
+                        column: "createdAt",
+                        op: ">" as const,
+                        value: after.createdAt,
+                      },
+                      {
+                        and: [
+                          {
+                            column: "createdAt",
+                            op: "=" as const,
+                            value: after.createdAt,
+                          },
+                          { column: "id", op: ">" as const, value: after.id },
+                        ],
+                      },
+                    ],
+                  },
+                ]),
+          ],
+        },
+        orderBy: [
+          { column: "createdAt", direction: "asc" },
+          { column: "id", direction: "asc" },
+        ],
+        limit: MISSED_EVENTS_PAGE,
+      });
+      const matching = page.filter(event => {
+        if (endpoint.filter === null) return true;
+        const envelope = parseEnvelope(event.payload);
+        return (
+          envelope !== null &&
+          selectDeliveryTargets([target], envelope).length > 0
+        );
+      });
+      const delivered = await eventsWithDeliveries(
+        db,
+        endpoint.id,
+        matching.map(event => String(event.id))
+      );
+      for (const event of matching) {
+        const id = String(event.id);
+        if (!delivered.has(id))
+          missed.set(id, { eventId: id, deliveryId: null });
+      }
+      const last = page[page.length - 1];
+      if (page.length < MISSED_EVENTS_PAGE || last === undefined) break;
+      after = { createdAt: last.createdAt, id: String(last.id) };
+    }
+  }
+  return [...missed.values()];
+}
+
+/** Of these events, the ones with a delivery row to this endpoint. */
+async function eventsWithDeliveries(
+  db: MissedEventsReader,
+  webhookId: string,
+  eventIds: readonly string[]
+): Promise<Set<string>> {
+  const found = new Set<string>();
+  for (let at = 0; at < eventIds.length; at += ID_CHUNK) {
     const rows = await db.select<{ eventId: string }>(
       "nextly_webhook_deliveries",
       {
         columns: ["eventId"],
         where: {
           and: [
-            { column: "webhookId", op: "=", value: endpoint.id },
+            { column: "webhookId", op: "=", value: webhookId },
             {
               column: "eventId",
               op: "IN",
-              value: matching.slice(at, at + ID_CHUNK),
+              value: eventIds.slice(at, at + ID_CHUNK),
             },
           ],
         },
       }
     );
-    for (const row of rows) delivered.add(String(row.eventId));
+    for (const row of rows) found.add(String(row.eventId));
   }
-  return matching.filter(id => !delivered.has(id));
+  return found;
 }
 
 /**
- * Fan these missed events out to the endpoint once, as new deliveries due
- * now, in `tx`. The unique (webhook, event) index makes a second insert of
- * the same pair impossible; the caller read the events in the same
- * transaction, so none already has one.
+ * Send these missed events to the endpoint once, due now, in `tx`: a
+ * delivery that was ended because the endpoint was off is sent again (the
+ * unique (webhook, event) index allows no second row), and an event with no
+ * delivery gets a new one. Returns how many were queued.
  */
-export async function insertMissedDeliveries(
-  tx: Pick<FanOutTx, "insertMany">,
+export async function resendMissedEvents(
+  tx: DeliveryRowsWriter & {
+    insertMany(
+      table: string,
+      data: Record<string, unknown>[]
+    ): Promise<unknown>;
+  },
   webhookId: string,
-  eventIds: readonly string[],
+  missed: readonly MissedEvent[],
   now: Date,
   newId: () => string = () => crypto.randomUUID()
-): Promise<void> {
-  const rows = eventIds.map(eventId =>
-    deliveryRow(newId(), webhookId, eventId, now)
+): Promise<number> {
+  const rearm = missed.flatMap(event =>
+    event.deliveryId === null ? [] : [event.deliveryId]
   );
+  for (let at = 0; at < rearm.length; at += ID_CHUNK) {
+    // As a redelivery re-arms a delivery: due now, its attempts reset, its
+    // history kept.
+    await tx.update(
+      "nextly_webhook_deliveries",
+      {
+        status: "pending",
+        next_attempt_at: now,
+        attempt_count: 0,
+        locked_by: null,
+        locked_until: null,
+        updated_at: now,
+      },
+      {
+        and: [
+          { column: "webhookId", op: "=" as const, value: webhookId },
+          {
+            column: "id",
+            op: "IN" as const,
+            value: rearm.slice(at, at + ID_CHUNK),
+          },
+        ],
+      }
+    );
+  }
+  const rows = missed
+    .filter(event => event.deliveryId === null)
+    .map(event => deliveryRow(newId(), webhookId, event.eventId, now));
   for (let i = 0; i < rows.length; i += DELIVERY_INSERT_CHUNK) {
     await tx.insertMany(
       "nextly_webhook_deliveries",
       rows.slice(i, i + DELIVERY_INSERT_CHUNK)
     );
   }
+  return missed.length;
 }

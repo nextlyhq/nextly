@@ -23,7 +23,7 @@
 
 import { STATUS_CODES } from "node:http";
 
-import type { SelectOptions } from "@nextlyhq/adapter-drizzle/types";
+import type { SelectOptions, SqlParam } from "@nextlyhq/adapter-drizzle/types";
 
 import { storedInstant } from "../auth/api-key-expiry-notice";
 import { enqueueInTransaction } from "../jobs/jobs-repository";
@@ -31,6 +31,7 @@ import { enqueueInTransaction } from "../jobs/jobs-repository";
 import type { DeliverTx } from "./deliver";
 import { webhookHost, type DeliveryProblem } from "./delivery-failed-notice";
 import {
+  ENDPOINT_OFF_ERROR,
   failingMark,
   runAfterFailure,
   switchesOff,
@@ -40,9 +41,6 @@ import {
 
 const WEBHOOKS_TABLE = "nextly_webhooks";
 const DELIVERIES_TABLE = "nextly_webhook_deliveries";
-
-/** The error a delivery queued at the switch-off ends with, as a person's disabling ends it. */
-const SWITCHED_OFF_DELIVERY_ERROR = "webhook disabled";
 
 /** The slug the switch-off's email job is queued under. */
 export const WEBHOOK_DISABLED_EMAIL_JOB = "webhooks:disabled-email";
@@ -75,6 +73,8 @@ interface RunRow {
   deletedAt: unknown;
   failureCount: unknown;
   failingSince: unknown;
+  /** The start of a window whose resend offer is still unanswered, if any. */
+  switchedOffAt: unknown;
 }
 
 /** An endpoint the site has just switched off, as its email tells it. */
@@ -92,20 +92,74 @@ export interface EndpointSwitchedOff {
   failingSince: Date;
 }
 
+/**
+ * What kept a request from an answer, in a few fixed kinds: never the
+ * transport's own message, which can carry an address or a host's internals.
+ */
+export type ConnectionProblem = "refused" | "timeout" | "dns" | "tls" | "other";
+
+/** The error codes of each kind, as Node and its fetch report them. */
+const CONNECTION_CODES: ReadonlyArray<[ConnectionProblem, RegExp]> = [
+  ["refused", /^ECONNREFUSED$/],
+  [
+    "timeout",
+    /^(ETIMEDOUT|UND_ERR_CONNECT_TIMEOUT|UND_ERR_HEADERS_TIMEOUT|UND_ERR_BODY_TIMEOUT)$/,
+  ],
+  ["dns", /^(ENOTFOUND|EAI_AGAIN|EAI_NONAME|EAI_FAIL)$/],
+  [
+    "tls",
+    /^(CERT_|ERR_TLS|ERR_SSL|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN|UNABLE_TO_VERIFY_LEAF_SIGNATURE|UNABLE_TO_GET_ISSUER_CERT)/,
+  ],
+];
+
+/** The error codes on a thrown error and the causes it wraps. */
+function errorCodes(err: unknown): string[] {
+  const codes: string[] = [];
+  let current: unknown = err;
+  for (let depth = 0; depth < 4 && current !== null; depth += 1) {
+    if (typeof current !== "object" || current === undefined) break;
+    const code = (current as { code?: unknown }).code;
+    if (typeof code === "string") codes.push(code);
+    current = (current as { cause?: unknown }).cause ?? null;
+  }
+  return codes;
+}
+
+/** What kept a thrown request from an answer, read from its error codes. */
+export function connectionProblem(err: unknown): ConnectionProblem {
+  for (const code of errorCodes(err)) {
+    for (const [kind, pattern] of CONNECTION_CODES) {
+      if (pattern.test(code)) return kind;
+    }
+  }
+  return "other";
+}
+
 /** Why a delivery failed for good, as the delivery engine knows it. */
 export interface FinalFailure {
   problem: DeliveryProblem;
   /** The status the address last answered with, when it answered. */
   status?: number;
-  /** The delivery's recorded error, for a failure with no answer. */
-  error?: string | null;
+  /** What kept the last request from an answer, when none came. */
+  connection?: ConnectionProblem;
 }
 
+/** Each connection problem in the fixed words the switch-off records. */
+const CONNECTION_WORDS: Record<ConnectionProblem, string> = {
+  refused: "The connection was refused",
+  timeout: "The request timed out",
+  dns: "The address's host name could not be found",
+  tls: "The secure connection failed",
+  other: "The connection failed",
+};
+
 /**
- * The switch-off's reason in plain words: the status the address last
- * answered with and its name, or what kept the delivery from an answer.
+ * The switch-off's reason in fixed words: the status the address last
+ * answered with and its standard reason phrase, or what kept the delivery
+ * from an answer. Never a receiver's or transport's own text, so the stored
+ * reason, the email and its job carry nothing they did not choose.
  */
-function switchOffReason(failure: FinalFailure): string {
+export function switchOffReason(failure: FinalFailure): string {
   if (failure.status !== undefined) {
     const name = STATUS_CODES[failure.status];
     return name ? `${failure.status} ${name}` : `HTTP ${failure.status}`;
@@ -118,9 +172,7 @@ function switchOffReason(failure: FinalFailure): string {
     case "unreadable-signing-secret":
       return "The webhook's signing secret could not be read";
     default:
-      return failure.error
-        ? `No answer from the address (${failure.error.replace(/^transport: /, "")})`
-        : "No answer from the address";
+      return CONNECTION_WORDS[failure.connection ?? "other"];
   }
 }
 
@@ -172,6 +224,7 @@ export async function recordFailureForGood(
       "deletedAt",
       "failureCount",
       "failingSince",
+      "switchedOffAt",
     ],
     where: { and: [{ column: "id", op: "=", value: webhookId }] },
     limit: 1,
@@ -197,18 +250,16 @@ export async function recordFailureForGood(
       enabled: false,
       failure_count: run.count,
       failing_since: run.since,
-      switched_off_at: at,
+      // A window whose resend offer is still unanswered keeps its start: the
+      // events missed then are still missed, and those delivered in between
+      // are left out by their own deliveries. Otherwise the window opens now.
+      switched_off_at: storedInstant(row.switchedOffAt) ?? at,
       switched_off_reason: reason,
-      // A new switch-off opens a new window; an older one still offered is
-      // replaced by it.
       switched_off_until: null,
       updated_at: at,
     },
     where
   );
-  // Ended as a person's disabling ends them: with the endpoint off they
-  // would fail at their next attempt anyway, and turning it back on must not
-  // release a burst of them.
   const switchedOff: EndpointSwitchedOff = {
     webhookId,
     name: row.name,
@@ -237,6 +288,41 @@ export async function recordFailureForGood(
     runAsUserId: null,
     now: at,
   });
+  // Ended as a person's disabling ends them: with the endpoint off they
+  // would fail at their next attempt anyway, and turning it back on must not
+  // release a burst of them. They count among its missed events.
+  await endQueuedDeliveries(tx, webhookId, at);
+  return switchedOff;
+}
+
+/**
+ * The write surface ending or re-arming delivery rows needs: the delivery
+ * engine's transaction and the adapter's both satisfy it.
+ */
+export interface DeliveryRowsWriter {
+  update(
+    table: string,
+    data: Record<string, unknown>,
+    where: {
+      and: Array<{
+        column: string;
+        op: "=" | "IN";
+        value: SqlParam | SqlParam[];
+      }>;
+    }
+  ): Promise<unknown>;
+}
+
+/**
+ * End the deliveries still queued for an endpoint just turned off, by the
+ * site or a person, in `tx`: failed with the endpoint-off error, which is how
+ * missed events find them.
+ */
+export async function endQueuedDeliveries(
+  tx: DeliveryRowsWriter,
+  webhookId: string,
+  at: Date
+): Promise<void> {
   await tx.update(
     DELIVERIES_TABLE,
     {
@@ -244,17 +330,16 @@ export async function recordFailureForGood(
       next_attempt_at: null,
       locked_by: null,
       locked_until: null,
-      last_error: SWITCHED_OFF_DELIVERY_ERROR,
+      last_error: ENDPOINT_OFF_ERROR,
       updated_at: at,
     },
     {
       and: [
-        { column: "webhookId", op: "=", value: webhookId },
-        { column: "status", op: "IN", value: ["pending", "retrying"] },
+        { column: "webhookId", op: "=" as const, value: webhookId },
+        { column: "status", op: "IN" as const, value: ["pending", "retrying"] },
       ],
     }
   );
-  return switchedOff;
 }
 
 /**

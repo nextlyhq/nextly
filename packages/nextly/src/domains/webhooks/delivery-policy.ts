@@ -9,6 +9,13 @@
  * @module domains/webhooks/delivery-policy
  */
 
+/**
+ * The error a delivery is ended with because its endpoint is off: when a
+ * person turns it off, when the site switches it off, and when a delivery
+ * reaches an endpoint already off. Missed events are read by it.
+ */
+export const ENDPOINT_OFF_ERROR = "webhook disabled";
+
 /** Attempts before a retrying delivery is marked permanently failed. */
 export const DEFAULT_MAX_ATTEMPTS = 6;
 /** First retry delay; each subsequent attempt doubles it up to the cap. */
@@ -134,7 +141,11 @@ export function switchesOff(run: FailureRun, at: Date): boolean {
   );
 }
 
-/** An endpoint marked failing: since when, and the earliest it is switched off. */
+/**
+ * An endpoint marked failing: since when, and `switchOffAt`, the earliest
+ * time it can be switched off. It is switched off at the first delivery that
+ * fails for good from then on, once at least five in a row have.
+ */
 export interface FailingMark {
   since: Date;
   switchOffAt: Date;
@@ -142,9 +153,10 @@ export interface FailingMark {
 
 /**
  * The failing mark of an endpoint still delivering, read at `now`: once its
- * run has lasted twelve hours, with the earliest time the switch-off rule
- * can be met, the run's first failure plus a day. Worked out from the run's
- * start alone, so it shows at hour 12 whether or not a delivery has been
+ * run has lasted twelve hours, with the earliest time it can be switched
+ * off: the later of the run's first failure plus a day and `now`, since a run
+ * already a day old is switched off by its next failure, never in the past.
+ * Worked out from the run's start alone, so it shows at hour 12 whether or not a delivery has been
  * tried since; `null` before then, and for no run.
  */
 export function failingMark(
@@ -156,6 +168,6 @@ export function failingMark(
   if (now.getTime() - since < FAILING_MARK_AFTER_MS) return null;
   return {
     since: run.since,
-    switchOffAt: new Date(since + SWITCH_OFF_AFTER_MS),
+    switchOffAt: new Date(Math.max(since + SWITCH_OFF_AFTER_MS, now.getTime())),
   };
 }

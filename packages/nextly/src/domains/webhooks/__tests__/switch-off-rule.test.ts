@@ -91,7 +91,19 @@ describe("the failing mark", () => {
     expect(at(12).getTime() - at(0).getTime()).toBe(FAILING_MARK_AFTER_MS);
   });
 
-  it("stays, with the same date, past the day while no failure has come", () => {
-    expect(failingMark({ since: at(0) }, at(25))?.switchOffAt).toEqual(at(24));
+  it("never dates the switch-off in the past: past the day, it is now", () => {
+    expect(failingMark({ since: at(0) }, at(25))?.switchOffAt).toEqual(at(25));
+  });
+
+  it("dates a run of 2 failures over 30 hours to now, the earliest it can go", () => {
+    const run = runOf([0, 30]) as FailureRun;
+    expect(run.count).toBe(2);
+    // The day is up, but 3 more failures are needed; the next one could be
+    // the first of them at the earliest.
+    expect(failingMark(run, at(30))).toEqual({
+      since: at(0),
+      switchOffAt: at(30),
+    });
+    expect(switchesOff(run, at(30))).toBe(false);
   });
 });

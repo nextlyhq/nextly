@@ -40,9 +40,10 @@ webhooks are told once.
   them while they still may). The day is counted from the run's first failure; idle time
   before it does not count. A test send, a delivery to an endpoint already off, and one whose
   event can't be sent never count, and a delivery that arrives ends the run.
-- 12 hours into a run, the endpoint reads as failing, with the date it will be disabled.
+- 12 hours into a run, the endpoint reads as failing, with the earliest time it can be
+  disabled.
 - While it is disabled, the events it would have received stay in the outbox as missed
-  events. After it is enabled again, they can be resent once
+  events, the deliveries it ended included. After it is enabled again, they can be resent once
   (`POST /admin/api/webhooks/:id/missed-events/resend`) or the offer declined
   (`.../missed-events/decline`); nothing is resent by itself. Missed events older than the
   outbox keeps (30 days by default) can't be resent.

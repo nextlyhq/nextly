@@ -321,18 +321,25 @@ deliveries may not go to). Nextly keeps count of an endpoint's deliveries that f
 good in a row. The run starts with its first failure, and any delivery that arrives ends it.
 
 - **Failing.** Once a run has lasted 12 hours with no delivery arriving, the endpoint is
-  marked failing, with the date it will be disabled: a day after the run's first failure.
-  This is worked out whenever the endpoint is read, so it shows even if nothing was sent in
-  between.
+  marked failing, with `switchOffAt`, the earliest time it can be disabled: a day after the
+  run's first failure, or now once that has passed. It is disabled at the first delivery
+  that fails for good from then on, once 5 in a row have. This is worked out whenever the
+  endpoint is read, so it shows even if nothing was sent in between.
 - **Disabled after failing.** When a delivery fails for good, at least 5 in a row have, and
-  the run began 24 hours ago or more, Nextly disables the endpoint. It records when and why
-  (the last error), and ends the deliveries still waiting for it. The day is counted from
+  the run began 24 hours ago or more, Nextly disables the endpoint. It records when and why,
+  and ends the deliveries still waiting for it. The reason is in fixed words: the last
+  answer's status and its standard phrase (`503 Service Unavailable`), or what kept the
+  request from an answer ("The connection was refused", "The request timed out", "The
+  address's host name could not be found", "The secure connection failed", or "The
+  connection failed"), never the receiver's or the network's own text. The day is counted from
   the run's first failure, so time with nothing to send before the run counts for nothing: an
   endpoint idle for a week whose next 5 deliveries fail is not disabled until that run is a
   day old.
 - **One email.** Everyone who may manage webhooks gets one email, "Webhook disabled:
   {name}", naming the endpoint, its address's host, since when it failed, how many
-  deliveries failed for good and the last one's time and error, with a link to the
+  deliveries failed for good and the last one's time and error, how long events are kept
+  (your [retention](/docs/webhooks/retention)), that you'll be offered to resend them once
+  it's turned back on, and a link to the
   endpoint's page, where the whole address is shown. The endpoint's creator is among them
   while they may still manage webhooks. No other email is sent for that switch-off. The email
   is queued with the switch-off and sent by the next background jobs run
@@ -352,28 +359,34 @@ the first delivery that fails for good a day or more after it, once 5 have in a 
 ### Missed events and turning it back on
 
 While an endpoint is disabled after failing, the events it would have received are kept in
-the outbox and counted as **missed events**. Turn it back on with **Enable** (or by setting
+the outbox and counted as **missed events**: the deliveries that were waiting or retrying
+when it was disabled, any made for it while it was off, and every later event its
+subscription matches. If it is disabled again before an offer to resend was answered, the
+earlier missed events stay in the offer. Turn it back on with **Enable** (or by setting
 `enabled: true`): the failing mark and the count start again from nothing, and nothing is
 resent by itself. You are then offered, once, to resend the missed events:
 
-| Request                                              | What it does                                    |
-| ---------------------------------------------------- | ----------------------------------------------- |
-| `POST /admin/api/webhooks/:id/missed-events/resend`  | Sends each missed event once, as a new delivery |
-| `POST /admin/api/webhooks/:id/missed-events/decline` | Ends the offer; nothing is sent                 |
+| Request                                              | What it does                    |
+| ---------------------------------------------------- | ------------------------------- |
+| `POST /admin/api/webhooks/:id/missed-events/resend`  | Sends each missed event once    |
+| `POST /admin/api/webhooks/:id/missed-events/decline` | Ends the offer; nothing is sent |
 
 Both need a signed-in person who may manage webhooks (`update-webhooks`). Only events from
 while the endpoint was disabled are resent, never one delivered normally after it was turned
-back on. Events are kept 30 days by default
+back on. A missed event that already had a delivery is sent again on that delivery, so it
+keeps one entry in the delivery history. Events are kept 30 days by default
 ([retention](/docs/webhooks/retention)), so missed events older than the outbox keeps can't
 be resent.
 
 An endpoint read carries the state, marked experimental: `GET /admin/api/webhooks/:id` and
 the list, and from server code `nextly.webhooks.get({ id })` and `nextly.webhooks.list()`,
-which answer the same shape and, with `overrideAccess: false`, ask the same permission
-(`read-webhooks` or `update-webhooks`):
+which answer the same fields and, with `overrideAccess: false`, ask the same permission
+(`read-webhooks` or `update-webhooks`). REST sends times as ISO strings; the Direct API
+answers `Date` objects:
 
 ```ts
-type WebhookStates = {
+// REST: GET /admin/api/webhooks/:id
+type WebhookStatesJson = {
   // Set while the endpoint is on and its run has lasted 12 hours or more.
   failing: { since: string; switchOffAt: string } | null;
   // Set while Nextly has it disabled, and after Enable until the offer is answered.
@@ -383,6 +396,17 @@ type WebhookStates = {
     reason: string;
     missedEvents: number;
     until: string | null;
+  } | null;
+};
+
+// Direct API: nextly.webhooks.get({ id })
+type WebhookStates = {
+  failing: { since: Date; switchOffAt: Date } | null;
+  switchedOff: {
+    at: Date;
+    reason: string;
+    missedEvents: number;
+    until: Date | null;
   } | null;
 };
 ```

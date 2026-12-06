@@ -55,10 +55,10 @@ import {
   openFailuresOfDelivery,
 } from "../delivery-failed-notice";
 import { toEndpoint, type WebhookEndpointRegistry } from "../endpoint-registry";
-import { storedFailingMark } from "../failure-run";
+import { endQueuedDeliveries, storedFailingMark } from "../failure-run";
 import {
-  insertMissedDeliveries,
-  missedEventIds,
+  missedEvents,
+  resendMissedEvents,
   type MissedEventsWindow,
 } from "../fan-out";
 import { refreshEndpointPresence } from "../recording-activation";
@@ -410,7 +410,7 @@ export class WebhookEndpointService extends BaseService {
               ? row.switchedOffReason
               : "",
           missedEvents: (
-            await missedEventIds(this.adapter, toEndpoint({ ...row }), window)
+            await missedEvents(this.adapter, toEndpoint({ ...row }), window)
           ).length,
           until: window.until,
         };
@@ -552,47 +552,57 @@ export class WebhookEndpointService extends BaseService {
     id: string,
     patch: UpdateWebhookEndpointInput
   ): Promise<WebhookEndpointSummary> {
-    const existing = await this.getEndpoint(id);
-    if (!existing) throw this.notFound(id);
-
-    if (patch.url !== undefined) await this.assertDeliverableUrl(patch.url);
-
-    const changes: Record<string, unknown> = { updatedAt: new Date() };
-    if (patch.name !== undefined) changes.name = patch.name;
-    if (patch.url !== undefined) changes.url = patch.url;
-    if (patch.eventTypes !== undefined) changes.eventTypes = patch.eventTypes;
-    if (patch.enabled !== undefined) changes.enabled = patch.enabled;
-    if (patch.headers !== undefined) changes.headers = patch.headers;
-    if (patch.enabled === true && !existing.enabled) {
-      // Turned back on: the failure run starts again from nothing. One the
-      // site switched off keeps its record, now with when it was turned back
-      // on, so the missed events can be offered for resending once.
-      changes.failureCount = null;
-      changes.failingSince = null;
-      if (
-        existing.switchedOff !== null &&
-        existing.switchedOff.until === null
-      ) {
-        changes.switchedOffUntil = changes.updatedAt;
-      }
+    if (patch.url !== undefined) {
+      // Not found before a URL is resolved, as every other read answers it.
+      if (!(await this.isLive(id))) throw this.notFound(id);
+      await this.assertDeliverableUrl(patch.url);
     }
 
-    await this.query(() =>
-      this.db.update(this.table).set(changes).where(eq(this.table.id, id))
+    // The row is read under its lock and written in the same transaction, so
+    // what the write decides from it (turned back on or not) is what is
+    // stored: a switch-off committed first is read as off and undone whole,
+    // one committed after finds the change already made.
+    const written = await this.query(() =>
+      this.adapter.transaction(async tx => {
+        const row = await lockedLiveRow<WebhookRow>(tx, id);
+        if (row === null) return false;
+        const now = new Date();
+        const changes: Record<string, unknown> = { updated_at: now };
+        if (patch.name !== undefined) changes.name = patch.name;
+        if (patch.url !== undefined) changes.url = patch.url;
+        if (patch.eventTypes !== undefined) {
+          changes.event_types = patch.eventTypes;
+        }
+        if (patch.enabled !== undefined) changes.enabled = patch.enabled;
+        if (patch.headers !== undefined) changes.headers = patch.headers;
+        // Truthiness, not a strict compare: SQLite stores the flag as 0/1.
+        if (patch.enabled === true && !row.enabled) {
+          // Turned back on: the failure run starts again from nothing. One
+          // the site switched off keeps its record, now with when it was
+          // turned back on, so the missed events can be offered once.
+          changes.failure_count = null;
+          changes.failing_since = null;
+          const window = missedWindowOf(row);
+          if (window !== null && window.until === null) {
+            changes.switched_off_until = now;
+          }
+        }
+        await tx.update("nextly_webhooks", changes, {
+          and: [{ column: "id", op: "=", value: id }],
+        });
+        // Done here rather than in `setEnabled` so that disabling through a
+        // plain field update cannot skip it, and in the same transaction, so
+        // the endpoint is never off with deliveries still queued for it.
+        if (patch.enabled === false) await endQueuedDeliveries(tx, id, now);
+        return true;
+      })
     );
+    if (!written) throw this.notFound(id);
     // Invalidated for every field, not only `enabled`: the cached list carries
     // url, event types and headers too, and a stale copy would keep delivering
     // to the old target.
     await this.refreshRecordingGate();
-
-    // Done here rather than in `setEnabled` so that disabling through a plain
-    // field update cannot skip it. Not wrapped in a transaction with the update
-    // above: disabling leaves the endpoint visible, so a failed cancellation is
-    // simply retried by disabling again — unlike delete, which hides the row.
     if (patch.enabled === false) {
-      await this.query(() =>
-        this.cancelQueuedDeliveries(this.db, id, "webhook disabled")
-      );
       // Turned off, its failures are no longer anyone's to fix. After the
       // write, and never failing it: an alert left open is closed as soon as
       // anyone reads it, since the alert finds the webhook off.
@@ -602,6 +612,19 @@ export class WebhookEndpointService extends BaseService {
     const updated = await this.getEndpoint(id);
     if (!updated) throw this.notFound(id);
     return updated;
+  }
+
+  /** Whether there is a live endpoint with this id: present and not deleted. */
+  private async isLive(id: string): Promise<boolean> {
+    const rows = await this.query(
+      async () =>
+        (await this.db
+          .select({ id: this.table.id })
+          .from(this.table)
+          .where(and(eq(this.table.id, id), isNull(this.table.deletedAt)))
+          .limit(1)) as Array<{ id: string }>
+    );
+    return rows.length > 0;
   }
 
   /**
@@ -1107,14 +1130,8 @@ export class WebhookEndpointService extends BaseService {
     const resent = await this.settleMissedEvents(
       id,
       async (tx, row, window) => {
-        const now = new Date();
-        const eventIds = await missedEventIds(
-          tx,
-          toEndpoint({ ...row }),
-          window
-        );
-        await insertMissedDeliveries(tx, id, eventIds, now);
-        return eventIds.length;
+        const missed = await missedEvents(tx, toEndpoint({ ...row }), window);
+        return resendMissedEvents(tx, id, missed, new Date());
       }
     );
     return { resent };

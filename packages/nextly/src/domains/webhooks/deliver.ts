@@ -40,11 +40,14 @@ import {
 import {
   classifyResponse,
   decideDelivery,
+  ENDPOINT_OFF_ERROR,
   type AttemptOutcome,
 } from "./delivery-policy";
 import {
+  connectionProblem,
   endFailureRun,
   recordFailureForGood,
+  type ConnectionProblem,
   type FinalFailure,
 } from "./failure-run";
 import { liveSecretEntries, normalizeSecretEntries } from "./secret-entries";
@@ -266,17 +269,30 @@ function appendAttempt(
 function classifyTransportError(err: unknown): {
   outcome: AttemptOutcome;
   message: string;
+  connection: ConnectionProblem;
 } {
   if (err instanceof ExternalUrlError) {
-    return { outcome: "failed", message: `blocked url: ${err.message}` };
+    return {
+      outcome: "failed",
+      message: `blocked url: ${err.message}`,
+      connection: "other",
+    };
   }
   if (err instanceof SafeFetchError) {
     // timeout / response-too-large / decode-failed are all transient from the
     // producer's side (the receiver may recover), so retry.
-    return { outcome: "retry", message: `transport: ${err.reason}` };
+    return {
+      outcome: "retry",
+      message: `transport: ${err.reason}`,
+      connection: err.reason === "timeout" ? "timeout" : "other",
+    };
   }
   const message = err instanceof Error ? err.message : String(err);
-  return { outcome: "retry", message: `transport: ${message}` };
+  return {
+    outcome: "retry",
+    message: `transport: ${message}`,
+    connection: connectionProblem(err),
+  };
 }
 
 /**
@@ -468,7 +484,7 @@ async function attemptDelivery(
     const reason = !webhook
       ? "webhook deleted"
       : disabled
-        ? "webhook disabled"
+        ? ENDPOINT_OFF_ERROR
         : "event missing";
     deps.logger?.warn(
       `webhook delivery ${row.id} undeliverable (${reason}); marking failed`
@@ -601,6 +617,7 @@ async function attemptDelivery(
   let latencyMs: number | undefined;
   let responseSnippet: string | undefined;
   let errorMessage: string | undefined;
+  let connection: ConnectionProblem | undefined;
 
   const sentAt = now();
   try {
@@ -629,6 +646,7 @@ async function attemptDelivery(
     const classified = classifyTransportError(err);
     outcome = classified.outcome;
     errorMessage = classified.message;
+    connection = classified.connection;
   }
 
   const decision = decideDelivery({
@@ -673,11 +691,7 @@ async function attemptDelivery(
     { url: webhook.url, ...finalProblem(outcome, statusCode) },
     // The switch-off's reason names the last answer, or the transport's
     // error when there was none.
-    {
-      ...finalProblem(outcome, statusCode),
-      status: statusCode,
-      error: errorMessage ?? null,
-    }
+    { ...finalProblem(outcome, statusCode), status: statusCode, connection }
   );
 }
 
@@ -749,8 +763,9 @@ async function finalizeDelivered(
     row,
     at,
     { ...update, status: "delivered", next_attempt_at: null },
-    // A delivery that arrived ends the webhook's failure run, with it.
-    tx => endFailureRun(tx, row.webhookId),
+    // A delivery that arrived ends the webhook's failure run, with it; with
+    // no run there is nothing to end, and the webhook's row is not touched.
+    tx => (hasRun ? endFailureRun(tx, row.webhookId) : Promise.resolve()),
     hasRun
   );
   // Only failures recorded by this delivery's time are fixed: one another

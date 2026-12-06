@@ -648,6 +648,20 @@ describe("resending and declining an endpoint's missed events", () => {
     expect(resendMissedEvents).not.toHaveBeenCalled();
   });
 
+  it("refuses declining to a caller who may not manage webhooks", async () => {
+    (requireAnyPermission as ReturnType<typeof vi.fn>).mockResolvedValueOnce(
+      new Response(null, { status: 403 })
+    );
+    (isErrorResponse as ReturnType<typeof vi.fn>).mockReturnValueOnce(true);
+    const declineMissedEvents = vi.fn();
+    withServices({ webhookEndpointService: { declineMissedEvents } });
+
+    const res = await declineMissedWebhookEvents(post("decline"), "wh_1");
+
+    expect(res.status).not.toBe(200);
+    expect(declineMissedEvents).not.toHaveBeenCalled();
+  });
+
   it("refuses an API key (session-only) for both answers", async () => {
     const resendMissedEvents = vi.fn();
     const declineMissedEvents = vi.fn();

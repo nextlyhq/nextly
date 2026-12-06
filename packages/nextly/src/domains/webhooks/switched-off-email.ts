@@ -26,6 +26,8 @@
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
+import { container } from "../../di/container";
+import type { NextlyServiceConfig } from "../../di/register";
 import { NextlyError } from "../../errors";
 import { getNextlyLogger } from "../../observability/logger";
 import { getPublicOrigin } from "../../shared/lib/get-base-url";
@@ -65,6 +67,26 @@ function written(at: Date): string {
   return `${text} UTC`;
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** How long events are kept, as the email says it: " for 30 days", or nothing. */
+function keptFor(keptForMs: number | false): string {
+  if (keptForMs === false) return "";
+  const days = Math.max(1, Math.round(keptForMs / DAY_MS));
+  return days === 1 ? " for 1 day" : ` for ${days} days`;
+}
+
+/**
+ * How long the site keeps the events a webhook can be sent, as configured:
+ * the webhook class's window, or `false` where they are kept for good
+ * (retention turned off, or not set up on this install).
+ */
+function configuredEventsRetention(): number | false {
+  if (!container.has("config")) return false;
+  const policy = container.get<NextlyServiceConfig>("config").webhookRetention;
+  return policy ? policy.eventsMaxAgeMs : false;
+}
+
 /** The email about one switch-off. */
 interface SwitchedOffMessage {
   subject: string;
@@ -74,13 +96,15 @@ interface SwitchedOffMessage {
 
 /**
  * The email's words: the endpoint, its host, since when it failed, how many
- * deliveries failed for good with the last one's time and error, that events
- * are kept 30 days and can be resent once it is enabled, and a link to the
- * endpoint where the site has a public address.
+ * deliveries failed for good with the last one's time and error, how long
+ * events are kept and that their resend is offered once it is turned back on,
+ * and a link to the endpoint where the site has a public address.
  */
-function switchedOffMessage(
+export function switchedOffMessage(
   switchedOff: SwitchedOffEmailJobInput,
-  origin: string | null
+  origin: string | null,
+  /** How long events are kept, or `false` when they are kept for good. */
+  keptForMs: number | false
 ): SwitchedOffMessage {
   const at = new Date(switchedOff.at);
   const url =
@@ -98,7 +122,7 @@ function switchedOffMessage(
     `Address: ${switchedOff.host}`,
     `Failing since: ${written(new Date(switchedOff.failingSince))}`,
     `${deliveries} failed for good, the last at ${written(at)} (error: ${switchedOff.reason}).`,
-    "Events sent while it’s disabled are kept for 30 days. You can resend them once you enable it.",
+    `Events sent while it’s disabled are kept${keptFor(keptForMs)}. Once it’s turned back on, you’ll be offered to resend them.`,
   ];
   const footer = `You get this because you created this endpoint, or you may manage webhooks on ${site}. It’s the only email about disabling it.`;
   const linkLabel = "Open the endpoint";
@@ -225,7 +249,11 @@ export function createSwitchedOffEmailJob(
       if (!isSwitchedOffInput(input)) return;
       const { db, email } = deps();
       if (email === null || !(await email.isConfigured())) return;
-      const message = switchedOffMessage(input, getPublicOrigin());
+      const message = switchedOffMessage(
+        input,
+        getPublicOrigin(),
+        configuredEventsRetention()
+      );
       const holders = await audienceHolders(db, WEBHOOK_MANAGERS);
       let retry = false;
       for (const person of await addressesOf(db, holders)) {
