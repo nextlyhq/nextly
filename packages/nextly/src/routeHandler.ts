@@ -114,6 +114,7 @@ import {
   respondMutation,
 } from "./api/response-shapes";
 import { getRolesScreen, setClosedToSuperAdmin } from "./api/roles-screen";
+import { handleScheduledWorkRequest } from "./api/scheduled-work";
 import { getSchemaJournal } from "./api/schema-journal";
 import { getTranslationWorklist } from "./api/translations";
 import {
@@ -462,6 +463,7 @@ const DIRECT_DISPATCH_SERVICES = new Set<string>([
   "translations",
   "schema",
   "contentEvents",
+  "scheduledWork",
   "rolesScreen",
   // The Email hub's Activity reads (`/api/email-deliveries`).
   "email",
@@ -1791,6 +1793,13 @@ async function serveServiceRequest(
   // document's). The handler owns its authorization.
   if (service === "contentEvents") {
     return handleContentEventsRequest(req);
+  }
+
+  // ==================== SCHEDULED WORK ====================
+  // Whether scheduled work is running, answered by who asks. The handler
+  // owns its authorization.
+  if (service === "scheduledWork") {
+    return handleScheduledWorkRequest(req);
   }
 
   // ==================== JOBS DIRECT DISPATCH ====================

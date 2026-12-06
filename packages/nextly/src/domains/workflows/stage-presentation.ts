@@ -58,6 +58,31 @@ export async function readStagePresentation(
   return stage => stagePresentation(workflow, settings, stage);
 }
 
+/**
+ * A stage a part's review state holds that its workflow no longer has: its stored name, and its
+ * last known label, the one saved for it in Settings, else its name, since the code no longer
+ * names it.
+ *
+ * @experimental
+ */
+export interface RemovedStage {
+  name: string;
+  label: string;
+}
+
+/**
+ * The removed stage a part's placement names (`partPlacement`), shown as `shown` shows any stage;
+ * null where it names none.
+ */
+export function removedStageShown(
+  shown: (stage: string) => StagePresentation,
+  removed: string | null
+): RemovedStage | null {
+  return removed === null
+    ? null
+    : { name: removed, label: shown(removed).label };
+}
+
 /** A workflow's summary as a schema read names it. */
 type AttachedSummary = NonNullable<ReturnType<typeof attachedWorkflowSummary>>;
 

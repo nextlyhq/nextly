@@ -38,6 +38,12 @@ can put new pages live and retire old ones in the same moment.
   the first few, each with its state and linked to its page, says how many there are, and
   links to the Needs attention tab. The dashboard's **Needs your attention** card counts
   them too, and names each under its row.
+- **While scheduled work is late or not running**, a strip above it says "Scheduled
+  publishing isn't running; releases won't go out on time", and each scheduled document
+  says "Scheduled publishing isn't running; this won't go out on time" in its own strip
+  above its scheduled banner. Both schedule dialogs say so too, and still schedule.
+  [Knowing when nothing is applying them](#knowing-when-nothing-is-applying-them) says who
+  sees what.
 - **A release's page** lists its documents by title, grouped by collection, each with
   whether it is ready. **Add documents** picks several at once, from any collection or
   Single, to go live or come down. When the documents going live link to others that won't
@@ -624,6 +630,54 @@ pass writes that one document again. A write that was refused, or whose hook sto
 status, records nothing, so the release stays scheduled however the document reads. Changing a
 release in any way, rescheduling, cancelling, renaming it or adding or removing a document,
 voids those records, and the next pass writes every document of that release again.
+
+### Knowing when nothing is applying them
+
+Since only a pass applies a release, Nextly checks whether passes are running each time the
+admin asks, from when the last one started. It reports at two levels, in System health and
+in Needs your attention for super-admins:
+
+- **Late** (a warning): no pass has started in the last 15 minutes, or ever, and a job has
+  been due for more than 15 minutes.
+- **Not running** (critical): no pass has started in the last 15 minutes, or ever, and a
+  release or a single document's scheduled publish is overdue, 10 minutes past its time.
+  No job needs to be waiting: a scheduler that never ran queued nothing for the release. It
+  says how many releases were missed.
+
+A new site is given its first hour, while no pass has ever run, to set up a scheduler; and
+nothing is reported while the site runs under `next dev`. The warning clears on the next
+read after a pass leaves nothing due.
+
+While scheduled work is late or not running, a document held by a scheduled release is
+warned about even when its release is due later: it won't go out on time unless scheduled
+work starts running again.
+
+In the admin, while it lasts:
+
+- **The Releases page** shows a strip at the top: "Scheduled publishing isn't running;
+  releases won't go out on time".
+- **A scheduled document** shows "Scheduled publishing isn't running; this won't go out on
+  time" in its own strip, above the banner that says when it goes live. The banner itself
+  doesn't change.
+- **Scheduling a release, or a single document,** says in the dialog that it won't go out
+  on time until scheduled work runs again. It doesn't stop you scheduling.
+
+A person who may manage background jobs, and every super-admin, also sees when the queue
+last ran, **Run now** and a link to the setup guide. Run now runs one jobs pass at once,
+the same pass a scheduler runs. Anyone else is asked to tell an administrator. A person who
+may read a scheduled document, but neither releases nor background jobs, sees only that
+document's warning, with no times and no Run now.
+
+None of these can be closed. Each goes away by itself once scheduled work runs and leaves
+nothing due, and none shows under `next dev`.
+
+A due release can still look applied to readers while this is reported, as above. The
+release itself, its history, its owner's notice, its email and its webhook events wait for
+a pass, which is why it is reported at all.
+
+The setup for each host (Vercel Cron, a server cron line, a worker) and the outside
+monitors that tell you when nobody opens the admin (Healthchecks.io, Cronitor, Sentry
+Crons) are on the [jobs page](/docs/jobs#when-scheduled-work-stops).
 
 ## When a release is late
 
